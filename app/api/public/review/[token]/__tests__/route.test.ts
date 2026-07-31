@@ -49,6 +49,7 @@ function okRow(overrides: Record<string, unknown> = {}) {
     description: "A caption",
     videoId: "vid-1",
     rejectionReason: null,
+    reviewFeedback: null,
     reviewDecidedVia: null,
     reviewLinkExpiresAt: new Date("2026-08-01T00:00:00.000Z"),
     reviewLinkRevokedAt: null,

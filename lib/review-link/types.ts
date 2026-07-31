@@ -29,11 +29,20 @@ export interface ReviewLinkEligibilityInput {
  * What a reviewer may currently DO with this link. Derived from post status
  * server-side, never sent by the client.
  *
- * APPROVE and DENY are the owner's two words for the surface. FEEDBACK is DENY
- * *with a written reason* — the same REJECTED outcome, distinguished only by
- * whether the reviewer typed anything. Both are offered because a reviewer who
- * must compose a paragraph to say "no" often says nothing at all, and a denial
- * with no explanation is still more useful to the creator than silence.
+ * APPROVE and DENY are the owner's two words for the surface, and they are the
+ * only two OUTCOMES.
+ *
+ * FEEDBACK is NOT a third outcome. As of 2026-07-30 it is a MODIFIER: an
+ * optional note the reviewer may attach to either decision (owner: "feedback
+ * should not be tied to deny or approve status ... an additional thing that
+ * could be added on top"). It used to mean "deny, with a written reason" — a
+ * coupling that forced a reviewer who liked the video but had a suggestion to
+ * choose between approving silently and denying work they were happy with.
+ *
+ * It is still listed because it still answers the question this type asks —
+ * "what may the reviewer do right now" — and because the wire shape is pinned
+ * by an exact-equality test. It appears alongside APPROVE and DENY, never
+ * instead of them.
  */
 export type ReviewAction = "APPROVE" | "DENY" | "FEEDBACK";
 

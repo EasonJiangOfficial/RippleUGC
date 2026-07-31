@@ -1,13 +1,33 @@
 /**
- * The anonymous decisions: APPROVE, DENY, and DENY-WITH-A-REASON (feedback).
+ * The anonymous decisions: APPROVE and DENY — each with OPTIONAL feedback.
  *
- * DENY and FEEDBACK are the SAME outcome — `handleApprovalDecision(REJECTED)` —
- * separated only by whether the reviewer typed a reason. They are two buttons
- * rather than one because requiring a paragraph to say "no" is how you get
- * reviewers who say nothing at all, and a bare denial still tells the creator
- * far more than silence. Nothing about the decision differs between them; only
- * `rejectionReason` and the resulting public status (DENIED vs
- * CHANGES_REQUESTED) do.
+ * ────────────────────────────────────────────────────────────────────────────
+ * FEEDBACK IS ORTHOGONAL TO THE DECISION (owner, 2026-07-30, verbatim):
+ *   "feedback should not be tied to deny or approve status. Feedback should be
+ *    like an additional thing that could be added on top of the deny or accept
+ *    status."
+ *
+ * It used to be coupled: feedback WAS a denial (`/feedback` = reject + reason),
+ * so a reviewer who wanted to say "yes, and tighten the intro next time" had to
+ * choose between approving silently and denying a video they were happy with.
+ * All four combinations are now first-class — approve/deny x note/no-note.
+ *
+ * The note is persisted to `ScheduledPost.reviewFeedback`, a decision-agnostic
+ * column, INSIDE the same atomic provenance stamp as `reviewDecidedVia` /
+ * `reviewDecidedAt` (see the stamp below) — so a note can never exist on a row
+ * without the decision that carried it, and the failure rollback clears both
+ * together.
+ *
+ * `rejectionReason` is STILL written on a denial, unchanged, by
+ * `handleApprovalDecision`. It is not superseded: the campaign feedback feed,
+ * BrandFeedbackCard, the brand queue, the platform reject modals and the
+ * decision email all read it, and it is what makes `toPublicStatus` report
+ * CHANGES_REQUESTED rather than a bare DENIED. On a deny-with-feedback the same
+ * string lands in both columns. On an APPROVE it stays null — the approve arm of
+ * `handleApprovalDecision` nulls it, and filing an approval's note in a column
+ * every reader interprets as "why this was rejected" would put approved posts
+ * into the rejection feed.
+ * ────────────────────────────────────────────────────────────────────────────
  *
  * ────────────────────────────────────────────────────────────────────────────
  * REUSE, NOT A FORK. Both actions delegate the business rules to the SAME
@@ -35,6 +55,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { handleApprovalDecision } from "@/lib/messaging";
+import { normalizeRejectReason } from "@/lib/messaging/decision";
 import { createNotification } from "@/lib/notification-service";
 import {
   REVIEW_DECIDED_VIA_PUBLIC_LINK,
@@ -70,6 +91,12 @@ const APPROVED_STATUSES = new Set([
  *
  * @param postId  resolved from the TOKEN — never from client input.
  * @param brandId the campaign's brand, for the alert notification.
+ * @param feedback the reviewer's OPTIONAL note, valid with EITHER decision (see
+ *   the header). Normalized here with the same `normalizeRejectReason` every
+ *   other surface uses, so trimming, empty→null and the 1000-char clamp are
+ *   identical whichever door the text came through. On REJECTED it is also
+ *   forwarded as the reject reason, which is what keeps `rejectionReason` and
+ *   every existing consumer of it working exactly as before.
  * @param token   the token the caller presented. Folded into the authoritative
  *   stamp's `where` so revocation/expiry/rotation are enforced by the DATABASE
  *   at write time rather than only by `resolveReviewLink`'s earlier read (see
@@ -81,9 +108,18 @@ export async function applyReviewLinkDecision(
   postId: string,
   brandId: string | null,
   decision: "APPROVED" | "REJECTED",
-  reason: string | null,
+  feedback: string | null,
   token?: string,
 ): Promise<ReviewActionResult> {
+  // ONE normalization at the boundary — every persistence site below uses this
+  // value, so the note stored on an approval and the note stored on a denial
+  // can never differ in shape.
+  const note = normalizeRejectReason(feedback);
+  // The reject REASON is the note, but ONLY on a denial. An approve must leave
+  // `rejectionReason` null (see the header): `handleApprovalDecision` already
+  // ignores the reason on its APPROVED arm, and passing null makes that
+  // explicit here rather than relying on the callee's arm to swallow it.
+  const reason = decision === "REJECTED" ? note : null;
   // Read the CURRENT status to decide between "apply", "idempotent replay",
   // and "clean refusal". This read is advisory only — the authoritative guard
   // is the atomic claim inside handleApprovalDecision, which is what actually
@@ -191,6 +227,17 @@ export async function applyReviewLinkDecision(
     data: {
       reviewDecidedVia: REVIEW_DECIDED_VIA_PUBLIC_LINK,
       reviewDecidedAt: stampedAt,
+      // The reviewer's note rides WITH the provenance, in the same statement,
+      // for both decisions. Three consequences, all wanted:
+      //   - a note can never be on a row without the decision that carried it;
+      //   - it is written under the SAME full precondition set (token identity,
+      //     revocation, expiry, both kill switches), so a revoked link cannot
+      //     leave a note behind even if it loses the decision race;
+      //   - the rollback below clears it together with the stamp.
+      // Unconditional (`note` is null when the reviewer typed nothing), so a
+      // decision with no note explicitly CLEARS any note from a previous cycle
+      // rather than letting stale text masquerade as this reviewer's words.
+      reviewFeedback: note,
     },
   });
   if (stamp.count === 0) {
@@ -247,7 +294,17 @@ export async function applyReviewLinkDecision(
         reviewDecidedVia: REVIEW_DECIDED_VIA_PUBLIC_LINK,
         reviewDecidedAt: stampedAt,
       },
-      data: { reviewDecidedVia: null, reviewDecidedAt: null },
+      // `reviewFeedback` is cleared WITH the stamp, and this is the same
+      // confidentiality argument one level down: leaving an orphaned note on a
+      // row whose decision failed would echo it back through
+      // `toPublicReviewView` on the next GET (whose gate is the provenance we
+      // are removing right here) while the row's real state was written by
+      // somebody else entirely.
+      data: {
+        reviewDecidedVia: null,
+        reviewDecidedAt: null,
+        reviewFeedback: null,
+      },
     });
     const conflict =
       typeof result.error === "string" && result.error.startsWith("Post is already");
@@ -276,7 +333,13 @@ export async function applyReviewLinkDecision(
             : "A video was denied via public review link",
       body:
         decision === "APPROVED"
-          ? "Someone with the public review link approved this video. It publishes in 30 minutes — open the post to cancel if this was not expected."
+          ? // An approval WITH a note is a different event to a silent one: the
+            // brand is being told both that the video ships and that the
+            // reviewer left something for the creator. Quote it, exactly as the
+            // denial arm below already does.
+            note
+            ? `Someone with the public review link approved this video and left a note: ${note}. It publishes in 30 minutes — open the post to cancel if this was not expected.`
+            : "Someone with the public review link approved this video. It publishes in 30 minutes — open the post to cancel if this was not expected."
           : denialWasReasoned
             ? "Someone with the public review link requested changes on this video."
             : "Someone with the public review link denied this video. No reason was given.",
@@ -306,7 +369,29 @@ export async function applyReviewLinkDecision(
       userId: current.userId,
       type: "BRAND_APPROVED",
       title: "Your video was approved via its review link",
-      body: "Someone with this post's review link approved it. It publishes in 30 minutes — open the post to cancel if this was not expected.",
+      body: note
+        ? `Someone with this post's review link approved it and left a note: ${note}. It publishes in 30 minutes — open the post to cancel if this was not expected.`
+        : "Someone with this post's review link approved it. It publishes in 30 minutes — open the post to cancel if this was not expected.",
+      linkUrl: `/posts/${postId}`,
+      dedupeKey: `review-link-approved:${postId}`,
+    }).catch(() => {});
+  } else if (decision === "APPROVED" && note && current.userId) {
+    // ── BRAND-CAMPAIGN APPROVE **WITH A NOTE** ──────────────────────────────
+    // The comment on the DENIAL block below explains why a brand-campaign
+    // APPROVAL deliberately sends the creator nothing: POST_PUBLISHED already
+    // tells that story, and a second bell entry for the same event is noise.
+    //
+    // A note breaks that argument, and only that argument. POST_PUBLISHED
+    // carries no reviewer text, so without this the creator's only route to a
+    // note left on an APPROVED video is to happen to open the post. The
+    // notification exists for the NOTE, not for the approval — which is why it
+    // is gated on `note` and why a silent brand-campaign approval is still
+    // byte-identical to before.
+    createNotification({
+      userId: current.userId,
+      type: "BRAND_APPROVED",
+      title: "Your video was approved — with a note",
+      body: `A reviewer approved this video and left a note: ${note}`,
       linkUrl: `/posts/${postId}`,
       dedupeKey: `review-link-approved:${postId}`,
     }).catch(() => {});

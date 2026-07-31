@@ -13,7 +13,7 @@ import { motion } from "framer-motion";
 import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
 import { PostCommentThread } from "@/components/posts/PostCommentThread";
 import { PostTranscriptCard } from "@/components/posts/PostTranscriptCard";
-import { BrandFeedbackCard } from "@/components/posts/BrandFeedbackCard";
+import { ReviewOutcomePanel } from "@/components/posts/ReviewOutcomePanel";
 import { AccountReconnectBanner } from "@/components/posts/AccountReconnectBanner";
 import { isReconnectNoticeMootForPostStatus } from "@/lib/posts/session-invalidated";
 import { ViewsOverTimeChart, type ViewHistorySeriesInput } from "@/components/posts/ViewsOverTimeChart";
@@ -126,6 +126,19 @@ interface PostData {
   readonly firstComment: string | null;
   readonly status: string;
   readonly rejectionReason: string | null;
+  /**
+   * Reviewer feedback, ORTHOGONAL to the decision (ScheduledPost.reviewFeedback,
+   * returned via the GET's `...post` spread). Present on an APPROVAL too, which
+   * `rejectionReason` structurally cannot be.
+   */
+  readonly reviewFeedback?: string | null;
+  /**
+   * Decision PROVENANCE. Consumed ONLY through
+   * `lib/review-link/decision-record.ts` — these are what keep the "Accepted"
+   * tag a recorded fact instead of a guess from `status` (#1173).
+   */
+  readonly reviewDecidedVia?: string | null;
+  readonly reviewDecidedAt?: string | null;
   /** Latest decided ApprovalRecord (who/when) — owner-only, from the GET. */
   readonly approvalDecision?: {
     readonly status: string;
@@ -147,6 +160,14 @@ interface PostData {
     readonly color: string;
     readonly paymentPerVideo: number | null;
     readonly viewBonuses: { views: number; bonus: number }[] | null;
+    /**
+     * Does a BRAND own approval on this post's campaign? Returned by
+     * GET /api/posts/[id]. Read only to keep the resubmit copy honest about who
+     * releases the post next, and to decide whether `creatorRequireApproval`
+     * rides along on the re-queue — never to grant anything. Optional so older
+     * cached payloads still typecheck.
+     */
+    readonly brandId?: string | null;
   } | null;
   /**
    * True only for a genuine brand-sponsored post. Drives the rejection-feedback
@@ -427,6 +448,8 @@ export default function PostDetailPage() {
   const [replaceMode, setReplaceMode] = useState<"upload" | "drive">("upload");
   const [driveUrl, setDriveUrl] = useState("");
   const [isReplacing, setIsReplacing] = useState(false);
+  /** In-flight guard for "Resubmit for review" on a denied post. */
+  const [isResubmitting, setIsResubmitting] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
 
   // Reschedule state
@@ -611,6 +634,69 @@ export default function PostDetailPage() {
   );
 
   const canReschedule = post?.status === "FAILED" || canEdit;
+  // ─── Replacing the VIDEO is broader than editing the post ─────────────────
+  // Owner 2026-07-30 ("on this page you should be able to resubmit for feedback
+  // and reupload your video"): a denied post must be re-uploadable — replacing
+  // the video IS the response to a denial. `canEdit` cannot just be widened; it
+  // also gates rescheduling, the caption editor and the settings forms, none of
+  // which a REJECTED post should expose. Same predicate, same reasoning, as the
+  // planner slide-out.
+  //
+  // PATCH /api/posts/[id] already accepts a videoId change on a REJECTED row
+  // (`editableStatuses` has always included it) and rotates the review link via
+  // `syncReviewLinkForPost`. Nothing new is permitted server-side.
+  const canReplaceVideo = canEdit || post?.status === "REJECTED";
+
+  // ─── Resubmit a DENIED post for review ────────────────────────────────────
+  //
+  // The post detail page's copy of the planner slide-out's control, calling the
+  // SAME endpoint with the SAME body — see `handleResubmitForReview` there for
+  // the full reasoning. The short version:
+  //
+  //   * `REJECTED → SCHEDULED` is the one move USER_TRANSITIONS allows off a
+  //     rejected post; the route's re-queue branch re-derives the hold through
+  //     `postNeedsApproval` and clears the superseded decision.
+  //   * `creatorRequireApproval: true` rides along ONLY when no brand owns the
+  //     campaign. It can only ADD a hold (the gate decides the brand branch
+  //     first and never reads this column when a brand owns the campaign, and
+  //     we never send `false`), so it is not a route around a brand's gate.
+  //   * It is also what guarantees an EXIT: a row parked at PENDING_APPROVAL
+  //     with this column null is the stranded shape — `/self-approve` 404s on a
+  //     null flag. Persisting `true` is exactly the predicate the release paths
+  //     require, so a post resubmitted this way is always releasable by its own
+  //     creator. On a brand campaign we send nothing and the brand's approve
+  //     path is the exit.
+  const handleResubmitForReview = useCallback(async () => {
+    if (!post || isResubmitting) return;
+    setIsResubmitting(true);
+    try {
+      const brandGated = !!post.campaign?.brandId;
+      const res = await fetch(`/api/posts/${post.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: "SCHEDULED",
+          ...(brandGated ? {} : { creatorRequireApproval: true }),
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error ?? "Failed to resubmit");
+      }
+      toast.success(
+        brandGated
+          ? "Sent back to the brand for review."
+          : "Sent back for review — share the review link again.",
+      );
+      // Re-read rather than trusting the echo: whether the row landed at
+      // PENDING_APPROVAL or SCHEDULED is the GATE's decision.
+      await fetchPost().catch(() => {});
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to resubmit");
+    } finally {
+      setIsResubmitting(false);
+    }
+  }, [post, isResubmitting, toast, fetchPost]);
 
   // ─── Video replacement via file upload ──────────────────────────────────
 
@@ -850,6 +936,30 @@ export default function PostDetailPage() {
         </div>
       </div>
 
+      {/* ─── Review outcome: decision + feedback + the way forward ──────────
+          ABOVE THE FOLD, and the position is the fix.
+
+          This used to be a `BrandFeedbackCard` rendered ~700 lines further
+          down, beneath the metrics, the platform cards, the view-tracking panel
+          and the engagement recordings. The owner sent a screenshot of a
+          REJECTED post on this page with no feedback visible anywhere — it was
+          rendering, just far below anything he would scroll to. A creator whose
+          video was denied needs the reason and the way forward at the top,
+          next to the badge that told them the bad news.
+
+          Same component the planner slide-out renders. `BrandFeedbackCard` is
+          deleted rather than left beside it: two components showing the same
+          reviewer feedback is precisely the drift that produced three copies of
+          the reference-video preview (#1202). Its decider byline is carried
+          over inside ReviewOutcomePanel. */}
+      <ReviewOutcomePanel
+        post={post}
+        brandOwnsApproval={!!post.campaign?.brandId}
+        isResubmitting={isResubmitting}
+        onResubmit={handleResubmitForReview}
+        onReplaceVideo={() => setShowReplace(true)}
+      />
+
       {/* ─── Top section: Video + Info ─────────────────────────────────────── */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Video preview */}
@@ -901,7 +1011,7 @@ export default function PostDetailPage() {
               </p>
             </div>
           )}
-          {canEdit && (
+          {canReplaceVideo && (
             <div className="p-3 border-t border-themed">
               <button
                 onClick={() => setShowReplace(!showReplace)}
@@ -1094,7 +1204,7 @@ export default function PostDetailPage() {
       />
 
       {/* ─── Video replacement panel ──────────────────────────────────────── */}
-      {showReplace && canEdit && (
+      {showReplace && canReplaceVideo && (
         <motion.div
           initial={{ opacity: 0, height: 0 }}
           animate={{ opacity: 1, height: "auto" }}
@@ -1484,14 +1594,6 @@ export default function PostDetailPage() {
           </div>
         </Card>
       )}
-
-      {/* ─── Brand feedback (rejection) ───────────────────────────────────── */}
-      <BrandFeedbackCard
-        status={post.status}
-        rejectionReason={post.rejectionReason}
-        decision={post.approvalDecision}
-        isBrandSponsored={post.isBrandSponsored ?? false}
-      />
 
       {/* ─── Comment thread ───────────────────────────────────────────────── */}
       <PostCommentThread scheduledPostId={post.id} />

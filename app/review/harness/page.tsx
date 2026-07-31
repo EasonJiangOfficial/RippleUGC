@@ -59,7 +59,44 @@ export default function HarnessIndex() {
     },
     {
       href: "/review/harness/public-review?state=pending",
-      label: "Public review page — awaiting a decision (Approve / Deny)",
+      label:
+        "Public review page — awaiting a decision (optional feedback + Approve / Deny)",
+    },
+    {
+      href: "/review/harness/public-review?state=approved-with-feedback",
+      label:
+        "Public review page — APPROVED with a note (feedback decoupled from the decision)",
+    },
+    {
+      href: "/review/harness/review-outcome?state=denied",
+      label: "Planner slide-out — denied + reviewer feedback + resubmit",
+    },
+    {
+      href: "/review/harness/review-outcome?state=denied-draft",
+      label:
+        "Planner slide-out — the same denial on a TARGET-LESS row (compose branch; the owner-reported gap)",
+    },
+    {
+      href: "/review/harness/review-outcome?state=accepted",
+      label: "Planner slide-out — Accepted tag, backed by a recorded decision",
+    },
+    {
+      href: "/review/harness/review-outcome?state=no-decision",
+      label:
+        "Planner slide-out — SCHEDULED with NO decision on file: renders nothing (#1173)",
+    },
+    {
+      href: "/review/harness/post-review-outcome/harness-post-review-outcome?state=denied",
+      label:
+        "Post detail page — denied + feedback + re-upload + resubmit, above the fold",
+    },
+    {
+      href: "/review/harness/post-review-outcome/harness-post-review-outcome?state=accepted",
+      label: "Post detail page — Accepted tag + the reviewer's note",
+    },
+    {
+      href: "/review/harness/post-review-outcome/harness-post-review-outcome?state=no-decision",
+      label: "Post detail page — no decision on file: renders nothing (#1173)",
     },
     {
       href: "/review/harness/public-review?state=already-published",

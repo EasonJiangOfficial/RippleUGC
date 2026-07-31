@@ -58,6 +58,7 @@ import {
 } from "@/components/posts/TikTokPostSettings";
 import { TikTokPreviewCard } from "@/components/posts/TikTokPreviewCard";
 import { ReviewLinkShare } from "@/components/posts/ReviewLinkShare";
+import { ReviewOutcomePanel } from "@/components/posts/ReviewOutcomePanel";
 import type { ReviewLinkSurface } from "@/lib/review-link/types";
 import { SetDefaultHashtagsPrompt } from "@/components/posts/SetDefaultHashtagsPrompt";
 import {
@@ -195,6 +196,28 @@ interface ExistingPost {
   hashtags: string | null;
   status: string;
   rejectionReason: string | null;
+  /**
+   * Reviewer feedback, ORTHOGONAL to the decision (ScheduledPost.reviewFeedback
+   * — returned by GET /api/posts/[id] via the `...post` spread). Unlike
+   * `rejectionReason` this is present on an APPROVAL too. Optional so older
+   * cached payloads still typecheck.
+   */
+  reviewFeedback?: string | null;
+  /**
+   * Decision PROVENANCE. Read ONLY through
+   * `lib/review-link/decision-record.ts` — these two columns are what make the
+   * "Accepted" tag a recorded fact rather than a guess from `status` (#1173).
+   */
+  reviewDecidedVia?: string | null;
+  reviewDecidedAt?: string | null;
+  /** Latest decided ApprovalRecord (who/when), when one exists. */
+  approvalDecision?: {
+    status: string;
+    decidedByName: string | null;
+    decidedAt: string | null;
+  } | null;
+  /** True only for a genuine brand-sponsored post — drives the attribution. */
+  isBrandSponsored?: boolean;
   scheduledAt: string;
   createdAt: string;
   /** True only when warmup jobs were actually enqueued for this post. */
@@ -478,6 +501,8 @@ export function PlannerSlideout({
   const [rescheduleDate, setRescheduleDate] = useState("");
   const [isRescheduling, setIsRescheduling] = useState(false);
   const [isSelfApproving, setIsSelfApproving] = useState(false);
+  /** In-flight guard for "Resubmit for review" on a denied post. */
+  const [isResubmitting, setIsResubmitting] = useState(false);
   const [isSavingRequireApproval, setIsSavingRequireApproval] = useState(false);
   const [isEditingCaption, setIsEditingCaption] = useState(false);
   const [editCaption, setEditCaption] = useState("");
@@ -1419,6 +1444,70 @@ export function PlannerSlideout({
     }
   };
 
+  // ─── Resubmit a DENIED post for review ───────────────────────────────────
+  //
+  // Owner 2026-07-30: "The user can resubmit the video through the post planner
+  // slide out and then resubmit the video, re-copy the link of the video and
+  // send it again for review."
+  //
+  // ONE PATCH, and it deliberately reuses the re-queue path that already exists
+  // rather than adding a "resubmit" endpoint. `REJECTED → SCHEDULED` is already
+  // the one move `USER_TRANSITIONS` permits off a rejected post; the route's
+  // `isRequeueToScheduled` branch then re-derives the hold through
+  // `postNeedsApproval` and (as of this change) clears the superseded decision.
+  //
+  // WHY `creatorRequireApproval: true` RIDES ALONG — and why it is safe.
+  // Without it a resubmitted post on an ungated campaign goes straight back to
+  // SCHEDULED and publishes with nobody having looked at it, which is the exact
+  // opposite of "send it again for review". Setting it routes the post back to
+  // PENDING_APPROVAL through the gate's CREATOR branch.
+  //
+  // It can only ever ADD a hold, never remove one: `postNeedsApproval` decides
+  // the BRAND branch first and never reads this column when a brand owns the
+  // campaign, and we never send `false` here. So this is not a route around a
+  // brand's gate.
+  //
+  // AND IT IS WHAT GUARANTEES AN EXIT. A post sitting at PENDING_APPROVAL with
+  // this column null is the stranded shape — `/self-approve` 404s on a null
+  // flag and the PATCH release path keys on the same column. Persisting `true`
+  // is precisely the predicate both exits require, so a post resubmitted this
+  // way is always releasable by its own creator. On a brand-gated campaign we
+  // send nothing and the brand's own approve path is the exit, as it must be.
+  const handleResubmitForReview = async () => {
+    if (!existingPost || isResubmitting) return;
+    setIsResubmitting(true);
+    try {
+      const brandGated = !!existingPost.campaign?.brandId;
+      const res = await fetch(`/api/posts/${existingPost.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: "SCHEDULED",
+          ...(brandGated ? {} : { creatorRequireApproval: true }),
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error ?? "Failed to resubmit");
+      }
+      // Re-read rather than trusting the PATCH echo: whether the row landed at
+      // PENDING_APPROVAL or SCHEDULED is the GATE's decision, and the copy the
+      // creator sees next must reflect what was actually persisted.
+      const updated = await refetchExistingPost(existingPost.id);
+      if (updated) setExistingPost(updated);
+      toast.success(
+        brandGated
+          ? "Sent back to the brand for review."
+          : "Sent back for review — share the review link again.",
+      );
+      (onPostUpdated ?? onPostCreated)();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to resubmit");
+    } finally {
+      setIsResubmitting(false);
+    }
+  };
+
   // ─── Change the creator hold on an EXISTING post ──────────────────────────
   //
   // The compose form's toggle only ever decided the hold for a post being
@@ -2258,6 +2347,20 @@ export function PlannerSlideout({
     // point is that the creator still gets to change things before it goes.
     const canEdit = existingPost.status === "SCHEDULED" || selfHeld;
     const canReschedule = existingPost.status === "FAILED" || canEdit;
+    // ─── Replacing the VIDEO is broader than editing the post ────────────────
+    // Owner 2026-07-30: a denied post must be re-uploadable, because "replace
+    // the video" is the whole point of a denial. `canEdit` cannot simply be
+    // widened — it also gates rescheduling, retargeting, the caption editor and
+    // the TikTok/Instagram settings forms, none of which a REJECTED post should
+    // expose. So this is its own predicate, used ONLY for the replace
+    // affordance and its panel.
+    //
+    // The server already permits it: PATCH /api/posts/[id]'s `editableStatuses`
+    // has included REJECTED all along, and a videoId change there rotates the
+    // review link through `syncReviewLinkForPost` (different video ⇒ new token,
+    // which is the owner's "re-copy the link"). Nothing new is being allowed
+    // server-side; the UI was simply never offering it.
+    const canReplaceVideo = canEdit || existingPost.status === "REJECTED";
     // Does a BRAND own approval on THIS post's campaign? Same rule as the
     // compose form's `brandApprovalManaged`, but read off the post's OWN
     // campaign (GET /api/posts/[id] returns `campaign.brandId`) rather than the
@@ -2342,26 +2445,25 @@ export function PlannerSlideout({
           </div>
         )}
 
-        {/* Rejection reason banner */}
-        {existingPost.status === "REJECTED" && (
-          <div className="rounded-xl bg-red-500/5 border border-red-500/30 p-4">
-            <div className="flex items-center gap-2 mb-1.5">
-              <div className="w-2 h-2 rounded-full bg-red-500" />
-              <span className="text-xs font-semibold text-red-600 dark:text-red-400">
-                Rejected by {existingPost.campaign?.name ?? "the brand"}
-              </span>
-            </div>
-            {existingPost.rejectionReason ? (
-              <p className="text-sm text-themed leading-relaxed whitespace-pre-wrap">
-                {existingPost.rejectionReason}
-              </p>
-            ) : (
-              <p className="text-xs text-themed-dim italic">
-                No reason provided.
-              </p>
-            )}
-          </div>
-        )}
+        {/* ─── Review outcome: decision + feedback + the way forward ────────
+            Replaces the old inline "Rejection reason" banner, which showed a
+            reason but no accepted state, no way to fix the video, and no way to
+            send it back. Same component the post detail page renders — see
+            ReviewOutcomePanel for why this is deliberately not duplicated. */}
+        <ReviewOutcomePanel
+          post={existingPost}
+          brandOwnsApproval={existingBrandApprovalManaged}
+          isResubmitting={isResubmitting}
+          onResubmit={handleResubmitForReview}
+          // Opens THIS surface's existing replace panel (below the video), so
+          // the affordance sits where a denied creator is actually looking
+          // instead of being reachable only from a control that a denied post
+          // does not render.
+          onReplaceVideo={() => setShowReplace(true)}
+        />
+        {/* Denied + video-replace open: the panel lives under the video preview
+            below, which is off-screen from the banner. Nothing else to do here
+            — `canReplaceVideo` (below) is what makes it render at all. */}
 
         {/* Publishing progress */}
         {isPublishing && (
@@ -2400,7 +2502,7 @@ export function PlannerSlideout({
             </div>
             <div className="px-3 py-2 border-t border-themed flex items-center justify-between">
               <p className="text-xs text-themed-dim truncate">{existingPost.video.filename}</p>
-              {canEdit && (
+              {canReplaceVideo && (
                 <button
                   onClick={() => setShowReplace(!showReplace)}
                   className="text-[10px] text-blue-500 hover:text-blue-400 transition-colors"
@@ -2433,7 +2535,7 @@ export function PlannerSlideout({
         )}
 
         {/* Video replace panel */}
-        {showReplace && canEdit && (
+        {showReplace && canReplaceVideo && (
           <div className="rounded-xl surface-secondary border border-themed p-4 space-y-3">
             <div className="flex gap-2">
               <button
@@ -3320,6 +3422,37 @@ export function PlannerSlideout({
     const formatContext = existingPost ? formatContextFor(existingPost) : null;
     return (
       <form onSubmit={handleSubmit} className="space-y-5">
+        {/* ─── Review outcome on a TARGET-LESS row ──────────────────────────
+            THIS BRANCH IS THE OWNER'S BUG, and it is why the same panel is
+            rendered twice rather than once.
+
+            `isBlankDraftMode` is `targets.length === 0` — nothing to do with
+            whether the post is real. A planner "+ Add" row that got a video and
+            had the approval toggle raised goes to PENDING_APPROVAL, gets a
+            review link, and can be DENIED — all while still having zero
+            targets. It therefore renders THIS form, not `renderExistingPost`,
+            so the denial banner that has lived down there since forever was
+            never on screen for it: the owner asked "where does it show up on
+            the post planner slide out?" and for his row the honest answer was
+            "nowhere".
+
+            The identical omission shipped green three times running (#1198,
+            #1199, #1201) because every fixture had targets. It renders here
+            now, and the tests fixture BOTH shapes.
+
+            `onReplaceVideo` is deliberately NOT passed: this form already has
+            the upload / Drive controls inline a few hundred pixels below, so
+            pointing at a second replace panel would be the duplication the
+            panel exists to avoid. */}
+        {existingPost && (
+          <ReviewOutcomePanel
+            post={existingPost}
+            brandOwnsApproval={!!existingPost.campaign?.brandId}
+            isResubmitting={isResubmitting}
+            onResubmit={handleResubmitForReview}
+          />
+        )}
+
         {/* Restored-draft banner — only when the draft is > 1 hour old.
             Fresh drafts (the common refresh-during-edit case) silently
             rehydrate without UI noise. */}
