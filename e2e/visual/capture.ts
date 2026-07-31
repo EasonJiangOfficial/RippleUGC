@@ -1115,6 +1115,30 @@ const SURFACES: Surface[] = [
     path: "/review/harness/credits-balance",
     settleMs: 300,
   },
+  {
+    // /editor/queue — the surface that had NO capture at all, which is why the
+    // `text-[var(--accent)]` contrast defect survived here after being caught
+    // and fixed on the marketplace board. The populated case is the one the
+    // contrast review is read from: it puts the rugc-code badge, the "Reference
+    // video" link, the "Footage ready" badge and the amber revision note in one
+    // frame, each against its own background.
+    slug: "editor-queue-populated",
+    path: "/review/harness/editor-queue?case=populated",
+    settleMs: 300,
+  },
+  {
+    slug: "editor-queue-empty",
+    path: "/review/harness/editor-queue?case=empty",
+    settleMs: 300,
+  },
+  {
+    // The failed-load banner. Captured because it is the one element on this
+    // page still coloured with a fixed Tailwind step rather than a theme token,
+    // so it is exactly where a light-theme contrast regression would reappear.
+    slug: "editor-queue-error",
+    path: "/review/harness/editor-queue?case=error",
+    settleMs: 300,
+  },
 ];
 
 /**
