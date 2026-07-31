@@ -312,7 +312,7 @@ describe("resubmitting a denied post clears the superseded decision", () => {
 
   it("nulls all four decision columns on the REJECTED → SCHEDULED re-queue", async () => {
     const res = await PATCH(
-      makeReq({ status: "SCHEDULED", creatorRequireApproval: true }),
+      makeReq({ resubmitForReview: true }),
       { params },
     );
     expect(res.status).toBe(200);
@@ -322,11 +322,14 @@ describe("resubmitting a denied post clears the superseded decision", () => {
     expect(data.reviewFeedback).toBeNull();
     expect(data.reviewDecidedVia).toBeNull();
     expect(data.reviewDecidedAt).toBeNull();
+    // The video ANCHOR joined them 2026-07-31 — left behind, it would make the
+    // NEXT resubmit compare against a verdict that has already been wiped.
+    expect(data.reviewDecidedVideoId).toBeNull();
   });
 
   it("returns the post to PENDING_APPROVAL, not straight to SCHEDULED", async () => {
     await PATCH(
-      makeReq({ status: "SCHEDULED", creatorRequireApproval: true }),
+      makeReq({ resubmitForReview: true }),
       { params },
     );
 
@@ -337,7 +340,7 @@ describe("resubmitting a denied post clears the superseded decision", () => {
 
   it("leaves the resubmitted post RELEASABLE — never the stranded shape", async () => {
     await PATCH(
-      makeReq({ status: "SCHEDULED", creatorRequireApproval: true }),
+      makeReq({ resubmitForReview: true }),
       { params },
     );
 
@@ -350,7 +353,7 @@ describe("resubmitting a denied post clears the superseded decision", () => {
 
   it("mints NO publish job while the post is held", async () => {
     await PATCH(
-      makeReq({ status: "SCHEDULED", creatorRequireApproval: true }),
+      makeReq({ resubmitForReview: true }),
       { params },
     );
 
@@ -359,7 +362,7 @@ describe("resubmitting a denied post clears the superseded decision", () => {
 
   it("does not touch the review token — rotation is reviewLinkVideoId's job alone", async () => {
     await PATCH(
-      makeReq({ status: "SCHEDULED", creatorRequireApproval: true }),
+      makeReq({ resubmitForReview: true }),
       { params },
     );
 
@@ -379,7 +382,7 @@ describe("resubmitting a denied post clears the superseded decision", () => {
     // Even with the creator flag forced false in the same request, the BRAND
     // branch of postNeedsApproval wins and the post stays held.
     await PATCH(
-      makeReq({ status: "SCHEDULED", creatorRequireApproval: false }),
+      makeReq({ resubmitForReview: true, creatorRequireApproval: false }),
       { params },
     );
 

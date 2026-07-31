@@ -201,8 +201,26 @@ describe("post detail page — a denied post shows its feedback and a way forwar
     expect(await screen.findByText("Replace Video")).toBeTruthy();
   });
 
-  it("resubmit PATCHes back to SCHEDULED and re-arms the creator hold", async () => {
-    stubFetch(basePayload({}));
+  /**
+   * A video the reviewer has NOT already decided on. `basePayload` has
+   * `video: null`, and a videoless post can no longer be resubmitted at all
+   * (there would be nothing for the reviewer to watch) — so a resubmit fixture
+   * has to attach one, and it must differ from `reviewDecidedVideoId`.
+   */
+  const REPLACED_VIDEO = {
+    video: {
+      id: "vid-2",
+      filename: "IMG_0111.MOV",
+      storagePath: "p/IMG_0111.MOV",
+      mimeType: "video/quicktime",
+      sizeBytes: "48234496",
+    },
+    videoId: "vid-2",
+    reviewDecidedVideoId: "vid-1",
+  };
+
+  it("resubmit PATCHes the explicit action, not a status move", async () => {
+    stubFetch(basePayload(REPLACED_VIDEO));
 
     render(<PostDetailPage />);
     fireEvent.click(await screen.findByTestId("review-outcome-resubmit"));
@@ -211,16 +229,52 @@ describe("post detail page — a denied post shows its feedback and a way forwar
       const patch = fetchCalls.find((c) => c.method === "PATCH");
       expect(patch).toBeDefined();
       const body = JSON.parse(patch!.body!);
-      expect(body.status).toBe("SCHEDULED");
-      // The column both release paths key on — without it the resubmitted post
-      // is stranded at PENDING_APPROVAL with no exit.
-      expect(body.creatorRequireApproval).toBe(true);
+      // 2026-07-31: `REJECTED -> SCHEDULED` left USER_TRANSITIONS, so sending a
+      // status here would 409. The route owns the hold AND the exit column
+      // (`creatorRequireApproval`), which is what stops the two copies of this
+      // control — here and in the planner slide-out — from drifting apart.
+      expect(body.resubmitForReview).toBe(true);
+      expect("status" in body).toBe(false);
+      expect("creatorRequireApproval" in body).toBe(false);
     });
   });
 
-  it("does NOT send creatorRequireApproval on a brand-gated post", async () => {
+  it("BLOCKS the resubmit while the decided video is still attached", async () => {
+    // The owner's "I just hit resubmit without doing anything and it worked".
     stubFetch(
       basePayload({
+        video: {
+          id: "vid-1",
+          filename: "IMG_0110.MOV",
+          storagePath: "p/IMG_0110.MOV",
+          mimeType: "video/quicktime",
+          sizeBytes: "48234496",
+        },
+        videoId: "vid-1",
+        reviewDecidedVideoId: "vid-1",
+      }),
+    );
+
+    render(<PostDetailPage />);
+    const button = await screen.findByTestId("review-outcome-resubmit");
+
+    // Disabled, VISIBLE, and the reason on screen — a control that silently
+    // vanishes reads as a bug.
+    expect(button).toBeDisabled();
+    expect(
+      screen.getByTestId("review-outcome-resubmit-blocked"),
+    ).toHaveTextContent(/replace the video/i);
+
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(fetchCalls.some((c) => c.method === "PATCH")).toBe(false);
+    });
+  });
+
+  it("still sends no creatorRequireApproval on a brand-gated post", async () => {
+    stubFetch(
+      basePayload({
+        ...REPLACED_VIDEO,
         campaign: {
           id: "camp-1",
           name: "Brand Campaign",

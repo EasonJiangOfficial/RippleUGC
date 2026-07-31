@@ -1,0 +1,15 @@
+-- ScheduledPost.reviewDecidedVideoId — WHICH video the recorded decision was about.
+--
+-- NULLABLE with NO DEFAULT, deliberately: a non-null default would have Postgres
+-- stamp every existing ScheduledPost row and retro-claim a decision on posts
+-- nobody ever reviewed (the same trap documented on `creatorRequireApproval` and
+-- `reviewFeedback`). NULL is the only honest value for a row with no decision.
+--
+-- NO FOREIGN KEY. This is a historical stamp, not a live relation: the Video it
+-- names may be deleted (replace-video detaches and the old row is reaped), and an
+-- FK would either block that delete or cascade the stamp away — both of which
+-- destroy the very fact the column exists to remember.
+--
+-- No backfill: production carries exactly one REJECTED row and one recorded
+-- decision, and inventing a videoId for it would be fabricating provenance.
+ALTER TABLE "ScheduledPost" ADD COLUMN "reviewDecidedVideoId" TEXT;

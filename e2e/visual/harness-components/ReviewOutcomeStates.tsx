@@ -15,6 +15,18 @@
  *                            slide out?" had the answer "nowhere".
  *   ?state=denied-no-note    denied with NO feedback — must say so rather than
  *                            leaving an empty area that reads as a load failure.
+ *   ?state=denied-same-video THE 2026-07-31 CASE: denied, and the creator has
+ *                            NOT replaced the video yet
+ *                            (`reviewDecidedVideoId` === the attached video).
+ *                            "Resubmit for review" must be DISABLED with the
+ *                            reason on screen — the owner's "I just hit
+ *                            resubmit without doing anything and it worked".
+ *                            Disabled, never hidden: a control that vanishes
+ *                            with no explanation reads as a bug.
+ *   ?state=denied-same-video-draft
+ *                            the same block on the TARGET-LESS row, because
+ *                            that branch is a different render path and has
+ *                            silently missed three fixes in a row.
  *   ?state=accepted          a RECORDED public-link approval: the Accepted tag,
  *                            with the reviewer's note alongside it.
  *   ?state=accepted-no-note  the same approval with no note.
@@ -56,12 +68,28 @@ const NOTE =
   "at 0:02 and drop the intro card. Everything after that is great.";
 
 /** TARGET-LESS states take the compose branch; that is the whole point. */
-const DRAFT_STATES = new Set(["denied-draft"]);
+const DRAFT_STATES = new Set(["denied-draft", "denied-same-video-draft"]);
+
+/** The video every fixture has attached. */
+const VIDEO_ID = "harness-video-1";
+
+/**
+ * States where the creator has NOT replaced the video yet — the anchor names
+ * the video that is still attached, so the resubmit must be refused.
+ */
+const SAME_VIDEO_STATES = new Set([
+  "denied-same-video",
+  "denied-same-video-draft",
+]);
 
 function fixture(state: string) {
   const denied = state.startsWith("denied");
   const accepted = state.startsWith("accepted");
-  const withNote = state === "denied" || state === "denied-draft" || state === "accepted";
+  const withNote =
+    state === "denied" ||
+    state === "denied-draft" ||
+    state === "accepted" ||
+    SAME_VIDEO_STATES.has(state);
   const isDraft = DRAFT_STATES.has(state);
 
   const status = denied ? "REJECTED" : "SCHEDULED";
@@ -83,13 +111,18 @@ function fixture(state: string) {
     reviewDecidedVia: state === "no-decision" ? null : "PUBLIC_LINK",
     reviewDecidedAt:
       state === "no-decision" ? null : new Date(Date.now() - 3600_000).toISOString(),
+    // WHICH video that decision was about. Equal to the attached video ⇒ the
+    // creator has changed nothing ⇒ the resubmit is refused. NULL everywhere
+    // else, which is the legacy/decision-superseded shape and stays allowed.
+    reviewDecidedVideoId: SAME_VIDEO_STATES.has(state) ? VIDEO_ID : null,
+    videoId: VIDEO_ID,
     approvalDecision: null,
     isBrandSponsored: false,
     scheduledAt: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString(),
     createdAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
     warmupScheduled: false,
     video: {
-      id: "harness-video-1",
+      id: VIDEO_ID,
       filename: "serum-routine-final.webm",
       sizeBytes: "104857600",
       mimeType: "video/webm",
@@ -144,12 +177,17 @@ function installStubFetch(state: string) {
       // Nothing leaves the browser — this stub is the only "server" in play.
       if (method === "PATCH") {
         const body = init?.body ? JSON.parse(String(init.body)) : {};
-        if (body.status === "SCHEDULED") {
+        // Mirrors the route: `resubmitForReview` is now the ONLY resubmit
+        // signal (REJECTED → SCHEDULED left USER_TRANSITIONS), it always lands
+        // at PENDING_APPROVAL, and it clears the whole prior decision INCLUDING
+        // the video anchor.
+        if (body.resubmitForReview === true) {
           post.status = "PENDING_APPROVAL";
           post.rejectionReason = null;
           post.reviewFeedback = null;
           post.reviewDecidedVia = null;
           post.reviewDecidedAt = null;
+          post.reviewDecidedVideoId = null;
           for (const t of post.targets) t.status = "PENDING_APPROVAL";
         }
       }

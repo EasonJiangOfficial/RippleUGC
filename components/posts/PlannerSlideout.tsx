@@ -210,6 +210,15 @@ interface ExistingPost {
    */
   reviewDecidedVia?: string | null;
   reviewDecidedAt?: string | null;
+  /**
+   * WHICH video that decision was about (`ScheduledPost.reviewDecidedVideoId`).
+   * Read ONLY through `lib/review-link/resubmit-gate.ts`, the same predicate
+   * `PATCH /api/posts/[id]` enforces — this is what makes "resubmit requires a
+   * new cut" one rule instead of two that drift.
+   */
+  reviewDecidedVideoId?: string | null;
+  /** Raw column alongside the joined `video` below; either may be present. */
+  videoId?: string | null;
   /** Latest decided ApprovalRecord (who/when), when one exists. */
   approvalDecision?: {
     status: string;
@@ -1197,7 +1206,29 @@ export function PlannerSlideout({
 
   const prevStatusRef = useRef(existingPost?.status);
   useEffect(() => {
-    if (!existingPost || !["PUBLISHING", "SCHEDULED"].includes(existingPost.status)) return;
+    // ── WHICH statuses keep a live stream open ──────────────────────────────
+    //
+    // Owner 2026-07-31, verbatim: "it updated but not instantly when the
+    // reviewer denied it".
+    //
+    // A post AWAITING REVIEW sits at PENDING_APPROVAL — which was not in this
+    // set, so at the exact moment a reviewer decided, this creator's slide-out
+    // had no EventSource open at all and could not have heard anything. That is
+    // half the bug; the other half is that no decision path published to the
+    // channel (fixed in lib/review-link/actions.ts).
+    //
+    // REJECTED is included as the LANDING status, not for what comes after it:
+    // a stream that closes the instant the status flips would race the refetch
+    // this handler kicks off, and a denied post is precisely the row a creator
+    // is about to act on (replace video → resubmit → back to PENDING_APPROVAL,
+    // which needs the stream open again).
+    if (
+      !existingPost ||
+      !["PUBLISHING", "SCHEDULED", "PENDING_APPROVAL", "REJECTED"].includes(
+        existingPost.status,
+      )
+    )
+      return;
 
     const eventSource = new EventSource(`/api/posts/${existingPost.id}/events`);
 
@@ -1450,29 +1481,27 @@ export function PlannerSlideout({
   // slide out and then resubmit the video, re-copy the link of the video and
   // send it again for review."
   //
-  // ONE PATCH, and it deliberately reuses the re-queue path that already exists
-  // rather than adding a "resubmit" endpoint. `REJECTED → SCHEDULED` is already
-  // the one move `USER_TRANSITIONS` permits off a rejected post; the route's
-  // `isRequeueToScheduled` branch then re-derives the hold through
-  // `postNeedsApproval` and (as of this change) clears the superseded decision.
+  // ONE PATCH, carrying ONE field: `{ resubmitForReview: true }`.
   //
-  // WHY `creatorRequireApproval: true` RIDES ALONG — and why it is safe.
-  // Without it a resubmitted post on an ungated campaign goes straight back to
-  // SCHEDULED and publishes with nobody having looked at it, which is the exact
-  // opposite of "send it again for review". Setting it routes the post back to
-  // PENDING_APPROVAL through the gate's CREATOR branch.
+  // ── WHAT THIS USED TO SEND, AND WHY IT WAS WRONG (owner, 2026-07-31) ──────
+  // It used to send `{ status: "SCHEDULED", creatorRequireApproval: true }` and
+  // lean on the SECOND field to make `postNeedsApproval` bounce the post back
+  // to PENDING_APPROVAL. The re-hold was therefore EMERGENT — a side effect of
+  // a flag the client chose to include — and the door it left open was the
+  // owner's second bug: any plain `{ status: "SCHEDULED" }` PATCH moved a
+  // DENIED post straight onto the schedule with nobody re-reviewing it.
   //
-  // It can only ever ADD a hold, never remove one: `postNeedsApproval` decides
-  // the BRAND branch first and never reads this column when a brand owns the
-  // campaign, and we never send `false` here. So this is not a route around a
-  // brand's gate.
-  //
-  // AND IT IS WHAT GUARANTEES AN EXIT. A post sitting at PENDING_APPROVAL with
-  // this column null is the stranded shape — `/self-approve` 404s on a null
-  // flag and the PATCH release path keys on the same column. Persisting `true`
-  // is precisely the predicate both exits require, so a post resubmitted this
-  // way is always releasable by its own creator. On a brand-gated campaign we
-  // send nothing and the brand's own approve path is the exit, as it must be.
+  // `REJECTED → SCHEDULED` is no longer in `USER_TRANSITIONS` at all. The route
+  // now owns all three rules, so the client cannot get them wrong and a crafted
+  // request cannot skip them:
+  //   1. it REFUSES (409) unless the video actually changed — the button below
+  //      is disabled with the same predicate, so this is the backstop;
+  //   2. it lands the post at PENDING_APPROVAL unconditionally;
+  //   3. it guarantees an exit from that hold — persisting
+  //      `creatorRequireApproval: true` itself when no brand owns the gate
+  //      (a row parked at PENDING_APPROVAL with that column null is the
+  //      stranded shape: /self-approve 404s on it), and writing nothing when a
+  //      brand does, so the brand's /approve stays the only door.
   const handleResubmitForReview = async () => {
     if (!existingPost || isResubmitting) return;
     setIsResubmitting(true);
@@ -1481,10 +1510,7 @@ export function PlannerSlideout({
       const res = await fetch(`/api/posts/${existingPost.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          status: "SCHEDULED",
-          ...(brandGated ? {} : { creatorRequireApproval: true }),
-        }),
+        body: JSON.stringify({ resubmitForReview: true }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));

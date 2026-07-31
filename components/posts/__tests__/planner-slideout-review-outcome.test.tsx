@@ -233,7 +233,7 @@ describe.each(BRANCHES)("denied post — %s", (_label, withTargets) => {
     ).toBeInTheDocument();
   });
 
-  it("resubmit PATCHes back to SCHEDULED and re-arms the creator hold", async () => {
+  it("resubmit PATCHes the explicit action, not a status move", async () => {
     stubFetch(makePost(withTargets));
     render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
 
@@ -245,16 +245,21 @@ describe.each(BRANCHES)("denied post — %s", (_label, withTargets) => {
       );
       expect(patch).toBeDefined();
       const body = JSON.parse(patch!.body!);
-      expect(body.status).toBe("SCHEDULED");
-      // The column that guarantees the resubmitted post is releasable again —
-      // `/self-approve` 404s on a null flag, which is the stranded shape.
-      expect(body.creatorRequireApproval).toBe(true);
+      // 2026-07-31. This used to send `{ status: "SCHEDULED",
+      // creatorRequireApproval: true }` and lean on the SECOND field to make
+      // the gate re-hold the post — an EMERGENT re-hold that any caller could
+      // skip by omitting it, which is how a denied post could land straight
+      // back on the schedule. `REJECTED -> SCHEDULED` has since left
+      // USER_TRANSITIONS, and the route owns both the hold and the exit column.
+      expect(body.resubmitForReview).toBe(true);
+      expect("status" in body).toBe(false);
+      expect("creatorRequireApproval" in body).toBe(false);
     });
   });
 });
 
 describe("a BRAND-gated denied post", () => {
-  it("resubmit does NOT send creatorRequireApproval — a creator can never touch a brand's gate", async () => {
+  it("resubmit still sends no creatorRequireApproval — a creator can never touch a brand's gate", async () => {
     stubFetch(
       makePost(true, {
         campaign: {
@@ -273,7 +278,11 @@ describe("a BRAND-gated denied post", () => {
       const patch = fetchCalls.find((c) => c.method === "PATCH");
       expect(patch).toBeDefined();
       const body = JSON.parse(patch!.body!);
-      expect(body.status).toBe("SCHEDULED");
+      // Byte-identical to the own-campaign payload now: the client no longer
+      // decides anything about the hold, so it cannot get the brand case wrong.
+      // The ROUTE reads the campaign's raw gate columns and writes the creator
+      // exit column only when no brand owns the gate.
+      expect(body.resubmitForReview).toBe(true);
       expect("creatorRequireApproval" in body).toBe(false);
     });
   });

@@ -57,6 +57,7 @@ import { prisma } from "@/lib/prisma";
 import { handleApprovalDecision } from "@/lib/messaging";
 import { normalizeRejectReason } from "@/lib/messaging/decision";
 import { createNotification } from "@/lib/notification-service";
+import { publishPostEvent } from "@/lib/redis-pubsub";
 import {
   REVIEW_DECIDED_VIA_PUBLIC_LINK,
   REVIEW_LINK_ACTOR_NAME,
@@ -133,6 +134,11 @@ export async function applyReviewLinkDecision(
       reviewDecidedVia: true,
       // The CREATOR, for the in-app denial notification below.
       userId: true,
+      // WHICH VIDEO this decision is about — stamped alongside the provenance
+      // below. Read here rather than derived later so the stamp records the
+      // video that was attached when the reviewer decided, and so the stamp's
+      // own `where` can PIN to it (see there).
+      videoId: true,
     },
   });
   if (!current) {
@@ -215,8 +221,13 @@ export async function applyReviewLinkDecision(
       reviewLinkRevokedAt: null,
       // Expiry, evaluated by the DB against the same statement.
       reviewLinkExpiresAt: { gt: stampedAt },
-      // A row whose video was detached has nothing to publish.
-      videoId: { not: null },
+      // A row whose video was detached has nothing to publish — AND, when we
+      // read a video above, the stamp is PINNED to that exact id. Pinning is
+      // strictly stronger than `not: null` and it is what makes
+      // `reviewDecidedVideoId` below provably the video this decision was
+      // about: if the creator swapped the cut between our read and this write,
+      // this matches 0 rows and we refuse rather than stamping the wrong id.
+      videoId: current.videoId != null ? current.videoId : { not: null },
       // PER-POST kill switch: `false` means "never link this one". null/true
       // are both allowed, so this cannot be written as `not: false` (SQL
       // `NOT (col = false)` is UNKNOWN for NULL and would wrongly exclude it).
@@ -227,6 +238,18 @@ export async function applyReviewLinkDecision(
     data: {
       reviewDecidedVia: REVIEW_DECIDED_VIA_PUBLIC_LINK,
       reviewDecidedAt: stampedAt,
+      // WHICH VIDEO was decided on, in the SAME atomic statement as the
+      // provenance — on BOTH decisions, approve and deny alike, because both
+      // directions need the anchor:
+      //   DENY    → resubmit is refused until this differs from the attached
+      //             video ("I just hit resubmit without doing anything and it
+      //             worked" — lib/review-link/resubmit-gate.ts);
+      //   APPROVE → swapping the video afterwards supersedes the approval and
+      //             re-holds the post, instead of publishing an unreviewed cut
+      //             under a stamp that describes a video that is gone.
+      // The `where` above pins `videoId` to this same id, so this can never
+      // record a video other than the one the reviewer actually decided on.
+      reviewDecidedVideoId: current.videoId,
       // The reviewer's note rides WITH the provenance, in the same statement,
       // for both decisions. Three consequences, all wanted:
       //   - a note can never be on a row without the decision that carried it;
@@ -303,6 +326,7 @@ export async function applyReviewLinkDecision(
       data: {
         reviewDecidedVia: null,
         reviewDecidedAt: null,
+        reviewDecidedVideoId: null,
         reviewFeedback: null,
       },
     });
@@ -437,6 +461,41 @@ export async function applyReviewLinkDecision(
     where: { id: postId },
     select: { status: true, rejectionReason: true },
   });
+
+  // ── Push the new status to anyone watching the post LIVE ────────────────
+  //
+  // Owner 2026-07-31, verbatim: "it updated but not instantly when the reviewer
+  // denied it". Two independent reasons, and this is the second of them: NO
+  // decision path in this module ever published to the post's Redis channel, so
+  // `GET /api/posts/[id]/events` — which does nothing but relay
+  // `post-events:<id>` — had nothing to relay. The creator's screen only caught
+  // up on a manual reload. (The first reason is that the creator's slide-out
+  // did not even OPEN the stream for a post at PENDING_APPROVAL; fixed in
+  // components/posts/PlannerSlideout.tsx.)
+  //
+  // `publishPostEvent` is the SAME helper every other status writer uses — the
+  // PATCH route, the worker's publish path. A second pub/sub mechanism next to
+  // it would be one more thing to keep in lockstep with the subscriber.
+  //
+  // AFTER the decision has committed, and NEVER able to undo it. The decision
+  // is already durable at this point; a Redis outage must degrade to "the page
+  // refreshes a bit later", never to a 500 on a decision that actually landed.
+  // `publishPostEvent` already swallows its own errors, and this catch is the
+  // belt to that braces — it is what makes the guarantee independent of that
+  // helper's internals.
+  //
+  // Deliberately NOT reached by the idempotent-replay returns above: nothing
+  // changed on a replay, so there is no event, and a subscriber must not be
+  // told a decision happened twice.
+  try {
+    publishPostEvent(postId, {
+      status:
+        after?.status ?? (decision === "APPROVED" ? "SCHEDULED" : "REJECTED"),
+    });
+  } catch {
+    // Non-critical side effect on a committed decision — same rule as the
+    // notifications above.
+  }
 
   return {
     ok: true,

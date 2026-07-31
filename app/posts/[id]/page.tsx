@@ -139,6 +139,15 @@ interface PostData {
    */
   readonly reviewDecidedVia?: string | null;
   readonly reviewDecidedAt?: string | null;
+  /**
+   * WHICH video that decision was about (`ScheduledPost.reviewDecidedVideoId`).
+   * Read ONLY through `lib/review-link/resubmit-gate.ts` — the same predicate
+   * `PATCH /api/posts/[id]` enforces, so the disabled button and the 409 can
+   * never disagree.
+   */
+  readonly reviewDecidedVideoId?: string | null;
+  /** Raw column, alongside the joined `video` below; either may be present. */
+  readonly videoId?: string | null;
   /** Latest decided ApprovalRecord (who/when) — owner-only, from the GET. */
   readonly approvalDecision?: {
     readonly status: string;
@@ -546,15 +555,24 @@ export default function PostDetailPage() {
   // Stop polling once the *post* reaches a terminal status (see
   // TERMINAL_POST_STATUSES — the post is the authoritative done signal).
   //   - PUBLISHING  → fast cadence so the progress bar advances live
-  //   - SCHEDULED → slow cadence; just waiting for the worker to pick the
-  //     post up, so a heavy 2.5s poll would be wasteful
+  //   - SCHEDULED / PENDING_APPROVAL → slow cadence; just waiting for someone
+  //     else to act (the worker, or a reviewer), so a heavy 2.5s poll would be
+  //     wasteful
   //   - terminal post status → no polling
+  //
+  // PENDING_APPROVAL added 2026-07-31. This page has no SSE — polling IS its
+  // live-update mechanism — and a post AWAITING REVIEW was in neither arm, so
+  // it polled at no cadence at all: when a reviewer denied the video the page
+  // simply never noticed, which is the detail-page half of the owner's "it
+  // updated but not instantly when the reviewer denied it". REJECTED stays
+  // terminal (above) and correctly stops the loop once the verdict lands —
+  // nothing further arrives on a denied post without the creator acting.
   const pollIntervalMs: number | null =
     !post || TERMINAL_POST_STATUSES.has(post.status)
       ? null
       : post.status === "PUBLISHING"
         ? PUBLISH_POLL_INTERVAL_MS
-        : post.status === "SCHEDULED"
+        : post.status === "SCHEDULED" || post.status === "PENDING_APPROVAL"
           ? WAITING_POLL_INTERVAL_MS
           : null;
 
@@ -653,19 +671,16 @@ export default function PostDetailPage() {
   // SAME endpoint with the SAME body — see `handleResubmitForReview` there for
   // the full reasoning. The short version:
   //
-  //   * `REJECTED → SCHEDULED` is the one move USER_TRANSITIONS allows off a
-  //     rejected post; the route's re-queue branch re-derives the hold through
-  //     `postNeedsApproval` and clears the superseded decision.
-  //   * `creatorRequireApproval: true` rides along ONLY when no brand owns the
-  //     campaign. It can only ADD a hold (the gate decides the brand branch
-  //     first and never reads this column when a brand owns the campaign, and
-  //     we never send `false`), so it is not a route around a brand's gate.
-  //   * It is also what guarantees an EXIT: a row parked at PENDING_APPROVAL
-  //     with this column null is the stranded shape — `/self-approve` 404s on a
-  //     null flag. Persisting `true` is exactly the predicate the release paths
-  //     require, so a post resubmitted this way is always releasable by its own
-  //     creator. On a brand campaign we send nothing and the brand's approve
-  //     path is the exit.
+  //   * `resubmitForReview: true` is now the ONLY way out of REJECTED —
+  //     `USER_TRANSITIONS.REJECTED` is `[]`, so a plain `{ status: "SCHEDULED" }`
+  //     can no longer launder a denied post onto the schedule (owner
+  //     2026-07-31: "if a reviewer denied it, it shouldnt be allowed to be
+  //     scheduled").
+  //   * The ROUTE owns all three rules — refuse unless the video changed, land
+  //     at PENDING_APPROVAL unconditionally, and persist the exit column
+  //     (`creatorRequireApproval: true`) itself whenever no brand owns the gate.
+  //     The client no longer decides any of them, which is what stops the two
+  //     copies of this control from drifting apart.
   const handleResubmitForReview = useCallback(async () => {
     if (!post || isResubmitting) return;
     setIsResubmitting(true);
@@ -674,10 +689,7 @@ export default function PostDetailPage() {
       const res = await fetch(`/api/posts/${post.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          status: "SCHEDULED",
-          ...(brandGated ? {} : { creatorRequireApproval: true }),
-        }),
+        body: JSON.stringify({ resubmitForReview: true }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));

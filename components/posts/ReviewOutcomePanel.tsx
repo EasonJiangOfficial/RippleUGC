@@ -53,6 +53,7 @@ import {
   reviewerFeedbackFor,
   type ApprovalDecisionInput,
 } from "@/lib/review-link/decision-record";
+import { resubmitGateFor } from "@/lib/review-link/resubmit-gate";
 
 export interface ReviewOutcomePanelPost {
   readonly status: string;
@@ -70,6 +71,19 @@ export interface ReviewOutcomePanelPost {
    * brand relationship.
    */
   readonly isBrandSponsored?: boolean;
+  /**
+   * The currently attached video. BOTH shapes are read (see
+   * `lib/review-link/resubmit-gate.ts`): the raw column and the joined object
+   * are both present on `GET /api/posts/[id]`, and the planner's optimistic
+   * rows carry only one of them.
+   */
+  readonly videoId?: string | null;
+  readonly video?: { readonly id?: string | null } | null;
+  /**
+   * WHICH video the recorded decision was about
+   * (`ScheduledPost.reviewDecidedVideoId`). Drives the resubmit gate below.
+   */
+  readonly reviewDecidedVideoId?: string | null;
 }
 
 export interface ReviewOutcomePanelProps {
@@ -109,6 +123,19 @@ export function ReviewOutcomePanel({
   const outcome = recordedReviewDecision(post);
   const feedback = reviewerFeedbackFor(post);
   const isDenied = post.status === "REJECTED";
+
+  // ── May this be sent back yet? ───────────────────────────────────────────
+  //
+  // Owner 2026-07-31: "right now I just hit resubmit without doing anything and
+  // it worked". `PATCH /api/posts/[id]` is the authority and 409s; this is the
+  // same predicate, run early, so the creator is TOLD instead of refused.
+  //
+  // DISABLED, NOT HIDDEN, and the reason is rendered beside it. A button that
+  // silently vanishes reads as a bug — the owner has objected to exactly that
+  // before. A greyed button with "Replace the video first" next to it reads as
+  // an instruction, and it keeps the Replace video control (which is the thing
+  // to do next) sitting right alongside it.
+  const resubmitGate = resubmitGateFor(post);
 
   // Nothing recorded, nothing written, and nothing to do: render nothing rather
   // than an empty panel. This is the case for the overwhelming majority of
@@ -253,7 +280,8 @@ export function ReviewOutcomePanel({
             <button
               type="button"
               onClick={onResubmit}
-              disabled={isResubmitting}
+              disabled={isResubmitting || !resubmitGate.allowed}
+              title={resubmitGate.allowed ? undefined : resubmitGate.reason}
               data-testid="review-outcome-resubmit"
               className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
             >
@@ -271,11 +299,25 @@ export function ReviewOutcomePanel({
               {isResubmitting ? "Sending…" : "Resubmit for review"}
             </button>
           )}
-          <span className="text-xs text-themed-dim">
-            {brandOwnsApproval
-              ? "Goes back to the brand for a decision."
-              : "Goes back to Pending approval — share the review link again."}
-          </span>
+          {/* The refusal, in words, next to the control it disables. Replaces
+              the "what happens next" line rather than sitting under it: while
+              the resubmit is blocked, what happens next is not yet true, and
+              two sentences competing for the same slot is how a creator ends up
+              reading the wrong one. */}
+          {resubmitGate.allowed ? (
+            <span className="text-xs text-themed-dim">
+              {brandOwnsApproval
+                ? "Goes back to the brand for a decision."
+                : "Goes back to Pending approval — share the review link again."}
+            </span>
+          ) : (
+            <span
+              data-testid="review-outcome-resubmit-blocked"
+              className="text-xs text-amber-700 dark:text-amber-400"
+            >
+              {resubmitGate.reason}
+            </span>
+          )}
         </div>
       )}
     </div>
