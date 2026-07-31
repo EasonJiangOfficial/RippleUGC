@@ -2814,6 +2814,9 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         /* job may be gone/active — publishJobId mismatch guard aborts it */
       }
     }
+    // Set only when the rollback below actually WON its compare-and-set, so the
+    // response body and the SSE event never announce a release that was undone.
+    let releaseRolledBack = false;
     if (releaseEligible) {
       try {
         await postQueue.add(
@@ -2832,22 +2835,102 @@ async function patchHandler(req: NextRequest, { params }: Params) {
           userId!,
         );
       } catch (err) {
-        // Enqueue failed — roll the row back to PENDING_APPROVAL (scoped to the
-        // job we just minted) so the post isn't stranded SCHEDULED with a phantom
-        // publishJobId. The promoted targets stay SCHEDULED, but a held post can
-        // still be re-released by re-saving; leaving them is harmless (the worker
-        // only acts on the parent status). Logged, never thrown.
-        await prisma.scheduledPost.updateMany({
+        // Enqueue failed — UNDO THE WHOLE RELEASE, not just its status. Logged,
+        // never thrown.
+        //
+        // What this restores, and why each piece has to come back together:
+        //
+        //  • `status` → PENDING_APPROVAL and `publishJobId` → null, so the post
+        //    isn't stranded SCHEDULED with a phantom job id.
+        //  • `creatorRequireApproval` → its PRE-RELEASE value. THIS IS THE ONE
+        //    THE FIRST VERSION MISSED, and leaving it out did not merely make
+        //    the rollback incomplete — it made the resulting row UNREACHABLE.
+        //    The parent write far above has already committed the falling edge
+        //    (`false`); that write is what triggered this release. Restoring
+        //    only the status therefore produced
+        //    `(PENDING_APPROVAL, creatorRequireApproval = false)`, and NO
+        //    in-app path can act on that tuple: `selfHeld` in
+        //    components/posts/PlannerSlideout.tsx is
+        //    `status === "PENDING_APPROVAL" && creatorRequireApproval === true`,
+        //    so neither the toggle nor the release control renders (and
+        //    `canEdit` is false); POST /api/posts/[id]/self-approve 404s on
+        //    `creatorRequireApproval !== true`; and re-arming the toggle needs
+        //    a `false → true` rising edge the creator can no longer perform.
+        //    Only the public review link (which gates purely on
+        //    `status === PENDING_APPROVAL`) could still free the row, and it is
+        //    undiscoverable in-app and may be revoked or expired. The old
+        //    comment here claimed "a held post can still be re-released by
+        //    re-saving" — it could not.
+        //
+        //    `post.creatorRequireApproval` (the top-of-handler read), NOT a
+        //    hardcoded `true`: `isCampaignChangeOffHeld` also reaches this block
+        //    with a post that carries NO creator flag, and inventing one there
+        //    would fabricate a self-hold the creator never set — handing them a
+        //    /self-approve door onto a hold that was not theirs.
+        //
+        // NOT restored, deliberately: `scheduledAt`. A passed-due release
+        // buffers it 5 minutes forward; the row is held again now, and the next
+        // successful release recomputes the buffer from whatever is persisted,
+        // so the committed value stays accurate rather than being rewound.
+        //
+        // Scoped to the job we just minted, so a worker/approve that moved the
+        // row in the meantime is never clobbered. `count` tells us whether the
+        // CAS won, and EVERYTHING below is conditional on it.
+        const rolledBack = await prisma.scheduledPost.updateMany({
           where: { id, status: "SCHEDULED", publishJobId: releaseJobId },
-          data: { status: "PENDING_APPROVAL", publishJobId: null },
+          data: {
+            status: "PENDING_APPROVAL",
+            publishJobId: null,
+            creatorRequireApproval: post.creatorRequireApproval,
+          },
         });
+        if (rolledBack.count > 0) {
+          // Demote the targets this release promoted — the exact inverse of the
+          // promote above (`PENDING_APPROVAL → SCHEDULED`), so the
+          // `status: "SCHEDULED"` filter keeps a PUBLISHING/PUBLISHED target
+          // untouched (resetting a PUBLISHED target is the #1199 F5-A
+          // double-post shape).
+          //
+          // The old comment called leaving them SCHEDULED "harmless (the worker
+          // only acts on the parent status)". That is TRUE of the worker today
+          // — worker/index.ts holds on `post.status === "PENDING_APPROVAL"`
+          // before it ever reaches the per-target claim, lib/posts/
+          // recover-scheduled.ts re-enqueues only SCHEDULED PARENTS, and every
+          // retry/recovery sweep claims a FAILED or PUBLISHING target, never a
+          // SCHEDULED one. But it is an unenforced invariant riding on every
+          // future reader of PostTarget.status, the per-account status is
+          // rendered in the planner, and the path this block says it mirrors
+          // (handleApprovalDecision, lib/messaging/index.ts) never has the
+          // problem at all because it promotes targets only AFTER the enqueue
+          // succeeds. Demoting costs one scoped updateMany and removes the
+          // divergence instead of documenting it.
+          //
+          // Only when the parent CAS won: if it lost, the row belongs to
+          // another writer and its targets are that writer's business.
+          await prisma.postTarget.updateMany({
+            where: { scheduledPostId: id, status: "SCHEDULED" },
+            data: { status: "PENDING_APPROVAL" },
+          });
+          // `updated` was adopted from the (now reverted) release row, so
+          // re-derive it from what we actually wrote — otherwise the response
+          // body and the SSE event both report a release that no longer exists.
+          updated = {
+            ...updated,
+            status: "PENDING_APPROVAL",
+            publishJobId: null,
+            creatorRequireApproval: post.creatorRequireApproval,
+          };
+          releaseRolledBack = true;
+        }
         console.error(
           `[posts] release enqueue failed for ${id}; reset to PENDING_APPROVAL (retryable):`,
           err,
         );
       }
     }
-    publishPostEvent(id, { status: "SCHEDULED" });
+    publishPostEvent(id, {
+      status: releaseRolledBack ? "PENDING_APPROVAL" : "SCHEDULED",
+    });
   }
 
   // A held (re-entered PENDING_APPROVAL) post never enqueues a publish job —

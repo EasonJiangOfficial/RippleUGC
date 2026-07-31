@@ -48,7 +48,34 @@ const POST_ID = "harness-post-held";
  *
  * All three mount the existing-post view, so they need `existingPostId`.
  */
-const EXISTING_STATES = new Set(["existing-off", "existing-on", "held"]);
+const EXISTING_STATES = new Set([
+  "existing-off",
+  "existing-on",
+  "held",
+  "draft-off",
+  "draft-on",
+]);
+
+/**
+ * States added 2026-07-30 (round 3 of the SAME owner bug) for the shape that
+ * actually broke: a planner-created draft row with ZERO TARGETS.
+ *
+ *   ?state=draft-off  the owner's post, verbatim — a real ScheduledPost whose
+ *                     `creatorRequireApproval` column is null. A target-less row
+ *                     takes the `isBlankDraftMode` branch and renders the
+ *                     COMPOSE form, so the control on screen is the compose
+ *                     toggle. It must read OFF. It rendered ON through #1198 and
+ *                     #1199 — the toggle was local state with no writer but the
+ *                     user's click, so it could never agree with the row.
+ *   ?state=draft-on   the same draft with the column persisted true: toggle ON,
+ *                     "Post now" locked out, and the schedule field relabelled
+ *                     "Publish no earlier than".
+ *
+ * These are the states that must be SEEN. Every earlier capture fixtured a
+ * post with targets, which is why two rounds of screenshots looked correct
+ * while the reported surface stayed broken.
+ */
+const DRAFT_STATES = new Set(["draft-off", "draft-on"]);
 
 function jsonResponse(body: unknown, status = 200): Response {
   return { ok: status < 400, status, json: async () => body } as unknown as Response;
@@ -79,8 +106,18 @@ function heldPost(state: string) {
   // (for existing-on) the flag persisted true. `brandId: null` on the campaign
   // is what lets the toggle render — a brand-owned campaign hides it, because
   // there the brand's setting decides and the flag is never read.
-  const scheduled = state === "existing-off" || state === "existing-on";
+  const isDraft = DRAFT_STATES.has(state);
+  // `draft-on` is a HELD draft (the flag is persisted true, so the row sits at
+  // PENDING_APPROVAL — that is what the PATCH route does on the rising edge).
+  const scheduled =
+    state === "existing-off" || state === "existing-on" || state === "draft-off";
   const status = scheduled ? "SCHEDULED" : "PENDING_APPROVAL";
+  const flag =
+    state === "draft-off"
+      ? // The owner's row verbatim: the column was NEVER written. `null` and
+        // `false` both mean "no hold", and `null` is what production holds.
+        null
+      : state !== "existing-off";
   return {
     id: POST_ID,
     description:
@@ -105,18 +142,23 @@ function heldPost(state: string) {
       color: "#6366f1",
       brandId: null,
     },
-    creatorRequireApproval: state !== "existing-off",
-    targets: [
-      {
-        id: "target-1",
-        status,
-        publishedAt: null,
-        viewCount: null,
-        platformPostId: null,
-        connectedAccount: IG_ACCOUNT,
-        metrics: null,
-      },
-    ],
+    creatorRequireApproval: flag,
+    // ZERO targets for the draft states — that emptiness is precisely what
+    // routes the slide-out into the compose form, and it is the case no
+    // previous fixture covered.
+    targets: isDraft
+      ? []
+      : [
+          {
+            id: "target-1",
+            status,
+            publishedAt: null,
+            viewCount: null,
+            platformPostId: null,
+            connectedAccount: IG_ACCOUNT,
+            metrics: null,
+          },
+        ],
     totalViews: 0,
     revenue: null,
     logs: [],
