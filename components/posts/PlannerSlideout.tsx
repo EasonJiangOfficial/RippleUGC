@@ -715,7 +715,8 @@ export function PlannerSlideout({
   // edits scheduledAt after clicking Post now.
   const [postNowMode, setPostNowMode] = useState(false);
   /**
-   * "Require approval before publishing" — the creator's own pre-publish hold.
+   * "Require approval before publishing" — the creator's own pre-publish hold,
+   * for a post that DOES NOT EXIST YET.
    *
    * DEFAULT ON, and this `useState(true)` is the ONLY place that default lives.
    * Owner directive 2026-07-29: a creator on an open campaign is still working
@@ -727,14 +728,48 @@ export function PlannerSlideout({
    * blank-draft creator, the Drive batch import, AddToPlannerSlideout, and
    * every script post through those same routes with no human standing by to
    * release anything.
+   *
+   * ⚠️ NEVER read this directly for a post that already exists — read
+   * `effectiveRequireApproval` below. This state has exactly one writer (the
+   * new-post branch of `handleRequireApprovalChange`) and is reset to `true` by
+   * the open-effect, so it can only ever describe a brand-new compose session.
    */
   const [requireApproval, setRequireApproval] = useState(true);
   /**
-   * Will THIS submit actually be held? The toggle alone is not enough — on a
+   * ─── The SINGLE source of truth for the creator hold ──────────────────────
+   *
+   * Owner bug, reported THREE times (#1198, #1199, and again on 2026-07-30):
+   * the composer's toggle rendered ON regardless of what the row actually
+   * stored, because `requireApproval` above had no writer other than the user's
+   * click. Opening the slide-out on a post the planner had already created
+   * therefore showed green while the column said `null` — and the review page
+   * correctly reported "no approval needed". The control and the data were two
+   * different things wearing the same label.
+   *
+   * They are now ONE thing. Whenever a row exists, the PERSISTED column decides
+   * what every consumer sees and sends — the toggle's `checked`, the "Publish
+   * no earlier than" relabel, the Post Now lock-out, and the submit body. The
+   * local default-ON state is consulted ONLY for a post that has no row yet.
+   *
+   * `null` and `false` both mean "no hold" (see `creatorRequireApproval` in
+   * prisma/schema.prisma), so `=== true` is the only correct read — the same
+   * comparison lib/approval/gate.ts, /self-approve, and the existing-post
+   * toggle all make.
+   *
+   * Deriving rather than syncing-with-an-effect is deliberate: there is no
+   * render in which a stale local value can be observed, so the regression
+   * cannot come back through a missed dependency or an effect ordering change.
+   */
+  const persistedRequireApproval: boolean | null = existingPost
+    ? existingPost.creatorRequireApproval === true
+    : null;
+  const effectiveRequireApproval = persistedRequireApproval ?? requireApproval;
+  /**
+   * Will THIS post actually be held? The toggle alone is not enough — on a
    * brand-owned campaign the flag is inert (the brand's setting wins), so the
    * schedule copy and the Post Now lock-out must key off both.
    */
-  const creatorHoldActive = requireApproval && !brandApprovalManaged;
+  const creatorHoldActive = effectiveRequireApproval && !brandApprovalManaged;
   // (hidden: auto-warmup feature disabled in UI — Record Warmup confirm modal removed)
   // const [showRecordConfirm, setShowRecordConfirm] = useState(false);
 
@@ -864,6 +899,12 @@ export function PlannerSlideout({
     setInstagramSettingsByAccount({});
     setPersistedVideoId(null);
     setPersistedVideoFilename(null);
+    // Back to the default-ON new-post state. Without this, a slide-out instance
+    // reused for a second compose session inherits whatever the previous one was
+    // left on. It cannot leak into an EXISTING post either way —
+    // `effectiveRequireApproval` ignores this state once a row is loaded — but a
+    // brand-new post must always start from the documented default.
+    setRequireApproval(true);
     setShowRestoredBanner(false);
     setRestoredAt(null);
     setNeedsReattachVideo(false);
@@ -1423,6 +1464,34 @@ export function PlannerSlideout({
     } finally {
       setIsSavingRequireApproval(false);
     }
+  };
+
+  /**
+   * The ONE onChange behind BOTH renderings of the creator hold.
+   *
+   * A post that already exists persists immediately, through
+   * `handleToggleRequireApproval` above — there is deliberately no second PATCH
+   * implementation here. That matters most for the shape the owner actually
+   * hit: a planner-created draft row (targets 0) renders the COMPOSE form, so
+   * before this change the only control on screen was the local-state one, and
+   * flipping it then closing the slide-out without pressing Schedule threw the
+   * change away silently.
+   *
+   * The server handles a flag-only PATCH on a target-less draft correctly in
+   * both directions: raising it holds the row (nothing to demote, no job to
+   * cancel), and dropping it releases the row WITHOUT minting a publish job —
+   * `releaseEligible` in PATCH /api/posts/[id] requires `targets > 0`, so a
+   * draft just drops the hold.
+   *
+   * A post with no row yet has nothing to PATCH; it writes local state, and the
+   * submit body carries the value.
+   */
+  const handleRequireApprovalChange = (next: boolean) => {
+    if (existingPost) {
+      void handleToggleRequireApproval(next);
+      return;
+    }
+    setRequireApproval(next);
   };
 
   // ─── Retry single target handler ──────────────────────────────────────────
@@ -2049,7 +2118,7 @@ export function PlannerSlideout({
             // carries no flag the server would ignore anyway.
             ...(brandApprovalManaged
               ? {}
-              : { creatorRequireApproval: requireApproval }),
+              : { creatorRequireApproval: effectiveRequireApproval }),
             // Only send tiktokSettings if any TikTok account is selected.
             // Each entry is keyed by connectedAccountId; the backend validates
             // every TIKTOK accountId has a matching entry.
@@ -2734,13 +2803,17 @@ export function PlannerSlideout({
             the route refuses a release with 403 — so the control would do
             nothing at best and mislead at worst.
 
-            `checked` reads the PERSISTED column, never the compose form's
-            default-ON `requireApproval` state. testId is distinct from the
-            compose toggle's so a test cannot pass by finding the wrong one. */}
+            `checked` and `onChange` are the SAME expressions the compose form
+            uses — `effectiveRequireApproval` (which is the persisted column
+            verbatim whenever a row exists) and `handleRequireApprovalChange`.
+            One concept, one source of truth, two placements; the split that let
+            the two controls disagree is gone. testId stays distinct from the
+            compose toggle's so a test cannot pass by finding the wrong one, and
+            the two are in mutually exclusive render branches anyway. */}
         {canEdit && !existingBrandApprovalManaged && (
           <Toggle
-            checked={existingPost.creatorRequireApproval === true}
-            onChange={handleToggleRequireApproval}
+            checked={effectiveRequireApproval}
+            onChange={handleRequireApprovalChange}
             disabled={isSavingRequireApproval}
             tone="emerald"
             testId="existing-creator-require-approval-toggle"
@@ -3952,9 +4025,20 @@ export function PlannerSlideout({
         </div>
 
         {/* ─── Require approval — the creator's own pre-publish hold ──────────
-            ON BY DEFAULT (see the `requireApproval` useState). The post is held
+            ON BY DEFAULT for a post that does not exist yet. The post is held
             at "Pending approval" with no publish job until it is released,
             either here in the app or by whoever holds its review link.
+
+            `checked` is `effectiveRequireApproval`, NOT the raw `requireApproval`
+            state: this form also renders for a planner-created DRAFT row
+            (`isBlankDraftMode` — a real ScheduledPost with no targets yet), and
+            that row has a persisted column. Reading the local default-ON state
+            there is the owner's three-times-reported bug — the control showed
+            green while the column said null.
+
+            onChange PATCHes immediately once a row exists (see
+            `handleRequireApprovalChange`), so closing the slide-out without
+            pressing Schedule cannot lose the change.
 
             Hidden when a BRAND owns approval on the selected campaign: there
             the brand's setting decides and this flag is never read
@@ -3962,11 +4046,18 @@ export function PlannerSlideout({
 
             testId is `creator-require-approval-toggle`, NOT
             `require-approval-toggle` — that one belongs to the brand-side
-            ApprovalModeCard and is asserted in its own test. */}
+            ApprovalModeCard and is asserted in its own test. It also stays
+            distinct from the existing-post view's
+            `existing-creator-require-approval-toggle`: the two are rendered by
+            MUTUALLY EXCLUSIVE branches (see the SlideoutPanel body — a post is
+            either blank-draft/new → this form, or filled → renderExistingPost),
+            and keeping the ids apart is what stops a test from passing against
+            the control it did not mean to assert. */}
         {!brandApprovalManaged && (
           <Toggle
-            checked={requireApproval}
-            onChange={setRequireApproval}
+            checked={effectiveRequireApproval}
+            onChange={handleRequireApprovalChange}
+            disabled={!!existingPost && isSavingRequireApproval}
             tone="emerald"
             testId="creator-require-approval-toggle"
             label="Require approval before publishing"
