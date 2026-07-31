@@ -1297,6 +1297,44 @@ model ScheduledPost {
   reviewDecidedVia String? // "PUBLIC_LINK" (REVIEW_DECIDED_VIA_PUBLIC_LINK)
   reviewDecidedAt  DateTime?
 
+  // ─── WHICH VIDEO the recorded decision was ABOUT ──────────────────────────
+  // Owner 2026-07-31, verbatim: "for resubmitting for review it should make the
+  // user change the video and reupload a new one, right now I just hit resubmit
+  // without doing anything and it worked".
+  //
+  // `reviewDecidedVia` / `reviewDecidedAt` record THAT a decision happened and
+  // through which door. Neither records WHAT WAS DECIDED ON — so nothing in the
+  // system could tell "the reviewer denied this exact cut" from "the reviewer
+  // denied a cut that has since been replaced". That single missing fact is two
+  // bugs at once:
+  //
+  //   1. RESUBMIT-WITHOUT-CHANGING-ANYTHING. The creator hits "Resubmit for
+  //      review" on the identical video and it goes back into the queue, so the
+  //      reviewer re-watches the cut they already denied.
+  //   2. THE INVERSE, AND WORSE — SWAP-AFTER-APPROVAL. An APPROVED post sits at
+  //      SCHEDULED carrying the approval stamp; the creator replaces the video;
+  //      nothing re-holds it, so the stamp now describes a video that is no
+  //      longer attached, the creator UI renders "Accepted" on the strength of
+  //      it, and the worker publishes a cut no reviewer ever saw.
+  //
+  // Both are decided by ONE comparison — `videoId !== reviewDecidedVideoId` —
+  // which is why this is a column and not two heuristics. Written in the SAME
+  // atomic statement as the two stamps above (lib/review-link/actions.ts) so a
+  // decision can never exist without the video it was about, cleared with them
+  // on resubmit, and cleared on a video swap that supersedes the decision.
+  //
+  // NULLABLE, NO `@default` — the `creatorRequireApproval` trap: a default
+  // backfills every existing row, retro-claiming a decision that never happened.
+  // A pre-existing decided row simply has NULL here and is treated as "no anchor
+  // on file"; production has one such row and it is deliberately not backfilled
+  // (inventing a videoId would be fabricating provenance).
+  //
+  // NOT a relation, and there is deliberately no FK: the Video it names may be
+  // deleted (replace-video detaches the old row), and an FK would either block
+  // that delete or cascade this stamp away — destroying the fact it exists to
+  // remember. Do not "tidy" this into a `Video` relation.
+  reviewDecidedVideoId String?
+
   // ─── Reviewer feedback, ORTHOGONAL to the decision ───────────────────────
   // Owner 2026-07-30, verbatim: "feedback should not be tied to deny or approve
   // status ... Feedback should be like an additional thing that could be added

@@ -138,9 +138,14 @@ describe("approve — reuses the shared core, does not fork it", () => {
     // `reviewFeedback` is cleared WITH the stamp (2026-07-30). An orphaned note
     // on a row whose decision failed would be echoed back by the next public
     // GET — whose only gate is the very provenance being removed here.
+    // `reviewDecidedVideoId` joined them 2026-07-31 for the same reason one
+    // level down: an orphaned anchor on a row whose decision failed would make
+    // the route refuse that creator's next resubmit against a verdict that was
+    // never recorded.
     expect(rollback.data).toEqual({
       reviewDecidedVia: null,
       reviewDecidedAt: null,
+      reviewDecidedVideoId: null,
       reviewFeedback: null,
     });
   });

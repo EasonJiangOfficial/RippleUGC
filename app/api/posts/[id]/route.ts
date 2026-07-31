@@ -64,6 +64,7 @@ import {
   rescheduleManagedUltraPost,
 } from "@/lib/ultra/snap-schedule";
 import { postNeedsApproval } from "@/lib/approval/gate";
+import { resubmitGateFor } from "@/lib/review-link/resubmit-gate";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import { notifyApprovalRequest } from "@/lib/messaging";
 import {
@@ -216,6 +217,23 @@ const patchSchema = z.object({
   sortOrder: z.number().int().min(1).max(2_000_000_000).optional(),
   /** Creator footage workflow — structured phase transitions (see lib/footage/workflow.ts). */
   footageAction: z.enum(["HAND_OFF", "APPROVE", "REQUEST_REVISION"]).optional(),
+  // ─── RESUBMIT A DENIED POST FOR REVIEW ────────────────────────────────────
+  //
+  // The ONLY way out of REJECTED (2026-07-31). `USER_TRANSITIONS.REJECTED` is
+  // now `[]`, so a denied post can no longer be laundered onto the schedule by
+  // a plain `{ status: "SCHEDULED" }` — the owner's "if a reviewer denied it,
+  // it shouldnt be allowed to be scheduled".
+  //
+  // An EXPLICIT INTENT FIELD rather than a status, deliberately. The old
+  // resubmit expressed itself as a status move plus a `creatorRequireApproval`
+  // flag that happened to make the gate re-hold the post; the re-hold was a
+  // side effect of a field the client could simply omit. This names the action,
+  // so the route can enforce all three of its rules (video must have changed,
+  // always land at PENDING_APPROVAL, always leave an exit) instead of hoping a
+  // client sent the right payload.
+  //
+  // `z.literal(true)` — there is no "resubmit: false" action; omit the field.
+  resubmitForReview: z.literal(true).optional(),
 });
 
 type Params = { params: Promise<{ id: string }> };
@@ -1334,7 +1352,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     );
   }
 
-  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, instagramSettings, campaignId: nextCampaignId, footageAction, creatorRequireApproval: nextCreatorRequireApproval } = parsed.data;
+  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, instagramSettings, campaignId: nextCampaignId, footageAction, creatorRequireApproval: nextCreatorRequireApproval, resubmitForReview } = parsed.data;
 
   let footageWorkflowPatch: Record<string, unknown> | null = null;
   if (footageAction) {
@@ -1406,6 +1424,10 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     // post publishes at all, so it must not slip past the editable-statuses
     // guard on a PUBLISHED / CANCELLED row.
     nextCreatorRequireApproval !== undefined ||
+    // Same reasoning again: this one moves the post's STATUS (→
+    // PENDING_APPROVAL), so it must not slip past the editable-statuses guard
+    // onto a PUBLISHED / PUBLISHING / CANCELLED row.
+    resubmitForReview !== undefined ||
     tiktokSettings !== undefined ||
     youtubeSettings !== undefined ||
     instagramSettings !== undefined ||
@@ -1441,6 +1463,82 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       { status: 409 }
     );
   }
+  // ─── THE VIDEO ANCHOR: which cut the recorded decision was about ──────────
+  //
+  // `ScheduledPost.reviewDecidedVideoId` is stamped with the post's videoId in
+  // the same atomic statement that records a decision (lib/review-link/
+  // actions.ts). Everything below is derived from ONE comparison against it,
+  // which is the whole reason it is a column rather than two heuristics.
+  //
+  // `effectiveVideoId` is the video the post will have AFTER this write, so a
+  // request that replaces the video and resubmits in one shot is judged on what
+  // it is actually asking for, not on what the row used to hold.
+  const effectiveVideoId = videoId !== undefined ? videoId : post.videoId;
+
+  // ─── RESUBMIT: refuse unless the video genuinely changed ──────────────────
+  //
+  // Owner 2026-07-31, verbatim: "for resubmitting for review it should make the
+  // user change the video and reuplaod a new one, right now I just hit resubmit
+  // without doing anything and it worked".
+  //
+  // THIS IS THE AUTHORITY. Both creator surfaces also disable the button and
+  // say why, but that is a courtesy: a crafted request, a stale tab, or a
+  // client that skipped the check all land here. Both sides call the SAME
+  // predicate so the copy and the rule cannot drift.
+  if (resubmitForReview) {
+    if (post.status !== "REJECTED") {
+      return NextResponse.json(
+        {
+          error:
+            post.status === "PENDING_APPROVAL"
+              ? "This post is already waiting for review."
+              : "Only a denied post can be resubmitted for review.",
+        },
+        { status: 409 },
+      );
+    }
+    const gate = resubmitGateFor({
+      videoId: effectiveVideoId,
+      reviewDecidedVideoId: post.reviewDecidedVideoId,
+    });
+    if (!gate.allowed) {
+      return NextResponse.json({ error: gate.reason }, { status: 409 });
+    }
+  }
+
+  // ─── A VIDEO SWAP SUPERSEDES THE DECISION ON THE OLD VIDEO ────────────────
+  //
+  // The mirror image of the resubmit rule, and the more dangerous half: after an
+  // APPROVAL the post sits at SCHEDULED carrying the approval stamp. Replacing
+  // the video rotated the review LINK (`reviewLinkVideoId`,
+  // lib/review-link/auto-mint.ts) but re-held NOTHING — so the row kept a stamp
+  // describing a video that is no longer attached, rendered the green "Accepted"
+  // tag on the strength of it, and the worker published a cut no reviewer had
+  // ever seen.
+  //
+  // GATED ON THE ANCHOR, NOT ON "THE VIDEO CHANGED". `reviewDecidedVideoId` is
+  // non-null ONLY on a row somebody actually decided. Without that half this
+  // would re-hold an ordinary post on every video swap — a far worse regression
+  // than the bug it fixes, and the reason it is the first thing the tests probe.
+  const supersedesPriorDecision =
+    videoId !== undefined &&
+    post.reviewDecidedVideoId != null &&
+    videoId !== post.reviewDecidedVideoId;
+
+  // Re-hold only from a PUBLISHABLE status. A post at PENDING_APPROVAL or
+  // REJECTED is already held — the worker skips both — so there is nothing to
+  // re-hold and forcing one would only strand it. A DETACH (`videoId: null`)
+  // supersedes the decision too but must NOT re-hold into a "pending" state:
+  // there is nothing left to publish or to review.
+  const isSupersededVideoReHold =
+    supersedesPriorDecision && videoId !== null && post.status === "SCHEDULED";
+
+  // The two paths that must land at PENDING_APPROVAL *unconditionally* — not
+  // "if the gate says so". Both are cases where a human review demonstrably has
+  // to happen again, so the campaign's own approval settings are not the
+  // question being asked.
+  const forcesReviewHold = Boolean(resubmitForReview) || isSupersededVideoReHold;
+
   const newDate = scheduledAt ? new Date(scheduledAt) : undefined;
 
   // Reschedule path: FAILED → SCHEDULED retry. Only treat the request as a
@@ -1674,12 +1772,34 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     nextCampaignId === null &&
     post.campaignId !== null;
   let reHoldForApproval = false;
+  // ─── THE EXIT COLUMN, for the two FORCED holds ────────────────────────────
+  //
+  // `true` ⇒ this write must persist `creatorRequireApproval: true`.
+  //
+  // A forced hold parks the post at PENDING_APPROVAL whatever the campaign
+  // says, so the campaign can no longer be relied on to provide the way OUT.
+  // Exactly one of two things must be true of every held row:
+  //   - a BRAND genuinely gates it → the brand's /approve is the exit, and
+  //     writing the creator column would be a second door onto the brand's
+  //     queue. Write nothing.
+  //   - otherwise → the creator's own POST /api/posts/[id]/self-approve is the
+  //     only exit, and it 404s on `creatorRequireApproval !== true`. That null
+  //     flag IS the stranded shape. Write `true`.
+  //
+  // The brand test below reads RAW COLUMNS (brandId / requireApproval /
+  // approvalMode), matching /self-approve's rule 3 and the PATCH release path
+  // verbatim — NOT `isBrandSponsoredCampaign`, which returns false when
+  // `brand.orgType` was not selected. That is the right failure direction for a
+  // HOLD decision and the wrong one for deciding who may RELEASE, and the two
+  // predicates must agree or a row lands where neither door opens.
+  let forcedCreatorHold = false;
   if (
     isRequeueToScheduled ||
     isCampaignMoveWhileHoldable ||
     isCampaignDetachOffHeld ||
     isDraftFinalize ||
-    isCreatorHoldRaiseWhileHoldable
+    isCreatorHoldRaiseWhileHoldable ||
+    forcesReviewHold
   ) {
     const finalCampaignId =
       nextCampaignId !== undefined ? nextCampaignId : post.campaignId;
@@ -1688,9 +1808,15 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     // the re-queue paths — a self-held post that was rejected and re-queued
     // must NOT silently un-hold just because the client omitted the field.
     const creatorIntent = {
-      creatorRequireApproval:
-        nextCreatorRequireApproval ?? post.creatorRequireApproval,
+      // A forced hold asserts the creator intent rather than reading it: the
+      // client's flag (or its absence) must not be able to decide whether a
+      // resubmitted or superseded post is reviewed again.
+      creatorRequireApproval: forcesReviewHold
+        ? true
+        : (nextCreatorRequireApproval ?? post.creatorRequireApproval),
     };
+    /** Does a BRAND currently own the gate on the post's FINAL campaign? */
+    let brandOwnsGate = false;
     if (finalCampaignId) {
       const finalCampaign = await prisma.campaign.findUnique({
         where: { id: finalCampaignId },
@@ -1703,10 +1829,25 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         },
       });
       reHoldForApproval = postNeedsApproval(finalCampaign, creatorIntent);
+      brandOwnsGate =
+        finalCampaign?.brandId != null &&
+        finalCampaign.requireApproval === true &&
+        finalCampaign.approvalMode !== "NONE";
     } else {
       // No campaign at all (never had one, or an explicit detach). The brand
       // branch cannot apply; the creator self-hold still can.
       reHoldForApproval = postNeedsApproval(null, creatorIntent);
+    }
+    if (forcesReviewHold) {
+      // UNCONDITIONAL. `postNeedsApproval` answers "does this campaign's policy
+      // require a hold", which is a different question from the one being asked
+      // here — a denied post being resubmitted, or an approved one whose video
+      // was swapped, needs a human to look again REGARDLESS of policy. Note the
+      // gate can genuinely return false for both forced cases (an own campaign
+      // with the creator flag null, or a brand campaign with approval switched
+      // off), which is exactly the hole this closes.
+      reHoldForApproval = true;
+      forcedCreatorHold = !brandOwnsGate;
     }
   }
   // Bugbot (MEDIUM — "Campaign move leaves held posts stuck"): the SYMMETRIC
@@ -1838,6 +1979,24 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   if (isCreatorHoldRaiseWhileHoldable && reHoldForApproval && !isReschedule) {
     resolvedStatusUpdate = "PENDING_APPROVAL";
   }
+  // ─── THE TWO FORCED HOLDS — last, and they win ────────────────────────────
+  //
+  // A RESUBMIT off REJECTED, or a video swap that superseded an approval on a
+  // SCHEDULED row. Neither is reachable by any branch above: the resubmit sends
+  // no `status` at all (REJECTED → SCHEDULED is no longer in USER_TRANSITIONS),
+  // and the swap is an ordinary field edit that moves no status.
+  //
+  // Written HERE rather than left to the gate for the same reason the two
+  // branches above are: those rows are SCHEDULED/REJECTED today and nothing
+  // else would move them. Pinning it here also feeds the retarget path's
+  // `targetRows.status`, so new targets are born held, and `canEnqueue` is
+  // gated on `!reHoldForApproval` so no publish job is minted. The locked
+  // re-hold block below then demotes existing targets and clears any live
+  // publish job under the parent lock — the step that must not be skipped for
+  // the swap case, since the approved post still has a job queued.
+  if (forcesReviewHold) {
+    resolvedStatusUpdate = "PENDING_APPROVAL";
+  }
   // Codex F5 (release gap): the held-post RELEASE deliberately does NOT flip the
   // parent status here. If it did, the #752 parent write would commit the row as
   // SCHEDULED while still carrying its stale pre-hold publishJobId (baseUpdateData
@@ -1891,9 +2050,16 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // working. Rotating on re-queue would break a link for a video that did not
   // change — and inventing a second rotation trigger next to that column is the
   // exact parallel mechanism its schema comment warns against.
+  //
+  // 2026-07-31: the REJECTED half of this is now reached through
+  // `resubmitForReview` rather than `isRequeueToScheduled`, because REJECTED →
+  // SCHEDULED is no longer a transition a user can ask for at all. The FAILED
+  // reschedule arm is unchanged. `reviewDecidedVideoId` joins the cleared set —
+  // leaving the anchor behind would let the NEXT resubmit be refused against a
+  // decision that has already been wiped.
   const clearsPriorDecision =
-    isRequeueToScheduled &&
-    (post.status === "REJECTED" || post.status === "FAILED");
+    Boolean(resubmitForReview) ||
+    (isRequeueToScheduled && post.status === "FAILED");
 
   // The base update payload — EVERYTHING the PATCH mutates EXCEPT scheduledAt.
   // scheduledAt is written per-path below so a VA-grid-managed reschedule can
@@ -1923,6 +2089,19 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     ...(nextCreatorRequireApproval !== undefined
       ? { creatorRequireApproval: nextCreatorRequireApproval }
       : {}),
+    // ─── The forced hold's EXIT column — deliberately AFTER the client's ────
+    //
+    // A forced hold (resubmit, or a video swap that superseded an approval)
+    // parks the row at PENDING_APPROVAL, and a row parked there with this
+    // column null is the STRANDED shape: /self-approve 404s on it and the PATCH
+    // release path keys on the same column, so nobody can free it. Writing it
+    // here — after, so it OVERRIDES a client that sent `false` in the same
+    // request — is what makes "always lands at PENDING_APPROVAL" safe to say.
+    //
+    // Suppressed when a BRAND owns the gate (see `forcedCreatorHold`): there the
+    // brand's /approve is the exit and this column would be a second door onto
+    // the brand's queue.
+    ...(forcedCreatorHold ? { creatorRequireApproval: true } : {}),
     // Manual status override from Stages planner — zod-restricted to
     // SCHEDULED / CANCELLED so users can't force PUBLISHED / PENDING_APPROVAL.
     // Reschedule path still sets status below; it takes precedence over a
@@ -1969,6 +2148,39 @@ async function patchHandler(req: NextRequest, { params }: Params) {
           reviewFeedback: null,
           reviewDecidedVia: null,
           reviewDecidedAt: null,
+          reviewDecidedVideoId: null,
+        }
+      : {}),
+    // ─── A VIDEO SWAP RETIRES THE STAMP THAT NAMED THE OLD VIDEO ────────────
+    //
+    // The provenance describes a video that is no longer attached, so it is a
+    // lie in exactly the way #1173 was about: `recordedReviewDecision` reads
+    // this pair (plus the status) and would render the green "Accepted" tag for
+    // a cut nobody reviewed. Clear it whenever the anchor proves the decision
+    // was about a different video — including on a DETACH, where the row also
+    // stops being publishable.
+    //
+    // `rejectionReason` / `reviewFeedback` are NOT cleared on a REJECTED row,
+    // and that is a deliberate departure from clearing "all five". On a DENIED
+    // post those two columns hold the reviewer's instructions — the very text
+    // the creator is reading while they replace the video. Wiping them mid-fix
+    // would (a) destroy the feedback at the moment it is most in use, (b) make
+    // ReviewOutcomePanel print "No feedback was left with this decision." on a
+    // denial that plainly carried one, and (c) silently delete a recorded
+    // rejection reason from the campaign feedback feed and BrandFeedbackCard,
+    // which read `rejectionReason` directly. They are cleared at the honest
+    // moment instead — the resubmit, via `clearsPriorDecision` above. On a NON
+    // denied row (the approval case this branch exists for) there is no such
+    // text to protect, and an approval's note describes the cut that is gone,
+    // so it goes with the stamp.
+    ...(supersedesPriorDecision
+      ? {
+          reviewDecidedVia: null,
+          reviewDecidedAt: null,
+          reviewDecidedVideoId: null,
+          ...(post.status === "REJECTED"
+            ? {}
+            : { rejectionReason: null, reviewFeedback: null }),
         }
       : {}),
   };
