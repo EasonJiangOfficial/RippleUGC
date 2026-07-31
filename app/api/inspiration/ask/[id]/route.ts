@@ -3,9 +3,19 @@
  * DELETE /api/inspiration/ask/[id] — delete a past Ask query (owner-only).
  *
  * The Ask RAG chat is answered asynchronously by the Railway worker (the
- * Claude Code CLI can't run in a Vercel function). The client POSTs a
- * question, gets a row id, then polls this route until `status` is
- * `done` or `failed`.
+ * metered LLM call runs for minutes, well past any Vercel function budget).
+ * The client POSTs a question, gets a row id, then polls this route until
+ * `status` is `done` or `failed`.
+ *
+ * This route is polled for a LONG time — the worker's lock duration is 18
+ * minutes and the client's poll deadline is derived from it (see
+ * lib/inspiration/ask-budgets.ts). Two properties the panel depends on:
+ *  - `citations` is served even while `status` is still `pending`, so a
+ *    resumed ask (page reloaded mid-answer) can populate its Sources rail
+ *    without ever having seen the POST response.
+ *  - 404 is the response for a row that is gone OR belongs to someone else,
+ *    and the client treats it as terminal — it stops polling immediately
+ *    rather than retrying, unlike a 5xx/network blip.
  *
  * Owner-only: a query can only be read or deleted by the user who created it.
  * Both operations return 404 (not 403) for rows that don't exist or belong
