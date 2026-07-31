@@ -40,7 +40,19 @@ export interface TrendVideoSearchResult {
   likeCount: number;
   commentCount: number;
   postedAt: Date;
-  /** Cosine similarity in [0, 1] — higher is more relevant. */
+  /**
+   * Cosine similarity in [0, 1] — higher is more relevant.
+   *
+   * ⚠️ `searchTrendVideos` does NOT filter on this, by design: it is a top-K
+   * nearest-neighbour query and it also backs admin/debug surfaces that want
+   * whatever the corpus's nearest rows are. A RAG consumer that treats these
+   * rows as facts about the question must apply its own floor — see
+   * ./ask.ts#VIDEO_SEMANTIC_SIMILARITY_FLOOR, added after unfloored hits were
+   * decorating unrelated Ask answers with plausible-looking citations. Do not
+   * add a distance predicate to the WHERE clause here to "fix" that: the Ask
+   * path deliberately KEEPS below-floor rows and labels the retrieval widened
+   * rather than returning nothing.
+   */
   similarity: number;
 }
 
