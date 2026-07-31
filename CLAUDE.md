@@ -74,7 +74,12 @@
   takes the **last** duplicate `--max-old-space-size`). Guarded by
   `__tests__/build-heap-config-guard.test.ts`, which asserts a floor, not an exact number — raising
   it later is fine, losing it is not.
-- Still open: all three Railway services run `npm run build` (a full Next build) but only ever start
-  `npx tsx worker/start.ts`. They never serve the app, so that build is pure waste and pure risk.
-  Narrowing their build to `prisma generate` is the real fix; the heap bump is what unblocks them now.
+- **Closed:** all three Railway services were running `npm run build` (a full Next build) while only
+  ever starting `npx tsx worker/start.ts` — they never serve the app, so it was pure waste and pure
+  risk. `railway.toml` now pins `[build] buildCommand = "npx prisma generate"`, which is all the
+  workers need (and `postinstall` already runs it, so it's belt-and-braces). The heap bump unblocked
+  them; this removes the OOM surface from the workers entirely so it can't return as the codebase
+  grows past the next ceiling. Guarded by `__tests__/railway-worker-build-guard.test.ts`. ⚠️ That
+  file is shared by EVERY Railway service — if one is ever added that must serve the Next app, give
+  it its own build config rather than deleting the block, or all three workers re-arm at once.
 
