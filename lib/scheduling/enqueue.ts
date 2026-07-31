@@ -50,17 +50,63 @@
 import { prisma } from "@/lib/prisma";
 import { postQueue, enqueuePostReminder } from "@/lib/queue";
 import type { PublishJobData } from "@/lib/queue";
+import { writeScheduledPostToHandoffSheet } from "@/lib/sheets/handoff-writer";
+import type { HandoffFailureKind } from "@/lib/sheets/handoff-writer";
 import { resolvePublishDestination } from "./destination";
 import type { ScheduleIntent } from "./types";
 
 /** What was actually enqueued. Returned so callers/tests can assert on it. */
 export interface EnqueuedPublishJob {
   postId: string;
-  /** The versioned `publishJobId` now persisted on the row. */
-  jobId: string;
+  /**
+   * The versioned `publishJobId` now persisted on the row.
+   *
+   * `null` when the post was HANDED OFF to the staff Sheet instead of enqueued
+   * (spec Q4, PRO/MAX). Null on purpose rather than a fake id: the worker's
+   * publish claim is `job.id === post.publishJobId`, so a handed-off row that
+   * never receives a job id can never be claimed by the publish pipeline even
+   * if a stale job for it somehow existed.
+   */
+  jobId: string | null;
   scheduledAt: Date;
-  /** BullMQ delay actually used — clamped to 0 for an already-past time. */
-  delayMs: number;
+  /** BullMQ delay actually used — clamped to 0 for an already-past time. `null` when handed off. */
+  delayMs: number | null;
+  /** Which rail took the post. `EXTERNAL_SHEET` means no publish job exists. */
+  destination: "PUBLISH_QUEUE" | "EXTERNAL_SHEET";
+}
+
+/**
+ * The staff-Sheet handoff failed AFTER the durable marker was persisted.
+ *
+ * ⚠️ READ THE POST-CONDITION BEFORE "FIXING" A CALLER THAT CATCHES THIS. When
+ * this throws, the row is `publishHandoff = SHEET_PENDING`: it is excluded from
+ * every recovery sweep and has NO publish job, so it will NOT auto-publish. It
+ * is also NOT in the Sheet, so no human knows about it yet. That state is
+ * deliberate and it is the SAFE one — an unpublished post is recoverable (a
+ * human posts it late), an unintended publish is not.
+ *
+ * The one thing a caller must NEVER do in response is clear `publishHandoff` or
+ * mint a `publishJobId` to "unstick" the post: that hands a PRO/MAX post back
+ * to auto-publishing, which spec Q4 forbids.
+ */
+export class ExternalSheetHandoffError extends Error {
+  readonly kind: HandoffFailureKind;
+  readonly postId: string;
+  /** Env var names, for `NOT_CONFIGURED` only. */
+  readonly missing: readonly string[];
+
+  constructor(
+    postId: string,
+    kind: HandoffFailureKind,
+    message: string,
+    missing: readonly string[] = [],
+  ) {
+    super(message);
+    this.name = "ExternalSheetHandoffError";
+    this.kind = kind;
+    this.postId = postId;
+    this.missing = missing;
+  }
 }
 
 export interface EnqueueScheduledPublishArgs {
@@ -112,18 +158,12 @@ export async function enqueueScheduledPublish(
 ): Promise<EnqueuedPublishJob> {
   const { postId, scheduledAt, intent, afterEnqueue } = args;
 
-  // ⛳ Destination seam (see ./destination.ts). Today this is unconditionally
-  // PUBLISH_QUEUE, so the switch below always takes the first branch and
-  // behaviour is identical to the pre-refactor code. The switch is
-  // exhaustive on purpose: adding `EXTERNAL_SHEET` to the union makes `tsc`
-  // fail here until the Sheet delivery path is written, so a new destination
-  // cannot silently fall through to auto-publishing.
-  const destination = resolvePublishDestination(intent);
-  if (destination !== "PUBLISH_QUEUE") {
-    throw new Error(
-      `[scheduling] publish destination "${destination}" is not implemented — ` +
-        `resolvePublishDestination() must not return it yet (post ${postId}).`,
-    );
+  // ⛳ Destination seam (see ./destination.ts) — LIVE as of Ripple V2. This is
+  // the ONE consumer of the Q4 tier predicate; PRO/MAX resolve to
+  // EXTERNAL_SHEET, LITE/FREE/ADMIN to PUBLISH_QUEUE.
+  const destination = await resolvePublishDestination(intent);
+  if (destination === "EXTERNAL_SHEET") {
+    return handOffToExternalSheet({ postId, scheduledAt, afterEnqueue });
   }
 
   // Versioned job id. This is what makes a stale delayed job harmless: the
@@ -146,7 +186,78 @@ export async function enqueueScheduledPublish(
   // that). NOT wrapped in `.catch` — see the module docblock.
   await enqueuePostReminder(postId, scheduledAt);
 
-  const job: EnqueuedPublishJob = { postId, jobId, scheduledAt, delayMs };
+  const job: EnqueuedPublishJob = {
+    postId,
+    jobId,
+    scheduledAt,
+    delayMs,
+    destination: "PUBLISH_QUEUE",
+  };
+  if (afterEnqueue) await afterEnqueue(job);
+  return job;
+}
+
+/**
+ * SPEC Q4 DELIVERY PATH — hand a PRO/MAX post to the staff Sheet.
+ *
+ * ═══ THE ORDERING IS THE SAFETY ARGUMENT. DO NOT REORDER IT. ═══════════════
+ * 1. PERSIST `publishHandoff = SHEET_PENDING` FIRST, before anything that can
+ *    fail. From this instant the row is excluded from `recoverOverdueScheduledPosts`,
+ *    `recoverDriveTargetlessShells` and the worker's publish claim (all of which
+ *    filter on `NOT_HANDED_OFF_WHERE`). Until this write lands, the row is an
+ *    ordinary overdue SCHEDULED post with a video and targets, and the recovery
+ *    sweep will re-enqueue it within ~2 minutes and publish it.
+ * 2. THEN write the Sheet. A failure here leaves a marked-but-unwritten row:
+ *    invisible to staff, but also unpublishable. That is the recoverable
+ *    direction. The reverse order (write, then mark) risks a row that is in the
+ *    Sheet AND on the publish queue — a human posts it, and so does the worker.
+ * 3. NO `publishJobId` IS EVER MINTED. Both halves of the double-post guard
+ *    therefore hold: the sweeps skip the row, and even a hand-crafted stale job
+ *    fails the worker's `job.id === post.publishJobId` claim against NULL.
+ *
+ * `afterEnqueue` still runs on success. Its production body is the VA-warmup
+ * tail, which is about reminding a creator to warm up their account before a
+ * post goes live — that is just as true when a human presses publish, and
+ * skipping it would silently change behaviour for the tier the spec cares most
+ * about.
+ *
+ * `enqueuePostReminder` is deliberately NOT called here. That reminder exists
+ * to fire ~5 minutes before a QUEUED publish job; with no job there is nothing
+ * for it to precede, and enqueueing it would put a Redis job on a post the
+ * publish pipeline must never touch.
+ */
+async function handOffToExternalSheet(args: {
+  postId: string;
+  scheduledAt: Date;
+  afterEnqueue?: (job: EnqueuedPublishJob) => Promise<void>;
+}): Promise<EnqueuedPublishJob> {
+  const { postId, scheduledAt, afterEnqueue } = args;
+
+  // (1) The durable, sweep-excluding marker. Must be the first write.
+  await prisma.scheduledPost.update({
+    where: { id: postId },
+    data: { publishHandoff: "SHEET_PENDING", publishHandoffAt: null },
+  });
+
+  // (2) The Sheet row. Structured result, never a throw, so the failure kind
+  // survives to the error below instead of being flattened to a message.
+  const written = await writeScheduledPostToHandoffSheet(postId);
+  if (!written.ok) {
+    throw new ExternalSheetHandoffError(
+      postId,
+      written.kind,
+      written.error,
+      written.missing ?? [],
+    );
+  }
+
+  const job: EnqueuedPublishJob = {
+    postId,
+    jobId: null,
+    scheduledAt,
+    delayMs: null,
+    destination: "EXTERNAL_SHEET",
+  };
   if (afterEnqueue) await afterEnqueue(job);
   return job;
 }

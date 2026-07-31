@@ -35,17 +35,32 @@ vi.mock("@/lib/queue", () => ({
   enqueuePostReminder: queue.enqueuePostReminder,
 }));
 
-// The destination resolver is a pure function; it is mocked here ONLY so the
-// fail-closed branch is reachable. Its real (inert) behaviour is pinned
-// separately in ./destination.test.ts against the unmocked module.
+// The destination resolver reads the user's plan from Prisma; it is mocked here
+// so THIS file can drive either branch directly without seeding a user. Its
+// real behaviour — the Q4 tier table, the lapsed-trial trap, and the
+// only-what-would-publish rule — is pinned separately in ./destination.test.ts
+// against the unmocked module.
 const dest = vi.hoisted(() => ({
   resolve: vi.fn<() => "PUBLISH_QUEUE" | "EXTERNAL_SHEET">(() => "PUBLISH_QUEUE"),
 }));
 vi.mock("../destination", () => ({
-  resolvePublishDestination: () => dest.resolve(),
+  resolvePublishDestination: async () => dest.resolve(),
 }));
 
-import { enqueueScheduledPublish } from "../enqueue";
+// The Sheet writer is mocked so NO Google call is ever made from a test. The
+// real writer's config/failure behaviour is pinned separately in
+// lib/sheets/__tests__/handoff-writer.test.ts.
+const sheet = vi.hoisted(() => ({
+  write: vi.fn<() => Promise<unknown>>(async () => {
+    order.calls.push("sheet.write");
+    return { ok: true, updatedRange: "Scheduled!A7:J7" };
+  }),
+}));
+vi.mock("@/lib/sheets/handoff-writer", () => ({
+  writeScheduledPostToHandoffSheet: () => sheet.write(),
+}));
+
+import { enqueueScheduledPublish, ExternalSheetHandoffError } from "../enqueue";
 import type { ScheduleIntent } from "../types";
 
 const NOW = new Date("2026-08-01T12:00:00.000Z").getTime();
@@ -64,6 +79,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   order.calls.length = 0;
   dest.resolve.mockReturnValue("PUBLISH_QUEUE");
+  sheet.write.mockImplementation(async () => {
+    order.calls.push("sheet.write");
+    return { ok: true, updatedRange: "Scheduled!A7:J7" };
+  });
   vi.spyOn(Date, "now").mockReturnValue(NOW);
   db.scheduledPost.update.mockImplementation(async () => {
     order.calls.push("update");
@@ -178,6 +197,7 @@ describe("enqueueScheduledPublish — the collapsed enqueue sequence", () => {
       jobId: `post-post-1-${NOW}`,
       scheduledAt: SCHEDULED,
       delayMs: 2 * 60 * 60 * 1000,
+      destination: "PUBLISH_QUEUE",
     });
   });
 
@@ -205,9 +225,97 @@ describe("enqueueScheduledPublish — the collapsed enqueue sequence", () => {
   });
 });
 
-describe("enqueueScheduledPublish — destination seam", () => {
-  it("refuses (throws, writes nothing, enqueues nothing) for a destination with no delivery path", async () => {
+/**
+ * ═══ THE EXTERNAL_SHEET BRANCH (owner spec Q4) ════════════════════════════
+ * Everything here is about ONE property: a handed-off post must never acquire
+ * a publish job, and must acquire its durable sweep-exclusion marker BEFORE
+ * anything that can fail. The ordering is the entire safety argument — see the
+ * docblock on `handOffToExternalSheet`.
+ */
+describe("enqueueScheduledPublish — EXTERNAL_SHEET handoff", () => {
+  beforeEach(() => {
     dest.resolve.mockReturnValue("EXTERNAL_SHEET");
+  });
+
+  it("marks the row handed off and enqueues NOTHING", async () => {
+    const result = await enqueueScheduledPublish({
+      postId: "post-1",
+      scheduledAt: SCHEDULED,
+      intent: INTENT,
+    });
+
+    expect(db.scheduledPost.update).toHaveBeenCalledTimes(1);
+    expect(db.scheduledPost.update.mock.calls[0][0]).toEqual({
+      where: { id: "post-1" },
+      data: { publishHandoff: "SHEET_PENDING", publishHandoffAt: null },
+    });
+
+    // THE decisive assertion. A publish job is what makes a post publishable;
+    // a handed-off post must never have one.
+    expect(queue.add).not.toHaveBeenCalled();
+    expect(queue.enqueuePostReminder).not.toHaveBeenCalled();
+
+    expect(result).toEqual({
+      postId: "post-1",
+      jobId: null,
+      scheduledAt: SCHEDULED,
+      delayMs: null,
+      destination: "EXTERNAL_SHEET",
+    });
+  });
+
+  it("persists the marker BEFORE calling the Sheet — never the other way round", async () => {
+    // Reversing these is the bug: a row written to the Sheet but not yet marked
+    // is on the publish queue's radar, so a human posts it AND the worker does.
+    // Marking first can only strand a post (recoverable); the reverse
+    // double-posts (not).
+    await enqueueScheduledPublish({
+      postId: "post-1",
+      scheduledAt: SCHEDULED,
+      intent: INTENT,
+    });
+    expect(order.calls).toEqual(["update", "sheet.write"]);
+  });
+
+  it("throws ExternalSheetHandoffError when the Sheet is not configured — and LEAVES THE MARKER", async () => {
+    sheet.write.mockResolvedValueOnce({
+      ok: false,
+      kind: "NOT_CONFIGURED",
+      error: "GOOGLE_CLIENT_ID, HANDOFF_SHEET_ID are missing or blank",
+      missing: ["GOOGLE_CLIENT_ID", "HANDOFF_SHEET_ID"],
+    });
+
+    const err = await enqueueScheduledPublish({
+      postId: "post-1",
+      scheduledAt: SCHEDULED,
+      intent: INTENT,
+    }).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(ExternalSheetHandoffError);
+    const typed = err as ExternalSheetHandoffError;
+    expect(typed.kind).toBe("NOT_CONFIGURED");
+    expect(typed.postId).toBe("post-1");
+    expect(typed.missing).toEqual(["GOOGLE_CLIENT_ID", "HANDOFF_SHEET_ID"]);
+
+    // LOUD, and the post is left UN-HANDED-OFF but ALSO unpublishable: the
+    // marker write already landed, so every recovery sweep skips the row and no
+    // publish job exists. Failing "open" here — clearing the marker, or minting
+    // a job so the post "still goes out" — would auto-publish a PRO/MAX post
+    // that spec Q4 says a human must publish.
+    expect(db.scheduledPost.update).toHaveBeenCalledTimes(1);
+    expect(db.scheduledPost.update.mock.calls[0][0].data).toEqual({
+      publishHandoff: "SHEET_PENDING",
+      publishHandoffAt: null,
+    });
+    expect(queue.add).not.toHaveBeenCalled();
+  });
+
+  it("throws — never silently falls back to the publish queue — on a Google outage", async () => {
+    sheet.write.mockResolvedValueOnce({
+      ok: false,
+      kind: "TRANSIENT",
+      error: "Sheets append request failed: TypeError: fetch failed",
+    });
 
     await expect(
       enqueueScheduledPublish({
@@ -215,13 +323,43 @@ describe("enqueueScheduledPublish — destination seam", () => {
         scheduledAt: SCHEDULED,
         intent: INTENT,
       }),
-    ).rejects.toThrow(/not implemented/i);
+    ).rejects.toBeInstanceOf(ExternalSheetHandoffError);
 
-    // FAIL-CLOSED, and specifically not half-done: the row keeps its previous
-    // publishJobId and no job exists. A post routed to a destination we cannot
-    // yet deliver to must never end up silently queued for auto-publish.
-    expect(db.scheduledPost.update).not.toHaveBeenCalled();
     expect(queue.add).not.toHaveBeenCalled();
-    expect(queue.enqueuePostReminder).not.toHaveBeenCalled();
+  });
+
+  it("still runs afterEnqueue on a successful handoff", async () => {
+    // The production body is the VA-warmup tail: a creator should still be
+    // reminded to warm up their account before a post goes live, whether the
+    // worker or a human presses publish.
+    const after = vi.fn(async () => {
+      order.calls.push("after");
+    });
+    const result = await enqueueScheduledPublish({
+      postId: "post-1",
+      scheduledAt: SCHEDULED,
+      intent: INTENT,
+      afterEnqueue: after,
+    });
+    expect(order.calls).toEqual(["update", "sheet.write", "after"]);
+    expect(after).toHaveBeenCalledWith(result);
+  });
+
+  it("does NOT run afterEnqueue when the handoff failed", async () => {
+    sheet.write.mockResolvedValueOnce({
+      ok: false,
+      kind: "AUTH",
+      error: "Google token refresh failed: invalid_grant",
+    });
+    const after = vi.fn(async () => {});
+    await expect(
+      enqueueScheduledPublish({
+        postId: "post-1",
+        scheduledAt: SCHEDULED,
+        intent: INTENT,
+        afterEnqueue: after,
+      }),
+    ).rejects.toBeInstanceOf(ExternalSheetHandoffError);
+    expect(after).not.toHaveBeenCalled();
   });
 });

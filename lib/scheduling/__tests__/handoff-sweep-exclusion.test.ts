@@ -1,0 +1,312 @@
+/**
+ * lib/scheduling/__tests__/handoff-sweep-exclusion.test.ts
+ *
+ * ⛔ THE SINGLE MOST DANGEROUS FAILURE MODE IN RIPPLE V2, UNDER TEST.
+ *
+ * Spec Q4 routes PRO/MAX scheduled posts to a staff-operated Google Sheet: a
+ * HUMAN publishes them, and Ripple's own pipeline must never touch them. But
+ * `resolvePublishDestination` decides in flight and is invisible to every
+ * recovery sweep. `recoverOverdueScheduledPosts` finds ANY overdue SCHEDULED
+ * row with a video and at least one target and re-enqueues a publish job for it
+ * without consulting that function — so a handed-off post would be dragged back
+ * onto the publish queue within ~2 minutes and auto-publish to the platforms,
+ * while staff were separately being asked to post it by hand.
+ *
+ * ═══ WHY THIS TEST EVALUATES THE PREDICATE INSTEAD OF INSPECTING IT ════════
+ * The neighbouring `lib/posts/__tests__/recover-scheduled.test.ts` asserts the
+ * sweep's `where` objects STRUCTURALLY — it reads back the object the module
+ * handed to a mocked Prisma. That is the right tool for most of that file, but
+ * it is the wrong tool here: an assertion of the form "the where contains
+ * `publishHandoff: null`" is a restatement of the implementation, and it passes
+ * just as happily if the clause is present but lands in a query that does not
+ * gate the re-enqueue.
+ *
+ * So this file installs a SMALL REAL EVALUATOR: rows go into an in-memory
+ * store, and the mocked `findMany`/`count` actually match the sweep's `where`
+ * against them. Two rows are seeded that are IDENTICAL in every respect the
+ * sweep cares about — same status, same overdue `scheduledAt`, a video, a
+ * target — and differ ONLY in `publishHandoff`. The assertion is behavioural:
+ * one is re-enqueued, the other is not, and the publish queue receives exactly
+ * one job.
+ *
+ * Delete `...NOT_HANDED_OFF_WHERE` from `publishableWhere` in
+ * `lib/posts/recover-scheduled.ts` and this file goes red naming the post that
+ * would have auto-published.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+// ── A row shape carrying only the columns the sweep predicates read ─────────
+interface FakeRow {
+  id: string;
+  status: string;
+  scheduledAt: Date;
+  publishJobId: string | null;
+  videoId: string | null;
+  targetCount: number;
+  publishHandoff: "SHEET_PENDING" | "SHEET_WRITTEN" | null;
+  campaignId: string | null;
+  ultraScriptDroppedAt: Date | null;
+  script: string | null;
+  referenceVideoId: string | null;
+  creativePhase: string;
+}
+
+const store = vi.hoisted(() => ({ rows: [] as unknown[] }));
+
+/**
+ * Evaluate the subset of Prisma `where` syntax these sweep predicates actually
+ * use. Deliberately STRICT: an operator this does not understand throws rather
+ * than being silently ignored, because a silently-ignored clause is exactly how
+ * a matcher lies and lets a broken exclusion look green.
+ */
+const evaluate = vi.hoisted(() => {
+  const matchScalar = (cond: unknown, value: unknown): boolean => {
+    if (cond === null) return value === null || value === undefined;
+    if (
+      typeof cond === "string" ||
+      typeof cond === "number" ||
+      typeof cond === "boolean"
+    ) {
+      return value === cond;
+    }
+    if (cond instanceof Date) {
+      return value instanceof Date && value.getTime() === cond.getTime();
+    }
+    if (typeof cond === "object" && cond !== null) {
+      const c = cond as Record<string, unknown>;
+      return Object.entries(c).every(([op, operand]) => {
+        const asTime = (v: unknown): number =>
+          v instanceof Date ? v.getTime() : Number(v);
+        switch (op) {
+          case "not":
+            return operand === null
+              ? value !== null && value !== undefined
+              : value !== operand;
+          case "lte":
+            return asTime(value) <= asTime(operand);
+          case "lt":
+            return asTime(value) < asTime(operand);
+          case "gte":
+            return asTime(value) >= asTime(operand);
+          case "gt":
+            return asTime(value) > asTime(operand);
+          case "in":
+            return (operand as unknown[]).includes(value);
+          default:
+            throw new Error(`fake prisma: unsupported operator "${op}"`);
+        }
+      });
+    }
+    throw new Error(`fake prisma: unsupported condition ${String(cond)}`);
+  };
+
+  const matches = (where: Record<string, unknown>, row: FakeRow): boolean =>
+    Object.entries(where).every(([key, cond]) => {
+      if (key === "AND") {
+        return (cond as Record<string, unknown>[]).every((c) => matches(c, row));
+      }
+      if (key === "OR") {
+        return (cond as Record<string, unknown>[]).some((c) => matches(c, row));
+      }
+      if (key === "targets") {
+        const t = cond as Record<string, unknown>;
+        if ("some" in t) return row.targetCount > 0;
+        if ("none" in t) return row.targetCount === 0;
+        throw new Error("fake prisma: unsupported targets filter");
+      }
+      if (!(key in row)) {
+        throw new Error(
+          `fake prisma: the sweep filtered on "${key}", which this fake row does ` +
+            `not model. Add it to FakeRow rather than loosening the matcher.`,
+        );
+      }
+      return matchScalar(cond, (row as unknown as Record<string, unknown>)[key]);
+    });
+
+  return { matches };
+});
+
+const db = vi.hoisted(() => ({
+  scheduledPost: {
+    findMany: vi.fn(),
+    updateMany: vi.fn(),
+    count: vi.fn(),
+  },
+  postLog: { create: vi.fn().mockResolvedValue({}) },
+  systemAlert: { findUnique: vi.fn().mockResolvedValue(null) },
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: db }));
+
+const queue = vi.hoisted(() => ({
+  add: vi.fn().mockResolvedValue({}),
+  enqueuePostReminder: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/lib/queue", () => ({
+  postQueue: { add: queue.add },
+  enqueuePostReminder: queue.enqueuePostReminder,
+}));
+
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: vi.fn().mockResolvedValue(undefined),
+  resolveAlert: vi.fn().mockResolvedValue(undefined),
+}));
+
+import { recoverOverdueScheduledPosts } from "@/lib/posts/recover-scheduled";
+import { NOT_HANDED_OFF_WHERE } from "../destination";
+
+const NOW = new Date("2026-08-01T12:00:00.000Z").getTime();
+/** Comfortably past OVERDUE_GRACE_MS (2 min) and inside MAX_OVERDUE_MS (7 d). */
+const OVERDUE_AT = new Date(NOW - 30 * 60 * 1000);
+
+function row(over: Partial<FakeRow> & { id: string }): FakeRow {
+  return {
+    status: "SCHEDULED",
+    scheduledAt: OVERDUE_AT,
+    publishJobId: `job-${over.id}`,
+    videoId: `vid-${over.id}`,
+    targetCount: 1,
+    publishHandoff: null,
+    campaignId: null,
+    ultraScriptDroppedAt: null,
+    script: null,
+    referenceVideoId: null,
+    creativePhase: "NOT_STARTED",
+    ...over,
+  };
+}
+
+function seed(rows: FakeRow[]): void {
+  store.rows = rows;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  store.rows = [];
+
+  db.postLog.create.mockResolvedValue({});
+  db.systemAlert.findUnique.mockResolvedValue(null);
+  queue.add.mockResolvedValue({});
+  queue.enqueuePostReminder.mockResolvedValue(undefined);
+
+  db.scheduledPost.findMany.mockImplementation(
+    async (args: { where: Record<string, unknown>; take?: number }) => {
+      const hits = (store.rows as FakeRow[]).filter((r) =>
+        evaluate.matches(args.where, r),
+      );
+      return (args.take ? hits.slice(0, args.take) : hits).map((r) => ({
+        id: r.id,
+        publishJobId: r.publishJobId,
+        scheduledAt: r.scheduledAt,
+      }));
+    },
+  );
+  db.scheduledPost.count.mockImplementation(
+    async (args: { where: Record<string, unknown> }) =>
+      (store.rows as FakeRow[]).filter((r) => evaluate.matches(args.where, r))
+        .length,
+  );
+  // The CAS: claim the row only if it still matches, then swap publishJobId.
+  db.scheduledPost.updateMany.mockImplementation(
+    async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+      const hits = (store.rows as FakeRow[]).filter((r) =>
+        evaluate.matches(args.where, r),
+      );
+      for (const hit of hits) Object.assign(hit, args.data);
+      return { count: hits.length };
+    },
+  );
+});
+
+describe("recovery sweep vs. the V2 staff-Sheet handoff", () => {
+  it("re-enqueues an ordinary overdue post but NOT an identical handed-off one", async () => {
+    // Identical in EVERY field the sweep reads except `publishHandoff`. If the
+    // exclusion is missing, both are re-enqueued and this fails on both counts.
+    seed([
+      row({ id: "lite-post" }),
+      row({ id: "pro-handed-off", publishHandoff: "SHEET_PENDING" }),
+    ]);
+
+    const result = await recoverOverdueScheduledPosts(NOW);
+
+    expect(result.recoveredIds).toEqual(["lite-post"]);
+    expect(result.recoveredIds).not.toContain("pro-handed-off");
+    expect(result.reEnqueued).toBe(1);
+    expect(result.scanned).toBe(1);
+
+    // The decisive assertion: exactly ONE publish job reached the queue, and it
+    // is not the handed-off post's.
+    expect(queue.add).toHaveBeenCalledTimes(1);
+    const [, payload] = queue.add.mock.calls[0] as [string, { scheduledPostId: string }];
+    expect(payload.scheduledPostId).toBe("lite-post");
+
+    // And the handed-off row's publishJobId was never swapped — nothing claimed it.
+    const handedOff = (store.rows as FakeRow[]).find((r) => r.id === "pro-handed-off");
+    expect(handedOff?.publishJobId).toBe("job-pro-handed-off");
+  });
+
+  it("excludes a SHEET_WRITTEN row too, not only SHEET_PENDING", async () => {
+    // Both states mean "a human owns this post". Only NULL means "ours".
+    seed([row({ id: "written", publishHandoff: "SHEET_WRITTEN" })]);
+
+    const result = await recoverOverdueScheduledPosts(NOW);
+
+    expect(result.reEnqueued).toBe(0);
+    expect(queue.add).not.toHaveBeenCalled();
+  });
+
+  it("never reports a handed-off post as STRANDED content", async () => {
+    // A post handed to staff and sitting past the 7-day floor was never going
+    // to auto-publish, by design. Counting it as stranded would page an
+    // operator to publish it a SECOND time.
+    const ancient = new Date(NOW - 30 * 24 * 60 * 60 * 1000);
+    seed([
+      row({ id: "ancient-ours", scheduledAt: ancient }),
+      row({
+        id: "ancient-handed-off",
+        scheduledAt: ancient,
+        publishHandoff: "SHEET_WRITTEN",
+      }),
+    ]);
+
+    const result = await recoverOverdueScheduledPosts(NOW);
+
+    expect(result.skippedAncientPublishable).toBe(1);
+  });
+
+  it("never reports a handed-off post as TARGETLESS-with-video", async () => {
+    seed([
+      row({ id: "ours-targetless", targetCount: 0 }),
+      row({
+        id: "handed-off-targetless",
+        targetCount: 0,
+        publishHandoff: "SHEET_PENDING",
+      }),
+    ]);
+
+    const result = await recoverOverdueScheduledPosts(NOW);
+
+    expect(result.skippedTargetlessWithVideo).toBe(1);
+  });
+
+  it("changes NOTHING for a world with no handed-off rows (the state today)", async () => {
+    // Every row in production today has `publishHandoff = NULL`, as does every
+    // LITE/FREE/ADMIN row forever. The exclusion must therefore be a no-op for
+    // them — otherwise this unit broke auto-posting for the tier that keeps it.
+    seed([row({ id: "a" }), row({ id: "b" }), row({ id: "c" })]);
+
+    const result = await recoverOverdueScheduledPosts(NOW);
+
+    expect(result.reEnqueued).toBe(3);
+    expect(result.recoveredIds.sort()).toEqual(["a", "b", "c"]);
+    expect(queue.add).toHaveBeenCalledTimes(3);
+  });
+
+  it("the shared fragment is exactly `publishHandoff: null` — nothing broader", async () => {
+    // Guards against someone "simplifying" it to e.g. `{ publishHandoff: { not:
+    // 'SHEET_WRITTEN' } }`, which would let SHEET_PENDING rows publish — the
+    // precise set of rows that are handed off but not yet in the Sheet, i.e.
+    // the ones no human knows about.
+    expect(NOT_HANDED_OFF_WHERE).toEqual({ publishHandoff: null });
+    expect(Object.isFrozen(NOT_HANDED_OFF_WHERE)).toBe(true);
+  });
+});
