@@ -386,16 +386,21 @@ describe("worker/inspiration-ask — OpenAI Responses path", () => {
       }
     });
 
-    // Owner instruction 2026-07-31: "for the research agent use gpt 5.6 luna
-    // on max" — the effort is as much the instruction as the model id, and
-    // nothing previously guarded it. Without this, a future edit could drop
-    // the reasoning block and silently regress to the API default effort.
-    it("sends reasoning: { effort: 'max' } on every tier", async () => {
+    // Owner instruction 2026-07-31, SECOND revision the same day: "For Luna
+    // maybe don't use max. Use high or something." The first revision ("use
+    // gpt 5.6 luna on max", #1209) is what this test originally pinned; that
+    // pin is deliberately being reversed here, not accidentally dropped.
+    //
+    // The assertion stays because the ORIGINAL reason for it still holds: the
+    // effort is as much the instruction as the model id, and without a pin a
+    // future edit could drop the reasoning block entirely and silently fall
+    // back to the API default. Only the pinned VALUE changed.
+    it("sends reasoning: { effort: 'high' } on every tier", async () => {
       for (const tier of ["generative", "creative", "lookup"] as const) {
         vi.clearAllMocks();
         mockOpenAiSuccess("Answer.");
         const body = await runOnce(tier, `ask-effort-${tier}`);
-        expect(body.reasoning).toEqual({ effort: "max" });
+        expect(body.reasoning).toEqual({ effort: "high" });
       }
     });
 
@@ -645,12 +650,17 @@ describe("worker/inspiration-ask — OpenAI Responses path", () => {
   });
 
   describe("timeout budgets", () => {
-    // 2026-07-31 gpt-5.6-luna @ max resize: import the module's real
-    // constants rather than hand-copying a literal — a hardcoded number
-    // here would silently assert against a stale value the moment the
-    // module's sizing changes again (see worker/inspiration-ask.ts's
-    // LLM_TIMEOUT_MS/LLM_TIMEOUT_WEB_MS docstrings for the sizing
-    // rationale).
+    // 2026-07-31 gpt-5.6-luna resize: import the module's real constants
+    // rather than hand-copying a literal — a hardcoded number here would
+    // silently assert against a stale value the moment the module's sizing
+    // changes again (see worker/inspiration-ask.ts's LLM_TIMEOUT_MS/
+    // LLM_TIMEOUT_WEB_MS docstrings for the sizing rationale).
+    //
+    // "sized for max reasoning" in the names below is still literally true
+    // after the effort dropped max -> high: the budgets were deliberately NOT
+    // lowered, because no published TTFT figure for luna at `high` exists and
+    // a max-sized budget remains a valid upper bound. They are backstops
+    // against a wedged call, not latency targets.
     it("LOOKUP/CREATIVE use the non-web AbortSignal timeout (8 min, sized for gpt-5.6-luna max reasoning)", async () => {
       const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
       featureFlags.INSPIRATION_ASK_DISABLED = false;
