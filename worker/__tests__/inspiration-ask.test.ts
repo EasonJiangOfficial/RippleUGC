@@ -373,15 +373,29 @@ describe("worker/inspiration-ask — OpenAI Responses path", () => {
         instructions: string;
         input: string;
         tools?: Array<{ type: string }>;
+        reasoning?: { effort: string };
       };
     }
 
-    it("pins every tier to gpt-4o-mini", async () => {
+    it("pins every tier to gpt-5.6-luna", async () => {
       for (const tier of ["generative", "creative", "lookup"] as const) {
         vi.clearAllMocks();
         mockOpenAiSuccess("Answer.");
         const body = await runOnce(tier, `ask-model-${tier}`);
-        expect(body.model).toBe("gpt-4o-mini");
+        expect(body.model).toBe("gpt-5.6-luna");
+      }
+    });
+
+    // Owner instruction 2026-07-31: "for the research agent use gpt 5.6 luna
+    // on max" — the effort is as much the instruction as the model id, and
+    // nothing previously guarded it. Without this, a future edit could drop
+    // the reasoning block and silently regress to the API default effort.
+    it("sends reasoning: { effort: 'max' } on every tier", async () => {
+      for (const tier of ["generative", "creative", "lookup"] as const) {
+        vi.clearAllMocks();
+        mockOpenAiSuccess("Answer.");
+        const body = await runOnce(tier, `ask-effort-${tier}`);
+        expect(body.reasoning).toEqual({ effort: "max" });
       }
     });
 
@@ -441,7 +455,7 @@ describe("worker/inspiration-ask — OpenAI Responses path", () => {
           userId: "user-ask-meter",
           provider: "openai",
           operation: "chat",
-          model: "gpt-4o-mini",
+          model: "gpt-5.6-luna",
           unit: "input_token",
           quantity: 111,
         }),
@@ -498,7 +512,7 @@ describe("worker/inspiration-ask — OpenAI Responses path", () => {
           expect.objectContaining({
             provider: "openai",
             operation: "chat",
-            model: "gpt-4o-mini",
+            model: "gpt-5.6-luna",
             unit: "web_search_call",
             quantity: 2,
             estimatedQty: false,
@@ -631,7 +645,13 @@ describe("worker/inspiration-ask — OpenAI Responses path", () => {
   });
 
   describe("timeout budgets", () => {
-    it("LOOKUP/CREATIVE use a 3-minute AbortSignal timeout", async () => {
+    // 2026-07-31 gpt-5.6-luna @ max resize: import the module's real
+    // constants rather than hand-copying a literal — a hardcoded number
+    // here would silently assert against a stale value the moment the
+    // module's sizing changes again (see worker/inspiration-ask.ts's
+    // LLM_TIMEOUT_MS/LLM_TIMEOUT_WEB_MS docstrings for the sizing
+    // rationale).
+    it("LOOKUP/CREATIVE use the non-web AbortSignal timeout (8 min, sized for gpt-5.6-luna max reasoning)", async () => {
       const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
       featureFlags.INSPIRATION_ASK_DISABLED = false;
       classifyAskModelTierMock.mockReturnValueOnce("lookup");
@@ -642,7 +662,7 @@ describe("worker/inspiration-ask — OpenAI Responses path", () => {
       });
       prismaMock.trendAskQuery.update.mockResolvedValue({});
       mockOpenAiSuccess("Answer.");
-      await import("@/worker/inspiration-ask");
+      const mod = await import("@/worker/inspiration-ask");
       await capturedWorkerArgs.processor!({
         id: "job-timeout-1",
         data: {
@@ -651,11 +671,12 @@ describe("worker/inspiration-ask — OpenAI Responses path", () => {
           context: { videoBlocks: [] },
         },
       });
-      expect(timeoutSpy).toHaveBeenCalledWith(3 * 60 * 1000);
+      expect(mod.LLM_TIMEOUT_MS).toBe(8 * 60 * 1000);
+      expect(timeoutSpy).toHaveBeenCalledWith(mod.LLM_TIMEOUT_MS);
       timeoutSpy.mockRestore();
     });
 
-    it("GENERATIVE uses a 5-minute AbortSignal timeout (web_search slack)", async () => {
+    it("GENERATIVE uses the web AbortSignal timeout (12 min, sized for gpt-5.6-luna max reasoning + web_search round-trips)", async () => {
       const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
       featureFlags.INSPIRATION_ASK_DISABLED = false;
       classifyAskModelTierMock.mockReturnValueOnce("generative");
@@ -666,7 +687,7 @@ describe("worker/inspiration-ask — OpenAI Responses path", () => {
       });
       prismaMock.trendAskQuery.update.mockResolvedValue({});
       mockOpenAiSuccess("Answer.");
-      await import("@/worker/inspiration-ask");
+      const mod = await import("@/worker/inspiration-ask");
       await capturedWorkerArgs.processor!({
         id: "job-timeout-2",
         data: {
@@ -675,34 +696,43 @@ describe("worker/inspiration-ask — OpenAI Responses path", () => {
           context: { videoBlocks: [] },
         },
       });
-      expect(timeoutSpy).toHaveBeenCalledWith(5 * 60 * 1000);
+      expect(mod.LLM_TIMEOUT_WEB_MS).toBe(12 * 60 * 1000);
+      expect(timeoutSpy).toHaveBeenCalledWith(mod.LLM_TIMEOUT_WEB_MS);
       timeoutSpy.mockRestore();
     });
 
     // F6 fix (cost-control): lockDuration used to be bit-for-bit equal to
-    // the GENERATIVE LLM timeout (5 min) — zero slack for the link-
-    // resolution phase that runs BEFORE the LLM call, so a slow resolution
-    // could get a healthy job marked stalled and redelivered, paying for a
-    // duplicate OpenAI call. lockDuration must now exceed the worst-case
-    // TOTAL job time (bounded link resolution + the longest LLM timeout).
+    // the GENERATIVE LLM timeout — zero slack for the link-resolution phase
+    // that runs BEFORE the LLM call, so a slow resolution could get a
+    // healthy job marked stalled and redelivered, paying for a duplicate
+    // OpenAI call. lockDuration must now exceed the worst-case TOTAL job
+    // time (bounded link resolution + the longest LLM timeout).
     it("F6: BullMQ lockDuration exceeds worst-case link-resolution + LLM time, with real slack", async () => {
-      await import("@/worker/inspiration-ask");
+      const mod = await import("@/worker/inspiration-ask");
       const lockDuration = capturedWorkerArgs.opts?.lockDuration as number;
 
-      const LLM_TIMEOUT_WEB_MS = 5 * 60 * 1000;
       // Whatever wall-clock budget the module bounds link resolution to, the
       // lock must cover MORE than the LLM timeout alone — the old, broken
       // relationship this fix closes was lockDuration === LLM_TIMEOUT_WEB_MS
       // (zero slack for the link-resolution phase that runs first).
-      expect(lockDuration).toBeGreaterThan(LLM_TIMEOUT_WEB_MS);
-      const impliedLinkBudgetPlusSlack = lockDuration - LLM_TIMEOUT_WEB_MS;
+      expect(lockDuration).toBeGreaterThan(mod.LLM_TIMEOUT_WEB_MS);
+      const impliedLinkBudgetPlusSlack = lockDuration - mod.LLM_TIMEOUT_WEB_MS;
       // At least a real link-resolution budget (some positive minutes) PLUS
       // at least a minute of pure slack on top of that — not just a single
       // token millisecond bumped onto the old literal.
       expect(impliedLinkBudgetPlusSlack).toBeGreaterThanOrEqual(60_000 + 60_000);
-      // Pin the exact value so a future edit can't silently shrink it back
-      // toward equality without this test failing.
-      expect(lockDuration).toBe(11 * 60 * 1000); // 4 (link budget) + 5 (LLM) + 2 (slack) min
+      // Pin the exact derivation so a future edit can't silently shrink it
+      // back toward equality without this test failing — imported from the
+      // module, not hand-copied, so this can never assert against a stale
+      // number.
+      expect(lockDuration).toBe(
+        mod.LINK_RESOLUTION_BUDGET_MS + mod.LLM_TIMEOUT_WEB_MS + mod.LOCK_SLACK_MS,
+      );
+      expect(lockDuration).toBe(mod.INSPIRATION_ASK_LOCK_DURATION_MS);
+      // 2026-07-31 resize: 4 (link budget) + 12 (LLM, gpt-5.6-luna max) + 2
+      // (slack) min = 18 min. Pinned as an absolute number too, so a change
+      // to the derivation's inputs is a visible, deliberate test edit.
+      expect(lockDuration).toBe(18 * 60 * 1000);
     });
   });
 

@@ -149,7 +149,8 @@ Formatting:
  * System prompt for the CREATIVE model tier (2026-07-24 ask-latency fix) —
  * the shared reasoning/deliverables block above, but NO web tools:
  * worker/inspiration-ask.ts grants this tier no web_search, identical to
- * LOOKUP — only this prompt differs (all tiers share gpt-4o-mini). Exists
+ * LOOKUP — only this prompt differs (all tiers share the same model —
+ * gpt-5.6-luna as of 2026-07-31). Exists
  * for exactly the ask shape that drove the latency regression: "write me
  * hooks", "adapt this script for my niche", "how do I turn this into a
  * video" — real creative-writing asks the retrieved corpus context can
@@ -193,7 +194,8 @@ Web access:
 
 /**
  * Which model tier an Ask question routes to. All tiers share the same
- * OpenAI model (`gpt-4o-mini` in worker/inspiration-ask.ts); only
+ * OpenAI model (`gpt-5.6-luna` as of 2026-07-31, in worker/inspiration-ask.ts);
+ * only
  * "generative" gets the `web_search` tool grant. Kept out of this module so
  * the classifier stays a pure text function with zero knowledge of
  * billing/model-id specifics.

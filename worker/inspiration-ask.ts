@@ -15,10 +15,11 @@
  *      question), and classify the question's model tier — generative
  *      (web search), creative (no web), or lookup (no web) — with no extra
  *      LLM call. See lib/inspiration/ask.ts#classifyAskModelTier.
- *   3. Call OpenAI Responses API (`gpt-4o-mini`) with `OPENAI_API_KEY`. The
- *      GENERATIVE tier alone gets `tools: [{ type: "web_search" }]` so asks
- *      that need outside information stay grounded; CREATIVE and LOOKUP get
- *      no tools. Auth is metered API billing — never the Claude Code CLI /
+ *   3. Call OpenAI Responses API (`gpt-5.6-luna` @ `reasoning: { effort:
+ *      "max" }` as of 2026-07-31) with `OPENAI_API_KEY`. The GENERATIVE tier
+ *      alone gets `tools: [{ type: "web_search" }]` so asks that need
+ *      outside information stay grounded; CREATIVE and LOOKUP get no tools.
+ *      Auth is metered API billing — never the Claude Code CLI /
  *      `CLAUDE_CODE_OAUTH_TOKEN` subscription path.
  *   4. Append a deterministic note for any failed/excess video links, then
  *      write the answer back to the TrendAskQuery row, status `done`. On any
@@ -69,13 +70,37 @@ import {
   userAttributionKey,
 } from "@/lib/usage/attribution";
 
-/** Hard timeout for LOOKUP / CREATIVE — no web round-trips. */
-const LLM_TIMEOUT_MS = 3 * 60 * 1000;
+/**
+ * Hard timeout for LOOKUP / CREATIVE — no web round-trips.
+ *
+ * 2026-07-31 gpt-5.6-luna @ `reasoning: { effort: "max" }` resize (owner:
+ * "for the research agent use gpt 5.6 luna on max"). The 3-minute budget
+ * below was sized for gpt-4o-mini, a non-reasoning model with near-instant
+ * time-to-first-token. `max` is a different regime: published third-party
+ * benchmarks (artificialanalysis.ai/models/gpt-5-6-luna, 2026-07) measure
+ * gpt-5.6-luna (max)'s time-to-first-token at ~117-119s BEFORE it emits any
+ * answer text — that's reasoning time alone, and OpenAI's own guidance
+ * frames `max` as varying further with prompt complexity, i.e. that
+ * benchmark figure is an average, not a worst case. Sized at ~4x that
+ * measured average TTFT (480s) to leave real margin for a slower-than-
+ * benchmark reasoning pass plus generation, rather than a number with no
+ * grounding. Re-check against production p95s once this ships — a
+ * benchmark's average TTFT is not a production worst case.
+ */
+const LLM_TIMEOUT_MS = 8 * 60 * 1000;
 /**
  * Hard timeout for GENERATIVE — longer because web_search may round-trip,
  * but still hard-bounded so a wedged call can never hold the queue.
+ *
+ * 2026-07-31 gpt-5.6-luna @ max resize (see LLM_TIMEOUT_MS docstring for the
+ * TTFT data this is based on). GENERATIVE pays the same reasoning latency as
+ * LOOKUP/CREATIVE PLUS one or more `web_search` tool round-trips before the
+ * model can finish reasoning about what it found, so it keeps a larger
+ * multiple of the measured average TTFT than the non-web tiers: ~6x (720s)
+ * vs LLM_TIMEOUT_MS's ~4x, preserving a comparable non-web/web ratio to the
+ * original 3min/5min budget (1.67x → 1.5x here).
  */
-const LLM_TIMEOUT_WEB_MS = 5 * 60 * 1000;
+const LLM_TIMEOUT_WEB_MS = 12 * 60 * 1000;
 
 /**
  * F6 fix (cost-control) — hard wall-clock ceiling on the user-video-link
@@ -125,11 +150,28 @@ const FAILED_ANSWER =
   "The research assistant ran into a problem answering this question. Please try again.";
 
 /**
- * Cheap OpenAI model for every Ask tier (owner: "choose a cheap non claude
- * model maybe gpt"). Tiers differ only in the web_search tool grant — not
- * the model id.
+ * OpenAI model for every Ask tier — owner instruction 2026-07-31, verbatim:
+ * "for the research agent use gpt 5.6 luna on max" (superseding the prior
+ * 2026-07-27 "cheap non claude model maybe gpt" choice of gpt-4o-mini).
+ * Tiers differ only in the web_search tool grant and (as of this change) the
+ * shared `reasoning: { effort: "max" }` request field below — not the model
+ * id.
+ *
+ * COST: luna is the EFFICIENT member of the gpt-5.6 family, not the flagship
+ * — $0.20/1M input and $1.20/1M output (developers.openai.com/api/docs/
+ * pricing, 2026-07-31), against gpt-4o-mini's $0.15/$0.60. So per token this
+ * is only ~1.33x input and 2x output. The cost of this swap is NOT the
+ * per-token price; it is TOKEN VOLUME: `max` reasoning bills its reasoning
+ * tokens as OUTPUT tokens, and a max-effort model emits far more of them
+ * than gpt-4o-mini ever did. Watch the metered output-token counts, not the
+ * rate card. See lib/usage/cost-model.ts for the rate rows this swap
+ * requires — without them every ask meters at $0.
+ *
+ * (For the record, because it nearly shipped wrong: a third-party model
+ * index reports luna at $1.00/$6.00. That is 5x OpenAI's own published
+ * price. Price this path from OpenAI's pricing page only.)
  */
-const ASK_MODEL = "gpt-4o-mini";
+const ASK_MODEL = "gpt-5.6-luna";
 const LLM_BASE = "https://api.openai.com/v1";
 
 /**
@@ -217,6 +259,11 @@ async function runAskLlm(
     model: ASK_MODEL,
     instructions: systemPrompt,
     input: userPrompt,
+    // Owner instruction 2026-07-31: "gpt 5.6 luna on max" — every tier, not
+    // just generative. `max` bills its reasoning tokens as OUTPUT tokens
+    // (see ASK_MODEL docstring), so this is a real cost decision, not a
+    // free quality dial.
+    reasoning: { effort: "max" },
   };
   if (tier === "generative") {
     // Web access for the generative tier only — freshness/current-events/
@@ -484,7 +531,8 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
 
     // Model routing — cheap heuristic classification, no extra LLM call.
     // See lib/inspiration/ask.ts#classifyAskModelTier. All tiers use
-    // gpt-4o-mini; only generative gets web_search.
+    // gpt-5.6-luna @ max reasoning (2026-07-31); only generative gets
+    // web_search.
     const modelTier = classifyAskModelTier(question, {
       hasVideoLinks: linkUrls.length > 0,
       emptyCorpus: Boolean(corpusEmpty),
@@ -581,4 +629,17 @@ inspirationAskWorker.on("failed", (job, err) => {
 
 console.log("[inspiration-ask] Ready — listening for inspiration-ask jobs");
 
-export { inspirationAskWorker, inspirationAskQueue };
+// Timeout/lock constants are exported for the test suite's "timeout
+// budgets" and F6 lock-duration invariant assertions — so those tests
+// import the real, current values instead of hand-copying a literal that
+// can silently drift out of sync with the module (see
+// worker/__tests__/inspiration-ask.test.ts).
+export {
+  inspirationAskWorker,
+  inspirationAskQueue,
+  LLM_TIMEOUT_MS,
+  LLM_TIMEOUT_WEB_MS,
+  LINK_RESOLUTION_BUDGET_MS,
+  LOCK_SLACK_MS,
+  INSPIRATION_ASK_LOCK_DURATION_MS,
+};

@@ -598,8 +598,9 @@ export interface FormatDiscoveryJobData {
 // serverless function, so the Ask RAG chat is async. POST /api/inspiration/ask
 // does the pgvector retrieval, creates a pending TrendAskQuery row, and
 // enqueues a job here. The Railway worker (worker/inspiration-ask.ts) calls
-// OpenAI Responses (`gpt-4o-mini`, optional `web_search` on the generative
-// tier) and writes the answer back.
+// OpenAI Responses (`gpt-5.6-luna` @ `reasoning: { effort: "max" }` as of
+// 2026-07-31, optional `web_search` on the generative tier) and writes the
+// answer back.
 
 export const inspirationAskQueue = new Queue("inspiration-ask", {
   connection: getRedisConnection(),
