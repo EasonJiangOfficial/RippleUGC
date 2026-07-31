@@ -19,6 +19,7 @@ const abortMultipartUploadMock = vi.fn();
 const videoFindFirstMock = vi.fn();
 const videoDeleteManyMock = vi.fn();
 const deleteStorageObjectMock = vi.fn();
+const objectExistsMock = vi.fn();
 
 vi.mock("@/lib/session", () => ({
   requireSession: () => requireSessionMock(),
@@ -26,6 +27,7 @@ vi.mock("@/lib/session", () => ({
 vi.mock("@/lib/storage", () => ({
   abortMultipartUpload: (...args: unknown[]) => abortMultipartUploadMock(...args),
   deleteStorageObject: (...args: unknown[]) => deleteStorageObjectMock(...args),
+  objectExists: (...args: unknown[]) => objectExistsMock(...args),
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -53,6 +55,8 @@ beforeEach(() => {
   videoDeleteManyMock.mockResolvedValue({ count: 1 });
   abortMultipartUploadMock.mockResolvedValue(undefined);
   deleteStorageObjectMock.mockResolvedValue(undefined);
+  // Default: the key is provably gone after a clean abort.
+  objectExistsMock.mockResolvedValue(false);
 });
 
 describe("aborting frees the billable parts", () => {
@@ -150,6 +154,10 @@ describe("the completed-upload race, and the orphan it can leave", () => {
     // small DB row is strictly better than leaking a 500 MB billed object.
     abortMultipartUploadMock.mockRejectedValue(noSuchUpload);
     deleteStorageObjectMock.mockRejectedValue(new Error("s3 unavailable"));
+    // The delete failing is not itself the danger — an object genuinely
+    // REMAINING is. Those are separate facts, and only the verification below
+    // establishes the second one.
+    objectExistsMock.mockResolvedValue(true);
 
     const res = await POST(req({ videoId: "vid1", uploadId: "upload-1" }));
 
@@ -172,5 +180,53 @@ describe("the completed-upload race, and the orphan it can leave", () => {
     expect(res.status).toBeGreaterThanOrEqual(500);
     expect(deleteStorageObjectMock).not.toHaveBeenCalled();
     expect(videoDeleteManyMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("storageCleared is proven, never assumed", () => {
+  const noSuchUpload = Object.assign(new Error("no such upload"), {
+    name: "NoSuchUpload",
+    $metadata: { httpStatusCode: 404 },
+  });
+
+  it("verifies the key is actually gone even when AbortMultipartUpload succeeded", async () => {
+    // A successful abort does not by itself prove no object sits at the key.
+    // The flag gates an irreversible delete of the only pointer to it, so it
+    // has to be established rather than defaulted.
+    await POST(req({ videoId: "vid1", uploadId: "upload-1" }));
+    expect(objectExistsMock).toHaveBeenCalledWith("u1/vid1.mov");
+  });
+
+  it("keeps the row when an object still sits at the key after a 'successful' abort", async () => {
+    abortMultipartUploadMock.mockResolvedValue(undefined);
+    objectExistsMock.mockResolvedValue(true);
+
+    const res = await POST(req({ videoId: "vid1", uploadId: "upload-1" }));
+
+    expect(videoDeleteManyMock).not.toHaveBeenCalled();
+    expect(await res.json()).toEqual({ aborted: true, storageCleared: false });
+  });
+
+  it("fails CLOSED when the verification itself errors", async () => {
+    // A throttled or broken HeadObject must never read as "absent" — that is
+    // precisely how a billed object would lose its last pointer.
+    objectExistsMock.mockRejectedValue(new Error("throttled"));
+
+    const res = await POST(req({ videoId: "vid1", uploadId: "upload-1" }));
+
+    expect(videoDeleteManyMock).not.toHaveBeenCalled();
+    expect(await res.json()).toEqual({ aborted: true, storageCleared: false });
+  });
+
+  it("releases the row after the completed-object path only once the key verifies absent", async () => {
+    abortMultipartUploadMock.mockRejectedValue(noSuchUpload);
+    deleteStorageObjectMock.mockResolvedValue(undefined);
+    objectExistsMock.mockResolvedValue(false);
+
+    const res = await POST(req({ videoId: "vid1", uploadId: "upload-1" }));
+
+    expect(deleteStorageObjectMock).toHaveBeenCalledWith("u1/vid1.mov");
+    expect(videoDeleteManyMock).toHaveBeenCalled();
+    expect(await res.json()).toEqual({ aborted: true, storageCleared: true });
   });
 });
