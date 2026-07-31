@@ -127,11 +127,22 @@ function VideoCitationCard({
             <Play className="h-6 w-6" />
           </div>
         )}
-        {/* Platform glyph overlay */}
+        {/* Platform glyph overlay.
+            `text-white drop-shadow` is correct ONLY over a real thumbnail —
+            it relies on the photo for contrast. In the fallback state the
+            backdrop is `surface-card`, which is near-white in light mode, so
+            a white glyph renders invisible (dark mode hid this: the same
+            markup looks fine on a dark card). Track the same condition the
+            image does so the glyph can never outlive the backdrop it was
+            styled for. */}
         <div className="absolute right-1.5 top-1.5">
           <PlatformGlyph
             platform={citation.platform}
-            className="h-4 w-4 text-white drop-shadow"
+            className={
+              proxied && !broken
+                ? "h-4 w-4 text-white drop-shadow"
+                : "h-4 w-4 text-themed-muted"
+            }
           />
         </div>
         {/* View count footer */}
@@ -423,9 +434,15 @@ function FormatExampleThumb({
           <Play className="h-3.5 w-3.5" />
         </div>
       )}
+      {/* Same fallback-contrast rule as the larger card above — white-on-white
+          in light mode whenever the thumbnail is missing or expired. */}
       <PlatformGlyph
         platform={video.platform}
-        className="absolute right-0.5 top-0.5 h-3 w-3 text-white drop-shadow"
+        className={
+          proxied && !broken
+            ? "absolute right-0.5 top-0.5 h-3 w-3 text-white drop-shadow"
+            : "absolute right-0.5 top-0.5 h-3 w-3 text-themed-muted"
+        }
       />
     </a>
   );

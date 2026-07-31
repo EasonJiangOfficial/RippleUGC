@@ -4,24 +4,20 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import {
-  Sparkles,
-  Send,
-
-  ArrowUpRight,
-  Plus,
-  Menu,
-  X,
-  Trash2,
-} from "lucide-react";
+import { Sparkles, Send, Plus, Menu, X, Trash2 } from "lucide-react";
 // Shared leaf, NOT "./AskPanel" — importing the panel back from here is what
 // created the TDZ import cycle. See ./ask-shared.tsx.
 import {
   AnswerWithCitations,
+  AskFailureNotice,
+  AskSuggestionChip,
+  AskWaitingBubble,
+  SourcesRail,
   relativeTime,
   type ChatTurn,
   type HistoryItem,
 } from "./ask-shared";
+import type { AskCitation } from "@/lib/inspiration/ask";
 
 export interface AskPanelFullPageProps {
   open: boolean;
@@ -29,6 +25,14 @@ export interface AskPanelFullPageProps {
   turns: ChatTurn[];
   loading: boolean;
   error: string | null;
+  /** Non-error status copy (e.g. an ask that outran the poll deadline and is
+   *  still running on the worker). Muted, never danger-toned. */
+  notice: string | null;
+  /** Wall-clock ms since the in-flight ask started — drives the wait clock. */
+  elapsedMs: number;
+  /** Citations for the in-flight ask, available from the POST response before
+   *  any answer text exists. Rendered during the wait. */
+  pendingCitations: AskCitation[];
   input: string;
   /** Contextual chips (campaign/niche/general mix) computed once by AskPanel
    *  via `buildAskSuggestions` and handed down here — see ./ask-shared.tsx.
@@ -71,6 +75,9 @@ export function AskPanelFullPage({
   turns,
   loading,
   error,
+  notice,
+  elapsedMs,
+  pendingCitations,
   input,
   suggestions,
   onInputChange,
@@ -236,12 +243,29 @@ export function AskPanelFullPage({
                     </span>
                     <span className="mt-0.5 block text-[10px] text-themed-dim">
                       {relativeTime(item.createdAt)}
+                      {/* Status badges, matching the inline drawer's — the
+                          sidebar showed question + time only, so a pending or
+                          failed thread was indistinguishable from a finished
+                          one in exactly the surface a user returns to after
+                          leaving a multi-minute ask. */}
+                      {item.status === "pending" && (
+                        <span className="ml-1.5 rounded-full bg-yellow-500/15 px-1.5 py-0.5 text-[9px] font-medium text-yellow-600 dark:text-yellow-400">
+                          pending
+                        </span>
+                      )}
+                      {item.status === "failed" && (
+                        <span className="ml-1.5 rounded-full bg-red-500/15 px-1.5 py-0.5 text-[9px] font-medium text-red-600 dark:text-red-400">
+                          failed
+                        </span>
+                      )}
                     </span>
                   </button>
                   <button
                     type="button"
                     onClick={() => onDeleteHistoryItem(item.id)}
-                    className="absolute right-1.5 top-2 flex h-6 w-6 items-center justify-center rounded text-themed-dim opacity-0 transition-opacity hover:text-[var(--color-danger)] group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+                    // opacity-60 rather than opacity-0: a hover-only
+                    // affordance is unreachable on touch.
+                    className="absolute right-1.5 top-2 flex h-6 w-6 items-center justify-center rounded text-themed-dim opacity-60 transition-opacity hover:text-[var(--color-danger)] group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
                     aria-label={`Delete question: ${item.question}`}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -328,6 +352,8 @@ export function AskPanelFullPage({
                       >
                         {turn.role === "user" ? (
                           <p>{turn.text}</p>
+                        ) : turn.failed ? (
+                          <AskFailureNotice text={turn.text} />
                         ) : (
                           <AnswerWithCitations
                             text={turn.text}
@@ -339,13 +365,9 @@ export function AskPanelFullPage({
                   ))}
 
                   {loading && (
-                    <div className="flex justify-start">
-                      <div className="flex items-center gap-2 rounded-2xl rounded-bl-sm surface-secondary px-4 py-3">
-                        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
-                        <span className="text-sm text-themed-muted">
-                          Searching the trend index…
-                        </span>
-                      </div>
+                    <div className="space-y-3">
+                      <AskWaitingBubble elapsedMs={elapsedMs} />
+                      <SourcesRail citations={pendingCitations} />
                     </div>
                   )}
                 </div>
@@ -358,15 +380,7 @@ export function AskPanelFullPage({
                 {!hasConversation && (
                   <div className="mb-3 flex flex-wrap justify-center gap-2">
                     {suggestions.map((s) => (
-                      <button
-                        key={s}
-                        type="button"
-                        onClick={() => onSubmit(s)}
-                        className="group inline-flex items-center gap-1.5 rounded-full border border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
-                      >
-                        {s}
-                        <ArrowUpRight className="h-3 w-3 text-themed-dim transition-colors group-hover:text-blue-500" />
-                      </button>
+                      <AskSuggestionChip key={s} question={s} onSelect={onSubmit} />
                     ))}
                   </div>
                 )}
@@ -389,9 +403,10 @@ export function AskPanelFullPage({
                     onChange={(e) => onInputChange(e.target.value)}
                     onKeyDown={handleComposerKeyDown}
                     placeholder="Ask about hooks, formats, creators, or what's trending… (Shift+Enter for a new line)"
-                    disabled={loading}
+                    // Deliberately NOT disabled during a wait — see AskPanel's
+                    // composer for why. The send button still holds.
                     style={{ fieldSizing: "content" as never, maxHeight: 200 }}
-                    className="flex-1 resize-none bg-transparent px-1 py-1 text-sm text-themed outline-none placeholder:text-themed-dim disabled:opacity-50"
+                    className="flex-1 resize-none bg-transparent px-1 py-1 text-sm text-themed outline-none placeholder:text-themed-dim"
                   />
                   <button
                     type="submit"
@@ -413,6 +428,15 @@ export function AskPanelFullPage({
                     role="alert"
                   >
                     {error}
+                  </p>
+                )}
+
+                {notice && (
+                  <p
+                    className="mt-2 text-xs leading-relaxed text-themed-muted"
+                    role="status"
+                  >
+                    {notice}
                   </p>
                 )}
               </div>
