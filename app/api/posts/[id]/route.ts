@@ -1641,10 +1641,43 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     nextCreatorRequireApproval === true &&
     post.creatorRequireApproval !== true &&
     post.status === "SCHEDULED";
+  // ─── CAMPAIGN DETACH OFF A HELD ROW — the trigger-list gap ────────────────
+  //
+  // `isCampaignMoveWhileHoldable` above requires `nextCampaignId !== null`, so a
+  // bare DETACH (`{ campaignId: null }`) off a PENDING_APPROVAL row matched NONE
+  // of the four triggers: not a re-queue (no status in the body), not a draft
+  // finalize or a flag raise (both require `post.status === "SCHEDULED"`), and
+  // not a move (the destination is null). `reHoldForApproval` therefore kept its
+  // `false` DEFAULT — never computed, not decided — while `releaseFromHold`
+  // below reads it as though the gate had answered.
+  //
+  // For a BRAND-held row that default happens to be the right answer (detaching
+  // drops the post out of every campaign, so no brand gate remains — the release
+  // the block at `isCampaignChangeOffHeld` documents). For a row the CREATOR
+  // held with their own toggle it was WRONG: `postNeedsApproval(null, { true })`
+  // holds, but the un-run gate said release, so a creator detaching a campaign
+  // silently cleared their own hold and left the contradictory tuple
+  // `(SCHEDULED, creatorRequireApproval = true)` — the toggle defeated by an
+  // edit that never mentioned it.
+  //
+  // Adding the detach shape to the trigger list makes the gate RUN on every
+  // release candidate. It is a strict addition: when `nextCampaignId` is
+  // non-null `isCampaignMoveWhileHoldable` already covered the same rows, so
+  // only the detach case newly reaches the gate, and there the gate returns
+  // exactly `post.creatorRequireApproval === true` — brand-held detaches still
+  // release, byte for byte.
+  //
+  // `post.campaignId !== null` because a `null → null` write is a no-op that
+  // `isCampaignChangeOffHeld` itself ignores (`nextCampaignId !== post.campaignId`).
+  const isCampaignDetachOffHeld =
+    post.status === "PENDING_APPROVAL" &&
+    nextCampaignId === null &&
+    post.campaignId !== null;
   let reHoldForApproval = false;
   if (
     isRequeueToScheduled ||
     isCampaignMoveWhileHoldable ||
+    isCampaignDetachOffHeld ||
     isDraftFinalize ||
     isCreatorHoldRaiseWhileHoldable
   ) {
@@ -2873,18 +2906,107 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         // successful release recomputes the buffer from whatever is persisted,
         // so the committed value stays accurate rather than being rewound.
         //
+        // ─── AND THE SIBLING STRAND #1200 LEFT BEHIND ─────────────────────────
+        //
+        // Restoring the flag fixed the CREATOR path. It could not fix the other
+        // path into this block, because on that path there is no flag to
+        // restore. `isCampaignChangeOffHeld` needs only `PENDING_APPROVAL` + an
+        // actual campaign change; a post held by a BRAND carries
+        // `creatorRequireApproval` null/false, so the faithful restore above
+        // reproduces `(PENDING_APPROVAL, creatorRequireApproval = null)` on the
+        // NEW campaign — and when that campaign has no brand, that tuple has NO
+        // EXIT EITHER:
+        //   - `/self-approve` 404s on `creatorRequireApproval !== true`;
+        //   - the brand queue (app/api/brand/approval/route.ts) selects on
+        //     `campaign: { brandId }` and `/approve` 404s unless
+        //     `post.campaign.brandId === session brandId` — a campaign with no
+        //     brand can produce neither;
+        //   - re-arming the creator toggle needs `isCreatorHoldRaiseWhileHoldable`,
+        //     which requires `post.status === "SCHEDULED"`;
+        //   - `canEdit` in components/posts/PlannerSlideout.tsx is
+        //     `SCHEDULED || selfHeld`, so the slide-out renders no editor at all
+        //     and the row cannot even be moved to another campaign to retry;
+        //   - only the public review link (gated purely on the status) remains —
+        //     undiscoverable in-app, and revocable/expirable.
+        // The creator's sole in-app move is PENDING_APPROVAL → CANCELLED: throw
+        // the post away. Exactly the class #1200 set out to eliminate.
+        //
+        // SO DON'T RE-HOLD INTO A STATE WITH NO DOOR. Re-hold only when the
+        // restored row is genuinely exitable:
+        //   - `post.creatorRequireApproval === true` → the creator releases it
+        //     via /self-approve (and that route's own brand-gate refusal cannot
+        //     bite here: it needs `brandId != null`, which is the OTHER arm);
+        //   - the FINAL campaign has `brandId != null` → the row lists in that
+        //     org's approval queue and `/approve` releases it. `brandId`, NOT
+        //     "a live gate": both the queue and /approve key on brandId alone,
+        //     so a brand campaign with approval switched off still has a human
+        //     who can release the post, and narrowing to `requireApproval ===
+        //     true` would strand rows that are perfectly exitable.
+        //
+        // OTHERWISE LEAVE IT SCHEDULED WITH A NULL JOB, and let
+        // lib/posts/recover-scheduled.ts heal it — which it genuinely does for
+        // every row that can reach here: `publishableWhere` selects
+        // `status SCHEDULED` + `videoId not null` + `targets: { some: {} }`, and
+        // `releaseEligible` above already required a video and >0 targets, so
+        // the shape matches by construction. It does NOT require a null
+        // `publishJobId` (it compare-and-swaps whatever it observed), and the
+        // worker refuses to publish a null-job row outright (worker/index.ts
+        // "null publishJobId — refusing to publish"), so nulling the phantom id
+        // is safe in both directions. The one cost is timing: the sweep's
+        // window is `scheduledAt <= now - OVERDUE_GRACE_MS`, so the post
+        // publishes a couple of minutes after its slot instead of on it, and a
+        // row left >MAX_OVERDUE_MS behind surfaces as a WARN
+        // SCHEDULED_POSTS_STRANDED alert — late and visible, not silent and
+        // unreachable.
+        //
+        // This is also the HONEST state. On the campaign-move path the release
+        // DECISION was correct — `releaseFromHold` requires `!reHoldForApproval`,
+        // and the non-exitable case is precisely the one where the gate has no
+        // brand to gate on and no creator flag to honour, i.e. the post really
+        // does not need approval. Only the enqueue failed. Re-holding would
+        // reverse a decision that was right, so no gate is escaped by declining
+        // to: there is nothing left holding this post.
+        const restoredCampaignId =
+          nextCampaignId !== undefined ? nextCampaignId : post.campaignId;
+        const restoredCampaign = restoredCampaignId
+          ? await prisma.campaign
+              .findUnique({
+                where: { id: restoredCampaignId },
+                select: { brandId: true },
+              })
+              .catch(() => null)
+          : null;
+        // Fails CLOSED toward the self-healing branch: a campaign row that can't
+        // be read yields no brandId, so we leave the post SCHEDULED (recoverable)
+        // rather than re-hold it into a state we could not prove has a door.
+        const reHoldIsExitable =
+          post.creatorRequireApproval === true ||
+          restoredCampaign?.brandId != null;
         // Scoped to the job we just minted, so a worker/approve that moved the
-        // row in the meantime is never clobbered. `count` tells us whether the
-        // CAS won, and EVERYTHING below is conditional on it.
+        // row in the meantime is never clobbered. Identical predicate on BOTH
+        // branches — only the `data` differs. `count` tells us whether the CAS
+        // won, and EVERYTHING below is conditional on it.
         const rolledBack = await prisma.scheduledPost.updateMany({
           where: { id, status: "SCHEDULED", publishJobId: releaseJobId },
-          data: {
-            status: "PENDING_APPROVAL",
-            publishJobId: null,
-            creatorRequireApproval: post.creatorRequireApproval,
-          },
+          data: reHoldIsExitable
+            ? {
+                status: "PENDING_APPROVAL",
+                publishJobId: null,
+                creatorRequireApproval: post.creatorRequireApproval,
+              }
+            : // Drop ONLY the phantom job id. Status stays SCHEDULED and the
+              // targets stay SCHEDULED with it, so parent and targets remain
+              // consistent without a second write.
+              { publishJobId: null },
         });
-        if (rolledBack.count > 0) {
+        if (rolledBack.count > 0 && !reHoldIsExitable) {
+          // Self-healing branch: the row is SCHEDULED with no job, which is
+          // exactly what `updated` should report (it was adopted from the
+          // release row and still carries `releaseJobId`). No target write —
+          // the promote stands, because the release stands.
+          updated = { ...updated, publishJobId: null };
+        }
+        if (rolledBack.count > 0 && reHoldIsExitable) {
           // Demote the targets this release promoted — the exact inverse of the
           // promote above (`PENDING_APPROVAL → SCHEDULED`), so the
           // `status: "SCHEDULED"` filter keeps a PUBLISHING/PUBLISHED target
@@ -2923,7 +3045,13 @@ async function patchHandler(req: NextRequest, { params }: Params) {
           releaseRolledBack = true;
         }
         console.error(
-          `[posts] release enqueue failed for ${id}; reset to PENDING_APPROVAL (retryable):`,
+          `[posts] release enqueue failed for ${id}; ` +
+            (rolledBack.count === 0
+              ? "another writer owns the row — left as-is"
+              : reHoldIsExitable
+                ? "reset to PENDING_APPROVAL (retryable)"
+                : "left SCHEDULED with no job — re-holding it would strand the post; " +
+                  "the overdue-recovery sweep will re-enqueue it"),
           err,
         );
       }
