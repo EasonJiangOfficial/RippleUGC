@@ -50,6 +50,15 @@ import {
 import { recordAlert, resolveAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { shouldSuppressUnchangedSetAlert } from "@/lib/alerts/unchanged-set-suppression";
+import { hasActiveProductionMarker } from "@/lib/posts/active-production-marker";
+
+// Re-exported for existing importers (lib/drive/recover-targetless-shells.ts,
+// scripts/cleanup-abandoned-shells.ts) — the implementation itself now lives
+// in lib/posts/active-production-marker.ts (zero server imports) so task
+// #129's client-safe planner display logic can reuse the SAME predicate
+// without pulling this file's Prisma/BullMQ dependencies into a browser
+// bundle. See that file for the function's docblock.
+export { hasActiveProductionMarker };
 
 /**
  * How far past `scheduledAt` a post must be before the sweep treats it as
@@ -124,33 +133,19 @@ const ACTIVE_PRODUCTION_MARKERS: Prisma.ScheduledPostWhereInput[] = [
   { creativePhase: { not: "NOT_STARTED" } },
 ];
 
-/**
- * In-memory twin of {@link ACTIVE_PRODUCTION_MARKERS} for callers that
- * already have the row in hand (rather than building a Prisma `where`).
- * Exported so lib/drive/recover-targetless-shells.ts's target-less-shell
- * sweep can apply the SAME "is this row protected from destructive cleanup?"
- * rule the abandoned-shell classifier (and scripts/cleanup-abandoned-shells.ts)
- * use, instead of re-deriving its own copy that can silently drift from this
- * one. Every Drive import carries a campaignId, so in practice this returns
- * true for nearly every Drive-imported row — which is the point: a sweeper
- * that deletes user content must not treat "campaign since deleted" as the
- * ONLY signal and ignore script/referenceVideoId/creativePhase.
- */
-export function hasActiveProductionMarker(post: {
-  campaignId: string | null;
-  ultraScriptDroppedAt: Date | null;
-  script: string | null;
-  referenceVideoId: string | null;
-  creativePhase: string;
-}): boolean {
-  return (
-    post.campaignId !== null ||
-    post.ultraScriptDroppedAt !== null ||
-    post.script !== null ||
-    post.referenceVideoId !== null ||
-    post.creativePhase !== "NOT_STARTED"
-  );
-}
+// `hasActiveProductionMarker` — the in-memory twin of
+// {@link ACTIVE_PRODUCTION_MARKERS} for callers that already have the row in
+// hand (rather than building a Prisma `where`) — now lives in
+// lib/posts/active-production-marker.ts (imported + re-exported above). It
+// is exported so lib/drive/recover-targetless-shells.ts's target-less-shell
+// sweep, scripts/cleanup-abandoned-shells.ts, and (task #129) the client-safe
+// planner display logic all apply the SAME "is this row protected from
+// destructive cleanup / legitimately mid-pipeline?" rule instead of each
+// re-deriving its own copy that can silently drift from this one. Every
+// Drive import carries a campaignId, so in practice this returns true for
+// nearly every Drive-imported row — which is the point: a sweeper that
+// deletes user content must not treat "campaign since deleted" as the ONLY
+// signal and ignore script/referenceVideoId/creativePhase.
 
 export interface RecoverResult {
   /** Overdue rows examined this tick (after the grace cutoff, before the cap). */
@@ -201,6 +196,19 @@ export interface RecoverResult {
    * + alerted, never re-enqueued.
    */
   skippedAbandoned: number;
+  /**
+   * A FINISHED video attached but ZERO `PostTarget` rows — no destination
+   * account, so the worker can never publish it and this sweep must never
+   * re-enqueue it (the worker's `targets.length > 0` precondition would throw on
+   * every retry). Distinct from BOTH neighbours: not "awaiting footage" (the
+   * footage landed) and not an abandoned empty shell (there is real content).
+   * TRUE total (a `count()`), age-unbounded (`lte: cutoff`, no floor) so the
+   * alert persists as the row ages. WARN-alerted under
+   * SCHEDULED_POSTS_TARGETLESS; ALERT-ONLY — we never invent a destination
+   * account. Production 2026-07-30: 4 rows, all direct uploads, therefore also
+   * invisible to the Drive-gated `recoverDriveTargetlessShells`.
+   */
+  skippedTargetlessWithVideo: number;
   /** Ids re-enqueued (for logging / alerting). */
   recoveredIds: string[];
 }
@@ -451,7 +459,9 @@ export async function recoverOverdueScheduledPosts(
       status: "SCHEDULED",
       scheduledAt: { lt: floor },
       AND: [
-        { OR: [{ videoId: null }, { targets: { none: {} } }] },
+        // `videoId: null` ALONE — see the in-window bucket below for why the
+        // old `OR [videoId null, targets none]` was wrong here.
+        { videoId: null },
         { OR: ACTIVE_PRODUCTION_MARKERS },
       ],
     },
@@ -513,14 +523,18 @@ export async function recoverOverdueScheduledPosts(
   // a written script, a linked reference video, or a live campaignId (planner
   // grid slots). The worker can't publish them YET; this is EXPECTED, so it is an
   // INFO log, NEVER an alert.
+  //
+  // `videoId: null` ALONE, NOT the old `OR [videoId null, targets none]`. That OR
+  // also swallowed rows whose footage had ALREADY LANDED but had no destination
+  // account, and then INFO-logged them as "awaiting footage … no video/targets
+  // yet" — a false statement about a row holding a finished video, and the reason
+  // the 2026-07-30 incident produced no operator signal for 15 hours. Those rows
+  // now have their own bucket + WARN alert below.
   const skippedAwaitingProduction = await prisma.scheduledPost.count({
     where: {
       status: "SCHEDULED",
       scheduledAt: { lte: cutoff, gte: floor },
-      AND: [
-        { OR: [{ videoId: null }, { targets: { none: {} } }] },
-        { OR: ACTIVE_PRODUCTION_MARKERS },
-      ],
+      AND: [{ videoId: null }, { OR: ACTIVE_PRODUCTION_MARKERS }],
     },
   });
   if (skippedAwaitingProduction > 0) {
@@ -552,10 +566,17 @@ export async function recoverOverdueScheduledPosts(
   // claiming a row a creator has moved into FILMING/EDITING/FEEDBACK has "no
   // sign of active production"; see the constant's docblock for the production
   // measurement behind it.
+  //
+  // `videoId: null` ALONE (was `OR [videoId null, targets none]`): an ABANDONED
+  // partial-create is an EMPTY shell. A row holding a real, finished video is not
+  // abandoned content — it is a finished video missing a destination account, and
+  // calling it "no video/targets" in a WARN alert was factually wrong (production
+  // 2026-07-30: this alert's live row, occurrenceCount 2,444, named a post that
+  // held a video). Those rows are owned by the targetless bucket below.
   const abandonedSampleWhere = {
     status: "SCHEDULED" as const,
     scheduledAt: { lte: cutoff },
-    OR: [{ videoId: null }, { targets: { none: {} } }],
+    videoId: null,
     campaignId: null,
     ultraScriptDroppedAt: null,
     script: null,
@@ -632,6 +653,85 @@ export async function recoverOverdueScheduledPosts(
     });
   }
 
+  // (4) TARGETLESS WITH VIDEO — a FINISHED video attached, ZERO PostTarget rows.
+  // The 2026-07-30 incident class. Neither this sweep nor the Drive sweeper can
+  // heal it, and until now NOTHING alerted on it:
+  //   - this sweep's re-enqueue requires `targets: { some: {} }` (correctly — the
+  //     worker throws its `targets.length > 0` precondition, and
+  //     `reEnqueueScheduledPublish` clamps a past `scheduledAt` to delayMs 0, so
+  //     re-enqueuing would fail the job in a tight loop forever), and
+  //   - `recoverDriveTargetlessShells` (lib/drive/recover-targetless-shells.ts),
+  //     written for EXACTLY this row shape, is gated on
+  //     `video: { driveFileId: { not: null } }` — Drive imports only. A direct
+  //     upload is invisible to it, and it could not rebuild targets for one
+  //     anyway (there is no DriveWatchFolder to seed `postToAccountIds` from).
+  // So this bucket is ALERT-ONLY by design: we must never invent a destination
+  // account on the creator's behalf. What it buys is the signal that was missing
+  // — an operator (or the creator, prompted) can add the accounts and reschedule.
+  //
+  // Window is `lte: cutoff` with NO `gte: floor`, matching ABANDONED: the row is
+  // just as unpublishable at 30 days as at 15 hours, so the alert must persist
+  // rather than flip to RESOLVED merely because the row aged past the floor.
+  const targetlessWithVideoWhere = {
+    status: "SCHEDULED" as const,
+    scheduledAt: { lte: cutoff },
+    videoId: { not: null },
+    targets: { none: {} },
+  };
+  const skippedTargetlessWithVideo = await prisma.scheduledPost.count({
+    where: targetlessWithVideoWhere,
+  });
+  if (skippedTargetlessWithVideo > 0) {
+    // Both-ends sample: the set is age-skewed and grows, so a row that becomes
+    // targetless TODAY is its NEWEST member and an oldest-first `take` would bury
+    // it (see sampleBothEnds). The `count()` above is the TRUE total.
+    const { sampleIds, oldestScheduledAt, newestScheduledAt } =
+      await sampleBothEnds(targetlessWithVideoWhere, ALERT_SAMPLE_IDS);
+
+    // Same unchanged-set suppression the ABANDONED bucket uses: this set does not
+    // change tick-to-tick and the sweep runs every ~60s, so without it a single
+    // stuck row would alert ~1,440 times/day.
+    const suppressDecision = await shouldSuppressUnchangedSetAlert({
+      source: ALERT_SOURCES.CRON_SCHEDULED_RECOVERY,
+      code: ALERT_CODES.SCHEDULED_POSTS_TARGETLESS,
+      ids: [...sampleIds, `count:${skippedTargetlessWithVideo}`],
+      now,
+    });
+
+    if (!suppressDecision.suppress) {
+      console.warn(
+        `[scheduled-recovery] ${skippedTargetlessWithVideo} overdue SCHEDULED post(s) have a FINISHED video ` +
+          `attached but ZERO publish targets — no destination account, so they can never publish and are ` +
+          `NOT re-enqueued. Each needs an account added (then a reschedule) or cancelling. ` +
+          `Sample (oldest+newest, ${sampleIds.length} of ${skippedTargetlessWithVideo}): ${sampleIds.join(", ")}` +
+          (skippedTargetlessWithVideo > sampleIds.length
+            ? ` (+${skippedTargetlessWithVideo - sampleIds.length} more)`
+            : ""),
+      );
+      await recordAlert({
+        severity: "WARN",
+        source: ALERT_SOURCES.CRON_SCHEDULED_RECOVERY,
+        code: ALERT_CODES.SCHEDULED_POSTS_TARGETLESS,
+        message:
+          `${skippedTargetlessWithVideo} overdue SCHEDULED post(s) have a finished video attached but ZERO ` +
+          `publish targets (no destination account) — they can never publish on their own. Each needs an ` +
+          `account added and a reschedule, or cancelling.`,
+        context: {
+          count: skippedTargetlessWithVideo,
+          sampleIds,
+          oldestScheduledAt,
+          newestScheduledAt,
+          setFingerprint: suppressDecision.setFingerprint,
+        },
+      });
+    }
+  } else {
+    await resolveAlert({
+      source: ALERT_SOURCES.CRON_SCHEDULED_RECOVERY,
+      code: ALERT_CODES.SCHEDULED_POSTS_TARGETLESS,
+    });
+  }
+
   return {
     scanned: overdue.length,
     reEnqueued,
@@ -639,6 +739,7 @@ export async function recoverOverdueScheduledPosts(
     skippedAncientAwaitingProduction,
     skippedAwaitingProduction,
     skippedAbandoned,
+    skippedTargetlessWithVideo,
     recoveredIds,
   };
 }

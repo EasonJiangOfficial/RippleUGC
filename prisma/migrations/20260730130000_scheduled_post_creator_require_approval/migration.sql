@@ -1,0 +1,17 @@
+-- Per-post CREATOR self-hold for the Auto Poster slideout (owner 2026-07-29).
+--
+-- NULLABLE with NO DEFAULT, deliberately. A `NOT NULL DEFAULT true` would have
+-- Postgres stamp `true` onto every existing ScheduledPost row, retro-arming
+-- approval on posts nobody opted in — and those rows' owners would have no idea
+-- to go look for a release control. `NULL` and `false` both mean "no hold";
+-- only an explicit `true`, written by the composer at create time, holds a post.
+--
+-- FORWARD-LOOKING ONLY, mirroring the posture set by
+-- 20260718010000_brand_approval_carry_backfill: lib/approval/gate.ts evaluates
+-- this at post-CREATE / re-hold time only. No code path re-scans existing posts,
+-- so this can never pull an already-SCHEDULED or PUBLISHED row back into
+-- approval. There is NO backfill statement here on purpose.
+--
+-- No index: the column is never a query predicate (the release route looks the
+-- post up by id, and the gate reads it off a row already in hand).
+ALTER TABLE "ScheduledPost" ADD COLUMN "creatorRequireApproval" BOOLEAN;

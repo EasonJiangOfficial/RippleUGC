@@ -37,6 +37,11 @@ const mockPrisma = vi.hoisted(() => ({
   },
   lessonOrgResource: { count: vi.fn() },
   roadmapStepOrgResource: { count: vi.fn() },
+  // deleteFolder/deleteResource take a `SELECT … FOR UPDATE` inside their
+  // transaction so the blast-radius gate cannot be evaluated against state the
+  // cascade does not act on (2026-07-30, review B2/B3). Present so the fake can
+  // execute that shape; no assertion below depends on it.
+  $queryRaw: vi.fn(),
   $transaction: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
@@ -76,6 +81,7 @@ beforeEach(() => {
   mockStorage.deleteStorageObjects.mockResolvedValue({ deleted: 0, errors: [] });
   mockPrisma.lessonOrgResource.count.mockResolvedValue(0);
   mockPrisma.roadmapStepOrgResource.count.mockResolvedValue(0);
+  mockPrisma.$queryRaw.mockResolvedValue([]);
   // Interactive transaction: hand the callback the same asserting delegates.
   mockPrisma.$transaction.mockImplementation(
     async (fn: (tx: typeof mockPrisma) => Promise<unknown>) => fn(mockPrisma),
@@ -446,9 +452,14 @@ describe("presigned upload (fix 1)", () => {
     expect(target.storagePath.endsWith("/My Deck_.pdf")).toBe(true);
     // …and the key is exactly `{prefix}/{orgId}/{cuid}/{safeName}`.
     expect(target.storagePath.split("/")).toHaveLength(4);
+    // The declared size is the THIRD argument, and it is not decoration: it is
+    // bound into the signature, so the 100 MB / 500 MB caps constrain the actual
+    // PUT rather than only the clients that choose to be honest about it
+    // (2026-07-30, review B5).
     expect(mockStorage.createSignedUploadUrl).toHaveBeenCalledWith(
       target.storagePath,
       "application/pdf",
+      12 * 1024 * 1024,
     );
   });
 

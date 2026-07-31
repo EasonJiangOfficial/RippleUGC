@@ -122,6 +122,18 @@ interface Post {
   /** Server-derived brand-reviewer share link; null when not eligible.
    *  Optional so older cached payloads still typecheck. */
   reviewLink?: ReviewLinkSurface | null;
+  /**
+   * Task #129 — fields lib/posts/targetless-status.ts's mid-pipeline
+   * exception needs (a live campaign, an Ultra script-drop, a written
+   * script, a linked reference video, or a creativePhase moved off
+   * NOT_STARTED). GET /api/campaigns/[id] already ships these as raw
+   * ScheduledPost columns; optional so older cached payloads still typecheck.
+   */
+  campaignId?: string | null;
+  creativePhase?: string;
+  ultraScriptDroppedAt?: string | null;
+  referenceVideoId?: string | null;
+  script?: string | null;
 }
 
 interface ConnectedAccount {
@@ -2966,6 +2978,11 @@ export default function CampaignDetailPage() {
                         video={post.video}
                         targets={post.targets}
                         reviewLink={post.reviewLink}
+                        campaignId={post.campaignId}
+                        creativePhase={post.creativePhase}
+                        ultraScriptDroppedAt={post.ultraScriptDroppedAt}
+                        referenceVideoId={post.referenceVideoId}
+                        script={post.script}
                       />
                     </motion.div>
                   ))

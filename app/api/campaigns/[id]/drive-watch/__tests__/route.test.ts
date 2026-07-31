@@ -73,12 +73,14 @@ beforeEach(() => {
   requireProUserMock.mockResolvedValue({ userId: USER_ID, error: null });
   requireSessionMock.mockResolvedValue({ userId: USER_ID, error: null });
   resolveActingUserIdMock.mockResolvedValue({ actingUserId: USER_ID, error: null });
-  // Default #SEC-1 ownership check: every requested account id is owned by the
-  // caller (echo one row per requested id). Foreign-account tests override this
-  // to return fewer rows.
+  // Default #SEC-1 ownership check: every requested account id exists and is
+  // owned by the caller (echo one row per requested id). The lookup is NOT
+  // userId-filtered any more — the route selects `userId` so it can tell a
+  // FOREIGN row (reject) apart from a GHOST id with no row at all (prune), so
+  // the mock must return that column. Foreign/ghost tests override this.
   prismaMock.connectedAccount.findMany.mockImplementation(
     async ({ where }: { where: { id: { in: string[] } } }) =>
-      where.id.in.map((id) => ({ id })),
+      where.id.in.map((id) => ({ id, userId: USER_ID })),
   );
 });
 
@@ -263,8 +265,11 @@ describe("#SEC-1 POST — postToAccountIds must be owned by the caller", () => {
   });
 
   it("rejects a FOREIGN connectedAccount id (422, nothing persisted)", async () => {
-    // The owner does not own "org-B-acct" → ownership lookup returns 0 rows.
-    prismaMock.connectedAccount.findMany.mockResolvedValue([]);
+    // "org-B-acct" EXISTS but belongs to another org — the row the drive-watch
+    // worker would have published onto. This must never be pruned/accepted.
+    prismaMock.connectedAccount.findMany.mockResolvedValue([
+      { id: "org-B-acct", userId: "org-B-owner" },
+    ]);
 
     const res = await POST(
       makeReq({ ...validCreateBody, postToAccountIds: ["org-B-acct"] }),
@@ -274,10 +279,12 @@ describe("#SEC-1 POST — postToAccountIds must be owned by the caller", () => {
     expect(res.status).toBe(422);
     const body = await res.json();
     expect(body.error).toMatch(/accounts not found/i);
-    // The ownership query is scoped to the caller's userId.
+    // The error NAMES the offending id rather than saying "one or more".
+    expect(body.error).toContain("org-B-acct");
+    // The lookup selects userId so foreign rows are distinguishable from ghosts.
     expect(prismaMock.connectedAccount.findMany).toHaveBeenCalledWith({
-      where: { id: { in: ["org-B-acct"] }, userId: USER_ID },
-      select: { id: true },
+      where: { id: { in: ["org-B-acct"] } },
+      select: { id: true, userId: true },
     });
     // NOTHING persisted — no DriveFolderConfig row created or updated.
     expect(prismaMock.driveWatchFolder.create).not.toHaveBeenCalled();
@@ -285,8 +292,10 @@ describe("#SEC-1 POST — postToAccountIds must be owned by the caller", () => {
   });
 
   it("rejects a MIX of owned + foreign ids (422, nothing persisted)", async () => {
-    // Only the owned id resolves; the foreign one is absent → length mismatch.
-    prismaMock.connectedAccount.findMany.mockResolvedValue([{ id: "acct-1" }]);
+    prismaMock.connectedAccount.findMany.mockResolvedValue([
+      { id: "acct-1", userId: USER_ID },
+      { id: "org-B-acct", userId: "org-B-owner" },
+    ]);
 
     const res = await POST(
       makeReq({ ...validCreateBody, postToAccountIds: ["acct-1", "org-B-acct"] }),
@@ -300,8 +309,8 @@ describe("#SEC-1 POST — postToAccountIds must be owned by the caller", () => {
 
   it("persists when ALL ids are owned (201)", async () => {
     prismaMock.connectedAccount.findMany.mockResolvedValue([
-      { id: "acct-1" },
-      { id: "acct-2" },
+      { id: "acct-1", userId: USER_ID },
+      { id: "acct-2", userId: USER_ID },
     ]);
     prismaMock.driveWatchFolder.create.mockResolvedValue({
       ...fullRow({ postToAccountIds: ["acct-1", "acct-2"] }),
@@ -330,7 +339,9 @@ describe("#SEC-1 PATCH — repointing postToAccountIds must be owned", () => {
   });
 
   it("rejects repointing to a FOREIGN account id (422, no update)", async () => {
-    prismaMock.connectedAccount.findMany.mockResolvedValue([]);
+    prismaMock.connectedAccount.findMany.mockResolvedValue([
+      { id: "org-B-acct", userId: "org-B-owner" },
+    ]);
 
     const res = await PATCH(
       makePatchReq({ postToAccountIds: ["org-B-acct"] }),
@@ -339,14 +350,17 @@ describe("#SEC-1 PATCH — repointing postToAccountIds must be owned", () => {
 
     expect(res.status).toBe(422);
     expect(prismaMock.connectedAccount.findMany).toHaveBeenCalledWith({
-      where: { id: { in: ["org-B-acct"] }, userId: USER_ID },
-      select: { id: true },
+      where: { id: { in: ["org-B-acct"] } },
+      select: { id: true, userId: true },
     });
     expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
   });
 
   it("rejects a MIX of owned + foreign ids (422, no update)", async () => {
-    prismaMock.connectedAccount.findMany.mockResolvedValue([{ id: "acct-1" }]);
+    prismaMock.connectedAccount.findMany.mockResolvedValue([
+      { id: "acct-1", userId: USER_ID },
+      { id: "org-B-acct", userId: "org-B-owner" },
+    ]);
 
     const res = await PATCH(
       makePatchReq({ postToAccountIds: ["acct-1", "org-B-acct"] }),
@@ -359,8 +373,8 @@ describe("#SEC-1 PATCH — repointing postToAccountIds must be owned", () => {
 
   it("allows repointing to all-owned ids (200)", async () => {
     prismaMock.connectedAccount.findMany.mockResolvedValue([
-      { id: "acct-1" },
-      { id: "acct-2" },
+      { id: "acct-1", userId: USER_ID },
+      { id: "acct-2", userId: USER_ID },
     ]);
     prismaMock.driveWatchFolder.update.mockResolvedValue(
       fullRow({ postToAccountIds: ["acct-1", "acct-2"] }),
@@ -385,6 +399,125 @@ describe("#SEC-1 PATCH — repointing postToAccountIds must be owned", () => {
 
     expect(res.status).toBe(200);
     expect(prismaMock.connectedAccount.findMany).not.toHaveBeenCalled();
+  });
+});
+
+// ─── GHOST ids — production lockout (owner report 2026-07-29) ────────────────
+//
+// postToAccountIds is an unconstrained String[] with NO foreign key, and neither
+// hard-delete path (DELETE /api/accounts/[id], lib/connected-account/dedupe.ts)
+// prunes it. A deleted account therefore left its id in the stored array; the
+// Drive settings modal reloaded it into the selection set but rendered no row
+// for it, so the user could not un-tick it and EVERY "Save Settings" 422'd with
+// "One or more accounts not found". Five production folders across three users
+// were locked out this way.
+//
+// Reproduced with the real row: DriveWatchFolder cms4zsinh0001l704jhim92lu,
+// campaign "Invo 2" — ["cms4yryof…" (live INSTAGRAM @copy.niki), "cms4ysik3…"
+// (no ConnectedAccount row at all)].
+describe("PATCH — a GHOST account id must not brick the save", () => {
+  const LIVE_IG = "cms4yryof0001jj04n98ts5k0";
+  const GHOST = "cms4ysik30001l804lyubrker";
+  const LIVE_FB = "cms72mts5000ljx042ese5xpn";
+
+  beforeEach(() => {
+    prismaMock.campaign.findFirst.mockResolvedValue({
+      id: CAMPAIGN_ID,
+      userId: USER_ID,
+      archivedAt: null,
+    });
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(
+      fullRow({ postToAccountIds: [LIVE_IG, GHOST] }),
+    );
+    // Only the live rows come back — the ghost has no ConnectedAccount row.
+    prismaMock.connectedAccount.findMany.mockResolvedValue([
+      { id: LIVE_IG, userId: USER_ID },
+      { id: LIVE_FB, userId: USER_ID },
+    ]);
+  });
+
+  it("saves (200) and PRUNES the ghost from the persisted array", async () => {
+    prismaMock.driveWatchFolder.update.mockResolvedValue(
+      fullRow({ postToAccountIds: [LIVE_IG] }),
+    );
+
+    const res = await PATCH(
+      makePatchReq({ postToAccountIds: [LIVE_IG, GHOST] }),
+      { params },
+    );
+
+    expect(res.status).toBe(200);
+    // The ghost is written OUT of the row, so the folder self-heals.
+    expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
+      where: { campaignId: CAMPAIGN_ID },
+      data: { postToAccountIds: [LIVE_IG] },
+    });
+  });
+
+  it("lets the user ADD a new platform while the ghost is still selected", async () => {
+    // The owner's exact action: ticking FACEBOOK @copy.niki (same handle as the
+    // INSTAGRAM row — different platform, a distinct publish target) while the
+    // invisible ghost was still in the selection set.
+    prismaMock.driveWatchFolder.update.mockResolvedValue(
+      fullRow({ postToAccountIds: [LIVE_IG, LIVE_FB] }),
+    );
+
+    const res = await PATCH(
+      makePatchReq({ postToAccountIds: [LIVE_IG, GHOST, LIVE_FB] }),
+      { params },
+    );
+
+    expect(res.status).toBe(200);
+    expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
+      where: { campaignId: CAMPAIGN_ID },
+      data: { postToAccountIds: [LIVE_IG, LIVE_FB] },
+    });
+  });
+
+  it("rejects (naming the id) when EVERY selected account is gone", async () => {
+    prismaMock.connectedAccount.findMany.mockResolvedValue([]);
+
+    const res = await PATCH(makePatchReq({ postToAccountIds: [GHOST] }), {
+      params,
+    });
+
+    expect(res.status).toBe(422);
+    const body = await res.json();
+    expect(body.error).toContain(GHOST);
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST — a GHOST account id must not brick the create", () => {
+  const LIVE_IG = "cms4yryof0001jj04n98ts5k0";
+  const GHOST = "cms4ysik30001l804lyubrker";
+
+  beforeEach(() => {
+    prismaMock.campaign.findFirst.mockResolvedValue({
+      id: CAMPAIGN_ID,
+      userId: USER_ID,
+      archivedAt: null,
+    });
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(null);
+    prismaMock.connectedAccount.findMany.mockResolvedValue([
+      { id: LIVE_IG, userId: USER_ID },
+    ]);
+  });
+
+  it("creates (201) with the ghost pruned out", async () => {
+    prismaMock.driveWatchFolder.create.mockResolvedValue(
+      fullRow({ postToAccountIds: [LIVE_IG] }),
+    );
+
+    const res = await POST(
+      makeReq({ ...validCreateBody, postToAccountIds: [LIVE_IG, GHOST] }),
+      { params },
+    );
+
+    expect(res.status).toBe(201);
+    expect(prismaMock.driveWatchFolder.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ postToAccountIds: [LIVE_IG] }),
+    });
   });
 });
 

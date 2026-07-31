@@ -485,8 +485,11 @@ describe("AdminInspirationTab — Popular Creators campaign select shows the der
  * derivedCampaignId is set and popularCampaignId is null — but only when
  * that's actually safe:
  *   - not popular            → skip (never promotes as a side effect)
- *   - a manual niche is set  → still assign (server preserves the niche;
- *                              owner 2026-07-27 open-campaign auto-assign)
+ *   - a manual niche is set  → skip (#112 — the bulk classifier and
+ *                              setCreatorPopular's fill-if-null guard share
+ *                              ONE predicate, hasManuallySetNiche, so a
+ *                              manual niche is protected the same way here
+ *                              as it is on the per-row select)
  *   - the derived campaign isn't one of the loaded joinable masters → skip
  *     (the per-row path could never assign to it either)
  *   - already has a popularCampaignId → not a candidate at all
@@ -694,16 +697,16 @@ describe("AdminInspirationTab — bulk-assign derived campaigns", () => {
 
     const button = bulkButton();
     expect(button).toBeEnabled();
-    expect(button.textContent).toMatch(/Assign 2 derived campaigns\b/);
-    // 2 candidates are excluded: not-promoted, not-joinable. Manual-niche
-    // rows ARE eligible (server preserves the niche). already-assigned and
-    // no-derived aren't candidates at all.
+    expect(button.textContent).toMatch(/Assign 1 derived campaign\b/);
+    // 3 candidates are excluded: not-promoted, manual-niche (#112 — a
+    // manually-set niche is never silently attached to a campaign), and
+    // not-joinable. already-assigned and no-derived aren't candidates at all.
     expect(
-      screen.getByText(/2 more have a derived campaign but are excluded/),
+      screen.getByText(/3 more have a derived campaign but are excluded/),
     ).toBeInTheDocument();
   });
 
-  it("assigns only the eligible creator via the same PATCH the per-row select uses, leaves every skipped row untouched, and the count goes to zero", async () => {
+  it("assigns only the eligible creator via the same PATCH the per-row select uses, leaves every skipped row untouched (including the manual-niche one), and the count goes to zero", async () => {
     const patchBodies: unknown[] = [];
     setupFetch(patchBodies);
     renderTab();
@@ -715,15 +718,13 @@ describe("AdminInspirationTab — bulk-assign derived campaigns", () => {
       expect(selectsForRow("eligible1")[0].value).toBe("camp-food");
     });
 
-    // Two PATCHes: niche-less eligible + manual-niche (niche preserved server-side).
+    // Exactly one PATCH: the niche-less eligible row. #112 — the
+    // manual-niche row is no longer bulk-assigned at all (hasManuallySetNiche
+    // skips it in classifyBulkAssignCandidates), so no PATCH is ever sent for
+    // it and its stored popularNicheId can never be clobbered.
     expect(patchBodies).toEqual([
       {
         creatorId: "creator-eligible",
-        isPopular: true,
-        campaignId: "camp-food",
-      },
-      {
-        creatorId: "creator-manual-niche",
         isPopular: true,
         campaignId: "camp-food",
       },
@@ -735,10 +736,13 @@ describe("AdminInspirationTab — bulk-assign derived campaigns", () => {
     // campaignSelectState), it just was never written to the DB.
     expect(selectsForRow("notpromoted1")[0].value).toBe("camp-food");
     expect(selectsForRow("notpromoted1")[0]).toBeDisabled();
-    // Manual niche row WAS assigned; niche select stays the admin's pick
-    // (response in this test stubs niche-food from the PATCH handler for
-    // eligible — for manualniche the optimistic UI may update campaign only).
+    // Manual niche row: skipped by the bulk classifier, so never PATCHed
+    // (verified above) and its popularCampaignId stays null — the select
+    // still DISPLAYS the derived campaign (same display-only convention as
+    // notpromoted1) but it is interactive (isPopular is true), unlike the
+    // not-promoted row.
     expect(selectsForRow("manualniche1")[0].value).toBe("camp-food");
+    expect(selectsForRow("manualniche1")[0]).not.toBeDisabled();
     // Derived campaign not in the loaded joinable list — coerces to the
     // placeholder for display too (campaignSelectState's own guarantee), and
     // no PATCH was ever a possibility for it.

@@ -201,7 +201,25 @@ interface ExistingPost {
   warmupScheduled: boolean;
   video: { id: string; filename: string; sizeBytes: string; mimeType: string } | null;
   videoUrl: string | null;
-  campaign: { id: string; name: string; color: string } | null;
+  /**
+   * `brandId` decides whether a BRAND owns approval on this post's campaign —
+   * the same rule the compose form applies via the `campaigns` prop. Taken from
+   * the POST's own campaign (GET /api/posts/[id] selects and returns it) rather
+   * than looked up in the campaigns list, because the slide-out is frequently
+   * mounted without that list. Optional so older cached payloads still typecheck.
+   */
+  campaign: {
+    id: string;
+    name: string;
+    color: string;
+    brandId?: string | null;
+  } | null;
+  /**
+   * The creator's own per-post pre-publish hold, as PERSISTED. Drives both the
+   * `selfHeld` release control and the toggle below — never the compose form's
+   * default-ON state, which is about a post that does not exist yet.
+   */
+  creatorRequireApproval?: boolean | null;
   targets: Array<{
     id: string;
     status: string;
@@ -391,6 +409,10 @@ const STATUS_BADGE_VARIANT: Record<string, "default" | "success" | "warning" | "
   FAILED: "error",
   REJECTED: "error",
   POSTING: "glass",
+  // A held post is WAITING ON SOMEONE, which is neither neutral (the grey
+  // "default" it used to fall back to) nor an error. It needs to read as an
+  // action item — creators now put their own posts here on purpose.
+  PENDING_APPROVAL: "warning",
 };
 
 /**
@@ -455,6 +477,8 @@ export function PlannerSlideout({
   const [showReschedule, setShowReschedule] = useState(false);
   const [rescheduleDate, setRescheduleDate] = useState("");
   const [isRescheduling, setIsRescheduling] = useState(false);
+  const [isSelfApproving, setIsSelfApproving] = useState(false);
+  const [isSavingRequireApproval, setIsSavingRequireApproval] = useState(false);
   const [isEditingCaption, setIsEditingCaption] = useState(false);
   const [editCaption, setEditCaption] = useState("");
   const [editHashtags, setEditHashtags] = useState("");
@@ -549,6 +573,13 @@ export function PlannerSlideout({
   // creator's OWN campaigns (brand campaigns own defaultHashtags — the
   // campaign PATCH strips it server-side) that have no default yet.
   const hashtagPromptCampaign = allCampaigns?.find((c) => c.id === campaignId);
+  // Does a BRAND own approval on the selected campaign? Then the brand's
+  // `requireApproval` decides and the creator's per-post flag is inert
+  // server-side (lib/approval/gate.ts — the brand branch wins and never even
+  // reads it). Rendering a creator toggle there would be a control that does
+  // nothing, so hide it. `brandId` is already carried on the campaigns prop
+  // (see the producer in app/posts/create/page.tsx) — no plumbing needed.
+  const brandApprovalManaged = !!hashtagPromptCampaign?.brandId;
   const canSetCampaignDefaultHashtags =
     !!campaignId &&
     !campaignDefaultHashtags &&
@@ -683,6 +714,27 @@ export function PlannerSlideout({
   // 10 s minimum buffer instead of 30 s. Cleared if the user manually
   // edits scheduledAt after clicking Post now.
   const [postNowMode, setPostNowMode] = useState(false);
+  /**
+   * "Require approval before publishing" — the creator's own pre-publish hold.
+   *
+   * DEFAULT ON, and this `useState(true)` is the ONLY place that default lives.
+   * Owner directive 2026-07-29: a creator on an open campaign is still working
+   * to a campaign manager who approves their videos before they go out, so the
+   * hold is the expected shape of the workflow rather than an opt-in extra.
+   *
+   * Deliberately NOT defaulted server-side (neither the Prisma column nor the
+   * zod schemas on POST /api/posts and PATCH /api/posts/[id] default it): the
+   * blank-draft creator, the Drive batch import, AddToPlannerSlideout, and
+   * every script post through those same routes with no human standing by to
+   * release anything.
+   */
+  const [requireApproval, setRequireApproval] = useState(true);
+  /**
+   * Will THIS submit actually be held? The toggle alone is not enough — on a
+   * brand-owned campaign the flag is inert (the brand's setting wins), so the
+   * schedule copy and the Post Now lock-out must key off both.
+   */
+  const creatorHoldActive = requireApproval && !brandApprovalManaged;
   // (hidden: auto-warmup feature disabled in UI — Record Warmup confirm modal removed)
   // const [showRecordConfirm, setShowRecordConfirm] = useState(false);
 
@@ -1294,6 +1346,82 @@ export function PlannerSlideout({
       toast.error(err instanceof Error ? err.message : "Failed to reschedule");
     } finally {
       setIsRescheduling(false);
+    }
+  };
+
+  // ─── Self-approve (release a post the creator held themselves) ────────────
+  //
+  // The counterpart of the brand's Approve button. `/self-approve` refuses
+  // anything that is not the caller's OWN post carrying
+  // `creatorRequireApproval = true`, and 403s if a brand currently gates it —
+  // so this button can never release a brand-held post no matter what the
+  // client sends.
+  const handleSelfApprove = async () => {
+    if (!existingPost) return;
+    setIsSelfApproving(true);
+    try {
+      const res = await fetch(`/api/posts/${existingPost.id}/self-approve`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error ?? "Failed to approve");
+      }
+      toast.success("Approved — this post is scheduled to publish.");
+      const updated = await refetchExistingPost(existingPost.id);
+      if (updated) setExistingPost(updated);
+      (onPostUpdated ?? onPostCreated)();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to approve");
+    } finally {
+      setIsSelfApproving(false);
+    }
+  };
+
+  // ─── Change the creator hold on an EXISTING post ──────────────────────────
+  //
+  // The compose form's toggle only ever decided the hold for a post being
+  // CREATED. This is its counterpart for a post that already exists, and it is
+  // the whole owner bug: turning approval on afterwards used to be impossible,
+  // so the post's review page kept reporting "No approval needed".
+  //
+  // One field, one PATCH. The route owns every consequence — holding a
+  // SCHEDULED post and cancelling its live publish job, or releasing a self-held
+  // one and re-enqueueing it — and refuses (403) if a BRAND currently gates the
+  // post. Nothing is decided client-side; we re-read the row afterwards and
+  // render whatever the server persisted, so a refusal leaves the control
+  // showing the true state rather than an optimistic lie.
+  const handleToggleRequireApproval = async (next: boolean) => {
+    if (!existingPost || isSavingRequireApproval) return;
+    setIsSavingRequireApproval(true);
+    try {
+      const res = await fetch(`/api/posts/${existingPost.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ creatorRequireApproval: next }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error ?? "Failed to update approval setting");
+      }
+      toast.success(
+        next
+          ? "Approval required — this post is held until you approve it."
+          : "Approval no longer required — this post is scheduled to publish.",
+      );
+      const updated = await refetchExistingPost(existingPost.id);
+      if (updated) setExistingPost(updated);
+      (onPostUpdated ?? onPostCreated)();
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to update approval setting",
+      );
+      // Re-read so the control snaps back to the persisted value after a
+      // refusal instead of keeping the state the user just clicked.
+      const reverted = await refetchExistingPost(existingPost.id);
+      if (reverted) setExistingPost(reverted);
+    } finally {
+      setIsSavingRequireApproval(false);
     }
   };
 
@@ -1909,7 +2037,19 @@ export function PlannerSlideout({
             campaignId,
             recordWarmup: isPro && recordWarmup,
             runWarmup,
-            postNow: postNowMode,
+            // A held post ignores postNow server-side (needsLeadTime forces a
+            // 5-minute floor); send the honest value so the request matches
+            // what the UI showed.
+            postNow: postNowMode && !creatorHoldActive,
+            // Per-post creator self-hold. Sent on BOTH verbs — this one body
+            // serves `POST /api/posts` and the blank-draft
+            // `PATCH /api/posts/{id}` — because the PATCH path is the primary
+            // compose path whenever PLANNER_OPTIMISTIC_DRAFTS is on (it is, by
+            // default). Suppressed on a brand-managed campaign so the request
+            // carries no flag the server would ignore anyway.
+            ...(brandApprovalManaged
+              ? {}
+              : { creatorRequireApproval: requireApproval }),
             // Only send tiktokSettings if any TikTok account is selected.
             // Each entry is keyed by connectedAccountId; the backend validates
             // every TIKTOK accountId has a matching entry.
@@ -2008,8 +2148,26 @@ export function PlannerSlideout({
     const totalLikes = existingPost.targets.reduce((s, t) => s + (t.metrics?.likeCount ?? 0), 0);
     const totalComments = existingPost.targets.reduce((s, t) => s + (t.metrics?.commentCount ?? 0), 0);
     const isPublishing = existingPost.status === "PUBLISHING";
-    const canEdit = existingPost.status === "SCHEDULED";
+    // A post the CREATOR held themselves — as opposed to one a brand is
+    // gating. `creatorRequireApproval` is the same column the server's
+    // self-approve route requires, so this is exactly the set of rows for
+    // which the release button below will succeed. A brand-held post shows
+    // neither the button nor the edit affordances (the brand owns it).
+    const selfHeld =
+      existingPost.status === "PENDING_APPROVAL" &&
+      existingPost.creatorRequireApproval === true;
+    // R4: a held post used to be entirely uneditable with no way out — no
+    // release control, no caption edit, not even a distinct badge. Its whole
+    // point is that the creator still gets to change things before it goes.
+    const canEdit = existingPost.status === "SCHEDULED" || selfHeld;
     const canReschedule = existingPost.status === "FAILED" || canEdit;
+    // Does a BRAND own approval on THIS post's campaign? Same rule as the
+    // compose form's `brandApprovalManaged`, but read off the post's OWN
+    // campaign (GET /api/posts/[id] returns `campaign.brandId`) rather than the
+    // `campaigns` prop — the slide-out is often mounted without that list, and
+    // an existing post's campaign is not necessarily the one currently selected
+    // in the picker.
+    const existingBrandApprovalManaged = !!existingPost.campaign?.brandId;
 
     // Shared by the "Edit" button AND the tap-to-edit caption/hashtags text
     // below — clicking the text of an editable post opens the same editor.
@@ -2043,6 +2201,49 @@ export function PlannerSlideout({
             </Badge>
           </div>
         </div>
+
+        {/* ─── Held by the creator's own approval toggle ────────────────────
+            The release control. Without it this post has NO way forward: the
+            brand approve route 404s on a campaign with no brand, the brand
+            queue can't see the row, there is no timeout and no auto-release
+            anywhere, and the user transition matrix blocks
+            PENDING_APPROVAL → SCHEDULED on the PATCH route. */}
+        {selfHeld && (
+          <div
+            className="rounded-xl bg-amber-500/5 border border-amber-500/30 p-4"
+            data-testid="self-held-banner"
+          >
+            <div className="flex items-center gap-2 mb-1.5">
+              <div className="w-2 h-2 rounded-full bg-amber-500" />
+              <span className="text-xs font-semibold text-amber-600 dark:text-amber-400">
+                Waiting for approval
+              </span>
+            </div>
+            <p className="text-sm text-themed leading-relaxed">
+              You asked for this post to be approved before it publishes. It
+              won&apos;t go out until you approve it here — or until someone
+              approves it through this post&apos;s review link.
+            </p>
+            {/* Stacks below ~640px: Button is `whitespace-nowrap` at a fixed
+                height, so at 390px the helper text squeezes the label until it
+                clips ("Approve & schedul"). Verified visually. */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2 mt-3">
+              <Button
+                size="sm"
+                onClick={handleSelfApprove}
+                isLoading={isSelfApproving}
+                data-testid="self-approve-button"
+                className="shrink-0 self-start"
+              >
+                <CheckCircle2 className="w-4 h-4 mr-1.5" />
+                Approve &amp; schedule
+              </Button>
+              <span className="text-xs text-themed-dim">
+                Publishes at the scheduled time once approved.
+              </span>
+            </div>
+          </div>
+        )}
 
         {/* Rejection reason banner */}
         {existingPost.status === "REJECTED" && (
@@ -2513,6 +2714,39 @@ export function PlannerSlideout({
               Cancel
             </button>
           </div>
+        )}
+
+        {/* ─── Require approval — the SAME creator hold as the compose form,
+            for a post that already exists ──────────────────────────────────
+            Sits with the scheduling controls because that is what it decides:
+            whether this post publishes at its time, or waits.
+
+            Offered on exactly `canEdit` — SCHEDULED, or PENDING_APPROVAL that
+            the creator held themselves (`selfHeld`). That set is reused, not
+            re-derived: PUBLISHED / PUBLISHING / CANCELLED have nothing to hold
+            and the PATCH route 409s them, and FAILED / REJECTED are excluded
+            because the route's hold trigger is gated on SCHEDULED — a toggle
+            there would be a control with no visible effect (their re-queue path
+            already re-derives the hold from the persisted column).
+
+            Hidden when a BRAND owns approval on the post's campaign: the brand's
+            setting decides, the flag is never read (lib/approval/gate.ts), and
+            the route refuses a release with 403 — so the control would do
+            nothing at best and mislead at worst.
+
+            `checked` reads the PERSISTED column, never the compose form's
+            default-ON `requireApproval` state. testId is distinct from the
+            compose toggle's so a test cannot pass by finding the wrong one. */}
+        {canEdit && !existingBrandApprovalManaged && (
+          <Toggle
+            checked={existingPost.creatorRequireApproval === true}
+            onChange={handleToggleRequireApproval}
+            disabled={isSavingRequireApproval}
+            tone="emerald"
+            testId="existing-creator-require-approval-toggle"
+            label="Require approval before publishing"
+            description="Hold this post at Pending approval. It won't publish until you approve it here, or someone approves it through this post's review link."
+          />
         )}
 
         {/* Per-target status */}
@@ -3629,9 +3863,19 @@ export function PlannerSlideout({
         {/* Schedule date/time */}
         <div>
           <div className="flex items-center justify-between mb-2">
-            <label className="block text-sm font-medium text-themed-muted flex items-center gap-2">
+            {/* data-testid, not the text: the copy now depends on the
+                approval hold, so tests that only care WHERE this field sits
+                must not be coupled to which of the two labels is showing. */}
+            <label
+              data-testid="schedule-label"
+              className="block text-sm font-medium text-themed-muted flex items-center gap-2"
+            >
               <Clock className="w-4 h-4" />
-              Schedule
+              {/* When the post is held, this field is no longer "when it
+                  publishes" — it is the earliest it CAN publish, and only
+                  after it is approved. Saying "Schedule" there would be the
+                  same lie the disabled Post Now toggle avoids. */}
+              {creatorHoldActive ? "Publish no earlier than" : "Schedule"}
             </label>
             {/* Post Now — short-circuits scheduling for immediate publish.
                 Useful for app-review screencasts (no waiting) and demos.
@@ -3642,16 +3886,31 @@ export function PlannerSlideout({
                     That guarantees ≥30 s clear of the backend min buffer
                     (and ≥0 s clear after truncation) in every case.
                   - Warmup needs 5 min of lead time — disable it on Post Now. */}
+            {/* R3: a held post IGNORES postNow. The server computes
+                `needsLeadTime = willRunWarmup || needsApproval` and forces a
+                5-minute floor, so with approval on, "Post now" would sit right
+                above the approval toggle and visibly not post now. Disable it
+                (and drop any prior postNow intent) instead of letting it lie. */}
             <label
               htmlFor="post-now-switch"
-              className="flex items-center gap-2 text-xs font-medium text-themed-muted cursor-pointer select-none"
+              className={`flex items-center gap-2 text-xs font-medium select-none ${
+                creatorHoldActive
+                  ? "text-themed-dim cursor-not-allowed opacity-60"
+                  : "text-themed-muted cursor-pointer"
+              }`}
               data-testid="post-now-toggle"
+              title={
+                creatorHoldActive
+                  ? "Unavailable while this post requires approval — it publishes after you approve it."
+                  : undefined
+              }
             >
               <Clock className="w-3 h-3 text-blue-500" />
               <span>Post now</span>
               <Toggle
                 id="post-now-switch"
-                checked={postNowMode}
+                disabled={creatorHoldActive}
+                checked={postNowMode && !creatorHoldActive}
                 onChange={(on) => {
                   if (on) {
                     // Round up to the next minute mark at least 15 s
@@ -3691,6 +3950,29 @@ export function PlannerSlideout({
             minLeadMinutes={runWarmup ? 5 : 0}
           />
         </div>
+
+        {/* ─── Require approval — the creator's own pre-publish hold ──────────
+            ON BY DEFAULT (see the `requireApproval` useState). The post is held
+            at "Pending approval" with no publish job until it is released,
+            either here in the app or by whoever holds its review link.
+
+            Hidden when a BRAND owns approval on the selected campaign: there
+            the brand's setting decides and this flag is never read
+            (lib/approval/gate.ts), so the control would do nothing.
+
+            testId is `creator-require-approval-toggle`, NOT
+            `require-approval-toggle` — that one belongs to the brand-side
+            ApprovalModeCard and is asserted in its own test. */}
+        {!brandApprovalManaged && (
+          <Toggle
+            checked={requireApproval}
+            onChange={setRequireApproval}
+            tone="emerald"
+            testId="creator-require-approval-toggle"
+            label="Require approval before publishing"
+            description="Hold this post at Pending approval. It won't publish until you approve it here, or someone approves it through this post's review link."
+          />
+        )}
 
         {/* (hidden: auto-warmup feature disabled in UI — "Run warmup before
             posting" toggle removed. Original JSX preserved below for recovery;

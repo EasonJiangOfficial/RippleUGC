@@ -64,11 +64,15 @@ export type PublicReviewStatus =
    * `ALREADY_PUBLISHED`'s honesty fix, for the pre-publish states.
    *
    * Added 2026-07-29. `toPublicStatus` used to map every SCHEDULED/PUBLISHING
-   * post to `APPROVED` unconditionally. In production every campaign has
-   * `approvalMode: "NONE"` and `requireApproval: false`
-   * (`lib/approval/gate.ts` — `postNeedsApproval`), so NO post ever enters
-   * `PENDING_APPROVAL`: every one of them goes straight to SCHEDULED with no
-   * decision made by anyone. Reporting that as "Approved" told the video's own
+   * post to `APPROVED` unconditionally. At the time every campaign in
+   * production had `approvalMode: "NONE"` and `requireApproval: false`
+   * (`lib/approval/gate.ts` — `postNeedsApproval`), so NO post ever entered
+   * `PENDING_APPROVAL`: every one of them went straight to SCHEDULED with no
+   * decision made by anyone. (That premise no longer holds as of 2026-07-30 —
+   * the gate gained a per-post CREATOR branch and new brand campaigns are
+   * created with approval on — but the honesty rule below is unchanged, and it
+   * is now load-bearing for MORE rows rather than fewer.) Reporting it as
+   * "Approved" told the video's own
    * creator, on his own upload, that a review had happened when it had not —
    * the exact lie `ALREADY_PUBLISHED` was introduced to stop, just left
    * standing one status earlier in the pipeline.
@@ -80,6 +84,28 @@ export type PublicReviewStatus =
    * over-claiming one is the bug this status exists to fix).
    */
   | "SCHEDULED_NO_APPROVAL_NEEDED"
+  /**
+   * No approval was required — and we will NOT claim the video is on its way.
+   *
+   * Added 2026-07-30, and it exists because `SCHEDULED_NO_APPROVAL_NEEDED`
+   * (above) fixed the "Approved" lie but replaced it with a quieter one. Its
+   * copy asserts "so it's on its way as scheduled. Nothing else is needed from
+   * you." Measured in production: of 64 live SCHEDULED/PUBLISHING links, 60
+   * were future-dated WITH a queued job — true for them — and 4 were PAST DUE
+   * with NO `publishJobId`, never enqueued, one ~14 hours overdue. For those
+   * four nothing was on its way and the sentence was simply false.
+   *
+   * The distinction is `publishIsInFlight` (lib/review-link/public-view.ts).
+   * This status keeps ONLY the provable half — the campaign required no review,
+   * so there is genuinely nothing for the reviewer to do — and drops the
+   * schedule claim rather than replacing it with a different unverified one.
+   *
+   * It deliberately does NOT explain the stall. A reviewer is an anonymous
+   * outsider; "your video is stuck in our queue" is operational detail they
+   * have no business reading and cannot act on. Failing honest means saying
+   * LESS, which is the lesson `SCHEDULED_NO_APPROVAL_NEEDED` half-learned.
+   */
+  | "NO_APPROVAL_NEEDED"
   | "CHANGES_REQUESTED"
   /** Denied with no written reason — the reasonless "Deny". */
   | "DENIED"

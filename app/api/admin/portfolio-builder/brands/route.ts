@@ -22,9 +22,25 @@ import type {
 } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
-import { getPublicUrl } from "@/lib/storage";
+import { getPublicUrl, headObject } from "@/lib/storage";
 import { normalizeSlug } from "@/lib/portfolio/slug";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+
+/**
+ * Task #131: MUST mirror `ALLOWED_MIME`/`MAX_SIZE` in
+ * `app/api/admin/portfolio-builder/brands/upload-url/route.ts` — that route
+ * mints the presigned URL this `logoPath` was uploaded through, and this is
+ * the confirm step that re-derives the truth from S3 instead of trusting the
+ * request body.
+ */
+const LOGO_ALLOWED_MIME = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/svg+xml",
+]);
+const LOGO_MAX_SIZE = 5 * 1024 * 1024; // 5 MB
+const LOGO_PATH_PREFIX = "portfolio-assets/brand-logos/";
 
 const SOURCES: PortfolioBrandSource[] = ["ADMIN", "USER_SUBMITTED"];
 const STATUSES: PortfolioBrandStatus[] = ["PENDING", "APPROVED", "REJECTED"];
@@ -93,6 +109,36 @@ async function postHandler(req: NextRequest) {
     );
   }
   const data = parsed.data;
+
+  // Task #131 — ownership + post-upload re-verify, BEFORE any lookup/create.
+  // `logoPath` is a client-supplied string; without the prefix check a
+  // request could name an arbitrary key anywhere in the bucket. Only a path
+  // this admin's own upload-url call could have minted is accepted, and only
+  // after `headObject` confirms real bytes exist there within the allowlisted
+  // type/size — never the request body's (absent) claims about them.
+  if (!data.logoPath.startsWith(LOGO_PATH_PREFIX)) {
+    return NextResponse.json({ error: "Invalid logo path" }, { status: 400 });
+  }
+  const head = await headObject(data.logoPath);
+  if (!head || (head.contentLength ?? 0) <= 0) {
+    return NextResponse.json(
+      { error: "Logo upload not found. Please upload it again." },
+      { status: 400 },
+    );
+  }
+  if (!head.contentType || !LOGO_ALLOWED_MIME.has(head.contentType)) {
+    return NextResponse.json(
+      { error: "Only JPEG, PNG, WebP or SVG images are allowed" },
+      { status: 415 },
+    );
+  }
+  if (head.contentLength! > LOGO_MAX_SIZE) {
+    return NextResponse.json(
+      { error: "Logo exceeds the 5 MB limit" },
+      { status: 413 },
+    );
+  }
+
   const slug = normalizeSlug(data.name) || `brand-${Date.now()}`;
 
   const existing = await prisma.portfolioBrand.findFirst({

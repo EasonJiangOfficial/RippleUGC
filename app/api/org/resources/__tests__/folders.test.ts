@@ -29,6 +29,11 @@ const mockPrisma = vi.hoisted(() => ({
   orgResource: { findMany: vi.fn(), deleteMany: vi.fn() },
   lessonOrgResource: { count: vi.fn() },
   roadmapStepOrgResource: { count: vi.fn() },
+  // deleteFolder/deleteResource take a `SELECT … FOR UPDATE` inside their
+  // transaction so the blast-radius gate cannot be evaluated against state the
+  // cascade does not act on (2026-07-30, review B2/B3). Present so the fake can
+  // execute that shape; no assertion below depends on it.
+  $queryRaw: vi.fn(),
   $transaction: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
@@ -96,6 +101,7 @@ beforeEach(() => {
   mockStorage.deleteStorageObjects.mockResolvedValue({ deleted: 0, errors: [] });
   mockPrisma.lessonOrgResource.count.mockResolvedValue(0);
   mockPrisma.roadmapStepOrgResource.count.mockResolvedValue(0);
+  mockPrisma.$queryRaw.mockResolvedValue([]);
   mockPrisma.$transaction.mockImplementation(
     async (fn: (tx: typeof mockPrisma) => Promise<unknown>) => fn(mockPrisma),
   );

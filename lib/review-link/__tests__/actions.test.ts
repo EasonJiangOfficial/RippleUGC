@@ -83,7 +83,18 @@ describe("approve — reuses the shared core, does not fork it", () => {
     // process died in between — an approval with no record that it came from
     // an anonymous link is exactly the artefact we must never produce.
     const stamp = mocks.prisma.scheduledPost.updateMany.mock.calls[0][0];
-    expect(stamp.where).toEqual({ id: POST_ID, status: "PENDING_APPROVAL" });
+    // UPDATED 2026-07-30: the stamp's `where` now also re-asserts every link
+    // precondition atomically (cross-review TOCTOU finding) — token identity is
+    // absent here only because this call omits the optional `token` argument.
+    expect(stamp.where).toEqual({
+      id: POST_ID,
+      status: "PENDING_APPROVAL",
+      reviewLinkRevokedAt: null,
+      reviewLinkExpiresAt: { gt: expect.any(Date) },
+      videoId: { not: null },
+      OR: [{ autoFeedbackOverride: null }, { autoFeedbackOverride: true }],
+      user: { reviewLinksDisabled: false },
+    });
     expect(stamp.data.reviewDecidedVia).toBe(REVIEW_DECIDED_VIA_PUBLIC_LINK);
     expect(stamp.data.reviewDecidedAt).toBeInstanceOf(Date);
     expect(
@@ -413,5 +424,223 @@ describe("deny — the creator is notified in-app, not only by email", () => {
 
     expect(result.ok).toBe(false);
     expect(mocks.createNotification).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * ────────────────────────────────────────────────────────────────────────────
+ * OWN-CAMPAIGN APPROVE (2026-07-30) — the R1 compensating control.
+ *
+ * The creator-side "Require approval" toggle puts posts on campaigns with NO
+ * brand into PENDING_APPROVAL for the first time, which makes their
+ * already-minted anonymous review links genuinely actionable: a holder can now
+ * schedule a publish to the CREATOR'S OWN connected social accounts.
+ *
+ * On those rows `brandId` is null, so the "loud brand notification" — the
+ * thing actions.ts names as what makes a malicious link decision survivable —
+ * never fires. Nobody was being told at all. The creator must be, and the alert
+ * has to point at an undo they can actually perform (the creator-scoped
+ * POST /api/posts/[id]/review-link/cancel, which shipped with this branch).
+ * ────────────────────────────────────────────────────────────────────────────
+ */
+describe("own-campaign approve — the CREATOR is alerted (R1)", () => {
+  // `vi.clearAllMocks()` does NOT drain `mockResolvedValueOnce` queues, and the
+  // refusal cases above leave their second (never-consumed) read queued. Reset
+  // the read queue explicitly so each case below primes exactly what it needs
+  // — otherwise these tests read a previous test's fixture and pass or fail for
+  // the wrong reason.
+  beforeEach(() => {
+    mocks.prisma.scheduledPost.findUnique.mockReset();
+  });
+
+  it("notifies the creator when an anonymous link APPROVES a post with no brand", async () => {
+    primeReads("PENDING_APPROVAL", "SCHEDULED");
+
+    const result = await applyReviewLinkDecision(POST_ID, null, "APPROVED", null);
+
+    expect(result).toEqual({ ok: true, applied: true, status: "APPROVED" });
+
+    const creatorCall = mocks.createNotification.mock.calls
+      .map((c) => c[0])
+      .find((a) => a.userId === CREATOR_ID);
+    expect(creatorCall).toBeDefined();
+    expect(creatorCall.type).toBe("BRAND_APPROVED");
+    expect(creatorCall.title).toMatch(/approved/i);
+    // The 30-minute floor is the point of the alert — it must say so, and
+    // point at the post where the cancel lives.
+    expect(creatorCall.body).toMatch(/30 minutes/);
+    expect(creatorCall.body).toMatch(/cancel/i);
+    expect(creatorCall.linkUrl).toBe(`/posts/${POST_ID}`);
+    expect(creatorCall.dedupeKey).toBe(`review-link-approved:${POST_ID}`);
+  });
+
+  it("does NOT double-notify: with a brand present the BRAND is alerted and the creator is not", async () => {
+    // The pre-existing behaviour, pinned. A brand campaign has a watcher
+    // already; adding a creator bell entry for an approval that will produce a
+    // POST_PUBLISHED anyway is the noise this branch deliberately avoids.
+    primeReads("PENDING_APPROVAL", "SCHEDULED");
+
+    await applyReviewLinkDecision(POST_ID, BRAND_ID, "APPROVED", null);
+
+    const recipients = mocks.createNotification.mock.calls.map((c) => c[0].userId);
+    expect(recipients).toContain(BRAND_ID);
+    expect(recipients).not.toContain(CREATOR_ID);
+  });
+
+  it("does NOT fire on an own-campaign DENY — that has its own creator notification", async () => {
+    primeReads("PENDING_APPROVAL", "REJECTED", null);
+
+    await applyReviewLinkDecision(POST_ID, null, "REJECTED", null);
+
+    const creatorCalls = mocks.createNotification.mock.calls
+      .map((c) => c[0])
+      .filter((a) => a.userId === CREATOR_ID);
+    // Exactly one, and it is the denial notification — not two bells for one
+    // decision.
+    expect(creatorCalls).toHaveLength(1);
+    expect(creatorCalls[0].dedupeKey).toBe(`review-link-denied:${POST_ID}`);
+  });
+
+  it("does NOT fire on an idempotent REPLAY of an own-campaign approve", async () => {
+    mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      status: "SCHEDULED",
+      rejectionReason: null,
+      reviewDecidedVia: REVIEW_DECIDED_VIA_PUBLIC_LINK,
+      userId: CREATOR_ID,
+    });
+
+    const result = await applyReviewLinkDecision(POST_ID, null, "APPROVED", null);
+
+    expect(result).toEqual({ ok: true, applied: false, status: "APPROVED" });
+    expect(mocks.createNotification).not.toHaveBeenCalled();
+  });
+
+  it("does NOT fire when the shared decision core refuses — no alert for a publish that did not happen", async () => {
+    primeReads("PENDING_APPROVAL", "PENDING_APPROVAL");
+    mocks.handleApprovalDecision.mockResolvedValue({
+      success: false,
+      error: "Post is already decided",
+    });
+
+    const result = await applyReviewLinkDecision(POST_ID, null, "APPROVED", null);
+
+    expect(result.ok).toBe(false);
+    expect(mocks.createNotification).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * ────────────────────────────────────────────────────────────────────────────
+ * CROSS-REVIEW FINDING 1 (confidentiality) — the stamp must ALWAYS roll back.
+ *
+ * The provenance stamp is written BEFORE the decision (deliberately — see
+ * actions.ts). Its rollback used to be guarded on the row still being
+ * PENDING_APPROVAL, which is exactly the predicate that CANNOT hold in the
+ * race that matters:
+ *
+ *   1. anonymous feedback stamps reviewDecidedVia = PUBLIC_LINK
+ *   2. an authenticated brand rejection concurrently wins the status
+ *      transition and writes its own PRIVATE rejectionReason
+ *   3. handleApprovalDecision fails for the public request
+ *   4. the rollback matches 0 rows (status is REJECTED now, not
+ *      PENDING_APPROVAL) so the PUBLIC_LINK stamp SURVIVES
+ *   5. `toPublicReviewView` echoes `submittedFeedback` whenever provenance is
+ *      PUBLIC_LINK -> the brand's private note is served to an anonymous
+ *      holder of the link.
+ *
+ * So the rollback must be keyed on OUR OWN stamp, never on the status.
+ * ────────────────────────────────────────────────────────────────────────────
+ */
+describe("provenance rollback — must not depend on the status still being PENDING_APPROVAL", () => {
+  it("clears the stamp even when a concurrent brand rejection moved the row", async () => {
+    mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      status: "PENDING_APPROVAL",
+      rejectionReason: null,
+      reviewDecidedVia: null,
+      userId: CREATOR_ID,
+    });
+    // The stamp lands, then the decision fails because the brand won the race.
+    mocks.handleApprovalDecision.mockResolvedValue({
+      success: false,
+      error: "Post is already decided",
+    });
+
+    const res = await applyReviewLinkDecision(
+      POST_ID, BRAND_ID, "REJECTED", "please cut the intro",
+    );
+    expect(res.ok).toBe(false);
+
+    // Find the rollback call: the one that NULLS the provenance.
+    const rollback = mocks.prisma.scheduledPost.updateMany.mock.calls.find(
+      (c: any) => c[0]?.data?.reviewDecidedVia === null,
+    );
+    expect(rollback).toBeDefined();
+    // THE ASSERTION: no status predicate, or the rollback cannot fire in the
+    // very race it exists for.
+    expect(rollback![0].where.status).toBeUndefined();
+    // It must still be scoped to our own stamp so it cannot clear a DIFFERENT
+    // request's successful provenance.
+    expect(rollback![0].where.reviewDecidedVia).toBe(
+      REVIEW_DECIDED_VIA_PUBLIC_LINK,
+    );
+    expect(rollback![0].where.reviewDecidedAt).toBeInstanceOf(Date);
+  });
+});
+
+/**
+ * CROSS-REVIEW FINDING 2 (TOCTOU) — revocation/expiry/token identity must be
+ * enforced by the DB in the authoritative write, not only by the earlier read.
+ *
+ * `/approve` resolves a live token, the brand then revokes it, and the stamp
+ * update still lands — scheduling publication AFTER the revocation committed.
+ * Folding the predicates into the `where` closes the window without adding
+ * another racy pre-read.
+ */
+describe("the authoritative stamp re-checks the link in its WHERE clause", () => {
+  it("guards on token identity, revocation and expiry", async () => {
+    mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      status: "PENDING_APPROVAL",
+      rejectionReason: null,
+      reviewDecidedVia: null,
+      userId: CREATOR_ID,
+    });
+    mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      status: "SCHEDULED",
+      rejectionReason: null,
+    });
+
+    await applyReviewLinkDecision(POST_ID, BRAND_ID, "APPROVED", null, "a".repeat(32));
+
+    const stamp = mocks.prisma.scheduledPost.updateMany.mock.calls.find(
+      (c: any) => c[0]?.data?.reviewDecidedVia === REVIEW_DECIDED_VIA_PUBLIC_LINK,
+    );
+    expect(stamp).toBeDefined();
+    const where = stamp![0].where;
+    expect(where.reviewPublicId).toBe("a".repeat(32));
+    expect(where.reviewLinkRevokedAt).toBeNull();
+    expect(where.reviewLinkExpiresAt).toEqual({ gt: expect.any(Date) });
+    // The video must still be attached — a detached row has nothing to publish.
+    expect(where.videoId).toEqual({ not: null });
+  });
+
+  it("refuses (409) when the stamp matches nothing — e.g. revoked mid-flight", async () => {
+    mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      status: "PENDING_APPROVAL",
+      rejectionReason: null,
+      reviewDecidedVia: null,
+      userId: CREATOR_ID,
+    });
+    mocks.prisma.scheduledPost.updateMany.mockResolvedValue({ count: 0 });
+
+    const res = await applyReviewLinkDecision(
+      POST_ID, BRAND_ID, "APPROVED", null, "b".repeat(32),
+    );
+    expect(res).toEqual({
+      ok: false,
+      status: 409,
+      error: "This video is no longer awaiting review.",
+    });
+    // and it must NOT have gone on to apply the decision
+    expect(mocks.handleApprovalDecision).not.toHaveBeenCalled();
   });
 });

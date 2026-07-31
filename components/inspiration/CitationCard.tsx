@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Users,
   Layers,
+  Megaphone,
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
@@ -245,11 +246,43 @@ function CreatorCitationCard({
           <span className="tabular-nums">{citation.videoCount}</span> videos
         </span>
       </div>
-      {citation.nicheName && (
-        <div>
-          <Badge variant="glass" className="!px-2 !py-0 !text-[10px]">
-            {citation.nicheName}
-          </Badge>
+      {/* Niche + campaign attachment. Both are rendered because the owner's
+          2026-07-29 report turned on exactly this: a creator card showed a
+          "Gambling" niche chip inside the answer to a Phrasly question, and
+          nothing on the card said which campaign (if any) the creator was
+          actually attached to. `campaignName` is optional on the wire — a
+          citation persisted before it shipped simply renders the niche chip
+          alone, as before. */}
+      {(citation.nicheName || citation.campaignName) && (
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
+          {citation.nicheName && (
+            <Badge variant="glass" className="!px-2 !py-0 !text-[10px]">
+              {citation.nicheName}
+            </Badge>
+          )}
+          {citation.campaignName && (
+            // Deliberately NOT styled like the niche chip beside it. Two
+            // identical grey pills reading "Study" and "Phrasly" tell the user
+            // nothing about which is which, and this row exists precisely so a
+            // creator's campaign attachment is unambiguous on screen. The
+            // megaphone glyph + blue tint mark it as the campaign.
+            //
+            // `max-w-full` + `min-w-0` on the pill and `truncate` on an INNER
+            // span, not on the Badge itself: Badge renders `inline-flex`, and
+            // `text-overflow` does not apply to a flex container — a long
+            // campaign name ("Phrasly Q3 Back-To-School Push (Northern
+            // Hemisphere)") overflowed the card edge instead of ellipsizing
+            // until the truncation moved onto a child. Verified at 1440px and
+            // 390px, light and dark.
+            <Badge
+              variant="default"
+              className="!px-2 !py-0 !text-[10px] max-w-full min-w-0 gap-1 border-blue-500/30 bg-blue-500/15 text-blue-700 dark:text-blue-300"
+              title={`Attached to the ${citation.campaignName} campaign`}
+            >
+              <Megaphone className="h-2.5 w-2.5 shrink-0" />
+              <span className="truncate">{citation.campaignName}</span>
+            </Badge>
+          )}
         </div>
       )}
     </a>

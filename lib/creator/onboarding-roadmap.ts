@@ -21,11 +21,27 @@ export async function loadCreatorOnboardingSignals(userId: string) {
     await Promise.all([
       prisma.campaign.count({ where: { userId, archivedAt: null } }),
       prisma.driveWatchFolder.count({ where: { userId, driveTokenExpiry: { not: null } } }),
-      prisma.connectedAccount.count({ where: { userId } }),
+      // A DISCONNECTED account (disconnectedAt set) no longer backs a live
+      // platform connection — only a live one should satisfy the "accounts"
+      // step, which gates /finances. Matches the `disconnectedAt: null`
+      // convention used everywhere else a "live account" is counted (e.g.
+      // lib/brand-inspiration.ts, lib/token-refresh.ts).
+      prisma.connectedAccount.count({ where: { userId, disconnectedAt: null } }),
       prisma.scheduledPost.count({
         where: {
           userId,
-          status: { in: ["SCHEDULED", "PENDING_APPROVAL", "PUBLISHING", "PUBLISHED", "FAILED"] },
+          // PARTIALLY_PUBLISHED belongs here, not in publishedPostCount: it
+          // sits between PUBLISHING and its terminal states (PUBLISHED /
+          // FAILED) in the worker's state machine (lib/posts/status-transitions.ts),
+          // and both of ITS neighbors (PUBLISHING, FAILED) are already counted
+          // as "planned" here — a mixed-result publish attempt is exactly as
+          // much "planned" as an in-flight or fully-failed one. It's
+          // deliberately excluded from publishedPostCount below, which means
+          // "every target succeeded" for the "publish" step's "your first
+          // post goes live" copy — a partial success isn't that yet.
+          status: {
+            in: ["SCHEDULED", "PENDING_APPROVAL", "PUBLISHING", "PUBLISHED", "PARTIALLY_PUBLISHED", "FAILED"],
+          },
         },
       }),
       prisma.scheduledPost.count({ where: { userId, status: "PUBLISHED" } }),

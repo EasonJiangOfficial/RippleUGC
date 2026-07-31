@@ -610,10 +610,18 @@ describe("classifyAskModelTier (2026-07-24 ask-latency fix — three-tier routin
 });
 
 describe("searchCreators", () => {
-  it("returns empty when the question has no usable tokens", async () => {
+  // 2026-07-29 (owner scope ruling): a question with no usable NAME token is a
+  // request for the TOP of the popular list, not a miss. It used to short-
+  // circuit to `[]` without querying, which is part of why a creator question
+  // came back with no creators in it. The popular gate still applies — the only
+  // thing dropped is the name predicate. See ask-scope.test.ts.
+  it("queries the ranked popular list (no name predicate) when the question has no usable tokens", async () => {
     const out = await searchCreators("hi");
-    expect(out).toEqual([]);
-    expect(prismaMock.publicCreator.findMany).not.toHaveBeenCalled();
+    expect(out).toEqual([]); // the mock returns no rows; the QUERY still ran
+    expect(prismaMock.publicCreator.findMany).toHaveBeenCalledTimes(1);
+    const where = prismaMock.publicCreator.findMany.mock.calls[0][0].where;
+    expect(where.isPopular).toBe(true);
+    expect(where.OR).toBeUndefined();
   });
 
   it("queries popular creators with token ILIKE and scopes by niche", async () => {
@@ -654,10 +662,17 @@ describe("searchCreators", () => {
 });
 
 describe("searchFormats", () => {
-  it("returns empty when the question has no usable tokens", async () => {
+  // Same 2026-07-29 ruling as searchCreators above.
+  it("queries the published catalogue (no name predicate) when the question has no usable tokens", async () => {
     const out = await searchFormats("hi");
     expect(out).toEqual([]);
-    expect(prismaMock.trendingFormat.findMany).not.toHaveBeenCalled();
+    expect(prismaMock.trendingFormat.findMany).toHaveBeenCalledTimes(1);
+    const where = prismaMock.trendingFormat.findMany.mock.calls[0][0].where;
+    expect(where.isPublished).toBe(true);
+    // A format with zero successfully-fetched examples is an empty shell and
+    // must never be cited as trending.
+    expect(where.exampleVideos).toEqual({ some: { fetchStatus: "OK" } });
+    expect(where.OR).toBeUndefined();
   });
 
   it("queries published formats with token ILIKE and scopes by niche", async () => {
@@ -766,10 +781,14 @@ describe("retrieveAskContext", () => {
     expect(ctx.contextBlocks).toBe(ctx.videoBlocks);
     expect(ctx.videoBlocks[0]).toContain("[1]");
 
-    // Retrieval is capped at the top-K constant.
+    // Retrieval is capped at the top-K constant, and always popular-gated
+    // (2026-07-29 owner ruling — see ask-scope.test.ts for the guard tests).
     expect(searchTrendVideosMock).toHaveBeenCalledWith("hooks", {
       nicheId: "n1",
       limit: RETRIEVAL_K,
+      popularCreatorsOnly: true,
+      popularCampaignId: undefined,
+      orderBy: "similarity",
     });
   });
 
@@ -818,7 +837,16 @@ describe("retrieveAskContext", () => {
     });
   });
 
-  it("merges PublicCreatorVideo + TrendingFormatExampleVideo when both have hits", async () => {
+  // ─── TrendingFormatExampleVideo is no longer a VIDEO source ───────────────
+  // Replaces "merges PublicCreatorVideo + TrendingFormatExampleVideo when both
+  // have hits" (2026-07-29 owner ruling). TFEV has no creator column and no
+  // relation to PublicCreator, so a TFEV row cannot be traced to a popular
+  // creator in a retrieval query — it is structurally unable to satisfy
+  // *"everything should be related to a trending creator"*. Those rows still
+  // reach the UI as a FORMAT citation's `exampleVideos`, owned by the curated
+  // format they illustrate. This test now guards the exclusion, so restoring
+  // the old merge fails here.
+  it("never emits a TrendingFormatExampleVideo row as a video citation", async () => {
     searchTrendVideosMock.mockResolvedValue([]);
     prismaMock.publicCreatorVideo.findMany.mockResolvedValue([
       {
@@ -833,6 +861,8 @@ describe("retrieveAskContext", () => {
         creator: { platform: "TIKTOK", username: "alice" },
       },
     ]);
+    // Deliberately loaded with a HIGHER-view row: if the TFEV path were still
+    // wired in, it would outrank the PCV row and appear first.
     prismaMock.trendingFormatExampleVideo.findMany.mockResolvedValue([
       {
         id: "tfe-hi",
@@ -849,19 +879,18 @@ describe("retrieveAskContext", () => {
     ]);
 
     const ctx = await retrieveAskContext("hooks");
-    expect(ctx.citations).toHaveLength(2);
-    // Ranked by viewCount desc — example video (500k) outranks public (10k).
+    expect(prismaMock.trendingFormatExampleVideo.findMany).not.toHaveBeenCalled();
+    expect(ctx.citations).toHaveLength(1);
     expect(ctx.citations[0]).toMatchObject({
-      kind: "video",
-      trendVideoId: "tfe-hi",
-      source: "TRENDING_FORMAT_EXAMPLE",
-      format: "POV hook",
-    });
-    expect(ctx.citations[1]).toMatchObject({
       kind: "video",
       trendVideoId: "pcv-lo",
       source: "PUBLIC_CREATOR_VIDEO",
     });
+    expect(
+      ctx.citations.some(
+        (c) => c.kind === "video" && c.source === "TRENDING_FORMAT_EXAMPLE",
+      ),
+    ).toBe(false);
   });
 
   it("does NOT invoke the video fallback when TrendVideo retrieval succeeds", async () => {
@@ -903,9 +932,13 @@ describe("retrieveAskContext", () => {
       },
     ]);
 
-    const ctx = await retrieveAskContext("show me alice's tier list videos");
+    // The question must name MORE THAN ONE entity type to get a mixed
+    // retrieval (2026-07-29 ruling): naming only "videos" now returns only
+    // videos. A genuinely mixed ask still gets all three, video-first.
+    const ctx = await retrieveAskContext(
+      "show me alice's videos, her creator profile, and the tier list format",
+    );
     expect(ctx.citations).toHaveLength(3);
-    // Default bias is video-first.
     expect(ctx.citations.map((c) => c.kind)).toEqual([
       "video",
       "creator",
@@ -918,7 +951,11 @@ describe("retrieveAskContext", () => {
     expect(ctx.videoBlocks[2]).toContain('[3] Format "Tier List"');
   });
 
-  it("pushes formats first when the question mentions 'formats'", async () => {
+  // Was "pushes formats first when the question mentions 'formats'". Ordering
+  // is no longer the mechanism — a format question returns formats ONLY
+  // (2026-07-29 owner ruling: *"If it's asking for formats, only show
+  // formats"*). Videos and creators are not even queried; see ask-scope.test.ts.
+  it("returns ONLY formats when the question mentions 'formats'", async () => {
     searchTrendVideosMock.mockResolvedValue([sampleVideo]);
     prismaMock.publicCreator.findMany.mockResolvedValue([
       {
@@ -946,14 +983,14 @@ describe("retrieveAskContext", () => {
     ]);
 
     const ctx = await retrieveAskContext("what formats are trending?");
-    expect(ctx.citations.map((c) => c.kind)).toEqual([
-      "format",
-      "creator",
-      "video",
-    ]);
+    expect(ctx.citations.map((c) => c.kind)).toEqual(["format"]);
+    expect(searchTrendVideosMock).not.toHaveBeenCalled();
+    expect(prismaMock.publicCreator.findMany).not.toHaveBeenCalled();
   });
 
-  it("pushes creators first when the question mentions 'creators'", async () => {
+  // Was "pushes creators first when the question mentions 'creators'" — same
+  // ruling as the formats test above.
+  it("returns ONLY creators when the question mentions 'creators'", async () => {
     searchTrendVideosMock.mockResolvedValue([sampleVideo]);
     prismaMock.publicCreator.findMany.mockResolvedValue([
       {
@@ -981,11 +1018,9 @@ describe("retrieveAskContext", () => {
     ]);
 
     const ctx = await retrieveAskContext("which creators are blowing up?");
-    expect(ctx.citations.map((c) => c.kind)).toEqual([
-      "creator",
-      "format",
-      "video",
-    ]);
+    expect(ctx.citations.map((c) => c.kind)).toEqual(["creator"]);
+    expect(searchTrendVideosMock).not.toHaveBeenCalled();
+    expect(prismaMock.trendingFormat.findMany).not.toHaveBeenCalled();
   });
 
   it("propagates errors from the search layer", async () => {

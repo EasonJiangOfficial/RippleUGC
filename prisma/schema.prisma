@@ -82,6 +82,28 @@ model User {
   verificationExpiry   DateTime?
   passwordResetCode    String?
   passwordResetExpiry  DateTime?
+  /// FAILED reset-code submissions, counted server-side (#121). The code is
+  /// 6 numeric digits (randomInt(100000, 1000000) — 900,000 values, ~19.8
+  /// bits), which is trivially brute-forced without a cap. Deliberately NOT
+  /// zeroed when forgot-password issues a NEW code: an attacker who can
+  /// request codes at will would otherwise reset their own guess budget on
+  /// demand, so this is a per-ACCOUNT budget that spans codes. Cleared only by
+  /// a SUCCESSFUL reset, or when a lockout expires.
+  passwordResetAttempts Int      @default(0)
+  /// Set when `passwordResetAttempts` crosses MAX_RESET_CODE_ATTEMPTS. While
+  /// in the future, the pending code is already destroyed and no new code is
+  /// issued. Nullable ⇒ never locked.
+  passwordResetLockedUntil DateTime?
+  /// Sessions issued before this instant are revoked (#121).
+  ///
+  /// This app is `session: { strategy: "jwt" }` with NO NextAuth adapter, so a
+  /// session is a self-contained signed cookie — there is no row to delete
+  /// (the `Session` model below is vestigial and referenced nowhere). Killing
+  /// an outstanding session therefore REQUIRES a server-side signal, and this
+  /// is it: stamped when a password reset completes, compared in the `jwt`
+  /// callback against the token's `authAt` claim. Nullable, no backfill — a
+  /// user who has never reset has no stamp, so deploying this logs nobody out.
+  sessionsValidFrom    DateTime?
 
   /// Coaching-account provenance. True ONLY when this User row was
   /// auto-provisioned by a brand/community TEAM invite (no account existed for
@@ -1242,6 +1264,25 @@ model ScheduledPost {
   // than "revoke after the fact". Still has no UI writer; settable via SQL and
   // read on every mint and every public request.
   autoFeedbackOverride Boolean?
+
+  // Per-post CREATOR self-hold (owner 2026-07-29, "Auto Poster slideout").
+  // `true` = the creator asked for this post to wait at PENDING_APPROVAL until
+  // it is released — either by them in-app (POST /api/posts/[id]/self-approve)
+  // or by their campaign manager through the public review link.
+  //
+  // NULLABLE, no DB default, and NEVER @default(true). A non-null default would
+  // have Postgres stamp every existing ScheduledPost row and retro-arm approval
+  // on posts nobody opted in. "On by default" lives in the composer's React
+  // state, not here. NULL and false both mean "no hold".
+  //
+  // Read ONLY by lib/approval/gate.ts's creator branch, which additionally
+  // requires `campaign == null || campaign.brandId == null`, so it can never
+  // affect a brand-sponsored post — the brand's own requireApproval wins there
+  // and a creator can neither add nor remove a brand's gate.
+  //
+  // Do NOT confuse with `autoFeedbackOverride` above: that is the review-LINK
+  // kill switch (may this post have a URL at all), this is the publish hold.
+  creatorRequireApproval Boolean?
 
   // ─── Link-decision provenance ─────────────────────────────────────────────
   // Set when a decision arrived through the PUBLIC LINK rather than from a
@@ -4199,6 +4240,14 @@ model OrgResource {
 
   @@index([brandId])
   @@index([brandId, folderId])
+  /// ONE row per S3 object. Upload confirmation is a plain POST that consumes no
+  /// server-side claim, so a retried confirm (lost response, double-click,
+  /// offline client) re-sends the same storagePath — and without this index it
+  /// minted a SECOND row over the SAME bytes. Both rows then look "unattached",
+  /// and deleting either destroys the object the other still points at, 404ing
+  /// every download from it. Postgres treats NULLs as distinct, so the LINK
+  /// resources (storagePath IS NULL) are unaffected.
+  @@unique([storagePath])
 }
 
 // ─── Post Comments (brand pre-publish review feedback) ──────────────────────

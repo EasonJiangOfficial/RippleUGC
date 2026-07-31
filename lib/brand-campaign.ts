@@ -65,6 +65,26 @@ export async function getOrCreateBrandCampaign(brandId: string) {
       // behavior silently changes).
       cyclePayoutMode: "MATURITY_WINDOW",
       maturityWindowDays: 14,
+      // Owner ruling 2026-07-29 ("Even on the brand side, they're gonna have it
+      // on. Every brand, every campaign approves videos."): a NEW brand program
+      // holds creators' posts for review out of the box, reviewable in the
+      // on-site Approvals queue. Brand-adjustable at any time in the Post
+      // Approval card on brand settings.
+      //
+      // APP-LEVEL default, NOT a schema default — same reasoning as
+      // viewFreezeDays / cyclePayoutMode above, and here it is load-bearing
+      // rather than stylistic. `Campaign.requireApproval @default(false)` and
+      // `approvalMode @default("NONE")` are the FAIL-CLOSED FLOOR for the
+      // null-carry path in lib/campaign/brand-approval-carry.ts: a replica
+      // created from a master that is not brand-sponsored carries NOTHING and
+      // must land on those defaults (asserted against real Postgres in
+      // integration/join-brand-approval-carry.integration.test.ts). Flipping
+      // the schema default would arm approval on every campaign row that never
+      // opted in, including creators' own campaigns and standalone replicas.
+      // Setting it HERE arms exactly one thing: a brand program being created
+      // right now.
+      requireApproval: true,
+      approvalMode: "ON_SITE",
     },
   });
 }

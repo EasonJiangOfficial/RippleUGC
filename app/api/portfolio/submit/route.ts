@@ -13,10 +13,12 @@ import { randomBytes } from "crypto";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { headObject } from "@/lib/storage";
 import { getClientIp } from "@/lib/rate-limit";
 import {
   PortfolioFormSchema,
   collectAssetRefs,
+  EXAMPLE_VIDEO_MAX_BYTES,
 } from "@/lib/portfolio/schema";
 import { allocateSlug } from "@/lib/portfolio/slug";
 import { createMagicLink, buildStatusUrl } from "@/lib/portfolio/magic-link";
@@ -98,11 +100,64 @@ export async function POST(req: NextRequest) {
   }
   const form = parsed.data;
 
-  // Cap the total declared upload size for one submission. Per-asset size is
-  // capped in the schema (25 MB), but the form allows many assets — bound the
-  // aggregate so a single submission can't reference gigabytes of S3 objects.
   const assetRefs = collectAssetRefs(form);
-  const totalBytes = assetRefs.reduce((sum, { ref }) => sum + ref.sizeBytes, 0);
+
+  // Task #131: `ref.sizeBytes`/`ref.mimeType` above are the CLIENT'S claims
+  // from the upload-url step, re-typed into this submit payload. The
+  // presigned PUT now binds the declared size into the S3 signature (see
+  // `createSignedUploadUrl` / `app/api/portfolio/upload-url`), so an HONEST
+  // upload's real bytes match what was declared THEN — but nothing ties that
+  // to what gets declared HERE. A client could upload a 100 MB video against
+  // an honestly-sized presigned URL and then submit with a fabricated small
+  // `sizeBytes`, sailing past the aggregate cap below while the bucket still
+  // holds (and this repo still bills for) the real bytes. Re-derive the
+  // truth per storagePath with `headObject` and use THAT for every size
+  // decision and for the persisted row — never the resubmitted claim. Also
+  // doubles as an existence check: an asset the client never actually
+  // uploaded (or that already got swept) fails here instead of silently
+  // producing a row with absent bytes.
+  const uniquePaths = [...new Set(assetRefs.map(({ ref }) => ref.storagePath))];
+  const headByPath = new Map<
+    string,
+    { contentLength: number | null; contentType: string | null }
+  >();
+  for (const path of uniquePaths) {
+    const head = await headObject(path);
+    if (!head || (head.contentLength ?? 0) <= 0) {
+      return NextResponse.json(
+        {
+          error:
+            "One of your uploaded files could not be found. Please re-upload it and try again.",
+        },
+        { status: 400 },
+      );
+    }
+    headByPath.set(path, head);
+  }
+
+  /** Per-kind cap, checked against the REAL (headObject) byte count. */
+  const MAX_BYTES_BY_KIND: Partial<Record<(typeof assetRefs)[number]["kind"], number>> = {
+    EXAMPLE_VIDEO: EXAMPLE_VIDEO_MAX_BYTES,
+  };
+  const DEFAULT_ASSET_MAX_BYTES = 25 * 1024 * 1024; // matches assetRefSchema's image cap
+
+  let totalBytes = 0;
+  for (const { kind, ref } of assetRefs) {
+    const realBytes = headByPath.get(ref.storagePath)?.contentLength ?? 0;
+    const cap = MAX_BYTES_BY_KIND[kind] ?? DEFAULT_ASSET_MAX_BYTES;
+    if (realBytes > cap) {
+      return NextResponse.json(
+        {
+          error:
+            "One of your uploaded files exceeds the allowed size. Please re-upload a smaller file.",
+        },
+        { status: 413 },
+      );
+    }
+    totalBytes += realBytes;
+  }
+  // Bound the aggregate so a single submission can't reference gigabytes of
+  // S3 objects even when every individual asset is within its own cap.
   if (totalBytes > MAX_TOTAL_UPLOAD_BYTES) {
     return NextResponse.json(
       { error: "Your uploads are too large in total. Please remove some." },
@@ -224,8 +279,10 @@ export async function POST(req: NextRequest) {
                 create: assetRefs.map(({ kind, ref }, idx) => ({
                   kind,
                   storagePath: ref.storagePath,
-                  mimeType: ref.mimeType,
-                  sizeBytes: ref.sizeBytes,
+                  // From `headObject` — S3's ACTUAL metadata, not the
+                  // resubmitted claim (task #131).
+                  mimeType: headByPath.get(ref.storagePath)?.contentType ?? ref.mimeType,
+                  sizeBytes: headByPath.get(ref.storagePath)?.contentLength ?? ref.sizeBytes,
                   caption: ref.caption ?? null,
                   // brand/viewCount are only meaningful for the "best work"
                   // showcase kinds (VIRAL_SCREENSHOT + EXAMPLE_VIDEO) — strip

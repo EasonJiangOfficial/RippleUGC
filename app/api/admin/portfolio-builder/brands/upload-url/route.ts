@@ -65,7 +65,9 @@ export async function POST(req: NextRequest) {
   )}`;
 
   try {
-    const uploadUrl = await createSignedUploadUrl(storagePath, contentType);
+    // Task #131: bind the validated `sizeBytes` into the signature — the 5 MB
+    // cap above previously constrained only a client that chose to honor it.
+    const uploadUrl = await createSignedUploadUrl(storagePath, contentType, sizeBytes);
     return NextResponse.json({ storagePath, uploadUrl });
   } catch (err) {
     console.error("[portfolio-builder/brands/upload-url] failed:", err);

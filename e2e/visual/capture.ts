@@ -52,6 +52,16 @@ interface Surface {
   action?: (page: Page) => Promise<void>;
   /** Skip this surface at viewports where the state cannot exist. */
   viewports?: ReadonlyArray<"desktop" | "mobile">;
+  /**
+   * Emulate `prefers-reduced-motion: reduce` for this surface.
+   *
+   * Needed because the reduced-motion branch is a genuinely DIFFERENT render,
+   * not a slowed-down one — RippleLoader swaps its animated droplet for a
+   * static mark — and it resolves from a media query AFTER mount, so it cannot
+   * be forced by a prop or a URL parameter. Register the same path twice (with
+   * and without) to capture both.
+   */
+  reducedMotion?: boolean;
 }
 
 const SURFACES: Surface[] = [
@@ -101,6 +111,24 @@ const SURFACES: Surface[] = [
     path: "/review/harness/trending-now-empty",
     settleMs: 500,
   },
+  // ── The inline loader (E2, 2026-07-30) ───────────────────────────────────
+  // Two registrations of ONE route. `reduced` is the state that was broken:
+  // with `prefers-reduced-motion: reduce` AND `hideLabel` the loader rendered
+  // an empty span, so every migrated Spinner and every loading Button was
+  // invisible to reduce-motion users. `settleMs` covers the post-mount media
+  // query resolving — screenshotting at first paint would capture the
+  // pre-hydration state and prove nothing.
+  {
+    slug: "loading-indicators",
+    path: "/review/harness/loading-indicators",
+    settleMs: 400,
+  },
+  {
+    slug: "loading-indicators-reduced",
+    path: "/review/harness/loading-indicators",
+    reducedMotion: true,
+    settleMs: 400,
+  },
   { slug: "lesson-finish-footer", path: "/review/harness/lesson-finish-footer" },
   {
     // PROVES the disabled Finish button's tooltip actually renders on hover —
@@ -138,6 +166,15 @@ const SURFACES: Surface[] = [
     // campaign that never required approval must NOT read as "Approved".
     slug: "review-scheduled-no-approval",
     path: "/review/harness/public-review?state=scheduled-no-approval",
+    settleMs: 400,
+  },
+  {
+    // FIX 1b (2026-07-30): the SAME post status as the surface above, but past
+    // due with no publishJobId. The card above claims "on its way as
+    // scheduled", which was measured false for 4 of 64 live links (incl. the
+    // owner's). Captured next to it so the two cards can be compared directly.
+    slug: "review-no-approval-stalled",
+    path: "/review/harness/public-review?state=no-approval-stalled",
     settleMs: 400,
   },
   {
@@ -208,6 +245,43 @@ const SURFACES: Surface[] = [
     slug: "planner-review-link",
     path: "/review/harness/planner-review-link",
     settleMs: 700,
+  },
+  // Task #129 — targetless-row planner display (real PostPlannerTable).
+  {
+    slug: "planner-targetless-status",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 700,
+  },
+  // Task #129 — targetless-row PostCard display (campaign page / dashboard).
+  {
+    slug: "post-card-targetless-status",
+    path: "/review/harness/post-card-targetless-status",
+  },
+  // Task #129 — targetless-row post-detail page display.
+  {
+    slug: "post-detail-targetless-status",
+    path: `/review/harness/post-detail-targetless-status/harness-post-129`,
+  },
+  // Task #129 — targetless-row PostCalendar display (month view's "selected
+  // day" panel — the one surface in this component that renders the raw
+  // status badge). Opens the panel by clicking today's day-number cell.
+  {
+    slug: "post-calendar-targetless-status",
+    path: "/review/harness/post-calendar-targetless-status",
+    action: async (page) => {
+      const today = new Date().getDate();
+      // Click the day-NUMBER span itself, not the day cell's full bounding
+      // box — the cell is large enough that its box center can land on top
+      // of one of the stacked post mini-blocks inside it, which stops
+      // propagation and navigates to /posts/[id] instead of opening the
+      // panel. The number span sits alone above the post blocks, so a click
+      // there can only bubble to the cell's own onClick.
+      const daySpan = page
+        .locator("span", { hasText: new RegExp(`^${today}$`) })
+        .first();
+      await daySpan.click();
+      await page.waitForTimeout(300);
+    },
   },
   {
     // THE HOVER-REVEALED COPY BUTTON, ON A REAL ROW. Desktop only: below 640px
@@ -493,6 +567,146 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(400);
     },
   },
+
+  // ── Creator-side "Require approval before publishing" (owner 2026-07-29) ──
+  // The toggle defaults ON, so `?state=on` IS the composer as it opens. The
+  // `off` capture drives the REAL toggle rather than feeding a different
+  // fixture, so it proves the interaction produces the state (Post now becomes
+  // usable again, the schedule label reverts) rather than proving a prop.
+  {
+    slug: "planner-creator-approval-on",
+    path: "/review/harness/planner-creator-approval?state=on",
+    settleMs: 500,
+    action: async (page) => {
+      await page
+        .getByTestId("creator-require-approval-toggle")
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "planner-creator-approval-off",
+    path: "/review/harness/planner-creator-approval?state=on",
+    settleMs: 500,
+    action: async (page) => {
+      const toggle = page.getByTestId("creator-require-approval-toggle");
+      await toggle.scrollIntoViewIfNeeded();
+      await toggle.click();
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    slug: "planner-creator-approval-held",
+    path: "/review/harness/planner-creator-approval?state=held",
+    settleMs: 600,
+  },
+
+  // ── The EXISTING-post toggle (owner bug 2026-07-30) ──────────────────────
+  // #1198 rendered the control only in the COMPOSE form, so a post that already
+  // existed could not have its approval changed — the owner turned it on and
+  // the review page still said "No approval needed". These three prove the
+  // control now exists on a live post, reads the PERSISTED value rather than
+  // the compose form's default-ON state, and sits alongside (not instead of)
+  // the release control on a held post.
+  {
+    slug: "planner-existing-approval-off",
+    path: "/review/harness/planner-creator-approval?state=existing-off",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByTestId("existing-creator-require-approval-toggle")
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    // Drives the REAL toggle rather than feeding the `existing-on` fixture, so
+    // the capture proves the interaction produces the state (the post flips to
+    // Pending approval and the release control appears) instead of proving a
+    // prop was passed.
+    slug: "planner-existing-approval-on",
+    path: "/review/harness/planner-creator-approval?state=existing-off",
+    settleMs: 600,
+    action: async (page) => {
+      const toggle = page.getByTestId("existing-creator-require-approval-toggle");
+      await toggle.scrollIntoViewIfNeeded();
+      await toggle.click();
+      await page.waitForTimeout(400);
+      await toggle.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    // The held post at the toggle. Its companion `-banner` capture below shows
+    // the release control on the SAME post — the two together are the "both
+    // ways out" evidence; the slide-out scrolls internally, so no single
+    // viewport can hold both.
+    slug: "planner-existing-approval-held-toggle",
+    path: "/review/harness/planner-creator-approval?state=held",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByTestId("existing-creator-require-approval-toggle")
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "planner-existing-approval-held-banner",
+    path: "/review/harness/planner-creator-approval?state=held",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByTestId("self-held-banner").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    // THE headline proof: click the toggle on a live SCHEDULED post and the
+    // post becomes genuinely held — status badge flips to PENDING APPROVAL and
+    // the "Waiting for approval" release banner appears. Before this change
+    // there was no control to click at all.
+    slug: "planner-existing-approval-becomes-held",
+    path: "/review/harness/planner-creator-approval?state=existing-off",
+    settleMs: 600,
+    action: async (page) => {
+      const toggle = page.getByTestId("existing-creator-require-approval-toggle");
+      await toggle.scrollIntoViewIfNeeded();
+      await toggle.click();
+      await page.getByTestId("self-held-banner").waitFor({ timeout: 5000 });
+      await page.getByTestId("self-held-banner").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(200);
+    },
+  },
+
+  // ── Onboarding-roadmap "plan" step honest copy ("Open your planner") ────
+  // Both load via a client-side stubbed fetch on mount.
+  {
+    slug: "onboarding-plan-step-card",
+    path: "/review/harness/onboarding-plan-step-card",
+    settleMs: 400,
+  },
+  {
+    slug: "onboarding-plan-step-locked-nav",
+    path: "/review/harness/onboarding-plan-step-locked-nav",
+    settleMs: 400,
+  },
+  {
+    // The locked reason ("Locked — Open your planner to unlock") only paints
+    // on screen via the toast Sidebar fires on click of a locked item — the
+    // title-attribute tooltip and sr-only span are both invisible in a
+    // screenshot. Driven through a real click on the real "Analytics" link.
+    slug: "onboarding-plan-step-locked-nav-reason",
+    path: "/review/harness/onboarding-plan-step-locked-nav",
+    settleMs: 400,
+    action: async (page) => {
+      // `force: true` — the link is `aria-disabled` (not a real DOM
+      // disabled state; it stays a clickable <a> with an onClick that
+      // preventDefault()s and fires the toast), which Playwright's
+      // actionability check otherwise refuses to click.
+      await page.getByRole("link", { name: /Analytics/i }).click({ force: true });
+      await page.waitForTimeout(300);
+    },
+  },
 ];
 
 /**
@@ -596,11 +810,39 @@ async function main() {
             width: viewport.width,
             height: viewport.height,
           });
+          // BEFORE navigating: the component reads the media query on mount.
+          if (surface.reducedMotion) {
+            await page.emulateMedia({ reducedMotion: "reduce" });
+          }
           await page.goto(`${BASE_URL}${surface.path}`, {
             waitUntil: "networkidle",
           });
           if (surface.settleMs) await page.waitForTimeout(surface.settleMs);
           if (surface.action) await surface.action(page);
+
+          // ── PROVE THE THEME ACTUALLY APPLIED ──────────────────────────────
+          // Theming here is CLASS-BASED (`.dark` on <html>, set by
+          // ThemeProvider from the localStorage seed above). Playwright's
+          // `colorScheme` option is a NO-OP for it, so a "dark" screenshot that
+          // silently rendered light is a real and previously-unnoticed failure
+          // mode — the file name would still say `--dark`. Assert the painted
+          // background instead of trusting the seed: bail loudly rather than
+          // bank a mislabelled image as evidence.
+          const bg = await page.evaluate(
+            () => getComputedStyle(document.body).backgroundColor,
+          );
+          // The two painted `body` backgrounds of the app shell, measured (NOT
+          // guessed): zinc-950 in dark, and the near-white app canvas in light —
+          // which is `rgb(247, 247, 248)`, not pure white. Pinning the real
+          // values is the point; a lenient check would pass on the very mix-up
+          // it exists to catch.
+          const expected =
+            theme === "dark" ? "rgb(9, 9, 11)" : "rgb(247, 247, 248)";
+          if (bg !== expected) {
+            throw new Error(
+              `[visual] ${surface.slug} ${viewport.name} ${theme}: body background is ${bg}, expected ${expected} — the ${theme} theme did not apply, so this capture is not evidence.`,
+            );
+          }
           const filename = `${surface.slug}--${viewport.name}--${theme}.png`;
           const outPath = path.join(SCREENSHOT_DIR, filename);
           await page.screenshot({ path: outPath, fullPage: true });

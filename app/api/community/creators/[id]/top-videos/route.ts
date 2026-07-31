@@ -16,6 +16,7 @@ import {
   readCampaignIdParam,
   withOptionalCampaignId,
 } from "@/lib/community/dashboard/campaign-filter";
+import { orgVisibleAccountWhere } from "@/lib/brand/member-visibility";
 import type { TopVideosPage } from "@/lib/community/dashboard-types";
 
 const rangeSchema = z.enum(["day", "week", "month", "all", "custom"]).catch("all");
@@ -75,7 +76,13 @@ export async function GET(req: NextRequest, { params }: Params) {
     [{ creatorId, name: user?.name ?? null, email: user?.email ?? null }],
     { range, start, end, offset, limit, sort },
     undefined,
-    withOptionalCampaignId({ campaignId: { not: null } }, campaignId),
+    withOptionalCampaignId(
+      orgVisibleAccountWhere(creatorId, {
+        id: communityId!,
+        orgType: "COMMUNITY",
+      }),
+      campaignId,
+    ),
   );
 
   return NextResponse.json(page);

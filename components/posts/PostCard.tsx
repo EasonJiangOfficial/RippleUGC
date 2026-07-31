@@ -12,12 +12,19 @@ import {
   Youtube,
   Facebook,
   Clock,
+  AlertTriangle,
 } from "lucide-react";
 import {
   isPendingApproval,
   pendingApprovalPillClasses,
   PENDING_APPROVAL_LABEL,
 } from "@/lib/approval/held-status";
+import {
+  isTargetlessIncomplete,
+  targetlessIncompleteReason,
+  targetlessIncompletePillClasses,
+  TARGETLESS_INCOMPLETE_LABEL,
+} from "@/lib/posts/targetless-status";
 import { ReviewLinkShare } from "./ReviewLinkShare";
 import type { ReviewLinkSurface } from "@/lib/review-link/types";
 
@@ -70,6 +77,21 @@ export interface PostCardProps {
    * post nobody ever intended to share.
    */
   reviewLink?: ReviewLinkSurface | null;
+  /**
+   * Task #129 — fields lib/posts/targetless-status.ts's mid-pipeline
+   * exception needs to tell a genuinely in-flight videoless row (a live
+   * campaign, an Ultra script-drop, a written script, a linked reference
+   * video, or a creativePhase moved off NOT_STARTED) from an abandoned or
+   * stuck one. All optional and default to "no marker present" — a caller
+   * that omits them gets the conservative, truthful answer: any SCHEDULED
+   * row with zero targets reads as incomplete. Every GET /api/posts* route
+   * already ships these as raw ScheduledPost columns.
+   */
+  campaignId?: string | null;
+  creativePhase?: string;
+  ultraScriptDroppedAt?: string | null;
+  referenceVideoId?: string | null;
+  script?: string | null;
 }
 
 export function PostCard({
@@ -81,6 +103,11 @@ export function PostCard({
   campaign,
   scheduledAt,
   reviewLink,
+  campaignId = null,
+  creativePhase = "NOT_STARTED",
+  ultraScriptDroppedAt = null,
+  referenceVideoId = null,
+  script = null,
 }: PostCardProps) {
   const router = useRouter();
   const igTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "instagram");
@@ -88,6 +115,17 @@ export function PostCard({
   const ytTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "youtube");
   const fbTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "facebook");
   const totalViews = targets.reduce((s, t) => s + (t.viewCount ?? 0), 0);
+  const targetlessStatusArgs = {
+    status,
+    videoId: video?.id ?? null,
+    targetCount: targets.length,
+    campaignId,
+    creativePhase,
+    ultraScriptDroppedAt,
+    referenceVideoId,
+    script,
+  };
+  const incomplete = isTargetlessIncomplete(targetlessStatusArgs);
 
   return (
     <div
@@ -138,6 +176,18 @@ export function PostCard({
             >
               <Clock className="w-3 h-3" aria-hidden="true" />
               {PENDING_APPROVAL_LABEL}
+            </span>
+          ) : incomplete ? (
+            // Task #129 — a targetless SCHEDULED post can never publish (the
+            // worker throws on zero targets), so it must not read as a
+            // normal SCHEDULED promise. Reason is in the title AND visible
+            // inline — the fix ("add a target") should never require a hover.
+            <span
+              className={`${targetlessIncompletePillClasses("md")} shrink-0`}
+              title={targetlessIncompleteReason(targetlessStatusArgs)}
+            >
+              <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+              {TARGETLESS_INCOMPLETE_LABEL}
             </span>
           ) : (
             <Badge

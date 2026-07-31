@@ -188,11 +188,12 @@ async function patchHandler(
       .filter((lid) => !requested.includes(lid));
   }
 
-  let orgResourceLinksToRemove: string[] = [];
+  let replaceOrgResourceLinks = false;
   let requestedOrgResourceIds: string[] = [];
   if (orgResourceIds !== undefined) {
     const requested = [...new Set(orgResourceIds)];
     requestedOrgResourceIds = requested;
+    replaceOrgResourceLinks = true;
     const owned = await findOwnedOrgResourceIds(orgId!, requested);
     if (owned.length !== requested.length) {
       return NextResponse.json(
@@ -200,13 +201,15 @@ async function patchHandler(
         { status: 404 },
       );
     }
-    const existingOrgLinks = await prisma.roadmapStepOrgResource.findMany({
-      where: { stepId: id },
-      select: { resourceId: true },
-    });
-    orgResourceLinksToRemove = existingOrgLinks
-      .map((l) => l.resourceId)
-      .filter((rid) => !requested.includes(rid));
+    // NOTE (2026-07-30, cross-model review B7 — same defect, twin file): the
+    // removal used to be a client-side diff against a `roadmapStepOrgResource`
+    // read taken HERE, outside the write transaction below. A join inserted
+    // between that read and the commit is in neither the "existing" nor the
+    // "requested" set, so a full replace silently kept an attachment the leader
+    // never selected — and the fresh read at the end echoed it back as if they
+    // had. It is now a `notIn` predicate the database evaluates inside the
+    // transaction (see the deleteMany further down), so there is no snapshot
+    // left to go stale, and one fewer round trip.
   }
 
   const data = {
@@ -324,10 +327,17 @@ async function patchHandler(
         create: { stepId: id, lessonId, sortOrder: i },
       }),
     ),
-    ...(orgResourceLinksToRemove.length > 0
+    ...(replaceOrgResourceLinks
       ? [
           prisma.roadmapStepOrgResource.deleteMany({
-            where: { stepId: id, resourceId: { in: orgResourceLinksToRemove } },
+            where: {
+              stepId: id,
+              // Empty request ⇒ detach everything; spelled out rather than
+              // relying on how `notIn: []` happens to compile.
+              ...(requestedOrgResourceIds.length > 0
+                ? { resourceId: { notIn: requestedOrgResourceIds } }
+                : {}),
+            },
           }),
         ]
       : []),
