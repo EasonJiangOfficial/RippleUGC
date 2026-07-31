@@ -491,14 +491,28 @@ describe("the SYMMETRIC re-hold path has no equivalent partial rollback", () => 
   });
 });
 
-describe("a campaign-move release restores the flag it actually had", () => {
+describe("a campaign-move release never fabricates a hold — or re-holds into a dead end", () => {
   it("does not fabricate a creator hold on a post that never carried one", async () => {
     // `isCampaignChangeOffHeld` releases a post held for a reason OTHER than the
     // creator flag (moved off an approval campaign). Its `creatorRequireApproval`
     // is null, and the parent write never touched it. A rollback hardcoding
     // `true` would invent a self-hold the creator never set — and would then
-    // hand them a /self-approve door onto someone else's hold. Restore the
-    // PRE-RELEASE value instead.
+    // hand them a /self-approve door onto someone else's hold.
+    //
+    // THE SIBLING STRAND (the follow-up to #1200): declining to fabricate the
+    // flag is necessary but not sufficient. `OWN_CAMPAIGN` here has no brandId,
+    // so re-holding would produce `(PENDING_APPROVAL, null)` on a campaign with
+    // no brand queue and no /approve — the same unreachable class this suite was
+    // written to eliminate, reached by the OTHER predicate. The rollback
+    // therefore re-holds only when the restored row is exitable (creator flag
+    // true, or a campaign with a brandId) and otherwise leaves the row SCHEDULED
+    // with a null job for the overdue-recovery sweep. The release DECISION was
+    // correct on this path — `releaseFromHold` requires `!reHoldForApproval` —
+    // and only the enqueue failed, so leaving it released escapes no gate.
+    //
+    // The full proof (real recovery sweep, real /approve, real /self-approve
+    // against the resulting rows) lives in release-rollback-strand.test.ts; the
+    // assertions here pin the shape this file's fixtures produce.
     currentRow = selfHeldRow({
       creatorRequireApproval: null,
       campaignId: "camp-old",
@@ -507,8 +521,9 @@ describe("a campaign-move release restores the flag it actually had", () => {
 
     await PATCH(makeReq({ campaignId: "camp-own" }), { params });
 
-    expect(currentRow.status).toBe("PENDING_APPROVAL");
+    expect(currentRow.status).toBe("SCHEDULED");
+    expect(currentRow.publishJobId).toBeNull();
     expect(currentRow.creatorRequireApproval).toBeNull();
-    expect(targetStatuses).toEqual(["PENDING_APPROVAL"]);
+    expect(targetStatuses).toEqual(["SCHEDULED"]);
   });
 });
