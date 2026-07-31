@@ -13,10 +13,18 @@
  * own endpoint whose contract is "no reason, and that is the point", and the
  * two remain independently rate-limited and independently testable.
  *
- * A reason MAY still be passed here (the page sends none). It is bounded by the
- * same `MAX_REJECT_REASON_LENGTH` every other surface that writes
- * `rejectionReason` uses, so an anonymous caller cannot bloat the row past what
- * an authenticated one can.
+ * SINCE 2026-07-30 THE PAGE DOES SEND A NOTE HERE, and `/feedback` is no longer
+ * on the page's path at all. Feedback became a modifier on either decision
+ * rather than a synonym for denying (owner: "an additional thing that could be
+ * added on top of the deny or accept status"), so the page posts one optional
+ * `feedback` field to whichever of `/approve` or `/deny` the reviewer chose.
+ * `/feedback` is KEPT and unchanged — it is a published endpoint with its own
+ * tests, and its reason-is-REQUIRED contract remains the right one for any
+ * caller whose intent is specifically "reject and say why".
+ *
+ * A note is bounded by the same `MAX_REJECT_REASON_LENGTH` every other surface
+ * that writes `rejectionReason` uses, so an anonymous caller cannot bloat the
+ * row past what an authenticated one can.
  *
  * IDEMPOTENT: a double-click, a double-submit, and a browser retry all resolve
  * to the same single denial — see `applyReviewLinkDecision`.
@@ -46,8 +54,18 @@ const NO_STORE = { "Cache-Control": "no-store" } as const;
 /**
  * Everything optional. A denial with no body at all is the normal case; the
  * schema exists to BOUND anything that is sent, not to demand it.
+ *
+ * TWO accepted field names, deliberately. `feedback` is the canonical one as of
+ * 2026-07-30 — the review page now sends the SAME field to `/approve` and
+ * `/deny`, because the note is a modifier on either decision rather than a
+ * property of denying (owner: "an additional thing that could be added on top
+ * of the deny or accept status"). `reason` is retained because it is this
+ * route's existing published contract and is covered by existing tests;
+ * dropping it would break any caller already using it for no benefit.
+ * `feedback` wins if both are somehow sent.
  */
 const bodySchema = z.object({
+  feedback: z.string().trim().max(MAX_REJECT_REASON_LENGTH).optional(),
   reason: z.string().trim().max(MAX_REJECT_REASON_LENGTH).optional(),
 });
 
@@ -109,7 +127,8 @@ async function denyHandler(
 
   // An empty string is normalized to null so `toPublicStatus` reports DENIED
   // rather than CHANGES_REQUESTED-with-blank-notes.
-  const reason = parsed.reason?.trim() ? parsed.reason.trim() : null;
+  const raw = parsed.feedback ?? parsed.reason;
+  const reason = raw?.trim() ? raw.trim() : null;
 
   const result = await applyReviewLinkDecision(
     resolved.row.id,

@@ -135,9 +135,13 @@ describe("approve — reuses the shared core, does not fork it", () => {
     // Second updateMany is the rollback — a post that stayed PENDING must not
     // be left looking like it was decided through the link.
     const rollback = mocks.prisma.scheduledPost.updateMany.mock.calls[1][0];
+    // `reviewFeedback` is cleared WITH the stamp (2026-07-30). An orphaned note
+    // on a row whose decision failed would be echoed back by the next public
+    // GET — whose only gate is the very provenance being removed here.
     expect(rollback.data).toEqual({
       reviewDecidedVia: null,
       reviewDecidedAt: null,
+      reviewFeedback: null,
     });
   });
 });

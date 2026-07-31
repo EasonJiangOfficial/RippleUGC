@@ -157,6 +157,67 @@ const SURFACES: Surface[] = [
     settleMs: 400,
   },
   {
+    // 2026-07-30 — feedback decoupled from the decision. The pending screen now
+    // shows ONE optional note box above Approve / Deny instead of a third
+    // "Deny with feedback" button that swapped the panel for a textarea.
+    slug: "review-approved-with-feedback",
+    path: "/review/harness/public-review?state=approved-with-feedback",
+    settleMs: 400,
+  },
+  // ─── The review OUTCOME loop on the Auto Poster slide-out ─────────────────
+  // Owner 2026-07-30: "when the reviewer denies, where does it show up on the
+  // post planner slide out?" — for a TARGET-LESS row the honest answer was
+  // "nowhere" (that row takes the COMPOSE branch, where the denial banner never
+  // rendered). Both branches are captured.
+  // The post DETAIL page — the screen in the owner's screenshot.
+  {
+    slug: "post-detail-denied",
+    path: "/review/harness/post-review-outcome/harness-post-review-outcome?state=denied",
+    settleMs: 500,
+  },
+  {
+    slug: "post-detail-accepted",
+    path: "/review/harness/post-review-outcome/harness-post-review-outcome?state=accepted",
+    settleMs: 500,
+  },
+  {
+    slug: "post-detail-no-decision",
+    path: "/review/harness/post-review-outcome/harness-post-review-outcome?state=no-decision",
+    settleMs: 500,
+  },
+  {
+    slug: "planner-denied",
+    path: "/review/harness/review-outcome?state=denied",
+    settleMs: 500,
+  },
+  {
+    slug: "planner-denied-draft",
+    path: "/review/harness/review-outcome?state=denied-draft",
+    settleMs: 500,
+  },
+  {
+    slug: "planner-denied-no-note",
+    path: "/review/harness/review-outcome?state=denied-no-note",
+    settleMs: 500,
+  },
+  {
+    slug: "planner-accepted",
+    path: "/review/harness/review-outcome?state=accepted",
+    settleMs: 500,
+  },
+  {
+    slug: "planner-accepted-no-note",
+    path: "/review/harness/review-outcome?state=accepted-no-note",
+    settleMs: 500,
+  },
+  {
+    // The #1173 case and the majority of rows: SCHEDULED, no decision on file.
+    // The panel must render NOTHING here.
+    slug: "planner-no-decision",
+    path: "/review/harness/review-outcome?state=no-decision",
+    settleMs: 500,
+  },
+  {
     slug: "review-already-published",
     path: "/review/harness/public-review?state=already-published",
     settleMs: 400,

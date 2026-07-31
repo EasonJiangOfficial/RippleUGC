@@ -64,6 +64,10 @@ export const PUBLIC_REVIEW_SELECT = {
   description: true,
   videoId: true,
   rejectionReason: true,
+  // The reviewer's OWN note, whichever way they decided. Echoed back (gated on
+  // PUBLIC_LINK provenance, exactly as `rejectionReason` already is) so a
+  // revisit sees what was sent — including on an APPROVAL, which is new.
+  reviewFeedback: true,
   reviewDecidedVia: true,
   reviewLinkExpiresAt: true,
   reviewLinkRevokedAt: true,
@@ -107,6 +111,7 @@ export interface PublicReviewRow {
   description: string;
   videoId: string | null;
   rejectionReason: string | null;
+  reviewFeedback: string | null;
   reviewDecidedVia: string | null;
   reviewLinkExpiresAt: Date | null;
   reviewLinkRevokedAt: Date | null;
@@ -354,13 +359,20 @@ export function availableActionsFor(
  *  - `thumbnailUrl`    Same basis as videoUrl — a poster frame of the same
  *                      already-public object.
  *  - `submittedFeedback` The feedback left THROUGH THIS LINK, echoed back so a
- *                      revisit sees what was sent. GATED on
+ *                      revisit sees what was sent — with EITHER decision, since
+ *                      2026-07-30 (a note is no longer a denial). Read from
+ *                      `reviewFeedback`, falling back to `rejectionReason` for
+ *                      rows decided before that column existed. GATED on
  *                      `reviewDecidedVia === PUBLIC_LINK`: a rejectionReason
  *                      written by an authenticated brand member is INTERNAL
  *                      commentary about the creator's work and must never be
  *                      echoed to an anonymous holder of the link. This gate is
  *                      the difference between "showing you your own message"
  *                      and "leaking the brand's private notes".
+ *                      NOTHING THE CREATOR WRITES IS EVER SOURCED HERE. Both
+ *                      columns are reviewer-authored; the creator's own text
+ *                      (caption aside, which publishes anyway) has no path onto
+ *                      this surface.
  *  - `expiresAt`       The link's own expiry, so the page can warn before it
  *                      dies. Reveals nothing about the post.
  */
@@ -377,9 +389,20 @@ export function toPublicReviewView(
   );
 
   // Echo feedback ONLY when it arrived through the public link (see above).
+  //
+  // `reviewFeedback` is the source of truth: it is the decision-agnostic column
+  // and the ONLY thing the link path writes a note into, so it carries an
+  // APPROVAL's note too — which `rejectionReason` structurally cannot, since
+  // `handleApprovalDecision` nulls that on every approve.
+  //
+  // `rejectionReason` remains the FALLBACK for rows decided through the link
+  // BEFORE `reviewFeedback` existed; without it every historical
+  // CHANGES_REQUESTED link would lose the note it has been showing. The
+  // PUBLIC_LINK gate is UNCHANGED and still wraps both, so the property that
+  // matters — a brand member's private note is never echoed — is untouched.
   const submittedFeedback =
     row.reviewDecidedVia === REVIEW_DECIDED_VIA_PUBLIC_LINK
-      ? row.rejectionReason
+      ? (row.reviewFeedback ?? row.rejectionReason)
       : null;
 
   // `getPublicUrl` throws when storage is misconfigured; a media failure must

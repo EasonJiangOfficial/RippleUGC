@@ -27,6 +27,7 @@ function dbRow(overrides: Record<string, unknown> = {}) {
     description: "caption",
     videoId: "vid-1",
     rejectionReason: null,
+    reviewFeedback: null,
     reviewDecidedVia: null,
     reviewLinkExpiresAt: FUTURE,
     reviewLinkRevokedAt: null,

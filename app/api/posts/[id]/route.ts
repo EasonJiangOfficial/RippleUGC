@@ -1816,6 +1816,52 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // post.status (PENDING_APPROVAL) until that tx commits.
   const resolvedStatus: PostStatus = resolvedStatusUpdate ?? post.status;
 
+  // ─── RESUBMIT CLEARS THE PRIOR DECISION ───────────────────────────────────
+  //
+  // Owner 2026-07-30: a denied post is fixed and "resubmit[ted] ... for review".
+  // That re-queue is the REJECTED → SCHEDULED move already handled above; what
+  // was missing is that it left the LAST decision on the row. Four columns
+  // survived, and each one is a live lie about a post nobody has re-judged:
+  //
+  //   rejectionReason   — the creator's own UI (and BrandFeedbackCard, and the
+  //                       campaign feedback feed) reads it as "this post was
+  //                       rejected, and here is why";
+  //   reviewFeedback    — echoed to the anonymous review page as
+  //                       `submittedFeedback` whenever the stamp below says
+  //                       PUBLIC_LINK, so the NEXT reviewer would open the link
+  //                       and be shown the PREVIOUS reviewer's notes as if they
+  //                       were their own;
+  //   reviewDecidedVia  — the provenance the whole #1173 honesty story rests on.
+  //   reviewDecidedAt     Left stamped, a resubmitted post that lands back at
+  //                       PENDING_APPROVAL is carrying proof of a decision on a
+  //                       video that decision was never about — and the moment
+  //                       it reaches SCHEDULED again by ANY route it would read
+  //                       as "Accepted" on the strength of a stamp belonging to
+  //                       a superseded cut (see lib/review-link/decision-record).
+  //
+  // Clearing them is not a new convention: `handleApprovalDecision` already
+  // nulls `rejectionReason` on its APPROVED arm for exactly this reason
+  // ("feedback from a PREVIOUS reject → re-queue cycle can't linger"). This
+  // applies the same rule to the re-queue itself and to the three columns that
+  // arm the review surfaces.
+  //
+  // Scoped to a genuine re-queue OFF a decided row — never a bare edit. A
+  // FAILED reschedule (`isReschedule`) also passes through `isRequeueToScheduled`
+  // and is included deliberately: a FAILED row that was previously judged is in
+  // the same position, and a row with no decision on it has all four columns
+  // null already, so this is a no-op for it.
+  //
+  // The TOKEN is deliberately NOT touched here. Whether the link rotates is
+  // `reviewLinkVideoId`'s job and its alone (lib/review-link/auto-mint.ts):
+  // replace the video and the token rotates because the artefact genuinely
+  // changed; resubmit the same cut and the URL the reviewer already holds keeps
+  // working. Rotating on re-queue would break a link for a video that did not
+  // change — and inventing a second rotation trigger next to that column is the
+  // exact parallel mechanism its schema comment warns against.
+  const clearsPriorDecision =
+    isRequeueToScheduled &&
+    (post.status === "REJECTED" || post.status === "FAILED");
+
   // The base update payload — EVERYTHING the PATCH mutates EXCEPT scheduledAt.
   // scheduledAt is written per-path below so a VA-grid-managed reschedule can
   // SNAP it to the grid under the advisory lock (D1), while every other path
@@ -1882,6 +1928,16 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     ...(sortOrder !== undefined ? { sortOrder } : {}),
     // Manual "Posted" URLs: persisted as JSON for the sync worker.
     ...(manualPostUrls ? { manualPostUrls: manualPostUrls as object } : {}),
+    // Resubmit wipes the superseded verdict — see `clearsPriorDecision` above
+    // for what each column would otherwise go on claiming.
+    ...(clearsPriorDecision
+      ? {
+          rejectionReason: null,
+          reviewFeedback: null,
+          reviewDecidedVia: null,
+          reviewDecidedAt: null,
+        }
+      : {}),
   };
 
   // ─── Inc 5b/9 (D1) — VA-grid-managed reschedule: snap + per-VA lock ───────

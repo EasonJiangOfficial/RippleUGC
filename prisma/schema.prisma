@@ -1297,6 +1297,43 @@ model ScheduledPost {
   reviewDecidedVia String? // "PUBLIC_LINK" (REVIEW_DECIDED_VIA_PUBLIC_LINK)
   reviewDecidedAt  DateTime?
 
+  // ─── Reviewer feedback, ORTHOGONAL to the decision ───────────────────────
+  // Owner 2026-07-30, verbatim: "feedback should not be tied to deny or approve
+  // status ... Feedback should be like an additional thing that could be added
+  // on top of the deny or accept status."
+  //
+  // `rejectionReason` above CANNOT express that: it is denial-specific by
+  // definition (every reader — the campaign feedback feed at
+  // /api/campaigns/[id]/feedback, BrandFeedbackCard, the brand approval queue,
+  // the Discord/Slack reject modals, the decision email — treats a non-null
+  // value as "this post was rejected, and here is why"), and
+  // `handleApprovalDecision` explicitly NULLS it on every approve. Storing an
+  // approval's note there would put approved posts into the rejection feed.
+  //
+  // So this is a SECOND, decision-agnostic column. It is written ONLY by the
+  // public review link path (lib/review-link/actions.ts), in the SAME atomic
+  // provenance stamp as `reviewDecidedVia` / `reviewDecidedAt`, so a note can
+  // never exist without the decision that carried it. On a DENY-with-feedback
+  // the text lands in BOTH columns: `rejectionReason` so every pre-existing
+  // consumer above keeps working byte-for-byte, and here so the creator UI has
+  // one field to read regardless of which way the decision went.
+  //
+  // `rejectionReason` is RETAINED, not migrated and not superseded — it has
+  // production rows and five independent readers. Nothing is dropped.
+  //
+  // NULLABLE with NO DEFAULT. A non-null default would have Postgres stamp
+  // every existing ScheduledPost row (the trap documented on
+  // `creatorRequireApproval` above); NULL is the only honest value for a post
+  // no reviewer has written on. Cleared on resubmit (PATCH /api/posts/[id],
+  // the REJECTED → SCHEDULED re-queue) together with the rest of the prior
+  // decision, so a resubmitted post never carries a stale reviewer note.
+  //
+  // PRIVACY: echoed back to the anonymous review page ONLY when
+  // `reviewDecidedVia === "PUBLIC_LINK"` — see `toPublicReviewView`. It holds
+  // the REVIEWER's words, never the creator's; nothing the creator writes is
+  // ever stored here.
+  reviewFeedback String? @db.Text
+
   // ─── Transcript ("Transcribe my video" on the post detail page) ──────────
   // ASR (Groq) transcript of the post's OWN uploaded video, produced on demand
   // via POST /api/posts/[id]/transcribe and returned on the page GET via the

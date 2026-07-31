@@ -59,6 +59,7 @@ function row(overrides: Partial<PublicReviewRow> = {}): PublicReviewRow {
     scheduledAt: FUTURE,
     publishJobId: "post-post-1-1753800000000",
     rejectionReason: null,
+    reviewFeedback: null,
     reviewDecidedVia: null,
     reviewLinkExpiresAt: new Date("2026-08-01T00:00:00.000Z"),
     reviewLinkRevokedAt: null,
@@ -207,6 +208,49 @@ describe("toPublicReviewView — feedback echo is gated on provenance", () => {
     expect(view.submittedFeedback).toBeNull();
     expect(JSON.stringify(view)).not.toContain("escalate");
   });
+
+  // ── Feedback is orthogonal to the decision (2026-07-30) ──────────────────
+
+  it("echoes a note left with an APPROVAL — the case rejectionReason cannot express", () => {
+    // `handleApprovalDecision` nulls `rejectionReason` on every approve, so
+    // before `reviewFeedback` existed an approving reviewer's note had nowhere
+    // to live and nothing to echo.
+    const view = toPublicReviewView(
+      row({
+        status: "SCHEDULED",
+        rejectionReason: null,
+        reviewFeedback: "Great — punchier hook next time.",
+        reviewDecidedVia: "PUBLIC_LINK",
+      }),
+    );
+    expect(view.status).toBe("APPROVED");
+    expect(view.submittedFeedback).toBe("Great — punchier hook next time.");
+  });
+
+  it("prefers reviewFeedback over rejectionReason when both are set", () => {
+    const view = toPublicReviewView(
+      row({
+        status: "REJECTED",
+        rejectionReason: "older text",
+        reviewFeedback: "the reviewer's actual words",
+        reviewDecidedVia: "PUBLIC_LINK",
+      }),
+    );
+    expect(view.submittedFeedback).toBe("the reviewer's actual words");
+  });
+
+  it("does NOT echo reviewFeedback without PUBLIC_LINK provenance", () => {
+    // The gate is unchanged and still wraps BOTH columns.
+    const view = toPublicReviewView(
+      row({
+        status: "SCHEDULED",
+        reviewFeedback: "internal note",
+        reviewDecidedVia: null,
+      }),
+    );
+    expect(view.submittedFeedback).toBeNull();
+    expect(JSON.stringify(view)).not.toContain("internal note");
+  });
 });
 
 describe("toPublicReviewView — video availability", () => {
@@ -288,6 +332,7 @@ describe("toPublicStatus / availableActionsFor", () => {
       row({
         status: "SCHEDULED",
         rejectionReason: null,
+    reviewFeedback: null,
         reviewDecidedVia: null,
         campaign: {
           name: "Summer Glow Launch",

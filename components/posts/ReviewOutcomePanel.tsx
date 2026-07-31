@@ -1,0 +1,274 @@
+"use client";
+
+/**
+ * THE review outcome surface: what a reviewer decided, what they wrote, and
+ * what the creator can do next.
+ *
+ * ────────────────────────────────────────────────────────────────────────────
+ * ONE COMPONENT, DELIBERATELY, FOR BOTH SCREENS.
+ *
+ * The creator sees a post in two places — the Auto Poster slide-out
+ * (`components/posts/PlannerSlideout.tsx`) and the post detail page
+ * (`app/posts/[id]/page.tsx`) — and the owner asked for the same four things on
+ * both: the denied status, the reviewer's feedback, re-upload, and resubmit.
+ * Two implementations of that is how this repo ended up with three hand-rolled
+ * reference-video previews that drifted until the owner reported one of them as
+ * "an old component" (unified in #1202). This is that same shape, caught before
+ * it forks: both screens render THIS, and the surface-specific part — where the
+ * video-replace panel actually lives — is passed in as `onReplaceVideo`.
+ *
+ * It REPLACES `components/posts/BrandFeedbackCard.tsx`, which did a strict
+ * subset of this (rejection reason + decider byline) and only on the detail
+ * page, ~700px below the fold under the metrics, the platform cards and the
+ * view-tracking panel — which is why the owner's screenshot of a REJECTED post
+ * showed no feedback anywhere. Its byline behaviour is carried over verbatim
+ * below; nothing it did is lost.
+ *
+ * ────────────────────────────────────────────────────────────────────────────
+ * THE "ACCEPTED" TAG IS NOT DERIVED FROM STATUS. THIS IS THE WHOLE POINT.
+ *
+ * `recordedReviewDecision` (lib/review-link/decision-record.ts) answers "is
+ * there a decision ON FILE", from an `ApprovalRecord` or the PUBLIC_LINK
+ * provenance stamp — never from `status === "SCHEDULED"`, which for most posts
+ * means "queued", not "someone said yes". #1173 deleted exactly that inference
+ * from the public page; re-introducing it here would be the same bug on a
+ * different screen. Read that module before touching this one.
+ *
+ * The DENIED side needs no such care and gets none: `status === "REJECTED"`
+ * IS the fact that somebody rejected it. The asymmetry is deliberate — only the
+ * affirmative can be over-claimed.
+ *
+ * COPY vs ENUM. The `PostStatus` value is `REJECTED` and stays `REJECTED`
+ * everywhere in code; the owner's word is "denied". The user-facing string here
+ * is "Denied" and the enum is untouched — a rename would be a migration for a
+ * label.
+ * ────────────────────────────────────────────────────────────────────────────
+ */
+
+import { format, parseISO } from "date-fns";
+import { CheckCircle2, MessageSquare, RotateCcw, Upload, XCircle } from "lucide-react";
+import {
+  recordedReviewDecision,
+  reviewerFeedbackFor,
+  type ApprovalDecisionInput,
+} from "@/lib/review-link/decision-record";
+
+export interface ReviewOutcomePanelPost {
+  readonly status: string;
+  readonly rejectionReason?: string | null;
+  /** Decision-agnostic reviewer note (ScheduledPost.reviewFeedback). */
+  readonly reviewFeedback?: string | null;
+  readonly reviewDecidedVia?: string | null;
+  readonly reviewDecidedAt?: string | null;
+  /** Latest decided ApprovalRecord, as GET /api/posts/[id] returns it. */
+  readonly approvalDecision?: ApprovalDecisionInput | null;
+  /**
+   * True only for a genuine brand-sponsored post. Drives the attribution word.
+   * Fail-closed to false (the Ripple-team wording), the same convention
+   * BrandFeedbackCard used — a missing flag must never imply an unverified
+   * brand relationship.
+   */
+  readonly isBrandSponsored?: boolean;
+}
+
+export interface ReviewOutcomePanelProps {
+  readonly post: ReviewOutcomePanelPost;
+  /**
+   * Open this surface's OWN video-replace UI. Both screens already have one
+   * (both call it "Replace Video"), so this component surfaces the affordance
+   * where a denied creator is actually looking and lets the host own the
+   * upload/Drive machinery. Omit it and the button is not rendered.
+   */
+  readonly onReplaceVideo?: () => void;
+  /** Send the post back for review. Omit and the button is not rendered. */
+  readonly onResubmit?: () => void;
+  readonly isResubmitting?: boolean;
+  /**
+   * Who releases the post once it is back in review — purely to keep the
+   * helper text honest about what happens next. `true` = a brand owns the gate.
+   */
+  readonly brandOwnsApproval?: boolean;
+}
+
+function safeDate(iso: string): string | null {
+  try {
+    return format(parseISO(iso), "MMM d, yyyy 'at' h:mm a");
+  } catch {
+    return null;
+  }
+}
+
+export function ReviewOutcomePanel({
+  post,
+  onReplaceVideo,
+  onResubmit,
+  isResubmitting = false,
+  brandOwnsApproval = false,
+}: ReviewOutcomePanelProps) {
+  const outcome = recordedReviewDecision(post);
+  const feedback = reviewerFeedbackFor(post);
+  const isDenied = post.status === "REJECTED";
+
+  // Nothing recorded, nothing written, and nothing to do: render nothing rather
+  // than an empty panel. This is the case for the overwhelming majority of
+  // posts and it must stay silent — a box saying "no feedback" on every post
+  // the creator opens is noise that trains them to ignore this area.
+  if (!isDenied && outcome !== "ACCEPTED" && !feedback) return null;
+
+  const attribution = post.isBrandSponsored ? "the brand" : "the Ripple team";
+
+  // Who/when, but ONLY when the record actually describes THIS outcome — a
+  // stale APPROVED record from an earlier cycle must never be attributed to a
+  // rejection (carried over verbatim from BrandFeedbackCard).
+  const record = post.approvalDecision;
+  const matchingRecord =
+    (isDenied && record?.status === "REJECTED") ||
+    (outcome === "ACCEPTED" && record?.status === "APPROVED")
+      ? record
+      : null;
+  const decidedAt = matchingRecord?.decidedAt
+    ? safeDate(matchingRecord.decidedAt)
+    : outcome === "ACCEPTED" && post.reviewDecidedAt
+      ? safeDate(post.reviewDecidedAt)
+      : null;
+  const verb = isDenied ? "Denied" : "Accepted";
+  const byline = matchingRecord?.decidedByName
+    ? `${verb} by ${matchingRecord.decidedByName}${decidedAt ? ` · ${decidedAt}` : ""}`
+    : decidedAt
+      ? `${verb} ${decidedAt}`
+      : null;
+
+  return (
+    <div className="space-y-3" data-testid="review-outcome-panel">
+      {/* ── The outcome itself ────────────────────────────────────────────── */}
+      {isDenied && (
+        <div
+          className="rounded-xl border border-red-500/30 bg-red-500/10 p-4"
+          data-testid="review-outcome-denied"
+        >
+          <div className="flex items-center gap-2">
+            <XCircle className="w-4 h-4 text-red-500 dark:text-red-400 shrink-0" />
+            <h3 className="text-sm font-semibold text-red-600 dark:text-red-400">
+              Denied by {attribution}
+            </h3>
+          </div>
+          <p className="mt-1.5 text-sm text-themed-muted leading-relaxed">
+            This video won&apos;t publish. Make the changes below, then send it
+            back for review.
+          </p>
+          {byline && (
+            <p
+              data-testid="review-outcome-byline"
+              className="mt-2 text-xs text-themed-dim"
+            >
+              {byline}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* ── ACCEPTED — rendered ONLY against a recorded decision ───────────── */}
+      {outcome === "ACCEPTED" && (
+        <div
+          className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4"
+          data-testid="review-outcome-accepted"
+        >
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-500 dark:text-emerald-400 shrink-0" />
+            <h3 className="text-sm font-semibold text-emerald-600 dark:text-emerald-400">
+              Accepted
+            </h3>
+          </div>
+          <p className="mt-1.5 text-sm text-themed-muted leading-relaxed">
+            A reviewer approved this video. It publishes at its scheduled time.
+          </p>
+          {byline && (
+            <p
+              data-testid="review-outcome-byline"
+              className="mt-2 text-xs text-themed-dim"
+            >
+              {byline}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* ── The feedback, in the warning tone ──────────────────────────────
+          The owner asked for the feedback "in yellow or something". Amber is
+          this app's existing warning tone — the same `amber-500/30` border and
+          `amber-*` text the self-held "Waiting for approval" banner and the
+          publishing-progress panel already use — so this reads as part of the
+          system rather than a new colour invented for one screen.
+
+          It is its OWN block, sitting under either outcome, because that is the
+          orthogonality the owner asked for made visible: the feedback is not
+          part of the denial, it is a note that can accompany EITHER answer. An
+          accepted post with a note renders green-then-amber; a denied one
+          renders red-then-amber; a denial with nothing written renders red
+          alone. */}
+      {feedback && (
+        <div
+          className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4"
+          data-testid="review-outcome-feedback"
+        >
+          <div className="flex items-center gap-2 mb-1.5">
+            <MessageSquare className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+              Reviewer feedback
+            </h3>
+          </div>
+          <p className="text-sm text-themed leading-relaxed whitespace-pre-wrap break-words">
+            {feedback}
+          </p>
+        </div>
+      )}
+
+      {/* No feedback on a denial is itself information — without this the
+          creator is left wondering whether the note failed to load. */}
+      {isDenied && !feedback && (
+        <p className="text-xs text-themed-dim italic px-1">
+          No feedback was left with this decision.
+        </p>
+      )}
+
+      {/* ── The way forward ────────────────────────────────────────────────
+          Only on a denial. An accepted post is going out; offering to replace
+          its video and re-review it would invite the creator to disturb a
+          decision that has already been made. */}
+      {isDenied && (onReplaceVideo || onResubmit) && (
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-0.5">
+          {onReplaceVideo && (
+            <button
+              type="button"
+              onClick={onReplaceVideo}
+              data-testid="review-outcome-replace"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-themed px-3 py-2 text-xs font-medium text-themed transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              Replace video
+            </button>
+          )}
+          {onResubmit && (
+            <button
+              type="button"
+              onClick={onResubmit}
+              disabled={isResubmitting}
+              data-testid="review-outcome-resubmit"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <RotateCcw
+                className={`w-3.5 h-3.5 ${isResubmitting ? "animate-spin" : ""}`}
+              />
+              {isResubmitting ? "Sending…" : "Resubmit for review"}
+            </button>
+          )}
+          <span className="text-xs text-themed-dim">
+            {brandOwnsApproval
+              ? "Goes back to the brand for a decision."
+              : "Goes back to Pending approval — share the review link again."}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
