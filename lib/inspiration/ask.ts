@@ -49,6 +49,65 @@ export const CREATOR_RETRIEVAL_K = 5;
 export const FORMAT_RETRIEVAL_K = 5;
 
 /**
+ * Cosine-similarity floor for the Ask-path VIDEO vector retrieval.
+ *
+ * ─── Why videos needed one at all ───────────────────────────────────────────
+ * `searchTrendVideos` computes `similarity = 1 - distance` and then never
+ * filters on it (lib/inspiration/search.ts) — its WHERE clause carries only the
+ * embedding/thumbnail/niche/platform/recency/popular-creator gates. So top-K by
+ * distance ASC came back unconditionally whenever ANY enriched in-scope row
+ * existed, however far away. Video is also the DEFAULT path for an ambiguous
+ * question (./ask-intent.ts#classifyAskEntityIntent), and the system prompt
+ * tells the model the retrieved set IS the corpus and its numbers are
+ * authoritative — so an unrelated nearest-neighbour set came out confident,
+ * cited, and invisible. {@link FORMAT_SEMANTIC_SIMILARITY_FLOOR} was added for
+ * exactly this reason on the format path (#1208) and this is its video twin.
+ *
+ * ─── Why it is LOWER than the 0.25 format floor ─────────────────────────────
+ * Both are text-embedding-3-small cosines, but they compare different things.
+ * A format's vector embeds a one-line description
+ * (./format-description-embedding.ts) — a text about the same length as the
+ * question. A video's vector embeds `Hook: … Caption: … Transcript: …`
+ * (./enrich.ts#buildEmbeddingInput), which for a transcribed video is a long
+ * document. A short query's cosine against a long document is systematically
+ * diluted relative to a query-against-short-text cosine, so reusing 0.25
+ * verbatim would flag genuinely relevant videos as noise.
+ *
+ * The two failure modes are asymmetric, which is what settles the value:
+ * a floor set too LOW is inert (the pre-existing behaviour), while a floor set
+ * too HIGH marks real corpus answers as widened and hands the web grant back to
+ * questions #1208 deliberately kept off it. Hence a deliberately conservative
+ * 0.2, plus two structural safeties in {@link partitionVideosBySimilarityFloor}:
+ * below-floor rows are never DISCARDED (retrieval is widened and labelled, not
+ * emptied), and the widened flag only fires when the WHOLE top-K is below the
+ * floor.
+ */
+export const VIDEO_SEMANTIC_SIMILARITY_FLOOR = 0.2;
+
+/**
+ * Split vector-search videos at {@link VIDEO_SEMANTIC_SIMILARITY_FLOOR}.
+ *
+ * Above-floor rows win outright when any exist. When NONE do, every row is
+ * kept and `belowFloorOnly` is set: a nearest-neighbour set is still better
+ * grounding than an empty context (the corpus-first guarantee #1208
+ * established), but the caller must mark the retrieval WIDENED so the scope
+ * note says the videos are the nearest available rather than a real match —
+ * and so the worker stops treating them as corpus context that cancels the web
+ * tier. Dropping them instead would re-create the "no data" answer that drove
+ * the agent to recommend third-party analytics products.
+ *
+ * Pure and exported for direct unit testing.
+ */
+export function partitionVideosBySimilarityFloor(
+  videos: readonly TrendVideoSearchResult[],
+  floor: number = VIDEO_SEMANTIC_SIMILARITY_FLOOR,
+): { items: TrendVideoSearchResult[]; belowFloorOnly: boolean } {
+  const above = videos.filter((v) => v.similarity >= floor);
+  if (above.length > 0) return { items: above, belowFloorOnly: false };
+  return { items: [...videos], belowFloorOnly: videos.length > 0 };
+}
+
+/**
  * Shared core of the system prompt for the RAG agent — everything both model
  * tiers agree on.
  *
@@ -525,6 +584,34 @@ export interface AskRetrievalContext {
    * states which entity type and which campaign/niche it restricted itself to.
    */
   scopeNote?: string;
+  /**
+   * TRUE when the retrieved items are PADDING rather than a match: retrieval
+   * fell back to the top of the scoped corpus because nothing actually matched
+   * the question. The structured twin of the prose already in `scopeNote` —
+   * the note makes the ANSWER honest, this flag makes the PIPELINE honest.
+   *
+   * Set by any of the three ways retrieval can pad (see `retrieveAskContext`):
+   *  1. a keyword/name miss re-ran the query without its token predicates
+   *     (`widenedTokens`, #1208's widen-on-miss);
+   *  2. every video the pgvector search returned scored below
+   *     {@link VIDEO_SEMANTIC_SIMILARITY_FLOOR};
+   *  3. a video keyword result set hung on ONE low-signal caption token while
+   *     the rest of the question matched nothing.
+   *
+   * Why it has to exist: #1208's widen-on-miss means a non-empty scoped corpus
+   * ALWAYS yields citations, and the worker derives `hasCorpusContext` from
+   * `videoBlocks.length > 0` — which then cancels `classifyAskModelTier`'s
+   * soft-freshness web grant. The fix that stopped the web hijacking corpus
+   * questions therefore also stopped the web helping genuinely external ones
+   * ("what's working for Duolingo currently?"). Consumers must read
+   * `hasCorpusContext` as "we retrieved something AND it matched", i.e.
+   * `videoBlocks.length > 0 && !widened`.
+   *
+   * Not optional — every retrieval states its confidence. A job enqueued
+   * before this shipped carries `undefined` on the wire, which is falsy and so
+   * reads as the pre-change behaviour ("not widened"); treat it as a boolean.
+   */
+  widened: boolean;
 }
 
 /** Format one retrieved video as a numbered context block for the prompt. */
@@ -686,6 +773,17 @@ export interface AskRetrievalFilters {
 export interface AskSearchOutcome<T> {
   items: T[];
   widenedTokens: string[] | null;
+  /**
+   * The single caption token a result set hung on when the question offered
+   * several and only that one matched anything — a match too thin to call the
+   * set an answer. Only the video keyword path sets this today (see
+   * `popularCreatorVideoSearch`): creator and format keyword matching runs
+   * against NAME columns behind the 4-character
+   * ./ask-intent.ts#ASK_NAME_TOKEN_MIN_LENGTH floor, while captions are free
+   * prose ordered by `viewCount DESC`, which is what lets one incidental word
+   * promote the corpus's biggest unrelated videos.
+   */
+  weakMatchTokens?: string[] | null;
 }
 
 /**
@@ -778,6 +876,7 @@ async function popularCreatorVideoSearch(
 
   let publicVideos = await runQuery(true);
   let widenedTokens: string[] | null = null;
+  let weakMatchTokens: string[] | null = null;
   // Corpus-first guarantee: tokens that match no caption/handle (a proper
   // noun, a typo) must not zero out a corpus that HAS videos in scope — widen
   // to the top of the scoped corpus and let the scope note say so.
@@ -786,6 +885,11 @@ async function popularCreatorVideoSearch(
     if (publicVideos.length > 0) {
       widenedTokens = Array.from(new Set([...captionTokens, ...nameTokens]));
     }
+  } else if (publicVideos.length > 0 && tokenOr.length > 0) {
+    weakMatchTokens = detectWeakCaptionMatch(publicVideos, {
+      captionTokens,
+      nameTokens,
+    });
   }
 
   const items = publicVideos.map<FallbackVideo>((r) => ({
@@ -804,7 +908,52 @@ async function popularCreatorVideoSearch(
     postedAt: r.postedAt,
     source: "PUBLIC_CREATOR_VIDEO",
   }));
-  return { items, widenedTokens };
+  return { items, widenedTokens, weakMatchTokens };
+}
+
+/**
+ * Detect a keyword result set held together by ONE low-signal caption word.
+ *
+ * The predicate above is a flat OR of `caption contains <token>` /
+ * `creator.username contains <token>`, ordered by `viewCount DESC`. That
+ * ordering is what makes a thin match dangerous rather than merely imprecise:
+ * a single ordinary word surviving the ./ask-intent.ts blocklist ("about",
+ * "working", "make") is enough to hand back the corpus's highest-view videos,
+ * on any topic, as the answer to a question about something else.
+ *
+ * Three conditions, all required — each one is there to avoid a false alarm:
+ *  1. the question offered at least TWO usable tokens, so "duolingo videos"
+ *     (one specific token, matched) is never flagged — that IS the match;
+ *  2. exactly ONE of them matched anything across the whole returned set;
+ *  3. that match was in CAPTIONS only. A handle hit means the user named a
+ *     creator and got that creator — a strong signal already protected by the
+ *     4-character name floor.
+ *
+ * Deliberately a post-check over rows we already have: no extra query, and it
+ * measures what retrieval ACTUALLY matched rather than what it asked for.
+ */
+function detectWeakCaptionMatch(
+  rows: ReadonlyArray<{ caption: string | null; creator: { username: string } }>,
+  tokens: { captionTokens: string[]; nameTokens: string[] },
+): string[] | null {
+  const usable = new Set([...tokens.captionTokens, ...tokens.nameTokens]);
+  if (usable.size < 2) return null;
+
+  const matchedInCaption = new Set<string>();
+  const matchedInName = new Set<string>();
+  for (const row of rows) {
+    const caption = (row.caption ?? "").toLowerCase();
+    const username = row.creator.username.toLowerCase();
+    for (const t of tokens.captionTokens) {
+      if (caption.includes(t)) matchedInCaption.add(t);
+    }
+    for (const t of tokens.nameTokens) {
+      if (username.includes(t)) matchedInName.add(t);
+    }
+  }
+  if (matchedInName.size > 0) return null;
+  if (matchedInCaption.size !== 1) return null;
+  return [...matchedInCaption];
 }
 
 /**
@@ -1275,9 +1424,22 @@ export async function retrieveAskContext(
   };
   let rankedVideos: RankedVideo[] = [];
   let videoWidenedTokens: string[] | null = null;
+  let videoWeakMatchTokens: string[] | null = null;
+  let videosBelowSimilarityFloor = false;
 
   if (videoSearchResults.length > 0) {
-    rankedVideos = videoSearchResults.map((v) => ({
+    // The similarity floor — see VIDEO_SEMANTIC_SIMILARITY_FLOOR. Skipped
+    // entirely for a popularity-ranked ask: that query is ordered by
+    // `viewCount DESC`, not by cosine distance, precisely because our own
+    // numbers ARE the answer to "what are the most popular vids" — semantic
+    // closeness to the question text is not what makes that set correct, and
+    // flooring it would mark every such ask as widened and hand back the web
+    // grant #1208 took away (the viewlify.app/totalviews.co answer).
+    const floored = intent.popularityRanked
+      ? { items: videoSearchResults, belowFloorOnly: false }
+      : partitionVideosBySimilarityFloor(videoSearchResults);
+    videosBelowSimilarityFloor = floored.belowFloorOnly;
+    rankedVideos = floored.items.map((v) => ({
       citation: {
         kind: "video",
         index: 0, // re-numbered below
@@ -1301,6 +1463,7 @@ export async function retrieveAskContext(
       RETRIEVAL_K,
     );
     videoWidenedTokens = fallback.widenedTokens;
+    videoWeakMatchTokens = fallback.weakMatchTokens ?? null;
     rankedVideos = fallback.items.map((v) => ({
       citation: {
         kind: "video",
@@ -1331,10 +1494,27 @@ export async function retrieveAskContext(
     ]),
   );
 
+  // The structured twin of the prose above (see AskRetrievalContext#widened).
+  // Any padding — a keyword miss that widened, a vector set entirely below the
+  // similarity floor, or a result set hanging on one low-signal caption word —
+  // means the citations are the top of the corpus rather than an answer, and
+  // downstream must not read them as "the corpus answered".
+  //
+  // The vector clause is the load-bearing one. `widenedTokens` is only ever set
+  // by the keyword/fallback paths, so without the floor a pgvector set of pure
+  // semantic noise would still report `widened: false` and keep suppressing the
+  // web tier — which is why Fix 1 and Fix 2 are one change and not two.
+  const widened =
+    widenedTokens.length > 0 ||
+    videosBelowSimilarityFloor ||
+    (videoWeakMatchTokens?.length ?? 0) > 0;
+
   const scopeNote = describeAskScope(intent, {
     campaignName: filters.campaignName,
     nicheName: filters.nicheName,
     widenedTokens: widenedTokens.length > 0 ? widenedTokens : null,
+    videosBelowSimilarityFloor,
+    weakMatchTokens: videoWeakMatchTokens,
     formatNicheSource:
       formatNicheScope && filters.campaignName
         ? {
@@ -1352,6 +1532,10 @@ export async function retrieveAskContext(
       contextBlocks: [],
       intent,
       scopeNote,
+      // Nothing was retrieved, so nothing was padded. The caller's separate
+      // `corpusEmpty` flag (app/api/inspiration/ask/route.ts) is what routes
+      // this case to the web tier.
+      widened: false,
     };
   }
 
@@ -1398,6 +1582,7 @@ export async function retrieveAskContext(
     contextBlocks: blocks,
     intent,
     scopeNote,
+    widened,
   };
 }
 
