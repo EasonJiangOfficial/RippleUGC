@@ -6,8 +6,6 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   Sparkles,
   Send,
-
-  ArrowUpRight,
   RotateCcw,
   History,
   Trash2,
@@ -20,6 +18,11 @@ import type { AskCitation } from "@/lib/inspiration/ask";
 // of from each other. See ./ask-shared.tsx for why (TDZ import cycle).
 import {
   AnswerWithCitations,
+  AskFailureNotice,
+  AskSuggestionChip,
+  AskWaitingBubble,
+  SourcesRail,
+  ASK_STILL_RUNNING_NOTICE,
   relativeTime,
   buildAskSuggestions,
   type ChatTurn,
@@ -55,12 +58,49 @@ interface AskNicheWire {
 }
 
 
-/** How often the client polls the async Ask query for its answer. */
-const POLL_INTERVAL_MS = 1500;
-/** Stop polling after this long — the worker should be well done by then. */
-const POLL_TIMEOUT_MS = 3 * 60 * 1000;
+// Poll cadence, deadline, and failure tolerance all come from the
+// client-safe budgets module, which is drift-guarded against the worker's
+// real timeouts (lib/inspiration/__tests__/ask-budgets.test.ts). There is
+// deliberately no magic literal here: a hand-tuned `3 * 60 * 1000` against an
+// 18-minute worker lock is the exact bug that module exists to prevent.
+import {
+  ASK_POLL_DEADLINE_MS,
+  ASK_POLL_MAX_CONSECUTIVE_FAILURES,
+  askPollIntervalMs,
+  isTerminalAskPollStatus,
+} from "@/lib/inspiration/ask-budgets";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Thrown when the client stops watching a still-running ask. Distinct from a
+ * real error so the panel can say "still running, check History" instead of
+ * inviting a retry that would bill a second research run.
+ */
+class AskStillRunningError extends Error {
+  constructor() {
+    super(ASK_STILL_RUNNING_NOTICE);
+    this.name = "AskStillRunningError";
+  }
+}
+
+/**
+ * A poll response that retrying can never fix — the row is gone (404) or the
+ * session is no longer authorized (401/403). Bypasses the consecutive-failure
+ * tolerance, which exists for transient network trouble only.
+ */
+class AskTerminalPollError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AskTerminalPollError";
+  }
+}
+
+/** Cancellation token for one poll run — flipped on unmount, on a new
+ *  question, and whenever a different thread is loaded. */
+interface PollToken {
+  cancelled: boolean;
+}
 
 interface AskStartResponse {
   id: string;
@@ -92,9 +132,29 @@ interface AskEntryResponse extends AskPollResponse {
  * question, the agent answers grounded in real trending videos, creators, and
  * formats and cites them.
  *
- * The Ask agent runs the Claude Code CLI on the Railway worker (it can't run in
- * a Vercel function), so the flow is async: POST /api/inspiration/ask kicks off
- * a query, then the client polls GET /api/inspiration/ask/[id] until ready.
+ * The metered LLM call runs on the Railway worker rather than in the Vercel
+ * function (it routinely exceeds any serverless execution budget), so the flow
+ * is async: POST /api/inspiration/ask does the retrieval inline, creates a
+ * pending row, enqueues the job and returns the row id plus the citations the
+ * answer will cite; the client then polls GET /api/inspiration/ask/[id].
+ *
+ * ─── The wait is LONG, and that shapes everything below ────────────────────
+ * The worker's budget is up to 18 minutes (link resolution + the web-tier LLM
+ * timeout + lock slack — see lib/inspiration/ask-budgets.ts), behind a
+ * `concurrency: 1` queue. So:
+ *  - The poll deadline is derived from that budget, never hand-tuned. It used
+ *    to be 3 minutes, i.e. shorter than a TYPICAL generative ask, and the
+ *    timeout copy said "please try again" — which created a second row, a
+ *    second job (`jobId` is per-row, so nothing dedupes), a second metered
+ *    call, and consumed another of the 10 hourly slots, for an answer that had
+ *    already been paid for.
+ *  - The poll interval backs off; a few consecutive network blips are absorbed
+ *    rather than throwing away an in-flight answer.
+ *  - Leaving the page mid-ask is the NORMAL case, so a pending ask is restored
+ *    and resumed on mount, and pending history rows resume on click instead of
+ *    rendering an empty bubble forever.
+ *  - The composer stays enabled for drafting while an answer is in flight
+ *    (only the send button is held, so a second billed ask can't be fired).
  *
  * History: a collapsible drawer lists the user's past questions fetched from
  * GET /api/inspiration/ask. Clicking a past item loads it back into the panel.
@@ -106,12 +166,51 @@ export function AskPanel() {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Non-error status copy (e.g. "still running, check History"). Rendered in
+   *  a muted tone — a still-running ask is not a failure. */
+  const [notice, setNotice] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const hasConversation = turns.length > 0 || loading;
   // Guards the async citations fetch in `loadHistoryEntry` against a stale
   // response landing after the user has already opened a different entry or
   // started a new question — only the most recent request's result applies.
   const historyEntryRequestRef = useRef(0);
+
+  // ── In-flight ask ────────────────────────────────────────────────────────
+  // Citations come back from the POST (or from the first poll tick on a
+  // resumed ask) and are rendered DURING the wait — the route's contract has
+  // always said the client does this; it just didn't.
+  const [pendingCitations, setPendingCitations] = useState<AskCitation[]>([]);
+  /** Wall-clock start of the current wait, or null when nothing is running. */
+  const [waitStartedAt, setWaitStartedAt] = useState<number | null>(null);
+  const [elapsedMs, setElapsedMs] = useState(0);
+  /** Cancellation token for the live poll loop; flipped on unmount, on a new
+   *  question, and when a different thread is loaded. */
+  const pollTokenRef = useRef<PollToken | null>(null);
+
+  const cancelActivePoll = useCallback(() => {
+    if (pollTokenRef.current) pollTokenRef.current.cancelled = true;
+    pollTokenRef.current = null;
+  }, []);
+
+  // Unmount cleanup — the poll loop is a plain async while-loop, so without
+  // this it keeps fetching (and calling setState) after the panel is gone.
+  useEffect(() => cancelActivePoll, [cancelActivePoll]);
+
+  // Elapsed clock for the wait state. One interval for the whole wait, torn
+  // down as soon as the ask resolves.
+  useEffect(() => {
+    if (waitStartedAt === null) {
+      setElapsedMs(0);
+      return;
+    }
+    setElapsedMs(Date.now() - waitStartedAt);
+    const timer = setInterval(
+      () => setElapsedMs(Date.now() - waitStartedAt),
+      1000,
+    );
+    return () => clearInterval(timer);
+  }, [waitStartedAt]);
 
   // History drawer state.
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -196,32 +295,76 @@ export function AskPanel() {
     });
   }, [turns, loading]);
 
-  /** Fetch the first page of history when the drawer opens. */
+  /**
+   * Resume an ask that was already in flight when this panel mounted.
+   *
+   * At 2–18 minutes per answer, reloading or navigating away mid-ask is the
+   * NORMAL case, not an edge case. Polling used to live entirely inside
+   * `submit()`, so a reload returned an empty console and the paid answer was
+   * silently lost until the user happened to open History and click the row —
+   * which, before this fix, rendered an empty grey bubble forever.
+   *
+   * The first history page is fetched on mount regardless (it also primes the
+   * drawer and the full-page sidebar); if the newest row is still `pending`,
+   * its question is restored into the conversation and polling resumes.
+   */
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const items = await loadHistoryPage();
+      if (cancelled || !items) return;
+      const newest = items[0];
+      if (newest?.status !== "pending") return;
+      setActiveThreadId(newest.id);
+      setTurns([{ role: "user", text: newest.question }]);
+      // Citations aren't in the list payload; the first poll tick carries the
+      // persisted ones (the [id] route serves them even while pending).
+      void runAsk(newest.id, []);
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // Mount-only: this is a resume, not a subscription.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** Fetch the first page of history when the drawer opens. A cached list
+   *  holding a `pending` row is refetched — otherwise a row that finished
+   *  while the drawer was closed never flips to done without a hard reload. */
   async function openHistory() {
     setHistoryOpen(true);
-    if (historyItems.length > 0) return; // already loaded
-    await loadHistoryPage();
+    if (historyItems.length === 0 || historyItems.some((i) => i.status === "pending")) {
+      await loadHistoryPage();
+    }
   }
 
   /** Reset to a blank conversation — shared by the inline "New question"
    *  button and the full-page sidebar's "New chat" button. */
   function startNewChat() {
+    cancelActivePoll();
     setTurns([]);
     setError(null);
+    setNotice(null);
+    setLoading(false);
+    setWaitStartedAt(null);
+    setPendingCitations([]);
     setActiveThreadId(null);
   }
 
   /** Focusing the composer expands into full-page mode. Lazily loads the
-   *  first page of history (same guard as `openHistory`) so the sidebar
-   *  isn't empty on first expand. */
+   *  first page of history (same guard as `openHistory`, including the
+   *  pending-row refresh) so the sidebar isn't empty — or stale — on expand. */
   function expandToFullPage() {
     setExpanded(true);
-    if (historyItems.length === 0 && !historyLoading) {
-      loadHistoryPage();
+    if (historyLoading) return;
+    if (historyItems.length === 0 || historyItems.some((i) => i.status === "pending")) {
+      void loadHistoryPage();
     }
   }
 
-  async function loadHistoryPage(cursor?: string) {
+  /** Returns the fetched page (first page only) so callers can inspect it —
+   *  the mount-time resume needs the newest row's status. */
+  async function loadHistoryPage(cursor?: string): Promise<HistoryItem[] | null> {
     setHistoryLoading(true);
     setHistoryError(null);
     try {
@@ -234,8 +377,10 @@ export function AskPanel() {
       }
       setHistoryItems((prev) => (cursor ? [...prev, ...data.items] : data.items));
       setHistoryNextCursor(data.nextCursor);
+      return cursor ? null : data.items;
     } catch (err) {
       setHistoryError(err instanceof Error ? err.message : "Failed to load history.");
+      return null;
     } finally {
       setHistoryLoading(false);
     }
@@ -264,14 +409,41 @@ export function AskPanel() {
   async function loadHistoryEntry(item: HistoryItem) {
     setHistoryOpen(false);
     setError(null);
+    setNotice(null);
     setActiveThreadId(item.id);
-    const assistantText = item.answer ?? "";
+    // Invalidate any in-flight citations fetch from a previously clicked entry.
+    historyEntryRequestRef.current++;
+    cancelActivePoll();
+
+    // A pending row is an ANSWER STILL BEING PAID FOR, not a dead end. It used
+    // to render turns as [question, empty assistant bubble] and return early
+    // without ever touching `loading` — an empty grey bubble, forever, with no
+    // way back short of a hard reload. Resume watching it instead.
+    if (item.status === "pending") {
+      setTurns([{ role: "user", text: item.question }]);
+      void runAsk(item.id, []);
+      return;
+    }
+
+    setLoading(false);
+    setWaitStartedAt(null);
+    setPendingCitations([]);
+
+    const failed = item.status === "failed";
     setTurns([
       { role: "user", text: item.question },
-      { role: "assistant", text: assistantText, citations: [] },
+      {
+        role: "assistant",
+        text: item.answer ?? "",
+        citations: [],
+        failed,
+      },
     ]);
 
-    if (!item.answer) return; // pending/failed rows have nothing to cite yet.
+    // A failed row carries the worker's canned apology, not an answer — it
+    // renders through AskFailureNotice, which has no Sources rail, so there
+    // is nothing to fetch citations for.
+    if (failed || !item.answer) return;
 
     const requestId = ++historyEntryRequestRef.current;
     try {
@@ -291,21 +463,148 @@ export function AskPanel() {
     }
   }
 
-  /** Poll the Ask query until it resolves to `done`/`failed` or times out. */
-  async function pollForAnswer(id: string): Promise<AskPollResponse> {
-    const deadline = Date.now() + POLL_TIMEOUT_MS;
+  /**
+   * Poll the Ask query until it resolves to `done`/`failed`, the deadline
+   * passes, or the run is cancelled (returns null).
+   *
+   * Three changes from the version this replaces, all of which cost real
+   * money when they were missing:
+   *  - The deadline is `ASK_POLL_DEADLINE_MS` (worker lock duration + grace),
+   *    not a 3-minute literal shorter than a typical generative ask.
+   *  - The interval backs off (see `askPollIntervalMs`) — 1.5s across an
+   *    18-minute wait is ~740 requests for one answer.
+   *  - A single `!res.ok`, a dropped connection, or a JSON parse blip no
+   *    longer throws the whole in-flight answer away; only
+   *    `ASK_POLL_MAX_CONSECUTIVE_FAILURES` in a row does. 401/403/404 mean the
+   *    row is genuinely unreachable and are terminal immediately.
+   */
+  async function pollForAnswer(
+    id: string,
+    token: PollToken,
+    onTick: (citations?: AskCitation[]) => void,
+  ): Promise<AskPollResponse | null> {
+    const startedAt = Date.now();
+    const deadline = startedAt + ASK_POLL_DEADLINE_MS;
+    let consecutiveFailures = 0;
+
     while (Date.now() < deadline) {
-      await sleep(POLL_INTERVAL_MS);
-      const res = await fetch(`/api/inspiration/ask/${id}`);
-      const data = (await res.json()) as AskPollResponse & { error?: string };
-      if (!res.ok) {
-        throw new Error(data?.error ?? "The assistant could not respond.");
+      await sleep(askPollIntervalMs(Date.now() - startedAt));
+      if (token.cancelled) return null;
+
+      let data: (AskPollResponse & { error?: string }) | null = null;
+      try {
+        const res = await fetch(`/api/inspiration/ask/${id}`);
+        if (isTerminalAskPollStatus(res.status)) {
+          throw new AskTerminalPollError(
+            "That question is no longer available.",
+          );
+        }
+        const body = (await res.json()) as AskPollResponse & { error?: string };
+        if (!res.ok) throw new Error(body?.error ?? "The assistant could not respond.");
+        data = body;
+      } catch (err) {
+        if (err instanceof AskTerminalPollError) throw err;
+        consecutiveFailures++;
+        if (consecutiveFailures >= ASK_POLL_MAX_CONSECUTIVE_FAILURES) throw err;
+        continue;
       }
-      if (data.status === "done" || data.status === "failed") {
-        return data;
+
+      consecutiveFailures = 0;
+      if (token.cancelled) return null;
+      onTick(data.citations);
+      if (data.status === "done" || data.status === "failed") return data;
+    }
+
+    throw new AskStillRunningError();
+  }
+
+  /**
+   * Watch one ask through to a terminal state and fold the result into the
+   * conversation. Owns the whole wait lifecycle (loading flag, elapsed clock,
+   * pending citations, cancellation), so every entry point — a fresh submit,
+   * a mount-time resume, a click on a pending history row — behaves
+   * identically.
+   */
+  async function runAsk(
+    id: string,
+    seedCitations: AskCitation[],
+    resolvedImmediately = false,
+  ) {
+    cancelActivePoll();
+    const token: PollToken = { cancelled: false };
+    pollTokenRef.current = token;
+
+    setLoading(true);
+    setError(null);
+    setNotice(null);
+    setPendingCitations(seedCitations);
+    setWaitStartedAt(Date.now());
+
+    // The POST's citations are the ones the answer will cite, but a resumed
+    // ask never saw that response — take them off the first poll tick that
+    // carries any, so the Sources rail is populated during the wait either way.
+    const absorbCitations = (citations?: AskCitation[]) => {
+      const sanitized = sanitizeAskCitations(citations);
+      if (sanitized.length === 0) return;
+      setPendingCitations((prev) => (prev.length > 0 ? prev : sanitized));
+    };
+
+    try {
+      let result: AskPollResponse | null;
+      if (resolvedImmediately) {
+        const res = await fetch(`/api/inspiration/ask/${id}`);
+        result = (await res.json()) as AskPollResponse;
+      } else {
+        result = await pollForAnswer(id, token, absorbCitations);
+      }
+      if (token.cancelled || result === null) return;
+
+      // Prefer the citations returned inline by the POST response; fall back
+      // to the poll response's persisted citations if those are empty (e.g. a
+      // future response shape omits them, or in-memory state was lost) — the
+      // [id] route persists + re-serves the same citations either way. BOTH
+      // branches go through the sanitizer: it is the single place that
+      // guarantees a citation's declared array fields are really arrays, and
+      // the POST body is no more trustworthy than the persisted column (an
+      // older deploy still serving the previous citation shape returns it
+      // inline too).
+      const persisted = sanitizeAskCitations(result.citations);
+      const citations = seedCitations.length > 0 ? seedCitations : persisted;
+      const failed = result.status === "failed";
+
+      setTurns((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          text: result!.answer ?? "",
+          citations: failed ? [] : citations,
+          failed,
+        },
+      ]);
+
+      // Reflect the terminal state on the matching history row (added
+      // optimistically by `submit`, or already present from a resume) so the
+      // drawer/sidebar don't keep showing a stale "pending" badge.
+      setHistoryItems((prev) =>
+        prev.map((i) =>
+          i.id === id ? { ...i, answer: result!.answer, status: result!.status } : i,
+        ),
+      );
+    } catch (err) {
+      if (token.cancelled) return;
+      if (err instanceof AskStillRunningError) {
+        setNotice(err.message);
+      } else {
+        setError(err instanceof Error ? err.message : "Something went wrong.");
+      }
+    } finally {
+      if (!token.cancelled) {
+        setLoading(false);
+        setWaitStartedAt(null);
+        setPendingCitations([]);
+        pollTokenRef.current = null;
       }
     }
-    throw new Error("The assistant took too long to respond. Please try again.");
   }
 
   async function submit(question: string) {
@@ -315,77 +614,58 @@ export function AskPanel() {
     // Invalidate any in-flight loadHistoryEntry citations fetch — a new
     // conversation is starting, so a stale response must not patch turns[1].
     historyEntryRequestRef.current++;
+    cancelActivePoll();
     setError(null);
+    setNotice(null);
     setInput("");
     setTurns((prev) => [...prev, { role: "user", text: trimmed }]);
     setLoading(true);
 
+    let start: AskStartResponse;
     try {
-      // 1. Kick off the async query.
       const startRes = await fetch("/api/inspiration/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question: trimmed }),
       });
-      const start = (await startRes.json()) as AskStartResponse & {
+      const body = (await startRes.json()) as AskStartResponse & {
         error?: string;
       };
       if (!startRes.ok) {
-        throw new Error(start?.error ?? "The assistant could not respond.");
+        throw new Error(body?.error ?? "The assistant could not respond.");
       }
-      setActiveThreadId(start.id);
-
-      // 2. Poll for the grounded answer (unless it resolved synchronously).
-      const result =
-        start.status === "done"
-          ? await fetch(`/api/inspiration/ask/${start.id}`).then(
-              (r) => r.json() as Promise<AskPollResponse>,
-            )
-          : await pollForAnswer(start.id);
-
-      // Prefer the citations returned inline by the POST response; fall back
-      // to the poll response's persisted citations if those are empty (e.g. a
-      // future response shape omits them, or in-memory state was lost) — the
-      // [id] route now persists + re-serves the same citations either way.
-      // BOTH branches go through the sanitizer: it is the single place that
-      // guarantees a citation's declared array fields are really arrays, and
-      // the POST body is no more trustworthy than the persisted column (an
-      // older deploy still serving the previous citation shape returns it
-      // inline too).
-      const inline = sanitizeAskCitations(start.citations);
-      const citations =
-        inline.length > 0 ? inline : sanitizeAskCitations(result.citations);
-
-      setTurns((prev) => [
-        ...prev,
-        {
-          role: "assistant",
-          text: result.answer ?? "",
-          citations,
-        },
-      ]);
-
-      // Prepend the new entry to the history list (if already loaded) so the
-      // drawer reflects it without a full refetch.
-      setHistoryItems((prev) =>
-        prev.length > 0
-          ? [
-              {
-                id: start.id,
-                question: trimmed,
-                answer: result.answer,
-                status: result.status,
-                createdAt: new Date().toISOString(),
-              },
-              ...prev,
-            ]
-          : prev,
-      );
+      start = body;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
-    } finally {
       setLoading(false);
+      return;
     }
+
+    setActiveThreadId(start.id);
+
+    // Prepend the row optimistically as PENDING (the terminal status is
+    // patched in by `runAsk`) so the drawer reflects the in-flight ask
+    // immediately — it is the thing the user comes back to if they leave.
+    setHistoryItems((prev) =>
+      prev.length > 0
+        ? [
+            {
+              id: start.id,
+              question: trimmed,
+              answer: null,
+              status: "pending" as const,
+              createdAt: new Date().toISOString(),
+            },
+            ...prev,
+          ]
+        : prev,
+    );
+
+    await runAsk(
+      start.id,
+      sanitizeAskCitations(start.citations),
+      start.status === "done",
+    );
   }
 
   return (
@@ -407,16 +687,19 @@ export function AskPanel() {
         />
 
         <div className="relative p-6 sm:p-7">
-          {/* Header */}
-          <div className="flex items-start justify-between gap-4">
+          {/* Header — stacks below `sm`. Side by side at 390px the title was
+              squeezed to ~150px and broke over three lines ("Ask the /
+              research / agent"); the icon and the subtitle's tail are dropped
+              at that width for the same reason. */}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
             <div className="flex items-start gap-3.5">
-              <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-500/10">
+              <span className="mt-0.5 hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-500/10 sm:flex">
                 <Sparkles
                   className="h-5 w-5 text-blue-600 dark:text-blue-400"
                   aria-hidden
                 />
               </span>
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1">
                 <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-blue-600 dark:text-blue-400">
                   <span
                     className="h-1.5 w-1.5 rounded-full bg-blue-500"
@@ -436,7 +719,12 @@ export function AskPanel() {
                 </h2>
                 <p className="max-w-xl text-sm leading-relaxed text-themed-muted">
                   Every answer is grounded in real trending videos, creators,
-                  and formats from your niches, with sources you can open.
+                  and formats
+                  <span className="hidden sm:inline">
+                    {" "}
+                    from your niches, with sources you can open
+                  </span>
+                  .
                 </p>
               </div>
             </div>
@@ -547,7 +835,10 @@ export function AskPanel() {
                         <button
                           type="button"
                           onClick={() => deleteHistoryItem(item.id)}
-                          className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded text-themed-dim opacity-0 transition-opacity hover:text-[var(--color-danger)] group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+                          // opacity-60 rather than opacity-0: a hover-only
+                          // affordance is unreachable on touch, where there
+                          // is no hover state to reveal it.
+                          className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded text-themed-dim opacity-60 transition-opacity hover:text-[var(--color-danger)] group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
                           aria-label={`Delete question: ${item.question}`}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -614,6 +905,8 @@ export function AskPanel() {
                     >
                       {turn.role === "user" ? (
                         <p>{turn.text}</p>
+                      ) : turn.failed ? (
+                        <AskFailureNotice text={turn.text} />
                       ) : (
                         <AnswerWithCitations
                           text={turn.text}
@@ -625,13 +918,13 @@ export function AskPanel() {
                 ))}
 
                 {loading && (
-                  <div className="flex justify-start">
-                    <div className="flex items-center gap-2 rounded-2xl rounded-bl-sm surface-secondary px-4 py-3">
-                      <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
-                      <span className="text-sm text-themed-muted">
-                        Searching the trend index…
-                      </span>
-                    </div>
+                  <div className="space-y-3">
+                    <AskWaitingBubble elapsedMs={elapsedMs} />
+                    {/* Retrieval already finished synchronously inside the
+                        POST, so these are available immediately — showing
+                        them is the route's documented contract, and it gives
+                        a multi-minute wait something real to read. */}
+                    <SourcesRail citations={pendingCitations} />
                   </div>
                 )}
               </motion.div>
@@ -657,8 +950,12 @@ export function AskPanel() {
                 onChange={(e) => setInput(e.target.value)}
                 onFocus={expandToFullPage}
                 placeholder="Ask about hooks, formats, creators, or what's trending…"
-                disabled={loading}
-                className="flex-1 bg-transparent px-1 py-1.5 text-sm text-themed outline-none placeholder:text-themed-dim disabled:opacity-50"
+                // NOT disabled while an answer is in flight — a wait can run
+                // 18 minutes and there is no reason the next question can't be
+                // drafted meanwhile. The send button still holds (and submit()
+                // early-returns on `loading`), so a second billed ask can't be
+                // fired by accident.
+                className="flex-1 bg-transparent px-1 py-1.5 text-sm text-themed outline-none placeholder:text-themed-dim"
               />
               <button
                 type="submit"
@@ -680,19 +977,17 @@ export function AskPanel() {
               </p>
             )}
 
+            {notice && (
+              <p className="mt-2 text-xs leading-relaxed text-themed-muted" role="status">
+                {notice}
+              </p>
+            )}
+
             {/* Suggestion starters — shown until the first question. */}
             {!hasConversation && (
               <div className="mt-3 flex flex-wrap gap-2">
                 {suggestions.map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => submit(s)}
-                    className="group inline-flex items-center gap-1.5 rounded-full border border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
-                  >
-                    {s}
-                    <ArrowUpRight className="h-3 w-3 text-themed-dim transition-colors group-hover:text-blue-500" />
-                  </button>
+                  <AskSuggestionChip key={s} question={s} onSelect={submit} />
                 ))}
               </div>
             )}
@@ -708,6 +1003,9 @@ export function AskPanel() {
         turns={turns}
         loading={loading}
         error={error}
+        notice={notice}
+        elapsedMs={elapsedMs}
+        pendingCitations={pendingCitations}
         input={input}
         suggestions={suggestions}
         onInputChange={setInput}

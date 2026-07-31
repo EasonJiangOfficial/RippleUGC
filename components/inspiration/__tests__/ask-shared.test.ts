@@ -128,21 +128,35 @@ describe("buildAskSuggestions", () => {
     ]);
   });
 
-  it("clamps a name longer than 40 chars (with a trailing ellipsis) instead of letting it blow out the chip row", () => {
+  /**
+   * REPLACES a test that pinned the OPPOSITE behavior — that a name longer
+   * than 40 chars was clamped, with a trailing "…", inside the returned
+   * sentence. That was the bug, not the contract: `AskPanel` submits the
+   * builder's string verbatim as the real question, so clicking the chip
+   * literally asked the research agent about
+   * `"Summer Skincare Refresh — Extremely Lon… right now?"`. It also broke
+   * campaign scoping silently, because `matchAskCampaign` token-matches the
+   * question text against real campaign names and a truncated name matches
+   * nothing — a scoped question quietly became an unscoped one.
+   *
+   * Long names are now clamped for DISPLAY ONLY, in CSS, by
+   * `AskSuggestionChip` (`truncate`, full text in `title`). The builder is
+   * pure text and must hand back the whole name.
+   */
+  it("puts the FULL campaign name in the question, however long — display clamping is CSS-only", () => {
     const longName =
       "Summer Skincare Refresh — Extremely Long Campaign Name For Wrap Testing";
     expect(longName.length).toBeGreaterThan(40);
 
-    const result = buildAskSuggestions({ campaigns: [{ name: longName }] });
-    const [chip] = result;
+    const [chip] = buildAskSuggestions({ campaigns: [{ name: longName }] });
 
-    expect(chip.startsWith("What are the most popular vids for ")).toBe(true);
-    expect(chip.endsWith("… right now?")).toBe(true);
-    // The clamped name portion itself never exceeds 40 chars.
-    const clampedName = chip
-      .replace("What are the most popular vids for ", "")
-      .replace(" right now?", "");
-    expect(clampedName.length).toBeLessThanOrEqual(40);
+    expect(chip).toBe(
+      `What are the most popular vids for ${longName} right now?`,
+    );
+    // No ellipsis anywhere — the submitted question is never mangled.
+    expect(chip).not.toContain("…");
+    // The whole name survives verbatim, so campaign token matching works.
+    expect(chip).toContain(longName);
   });
 
   it("a single campaign with no niches still shows a 3-chip row (1 personal + 2 general)", () => {
