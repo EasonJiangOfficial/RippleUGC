@@ -23,7 +23,14 @@ const dbInvite = {
   vaEmail: "va@test.com",
   expiresAt: new Date(Date.now() + 86400000),
   acceptedAt: null,
-  creator: { name: "Creator Name", plan: "ULTRA" },
+  // ENTITLEMENT (spec Q17): a paying MAX creator, resolved via effectivePlan.
+  creator: {
+    name: "Creator Name",
+    plan: "MAX",
+    trialEndsAt: null,
+    stripeSubscriptionId: "sub_live",
+    trialDecisionMade: true,
+  },
 };
 
 beforeEach(() => {
@@ -88,15 +95,22 @@ describe("GET /api/ultra/va-invites/[token]", () => {
     expect(body.invite.expired).toBe(true);
   });
 
-  it("flags accepted + non-ULTRA creator", async () => {
+  it("flags accepted + a creator whose entitlement lapsed", async () => {
     mockPrisma.vaInvite.findUnique.mockResolvedValue({
       ...dbInvite,
       acceptedAt: new Date(),
-      creator: { name: "Creator Name", plan: "MAX" },
+      creator: {
+        name: "Creator Name",
+        // Column still MAX; lapsed undecided trial → effectivePlan FREE.
+        plan: "MAX",
+        trialEndsAt: new Date(Date.now() - 86_400_000),
+        stripeSubscriptionId: null,
+        trialDecisionMade: false,
+      },
     });
     const res = await GET(new Request("http://localhost"), ctx(RAW_TOKEN));
     const body = await res.json();
     expect(body.invite.accepted).toBe(true);
-    expect(body.invite.creatorStillUltra).toBe(false);
+    expect(body.invite.creatorStillEntitled).toBe(false);
   });
 });

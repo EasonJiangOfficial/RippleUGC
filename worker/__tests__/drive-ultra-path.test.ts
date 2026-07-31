@@ -6,7 +6,7 @@ import {
 } from "@/lib/drive/schedule-time";
 import {
   DEFAULT_VA_WORKING_HOURS,
-  isUltraCreator,
+  isVaManagedDriveOwner,
   resolveDriveImportFolderId,
 } from "@/lib/drive/va-working-hours";
 import { shouldSkipPollForNoPublishableTargets } from "@/lib/drive/publishability-gate";
@@ -59,14 +59,16 @@ function resolveDriveNextScheduleTimeMirror(args: {
   );
 }
 
-describe("ULTRA drive folder selection", () => {
+describe("managed-creator drive folder selection", () => {
   it("imports from readyFolderId and never rawFolderId", () => {
     const folder = {
       folderId: "main",
       readyFolderId: "ready-123",
       rawFolderId: "raw-456",
     };
-    expect(isUltraCreator("ULTRA")).toBe(true);
+    // Spec Q17: the worker's READY-import gate keys on roster MEMBERSHIP, not
+    // the deleted ULTRA plan.
+    expect(isVaManagedDriveOwner({ managedByVa: { id: "va-assignment-1" } })).toBe(true);
     expect(resolveDriveImportFolderId(folder, true)).toBe("ready-123");
     expect(resolveDriveImportFolderId(folder, true)).not.toBe(folder.rawFolderId);
   });

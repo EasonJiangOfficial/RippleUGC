@@ -160,9 +160,11 @@ export function decideCreatorPlacement(
     if (effectivePlan(snapshot) !== "FREE") {
       return { kind: "already-provisioned" };
     }
-  } else if (snapshot.plan === "ULTRA" || snapshot.plan === "ADMIN") {
-    // No subscription anchor. Operator tiers at/above MAX are durable and must
-    // never be downgraded by a MAX write.
+  } else if (snapshot.plan === "ADMIN") {
+    // No subscription anchor. The operator tier is durable and must never be
+    // downgraded by a MAX write. (ULTRA sat beside ADMIN here until spec Q17
+    // deleted it; such a row is now stored as MAX, which the subscription-anchor
+    // branch above already handles.)
     return { kind: "already-provisioned" };
   }
   // Placement candidate. The anti-trial-recycle rail outranks the placement:

@@ -6,6 +6,11 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
+import {
+  MANAGED_CREATOR_SELECT,
+  MANAGED_CREATOR_WHERE,
+  isVaManagedCreator,
+} from "@/lib/va/managed-creator";
 import { acquireCreatorLifecycleLock } from "@/lib/creator-lifecycle-lock";
 import { cleanupCreatorPoolTasks } from "@/lib/editor/pool-org-cleanup";
 import { transferOrCancelVaWarmup } from "@/lib/va/warmup-transfer";
@@ -72,12 +77,18 @@ export async function PATCH(
     return NextResponse.json({ error: "Invalid input" }, { status: 400 });
   }
 
+  // MEMBERSHIP (spec Q17 deleted the ULTRA plan this checked): reassigning a
+  // creator's brand org is staff work on a creator a VA is already fulfilling
+  // for. See lib/va/managed-creator.ts.
   const creator = await prisma.user.findUnique({
     where: { id: creatorId },
-    select: { id: true, plan: true, role: true, brandId: true },
+    select: { id: true, role: true, brandId: true, ...MANAGED_CREATOR_SELECT },
   });
-  if (!creator || creator.plan !== "ULTRA" || creator.role !== "CREATOR") {
-    return NextResponse.json({ error: "Ultra creator not found" }, { status: 404 });
+  if (!creator || !isVaManagedCreator(creator) || creator.role !== "CREATOR") {
+    return NextResponse.json(
+      { error: "Managed creator not found" },
+      { status: 404 },
+    );
   }
 
   const brandId = parsed.data.brandId;
@@ -297,7 +308,7 @@ export async function PATCH(
     // 0-count here means "row present but ineligible" (the in-tx re-read already
     // 404'd a VANISHED row), so it maps to a 409, not a 404.
     const eligible = await tx.user.updateMany({
-      where: { id: creatorId, plan: "ULTRA", role: "CREATOR" },
+      where: { id: creatorId, ...MANAGED_CREATOR_WHERE, role: "CREATOR" },
       data: { brandId },
     });
     if (eligible.count === 0) {

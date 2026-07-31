@@ -90,7 +90,7 @@ export default function AdminUltraTab() {
   const [error, setError] = useState<string | null>(null);
   const [applications, setApplications] = useState<UltraApplicationRow[]>([]);
   const [capacityRemaining, setCapacityRemaining] = useState(0);
-  const [ultraCreators, setUltraCreators] = useState<UltraCreatorRow[]>([]);
+  const [managedCreators, setUltraCreators] = useState<UltraCreatorRow[]>([]);
   const [brands, setBrands] = useState<BrandRow[]>([]);
   const [actingId, setActingId] = useState<string | null>(null);
 
@@ -118,16 +118,16 @@ export default function AdminUltraTab() {
       const data = await readAdminApiResponse<{
         applications: UltraApplicationRow[];
         capacityRemaining: number;
-        ultraCreators: UltraCreatorRow[];
+        managedCreators: UltraCreatorRow[];
         brands: BrandRow[];
       }>(res);
       if (!data) return;
       setApplications(data.applications);
       setCapacityRemaining(data.capacityRemaining);
-      setUltraCreators(data.ultraCreators);
+      setUltraCreators(data.managedCreators);
       setBrands(data.brands);
-      if (!selectedCreatorId && data.ultraCreators[0]) {
-        setSelectedCreatorId(data.ultraCreators[0].id);
+      if (!selectedCreatorId && data.managedCreators[0]) {
+        setSelectedCreatorId(data.managedCreators[0].id);
       }
     } catch (err) {
       setError(describeAdminApiError(err));
@@ -429,7 +429,7 @@ export default function AdminUltraTab() {
               className="glass-input h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed"
             >
               <option value="">Select creator…</option>
-              {ultraCreators.map((c) => (
+              {managedCreators.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name || c.email}
                 </option>

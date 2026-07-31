@@ -29,13 +29,6 @@ export interface PlanFeature {
   free: string | boolean;
   pro: string | boolean;
   max: string | boolean;
-  /**
-   * ULTRA is the managed / done-for-you tier (apply-gated). Its enforcement
-   * caps (PLAN_LIMITS.ultra) are deliberately NOT marketed as numbers — the
-   * pricing card says "By application" — so numeric rows show "Custom" here
-   * rather than a hard figure that would promise a specific cap.
-   */
-  ultra: string | boolean;
 }
 
 export interface PlanLimit {
@@ -119,19 +112,7 @@ export const PLAN_LIMITS = {
     refreshesPerDay: 5,
     warmupsPerDay: 25,
   },
-  // ULTRA is the managed / done-for-you tier (admin-approved, apply-gated). It's
-  // NOT marketed with numbers — the pricing card shows "By application" — so
-  // these are ENFORCEMENT-only, generous caps. warmupsPerDay is 0 because the
-  // automated warmup bot is disabled for Ultra (a human VA warms manually);
-  // Phase-3 gating enforces the real disable. Displayed nowhere, so no pricing
-  // drift.
-  ultra: {
-    campaigns: 25,
-    postsPerDay: 100,
-    refreshesPerDay: 25,
-    warmupsPerDay: 0,
-  },
-} as const satisfies Record<"free" | "lite" | "pro" | "max" | "ultra", PlanLimit>;
+} as const satisfies Record<"free" | "lite" | "pro" | "max", PlanLimit>;
 
 /**
  * A machine-readable marker that `PLAN_LIMITS.lite` is NOT an owner-approved
@@ -165,17 +146,13 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     free: true,
     pro: true,
     max: true,
-    ultra: true,
   },
   {
-    // ULTRA is managed / done-for-you (apply-gated) — numeric caps show
-    // "Custom" so the table never promises a hard figure (see PlanFeature).
     feature: "Campaigns",
     name: "Campaigns",
     free: `${PLAN_LIMITS.free.campaigns} campaign`,
     pro: `${PLAN_LIMITS.pro.campaigns} campaigns`,
     max: `${PLAN_LIMITS.max.campaigns} campaigns`,
-    ultra: "Custom",
   },
   {
     feature: "Posts per day",
@@ -183,7 +160,6 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     free: `${PLAN_LIMITS.free.postsPerDay} / day`,
     pro: `${PLAN_LIMITS.pro.postsPerDay} / day`,
     max: `${PLAN_LIMITS.max.postsPerDay} / day`,
-    ultra: "Custom",
   },
   {
     // Refresh is a paid feature — free is enforced at 0 (see PLAN_LIMITS.free
@@ -193,7 +169,6 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     free: false,
     pro: `${PLAN_LIMITS.pro.refreshesPerDay} / day`,
     max: `${PLAN_LIMITS.max.refreshesPerDay} / day`,
-    ultra: "Custom",
   },
   {
     feature: "Google Drive batch auto-import",
@@ -201,7 +176,6 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     free: false,
     pro: true,
     max: true,
-    ultra: true,
   },
   {
     feature: "Video inspiration scraper",
@@ -209,7 +183,6 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     free: false,
     pro: true,
     max: true,
-    ultra: true,
   },
   {
     feature: "Research agent",
@@ -217,7 +190,6 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     free: false,
     pro: false,
     max: true,
-    ultra: true,
   },
   {
     feature: "AI Video Feedback (brain-response scoring)",
@@ -225,7 +197,6 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     free: false,
     pro: false,
     max: true,
-    ultra: true,
   },
   {
     // Discord/Slack auto-feedback is a managed Max+ capability — not on
@@ -235,17 +206,14 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     free: false,
     pro: false,
     max: true,
-    ultra: true,
   },
   {
     // Portfolio Maker is a standalone $50 one-time product for Free/Pro, but
-    // it's included free for Max, Ultra (and Admin) — see
-    // lib/portfolio/entitlement.ts.
+    // it's included free for Max (and Admin) — see lib/portfolio/entitlement.ts.
     feature: "Creator portfolio website",
     name: "Creator portfolio website",
     free: "$50 one-time",
     pro: "$50 one-time",
     max: "Included free",
-    ultra: "Included free",
   },
 ] as const;

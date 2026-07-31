@@ -44,7 +44,7 @@ export const EDIT_REQUEST_CREDIT_COST = priceCredits("EDIT", 1);
 export interface CreatorEditRequestGate {
   /** The creator's EFFECTIVE plan. Never the stored column. */
   plan: Plan;
-  /** Q12.1 + Q5: PRO / MAX / ULTRA. */
+  /** Q12.1 + Q5: PRO / MAX (spec Q17 deleted the third tier; it folds into MAX). */
   planEligible: boolean;
   /**
    * Q8. FALSE for LITE — and when it is false, `balanceCredits` is 0 and the

@@ -200,7 +200,7 @@ export function VaBrandApprovalCard({
           )}
         </p>
 
-        {/* Send-to-brand affordance — brand-sponsored posts only. An ULTRA
+        {/* Send-to-brand affordance — brand-sponsored posts only. A MANAGED
             creator's own / community post has no brand to hand off to, so the
             VA simply approves or requests changes below. */}
         {post.isBrandSponsored && (

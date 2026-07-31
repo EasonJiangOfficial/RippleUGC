@@ -19,8 +19,8 @@ enum UserRole {
 enum Plan {
   FREE
   // LITE = Ripple V2's entry paid tier (Hyper Credits epic). ADDED AHEAD OF ITS
-  // CONSUMERS ON PURPOSE: the LITE/PRO/MAX tier restructure (and folding ULTRA
-  // into MAX) is a LATER unit, but a Postgres enum value must physically exist
+  // CONSUMERS ON PURPOSE: the LITE/PRO/MAX tier restructure is a LATER unit, but
+  // a Postgres enum value must physically exist
   // in the database before any code path can reference it, and `ALTER TYPE ...
   // ADD VALUE` cannot be followed by a USE of that value in the same
   // transaction.
@@ -29,15 +29,36 @@ enum Plan {
   // Post-for-Me under the existing plan-quota path. See lib/credits/plans.ts;
   // do NOT model LITE as "a metered plan whose allotment is 0".
   //
-  // NOTE: `lib/plan.ts` and `lib/plan-features.ts` each declare their OWN
-  // hand-written `Plan` union that must be kept in sync with this enum, or
-  // Prisma's generated type stops being assignable to them.
+  // NOTE: the app-level union is declared ONCE, in `lib/plan-tiers.ts`. It is a
+  // strict SUBSET of this enum (it omits the ULTRA tombstone below), and
+  // `PRISMA_PLAN_TO_TIER` there is a `Record<PrismaPlan, PlanTier>` — so adding
+  // a value HERE without deciding its app-level tier is a compile error THERE,
+  // naming the missing label.
   LITE
   PRO
   MAX
-  // ULTRA = managed / done-for-you tier above MAX (apply-approved, not on public
-  // self-serve checkout). Operator-granted; effectivePlan passes it through and
-  // the Stripe webhook/reconciler never downgrade it.
+  // ═══ ULTRA IS A TOMBSTONE. IT IS NOT A PLAN. DO NOT USE IT. ═══════════════
+  //
+  // Owner spec Q17 (2026-07-30) DELETED the Ultra tier — verbatim: "For the
+  // Ultra plan that shouldn't even exist ... I just want to implement it in Pro
+  // and Max." Its entitlements now live in PRO and MAX; the staff-fulfilment
+  // half is keyed on VaAssignment roster membership (lib/va/managed-creator.ts).
+  //
+  // WHY THE VALUE IS STILL HERE, when nothing may write it:
+  //   1. Postgres has NO `ALTER TYPE ... DROP VALUE`. Removing it means creating
+  //      a new type, rewriting every column that uses it, swapping defaults and
+  //      constraints, and dropping the old type — across every FK-bearing table.
+  //      That is real risk for ZERO gain: production holds 0 ULTRA rows
+  //      (verified read-only 2026-07-31).
+  //   2. Keeping it holds THIS FILE byte-equal to the physical type, so
+  //      `prisma migrate` never proposes that destructive diff on its own. Delete
+  //      the line and the next `migrate dev` will try to rebuild the type.
+  //
+  // The app-level union (lib/plan-tiers.ts `PLAN_TIERS`) deliberately EXCLUDES
+  // it, which makes `plan === "ULTRA"` a compile error in application code.
+  // `PRISMA_PLAN_TO_TIER` maps this label to MAX so a residual row still
+  // resolves to a real tier, and migration
+  // 20260731140000_delete_ultra_plan_tier rewrites any such row to MAX (spec Q5).
   ULTRA
   ADMIN
 }

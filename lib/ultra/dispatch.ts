@@ -34,10 +34,10 @@ import { prisma } from "@/lib/prisma";
 import { postQueue, type PublishJobData } from "@/lib/queue";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import {
-  EFFECTIVE_PLAN_SELECT,
-  type EffectivePlanUser,
-} from "@/lib/plan";
-import { isUltraManagedCreator } from "@/lib/ultra/managed";
+  MANAGED_CREATOR_SELECT,
+  isVaManagedCreator,
+  type ManagedCreator,
+} from "@/lib/va/managed-creator";
 import {
   buildDayGrids,
   onBrandApproval,
@@ -182,20 +182,25 @@ async function runUltraDispatch(
       // re-pins these SAME invariants (+ videoId) to close the read→claim race.
       creativePhase: true,
       editorState: true,
-      user: { select: EFFECTIVE_PLAN_SELECT },
+      user: { select: MANAGED_CREATOR_SELECT },
     },
   });
   if (!post) return { ok: false, error: "Post not found" };
   if (!post.campaignId) {
     return { ok: false, reason: "not-ultra", error: "Post has no campaign" };
   }
-  // PRODUCT MODEL (owner): dispatch is gated on the creator's PLAN alone. Ultra
-  // is Ripple's own creator offer — an Ultra creator's own / community post is
-  // dispatched exactly like a brand-sponsored one (the old
-  // isBrandSponsoredCampaign gate is retired). Non-Ultra creators never reach
-  // this choke point (handleApprovalDecision keeps them on the legacy path).
-  if (!isUltraManagedCreator(post.user as EffectivePlanUser)) {
-    return { ok: false, reason: "not-ultra", error: "Creator is not on the Ultra plan" };
+  // PRODUCT MODEL (owner): dispatch is gated on ROSTER MEMBERSHIP alone — an
+  // assigned creator's own / community post is dispatched exactly like a
+  // brand-sponsored one (the old isBrandSponsoredCampaign gate is retired).
+  // Unrostered creators never reach this choke point (handleApprovalDecision
+  // keeps them on the legacy path); this is the fail-closed backstop for a
+  // direct caller. NOT a plan check — see lib/va/managed-creator.ts.
+  if (!isVaManagedCreator(post.user as ManagedCreator)) {
+    return {
+      ok: false,
+      reason: "not-ultra",
+      error: "Creator is not on the managed roster",
+    };
   }
   if (!post.videoId) {
     return { ok: false, reason: "no-video", error: "Post has no video attached" };

@@ -3,16 +3,24 @@
  *
  * loadVaRosterCampaignSlots — the VA-grid roster query (Ultra debrand).
  *
- * OWNER PRODUCT MODEL: an ULTRA creator's posts are ALL VA-managed, so the roster
- * grid is built from every ACTIVE campaign of the roster's ULTRA creators — own,
- * community, or brand alike. The retired brand filter (`brandId != null` +
- * non-COMMUNITY brand) is replaced by an OWNER-plan join (`user.plan == ULTRA`),
- * which is exact because ULTRA is never trial-derived.
+ * OWNER PRODUCT MODEL: a ROSTERED creator's posts are ALL VA-managed, so the
+ * roster grid is built from every ACTIVE campaign of the roster's creators —
+ * own, community, or brand alike. The retired brand filter (`brandId != null` +
+ * non-COMMUNITY brand) is replaced by an OWNER-side MEMBERSHIP join
+ * (`user: { managedByVa: { isNot: null } }`).
+ *
+ * ⚠️ Spec Q17 deleted the ULTRA tier this join used to spell as
+ * `user.plan == ULTRA`. It is deliberately NOT re-expressed as a plan check: the
+ * stored plan column is not the effective plan (135 of production's 140 MAX rows
+ * are trial-created), and every one of those 140 creators would otherwise have
+ * their campaigns pulled onto a VA grid that has no VA. `VaAssignment
+ * .creatorUserId` is @unique, so the relation filter is a plain EXISTS — exactly
+ * as cheap as the equality it replaced.
  *
  * TEST 11 (both directions), mutation-proof: the fake prisma applies the WHERE
- * the code emits. An Ultra creator's NON-brand campaign occupies a slot; a
- * non-Ultra creator's campaign does NOT. Dropping the `user.plan` filter (the
- * mutation) would let the non-Ultra row through → the negative case turns RED.
+ * the code emits. A rostered creator's NON-brand campaign occupies a slot; an
+ * unrostered creator's campaign does NOT. Dropping the membership filter (the
+ * mutation) would let the unrostered row through → the negative case turns RED.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -24,14 +32,18 @@ interface CampaignRow {
   readonly archivedAt: Date | null;
   readonly brandId: string | null;
   readonly brand: { readonly orgType: string } | null;
-  readonly user: { readonly plan: string };
+  /** The roster relation — non-null iff this creator holds a VaAssignment. */
+  readonly user: { readonly managedByVa: { readonly id: string } | null };
 }
 
 interface RosterWhere {
   readonly userId?: { readonly in?: readonly string[] };
   readonly archivedAt?: null;
   readonly dailyVideos?: { readonly gt?: number };
-  readonly user?: { readonly plan?: string };
+  readonly user?: {
+    readonly plan?: string;
+    readonly managedByVa?: { readonly isNot?: null } | { readonly is?: null };
+  };
   // Present only if the retired brand filter is reintroduced (mutation anchor).
   readonly brandId?: { readonly not?: null };
   readonly brand?: { readonly orgType?: { readonly not?: string } };
@@ -41,7 +53,16 @@ function matches(where: RosterWhere, r: CampaignRow): boolean {
   if (where.userId?.in && !where.userId.in.includes(r.userId)) return false;
   if (where.archivedAt === null && r.archivedAt !== null) return false;
   if (where.dailyVideos?.gt !== undefined && !(r.dailyVideos > where.dailyVideos.gt)) return false;
-  if (where.user?.plan !== undefined && r.user.plan !== where.user.plan) return false;
+  // The membership relation filter, modelled the way Prisma evaluates it:
+  // `{ isNot: null }` == EXISTS, `{ is: null }` == NOT EXISTS.
+  const rel = where.user?.managedByVa;
+  if (rel && "isNot" in rel && rel.isNot === null && r.user.managedByVa == null) {
+    return false;
+  }
+  if (rel && "is" in rel && rel.is === null && r.user.managedByVa != null) return false;
+  // Mutation anchor: a reintroduced PLAN filter is applied too, so a mutant that
+  // swaps membership back for `user.plan` still runs against these fixtures.
+  if (where.user?.plan !== undefined) return false;
   // Retired brand filter — only evaluated if the code re-emits it.
   if (where.brandId?.not === null && r.brandId == null) return false;
   if (where.brand?.orgType?.not !== undefined && r.brand?.orgType === where.brand.orgType.not) {
@@ -72,7 +93,7 @@ function campaign(overrides: Partial<CampaignRow>): CampaignRow {
     archivedAt: null,
     brandId: null,
     brand: null,
-    user: { plan: "ULTRA" },
+    user: { managedByVa: { id: "va-assignment-1" } },
     ...overrides,
   };
 }
@@ -82,36 +103,41 @@ beforeEach(() => {
   store.campaigns = [];
 });
 
-describe("loadVaRosterCampaignSlots — plan-scoped roster (brand coupling retired)", () => {
-  it("includes an ULTRA creator's NON-brand (own) campaign", async () => {
-    store.campaigns = [campaign({ id: "own", brandId: null, brand: null, user: { plan: "ULTRA" } })];
+describe("loadVaRosterCampaignSlots — membership-scoped roster (brand coupling retired)", () => {
+  it("includes a ROSTERED creator's NON-brand (own) campaign", async () => {
+    store.campaigns = [campaign({ id: "own", brandId: null, brand: null, user: { managedByVa: { id: "va-assignment-1" } } })];
     const slots = await loadVaRosterCampaignSlots(["creator"]);
     expect(slots.map((s) => s.campaignId)).toEqual(["own"]);
   });
 
-  it("includes an ULTRA creator's COMMUNITY campaign (the old brand filter excluded it)", async () => {
+  it("includes a ROSTERED creator's COMMUNITY campaign (the old brand filter excluded it)", async () => {
     store.campaigns = [
-      campaign({ id: "comm", brandId: "b1", brand: { orgType: "COMMUNITY" }, user: { plan: "ULTRA" } }),
+      campaign({ id: "comm", brandId: "b1", brand: { orgType: "COMMUNITY" }, user: { managedByVa: { id: "va-assignment-1" } } }),
     ];
     const slots = await loadVaRosterCampaignSlots(["creator"]);
     expect(slots.map((s) => s.campaignId)).toEqual(["comm"]);
   });
 
-  it("EXCLUDES a non-ULTRA creator's campaign — mutation anchor (drop the plan filter → this fails)", async () => {
+  it("EXCLUDES an UNROSTERED creator's campaign — mutation anchor (drop the membership filter → this fails)", async () => {
     store.campaigns = [
-      campaign({ id: "ultra-own", userId: "cU", user: { plan: "ULTRA" } }),
-      campaign({ id: "max-own", userId: "cM", user: { plan: "MAX" } }),
-      campaign({ id: "free-own", userId: "cF", user: { plan: "FREE" } }),
+      campaign({
+        id: "rostered-own",
+        userId: "cR",
+        user: { managedByVa: { id: "va-assignment-1" } },
+      }),
+      // Paying, unrostered — the 140-row production population.
+      campaign({ id: "max-own", userId: "cM", user: { managedByVa: null } }),
+      campaign({ id: "free-own", userId: "cF", user: { managedByVa: null } }),
     ];
-    const slots = await loadVaRosterCampaignSlots(["cU", "cM", "cF"]);
-    expect(slots.map((s) => s.campaignId)).toEqual(["ultra-own"]);
+    const slots = await loadVaRosterCampaignSlots(["cR", "cM", "cF"]);
+    expect(slots.map((s) => s.campaignId)).toEqual(["rostered-own"]);
   });
 
   it("excludes archived and paused (dailyVideos 0) campaigns", async () => {
     store.campaigns = [
-      campaign({ id: "archived", archivedAt: new Date(), user: { plan: "ULTRA" } }),
-      campaign({ id: "paused", dailyVideos: 0, user: { plan: "ULTRA" } }),
-      campaign({ id: "active", dailyVideos: 2, user: { plan: "ULTRA" } }),
+      campaign({ id: "archived", archivedAt: new Date(), user: { managedByVa: { id: "va-assignment-1" } } }),
+      campaign({ id: "paused", dailyVideos: 0, user: { managedByVa: { id: "va-assignment-1" } } }),
+      campaign({ id: "active", dailyVideos: 2, user: { managedByVa: { id: "va-assignment-1" } } }),
     ];
     const slots = await loadVaRosterCampaignSlots(["creator"]);
     expect(slots.map((s) => s.campaignId)).toEqual(["active"]);

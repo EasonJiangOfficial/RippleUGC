@@ -22,9 +22,9 @@ const userFindFirstMock = vi.hoisted(() => vi.fn());
 const txMock = vi.hoisted(() => ({
   // (J8-1) `findUnique` is the in-tx re-read of the creator's CURRENT brandId
   // (under the lifecycle lock) that recomputes orgChanged per attempt. (J9-c) the
-  // brand flip is now an `updateMany` eligibility CAS (plan:"ULTRA"
+  // brand flip is now an `updateMany` eligibility CAS (roster membership
   // role:"CREATOR"), NOT `update` — count===0 means a concurrent downgrade slipped
-  // the creator out of ULTRA/CREATOR → rollback → 409.
+  // the creator off the roster → rollback → 409.
   user: { update: vi.fn(), updateMany: vi.fn(), findUnique: vi.fn() },
   // (J6) `findMany` resolves the FULL set of departing COMMUNITY memberships the
   // reassign must lock+decline (the delete set), replacing J5-1's app-scoped scan.
@@ -67,13 +67,14 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 import { PATCH } from "../route";
+import { MANAGED_CREATOR_WHERE } from "@/lib/va/managed-creator";
 
 beforeEach(() => {
   vi.clearAllMocks();
   requireAdminMock.mockResolvedValue({ userId: "admin-1", error: null });
   userFindUniqueMock.mockResolvedValue({
     id: "creator-1",
-    plan: "ULTRA",
+    managedByVa: { id: "va-assignment-1" },
     role: "CREATOR",
     brandId: "brand-OLD",
   });
@@ -122,10 +123,11 @@ describe("PATCH /api/admin/ultra/creators/[id]/brand", () => {
     );
     const res = await PATCH(req, { params: Promise.resolve({ id: "creator-1" }) });
     expect(res.status).toBe(200);
-    // (J9-c) The brand flip is the eligibility CAS: updateMany scoped to
-    // plan:"ULTRA" role:"CREATOR", not a bare update.
+    // (J9-c) The brand flip is the eligibility CAS: updateMany scoped to roster
+    // MEMBERSHIP + role:"CREATOR", not a bare update. (Spec Q17 deleted the
+    // ULTRA plan this predicate used to spell literally.)
     expect(txMock.user.updateMany).toHaveBeenCalledWith({
-      where: { id: "creator-1", plan: "ULTRA", role: "CREATOR" },
+      where: { id: "creator-1", ...MANAGED_CREATOR_WHERE, role: "CREATOR" },
       data: { brandId: "brand-1" },
     });
     expect(txMock.brandMembership.upsert).toHaveBeenCalled();
@@ -225,7 +227,7 @@ describe("PATCH /api/admin/ultra/creators/[id]/brand", () => {
     expect(txMock.brandMembership.upsert).not.toHaveBeenCalled();
     // (J9-c) DETACH still routes through the eligibility CAS (brandId → null).
     expect(txMock.user.updateMany).toHaveBeenCalledWith({
-      where: { id: "creator-1", plan: "ULTRA", role: "CREATOR" },
+      where: { id: "creator-1", ...MANAGED_CREATOR_WHERE, role: "CREATOR" },
       data: { brandId: null },
     });
     // DETACH cleans ALL org-linked pool tasks: `{ not: null }` = every task with
@@ -246,7 +248,7 @@ describe("PATCH /api/admin/ultra/creators/[id]/brand", () => {
     // cleanup (otherwise a harmless re-save would strip the working staffing).
     userFindUniqueMock.mockResolvedValueOnce({
       id: "creator-1",
-      plan: "ULTRA",
+      managedByVa: { id: "va-assignment-1" },
       role: "CREATOR",
       brandId: "brand-1",
     });
@@ -271,7 +273,7 @@ describe("PATCH /api/admin/ultra/creators/[id]/brand", () => {
   it("FIRST assignment (null → org) runs NO old-org teardown (no old org to tear down)", async () => {
     userFindUniqueMock.mockResolvedValueOnce({
       id: "creator-1",
-      plan: "ULTRA",
+      managedByVa: { id: "va-assignment-1" },
       role: "CREATOR",
       brandId: null,
     });
@@ -431,7 +433,7 @@ describe("PATCH /api/admin/ultra/creators/[id]/brand", () => {
   it("J5-1 [negative]: a NO-OP re-assign to the SAME org (orgChanged=false) never scans or declines community applications", async () => {
     userFindUniqueMock.mockResolvedValueOnce({
       id: "creator-1",
-      plan: "ULTRA",
+      managedByVa: { id: "va-assignment-1" },
       role: "CREATOR",
       brandId: "brand-1",
     });
@@ -687,7 +689,7 @@ describe("PATCH /api/admin/ultra/creators/[id]/brand", () => {
   it("J8-2/T2: the NO-OP (same-org) path ALSO takes the lifecycle lock FIRST (no User→membership inversion escapes serialization)", async () => {
     userFindUniqueMock.mockResolvedValueOnce({
       id: "creator-1",
-      plan: "ULTRA",
+      managedByVa: { id: "va-assignment-1" },
       role: "CREATOR",
       brandId: "brand-1",
     });
@@ -738,7 +740,7 @@ describe("PATCH /api/admin/ultra/creators/[id]/brand", () => {
     // pre-tx snapshot: STALE — reports the creator already in the TARGET (brand-C).
     userFindUniqueMock.mockResolvedValue({
       id: "creator-1",
-      plan: "ULTRA",
+      managedByVa: { id: "va-assignment-1" },
       role: "CREATOR",
       brandId: "brand-C",
     });
@@ -821,37 +823,43 @@ describe("PATCH /api/admin/ultra/creators/[id]/brand", () => {
     );
   });
 
-  // ── J9-c [codex + correctness]: the ULTRA/CREATOR gate is validated only on the
-  //    PRE-tx snapshot (~:60). A concurrent admin plan-downgrade committing between
-  //    the pre-check and the tx must NOT let the route mutate memberships for a
-  //    non-ULTRA user. The final brand flip is an atomic eligibility CAS
-  //    (updateMany scoped to plan:"ULTRA" role:"CREATOR"); count===0 → rollback →
-  //    409, and the new membership upsert never runs. ──
-  it("J9-c: a concurrent ULTRA→PRO downgrade committing in-window aborts the reassign with 409 — no membership upsert commits", async () => {
+  // ── J9-c [codex + correctness]: the eligibility gate is validated only on the
+  //    PRE-tx snapshot (~:60). A concurrent DE-ROSTERING committing between the
+  //    pre-check and the tx must NOT let the route mutate memberships for a
+  //    creator who is no longer staff-managed. The final brand flip is an atomic
+  //    eligibility CAS (updateMany scoped to MANAGED_CREATOR_WHERE +
+  //    role:"CREATOR"); count===0 → rollback → 409, and the new membership
+  //    upsert never runs.
+  //
+  //    ⚠️ Spec Q17 changed WHAT the race is: it used to be a concurrent ULTRA→PRO
+  //    plan downgrade, and it is now a concurrent VaAssignment delete. The CAS
+  //    shape, the rollback, and the 409 are unchanged — which is the point of
+  //    keeping this test rather than dropping it with the tier. ──
+  it("J9-c: a concurrent DE-ROSTERING committing in-window aborts the reassign with 409 — no membership upsert commits", async () => {
     seedOpenApp();
-    // Model the state the CAS's updateMany observes: the creator was downgraded
-    // ULTRA→PRO by a concurrent admin plan edit (NOT lifecycle-locked) after our
-    // pre-check. The CAS matches a row ONLY when the WHERE still requires
-    // plan:"ULTRA" AND role:"CREATOR" — mirroring Postgres's compare-and-set.
-    // (Dropping plan/role from the CAS WHERE in route.ts makes this mock match
-    // → count 1 → 200 → this test goes RED, the J9-c smoke check.)
-    const committed = { plan: "PRO", role: "CREATOR" };
+    // Model the state the CAS's updateMany observes: the creator's VaAssignment
+    // was deleted by a concurrent admin action (NOT lifecycle-locked) after our
+    // pre-check. The CAS matches a row ONLY when the WHERE still demands the
+    // roster relation AND role:"CREATOR" — mirroring Postgres's compare-and-set.
+    // (Dropping the membership/role terms from the CAS WHERE in route.ts makes
+    // this mock match → count 1 → 200 → this test goes RED, the J9-c smoke check.)
+    const committed = { managedByVa: null as { id: string } | null, role: "CREATOR" };
     txMock.user.updateMany.mockImplementation(
       async (args: {
-        where: { plan?: string; role?: string };
+        where: { managedByVa?: { isNot?: null }; role?: string };
       }) => {
         const w = args.where;
-        const matches =
-          (w.plan === undefined || w.plan === committed.plan) &&
-          (w.role === undefined || w.role === committed.role);
-        return { count: matches ? 1 : 0 };
+        const membershipRequired = w.managedByVa?.isNot === null;
+        const membershipOk = !membershipRequired || committed.managedByVa !== null;
+        const roleOk = w.role === undefined || w.role === committed.role;
+        return { count: membershipOk && roleOk ? 1 : 0 };
       },
     );
 
     const res = await PATCH(makeReq({ brandId: "brand-1" }), ctx);
     expect(res.status).toBe(409);
     // The eligibility CAS threw BEFORE the new-membership upsert — no membership
-    // side effect commits for a non-ULTRA user.
+    // side effect commits for an unrostered user.
     expect(txMock.brandMembership.upsert).not.toHaveBeenCalled();
 
     // Restore (clearAllMocks does not reset impls).

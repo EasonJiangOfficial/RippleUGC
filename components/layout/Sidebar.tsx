@@ -403,12 +403,12 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // list once missed MAX, so a creator who UPGRADED to Max lost the
   // Inspiration/Tools links while the server gates (requireProUser) would
   // have admitted them fine (live user report).
-  // ULTRA (operator-granted, above MAX) belongs here too — omitting a new
-  // paid tier from this list is the exact regression class described above.
+  // (ULTRA was listed here as a paid tier until spec Q17 deleted it. Omitting a
+  // paid tier from this list is the exact regression class described above, so
+  // if a tier is ever ADDED it must be added here too.)
   const hasProAccess =
     planData.plan === "PRO" ||
     planData.plan === "MAX" ||
-    planData.plan === "ULTRA" ||
     planData.plan === "ADMIN" ||
     Boolean(planData.trial?.isTrialing);
   // Coach-ONLY nav (provisioned coaching accounts with no creator life): the

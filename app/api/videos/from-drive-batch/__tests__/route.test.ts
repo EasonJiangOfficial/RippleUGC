@@ -86,6 +86,14 @@ vi.mock("@/lib/prisma", () => {
       findUnique: (args: unknown) => userFindUniqueMock(args),
     },
     /**
+     * ⚠️ Spec Q17. `scheduleVaWarmupRemindersForUltraPost` used to read the
+     * creator's plan first and return early for a non-ULTRA creator, so it
+     * never reached this delegate. The plan lookup is gone (the roster query
+     * was always the stricter gate), so the helper now goes straight here.
+     * Null = unrostered, which is every creator in this suite.
+     */
+    vaAssignment: { findUnique: async () => null },
+    /**
      * The credit debit joins the insert's transaction (lib/scheduling/hooks.ts),
      * so the non-managed create path now opens one. The callback runs inline
      * against this same stub, preserving the exact call sequence this suite was

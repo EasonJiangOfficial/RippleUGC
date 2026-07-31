@@ -407,10 +407,15 @@ export default function AdminPage() {
   const handleTogglePlan = async (userId: string, currentPlan: string) => {
     // FREE → PRO → MAX → ADMIN → FREE. MAX was previously skipped, so admins
     // could never set a user to MAX (the API already accepts it).
-    // ULTRA sits between MAX and ADMIN. Unknown plans ABORT instead of the
-    // old destructive ?? "FREE" fallback — one stray click on a paid tier
-    // must never silently downgrade (and cancel a real Stripe sub).
-    const planCycle: Record<string, string> = { FREE: "PRO", PRO: "MAX", MAX: "ULTRA", ULTRA: "ADMIN", ADMIN: "FREE" };
+    // Unknown plans ABORT instead of the old destructive ?? "FREE" fallback —
+    // one stray click on a paid tier must never silently downgrade (and cancel a
+    // real Stripe sub).
+    //
+    // ULTRA sat between MAX and ADMIN until spec Q17 deleted it. It is NOT a key
+    // here any more, which means a legacy ULTRA row (none exist in production)
+    // hits the unknown-plan ABORT rather than being cycled — the safe direction,
+    // and the admin PATCH would reject the write anyway.
+    const planCycle: Record<string, string> = { FREE: "PRO", PRO: "MAX", MAX: "ADMIN", ADMIN: "FREE" };
     const newPlan = planCycle[currentPlan];
     if (!newPlan) {
       alert(`Unknown plan "${currentPlan}" — not cycling.`);

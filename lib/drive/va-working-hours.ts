@@ -1,9 +1,13 @@
 /**
- * VA working-hours defaults for ULTRA drive scheduling.
+ * VA working-hours defaults for managed-creator drive scheduling.
  *
  * VaAssignment will eventually carry vaTimezone + vaWorkingHours; until that
- * ships, every ULTRA creator gets the same Mon–Fri 09:00–17:00 Pacific window.
+ * ships, every managed creator gets the same Mon–Fri 09:00–17:00 Pacific window.
  */
+import {
+  isVaManagedCreator,
+  type ManagedCreator,
+} from "@/lib/va/managed-creator";
 
 export interface VaWorkingHours {
   /** ISO weekday: 1 = Monday … 7 = Sunday */
@@ -72,7 +76,7 @@ export interface DriveImportFolderConfig {
   folderId: string;
   /** RAW inbox id (creator uploads) — the one folder the importer must NEVER read. */
   rawFolderId: string | null;
-  /** VA-edited READY folder id — the only folder ULTRA is ever polled from. */
+  /** VA-edited READY folder id — the only folder a MANAGED creator is polled from. */
   readyFolderId: string | null;
 }
 
@@ -268,7 +272,7 @@ export function driveImportSkipAlertMessage(
   const reason = resolveDriveImportSkipReason(folder, isUltra);
   if (reason === null) return null;
   const label = driveWatchFolderLabel(folder);
-  const plan = isUltra ? "ULTRA " : "";
+  const plan = isUltra ? "Managed " : "";
   const messagesByReason: Record<DriveImportSkipReason, string> = {
     "ready-aliases-raw": `${plan}drive-watch folder "${label}" has a READY folder that ALIASES the RAW inbox — auto-import is paused (fail-closed) so unedited RAW footage is never published. Point readyFolderId at a folder distinct from rawFolderId.`,
     "ready-aliases-main": `${plan}drive-watch folder "${label}" has a READY folder equal to the main folder — auto-import is paused (fail-closed). Point readyFolderId at a dedicated READY folder.`,
@@ -278,6 +282,24 @@ export function driveImportSkipAlertMessage(
   return messagesByReason[reason];
 }
 
-export function isUltraCreator(plan: string): boolean {
-  return plan === "ULTRA";
+/**
+ * Is this Drive-watch folder's owner staff-fulfilled?
+ *
+ * Was `isUltraCreator(plan: string)` — `plan === "ULTRA"` — until spec Q17
+ * deleted the tier. It gates the VA READY-import path in the worker: a managed
+ * creator's RAW footage is imported into an editor's hands and HELD, while an
+ * unmanaged creator's Drive files flow straight to auto-publish. Re-keyed to
+ * roster MEMBERSHIP, which is what "a VA is handling this creator's footage"
+ * actually means (see lib/va/managed-creator.ts).
+ *
+ * ⚠️ The downgrade hazard this predicate carries is UNCHANGED and is the reason
+ * it exists at all: when it flips false the worker stops holding footage and
+ * starts auto-publishing it (see lib/drive/demote-ultra-folders.ts and
+ * lib/drive/__tests__/downgrade-autopublish-blocker.test.ts). Taking a creator
+ * OFF the roster now has exactly the effect a plan downgrade used to.
+ */
+export function isVaManagedDriveOwner(
+  owner: ManagedCreator | null | undefined,
+): boolean {
+  return isVaManagedCreator(owner);
 }

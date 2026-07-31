@@ -19,16 +19,9 @@
  * publish pipeline is NOT retired.
  *
  * ═══ THE TIERS THE OWNER DID NOT NAME ══════════════════════════════════════
- * Q4 names exactly three tiers. Three more exist and each needs an answer, so
+ * Q4 names exactly three tiers. Two more exist and each needs an answer, so
  * each is decided explicitly below rather than left to a `default:` branch —
  * a default is how an unnamed tier silently inherits the wrong behaviour.
- *
- *   ULTRA → EXTERNAL_HANDOFF. Both readings agree, which is why this one is
- *           safe to decide without asking: (a) spec Q5 folds ULTRA into MAX, and
- *           MAX hands off; (b) independently, ULTRA is ALREADY a staff-fulfilled
- *           managed tier whose posts route through the VA grid, so handoff is
- *           also the status-quo-preserving answer. Moot in practice —
- *           production has 0 ULTRA users.
  *
  *   FREE  → AUTO_PUBLISH. FREE is not in the V2 lineup; it is the lapsed-trial /
  *           coaching-account state. Routing it to a STAFF fulfilment queue would
@@ -42,15 +35,25 @@
  *
  * ═══ CALLERS MUST PASS THE *EFFECTIVE* PLAN ════════════════════════════════
  * Pass `effectivePlan(user)` (lib/plan.ts), never the raw `User.plan` column.
- * 135 of production's 139 MAX rows are trial-created: a lapsed trial still
+ * 135 of production's 140 MAX rows are trial-created: a lapsed trial still
  * STORES `MAX` while resolving to `FREE`. Keying this predicate off the stored
  * column would route a lapsed free-rider's posts into the paid staff queue.
+ *
+ * The parameter type is the RAW Prisma plan and NOT `PlanTier`, which looks like
+ * it contradicts the paragraph above but does not. It is deliberately the WIDER
+ * type so that a caller holding an unnarrowed column value can still reach this
+ * function without an unchecked cast — the ULTRA tombstone spec Q17 left in the
+ * Postgres enum is translated by `planTierFromDb` on the way in. Widening the
+ * accepted TYPE says nothing about which VALUE you should pass: pass the
+ * effective plan.
  *
  * Pure and dependency-free (not even a Prisma type import at runtime), so the
  * Railway worker can import it — the worker is what observes publish outcomes,
  * and `lib/plan.ts` is unimportable there (it pulls next/server + next-auth).
  */
-import { PLAN_TIERS, type PlanTier } from "@/lib/plan-tiers";
+import type { Plan as PrismaPlan } from "@prisma/client";
+
+import { PLAN_TIERS, planTierFromDb, type PlanTier } from "@/lib/plan-tiers";
 
 /**
  * Where a scheduled post for this plan is destined.
@@ -81,8 +84,6 @@ export const PLAN_PUBLISH_ROUTING: Readonly<Record<PlanTier, PublishRouting>> =
     // Spec Q4: "sheet replaces autoposting for pro and max plan".
     PRO: "EXTERNAL_HANDOFF",
     MAX: "EXTERNAL_HANDOFF",
-    // Folded into MAX (Q5), and already staff-fulfilled in its own right.
-    ULTRA: "EXTERNAL_HANDOFF",
     // Operator accounts keep a testable end-to-end publish path.
     ADMIN: "AUTO_PUBLISH",
   });
@@ -96,8 +97,8 @@ export const PLAN_PUBLISH_ROUTING: Readonly<Record<PlanTier, PublishRouting>> =
  *     // persist a sweep-excluded destination marker, then write the Sheet row
  *   }
  */
-export function publishRoutingForPlan(plan: PlanTier): PublishRouting {
-  return PLAN_PUBLISH_ROUTING[plan];
+export function publishRoutingForPlan(plan: PrismaPlan): PublishRouting {
+  return PLAN_PUBLISH_ROUTING[planTierFromDb(plan)];
 }
 
 /**
@@ -111,7 +112,7 @@ export function publishRoutingForPlan(plan: PlanTier): PublishRouting {
  * "should it hand off?"; it does not and cannot answer "is it safe from the
  * sweeps?". That remains the Sheet unit's responsibility.
  */
-export function isExternalHandoffPlan(plan: PlanTier): boolean {
+export function isExternalHandoffPlan(plan: PrismaPlan): boolean {
   return publishRoutingForPlan(plan) === "EXTERNAL_HANDOFF";
 }
 

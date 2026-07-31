@@ -24,7 +24,7 @@
 export interface PublishabilityGateInput {
   /** Does at least one selected folder account publish with current settings? */
   readonly anyPublishable: boolean;
-  /** Is this an ULTRA creator's folder (READY-import path)? */
+  /** Is this a VA-MANAGED creator's folder (READY-import path)? */
   readonly isUltra: boolean;
 }
 

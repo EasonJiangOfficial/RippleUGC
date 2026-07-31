@@ -13,8 +13,11 @@
  *
  * SECURITY POSTURE (mirrors the sibling va-assignments + staff routes):
  *  - `requireAdmin()` gates EVERY method, BEFORE any body parse or DB read.
- *  - The creator pool + the POST gate are restricted to ULTRA creators via
- *    `ULTRA_MANAGED_PLAN` (lib/ultra/managed.ts) — never a re-typed literal.
+ *  - The creator pool + the POST gate are restricted to creators on the VA
+ *    staff-fulfilment roster via `MANAGED_CREATOR_WHERE`
+ *    (lib/va/managed-creator.ts) — never a re-typed literal. This was an ULTRA
+ *    PLAN restriction until spec Q17 deleted the tier; assigning an EDITOR to a
+ *    student is staff-fulfilment work, so membership is the correct key.
  *  - `{ error }` envelopes with 400/404/409 semantics consistent with the
  *    routes around it.
  *  - MONEY-FREE: only ids / names / emails are read.
@@ -23,7 +26,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
-import { ULTRA_MANAGED_PLAN } from "@/lib/ultra/managed";
+import {
+  MANAGED_CREATOR_WHERE,
+  isVaManagedCreator,
+} from "@/lib/va/managed-creator";
 import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
 import {
   assignEditorToStudent,
@@ -43,7 +49,7 @@ async function resolvePlatformOrgId(): Promise<string | null> {
   return platform?.id ?? null;
 }
 
-/** GET — platform-org editors, the ULTRA creator pool, and current links. */
+/** GET — platform-org editors, the VA-managed creator pool, and current links. */
 export async function GET() {
   const { error } = await requireAdmin();
   if (error) return error;
@@ -65,11 +71,11 @@ export async function GET() {
           orderBy: { invitedAt: "asc" },
         })
       : Promise.resolve([]),
-    // (B2) The assignable pool is ULTRA creators — filter on ULTRA_MANAGED_PLAN,
-    // never re-derive. Independent of the platform org: an unassigned ULTRA
-    // creator is auto-attached to it as part of the assignment.
+    // (B2) The assignable pool is ROSTERED creators — filter on
+    // MANAGED_CREATOR_WHERE, never re-derive. Independent of the platform org:
+    // an unattached rostered creator is auto-attached as part of the assignment.
     prisma.user.findMany({
-      where: { plan: ULTRA_MANAGED_PLAN, role: "CREATOR" },
+      where: { ...MANAGED_CREATOR_WHERE, role: "CREATOR" },
       select: { id: true, name: true, email: true },
       orderBy: { email: "asc" },
     }),
@@ -98,7 +104,7 @@ const assignSchema = z.object({
   creatorUserId: z.string().min(1),
 });
 
-/** POST — assign an ULTRA creator to a platform-org editor seat. */
+/** POST — assign a VA-managed creator to a platform-org editor seat. */
 export async function POST(req: NextRequest) {
   const { error } = await requireAdmin();
   if (error) return error;
@@ -123,22 +129,23 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // (B2) Explicit ULTRA gate BEFORE the shared assign. assignEditorToStudent
-  // only ULTRA-checks a creator on its auto-attach (unattached) branch — a
-  // creator who already holds a platform membership would SKIP that check. This
-  // surface assigns ULTRA creators ONLY, so a non-ULTRA creator is rejected here
-  // with the SAME 404 the VA route uses (va-assignments/route.ts:129-131).
+  // (B2) Explicit MEMBERSHIP gate BEFORE the shared assign.
+  // assignEditorToStudent only re-checks a creator on its auto-attach
+  // (unattached) branch — a creator who already holds a platform membership
+  // would SKIP that check. This surface assigns ROSTERED creators ONLY, so an
+  // unrostered creator is rejected here with the SAME 404 the VA route uses.
+  // (Was an ULTRA plan check until spec Q17 deleted the tier.)
   const creator = await prisma.user.findUnique({
     where: { id: creatorUserId },
-    select: { plan: true, role: true },
+    select: { role: true, managedByVa: { select: { id: true } } },
   });
   if (
     !creator ||
-    creator.plan !== ULTRA_MANAGED_PLAN ||
+    !isVaManagedCreator(creator) ||
     creator.role !== "CREATOR"
   ) {
     return NextResponse.json(
-      { error: "Ultra creator not found" },
+      { error: "Managed creator not found" },
       { status: 404 },
     );
   }

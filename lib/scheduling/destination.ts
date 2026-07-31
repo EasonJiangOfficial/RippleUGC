@@ -31,6 +31,7 @@
  */
 import type { Plan, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { planTierFromDb, type PlanTier } from "@/lib/plan-tiers";
 import { needsTrialDecision } from "@/lib/trial-gate";
 import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
 import { missingHandoffSheetEnvVars } from "@/lib/sheets/handoff-config";
@@ -85,6 +86,11 @@ export const HANDOFF_PLAN_SELECT = {
 } as const;
 
 export interface HandoffPlanUser {
+  /**
+   * The RAW column, mirroring `EffectivePlanUser.plan` (lib/plan.ts). It may
+   * still hold the `ULTRA` tombstone spec Q17 left in the Postgres enum;
+   * `effectivePlanForHandoff` narrows it.
+   */
   plan: Plan;
   trialEndsAt: Date | null;
   stripeSubscriptionId: string | null;
@@ -96,17 +102,24 @@ export interface HandoffPlanUser {
  *
  * ⚠️ Keep byte-for-byte equivalent in BEHAVIOUR to that function. The routing
  * predicate MUST see the effective plan, never the stored `User.plan` column:
- * 135 of production's 139 MAX rows are trial-created, and a lapsed trial still
+ * 135 of production's 140 MAX rows are trial-created, and a lapsed trial still
  * STORES `MAX` while resolving to `FREE`. Keying the handoff off the raw column
  * would route a lapsed free-rider's posts into the paid staff queue.
+ *
+ * Mirrors `effectivePlan`'s spec-Q17 narrowing too: the ULTRA tombstone is
+ * translated to MAX by `planTierFromDb`, and the ULTRA passthrough that used to
+ * sit beside ADMIN is gone. Routing is unchanged for such a row either way —
+ * ULTRA and MAX are both EXTERNAL_HANDOFF — but it now reaches that answer as a
+ * MAX row, and is subject to the trial rules like any other MAX row.
  */
-export function effectivePlanForHandoff(user: HandoffPlanUser): Plan {
-  // ADMIN + ULTRA are operator-granted tiers, never trial-downgraded.
-  if (user.plan === "ADMIN" || user.plan === "ULTRA") return user.plan;
+export function effectivePlanForHandoff(user: HandoffPlanUser): PlanTier {
+  const plan = planTierFromDb(user.plan);
+  // ADMIN is an operator-granted tier, never trial-downgraded.
+  if (plan === "ADMIN") return plan;
   // Registration sets plan="MAX" and it is NEVER auto-downgraded, so an expired
   // undecided trial must resolve to FREE rather than keep free MAX access.
   if (needsTrialDecision(user)) return "FREE";
-  return isTrialActive(user.trialEndsAt) ? "MAX" : user.plan;
+  return isTrialActive(user.trialEndsAt) ? "MAX" : plan;
 }
 
 function isTrialActive(trialEndsAt: Date | null): boolean {
@@ -119,7 +132,7 @@ function isTrialActive(trialEndsAt: Date | null): boolean {
  *
  * ═══ WHY THIS ONLY ROUTES A ROW THAT WOULD OTHERWISE PUBLISH ════════════════
  * `EXTERNAL_SHEET` is returned ONLY when the intent both `willPublish` and
- * `hasVideo`. Every other row — a planner "+ Add" shell, an ULTRA script drop,
+ * `hasVideo`. Every other row — a planner "+ Add" shell, a VA script drop,
  * a daily grid slot, a `PENDING_APPROVAL` hold, an `EDIT_REQUEST_DELIVERY`
  * landing without targets — is not being enqueued for publish by this
  * operation, so there is nothing to divert and nothing to write to a staff

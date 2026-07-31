@@ -25,7 +25,7 @@ interface VaInviteDetails {
   acceptedAt: string | null;
   expired: boolean;
   accepted: boolean;
-  creatorStillUltra: boolean;
+  creatorStillEntitled: boolean;
   creator: { name: string | null };
 }
 
@@ -112,7 +112,7 @@ export default function VaInviteLandingPage({
     );
   }
 
-  if (invite.expired || !invite.creatorStillUltra) {
+  if (invite.expired || !invite.creatorStillEntitled) {
     return (
       <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
         <GlassCard variant="glass" className="max-w-md w-full text-center">

@@ -84,7 +84,7 @@ export async function recoverFromReadyImportThrow(
       severity: "ERROR",
       source: ALERT_SOURCES.DRIVE_WATCH,
       code: ALERT_CODES.DRIVE_READY_UNMATCHED_IMPORT,
-      message: `ULTRA READY import FAILED to attach "${input.fileName}" with a non-retryable error — the pre-created video was KEPT (its dedupe marker blocks re-import), so the delivery is stranded and needs manual resolution.`,
+      message: `Managed READY import FAILED to attach "${input.fileName}" with a non-retryable error — the pre-created video was KEPT (its dedupe marker blocks re-import), so the delivery is stranded and needs manual resolution.`,
       error: input.error,
       entityType: "video",
       entityId: input.videoId,
@@ -106,7 +106,7 @@ export async function recoverFromReadyImportThrow(
     severity: "WARN",
     source: ALERT_SOURCES.DRIVE_WATCH,
     code: ALERT_CODES.DRIVE_READY_UNMATCHED_IMPORT,
-    message: `ULTRA READY import hit a database deadlock while attaching "${input.fileName}" — the pre-created video was cleaned up and the file will re-import on the next poll.`,
+    message: `Managed READY import hit a database deadlock while attaching "${input.fileName}" — the pre-created video was cleaned up and the file will re-import on the next poll.`,
     entityType: "video",
     entityId: input.videoId,
     context: {

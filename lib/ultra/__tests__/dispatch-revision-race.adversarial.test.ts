@@ -154,7 +154,8 @@ function row(overrides: RowOverrides = {}) {
     status: overrides.status ?? "PENDING_APPROVAL",
     creativePhase: overrides.creativePhase ?? "FEEDBACK",
     editorState: overrides.editorState ?? "DONE",
-    user: { plan: "ULTRA", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true },
+    // ROSTERED creator (spec Q17: dispatch gates on MEMBERSHIP, not the plan).
+    user: { managedByVa: { id: "va-assignment-1" } },
     campaign: { brandId: "brand-1", brand: { orgType: "BRAND" } },
   };
 }

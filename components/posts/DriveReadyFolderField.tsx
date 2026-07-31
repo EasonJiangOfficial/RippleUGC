@@ -51,22 +51,30 @@ export const READY_CLEAR_HELPER_COPY =
   "This folder only imports from a READY subfolder set earlier. Clear it to import everything from the folder above again.";
 
 /**
- * Ultra-only, shown when no READY subfolder is set. May explain that imports
- * are paused (the fail-closed state). Deliberately does not name the plan.
+ * Rostered-creator only, shown when no READY subfolder is set. Explains that
+ * imports are paused (the fail-closed state). Deliberately names no plan — it
+ * never described a tier, and after spec Q17 there is no tier to name.
  */
-export const READY_ULTRA_PAUSED_COPY =
+export const READY_MANAGED_PAUSED_COPY =
   "Auto-import is paused. Videos in the folder above are not imported until you pick a READY subfolder below. This keeps the importer from posting unfinished footage by mistake.";
 
 interface DriveReadyFolderFieldProps {
-  /** True when the current plan fails closed without a READY subfolder. */
-  isUltra: boolean;
+  /**
+   * True when this creator is on the VA staff-fulfilment ROSTER, which is what
+   * makes the importer fail closed without a READY subfolder.
+   *
+   * Was `isUltra` (a plan flag) until spec Q17 deleted that tier — the question
+   * was always "is a VA editing this creator's footage?", which is membership.
+   * See lib/va/managed-creator.ts.
+   */
+  isVaManaged: boolean;
   /** Persisted READY subfolder id from the saved watch config; null if unset. */
   readyFolderId: string | null;
   /** Persisted READY subfolder display name, if the save flow captured one. */
   readyFolderName: string | null;
-  /** Editable buffer value (a Drive folder link or a bare folder id). Ultra only. */
+  /** Editable buffer value (a Drive folder link or a bare folder id). Managed only. */
   value: string;
-  /** Update the editable buffer (Ultra input). */
+  /** Update the editable buffer (managed-creator input). */
   onChange: (value: string) => void;
   /** Persist `readyFolderId: null` (non-Ultra legacy escape hatch). */
   onClear: () => void;
@@ -79,7 +87,7 @@ function truncateFolderId(id: string): string {
 }
 
 export function DriveReadyFolderField({
-  isUltra,
+  isVaManaged,
   readyFolderId,
   readyFolderName,
   value,
@@ -97,9 +105,9 @@ export function DriveReadyFolderField({
         ? truncateFolderId(readyFolderId)
         : "";
 
-  // ── Non-Ultra ──────────────────────────────────────────────────────────────
-  if (!isUltra) {
-    // Case A: nothing set, no non-Ultra use case — do not render the field.
+  // ── Unmanaged creator ──────────────────────────────────────────────────────
+  if (!isVaManaged) {
+    // Case A: nothing set, no unmanaged use case — do not render the field.
     if (!readyIsSet) return null;
 
     // Case B: legacy value present — read-only summary + Clear escape hatch.
@@ -140,7 +148,7 @@ export function DriveReadyFolderField({
           className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-300"
         >
           <AlertTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
-          <p>{READY_ULTRA_PAUSED_COPY}</p>
+          <p>{READY_MANAGED_PAUSED_COPY}</p>
         </div>
       )}
 

@@ -15,11 +15,20 @@
  * files on disk and follows every `import` / `export … from` / dynamic
  * `import()` / `require()` through the `@/` alias.
  *
- * The specific trap: `lib/va/warmup-reminder.ts` looks harmless but reaches
- * `next/server` AND `next-auth` in one hop via `@/lib/plan`. That is why the
- * VA-warmup tail of the enqueue sequence is injected by the caller
- * (`afterEnqueue`) instead of being imported here. Delete the injection and
- * import it directly, and this test goes red.
+ * The specific trap this layer was built around: `lib/va/warmup-reminder.ts`
+ * looked harmless but reached `next/server` AND `next-auth` in one hop via
+ * `@/lib/plan`. That is why the VA-warmup tail of the enqueue sequence is
+ * injected by the caller (`afterEnqueue`) instead of being imported here.
+ *
+ * ⚠️ AS OF SPEC Q17 THAT MODULE IS NO LONGER A TRAP. Deleting the ULTRA tier
+ * removed its plan lookup — the roster (`VaAssignment`) query was always the
+ * stricter gate — and with it the `@/lib/plan` edge, so `warmup-reminder.ts` now
+ * walks clean. The `afterEnqueue` INJECTION IS DELIBERATELY LEFT IN PLACE: the
+ * boundary is an architectural rule about what this layer may depend on, not a
+ * reaction to one module's current import list, and re-coupling them would make
+ * a future `@/lib/plan` import in warmup-reminder a production bundle failure
+ * instead of a red test. The vacuity canary below therefore moved to a module
+ * that still genuinely reaches `@/lib/plan`.
  */
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
@@ -152,13 +161,24 @@ describe("lib/scheduling import boundary (worker-safe: Prisma only)", () => {
   );
 
   it("the walker is NOT vacuous — it detects the real next/server reach it guards against", () => {
-    // lib/va/warmup-reminder.ts is the exact module the enqueue helper must
-    // NOT import: it reaches next/server + next-auth via @/lib/plan. If this
-    // stops being detected, the walker has silently stopped working and every
-    // assertion above is worthless.
-    const { violations } = walk(path.join(ROOT, "lib", "va", "warmup-reminder.ts"));
+    // lib/plan/creator-trial-grant.ts imports @/lib/plan directly, and
+    // @/lib/plan reaches next/server + next-auth. If this stops being detected,
+    // the walker has silently stopped working and every assertion above is
+    // worthless. (The canary used to be lib/va/warmup-reminder.ts; spec Q17
+    // removed that module's plan edge — see this file's docblock.)
+    const canary = path.join(ROOT, "lib", "plan", "creator-trial-grant.ts");
+    expect(fs.existsSync(canary)).toBe(true);
+    const { violations } = walk(canary);
     expect(violations.length).toBeGreaterThan(0);
     expect(violations.some((v) => v.specifier === "lib/plan.ts")).toBe(true);
+  });
+
+  it("Q17 FOLLOW-UP: lib/va/warmup-reminder.ts now walks CLEAN (recorded, not relied on)", () => {
+    // Pins the observation above so it is a deliberate, reviewable fact rather
+    // than something a reader has to re-derive. This is NOT permission to import
+    // the module from this layer — see the docblock.
+    const { violations } = walk(path.join(ROOT, "lib", "va", "warmup-reminder.ts"));
+    expect(violations).toEqual([]);
   });
 
   it("the walker resolves the @/ alias (not silently skipping every internal import)", () => {

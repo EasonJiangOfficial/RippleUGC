@@ -14,6 +14,10 @@ import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
+import {
+  MANAGED_CREATOR_SELECT,
+  isVaManagedCreator,
+} from "@/lib/va/managed-creator";
 import { needsTrialDecision } from "@/lib/trial-gate";
 import { cancelStripeSubscription, isRealStripeSubscriptionId } from "@/lib/plan";
 import { demoteUltraDriveFolders } from "@/lib/drive/demote-ultra-folders";
@@ -35,27 +39,29 @@ async function postHandler() {
       stripeSubscriptionId: true,
       trialEndsAt: true,
       trialDecisionMade: true,
+      ...MANAGED_CREATOR_SELECT,
     },
   });
   if (!user) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 
-  // ULTRA is an operator-granted, done-for-you managed comp tier — never
-  // self-serve. Owner directive (2026-07-10): an ULTRA creator may be
-  // downgraded ONLY from the admin side. Self-downgrading here would strand a
-  // managed creator's in-production content. Refuse BEFORE any mutation — no
-  // Stripe cancel, no plan write — with a non-leaking, managed-plan-aware
-  // message that routes the creator to their operator rather than a raw error.
-  // (This endpoint was reachable for ULTRA because trialDecisionMade=true skips
-  // the idempotent gate below and the admin-override sentinel is not a real
-  // Stripe sub, so neither guard protected an ULTRA creator.)
+  // A MANAGED (rostered) creator is done-for-you — never self-serve. Owner
+  // directive (2026-07-10), originally phrased against the ULTRA tier: a managed
+  // creator may be downgraded ONLY from the admin side. Self-downgrading here
+  // would strand their in-production content. Refuse BEFORE any mutation — no
+  // Stripe cancel, no plan write — with a non-leaking message that routes the
+  // creator to their operator rather than a raw error.
+  //
+  // Spec Q17 deleted the tier; MEMBERSHIP carries the directive, because "their
+  // content is in production with staff" is what it was ever really about. See
+  // lib/va/managed-creator.ts.
   //
   // Capture this BEFORE the refusal so the type isn't narrowed away — the
-  // fail-closed backfill wiring below reuses it (always false once ULTRA is
-  // refused, but retained as defence-in-depth; see the transaction).
-  const isUltra = user.plan === "ULTRA";
-  if (isUltra) {
+  // fail-closed backfill wiring below reuses it (always false once a managed
+  // creator is refused, but retained as defence-in-depth; see the transaction).
+  const isManaged = isVaManagedCreator(user);
+  if (isManaged) {
     return NextResponse.json(
       {
         error:
@@ -79,17 +85,15 @@ async function postHandler() {
     await cancelStripeSubscription(userId!);
   }
 
-  // ULTRA → FREE is a fail-closed trigger: in the SAME transaction as the plan
+  // MANAGED → FREE is a fail-closed trigger: in the SAME transaction as the plan
   // write, backfill the creator's legacy drive-watch folders so a `folderId`
-  // still pointing at the ULTRA RAW inbox can never be auto-imported once
-  // `isUltra` flips false.
+  // still pointing at the RAW inbox can never be auto-imported.
   //
-  // DEFENCE-IN-DEPTH: ULTRA is now refused above, so `demotedFromUltra` is
-  // always false here and this backfill never runs today. It is retained (per
-  // #751) so that if the ULTRA refusal is ever removed, an ULTRA → FREE plan
-  // write here would STILL atomically remediate the folders. Do NOT delete it
-  // as "dead code".
-  const demotedFromUltra = isUltra;
+  // DEFENCE-IN-DEPTH: a managed creator is refused above, so `demotedFromUltra`
+  // is always false here and this backfill never runs today. It is retained (per
+  // #751) so that if the refusal is ever removed, the plan write here would
+  // STILL atomically remediate the folders. Do NOT delete it as "dead code".
+  const demotedFromUltra = isManaged;
   await prisma.$transaction(async (tx) => {
     await tx.user.update({
       where: { id: userId! },

@@ -25,8 +25,10 @@ import { randomInt } from "crypto";
 import { createId } from "@paralleldrive/cuid2";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { EFFECTIVE_PLAN_SELECT } from "@/lib/plan";
-import { isUltraManagedCreator } from "@/lib/ultra/managed";
+import {
+  MANAGED_CREATOR_SELECT,
+  isVaManagedCreator,
+} from "@/lib/va/managed-creator";
 
 export { submitEditTask } from "@/lib/editor/pool-submit";
 
@@ -180,16 +182,17 @@ export async function mintEditTask(
       campaignId: true,
       editRevisionCount: true,
       campaign: { select: { brandId: true } },
-      user: { select: EFFECTIVE_PLAN_SELECT },
+      user: { select: MANAGED_CREATOR_SELECT },
     },
   });
   if (!post) return { created: false, editTaskId: null };
 
   const brandId = post.campaign?.brandId ?? null;
-  if (brandId === null && !isUltraManagedCreator(post.user)) {
-    // Never mint an org-less task for a NON-Ultra (brand) creator — it would be
-    // a permanent phantom in the brand pool. Ultra-managed creators are exempt:
-    // their own content is legitimately brand-null and reaches the VA queue.
+  if (brandId === null && !isVaManagedCreator(post.user)) {
+    // Never mint an org-less task for an UNROSTERED (brand) creator — it would
+    // be a permanent phantom in the brand pool. Staff-managed creators are
+    // exempt: their own content is legitimately brand-null and reaches the VA
+    // queue.
     return { created: false, editTaskId: null, reason: "no-brand" };
   }
 

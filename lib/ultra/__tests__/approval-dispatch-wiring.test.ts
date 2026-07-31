@@ -22,12 +22,14 @@
  *     (= pure-scheduler slot), exactly two VaWarmupTask rows with exact
  *     [T-pre, T] / [T, T+post] windows, exactly one publish job enqueued with
  *     the versioned jobId, vaDecidedAt stamped, targets → SCHEDULED.
- *  B. Routing keys on the creator's PLAN, not the campaign's brand shape:
- *     a NON-Ultra (MAX) approval does NOT dispatch (legacy path — no warmup
- *     tasks, no vaDecidedAt, scheduledAt UNCHANGED), while an ULTRA creator on a
+ *  B. Routing keys on the creator's ROSTER MEMBERSHIP, not the campaign's brand
+ *     shape and NOT the plan (spec Q17 deleted the ULTRA tier): an UNROSTERED
+ *     paying (MAX) approval does NOT dispatch (legacy path — no warmup tasks, no
+ *     vaDecidedAt, scheduledAt UNCHANGED), while a ROSTERED creator on a
  *     COMMUNITY (non-brand) campaign NOW DISPATCHES (warmup tasks minted,
  *     vaDecidedAt stamped, scheduledAt snapped to a grid slot). The owner
- *     product change: Ultra is Ripple's own creator offer, not a brand concept.
+ *     product change: staff fulfilment is Ripple's own creator offer, not a
+ *     brand concept.
  *  C. Idempotent replay: a second approve is a no-op (no double-enqueue, no
  *     double-mint) and reports failure.
  *  D. Missing-VA misconfig: dispatch fails safe, post stays PENDING_APPROVAL,
@@ -100,6 +102,17 @@ function matchWhere(row: any, where: any): boolean {
               return false;
           }
         });
+      }
+      // To-one RELATION filters: `{ isNot: null }` == EXISTS, `{ is: null }` ==
+      // NOT EXISTS. These must be handled BEFORE the generic nested-object
+      // recursion, which would otherwise read `isNot: null` as "the row has no
+      // `isNot` field" and match every row — silently disabling the roster
+      // membership gate this suite exists to pin (spec Q17).
+      if (keys.length === 1 && keys[0] === "isNot" && (v as any).isNot === null) {
+        return cur != null;
+      }
+      if (keys.length === 1 && keys[0] === "is" && (v as any).is === null) {
+        return cur == null;
       }
       // Nested relation filter (e.g. brand: { orgType: { not: ... } }).
       return matchWhere(cur ?? {}, v);
@@ -324,8 +337,14 @@ const VA = "va-1";
 const CAMPAIGN = "camp-1";
 const MS_MIN = 60_000;
 
-const ULTRA_USER = { plan: "ULTRA", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true };
-const MAX_USER = { plan: "MAX", trialEndsAt: null, stripeSubscriptionId: "sub_live", trialDecisionMade: true };
+// Spec Q17 deleted the ULTRA tier. The dispatch chokepoint keys on ROSTER
+// MEMBERSHIP (`managedByVa`), NOT the plan — see lib/va/managed-creator.ts. The
+// two fixtures below are therefore an on-roster creator and an off-roster one;
+// the off-roster fixture is deliberately a PAYING MAX subscriber, because that
+// is the population (140 rows in production) a plan-keyed gate would wrongly
+// pull into the managed chain.
+const ROSTERED_USER = { managedByVa: { id: "va-assignment-1" } };
+const UNROSTERED_PAYING_USER = { managedByVa: null };
 const BRAND_CAMPAIGN = { brandId: "brand-1", brand: { orgType: "AGENCY" } };
 const COMMUNITY_CAMPAIGN = { brandId: "brand-1", brand: { orgType: "COMMUNITY" } };
 
@@ -340,9 +359,9 @@ function seedRoster() {
     archivedAt: null,
     brandId: "brand-1",
     brand: { orgType: "AGENCY" },
-    // The roster query now joins on the OWNER's plan (Ultra is Ripple's own
-    // creator offer — the brand shape no longer gates the grid).
-    user: { plan: "ULTRA" },
+    // The roster query joins on the OWNER's roster MEMBERSHIP (staff fulfilment
+    // is Ripple's own creator offer — the brand shape no longer gates the grid).
+    user: ROSTERED_USER,
   });
 }
 
@@ -374,7 +393,7 @@ function seedHeldPost(
     creativePhase: opts.creativePhase ?? "FEEDBACK",
     editorState: opts.editorState ?? "DONE",
     description: "A brand video",
-    user: opts.user ?? ULTRA_USER,
+    user: opts.user ?? ROSTERED_USER,
     campaign: opts.campaign ?? BRAND_CAMPAIGN,
   });
   store.targets.push({ id: `${id}-t`, scheduledPostId: id, status: "PENDING_APPROVAL" });
@@ -489,14 +508,18 @@ describe("handleApprovalDecision — Ultra brand-sponsored APPROVED routes throu
   });
 });
 
-// ─── B. Non-Ultra bypasses dispatch; Ultra (any campaign) dispatches ─────────────
-describe("handleApprovalDecision — routing keys on the creator's PLAN, not brand shape", () => {
-  it("a MAX (non-Ultra) brand approval mints NO warmup tasks and keeps scheduledAt (legacy)", async () => {
-    // REGRESSION (rewrite of the old wiring:479): a non-Ultra creator's brand
-    // post stays on the legacy path — Ultra is Ripple's own tier, not the brand's.
+// ─── B. Off-roster bypasses dispatch; on-roster (any campaign) dispatches ───────
+describe("handleApprovalDecision — routing keys on ROSTER MEMBERSHIP, not brand shape or plan", () => {
+  it("Q17 ANCHOR — an UNROSTERED paying MAX brand approval mints NO warmup tasks and keeps scheduledAt (legacy)", async () => {
+    // REGRESSION (rewrite of the old wiring:479): an unrostered creator's brand
+    // post stays on the legacy path. This is the load-bearing case for spec Q17:
+    // if this chokepoint were widened from MEMBERSHIP to plan ∈ {PRO,MAX}, this
+    // creator would enter dispatch, which then demands campaignId +
+    // creativePhase FEEDBACK + editorState DONE — so every ordinary PRO/MAX
+    // approval would return 'not-ready' and never publish.
     seedRoster();
     const original = new Date(NOW.getTime() + 60 * MS_MIN);
-    seedHeldPost("post-B", { user: MAX_USER, scheduledAt: original });
+    seedHeldPost("post-B", { user: UNROSTERED_PAYING_USER, scheduledAt: original });
 
     const res = await handleApprovalDecision("post-B", null, "APPROVED", "brand-user", "Acme");
     expect(res.success).toBe(true);
@@ -514,11 +537,11 @@ describe("handleApprovalDecision — routing keys on the creator's PLAN, not bra
     expect(queueAdd.mock.calls[0][1]).toEqual({ scheduledPostId: "post-B" });
   });
 
-  it("an ULTRA creator on a COMMUNITY (non-brand) campaign NOW DISPATCHES", async () => {
+  it("a ROSTERED creator on a COMMUNITY (non-brand) campaign NOW DISPATCHES", async () => {
     // DELIBERATE REWRITE of the old wiring:500 (which asserted BYPASS). OWNER
-    // PRODUCT CHANGE: the Ultra tier is Ripple's own creator offer, unrelated to
-    // brands — an Ultra creator's community/own post is scheduled + warmed by the
-    // VA grid exactly like a brand post. So the discriminators now flip TRUE:
+    // PRODUCT CHANGE: staff fulfilment is Ripple's own creator offer, unrelated
+    // to brands — a rostered creator's community/own post is scheduled + warmed
+    // by the VA grid exactly like a brand post. So the discriminators now flip TRUE:
     // warmup tasks minted, vaDecidedAt stamped, scheduledAt replaced by a grid slot.
     const COMM = "camp-comm";
     store.vaAssignments.push({ creatorUserId: CREATOR, vaUserId: VA, vpnRegion: "us-west" });
@@ -526,11 +549,11 @@ describe("handleApprovalDecision — routing keys on the creator's PLAN, not bra
     store.campaigns.push({
       id: COMM, userId: CREATOR, dailyVideos: 3, postIntervalMin: 120,
       archivedAt: null, brandId: "brand-comm", brand: { orgType: "COMMUNITY" },
-      user: { plan: "ULTRA" },
+      user: ROSTERED_USER,
     });
     const seededAt = new Date(NOW.getTime() + 400 * MS_MIN); // 14:40Z — not a grid slot
     seedHeldPost("post-B2", {
-      user: ULTRA_USER,
+      user: ROSTERED_USER,
       campaign: COMMUNITY_CAMPAIGN,
       campaignId: COMM,
       scheduledAt: seededAt,
@@ -551,11 +574,11 @@ describe("handleApprovalDecision — routing keys on the creator's PLAN, not bra
   });
 });
 
-// ─── B3. Webhook (Slack/Discord) approve routes on plan too ─────────────────────
-describe("handleApprovalDecision — a WEBHOOK approve dispatches a non-brand ULTRA post", () => {
-  it("SLACK approve of an ULTRA creator's community post reaches Ultra dispatch (test 15)", async () => {
+// ─── B3. Webhook (Slack/Discord) approve routes on membership too ──────────────
+describe("handleApprovalDecision — a WEBHOOK approve dispatches a non-brand ROSTERED post", () => {
+  it("SLACK approve of a ROSTERED creator's community post reaches Ultra dispatch (test 15)", async () => {
     // The webhook path is the SAME choke point as on-site — routing keys on the
-    // creator's plan, not the surface. An empty ApprovalRecord set means the
+    // creator's roster membership, not the surface. An empty ApprovalRecord set means the
     // message-edit tail no-ops, so this exercises the dispatch decision cleanly.
     const COMM = "camp-comm-wh";
     store.vaAssignments.push({ creatorUserId: CREATOR, vaUserId: VA, vpnRegion: "us-west" });
@@ -563,10 +586,10 @@ describe("handleApprovalDecision — a WEBHOOK approve dispatches a non-brand UL
     store.campaigns.push({
       id: COMM, userId: CREATOR, dailyVideos: 3, postIntervalMin: 120,
       archivedAt: null, brandId: "brand-comm", brand: { orgType: "COMMUNITY" },
-      user: { plan: "ULTRA" },
+      user: ROSTERED_USER,
     });
     seedHeldPost("post-wh", {
-      user: ULTRA_USER,
+      user: ROSTERED_USER,
       campaign: COMMUNITY_CAMPAIGN,
       campaignId: COMM,
       scheduledAt: new Date(NOW.getTime() + 400 * MS_MIN),

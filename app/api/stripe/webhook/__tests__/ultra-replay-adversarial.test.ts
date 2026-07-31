@@ -1,17 +1,30 @@
 /**
- * AREA stripe (Inc 9) — ADVERSARIAL webhook replay pins.
+ * AREA stripe — ADVERSARIAL webhook replay pins for a residual ULTRA row.
  *
- * After an admin Ultra-approve cancels a creator's legacy PRO/MAX sub, Stripe
- * WILL redeliver/replay events for that sub (retries up to 3 days). These
- * tests assert the EXACT write payloads for every replayable event class:
+ * ═══ WHAT SPEC Q17 CHANGED HERE ═══════════════════════════════════════════
+ * These tests were written when an admin Ultra-approve CANCELLED the creator's
+ * legacy PRO/MAX sub. Stripe redelivers events for a cancelled sub for up to
+ * three days, and an activation replay would have written `plan: "PRO"` over
+ * the operator-granted ULTRA tier — a real downgrade. `activatePro` therefore
+ * carried a `preserveUltra` branch that omitted the `plan` key entirely.
+ *
+ * Q17 deleted the tier AND the approve-time cancel, so both halves of that
+ * hazard are gone: there is no higher tier to protect, and the subscription the
+ * events describe is the creator's LIVE, PAYING one. `preserveUltra` is deleted
+ * with the tier, so an activation replay now writes the mapped plan like any
+ * other user.
+ *
+ * The tests are kept and inverted rather than dropped, because the write
+ * payload is still worth pinning EXACTLY — a residual ULTRA row (the Postgres
+ * enum tombstone) must land on the fold target MAX or its own mapped tier, never
+ * on something unrepresentable. What each class does now:
  *
  *   - invoice.paid / checkout.session.completed / subscription.updated-ACTIVE
- *     replays re-stamp billing metadata but the update data NEVER carries a
- *     `plan` key (preserveUltra) — asserted with toEqual, so a regression
- *     that adds `plan: "PRO"` fails loudly;
- *   - subscription.deleted / updated-CANCELED replays only ever write through
+ *     replays re-stamp billing metadata AND the mapped `plan`, asserted with
+ *     toEqual so the exact payload is pinned;
+ *   - subscription.deleted / updated-CANCELED replays still only write through
  *     an updateMany whose WHERE pins plan IN (PRO, MAX) + the exact sub id —
- *     an ULTRA row (plan ULTRA, pointer nulled) can never match;
+ *     UNCHANGED, and a residual ULTRA row still matches 0 rows there;
  *   - a redelivered event whose ledger row already succeeded short-circuits
  *     BEFORE any Stripe retrieve or user write (true replay idempotency).
  */
@@ -149,7 +162,7 @@ describe("replayed activation events for the canceled legacy sub keep ULTRA", ()
     expect(mockUserUpdateMany).not.toHaveBeenCalled();
   });
 
-  it("checkout.session.completed REPLAY (approval-canceled sub) keeps ULTRA even when the price maps to MAX", async () => {
+  it("checkout.session.completed REPLAY writes the MAPPED plan (the preserveUltra omission is gone)", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_replay_checkout",
       type: "checkout.session.completed",
@@ -161,11 +174,10 @@ describe("replayed activation events for the canceled legacy sub keep ULTRA", ()
         },
       },
     });
-    // A redelivered completed-Checkout retrieves the sub the approval already
-    // canceled → status "canceled" (inert). The double-billing guard only acts
-    // on a still-BILLABLE sub, so this falls through to the preserveUltra
-    // re-stamp exactly as before. The LIVE double-billing case is pinned in
-    // ultra-double-billing.test.ts.
+    // A redelivered completed-Checkout retrieves a cancelled sub (inert). It
+    // falls through to the ordinary re-stamp, which now includes `plan` — the
+    // price maps to MAX, which is also exactly where the ULTRA tombstone folds,
+    // so this write is a lateral no-op in EFFECT as well as a legal one.
     mockSubRetrieve.mockResolvedValue({
       ...legacySub,
       status: "canceled",
@@ -180,6 +192,7 @@ describe("replayed activation events for the canceled legacy sub keep ULTRA", ()
     expect(mockUserUpdate).toHaveBeenCalledWith({
       where: { id: "u_ultra" },
       data: {
+        plan: "MAX",
         stripeSubscriptionId: "sub_legacy_123",
         stripePriceId: "price_max_monthly",
         planExpiresAt: null,
@@ -188,7 +201,7 @@ describe("replayed activation events for the canceled legacy sub keep ULTRA", ()
     });
   });
 
-  it("customer.subscription.updated (status ACTIVE, a late renewal replay) also carries no plan key", async () => {
+  it("customer.subscription.updated (status ACTIVE, a late renewal replay) also writes the mapped plan", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_replay_upd_active",
       type: "customer.subscription.updated",
@@ -203,10 +216,10 @@ describe("replayed activation events for the canceled legacy sub keep ULTRA", ()
         },
       },
     });
-    // S3: the updated-active lane re-retrieves the LIVE sub. This lane is NOT
-    // neutralized (A1 gates only created + invoice.paid), so a still-active
-    // legacy sub for an ULTRA user re-stamps via preserveUltra exactly as before
-    // — the plan key stays absent. The live retrieve returns the same active sub.
+    // S3: the updated-active lane re-retrieves the LIVE sub. A still-active
+    // subscription is a PAYING customer, and post-Q17 that subscription is what
+    // entitles them — so re-stamping the mapped plan (PRO here) is the correct
+    // outcome, not a downgrade. The live retrieve returns the same active sub.
     mockSubRetrieve.mockResolvedValue({
       id: "sub_legacy_123",
       customer: "cus_ultra",
@@ -223,6 +236,7 @@ describe("replayed activation events for the canceled legacy sub keep ULTRA", ()
     expect(mockUserUpdate).toHaveBeenCalledWith({
       where: { id: "u_ultra" },
       data: {
+        plan: "PRO",
         stripeSubscriptionId: "sub_legacy_123",
         stripePriceId: "price_pro_monthly",
         planExpiresAt: null,

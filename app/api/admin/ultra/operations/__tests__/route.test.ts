@@ -102,10 +102,13 @@ describe("empty roster", () => {
 describe("query scoping + response shape", () => {
   const CREATOR = { id: "creator-1", name: "Alice", email: "alice@x.com" };
 
-  it("queries an ULTRA/CREATOR roster only", async () => {
+  // Spec Q17: the roster is MEMBERSHIP (a VaAssignment row), not a plan. The
+  // dashboard shows the staff-fulfilment roster, so keying it on the plan
+  // column would both miss managed creators on PRO/MAX and list unmanaged ones.
+  it("queries a VA-MANAGED/CREATOR roster only", async () => {
     await GET();
     expect(userFindMany).toHaveBeenCalledWith({
-      where: { plan: "ULTRA", role: "CREATOR" },
+      where: { managedByVa: { isNot: null }, role: "CREATOR" },
       select: { id: true, name: true, email: true },
       orderBy: { email: "asc" },
     });

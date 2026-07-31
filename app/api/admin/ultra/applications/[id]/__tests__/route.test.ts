@@ -130,16 +130,21 @@ beforeEach(() => {
 });
 
 describe("PATCH /api/admin/ultra/applications/[id]", () => {
-  it("approves: sets plan ULTRA + trialDecisionMade and sends email", async () => {
+  it("approves: attaches the platform org, writes NO plan, and sends email", async () => {
+    // ⚠️ Spec Q17. This used to assert `data: { plan: "ULTRA", trialDecisionMade
+    // : true }`. Approval no longer changes the creator's tier at all — it makes
+    // them attachable to platform VAs/editors, and the PRO/MAX subscription they
+    // already hold is what pays for the managed service.
     const res = await PATCH(makeReq({ action: "approve" }), {
       params: Promise.resolve({ id: "app-1" }),
     });
     expect(res.status).toBe(200);
-    expect(txMock.user.update).toHaveBeenCalledWith({
-      where: { id: "u-creator" },
-      data: { plan: "ULTRA", trialDecisionMade: true },
-      select: { stripeCustomerId: true, stripeSubscriptionId: true },
-    });
+    for (const call of txMock.user.update.mock.calls) {
+      const data = (call[0] as { data: Record<string, unknown> }).data;
+      expect(data).not.toHaveProperty("plan");
+      expect(data).not.toHaveProperty("trialDecisionMade");
+    }
+    expect(txMock.brandMembership.upsert).toHaveBeenCalledTimes(1);
     expect(sendEmailMock).toHaveBeenCalledTimes(1);
   });
 
@@ -207,8 +212,10 @@ describe("PATCH /api/admin/ultra/applications/[id]", () => {
 
 describe("PATCH — WAITLISTED applications stay decidable (round-3 HIGH fix)", () => {
   // The apply route creates qualified applicants directly at WAITLISTED and
-  // the admin Waitlist button parks apps there. This PATCH is the ONLY
-  // plan:"ULTRA" write path — WAITLISTED must never be terminal.
+  // the admin Waitlist button parks apps there. This PATCH is the ONLY route
+  // that admits a creator to the managed programme — WAITLISTED must never be
+  // terminal. (It used to be the only `plan: "ULTRA"` write path too; spec Q17
+  // deleted the tier and that write with it.)
   const waitlistedApp = { ...baseApp, status: "WAITLISTED" };
 
   it("WAITLISTED → approve succeeds: claim matches, plan flips, reviewedAt + reviewer stamped", async () => {
@@ -235,14 +242,10 @@ describe("PATCH — WAITLISTED applications stay decidable (round-3 HIGH fix)", 
       reviewedAt: expect.any(Date),
       reviewedByAdminId: "admin-1",
     });
-    // The winning claim flips the plan exactly like a PENDING approve.
-    expect(txMock.user.update).toHaveBeenCalledTimes(1);
-    expect(txMock.user.update).toHaveBeenCalledWith({
-      where: { id: "u-creator" },
-      data: { plan: "ULTRA", trialDecisionMade: true },
-      select: { stripeCustomerId: true, stripeSubscriptionId: true },
-    });
-    expect(cancelLegacyMock).toHaveBeenCalledTimes(1);
+    // The winning claim attaches the org exactly like a PENDING approve — and
+    // like a PENDING approve it writes no plan and cancels no subscription.
+    expect(txMock.brandMembership.upsert).toHaveBeenCalledTimes(1);
+    expect(cancelLegacyMock).not.toHaveBeenCalled();
     expect(sendEmailMock).toHaveBeenCalledTimes(1);
     expect(sendEmailMock).toHaveBeenCalledWith(
       expect.objectContaining({ decision: "APPROVED" }),
@@ -325,7 +328,7 @@ describe("PATCH — WAITLISTED applications stay decidable (round-3 HIGH fix)", 
     expect(sendEmailMock).not.toHaveBeenCalled();
   });
 
-  it("double-approve race on a WAITLISTED app: loser (count 0) → 409, cancel + email run EXACTLY once", async () => {
+  it("double-approve race on a WAITLISTED app: loser (count 0) → 409, attach + email run EXACTLY once", async () => {
     findUniqueMock.mockResolvedValue(waitlistedApp);
     txMock.ultraApplication.updateMany
       .mockResolvedValueOnce({ count: 1 })
@@ -340,8 +343,9 @@ describe("PATCH — WAITLISTED applications stay decidable (round-3 HIGH fix)", 
 
     expect(first.status).toBe(200);
     expect(second.status).toBe(409);
-    expect(txMock.user.update).toHaveBeenCalledTimes(1);
-    expect(cancelLegacyMock).toHaveBeenCalledTimes(1);
+    // Exactly one org attach and one email across the win + the no-op.
+    expect(txMock.brandMembership.upsert).toHaveBeenCalledTimes(1);
+    expect(cancelLegacyMock).not.toHaveBeenCalled();
     expect(sendEmailMock).toHaveBeenCalledTimes(1);
     findUniqueMock.mockResolvedValue(baseApp);
   });
@@ -367,7 +371,7 @@ describe("PATCH approve — idempotency (compare-and-set claim, Inc 9 hardening)
     expect(sendEmailMock).not.toHaveBeenCalled();
   });
 
-  it("double-click approve: cancel runs EXACTLY once and exactly one email across a win + a no-op", async () => {
+  it("double-click approve: the org attach runs EXACTLY once and exactly one email across a win + a no-op", async () => {
     // First call wins (default count 1); second finds count 0.
     txMock.ultraApplication.updateMany
       .mockResolvedValueOnce({ count: 1 })
@@ -382,116 +386,60 @@ describe("PATCH approve — idempotency (compare-and-set claim, Inc 9 hardening)
 
     expect(first.status).toBe(200);
     expect(second.status).toBe(409);
-    // Across BOTH calls: one Stripe cancel, one decision email.
-    expect(cancelLegacyMock).toHaveBeenCalledTimes(1);
+    // Across BOTH calls: one org attach, one decision email, ZERO Stripe calls.
+    expect(txMock.brandMembership.upsert).toHaveBeenCalledTimes(1);
+    expect(cancelLegacyMock).not.toHaveBeenCalled();
     expect(sendEmailMock).toHaveBeenCalledTimes(1);
   });
 });
 
-describe("PATCH approve — legacy Stripe subscription cancel (Inc 9)", () => {
-  it("cancels the legacy sub AFTER the tx commits (post-claim billing) and clears billing fields (plan untouched)", async () => {
+describe("PATCH approve — the legacy Stripe subscription cancel is DELETED (spec Q17)", () => {
+  // ⚠️ This block asserted the cancel's full contract: cancel AFTER the tx
+  // commits, using POST-CLAIM billing pointers; a guarded cleanup WHERE pinning
+  // the canceled sub id; an entity-scoped alert + admin notify on Stripe
+  // failure. All of it was correct while approval MOVED the creator onto an
+  // operator-granted tier that REPLACED what they were paying for.
+  //
+  // Q17 re-implemented those entitlements in PRO and MAX, so the subscription is
+  // now what pays for the managed service. Cancelling it on approval would
+  // cancel a paying customer and strip the entitlements approval grants. The
+  // helper is deleted; the assertions are inverted so a restore turns this red.
+  // The wiring-level version of this guard lives in
+  // approve-never-cancels-subscription.adversarial.test.ts.
+  it("approve calls NO cancel helper and writes NO billing cleanup", async () => {
     const res = await PATCH(makeReq({ action: "approve" }), {
       params: Promise.resolve({ id: "app-1" }),
     });
     expect(res.status).toBe(200);
-
-    // Cancel targets the POST-CLAIM billing pointers returned by the plan flip.
-    expect(cancelLegacyMock).toHaveBeenCalledTimes(1);
-    expect(cancelLegacyMock).toHaveBeenCalledWith({
-      userId: "u-creator",
-      stripeCustomerId: "cus_1",
-      stripeSubscriptionId: "sub_legacy",
-    });
-    // Stripe call must happen OUTSIDE the DB tx: the transaction commits first.
-    expect(transactionMock.mock.invocationCallOrder[0]).toBeLessThan(
-      cancelLegacyMock.mock.invocationCallOrder[0],
-    );
-
-    // Guarded cleanup: WHERE pins the canceled sub id; data clears billing
-    // pointers and MUST NOT contain a plan key.
-    expect(userUpdateManyMock).toHaveBeenCalledTimes(1);
-    const call = userUpdateManyMock.mock.calls[0][0] as {
-      where: Record<string, unknown>;
-      data: Record<string, unknown>;
-    };
-    expect(call.where).toEqual({
-      id: "u-creator",
-      stripeSubscriptionId: "sub_legacy",
-    });
-    expect(call.data).toEqual({
-      stripeSubscriptionId: null,
-      stripePriceId: null,
-      planExpiresAt: null,
-    });
-    expect("plan" in call.data).toBe(false);
-
+    expect(cancelLegacyMock).not.toHaveBeenCalled();
+    expect(userUpdateManyMock).not.toHaveBeenCalled();
     expect(recordAlertMock).not.toHaveBeenCalled();
     expect(notifyAdminsMock).not.toHaveBeenCalled();
   });
 
-  it("skips billing cleanup entirely when nothing was canceled (sentinel / no sub)", async () => {
-    txMock.user.update.mockResolvedValueOnce({
-      stripeCustomerId: null,
-      stripeSubscriptionId: "admin-override",
+  it("an applicant holding a REAL sub_ id keeps it — the fixture the cancel existed for", async () => {
+    findUniqueMock.mockResolvedValueOnce({
+      ...baseApp,
+      user: {
+        ...baseApp.user,
+        stripeCustomerId: "cus_1",
+        stripeSubscriptionId: "sub_legacy",
+      },
     });
-    cancelLegacyMock.mockResolvedValueOnce({ ok: true, canceled: [] });
 
     const res = await PATCH(makeReq({ action: "approve" }), {
       params: Promise.resolve({ id: "app-1" }),
     });
+
     expect(res.status).toBe(200);
-    expect(cancelLegacyMock).toHaveBeenCalledWith({
-      userId: "u-creator",
-      stripeCustomerId: null,
-      stripeSubscriptionId: "admin-override",
-    });
+    expect(cancelLegacyMock).not.toHaveBeenCalled();
+    // No write anywhere clears the subscription pointer.
     expect(userUpdateManyMock).not.toHaveBeenCalled();
-    expect(recordAlertMock).not.toHaveBeenCalled();
-  });
-
-  it("Stripe failure: still 200, plan flipped, alert (entity-scoped) + admin notify fired, email still sent", async () => {
-    cancelLegacyMock.mockResolvedValueOnce({ ok: false, error: "stripe down" });
-
-    const res = await PATCH(makeReq({ action: "approve" }), {
-      params: Promise.resolve({ id: "app-1" }),
-    });
-    expect(res.status).toBe(200);
-    const json = (await res.json()) as { ok: boolean; status: string };
-    expect(json.ok).toBe(true);
-    expect(json.status).toBe("APPROVED");
-
-    // The approval tx already committed (plan flipped) BEFORE Stripe ran.
-    expect(txMock.user.update).toHaveBeenCalledWith({
-      where: { id: "u-creator" },
-      data: { plan: "ULTRA", trialDecisionMade: true },
-      select: { stripeCustomerId: true, stripeSubscriptionId: true },
-    });
-
-    // No billing cleanup on failure — the sub is still live in Stripe.
-    expect(userUpdateManyMock).not.toHaveBeenCalled();
-
-    // Alert EXACTLY once, entity-scoped to the creator so different users'
-    // failures never dedupe-overwrite each other, with post-claim context.
-    expect(recordAlertMock).toHaveBeenCalledTimes(1);
-    expect(recordAlertMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        severity: "ERROR",
-        source: ALERT_SOURCES.API_ADMIN_ULTRA_APPROVE,
-        code: ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
-        entityType: "user",
-        entityId: "u-creator",
-        context: expect.objectContaining({
-          userId: "u-creator",
-          subscriptionId: "sub_legacy",
-          customerId: "cus_1",
-          error: "stripe down",
-        }),
-      }),
-    );
-    expect(notifyAdminsMock).toHaveBeenCalledTimes(1);
-
-    // Decision email still goes out after the Stripe failure.
-    expect(sendEmailMock).toHaveBeenCalledTimes(1);
+    for (const call of txMock.user.update.mock.calls) {
+      expect((call[0] as { data: Record<string, unknown> }).data).not.toHaveProperty(
+        "stripeSubscriptionId",
+      );
+    }
   });
 
   it("reject never touches Stripe", async () => {
@@ -514,7 +462,7 @@ describe("PATCH approve — legacy Stripe subscription cancel (Inc 9)", () => {
   });
 });
 
-describe("PATCH approve — Ripple platform-org attach (Ultra creators belong to Ripple)", () => {
+describe("PATCH approve — Ripple platform-org attach (managed creators belong to Ripple)", () => {
   it("(19) approve attaches the creator to the platform org: membership upserted + brandId stamped via in-tx CAS when null", async () => {
     findUniqueMock.mockResolvedValueOnce({
       ...baseApp,
@@ -557,7 +505,8 @@ describe("PATCH approve — Ripple platform-org attach (Ultra creators belong to
       where: { id: "u-creator", brandId: null },
       data: { brandId: "platform-org" },
     });
-    // The plan flip (a plain update) never carries a brandId.
+    // No plain `user.update` may carry a brandId — the CAS above owns that
+    // field, so a snapshot-derived overwrite can never sneak back in.
     const brandIdWrites = txMock.user.update.mock.calls.filter((c) =>
       Object.prototype.hasOwnProperty.call(
         (c[0] as { data: Record<string, unknown> }).data,
@@ -565,12 +514,6 @@ describe("PATCH approve — Ripple platform-org attach (Ultra creators belong to
       ),
     );
     expect(brandIdWrites).toHaveLength(0);
-    // The plan flip still ran exactly once.
-    expect(txMock.user.update).toHaveBeenCalledWith({
-      where: { id: "u-creator" },
-      data: { plan: "ULTRA", trialDecisionMade: true },
-      select: { stripeCustomerId: true, stripeSubscriptionId: true },
-    });
   });
 
   it("(21) approve with NO platform org anywhere → the platform org is lazily CREATED (non-loginable), then the creator attached via CAS", async () => {
@@ -609,7 +552,7 @@ describe("PATCH approve — Ripple platform-org attach (Ultra creators belong to
     });
   });
 
-  it("reject does NOT attach the creator to the platform org (no membership, no plan flip, no brandId CAS)", async () => {
+  it("reject does NOT attach the creator to the platform org (no membership, no brandId CAS)", async () => {
     findUniqueMock.mockResolvedValueOnce({
       ...baseApp,
       user: { ...baseApp.user, brandId: null },
@@ -784,13 +727,9 @@ describe("PATCH — (J10-1/J11) tx budget + P2028/P2034 conflict mapping", () =>
       where: { id: "u-creator", brandId: null },
       data: { brandId: "platform-org" },
     });
-    // …and the rest of the approval is unaffected: plan flipped, membership
-    // upserted, decision email sent.
-    expect(txMock.user.update).toHaveBeenCalledWith({
-      where: { id: "u-creator" },
-      data: { plan: "ULTRA", trialDecisionMade: true },
-      select: { stripeCustomerId: true, stripeSubscriptionId: true },
-    });
+    // …and the rest of the approval is unaffected: membership upserted,
+    // decision email sent, application claimed.
+    expect(txMock.ultraApplication.updateMany).toHaveBeenCalledTimes(1);
     expect(txMock.brandMembership.upsert).toHaveBeenCalledTimes(1);
     expect(sendEmailMock).toHaveBeenCalledTimes(1);
   });

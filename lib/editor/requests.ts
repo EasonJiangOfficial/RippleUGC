@@ -97,17 +97,18 @@ export const EDIT_REQUEST_CANCEL_REASON = {
  *   FREE/ADMIN — not paid creator tiers for this feature.
  *
  * ⚠️ THIS MUST BE APPLIED TO THE **EFFECTIVE** PLAN, NEVER THE STORED COLUMN.
- * `lib/ultra/managed.ts` documents why `plan === "ULTRA"` was safely usable as a
- * raw DB predicate: ULTRA is operator-granted and never trial-resolved, so
- * stored ≡ effective FOR ULTRA ONLY. **That equivalence breaks the instant PRO
- * and MAX are added**: 135 of 139 production MAX users are trial-created, and a
- * lapsed trial's stored plan stays `MAX` while `effectivePlan` collapses it to
- * `FREE` (lib/plan.ts). A widened raw-column predicate would therefore hand the
- * marketplace to expired trials. Every caller resolves `effectivePlan(user)`
+ * This list once contained ULTRA, and could be used as a raw DB predicate
+ * BECAUSE of that: ULTRA was operator-granted and never trial-resolved, so
+ * stored ≡ effective held for it. That equivalence NEVER held for PRO and MAX —
+ * 135 of production's 140 MAX rows are trial-created, and a lapsed trial's
+ * stored plan stays `MAX` while `effectivePlan` collapses it to `FREE`
+ * (lib/plan.ts). Now that ULTRA is gone (spec Q17) the list is PRO+MAX only, so
+ * the raw-column reading is simply never safe: a raw predicate here would hand
+ * the marketplace to expired trials. Every caller resolves `effectivePlan(user)`
  * first; `poolEligibleCreatorPreFilter` below exists to make the DB half of that
  * safe as well.
  */
-export const EDIT_REQUEST_ELIGIBLE_PLANS = ["PRO", "MAX", "ULTRA"] as const;
+export const EDIT_REQUEST_ELIGIBLE_PLANS = ["PRO", "MAX"] as const;
 
 export type EditRequestEligiblePlan =
   (typeof EDIT_REQUEST_ELIGIBLE_PLANS)[number];

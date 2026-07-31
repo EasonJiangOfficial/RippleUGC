@@ -1,5 +1,5 @@
 /**
- * ULTRA per-post VA warmup reminders — delayed BullMQ jobs that notify the
+ * Managed-creator per-post VA warmup reminders — delayed BullMQ jobs that notify the
  * assigned VA to warm a creator's accounts before/after each scheduled post.
  *
  * DISTINCT from lib/va/warmup-queue.ts (daily human checklist). The automated
@@ -18,11 +18,6 @@ import {
   emailButton,
 } from "@/lib/email/brand";
 import { escapeHtml } from "@/lib/email/video-card";
-import {
-  EFFECTIVE_PLAN_SELECT,
-  effectivePlan,
-  type EffectivePlanUser,
-} from "@/lib/plan";
 import {
   vaWarmupReminderQueue,
   vaWarmupReminderJobId,
@@ -101,8 +96,9 @@ async function loadPrePostScrollMin(): Promise<number> {
 const POST_WARMUP_REMINDER_SETTLE_MS = 60_000;
 
 /**
- * Schedule pre + post VA reminders for an ULTRA creator's post.
- * No-ops when the creator is not ULTRA or has no VA assigned.
+ * Schedule pre + post VA reminders for a managed creator's post.
+ * No-ops when the creator has no VA assigned (spec Q17: roster MEMBERSHIP is the
+ * gate, not a plan tier — see lib/va/managed-creator.ts).
  *
  * `opts.preLeadMin` — the pre-warmup lead (minutes before the slot) the caller
  * already resolved. When provided it is used VERBATIM so the reminder fires at
@@ -118,12 +114,10 @@ export async function scheduleVaWarmupRemindersForUltraPost(
   now: number = Date.now(),
   opts?: { preLeadMin?: number; postLeadMin?: number },
 ): Promise<void> {
-  const user = await prisma.user.findUnique({
-    where: { id: creatorUserId },
-    select: EFFECTIVE_PLAN_SELECT,
-  });
-  if (!user || effectivePlan(user as EffectivePlanUser) !== "ULTRA") return;
-
+  // MEMBERSHIP, not plan (spec Q17 deleted ULTRA; see lib/va/managed-creator.ts).
+  // The plan lookup that used to precede this is gone: the roster lookup below
+  // IS the gate, and it always was the stricter of the two — a reminder is
+  // addressed to a specific VA, so no assignment means there is nobody to remind.
   const assignment = await prisma.vaAssignment.findUnique({
     where: { creatorUserId },
     select: { vaUserId: true },
@@ -149,12 +143,10 @@ export async function enqueueVaPostWarmupReminderAfterPublish(
   creatorUserId: string,
   now: number = Date.now(),
 ): Promise<void> {
-  const user = await prisma.user.findUnique({
-    where: { id: creatorUserId },
-    select: EFFECTIVE_PLAN_SELECT,
-  });
-  if (!user || effectivePlan(user as EffectivePlanUser) !== "ULTRA") return;
-
+  // MEMBERSHIP, not plan (spec Q17 deleted ULTRA; see lib/va/managed-creator.ts).
+  // The plan lookup that used to precede this is gone: the roster lookup below
+  // IS the gate, and it always was the stricter of the two — a reminder is
+  // addressed to a specific VA, so no assignment means there is nobody to remind.
   const assignment = await prisma.vaAssignment.findUnique({
     where: { creatorUserId },
     select: { vaUserId: true },
@@ -184,7 +176,7 @@ async function loadReminderContext(
       userId: true,
       scheduledAt: true,
       campaign: { select: { name: true } },
-      user: { select: { name: true, ...EFFECTIVE_PLAN_SELECT } },
+      user: { select: { name: true } },
       targets: {
         select: {
           connectedAccount: {
@@ -196,18 +188,15 @@ async function loadReminderContext(
   });
   if (!post) return null;
 
-  // (VA-3) Re-assert the ULTRA entitlement at FIRE time, not just at enqueue. A
-  // delayed reminder can fire minutes/hours after it was scheduled — if the
-  // creator downgraded (or their trial lapsed) in between, VA warmup is no longer
-  // a paid feature and the reminder must NOT go out. effectivePlan() folds in the
-  // trial/Stripe state, so this catches a lapse the raw `plan` column would miss.
-  if (effectivePlan(post.user as EffectivePlanUser) !== "ULTRA") {
-    console.warn(
-      `[va-warmup-reminder] skipping ${postId}: creator ${post.userId} is no longer ULTRA at fire time`,
-    );
-    return null;
-  }
-
+  // (VA-3) Re-assert MEMBERSHIP at FIRE time, not just at enqueue. A delayed
+  // reminder can fire minutes or hours after it was scheduled — if the creator
+  // came OFF the roster in between, there is no VA doing their warmups and the
+  // reminder must not go out.
+  //
+  // This used to re-assert the ULTRA PLAN via effectivePlan(). Spec Q17 deleted
+  // that tier, and the roster lookup immediately below already re-reads the
+  // assignment at fire time, so the fire-time re-check the comment promises is
+  // preserved exactly — it is just spelled as `!assignment` now.
   const assignment = await prisma.vaAssignment.findUnique({
     where: { creatorUserId: post.userId },
     select: {
@@ -215,7 +204,12 @@ async function loadReminderContext(
       va: { select: { email: true, name: true } },
     },
   });
-  if (!assignment) return null;
+  if (!assignment) {
+    console.warn(
+      `[va-warmup-reminder] skipping ${postId}: creator ${post.userId} is no longer on the VA roster at fire time`,
+    );
+    return null;
+  }
 
   const seen = new Set<string>();
   const accounts = post.targets

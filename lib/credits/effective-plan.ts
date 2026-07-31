@@ -46,8 +46,9 @@
  *
  * WORKER BOUNDARY: Prisma + `@/lib/trial-gate` only. Nothing else, ever.
  */
-import type { Plan } from "@prisma/client";
+import type { Plan as DbPlan } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { planTierFromDb, type PlanTier as Plan } from "@/lib/plan-tiers";
 import { needsTrialDecision } from "@/lib/trial-gate";
 import type { PrismaTx } from "./tx";
 
@@ -65,7 +66,8 @@ export const CREDIT_EFFECTIVE_PLAN_SELECT = {
 } as const;
 
 export interface CreditEffectivePlanUser {
-  plan: Plan;
+  /** The RAW column — may still hold the ULTRA tombstone; narrowed on the way out. */
+  plan: DbPlan;
   trialEndsAt: Date | null;
   stripeSubscriptionId: string | null;
   trialDecisionMade: boolean;
@@ -86,7 +88,12 @@ export function resolveEffectivePlan(
   user: CreditEffectivePlanUser,
   now: Date = new Date(),
 ): Plan {
-  if (user.plan === "ADMIN" || user.plan === "ULTRA") return user.plan;
+  // Mirrors `effectivePlan` (lib/plan.ts): narrow the raw column FIRST, so the
+  // ULTRA tombstone spec Q17 left in the Postgres enum resolves to MAX and is
+  // then subject to the trial rules like any other MAX row. ADMIN alone is the
+  // operator tier that passes through untouched.
+  const plan = planTierFromDb(user.plan);
+  if (plan === "ADMIN") return plan;
   if (needsTrialDecision(user, now)) return "FREE";
   // ⚠️ TRUTHINESS, not `!== null` — this line is a MIRROR of `isTrialActive`
   // (lib/plan.ts:123-127), whose body is `if (!trialEndsAt) return false`.
@@ -98,7 +105,7 @@ export function resolveEffectivePlan(
   // 500. A mirror that only matches the original on well-formed input is not a
   // mirror; `needsTrialDecision` above already uses this exact idiom.
   const trialActive = Boolean(user.trialEndsAt) && user.trialEndsAt!.getTime() > now.getTime();
-  return trialActive ? "MAX" : user.plan;
+  return trialActive ? "MAX" : plan;
 }
 
 /**

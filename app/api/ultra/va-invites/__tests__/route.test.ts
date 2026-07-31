@@ -73,7 +73,16 @@ beforeEach(() => {
     session: { user: { role: "CREATOR" } },
     error: null,
   });
-  mockPrisma.user.findUnique.mockResolvedValue({ plan: "ULTRA", name: "Creator", email: "c@test.com" });
+  // ENTITLEMENT, not the deleted ULTRA tier (spec Q17: "I just want to
+  // implement it in Pro and Max"). A paying MAX creator may invite a VA.
+  mockPrisma.user.findUnique.mockResolvedValue({
+    plan: "MAX",
+    trialEndsAt: null,
+    stripeSubscriptionId: "sub_live",
+    trialDecisionMade: true,
+    name: "Creator",
+    email: "c@test.com",
+  });
   mockPrisma.vaAssignment.findUnique.mockResolvedValue(null);
   mockPrisma.vaInvite.findFirst.mockResolvedValue(null); // no same-email dupe
   mockPrisma.vaInvite.count.mockResolvedValue(0); // under the pending cap
@@ -84,8 +93,19 @@ beforeEach(() => {
 });
 
 describe("POST /api/ultra/va-invites", () => {
-  it("rejects non-ULTRA creators", async () => {
-    mockPrisma.user.findUnique.mockResolvedValue({ plan: "MAX", name: "Creator", email: "c@test.com" });
+  it("rejects a creator whose EFFECTIVE plan is below Pro", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      // A LAPSED trial: the column still reads MAX (registration never
+      // auto-downgrades) but `effectivePlan` resolves FREE. This is the case a
+      // RAW-column gate would wrongly admit — 135 of production's 140 MAX rows
+      // are trial-created.
+      plan: "MAX",
+      trialEndsAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+      name: "Creator",
+      email: "c@test.com",
+    });
     const res = await POST(postReq({ email: "va@test.com" }));
     expect(res.status).toBe(403);
     expect(mockPrisma.vaInvite.create).not.toHaveBeenCalled();
@@ -340,8 +360,19 @@ describe("GET /api/ultra/va-invites", () => {
     expect(select.tokenHash).toBeUndefined();
   });
 
-  it("rejects non-ULTRA creators", async () => {
-    mockPrisma.user.findUnique.mockResolvedValue({ plan: "PRO", name: "Creator", email: "c@test.com" });
+  it("rejects a creator whose EFFECTIVE plan is below Pro", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      // A LAPSED trial: the column still reads MAX (registration never
+      // auto-downgrades) but `effectivePlan` resolves FREE. This is the case a
+      // RAW-column gate would wrongly admit — 135 of production's 140 MAX rows
+      // are trial-created.
+      plan: "MAX",
+      trialEndsAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+      name: "Creator",
+      email: "c@test.com",
+    });
     const res = await GET();
     expect(res.status).toBe(403);
   });
@@ -369,8 +400,19 @@ describe("DELETE /api/ultra/va-invites (revoke)", () => {
     expect(mockPrisma.vaInvite.deleteMany).not.toHaveBeenCalled();
   });
 
-  it("rejects non-ULTRA creators", async () => {
-    mockPrisma.user.findUnique.mockResolvedValue({ plan: "MAX", name: "Creator", email: "c@test.com" });
+  it("rejects a creator whose EFFECTIVE plan is below Pro", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      // A LAPSED trial: the column still reads MAX (registration never
+      // auto-downgrades) but `effectivePlan` resolves FREE. This is the case a
+      // RAW-column gate would wrongly admit — 135 of production's 140 MAX rows
+      // are trial-created.
+      plan: "MAX",
+      trialEndsAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+      name: "Creator",
+      email: "c@test.com",
+    });
     const res = await DELETE(deleteReq({ inviteId: "inv1" }));
     expect(res.status).toBe(403);
     expect(mockPrisma.vaInvite.deleteMany).not.toHaveBeenCalled();

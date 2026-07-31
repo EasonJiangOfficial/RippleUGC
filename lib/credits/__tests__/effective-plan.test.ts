@@ -31,6 +31,10 @@ const NOW = new Date("2026-07-31T12:00:00.000Z");
 const PAST = new Date("2026-07-01T00:00:00.000Z");
 const FUTURE = new Date("2026-08-30T00:00:00.000Z");
 
+// Every plan the DB column can hold, INCLUDING the ULTRA tombstone: spec Q17
+// deleted the tier from the application, but Postgres has no
+// `ALTER TYPE ... DROP VALUE`, so the label survives in the physical enum and a
+// residual row is exactly the input this mirror must not diverge on.
 const ALL_PLANS: readonly Plan[] = ["FREE", "LITE", "PRO", "MAX", "ULTRA", "ADMIN"];
 const TRIAL_ENDS: readonly (Date | null)[] = [null, PAST, FUTURE, NOW];
 const SUBSCRIPTIONS: readonly (string | null)[] = [null, "sub_live_1", "admin-override"];
@@ -99,7 +103,10 @@ describe("lib/credits/effective-plan mirrors lib/plan.ts exactly", () => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
     const outcomes = new Set(matrix().map((u) => resolveEffectivePlan(u, NOW)));
-    expect([...outcomes].sort()).toEqual(["ADMIN", "FREE", "LITE", "MAX", "PRO", "ULTRA"]);
+    // "ULTRA" is absent from the OUTCOMES even though it is present in the
+    // INPUTS — the tombstone narrows to MAX at the boundary and can never be
+    // returned. That asymmetry is the assertion, not an omission.
+    expect([...outcomes].sort()).toEqual(["ADMIN", "FREE", "LITE", "MAX", "PRO"]);
   });
 });
 
@@ -149,17 +156,32 @@ describe("the specific cases that make this rule load-bearing for billing", () =
     ).toBe("PRO");
   });
 
-  it.each(["ADMIN", "ULTRA"] as const)(
-    "%s passes through untouched — operator-granted tiers are never trial-gated",
-    (plan) => {
-      expect(
-        resolveEffectivePlan(
-          { plan, trialEndsAt: PAST, stripeSubscriptionId: null, trialDecisionMade: false },
-          NOW,
-        ),
-      ).toBe(plan);
-    },
-  );
+  it("ADMIN passes through untouched — the operator tier is never trial-gated", () => {
+    expect(
+      resolveEffectivePlan(
+        { plan: "ADMIN", trialEndsAt: PAST, stripeSubscriptionId: null, trialDecisionMade: false },
+        NOW,
+      ),
+    ).toBe("ADMIN");
+  });
+
+  it("a residual ULTRA row is NOT trial-exempt — it folds to MAX and then obeys the trial rule", () => {
+    // ⚠️ This is the behaviour change spec Q17 introduced, and the reason the
+    // migration stamps `stripeSubscriptionId = 'admin-override'` BEFORE flipping
+    // the plan. ULTRA used to short-circuit ahead of the trial branch; now it
+    // narrows to MAX first, so a lapsed undecided trial with no subscription
+    // resolves to FREE. With the sentinel the same row keeps MAX.
+    const lapsed = { trialEndsAt: PAST, trialDecisionMade: false } as const;
+    expect(
+      resolveEffectivePlan({ plan: "ULTRA", ...lapsed, stripeSubscriptionId: null }, NOW),
+    ).toBe("FREE");
+    expect(
+      resolveEffectivePlan(
+        { plan: "ULTRA", ...lapsed, stripeSubscriptionId: "admin-override" },
+        NOW,
+      ),
+    ).toBe("MAX");
+  });
 });
 
 describe("MIRROR FIDELITY — an ABSENT trialEndsAt behaves like a null one", () => {

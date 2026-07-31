@@ -18,6 +18,12 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import {
+  EFFECTIVE_PLAN_SELECT,
+  effectivePlan,
+  isProTierPlan,
+  type EffectivePlanUser,
+} from "@/lib/plan";
 import { enqueueEmail } from "@/lib/email/outbox";
 import {
   buildVaInviteEmail,
@@ -69,13 +75,17 @@ async function requireUltraCreator(userId: string, role: string | undefined) {
       { status: 403 },
     );
   }
+  // ENTITLEMENT (spec Q17: "I just want to implement it in Pro and Max"). This
+  // is an ADMISSION surface — accepting the invite CREATES the VaAssignment —
+  // so it cannot key on membership without being circular. Resolved, never the
+  // raw column: a lapsed MAX trial still stores MAX.
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { plan: true, name: true, email: true },
+    select: { name: true, email: true, ...EFFECTIVE_PLAN_SELECT },
   });
-  if (!user || user.plan !== "ULTRA") {
+  if (!user || !isProTierPlan(effectivePlan(user as EffectivePlanUser))) {
     return NextResponse.json(
-      { error: "Ultra plan required to invite a VA" },
+      { error: "A Pro or Max plan is required to invite a VA" },
       { status: 403 },
     );
   }

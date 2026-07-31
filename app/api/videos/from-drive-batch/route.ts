@@ -17,6 +17,10 @@ import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
 import { scheduleVaWarmupRemindersForUltraPost } from "@/lib/va/warmup-reminder";
 import { canCreatePost, incrementPostUsage, requireProUser, effectivePlan, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
+import {
+  MANAGED_CREATOR_SELECT,
+  type ManagedCreator,
+} from "@/lib/va/managed-creator";
 import { createManagedUltraPost, isVaGridManaged } from "@/lib/ultra/snap-schedule";
 import { mintWarmupTasks } from "@/lib/ultra/dispatch-effects";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -174,11 +178,15 @@ export async function POST(req: NextRequest) {
   const { files } = parsed.data;
   const results: BatchResult[] = [];
 
-  // Inc 5b: load the creator's effective plan ONCE — used to gate the ULTRA
-  // VA-grid snap per file. Non-ULTRA keeps the raw client time byte-for-byte.
+  // Inc 5b: load the creator ONCE — the effective plan drives limit checks and
+  // roster membership gates the VA-grid snap per file. An unrostered creator
+  // keeps the raw client time byte-for-byte.
   const planUser = await prisma.user.findUnique({
     where: { id: userId! },
-    select: EFFECTIVE_PLAN_SELECT,
+    // Both the effective PLAN (credit/limit checks) and roster MEMBERSHIP (the
+    // VA-grid snap) are read off this row — two different questions since spec
+    // Q17; see lib/va/managed-creator.ts.
+    select: { ...EFFECTIVE_PLAN_SELECT, ...MANAGED_CREATOR_SELECT } as const,
   });
 
   for (const file of files) {
@@ -357,12 +365,12 @@ export async function POST(req: NextRequest) {
         continue;
       }
 
-      // Inc 5b/9 — VAs never choose posting times. An ULTRA-managed brand row is
+      // Inc 5b/9 — VAs never choose posting times. A ROSTERED creator's row is
       // SNAPPED to the VA grid inside an advisory-locked create tx below, so two
       // concurrent Drive imports for the same VA can't land on the same slot. The
       // Drive download/upload runs BEFORE that lock (never hold the lock across
-      // network I/O). Non-ULTRA (and ULTRA own/community) files keep the raw time.
-      const managed = isVaGridManaged(planUser as EffectivePlanUser | null, campaign);
+      // network I/O). An unrostered creator's files keep the raw time.
+      const managed = isVaGridManaged(planUser as ManagedCreator | null, campaign);
 
       // Too-SOON floor — NON-managed (client-time) path ONLY. PR #719 gated this
       // on the manual create path (app/api/posts/route.ts); the batch path never

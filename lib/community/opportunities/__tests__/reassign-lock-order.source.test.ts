@@ -94,14 +94,22 @@ describe("J7 reassign route — DELETE-FIRST statement ordering", () => {
     ).toBe(-1);
   });
 
-  it("(J9-c) the brand flip is an ATOMIC eligibility CAS scoped to plan:ULTRA role:CREATOR — not a bare update (a concurrent downgrade rolls the reassign back)", () => {
+  it("(J9-c) the brand flip is an ATOMIC eligibility CAS scoped to ROSTER MEMBERSHIP + role:CREATOR — not a bare update (a concurrent de-rostering rolls the reassign back)", () => {
     // The authoritative guard is the WHERE on the write itself, so the token must
-    // be updateMany AND its where-clause must carry the plan/role predicate.
+    // be updateMany AND its where-clause must carry the membership/role
+    // predicate. Spec Q17 deleted the ULTRA tier this used to spell literally;
+    // the predicate is now spread from the shared `MANAGED_CREATOR_WHERE`
+    // constant, which is ALSO what makes it un-drifted from every other roster
+    // gate — so the source token to look for is the constant, not a literal.
     expect(iUserUpdate).toBeGreaterThan(-1);
     expect(code).not.toMatch(/tx\.user\.update\(\{/);
     const casRegion = code.slice(iUserUpdate, iUpsert > -1 ? iUpsert : undefined);
-    expect(casRegion).toMatch(/plan:\s*"ULTRA"/);
+    expect(casRegion).toMatch(/\.\.\.MANAGED_CREATOR_WHERE/);
     expect(casRegion).toMatch(/role:\s*"CREATOR"/);
+    // …and the constant is genuinely imported, not a same-named local.
+    expect(code).toMatch(
+      /import\s*\{[^}]*MANAGED_CREATOR_WHERE[^}]*\}\s*from\s*"@\/lib\/va\/managed-creator"/,
+    );
   });
 
   it("(J9-b) the reassign tx carries an explicit timeout compatible with the 60s lock hold (so it can wait the lifecycle lock out instead of dying P2028 at 5s)", () => {

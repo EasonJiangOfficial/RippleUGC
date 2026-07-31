@@ -133,6 +133,10 @@ vi.mock("@/lib/prisma", () => ({
       findUnique: (args: unknown) => scheduledPostFindUniqueMock(args),
       delete: (args: unknown) => scheduledPostDeleteMock(args),
     },
+    // See the lib/plan mock note below: the VA-warmup reminder now reads the
+    // roster relation directly, so this delegate must exist. Null = unrostered,
+    // which is every creator in this suite.
+    vaAssignment: { findUnique: async () => null },
     video: {
       findFirst: (args: unknown) => videoFindFirstMock(args),
       delete: (args: unknown) => videoDeleteMock(args),
@@ -202,12 +206,14 @@ vi.mock("@/lib/plan", () => ({
   // The reschedule path selects the creator's effective plan to decide whether
   // the row is VA-grid managed (D1).
   EFFECTIVE_PLAN_SELECT: {},
-  // scheduleVaWarmupRemindersForUltraPost (lib/va/warmup-reminder.ts:124) reads
-  // the creator's effective plan and no-ops for non-ULTRA creators. Every post
-  // in this suite is a plain (non-managed, non-ULTRA) creator whose user row
-  // carries no plan field, so resolve to the stored plan (defaulting FREE) —
-  // never ULTRA — and the warmup path returns before touching the vaAssignment
-  // delegate (which this prisma mock intentionally does not model).
+  // ⚠️ Spec Q17 changed how the VA-warmup reminder no-ops for these rows.
+  // `scheduleVaWarmupRemindersForUltraPost` used to read the creator's
+  // effective plan FIRST and return early for a non-ULTRA creator, so the
+  // vaAssignment delegate was never touched and this mock did not model it.
+  // The plan lookup is gone (the roster query was always the stricter gate), so
+  // the helper now goes straight to `prisma.vaAssignment.findUnique` — which
+  // this file's prisma mock therefore has to answer (it resolves null: every
+  // post in this suite belongs to a plain, unrostered creator).
   effectivePlan: (user: { plan?: string } | null | undefined) =>
     user?.plan ?? "FREE",
 }));

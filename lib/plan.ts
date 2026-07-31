@@ -5,11 +5,11 @@
  *
  * ORG-STAFF PARITY (#179): Editor/VA team seats are authorized by
  * `BrandTeamMember` rows (see lib/editor/session.ts, lib/va/session.ts) —
- * never by `User.plan === ULTRA`. Coaching accounts provisioned for staff
+ * never by the creator's plan tier. Coaching accounts provisioned for staff
  * (`User.isCoachingAccount`) stay on FREE with no trial gate; their org role
  * grants workspace access independently of creator plan tiers.
  */
-import type { PrismaClient } from "@prisma/client";
+import type { Plan as PrismaPlan, PrismaClient } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 
@@ -21,6 +21,7 @@ import {
   PLAN_LIMITS as MARKETED_PLAN_LIMITS,
   type PlanLimit,
 } from "@/lib/plan-features";
+import { planTierFromDb } from "@/lib/plan-tiers";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { planForPriceId, stripe } from "@/lib/stripe";
@@ -42,6 +43,18 @@ import { needsTrialDecision } from "@/lib/trial-gate";
  */
 export type { PlanTier } from "@/lib/plan-tiers";
 export type Plan = import("@/lib/plan-tiers").PlanTier;
+
+/**
+ * The RAW database plan — the Prisma enum, which still carries the `ULTRA`
+ * tombstone that spec Q17 removed from the product (see lib/plan-tiers.ts).
+ *
+ * Re-exported here so the many modules that already import plan types from this
+ * module can name "what the column can hold" without reaching for
+ * `@prisma/client` directly. Anything holding one of these should narrow with
+ * {@link planTierFromDb} (or pass it through {@link effectivePlan}, which
+ * narrows on the way out) before branching on it.
+ */
+export type DbPlan = PrismaPlan;
 
 /**
  * Sentinel `stripeSubscriptionId` written by the admin PATCH route when an
@@ -103,20 +116,20 @@ export const PLAN_LIMITS = {
    *
    * STILL UNREACHABLE TODAY, by three independent facts, and this matters for
    * how much risk this row carries:
-   *   1. `planForPriceId` (lib/stripe.ts) returns only PRO | MAX | ULTRA | null
-   *      — there is no LITE Stripe price id, so no checkout can produce LITE.
-   *   2. The admin PATCH route's plan enum (app/api/admin/route.ts:436) does not
+   *   1. `planForPriceId` (lib/stripe.ts) returns only PRO | MAX | null — there
+   *      is no LITE Stripe price id, so no checkout can produce LITE.
+   *   2. The admin PATCH route's plan enum (app/api/admin/route.ts) does not
    *      offer LITE.
    *   3. ⚠️ `LITE` IS NOT IN THE PRODUCTION DATABASE'S `Plan` ENUM YET (verified
-   *      read-only against pg_enum on 2026-07-30: FREE, PRO, ULTRA, ADMIN, MAX).
-   *      It exists in schema.prisma and in the generated client on this branch
-   *      only. Writing `plan = 'LITE'` against production TODAY would fail at the
-   *      database. The migration must land before any of this is reachable.
+   *      read-only against pg_enum on 2026-07-31; the physical type still holds
+   *      exactly the five legacy labels and no LITE). It exists in
+   *      schema.prisma and in the generated client on this branch only. Writing
+   *      `plan = 'LITE'` against production TODAY would fail at the database.
+   *      The migration must land before any of this is reachable.
    */
   LITE: MARKETED_PLAN_LIMITS.lite,
   PRO: MARKETED_PLAN_LIMITS.pro,
   MAX: MARKETED_PLAN_LIMITS.max,
-  ULTRA: MARKETED_PLAN_LIMITS.ultra,
   ADMIN: ADMIN_LIMIT,
 } as const satisfies Record<Plan, PlanLimit>;
 
@@ -134,7 +147,15 @@ function isTrialActive(trialEndsAt: Date | null): boolean {
  * and could wrongly downgrade a PAYING user.
  */
 export interface EffectivePlanUser {
-  plan: Plan;
+  /**
+   * The RAW column value, not a narrowed {@link Plan}. Typed as the Prisma enum
+   * on purpose: every caller feeds this straight out of `prisma.user.findX`, and
+   * the column can still legally hold the `ULTRA` tombstone (spec Q17). Making
+   * callers pre-narrow would have pushed a `planTierFromDb` call to ~30 sites;
+   * narrowing HERE, inside `effectivePlan`, keeps the tombstone contained to the
+   * one function whose entire job is resolving a plan.
+   */
+  plan: DbPlan;
   trialEndsAt: Date | null;
   stripeSubscriptionId: string | null;
   trialDecisionMade: boolean;
@@ -148,9 +169,16 @@ export const EFFECTIVE_PLAN_SELECT = {
 } as const;
 
 export function effectivePlan(user: EffectivePlanUser): Plan {
-  // ADMIN + ULTRA are operator-granted tiers, never trial-downgraded — pass them
-  // through as-is (ULTRA is apply-approved, not a Stripe self-serve plan).
-  if (user.plan === "ADMIN" || user.plan === "ULTRA") return user.plan;
+  // THE NARROWING BOUNDARY (spec Q17). `user.plan` is the raw column and may
+  // still hold the ULTRA tombstone; `plan` is the app-level tier and cannot.
+  // Everything below — and every caller — sees only the narrowed value, which
+  // is what makes `=== "ULTRA"` a compile error across the rest of the tree.
+  const plan = planTierFromDb(user.plan);
+  // ADMIN is an operator-granted tier, never trial-downgraded — pass it through
+  // as-is. (ULTRA used to be passed through here too, for the same reason; the
+  // tier no longer exists and a residual ULTRA row now resolves to MAX above,
+  // where the trial rules below apply to it exactly as they do to any MAX row.)
+  if (plan === "ADMIN") return plan;
   // Registration sets plan="MAX" and it is NEVER auto-downgraded, so without
   // this an expired trial would fall through to `user.plan` (= "MAX") and keep
   // free MAX access everywhere (every gate keys off effectivePlan). A user who
@@ -158,17 +186,21 @@ export function effectivePlan(user: EffectivePlanUser): Plan {
   // defaulted to FREE; paying restores MAX (Stripe `activatePro` writes the
   // plan + sets trialDecisionMade). Active trials still resolve to MAX below.
   if (needsTrialDecision(user)) return "FREE";
-  return isTrialActive(user.trialEndsAt) ? "MAX" : user.plan;
+  return isTrialActive(user.trialEndsAt) ? "MAX" : plan;
 }
 
 /**
  * The tiers that unlock a marketed MAX-level feature. ADMIN counts as allowed
- * (unlimited operator tier); ULTRA is above MAX. Single source of truth for the
- * "MAX or better" membership test used by session-based (requireMaxUser) and
- * sessionless (e.g. the shared-feedback poster) gates alike, so the set can
- * never drift between call sites.
+ * (unlimited operator tier). Single source of truth for the "MAX or better"
+ * membership test used by session-based (requireMaxUser) and sessionless (e.g.
+ * the shared-feedback poster) gates alike, so the set can never drift between
+ * call sites.
+ *
+ * ULTRA used to sit above MAX in this list. Spec Q17 deleted the tier, and a
+ * residual ULTRA row now resolves to MAX through `effectivePlan`, so it is still
+ * admitted here — by the MAX entry, which is the correct reason.
  */
-export const MAX_TIER_PLANS: readonly Plan[] = ["MAX", "ULTRA", "ADMIN"];
+export const MAX_TIER_PLANS: readonly Plan[] = ["MAX", "ADMIN"];
 
 /** True when an already-resolved effective plan may use a MAX-tier feature. */
 export function isMaxTierPlan(plan: Plan): boolean {
@@ -182,7 +214,7 @@ export function isMaxTierPlan(plan: Plan): boolean {
  * every tick) tests membership against the same list the creation-time route
  * guard uses, and the two can never drift out of sync.
  */
-export const PRO_TIER_PLANS: readonly Plan[] = ["PRO", "MAX", "ULTRA", "ADMIN"];
+export const PRO_TIER_PLANS: readonly Plan[] = ["PRO", "MAX", "ADMIN"];
 
 /** True when an already-resolved effective plan may use a Pro-tier feature. */
 export function isProTierPlan(plan: Plan): boolean {
@@ -434,10 +466,14 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
   const expectedPlan = user.plan;
 
   if (user.plan === "ADMIN") return { success: true };
-  // ULTRA mirrors the webhook policy: operator-granted, Stripe state never
-  // drives it. An Ultra creator holding a legacy real PRO/MAX sub must not be
-  // clobbered back by this sync (agent-flagged residual of the webhook fix).
-  if (user.plan === "ULTRA") return { success: true };
+  // (An ULTRA bypass used to sit here, mirroring the webhook's `preserveUltra`:
+  // ULTRA was operator-granted so Stripe state must never drive it. Spec Q17 §2
+  // deleted the tier and calls that guard dead code — verified 0 ULTRA rows in
+  // production. A residual ULTRA row is migrated to MAX by
+  // 20260731140000_delete_ultra_plan_tier, which also stamps the
+  // `admin-override` sentinel so the MAX branch below still short-circuits it
+  // exactly the way the ULTRA branch used to.)
+  //
   // A FREE user with NO Stripe customer record has genuinely nothing to sync.
   // But a FREE user WITH a stripeCustomerId may have a real active subscription
   // we missed (dropped/delayed checkout webhook) — fall through to the active-sub
@@ -706,7 +742,7 @@ export async function requireMaxUser(): Promise<{
   userId: string | null;
   error: NextResponse | null;
 }> {
-  return requirePlanAccess(["MAX", "ULTRA", "ADMIN"], "Max");
+  return requirePlanAccess(MAX_TIER_PLANS, "Max");
 }
 
 async function redirectIfMissingAccess(allowedPlans: readonly Plan[]): Promise<void> {
@@ -738,11 +774,11 @@ async function redirectIfMissingAccess(allowedPlans: readonly Plan[]): Promise<v
 }
 
 export async function redirectIfNotPro(): Promise<void> {
-  await redirectIfMissingAccess(["PRO", "MAX", "ULTRA", "ADMIN"]);
+  await redirectIfMissingAccess(PRO_TIER_PLANS);
 }
 
 export async function redirectIfNotMax(): Promise<void> {
-  await redirectIfMissingAccess(["MAX", "ULTRA", "ADMIN"]);
+  await redirectIfMissingAccess(MAX_TIER_PLANS);
 }
 
 /** Returns the user's current plan status — used by the frontend. */
@@ -757,6 +793,11 @@ export async function getPlanStatus(userId: string) {
       trialCampaignsUsed: true,
       trialDecisionMade: true,
       stripeSubscriptionId: true,
+      // MEMBERSHIP, not entitlement. `isVaManaged` below is the staff-fulfilment
+      // roster flag that replaced the old `isUltra` plan flag (spec Q17 deleted
+      // the tier). `VaAssignment.creatorUserId` is @unique, so this optional
+      // to-one relation is present exactly when the creator is on the roster.
+      managedByVa: { select: { id: true } },
     },
   });
   if (!user) return null;
@@ -769,18 +810,25 @@ export async function getPlanStatus(userId: string) {
     ? Math.max(0, Math.ceil((trialEndsAt! - now) / (1000 * 60 * 60 * 24)))
     : 0;
 
-  const dbPlan = user.plan as Plan;
   const plan = effectivePlan({
-    plan: dbPlan,
+    plan: user.plan,
     trialEndsAt: user.trialEndsAt,
     stripeSubscriptionId: user.stripeSubscriptionId,
     trialDecisionMade: user.trialDecisionMade,
   });
   const isAdmin = plan === "ADMIN";
-  const isUltra = plan === "ULTRA";
-  // ULTRA sits above MAX, so it unlocks every Pro + Max gate.
-  const isPro = plan === "PRO" || plan === "MAX" || isUltra || isAdmin;
-  const isMax = plan === "MAX" || isUltra || isAdmin;
+  /**
+   * Is this creator on the VA staff-fulfilment roster? Replaces the old
+   * `isUltra` PLAN flag (spec Q17 deleted ULTRA). Deliberately a MEMBERSHIP
+   * question: the surfaces that read it — the Drive READY-folder field on the
+   * create page, chiefly — are only meaningful for a creator a VA is actually
+   * filling for, which was never true of the whole tier and is now not a tier
+   * at all. Every PRO/MAX creator gets the ULTRA *entitlements* (isPro/isMax);
+   * only rostered creators get the staff-fulfilment UI.
+   */
+  const isVaManaged = user.managedByVa !== null;
+  const isPro = plan === "PRO" || plan === "MAX" || isAdmin;
+  const isMax = plan === "MAX" || isAdmin;
   const trialUser = isTrialing && !user.stripeSubscriptionId;
   const limits = PLAN_LIMITS[plan];
   const postsToday = await countPostsCreatedToday(userId);
@@ -827,7 +875,7 @@ export async function getPlanStatus(userId: string) {
     planExpiresAt: user.planExpiresAt,
     isPro,
     isMax,
-    isUltra,
+    isVaManaged,
     isAdmin,
     trialUser,
     trialDecisionMade: user.trialDecisionMade,
@@ -890,16 +938,14 @@ export function impersonationViewPlanStatus() {
     planExpiresAt: null,
     isPro: true,
     isMax: true,
-    // A leader "viewing as" a creator is never an Ultra creator themselves —
-    // the view is read-only (middleware blocks non-GET), so failing closed to
-    // the non-Ultra rendering path (e.g. hiding the Drive READY-folder field)
-    // is correct. Explicit `false` rather than omitted: an absent field here
-    // reads as `undefined`, which happens to coerce the same way today, but a
-    // future strict consumer (`data.isUltra === true` instead of truthy-check)
-    // would silently misbehave on an omitted key. See isUltraCreator()
-    // (lib/drive/va-working-hours.ts) for the source-of-truth comparison this
-    // mirrors (`plan === "ULTRA"`).
-    isUltra: false,
+    // A leader "viewing as" a creator is never themselves on the VA fulfilment
+    // roster — the view is read-only (middleware blocks non-GET), so failing
+    // closed to the unmanaged rendering path (e.g. hiding the Drive READY-folder
+    // field) is correct. Explicit `false` rather than omitted: an absent field
+    // here reads as `undefined`, which happens to coerce the same way today, but
+    // a future strict consumer (`data.isVaManaged === true` instead of a
+    // truthy-check) would silently misbehave on an omitted key.
+    isVaManaged: false,
     isAdmin: false,
     // Not a real trial — a leader viewing-as is not on a creator trial. Leaving
     // these false avoids the Sidebar rendering trial countdown CTAs over the

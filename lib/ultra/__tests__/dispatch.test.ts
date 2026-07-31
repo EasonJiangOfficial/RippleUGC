@@ -206,13 +206,8 @@ function guardRow() {
     // editorState DONE) so the Inc 9 footage-readiness guard passes.
     creativePhase: "FEEDBACK",
     editorState: "DONE",
-    // effectivePlan(user) === "ULTRA"
-    user: {
-      plan: "ULTRA",
-      trialEndsAt: null,
-      stripeSubscriptionId: null,
-      trialDecisionMade: true,
-    },
+    // ROSTERED creator (spec Q17: dispatch gates on MEMBERSHIP, not the plan).
+    user: { managedByVa: { id: "va-assignment-1" } },
     // isBrandSponsoredCampaign(campaign) === true
     campaign: { brandId: "brand-1", brand: { orgType: "BRAND" } },
   };

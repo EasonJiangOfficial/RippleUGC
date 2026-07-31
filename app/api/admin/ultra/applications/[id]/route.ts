@@ -1,12 +1,26 @@
 /**
  * PATCH /api/admin/ultra/applications/[id] — approve / reject / waitlist.
  *
- * Approve also CANCELS the creator's legacy PRO/MAX Stripe subscription
- * (Inc 9 — an Ultra creator must not keep double-paying a self-serve tier).
- * The Stripe call runs AFTER the DB transaction commits and OUTSIDE any
- * transaction: a Stripe outage must never block or roll back the approval.
- * On cancel failure we alert admins and still approve — billing cleanup is
- * manual then.
+ * ═══ WHAT APPROVE DOES, AND WHAT IT STOPPED DOING (spec Q17) ═══════════════
+ * Approve attaches the creator to the Ripple PLATFORM org, which is what makes
+ * them assignable to platform VAs and editors. It does NOT touch their plan and
+ * it does NOT touch their billing.
+ *
+ * It used to do both, and both are gone for the same reason. The flow was built
+ * when approval MOVED the creator onto the ULTRA tier: it wrote
+ * `plan: "ULTRA"`, then CANCELLED their legacy PRO/MAX Stripe subscription
+ * because ULTRA replaced what they were paying for. Spec Q17 deleted that tier
+ * and re-implemented its entitlements in PRO and MAX — so the creator's PRO/MAX
+ * subscription is now precisely what pays for the managed service, and
+ * cancelling it on approval would cancel a paying customer's subscription and
+ * strip the entitlements the approval was meant to grant.
+ *
+ * ⛔ Do not "restore" the cancel. There is no longer a tier for it to hand the
+ * customer over to.
+ *
+ * Admission to the fulfilment ROSTER remains a separate, explicit admin action
+ * (POST /api/admin/ultra/va-assignments) — membership is what gates the managed
+ * chain now; see lib/va/managed-creator.ts.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma, type UltraApplicationStatus } from "@prisma/client";
@@ -17,8 +31,6 @@ import { acquireCreatorLifecycleLock } from "@/lib/creator-lifecycle-lock";
 import { isRetryableTxConflict } from "@/lib/db/tx-conflict";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
-import { notifyAdminsInApp } from "@/lib/notify-admins";
-import { cancelLegacyStripeSubscription } from "@/lib/ultra/cancel-legacy-subscription";
 import { getOrCreatePlatformOrg } from "@/lib/platform-org";
 import { sendUltraApplicationEmail, type UltraApplicationDecision } from "@/lib/email/ultra-application";
 
@@ -96,7 +108,9 @@ export async function PATCH(
   // parks apps there — with a PENDING-only claim those rows would 409 forever
   // (this PATCH is the only plan:"ULTRA" write path). The waitlist action
   // keeps claiming from PENDING only, so waitlisting a WAITLISTED (or
-  // decided) app stays an idempotent 409 no-op.
+  // decided) app stays an idempotent 409 no-op. (This PATCH used to be the
+  // ONLY plan-write path for the managed tier; spec Q17 deleted the tier and
+  // with it that write — approve now only attaches the platform org.)
   const claimableStatuses: UltraApplicationStatus[] =
     parsed.data.action === "waitlist"
       ? ["PENDING"]
@@ -106,19 +120,8 @@ export async function PATCH(
   // compare-and-set on the pre-decision statuses via updateMany: exactly
   // one caller flips pre-decision → decided (count 1); a double-click /
   // concurrent approve finds count 0 and is a no-op. This is what stops the
-  // Stripe cancel from running twice and the decision email from being
-  // re-sent. The winning claim also returns the user's POST-CLAIM billing
-  // pointers (read inside the same tx off the plan flip) so the cancel below
-  // acts on fresh state, not the pre-transaction snapshot.
-  let claim:
-    | { claimed: false }
-    | {
-        claimed: true;
-        billing: {
-          stripeCustomerId: string | null;
-          stripeSubscriptionId: string | null;
-        } | null;
-      };
+  // decision email from being re-sent.
+  let claim: { claimed: false } | { claimed: true };
   try {
     claim = await prisma.$transaction(
       async (tx) => {
@@ -158,22 +161,19 @@ export async function PATCH(
         if (count === 0) return { claimed: false as const };
 
         if (parsed.data.action === "approve") {
-          // Membership upsert + brandId stamp — guarded by the advisory lock taken
-          // above (BEFORE the CAS), so they can't interleave with a concurrent
-          // reassign/delete of the same creator and leave a stale cross-org
-          // membership (the J8-1 class).
-          const updated = await tx.user.update({
-            where: { id: application.userId },
-            data: { plan: "ULTRA", trialDecisionMade: true },
-            select: { stripeCustomerId: true, stripeSubscriptionId: true },
-          });
-
-          // Attach the freshly-approved Ultra creator to the Ripple PLATFORM org,
-          // ATOMICALLY with the approval (same claim tx). Ultra creators are
-          // Ripple's managed clients, so they belong to the platform org — this is
+          // The `plan: "ULTRA"` write that used to open this block is GONE — see
+          // the module header. The approvee keeps whatever tier they are paying
+          // for; approval grants ORG ATTACHMENT, not a plan.
+          //
+          // Attach the freshly-approved creator to the Ripple PLATFORM org,
+          // ATOMICALLY with the approval (same claim tx). Managed creators are
+          // Ripple's own clients, so they belong to the platform org — this is
           // what makes them assignable to platform VAs/editors with no extra admin
-          // step. The membership upsert is idempotent. getOrCreatePlatformOrg
-          // lazily creates the org if needed.
+          // step. Guarded by the advisory lock taken above (BEFORE the CAS), so it
+          // can't interleave with a concurrent reassign/delete of the same creator
+          // and leave a stale cross-org membership (the J8-1 class). The
+          // membership upsert is idempotent. getOrCreatePlatformOrg lazily creates
+          // the org if needed.
           const platformOrg = await getOrCreatePlatformOrg(tx);
           await tx.brandMembership.upsert({
             where: {
@@ -197,9 +197,9 @@ export async function PATCH(
             data: { brandId: platformOrg.id },
           });
 
-          return { claimed: true as const, billing: updated };
+          return { claimed: true as const };
         }
-        return { claimed: true as const, billing: null };
+        return { claimed: true as const };
       },
       // (J10-1) Explicit tx budget: the approve branch's lifecycle lock can BLOCK
       // behind a concurrent account-delete of the same creator holding the SAME
@@ -257,99 +257,20 @@ export async function PATCH(
     );
   }
 
-  // Legacy-sub cancel runs AFTER the transaction commits and OUTSIDE any
-  // transaction (hard rail): the plan is already ULTRA at this point and a
-  // Stripe failure must never block the approval.
-  if (parsed.data.action === "approve") {
-    // Post-claim billing pointers (read inside the winning tx). Only the claim
-    // winner reaches here, so the cancel runs exactly once on fresh data.
-    const stripeCustomerId = claim.billing?.stripeCustomerId ?? null;
-    const stripeSubscriptionId = claim.billing?.stripeSubscriptionId ?? null;
+  // ═══ THE LEGACY-SUB CANCEL USED TO RUN HERE — DELETED (spec Q17) ═════════
+  // It cancelled the approvee's PRO/MAX Stripe subscription after the claim
+  // committed, because approval moved them onto ULTRA and holding both would
+  // have double-billed them. With ULTRA deleted and its entitlements
+  // implemented in PRO and MAX, that subscription is exactly what the creator
+  // now pays for the managed service WITH — cancelling it would strip the
+  // entitlement the approval grants and end a paying customer's subscription.
+  //
+  // Gone with it: the post-cancel billing-pointer cleanup, the FOUND-NOTHING
+  // WARN, the cancel-failure CRITICAL alert, and the admin in-app notice. All
+  // four existed only to make the cancel safe. `ULTRA_LEGACY_SUB_CANCEL_FAILED`
+  // is retained in the alert registry as a tombstone so historical Alert rows
+  // still resolve; nothing raises it any more.
 
-    const cancelResult = await cancelLegacyStripeSubscription({
-      userId: application.userId,
-      stripeCustomerId,
-      stripeSubscriptionId,
-    });
-
-    if (cancelResult.ok) {
-      // Guarded cleanup: clear the legacy billing pointers ONLY where the
-      // stored sub id is one we actually canceled — a concurrent webhook that
-      // already moved the row wins (updateMany matches 0 rows). The plan is
-      // deliberately untouched; the webhook's `customer.subscription.deleted`
-      // replay for this cancel is a no-op (deactivatePro pins plan PRO/MAX).
-      for (const canceledId of cancelResult.canceled) {
-        await prisma.user.updateMany({
-          where: { id: application.userId, stripeSubscriptionId: canceledId },
-          data: {
-            stripeSubscriptionId: null,
-            stripePriceId: null,
-            planExpiresAt: null,
-          },
-        });
-      }
-
-      // FOUND-NOTHING is not silent success: an approvee who has a real Stripe
-      // customer AND whose PRE-approval plan was a paying tier (PRO/MAX) but for
-      // whom the (now-paginated) legacy cancel found NO sub to cancel is a
-      // billing anomaly (an orphaned paid plan with no live Stripe sub, or one
-      // the allowlist refused) worth an admin glance — a WARN, not an error.
-      // Excluded (no false positives): FREE approvees, and OPERATOR-granted
-      // PRO/MAX with NO stripeCustomerId (never billed through Stripe, so
-      // nothing to cancel is expected). Entity-scoped per creator so it dedupes.
-      // Pairs with the cancel-helper's paginated fallback: a billable legacy sub
-      // can no longer hide on a later list page.
-      if (
-        cancelResult.canceled.length === 0 &&
-        stripeCustomerId !== null &&
-        (application.user.plan === "PRO" || application.user.plan === "MAX")
-      ) {
-        await recordAlert({
-          severity: "WARN",
-          source: ALERT_SOURCES.API_ADMIN_ULTRA_APPROVE,
-          code: ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
-          message: `Ultra approve for user ${application.userId}: no legacy Stripe subscription was found to cancel despite a prior ${application.user.plan} plan — verify no orphaned billing remains`,
-          entityType: "user",
-          entityId: application.userId,
-          context: {
-            userId: application.userId,
-            priorPlan: application.user.plan,
-            customerId: stripeCustomerId,
-            subscriptionId: stripeSubscriptionId,
-          },
-        });
-      }
-    } else {
-      // Approval stands (plan already ULTRA) — billing cleanup is manual.
-      // recordAlert + notifyAdminsInApp both never throw by contract.
-      //
-      // entityType/entityId scope the alert's dedup fingerprint to THIS creator
-      // (see lib/alerts/record.ts computeFingerprint): without them, every
-      // user's cancel failure shares the source:code fingerprint and later
-      // failures overwrite earlier ones — masking that N different creators are
-      // stuck double-billing.
-      await recordAlert({
-        severity: "ERROR",
-        source: ALERT_SOURCES.API_ADMIN_ULTRA_APPROVE,
-        code: ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
-        message: `Ultra approve for user ${application.userId}: legacy Stripe subscription cancel failed — cancel it manually in the Stripe dashboard to stop double-billing`,
-        entityType: "user",
-        entityId: application.userId,
-        context: {
-          userId: application.userId,
-          subscriptionId: stripeSubscriptionId,
-          customerId: stripeCustomerId,
-          error: cancelResult.error,
-        },
-      });
-      await notifyAdminsInApp({
-        type: "ULTRA_LEGACY_SUB_CANCEL_FAILED",
-        title: "Ultra approve: legacy subscription cancel failed",
-        body: `${application.user.email} was approved for Ultra, but their legacy Stripe subscription could not be canceled — cancel it manually to avoid double-billing.`,
-        dedupeKey: `ultra-legacy-cancel-${application.userId}`,
-      });
-    }
-  }
 
   // Decision email is a POST-decision best-effort side effect: the decision has
   // already committed (the updateMany claim above), so an email/outbox failure

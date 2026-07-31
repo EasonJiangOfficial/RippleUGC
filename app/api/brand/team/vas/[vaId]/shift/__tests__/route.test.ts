@@ -254,17 +254,47 @@ describe("PUT — fences", () => {
     expect(vaProfileUpsertMock).not.toHaveBeenCalled();
   });
 
-  it("EDITS (200) a brand-org VA whose assignments are all NON-ultra creators", async () => {
+  /**
+   * ⚠️ SPEC Q17 WIDENED FENCE (b), AND THAT IS DELIBERATE.
+   *
+   * The scan used to be `{ vaUserId, creator: { plan: "ULTRA" } }` — a VA could
+   * hold VaAssignment rows and still be editable here so long as none of the
+   * creators were on the ULTRA plan. With the plan deleted, a VaAssignment row
+   * IS the roster membership the fence cares about, so the creator-plan term is
+   * dropped and the query is `{ vaUserId }` alone. The fence therefore gets
+   * STRICTLY WIDER: any assigned VA is now fenced, not just one assigned to an
+   * ULTRA creator.
+   *
+   * Fail-CLOSED is the correct direction here — the fence exists because managed
+   * dispatch is timed off this VA's global VaProfile.workingHours, and that is
+   * true of every assignment regardless of the creator's plan. The old narrower
+   * predicate was arguably a hole; the plan value was never what made the shift
+   * load-bearing.
+   */
+  it("404s a brand-org VA that holds ANY assignment (fence b, widened)", async () => {
+    seatRow = { brandId: BRAND_ID };
+    platformSeatRow = null;
+    ultraAssignmentRow = { id: "assign-any" };
+    const res = await PUT(putReq({ timezone: "UTC", workingHours: VALID_WH }), params("va-a"));
+    expect(res.status).toBe(404);
+    expect(vaProfileUpsertMock).not.toHaveBeenCalled();
+    // …and the scan carries NO creator-plan term any more.
+    expect(vaAssignmentFindFirstMock).toHaveBeenCalledWith({
+      where: { vaUserId: "va-a" },
+      select: { id: true },
+    });
+  });
+
+  it("EDITS (200) a brand-org VA that holds no assignment at all", async () => {
     // The owner's ALLOWED case must keep working.
     seatRow = { brandId: BRAND_ID };
     platformSeatRow = null;
-    ultraAssignmentRow = null; // the plan=ULTRA scan finds nothing
+    ultraAssignmentRow = null; // the roster scan finds nothing
     const res = await PUT(putReq({ timezone: "UTC", workingHours: VALID_WH }), params("va-a"));
     expect(res.status).toBe(200);
     expect(vaProfileUpsertMock).toHaveBeenCalledTimes(1);
-    // The Ultra-assignment scan was scoped to plan=ULTRA creators of THIS VA.
     expect(vaAssignmentFindFirstMock).toHaveBeenCalledWith({
-      where: { vaUserId: "va-a", creator: { plan: "ULTRA" } },
+      where: { vaUserId: "va-a" },
       select: { id: true },
     });
   });

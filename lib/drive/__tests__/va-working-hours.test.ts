@@ -4,7 +4,7 @@ import {
   DEFAULT_VA_WORKING_HOURS,
   driveImportSkipAlertMessage,
   driveWatchFolderLabel,
-  isUltraCreator,
+  isVaManagedDriveOwner,
   resolveDriveImportFolderId,
   resolveDriveImportSkipReason,
   resolveVaWorkingHours,
@@ -398,10 +398,24 @@ describe("driveImportSkipAlertMessage — the operator can tell which misconfigu
   });
 });
 
-describe("isUltraCreator", () => {
-  it("detects ULTRA plan only", () => {
-    expect(isUltraCreator("ULTRA")).toBe(true);
-    expect(isUltraCreator("MAX")).toBe(false);
-    expect(isUltraCreator("ADMIN")).toBe(false);
+describe("isVaManagedDriveOwner", () => {
+  // Was `isUltraCreator(plan)` — `plan === "ULTRA"` — until spec Q17 deleted the
+  // tier. Same gate, re-keyed to roster MEMBERSHIP: it decides whether the
+  // worker HOLDS a creator's Drive footage for an editor or lets it flow to
+  // auto-publish, and "a VA is handling this creator's footage" is a roster
+  // fact, not a billing one.
+  it("detects a ROSTERED owner only", () => {
+    expect(isVaManagedDriveOwner({ managedByVa: { id: "va-assignment-1" } })).toBe(true);
+    // Every unrostered owner — including the 140 paying PRO/MAX rows — is false.
+    expect(isVaManagedDriveOwner({ managedByVa: null })).toBe(false);
+  });
+
+  it("fails CLOSED on a missing row or an omitted relation", () => {
+    // Unmanaged is the safe answer: a mistakenly-managed owner would have their
+    // footage held forever, and a mistakenly-unmanaged one would auto-publish
+    // RAW footage — so an unknown owner must never read as managed.
+    expect(isVaManagedDriveOwner(null)).toBe(false);
+    expect(isVaManagedDriveOwner(undefined)).toBe(false);
+    expect(isVaManagedDriveOwner({})).toBe(false);
   });
 });

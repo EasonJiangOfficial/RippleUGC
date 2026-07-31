@@ -190,10 +190,14 @@ describe("decideCreatorPlacement — already-provisioned (never downgrade/clobbe
     ).toEqual({ kind: "already-provisioned" });
   });
 
-  it("ULTRA with no sub → already-provisioned (operator tier, never downgraded)", () => {
+  it("a residual ULTRA row with the operator sentinel → already-provisioned", () => {
+    // Spec Q17 deleted the tier: ULTRA no longer sits beside ADMIN as an
+    // operator tier, it narrows to MAX. A MAX row is durable ONLY when it has a
+    // subscription anchor, which is exactly what the migration's step-1 sentinel
+    // stamp provides — so the re-homed grant is still never downgraded.
     expect(
       decideCreatorPlacement(
-        snapshot({ plan: "ULTRA", stripeSubscriptionId: null }),
+        snapshot({ plan: "ULTRA", stripeSubscriptionId: "admin-override" }),
         CLEAN,
       ),
     ).toEqual({ kind: "already-provisioned" });
@@ -256,12 +260,20 @@ describe("decideCreatorPlacement — recycle-denied (the anti-trial-recycle rail
     ).toEqual({ kind: "already-provisioned" });
   });
 
-  it("taint NEVER touches operator tiers → already-provisioned (ULTRA/ADMIN)", () => {
-    expect(
-      decideCreatorPlacement(snapshot({ plan: "ULTRA" }), TAINTED),
-    ).toEqual({ kind: "already-provisioned" });
+  it("taint NEVER touches the ADMIN operator tier → already-provisioned", () => {
     expect(
       decideCreatorPlacement(snapshot({ plan: "ADMIN" }), TAINTED),
+    ).toEqual({ kind: "already-provisioned" });
+  });
+
+  it("taint NEVER downgrades a re-homed ULTRA grant (sentinel-anchored) → already-provisioned", () => {
+    // Post-Q17 the row reads MAX + 'admin-override'. Same protection, reached
+    // through the sentinel branch instead of a dedicated operator-tier branch.
+    expect(
+      decideCreatorPlacement(
+        snapshot({ plan: "ULTRA", stripeSubscriptionId: "admin-override" }),
+        TAINTED,
+      ),
     ).toEqual({ kind: "already-provisioned" });
   });
 });

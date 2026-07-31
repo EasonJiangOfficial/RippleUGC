@@ -30,6 +30,10 @@ import { prisma } from "@/lib/prisma";
 import { isRealStripeSubscriptionId } from "@/lib/plan";
 import { demoteUltraDriveFolders } from "@/lib/drive/demote-ultra-folders";
 import { recordAlert } from "@/lib/alerts/record";
+import {
+  MANAGED_CREATOR_SELECT,
+  isVaManagedCreator,
+} from "@/lib/va/managed-creator";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import type { Platform } from "@prisma/client";
 
@@ -88,36 +92,39 @@ export async function recordFingerprintAndEnforce(
   if (originalIsPaying) return { recycled: false };
 
   // Recycle candidate confirmed (different user, original owner not paying).
-  // Read the CONNECTING account's plan before acting — it decides both the
-  // ULTRA exemption below and the (legacy) drive-folder backfill. The extra
-  // read + transaction run ONLY on this rare recycle branch, so the common
-  // connect path is unchanged.
+  // Read the CONNECTING account before acting — it decides both the managed
+  // exemption below and the (legacy) drive-folder backfill. The extra read +
+  // transaction run ONLY on this rare recycle branch, so the common connect path
+  // is unchanged.
   const connecting = await prisma.user.findUnique({
     where: { id: userId },
-    select: { plan: true, stripeSubscriptionId: true },
+    select: { stripeSubscriptionId: true, ...MANAGED_CREATOR_SELECT },
   });
-  const connectingIsUltra = connecting?.plan === "ULTRA";
+  const connectingIsManaged = isVaManagedCreator(connecting);
 
-  // ULTRA is an operator-granted, done-for-you managed comp tier. Owner
-  // directive (2026-07-10): ULTRA may be downgraded ONLY from the admin side —
-  // this AUTOMATIC guard must never drop it. Revoking a comped creator's trial
-  // (→ FREE) merely because they connected a social account would strand their
-  // in-production managed content. So SUPPRESS the drop, but preserve the
+  // A ROSTERED creator is done-for-you managed. Owner directive (2026-07-10),
+  // originally phrased against the ULTRA tier: a managed creator may be
+  // downgraded ONLY from the admin side — this AUTOMATIC guard must never drop
+  // them. Revoking their trial (→ FREE) merely because they connected a social
+  // account would strand their in-production managed content. Spec Q17 deleted
+  // that tier; the directive is carried by MEMBERSHIP, which is what "their
+  // content is in production with staff" actually means (see
+  // lib/va/managed-creator.ts). So SUPPRESS the drop, but preserve the
   // anti-abuse SIGNAL: raise an operator-facing alert (entity-scoped per creator
   // so repeat reconnects dedupe into one row) for a human to review whether the
   // comp is being farmed. Return `recycled: false` — truthful (no drop happened)
   // and it leaves the OAuth caller on the clean-success redirect: no trial
   // revoked, no half-state, the connect itself already succeeded upstream.
-  if (connectingIsUltra) {
+  if (connectingIsManaged) {
     await recordAlert({
       severity: "WARN",
       source: ALERT_SOURCES.INTERNAL_TRIAL_RECYCLE,
       code: ALERT_CODES.ULTRA_TRIAL_RECYCLE_BLOCKED,
       message:
-        `ULTRA creator ${userId} connected ${platform} account ${platformUserId}, ` +
+        `Managed creator ${userId} connected ${platform} account ${platformUserId}, ` +
         `first fingerprinted to non-paying user ${existing.firstUserId}. ` +
-        `Trial-recycle drop SUPPRESSED (ULTRA is admin-only downgrade) — review in ` +
-        `case the comp is being abused.`,
+        `Trial-recycle drop SUPPRESSED (managed creators are admin-only ` +
+        `downgrade) — review in case the comp is being abused.`,
       entityType: "User",
       entityId: userId,
       context: { platform, platformUserId, firstUserId: existing.firstUserId },
@@ -140,12 +147,13 @@ export async function recordFingerprintAndEnforce(
   // false-positive heal (trial-restore.ts) deliberately PRESERVES this marker
   // (it restores the MAX trial directly and never re-arms the one-shot).
   //
-  // DEFENCE-IN-DEPTH: an ULTRA connecting account already returned above, so
-  // `connectingIsUltra` is false on this path and the backfill call never runs
-  // today. It is retained (guarded, per #751) so that if the ULTRA early-return
-  // is ever removed, an ULTRA → FREE write here would STILL atomically backfill
-  // legacy drive-watch folders — the only thing standing between a downgraded
-  // creator and auto-publishing raw footage. Do NOT delete it as "dead code".
+  // DEFENCE-IN-DEPTH: a managed connecting account already returned above, so
+  // `connectingIsManaged` is false on this path and the backfill call never runs
+  // today. It is retained (guarded, per #751) so that if the managed
+  // early-return is ever removed, a managed → FREE write here would STILL
+  // atomically backfill legacy drive-watch folders — the only thing standing
+  // between a downgraded creator and auto-publishing raw footage. Do NOT delete
+  // it as "dead code".
   //
   // STATE HYGIENE: if the connecting row carries a NON-REAL subscription
   // sentinel (e.g. 'dual-account-max' from a permanent-MAX placement, or
@@ -169,7 +177,7 @@ export async function recordFingerprintAndEnforce(
         ...(clearGrantSentinel ? { stripeSubscriptionId: null } : {}),
       },
     });
-    if (connectingIsUltra) {
+    if (connectingIsManaged) {
       await demoteUltraDriveFolders(tx, userId);
     }
   });

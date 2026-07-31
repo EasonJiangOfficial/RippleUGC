@@ -31,7 +31,7 @@ import {
   type VaShiftProfile,
   type CampaignSlot,
 } from "@/lib/va/schedule";
-import type { EffectivePlanUser } from "@/lib/plan";
+import type { ManagedCreator } from "@/lib/va/managed-creator";
 
 const PACIFIC = "America/Los_Angeles";
 const JITTER_MS = 3 * 60_000;
@@ -58,11 +58,13 @@ const CAMPAIGN_C1: CampaignSlot = {
   accountKey: "c1",
 };
 
-function ultra(): EffectivePlanUser {
-  return { plan: "ULTRA", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true };
+/** ON the staff roster — holds a VaAssignment. */
+function rostered(): ManagedCreator {
+  return { managedByVa: { id: "va-assignment-1" } };
 }
-function pro(): EffectivePlanUser {
-  return { plan: "PRO", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true };
+/** NOT on the roster — the shape every paying PRO/MAX creator has. */
+function unrostered(): ManagedCreator {
+  return { managedByVa: null };
 }
 
 beforeEach(() => {
@@ -186,10 +188,14 @@ describe("snapUltraScheduledAt — full 14-day horizon exhaustion → { conflict
   });
 });
 
-describe("isVaGridManaged — gate stays closed for non-ULTRA (mutation anchor)", () => {
-  it("PRO + brand campaign is NOT managed (must never open the snap for a paid non-ULTRA plan)", () => {
-    expect(isVaGridManaged(pro(), { brandId: "b1", brand: { orgType: "BRAND" } })).toBe(false);
+describe("isVaGridManaged — gate stays closed off-roster (mutation anchor)", () => {
+  it("an UNROSTERED creator + brand campaign is NOT managed (spec Q17: the gate is membership, never the plan)", () => {
+    expect(
+      isVaGridManaged(unrostered(), { brandId: "b1", brand: { orgType: "BRAND" } }),
+    ).toBe(false);
     // And the positive control so the assertion above can actually fail on a mutation.
-    expect(isVaGridManaged(ultra(), { brandId: "b1", brand: { orgType: "BRAND" } })).toBe(true);
+    expect(
+      isVaGridManaged(rostered(), { brandId: "b1", brand: { orgType: "BRAND" } }),
+    ).toBe(true);
   });
 });

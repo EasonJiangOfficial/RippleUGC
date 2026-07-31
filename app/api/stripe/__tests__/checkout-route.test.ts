@@ -405,24 +405,28 @@ describe("POST /api/stripe/checkout", () => {
     expect(mockCheckoutCreate).not.toHaveBeenCalled();
   });
 
-  it("blocks an ULTRA user with 400 (managed plan) and never touches Stripe (B1)", async () => {
+  it("Q17 — a managed creator with a NULL subscription reaches checkout (the B1 block is gone)", async () => {
+    // ⚠️ REVERSED BY spec Q17, together with the deletion of
+    // `lib/stripe/checkout-guard.ts`. The block existed because ULTRA approval
+    // NULLed `stripeSubscriptionId`, hiding a comped managed creator from the
+    // `sub_`-prefix "already subscribed" check below — so they could open a
+    // second checkout on top of a tier they already had for free.
+    //
+    // ULTRA is gone; a managed creator is entitled BY their PRO/MAX
+    // subscription, so this is the flow they must be able to complete.
     mockUserFindUnique.mockResolvedValue({
       id: "u1",
-      email: "ultra@example.com",
-      name: "Ultra User",
-      plan: "ULTRA",
-      stripeCustomerId: "cus_ultra",
+      email: "managed@example.com",
+      name: "Managed User",
+      plan: "FREE",
+      stripeCustomerId: "cus_managed",
       stripeSubscriptionId: null,
     });
 
     const res = await POST(req({ tier: "PRO", interval: "monthly" }));
-    const body = await res.json();
 
-    expect(res.status).toBe(400);
-    expect(body.error).toMatch(/managed plan|contact support/i);
-    expect(mockSubscriptionRetrieve).not.toHaveBeenCalled();
-    expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
-    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(mockCheckoutCreate).toHaveBeenCalledTimes(1);
   });
 
   it("returns 400 (not 500) on a malformed JSON body", async () => {

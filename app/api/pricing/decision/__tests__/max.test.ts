@@ -1,6 +1,6 @@
 /**
  * Tests for POST /api/pricing/decision/max — the "Continue with Max" action of
- * the trial-end pricing decision. Focus: the B1 ULTRA self-serve block plus the
+ * the trial-end pricing decision. Focus: the checkout wiring plus the
  * existing already-subscribed / checkout paths.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -64,27 +64,32 @@ describe("POST /api/pricing/decision/max", () => {
     mockGetOrCreateCustomer.mockResolvedValue("cus_resolved");
   });
 
-  it("blocks an ULTRA user with 400 and never touches Stripe (B1)", async () => {
+  it("Q17 — a rostered/managed creator is NOT blocked: they subscribe through this very flow", async () => {
+    // ⚠️ REVERSED BY spec Q17. This asserted a 400 for an ULTRA user: approval
+    // NULLed `stripeSubscriptionId`, so the `sub_`-prefix "already subscribed"
+    // check could not see a comped managed creator, and without the block they
+    // could open a second checkout on top of a tier they already had.
+    //
+    // With ULTRA deleted there is no comp to double-bill on top of — PRO/MAX is
+    // what entitles a managed creator now, so this checkout is HOW they pay.
+    // Blocking them would stop them subscribing at all.
     mockUserFindUnique.mockResolvedValue({
       id: "u1",
-      email: "ultra@test.com",
-      name: "Ultra Creator",
-      plan: "ULTRA",
-      stripeCustomerId: "cus_ultra",
+      email: "managed@test.com",
+      name: "Managed Creator",
+      plan: "FREE",
+      stripeCustomerId: "cus_managed",
       stripeSubscriptionId: null,
       trialDecisionMade: true,
     });
 
     const res = await POST(makeReq({ interval: "monthly" }));
 
-    expect(res.status).toBe(400);
-    expect((await res.json()).error).toMatch(/managed plan|contact support/i);
-    expect(mockGetOrCreateCustomer).not.toHaveBeenCalled();
-    expect(mockCheckoutCreate).not.toHaveBeenCalled();
-    expect(mockUserUpdate).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(mockCheckoutCreate).toHaveBeenCalledTimes(1);
   });
 
-  it("creates a Max checkout session for an eligible (non-ULTRA) user", async () => {
+  it("creates a Max checkout session for an eligible user", async () => {
     mockUserFindUnique.mockResolvedValue({
       id: "u1",
       email: "creator@test.com",

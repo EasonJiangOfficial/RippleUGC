@@ -338,7 +338,7 @@ function CreatePostPageInner() {
   // Drives the READY-subfolder field's fail-closed state: an Ultra folder with
   // no READY subfolder has its imports PAUSED (lib/drive/va-working-hours.ts),
   // so the field is forced open with a warning instead of hidden.
-  const [isUltra, setIsUltra] = useState(false);
+  const [isVaManaged, setIsVaManaged] = useState(false);
 
   useEffect(() => {
     fetch("/api/user/plan")
@@ -346,7 +346,7 @@ function CreatePostPageInner() {
       .then((data) => {
         if (data?.uploads) setUploadLimit(data.uploads);
         setIsPro(data?.isPro || data?.trial?.isTrialing || false);
-        setIsUltra(data?.isUltra ?? false);
+        setIsVaManaged(data?.isVaManaged ?? false);
       })
       .catch(() => {});
   }, []);
@@ -1295,7 +1295,7 @@ function CreatePostPageInner() {
                           when switching folders. */}
                       <DriveReadyFolderField
                         key={driveCampaignId}
-                        isUltra={isUltra}
+                        isVaManaged={isVaManaged}
                         readyFolderId={driveWatch?.readyFolderId ?? null}
                         readyFolderName={driveWatch?.readyFolderName ?? null}
                         value={readyFolderInput}

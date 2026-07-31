@@ -14,7 +14,7 @@
  *    the invite — all three atomically;
  *  - hashed lookup: the raw URL token resolves via SHA-256; the stored digest
  *    itself 404s; OUTSTANDING pre-migration invite still accepts;
- *  - wrong-email 403 / expired 410 / consumed 410 / non-ULTRA 410 / cap 409 /
+ *  - wrong-email 403 / expired 410 / consumed 410 / unentitled 410 / cap 409 /
  *    taken 409 — every one asserting NO VaAssignment.create, NO acceptedAt
  *    claim, NO seat provisioning;
  *  - lost updateMany race → 409, Serializable isolation, exact seat payload.
@@ -84,7 +84,11 @@ function makeInvite(overrides: Record<string, unknown> = {}) {
     acceptedAt: null as Date | null,
     creator: {
       id: "creator-1",
-      plan: "ULTRA",
+      // ENTITLEMENT (spec Q17): a paying MAX creator, resolved via effectivePlan.
+      plan: "MAX",
+      trialEndsAt: null,
+      stripeSubscriptionId: "sub_live",
+      trialDecisionMade: true,
       brandId: "brand-1" as string | null,
       name: "Cleo Creator",
     },
@@ -200,7 +204,10 @@ describe("accept — atomic org-attach + seat provisioning (the lockout fix)", (
               acceptedAt: state.acceptedAt,
               creator: {
                 id: "creator-1",
-                plan: "ULTRA",
+                plan: "MAX",
+                trialEndsAt: null,
+                stripeSubscriptionId: "sub_live",
+                trialDecisionMade: true,
                 brandId: state.brandId,
                 name: "Cleo Creator",
               },
@@ -237,7 +244,15 @@ describe("accept — atomic org-attach + seat provisioning (the lockout fix)", (
   it("checks brandId BEFORE any assignment reads/writes (ordering pin)", async () => {
     armDb(
       makeInvite({
-        creator: { id: "creator-1", plan: "ULTRA", brandId: null, name: "C" },
+        creator: {
+          id: "creator-1",
+          plan: "MAX",
+          trialEndsAt: null,
+          stripeSubscriptionId: "sub_live",
+          trialDecisionMade: true,
+          brandId: null,
+          name: "C",
+        },
       }),
     );
     const res = await accept();
@@ -445,10 +460,20 @@ describe("accept — realistic negatives, each proving nothing was consumed", ()
     expectNothingConsumed();
   });
 
-  it("410s when the creator has dropped off ULTRA", async () => {
+  it("410s when the creator's ENTITLEMENT lapsed (raw column still says MAX)", async () => {
     armDb(
       makeInvite({
-        creator: { id: "creator-1", plan: "PRO", brandId: "brand-1", name: "C" },
+        creator: {
+          id: "creator-1",
+          // The exact shape a raw-column gate would wrongly admit: stored MAX,
+          // lapsed undecided trial, no subscription → effectivePlan FREE.
+          plan: "MAX",
+          trialEndsAt: new Date(Date.now() - 86_400_000),
+          stripeSubscriptionId: null,
+          trialDecisionMade: false,
+          brandId: "brand-1",
+          name: "C",
+        },
       }),
     );
     const res = await accept();

@@ -84,7 +84,20 @@ vi.mock("@/lib/va/warmup-reminder", () => ({
 
 const dbState = vi.hoisted(() => ({
   campaign: null as Record<string, unknown> | null,
-  planUser: { id: "creator-1", plan: "ULTRA" } as Record<string, unknown> | null,
+  planUser: {
+    id: "creator-1",
+    // FREE deliberately: the plan is irrelevant to the gate (isVaGridManaged is
+    // mocked per test) and FREE is NOT credit-metered, so this scheduling suite
+    // does not drag the credit engine into its prisma stub.
+    plan: "FREE",
+    trialEndsAt: null,
+    stripeSubscriptionId: null,
+    trialDecisionMade: true,
+    // Spec Q17: the gate reads the ROSTER relation, not the (deleted) ULTRA
+    // plan. `isVaGridManaged` is mocked per-test, so this fixture only has to
+    // carry the shape the route selects and hands to it.
+    managedByVa: { id: "va-assignment-1" },
+  } as Record<string, unknown> | null,
 }));
 
 vi.mock("@/lib/prisma", () => {
@@ -176,7 +189,20 @@ beforeEach(() => {
   snapMocks.isVaGridManaged.mockReset();
   snapMocks.createManagedUltraPost.mockReset();
   planMocks.incrementPostUsage.mockClear();
-  dbState.planUser = { id: "creator-1", plan: "ULTRA" };
+  dbState.planUser = {
+    id: "creator-1",
+    // FREE deliberately: the plan is irrelevant to the gate (isVaGridManaged is
+    // mocked per test) and FREE is NOT credit-metered, so this scheduling suite
+    // does not drag the credit engine into its prisma stub.
+    plan: "FREE",
+    trialEndsAt: null,
+    stripeSubscriptionId: null,
+    trialDecisionMade: true,
+    // Spec Q17: the gate reads the ROSTER relation, not the (deleted) ULTRA
+    // plan. `isVaGridManaged` is mocked per-test, so this fixture only has to
+    // carry the shape the route selects and hands to it.
+    managedByVa: { id: "va-assignment-1" },
+  };
 });
 
 describe("POST /api/posts — snap wiring", () => {
@@ -293,7 +319,9 @@ describe("POST /api/posts — snap wiring", () => {
     await POST(req("camp-brand", futureIsoWithMs("111")));
     expect(snapMocks.isVaGridManaged).toHaveBeenCalledTimes(1);
     const [planUserArg, campaignArg] = snapMocks.isVaGridManaged.mock.calls[0];
-    expect((planUserArg as { plan: string }).plan).toBe("ULTRA");
+    expect(
+      (planUserArg as { managedByVa: { id: string } | null }).managedByVa,
+    ).toEqual({ id: "va-assignment-1" });
     expect((campaignArg as { id: string }).id).toBe("camp-brand");
   });
 });

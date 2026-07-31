@@ -40,7 +40,7 @@ import {
   MissingVaProfileError,
 } from "@/lib/ultra/va-capacity";
 import { DEFAULT_INTERVAL, type CapacityReport } from "@/lib/va/schedule";
-import { ULTRA_MANAGED_PLAN } from "@/lib/ultra/managed";
+import { MANAGED_CREATOR_WHERE } from "@/lib/va/managed-creator";
 
 // Propagated fields whose change warrants alerting the creator (the pay lane
 // only — silent for name/color/hashtag edits).
@@ -398,11 +398,11 @@ export async function PATCH(req: NextRequest, { params }: Params) {
               { masterCampaignId: campaign.id },
               { masterCampaignId: null, name: campaign.name },
             ],
-            user: { plan: ULTRA_MANAGED_PLAN },
+            user: MANAGED_CREATOR_WHERE,
           }
         : {
             id: campaign.id,
-            user: { plan: ULTRA_MANAGED_PLAN },
+            user: MANAGED_CREATOR_WHERE,
           };
     const affected = await prisma.campaign.findMany({
       where: affectedWhere,

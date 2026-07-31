@@ -212,12 +212,7 @@ function guardRow(overrides: RowOverrides = {}) {
     // Default = brand-ready (editor finished). Overridden per footage test.
     creativePhase: overrides.creativePhase ?? "FEEDBACK",
     editorState: overrides.editorState ?? "DONE",
-    user: {
-      plan: "ULTRA",
-      trialEndsAt: null,
-      stripeSubscriptionId: null,
-      trialDecisionMade: true,
-    },
+    user: { managedByVa: { id: "va-assignment-1" } },
     campaign: { brandId: "brand-1", brand: { orgType: "BRAND" } },
   };
 }

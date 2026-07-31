@@ -4,7 +4,7 @@
  * The self-heal branch (an existing VaAssignment for THIS va while the invite is
  * still pending) recreated a missing /va seat and CONSUMED the invite, then
  * returned — and every acting-user precondition (the editor / cross-org-VA /
- * ULTRA-creator guards) sat BELOW that return. So a VA whose org-A seat was
+ * managed-creator guards) sat BELOW that return. So a VA whose org-A seat was
  * removed while they hold a HEAD_EDITOR seat in org B could open the still-
  * pending invite, remint the org-A VA seat, and burn their single VA slot into a
  * permanent /editor bounce — the exact harm the route's own comment claims to
@@ -87,7 +87,11 @@ function makeInvite(overrides: Record<string, unknown> = {}) {
     acceptedAt: null as Date | null,
     creator: {
       id: "creator-1",
-      plan: "ULTRA",
+      // ENTITLEMENT (spec Q17): a paying MAX creator, resolved via effectivePlan.
+      plan: "MAX",
+      trialEndsAt: null,
+      stripeSubscriptionId: "sub_live",
+      trialDecisionMade: true,
       brandId: ORG_A as string | null,
       name: "Cleo Creator",
     },
@@ -144,9 +148,11 @@ beforeEach(() => {
     },
   );
   mockTx.vaInvite.updateMany.mockResolvedValue({ count: 1 });
-  // Default user.findUnique: the ORG re-verify shape. The hoisted ULTRA-creator
-  // guard reads `.plan` — absent here, so `undefined === "ULTRA"` is false and a
-  // non-ultra acceptor passes. ULTRA cases override this per-test.
+  // Default user.findUnique: the ORG re-verify shape. The hoisted managed-
+  // creator guard reads `.managedByVa` — absent here, so `isVaManagedCreator`
+  // fails closed to "unmanaged" and an ordinary acceptor passes. The
+  // managed-acceptor cases override this per-test. (Spec Q17: this guard used
+  // to read `.plan === "ULTRA"`.)
   mockTx.user.findUnique.mockResolvedValue({
     brandName: "Acme Brand",
     name: "Acme",
@@ -191,21 +197,22 @@ describe("accept — confined-seat guards precede the self-heal attach (the bypa
     expectNothingConsumed();
   });
 
-  it("REGRESSION: self-heal must NOT bypass the ULTRA-creator guard — 409, nothing consumed", async () => {
+  it("REGRESSION: self-heal must NOT bypass the MANAGED-creator guard — 409, nothing consumed", async () => {
     mockTx.vaAssignment.findUnique.mockResolvedValue({ vaUserId: "va-1" });
-    // Acceptor's OWN account is ULTRA (would be hard-confined to /va, locked out
-    // of their own dashboard). Org re-verify (brand-1) still returns the org.
+    // Acceptor's OWN account is staff-managed (accepting would hard-confine them
+    // to /va, locking them out of their own dashboard). Org re-verify (brand-1)
+    // still returns the org. Spec Q17: MEMBERSHIP, not the deleted ULTRA plan.
     mockTx.user.findUnique.mockImplementation(
       async (args: { where: { id: string } }) =>
         args.where.id === "va-1"
-          ? { plan: "ULTRA" }
+          ? { managedByVa: { id: "va-assignment-1" } }
           : { brandName: "Acme Brand", name: "Acme", orgType: "BRAND" },
     );
 
     const res = await accept();
 
     expect(res.status).toBe(409);
-    expect((await res.json()).error).toMatch(/Ultra creator/i);
+    expect((await res.json()).error).toMatch(/managed creator/i);
     expectNothingConsumed();
   });
 
@@ -279,16 +286,16 @@ describe("accept — the collapsed guard also protects the FIRST-accept path", (
     expectNothingConsumed();
   });
 
-  it("first accept 409s on an ULTRA acceptor, before any write", async () => {
+  it("first accept 409s on a MANAGED acceptor, before any write", async () => {
     mockTx.user.findUnique.mockImplementation(
       async (args: { where: { id: string } }) =>
         args.where.id === "va-1"
-          ? { plan: "ULTRA" }
+          ? { managedByVa: { id: "va-assignment-1" } }
           : { brandName: "Acme Brand", name: "Acme", orgType: "BRAND" },
     );
     const res = await accept();
     expect(res.status).toBe(409);
-    expect((await res.json()).error).toMatch(/Ultra creator/i);
+    expect((await res.json()).error).toMatch(/managed creator/i);
     expectNothingConsumed();
   });
 

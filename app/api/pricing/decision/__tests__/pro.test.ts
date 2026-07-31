@@ -198,27 +198,28 @@ describe("POST /api/pricing/decision/pro", () => {
     expect(res.status).toBe(404);
   });
 
-  it("blocks an ULTRA user with 400 and never touches Stripe (B1)", async () => {
-    // Approval NULLS stripeSubscriptionId, so the `sub_`-prefix "already
-    // subscribed" check would let an Ultra user through and double-bill. The
-    // shared assertSelfServePlanCheckoutAllowed block short-circuits before any
-    // Stripe call.
+  it("Q17 — a managed creator with a NULL subscription reaches checkout (the B1 block is gone)", async () => {
+    // ⚠️ REVERSED BY spec Q17. This asserted a 400 for an ULTRA user, because
+    // approval NULLed `stripeSubscriptionId` and the `sub_`-prefix "already
+    // subscribed" check therefore could not see a comped managed creator — so
+    // without a block they could double-bill on top of a free tier.
+    //
+    // With ULTRA deleted there is nothing to double-bill on top of; PRO/MAX IS
+    // the managed service now, and this checkout is how a managed creator pays
+    // for it. `lib/stripe/checkout-guard.ts` is deleted along with the tier.
     mockUserFindUnique.mockResolvedValue({
       id: "u1",
-      email: "ultra@test.com",
-      name: "Ultra Creator",
-      plan: "ULTRA",
-      stripeCustomerId: "cus_ultra",
+      email: "managed@test.com",
+      name: "Managed Creator",
+      plan: "FREE",
+      stripeCustomerId: "cus_managed",
       stripeSubscriptionId: null,
       trialDecisionMade: true,
     });
 
     const res = await POST(makeReq({ interval: "yearly" }));
 
-    expect(res.status).toBe(400);
-    expect((await res.json()).error).toMatch(/managed plan|contact support/i);
-    expect(mockGetOrCreateCustomer).not.toHaveBeenCalled();
-    expect(mockCheckoutCreate).not.toHaveBeenCalled();
-    expect(mockUserUpdate).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(mockCheckoutCreate).toHaveBeenCalledTimes(1);
   });
 });
