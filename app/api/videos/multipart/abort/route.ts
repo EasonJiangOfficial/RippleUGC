@@ -22,7 +22,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
-import { abortMultipartUpload, deleteStorageObject } from "@/lib/storage";
+import {
+  abortMultipartUpload,
+  deleteStorageObject,
+  objectExists,
+} from "@/lib/storage";
 import { prisma } from "@/lib/prisma";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 
@@ -92,28 +96,66 @@ async function postHandler(req: NextRequest) {
   // delete the object instead. Doing this server-side closes the race no
   // matter how the client is timed, which is why it belongs here rather than
   // only in the uploader.
-  // Whether storage is provably clear. Only a proven-clear bucket may release
-  // the Video row below — that row holds `storagePath`, the ONLY pointer this
-  // system has to the key.
-  let storageCleared = true;
   try {
     await abortMultipartUpload(video.storagePath, uploadId);
   } catch (err) {
     if (!isNoSuchUploadError(err)) throw err;
     // Already completed (or already aborted). Remove the object if one landed.
     // Best-effort: a genuinely absent key also 204s, so this is safe either way.
+    // The verification below is what actually decides the outcome, so a failure
+    // here only needs logging, not its own flag.
     try {
       await deleteStorageObject(video.storagePath);
     } catch (deleteErr) {
-      storageCleared = false;
       console.error(
         `[multipart/abort] upload ${uploadId} for video ${video.id} was already ` +
-          `complete and the finished object could not be deleted — the object ` +
-          `REMAINS at ${video.storagePath} and bills until removed. Keeping the ` +
-          `Video row so the key stays tracked and recoverable:`,
+          `complete and DeleteObject failed for ${video.storagePath}:`,
         deleteErr,
       );
     }
+  }
+
+  // ── Prove the key is clear; never assume it ──────────────────────────────
+  // This flag gates an IRREVERSIBLE delete of the only pointer this system has
+  // to an S3 key, so it has to be established, not initialised optimistically.
+  // Previously it defaulted to `true` and was only ever falsified, which meant
+  // the success path asserted "storage is clear" without ever checking — and a
+  // successful `AbortMultipartUpload` does not by itself prove no object sits
+  // at the key.
+  //
+  // `objectExists` is the right primitive because it fails CLOSED: it returns
+  // false only on a genuine 404 and rethrows every other error, so a broken or
+  // throttled check can never masquerade as "absent". Both branches above
+  // funnel through it, so one rule decides the outcome regardless of path.
+  //
+  // SCOPE, stated precisely: HeadObject proves no completed OBJECT remains. It
+  // says nothing about leftover *parts* from an incomplete upload — those are
+  // not objects and never appear here. That gap is exactly what the bucket's
+  // `AbortIncompleteMultipartUpload` lifecycle rule is for, and it is why that
+  // rule is still worth adding even though it could not have caught the
+  // completed-object orphan this route now handles. The two cover disjoint
+  // halves: this check covers what would be untracked and permanent, the
+  // lifecycle rule covers what is invisible but self-expiring.
+  let storageCleared = false;
+  try {
+    storageCleared = !(await objectExists(video.storagePath));
+  } catch (headErr) {
+    // Cannot prove it is gone, so treat it as present. Keeping a stale row is
+    // recoverable; releasing it while an object survives is not.
+    storageCleared = false;
+    console.error(
+      `[multipart/abort] could not verify ${video.storagePath} is clear for ` +
+        `video ${video.id} — keeping the Video row so the key stays tracked:`,
+      headErr,
+    );
+  }
+
+  if (!storageCleared) {
+    console.error(
+      `[multipart/abort] object REMAINS at ${video.storagePath} (video ` +
+        `${video.id}, upload ${uploadId}) and bills until removed. The Video ` +
+        `row is being kept deliberately so the key is still recoverable.`,
+    );
   }
 
   // Row cleanup is best-effort AND conditional.
