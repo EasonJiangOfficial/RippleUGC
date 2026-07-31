@@ -141,8 +141,33 @@ export const RATE_TABLE: readonly RateEntry[] = [
     effectiveDate: "2026-07-17",
     version: 1,
   },
-  // OpenAI gpt-5.6-luna chat — $1.00 / 1M input tokens, $6.00 / 1M output
-  // tokens. Added 2026-07-31: the Inspiration Ask research agent moved off
+  // OpenAI gpt-5.6-luna chat — $0.20 / 1M input tokens, $1.20 / 1M output
+  // tokens (SHORT-context standard tier).
+  //
+  // ⚠️ THESE TWO NUMBERS WERE WRONG ONCE ALREADY. The first version of this
+  // row said $1.00 / $6.00, taken from a third-party model-index summary
+  // (artificialanalysis.ai) rather than from OpenAI. That is exactly 5x the
+  // real price, and a rate table that is 5x high is not a rounding error —
+  // it would have overstated the cost dashboard for the whole Ask feature.
+  // Corrected against the primary source: developers.openai.com/api/docs/
+  // pricing, fetched 2026-07-31, which lists the family as sol $5.00/$30.00,
+  // terra $2.00/$12.00, luna $0.20/$1.20. Luna's numbers also satisfy the
+  // family's internal 1:6 input:output ratio, which the bogus pair happened
+  // to satisfy too — so the ratio is NOT a check that would have caught it.
+  // Price this row from OpenAI's own pricing page or not at all.
+  //
+  // ⚠️ SHORT CONTEXT ONLY — a KNOWN, BOUNDED UNDER-REPORT. OpenAI tiers
+  // gpt-5.6 by context length: luna long-context is $0.40 in / $1.80 out.
+  // `findRate` is keyed on (provider, operation, model, unit) and has no
+  // context-length dimension, so a long-context ask is under-priced here by
+  // up to 2x on input and 1.5x on output. Short context is the common case
+  // and this stays the honest default; adding a context dimension to the
+  // rate model is a separate change. This under-report is deliberate and
+  // bounded — it is recorded here so nobody later reads the dashboard as
+  // exact. (The web_search row below carries a second, larger under-report
+  // of the same kind; see its note.)
+  //
+  // Added 2026-07-31: the Inspiration Ask research agent moved off
   // gpt-4o-mini onto gpt-5.6-luna @ `reasoning: { effort: "max" }` (owner:
   // "for the research agent use gpt 5.6 luna on max" — see
   // worker/inspiration-ask.ts's ASK_MODEL docstring). Without this row,
@@ -151,15 +176,19 @@ export const RATE_TABLE: readonly RateEntry[] = [
   // costUsageRows prices an unrated row at exactly ZERO — silently zeroing
   // out the cost dashboard for the most expensive feature on the platform.
   // NOTE: `max` reasoning bills its reasoning tokens as part of the OUTPUT
-  // token count, so this output rate is charged against more tokens per ask
-  // than gpt-4o-mini ever was, on top of the ~10x higher output price below.
+  // token count, so this output rate is charged against far more tokens per
+  // ask than gpt-4o-mini ever was. That token-VOLUME increase — not the
+  // per-token price — is where the real cost of this swap lives: per token
+  // luna is actually CHEAPER on input than gpt-4o-mini ($0.20 vs $0.15 is
+  // 1.33x) and 2x on output ($1.20 vs $0.60).
   {
     provider: "openai",
     operation: "chat",
     model: "gpt-5.6-luna",
     unit: "input_token",
-    centsPerUnit: centsPer(100, BigInt(1_000_000)),
-    source: "OpenAI GPT-5.6 model-guidance doc (gpt-5.6-luna input, 2026-07)",
+    centsPerUnit: centsPer(20, BigInt(1_000_000)),
+    source:
+      "https://developers.openai.com/api/docs/pricing (gpt-5.6-luna short-context input, $0.20/1M, fetched 2026-07-31)",
     effectiveDate: "2026-07-31",
     version: 1,
   },
@@ -168,8 +197,9 @@ export const RATE_TABLE: readonly RateEntry[] = [
     operation: "chat",
     model: "gpt-5.6-luna",
     unit: "output_token",
-    centsPerUnit: centsPer(600, BigInt(1_000_000)),
-    source: "OpenAI GPT-5.6 model-guidance doc (gpt-5.6-luna output, 2026-07)",
+    centsPerUnit: centsPer(120, BigInt(1_000_000)),
+    source:
+      "https://developers.openai.com/api/docs/pricing (gpt-5.6-luna short-context output, $1.20/1M, fetched 2026-07-31)",
     effectiveDate: "2026-07-31",
     version: 1,
   },

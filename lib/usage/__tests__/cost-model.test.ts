@@ -118,17 +118,31 @@ describe("findRate — version pinning", () => {
   // $0, silently zeroing the cost dashboard for the platform's most
   // expensive feature. Proof, not eyeball: findRate must actually resolve
   // both rows at the model's real rate.
-  it("finds gpt-5.6-luna input/output rates ($1.00 / $6.00 per 1M tokens)", () => {
+  // ⚠️ These two numbers were WRONG on the first pass — $1.00/$6.00, from a
+  // third-party model index rather than OpenAI, i.e. exactly 5x the real
+  // price. Corrected against developers.openai.com/api/docs/pricing
+  // (fetched 2026-07-31). If you are changing this test to make it pass,
+  // check the primary source first: the rate table prices real money.
+  it("finds gpt-5.6-luna input/output rates ($0.20 / $1.20 per 1M tokens)", () => {
     const inputRate = findRate("openai", "chat", "gpt-5.6-luna", "input_token", new Date("2026-07-31"));
     const outputRate = findRate("openai", "chat", "gpt-5.6-luna", "output_token", new Date("2026-07-31"));
     expect(inputRate).not.toBeNull();
     expect(outputRate).not.toBeNull();
-    // 100c/1e6 reduces (rational() lowest-terms invariant) to 1/10,000 =
-    // $1.00/1M input; 600c/1e6 reduces to 3/5,000 = $6.00/1M output.
+    // 20c/1e6 reduces (rational() lowest-terms invariant) to 1/50,000 =
+    // $0.20/1M input; 120c/1e6 reduces to 3/25,000 = $1.20/1M output.
     expect(inputRate!.centsPerUnit.numerator).toBe(BigInt(1));
-    expect(inputRate!.centsPerUnit.denominator).toBe(BigInt(10_000));
+    expect(inputRate!.centsPerUnit.denominator).toBe(BigInt(50_000));
     expect(outputRate!.centsPerUnit.numerator).toBe(BigInt(3));
-    expect(outputRate!.centsPerUnit.denominator).toBe(BigInt(5_000));
+    expect(outputRate!.centsPerUnit.denominator).toBe(BigInt(25_000));
+
+    // Anchor the assertion to DOLLARS PER 1M TOKENS, not just to the reduced
+    // fraction. The lowest-terms pair above is easy to "fix" into agreement
+    // with a wrong constant; this line states the price a human can check
+    // against OpenAI's page, and is what would have caught the 5x error.
+    const perMillionCents = (r: { numerator: bigint; denominator: bigint }) =>
+      Number((r.numerator * BigInt(1_000_000)) / r.denominator);
+    expect(perMillionCents(inputRate!.centsPerUnit)).toBe(20); // $0.20
+    expect(perMillionCents(outputRate!.centsPerUnit)).toBe(120); // $1.20
   });
 
   it("returns null for gpt-5.6-luna before its 2026-07-31 effectiveDate — no retroactive pricing", () => {

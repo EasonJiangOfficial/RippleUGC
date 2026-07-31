@@ -155,12 +155,21 @@ const FAILED_ANSWER =
  * 2026-07-27 "cheap non claude model maybe gpt" choice of gpt-4o-mini).
  * Tiers differ only in the web_search tool grant and (as of this change) the
  * shared `reasoning: { effort: "max" }` request field below — not the model
- * id. This is NOT the cheap tier gpt-4o-mini was: published pricing is
- * $1.00/1M input and $6.00/1M output tokens (vs $0.15/$0.60 for
- * gpt-4o-mini — ~6.7x input, 10x output), and `max` reasoning bills its
- * reasoning tokens as OUTPUT tokens, so the real per-ask multiple is higher
- * still. See lib/usage/cost-model.ts for the metered rate rows this swap
- * requires.
+ * id.
+ *
+ * COST: luna is the EFFICIENT member of the gpt-5.6 family, not the flagship
+ * — $0.20/1M input and $1.20/1M output (developers.openai.com/api/docs/
+ * pricing, 2026-07-31), against gpt-4o-mini's $0.15/$0.60. So per token this
+ * is only ~1.33x input and 2x output. The cost of this swap is NOT the
+ * per-token price; it is TOKEN VOLUME: `max` reasoning bills its reasoning
+ * tokens as OUTPUT tokens, and a max-effort model emits far more of them
+ * than gpt-4o-mini ever did. Watch the metered output-token counts, not the
+ * rate card. See lib/usage/cost-model.ts for the rate rows this swap
+ * requires — without them every ask meters at $0.
+ *
+ * (For the record, because it nearly shipped wrong: a third-party model
+ * index reports luna at $1.00/$6.00. That is 5x OpenAI's own published
+ * price. Price this path from OpenAI's pricing page only.)
  */
 const ASK_MODEL = "gpt-5.6-luna";
 const LLM_BASE = "https://api.openai.com/v1";
