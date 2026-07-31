@@ -81,10 +81,35 @@ if (typeof window !== 'undefined') {
   // Use dynamic import so node-env tests don't load the file.
   await import('@testing-library/jest-dom/vitest');
 
-  const { cleanup } = await import('@testing-library/react');
+  const { cleanup, configure } = await import('@testing-library/react');
   afterEach(() => {
     cleanup();
   });
+
+  // ── waitFor timeout: raised from testing-library's 1000ms default ─────────
+  //
+  // WHY: this is a LOAD flake, not a correctness one, and it cost two false
+  // red gates on unrelated PRs (app/brand/balance/page.test.tsx, then
+  // app/admin/components/admin-inspiration-tab-review-queue.test.tsx). Both
+  // pass 3/3 in isolation and fail only inside the full suite.
+  //
+  // The trap: vitest's `testTimeout: 30_000` (vitest.config.ts) does NOT
+  // govern `waitFor`. testing-library keeps its own asyncUtilTimeout, default
+  // **1000ms**, and it was configured nowhere in this repo. Under
+  // `pool: 'forks'` + `fileParallelism: true`, ~2000 files contend for cores,
+  // so a jsdom render + effect flush that takes ~50ms alone can exceed one
+  // second — while vitest's 30s budget never trips and the failure surfaces
+  // as a bare assertion miss with no hint that time was the cause.
+  //
+  // 5s is chosen to sit well under `testTimeout` so a genuinely-stuck
+  // expectation still fails as a `waitFor` timeout (with its useful DOM dump)
+  // rather than blowing the whole test's budget and losing that output.
+  //
+  // This does NOT weaken any assertion: `waitFor` still fails if the
+  // condition never becomes true. It only stops the suite calling a slow
+  // machine a broken one. A test that genuinely regresses still goes red — it
+  // just takes up to 5s to say so.
+  configure({ asyncUtilTimeout: 5_000 });
 
   // jsdom doesn't implement matchMedia — many components (animations, theme
   // switches, framer-motion) call it on mount. Stub it.

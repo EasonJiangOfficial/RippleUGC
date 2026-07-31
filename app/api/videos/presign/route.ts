@@ -32,9 +32,13 @@ import { prisma } from "@/lib/prisma";
 import { canUploadVideo, incrementUploadCount } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
-
-const ALLOWED_MIME = ["video/mp4", "video/quicktime", "video/x-msvideo", "video/webm"];
-const MAX_SIZE = 500 * 1024 * 1024; // 500 MB
+// Shared with app/api/videos/multipart/create — the two upload routes MUST
+// enforce the same caps, so neither owns them privately any more.
+import {
+  isAllowedVideoMime,
+  MAX_VIDEO_SIZE_BYTES,
+  MAX_VIDEO_SIZE_LABEL,
+} from "@/lib/videos/upload-limits";
 
 const schema = z.object({
   filename: z.string().min(1),
@@ -59,11 +63,14 @@ async function postHandler(req: NextRequest) {
 
   const { filename, contentType, sizeBytes } = parsed.data;
 
-  if (!ALLOWED_MIME.includes(contentType)) {
+  if (!isAllowedVideoMime(contentType)) {
     return NextResponse.json({ error: "Unsupported video format" }, { status: 415 });
   }
-  if (sizeBytes > MAX_SIZE) {
-    return NextResponse.json({ error: "File exceeds 500 MB limit" }, { status: 413 });
+  if (sizeBytes > MAX_VIDEO_SIZE_BYTES) {
+    return NextResponse.json(
+      { error: `File exceeds ${MAX_VIDEO_SIZE_LABEL} limit` },
+      { status: 413 },
+    );
   }
 
   // Enforce daily upload limit (shares the posts/day cap: 3 Free / 10 Pro /

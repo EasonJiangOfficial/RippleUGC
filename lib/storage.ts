@@ -18,6 +18,12 @@ import {
   DeleteObjectsCommand,
   HeadObjectCommand,
   CopyObjectCommand,
+  CreateMultipartUploadCommand,
+  UploadPartCommand,
+  CompleteMultipartUploadCommand,
+  AbortMultipartUploadCommand,
+  ListPartsCommand,
+  type ListPartsCommandOutput,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
@@ -135,6 +141,217 @@ export async function createSignedUploadUrl(
         }
       : {}),
   });
+}
+
+/* ─── S3 multipart upload ──────────────────────────────────────────────────
+ *
+ * Why multipart exists here: `createSignedUploadUrl` mints ONE presigned PUT
+ * and the browser sends the whole file on a single TCP stream. A single stream
+ * to `us-east-1` is capped by the bandwidth-delay product, not by the user's
+ * line speed — commonly 2-5 MB/s from outside North America regardless of how
+ * fat the pipe is. A 222 MB upload therefore takes minutes on a connection that
+ * could do it in seconds. Splitting the file into parts and sending several
+ * concurrently multiplies the achievable throughput by roughly the concurrency,
+ * because each stream gets its own congestion window.
+ *
+ * SECURITY (task #131 property, preserved): the single-PUT path binds the
+ * declared body length INTO the signature so a client cannot declare 1 byte and
+ * PUT 500 MB. Every presigned PART URL below does the same via
+ * `signableHeaders`, so the per-part length is enforced by S3 itself. Without
+ * that, multipart would be a wide-open bypass of the very cap #131 closed —
+ * a client could ask for 32 part URLs and push arbitrary bytes through each.
+ *
+ * COST: parts uploaded against an incomplete multipart upload are STORED AND
+ * BILLED indefinitely until the upload is completed or aborted. Every caller
+ * must abort on cancel and on unrecoverable error — see
+ * `abortMultipartUpload`. (A bucket lifecycle rule is the belt-and-braces
+ * backstop for aborts that never arrive; see the note on that function.)
+ */
+
+// Re-exported from the client-safe planner so server code has one import for
+// storage concerns. They are DEFINED in `lib/upload/part-plan` because that
+// module is reached from client components and must never pull in the AWS SDK.
+export { S3_MIN_PART_SIZE, S3_MAX_PARTS } from "@/lib/upload/part-plan";
+import { S3_MAX_PARTS } from "@/lib/upload/part-plan";
+
+/**
+ * Begin a multipart upload and return its `uploadId`.
+ *
+ * `contentType` is recorded ONCE here, on the multipart upload itself — S3
+ * ignores `Content-Type` on individual part uploads and stamps the assembled
+ * object with the type given at create time. That is why the part URLs below
+ * bind only `content-length`: binding a per-part content type would constrain
+ * a header that does not affect the stored object.
+ */
+export async function createMultipartUpload(
+  path: string,
+  contentType?: string,
+): Promise<string> {
+  const client = getS3Client();
+  const res = await client.send(
+    new CreateMultipartUploadCommand({
+      Bucket: getBucket(),
+      Key: path,
+      ...(contentType ? { ContentType: contentType } : {}),
+    }),
+  );
+  if (!res.UploadId) {
+    throw new Error("S3 CreateMultipartUpload returned no UploadId");
+  }
+  return res.UploadId;
+}
+
+/**
+ * Presign a single `UploadPart` PUT, binding that part's EXACT byte length into
+ * the signature.
+ *
+ * `partNumber` is 1-based (S3's convention). `partLength` must be the exact
+ * number of bytes the browser will send for this part; S3 recomputes the
+ * signature from the request's real `Content-Length` and rejects any mismatch
+ * with `SignatureDoesNotMatch` before storing a byte.
+ *
+ * Default expiry is 1 hour rather than the single-PUT's 15 minutes: a 500 MB
+ * upload on a slow connection can legitimately outlive 900 seconds, and a part
+ * URL that expires mid-upload strands the whole multipart upload.
+ */
+export async function createSignedPartUploadUrl(
+  path: string,
+  uploadId: string,
+  partNumber: number,
+  partLength: number,
+  expiresIn: number = 3600,
+): Promise<string> {
+  if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > S3_MAX_PARTS) {
+    throw new Error(
+      `createSignedPartUploadUrl: partNumber must be an integer in 1..${S3_MAX_PARTS} (got ${partNumber})`,
+    );
+  }
+  if (!Number.isInteger(partLength) || partLength <= 0) {
+    throw new Error(
+      `createSignedPartUploadUrl: partLength must be a positive integer (got ${partLength})`,
+    );
+  }
+  const client = getS3Client();
+  const command = new UploadPartCommand({
+    Bucket: getBucket(),
+    Key: path,
+    UploadId: uploadId,
+    PartNumber: partNumber,
+    ContentLength: partLength,
+  });
+  return getSignedUrl(client, command, {
+    expiresIn,
+    // Task #131, per part. See the block comment above — omitting this would
+    // make the multipart route a bypass of the 500 MB cap.
+    signableHeaders: new Set(["content-length"]),
+  });
+}
+
+/** One finished part, as S3 needs it to assemble the object. */
+export type CompletedPart = { partNumber: number; etag: string };
+
+/**
+ * Ask S3 which parts it actually holds for an in-progress multipart upload.
+ *
+ * This is the AUTHORITATIVE source of part ETags and exists so the complete
+ * route never has to trust (or even require) the browser's ETag list. A
+ * cross-origin `fetch`/XHR can only read `ETag` off a part response if the
+ * bucket's CORS config lists it in `ExposeHeaders`; if it does not, the browser
+ * silently returns `null` and a client-ETag-only design breaks with no useful
+ * error. Listing server-side removes that dependency entirely.
+ *
+ * Handles S3's pagination (1000 parts per page) so it is correct for any legal
+ * part count.
+ */
+export async function listMultipartParts(
+  path: string,
+  uploadId: string,
+): Promise<CompletedPart[]> {
+  const client = getS3Client();
+  const bucket = getBucket();
+  const parts: CompletedPart[] = [];
+  let marker: number | undefined = undefined;
+  for (;;) {
+    // Explicitly annotated: `marker` is derived from this response and feeds
+    // back into the next request, which TypeScript reads as a circular
+    // initializer (TS7022) without a declared type here.
+    const res: ListPartsCommandOutput = await client.send(
+      new ListPartsCommand({
+        Bucket: bucket,
+        Key: path,
+        UploadId: uploadId,
+        ...(marker !== undefined ? { PartNumberMarker: String(marker) } : {}),
+      }),
+    );
+    for (const p of res.Parts ?? []) {
+      if (typeof p.PartNumber === "number" && typeof p.ETag === "string") {
+        parts.push({ partNumber: p.PartNumber, etag: p.ETag });
+      }
+    }
+    if (!res.IsTruncated) break;
+    const next: string | undefined = res.NextPartNumberMarker;
+    const parsed: number = Number(next);
+    if (!Number.isFinite(parsed)) break;
+    marker = parsed;
+  }
+  // S3 rejects `CompleteMultipartUpload` unless parts are in ascending order.
+  return parts.sort((a, b) => a.partNumber - b.partNumber);
+}
+
+/**
+ * Assemble the uploaded parts into the final object.
+ *
+ * Parts are sorted by part number here rather than trusting caller order — S3
+ * returns `InvalidPartOrder` for an out-of-order list, and the client uploads
+ * parts CONCURRENTLY so its natural completion order is not part order.
+ */
+export async function completeMultipartUpload(
+  path: string,
+  uploadId: string,
+  parts: CompletedPart[],
+): Promise<void> {
+  if (parts.length === 0) {
+    throw new Error("completeMultipartUpload: no parts to complete");
+  }
+  const client = getS3Client();
+  await client.send(
+    new CompleteMultipartUploadCommand({
+      Bucket: getBucket(),
+      Key: path,
+      UploadId: uploadId,
+      MultipartUpload: {
+        Parts: [...parts]
+          .sort((a, b) => a.partNumber - b.partNumber)
+          .map((p) => ({ PartNumber: p.partNumber, ETag: p.etag })),
+      },
+    }),
+  );
+}
+
+/**
+ * Discard an in-progress multipart upload and free its parts.
+ *
+ * MANDATORY on cancel and on unrecoverable error. S3 keeps and BILLS the parts
+ * of an abandoned multipart upload forever otherwise — they are invisible in
+ * the object listing, so the charge accrues silently.
+ *
+ * OWNER ACTION (cannot be done from code, listed in the report): add an
+ * `AbortIncompleteMultipartUpload` lifecycle rule to the bucket as a backstop
+ * for aborts that never arrive at all — a closed laptop lid, a crashed tab, a
+ * lost network. Code can only abort when code still runs.
+ */
+export async function abortMultipartUpload(
+  path: string,
+  uploadId: string,
+): Promise<void> {
+  const client = getS3Client();
+  await client.send(
+    new AbortMultipartUploadCommand({
+      Bucket: getBucket(),
+      Key: path,
+      UploadId: uploadId,
+    }),
+  );
 }
 
 /**

@@ -29,6 +29,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
+import { createFakeXHR } from "./helpers/fake-xhr";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
@@ -193,6 +194,11 @@ let calls: Call[] = [];
  */
 function stubServer(post: Record<string, unknown> | null) {
   vi.stubGlobal("EventSource", FakeEventSource);
+  // The upload PUT is an XHR, not a `fetch` — the uploader needs real upload
+  // progress, which `fetch` cannot report. `vi.stubGlobal("fetch", …)` below
+  // therefore does NOT intercept it, and without this stub jsdom attempts a
+  // real network call to `upload.invalid` and the submit never completes.
+  vi.stubGlobal("XMLHttpRequest", createFakeXHR() as unknown as typeof XMLHttpRequest);
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

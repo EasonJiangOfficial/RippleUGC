@@ -18,6 +18,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
+import { createFakeXHR } from "./helpers/fake-xhr";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
@@ -111,39 +112,15 @@ class FakeEventSource {
   close(): void {}
 }
 
-/** Minimal XHR that resolves a successful PUT for the early-attach upload. */
-class FakeXHR {
-  static last: FakeXHR | null = null;
-  upload = {
-    addEventListener: (type: string, cb: (e: ProgressEvent) => void) => {
-      if (type === "progress") this._onProgress = cb;
-    },
-  };
-  status = 200;
-  private _onLoad: (() => void) | null = null;
-  private _onError: (() => void) | null = null;
-  private _onProgress: ((e: ProgressEvent) => void) | null = null;
-
-  constructor() {
-    FakeXHR.last = this;
-  }
-
-  addEventListener(type: string, cb: () => void) {
-    if (type === "load") this._onLoad = cb;
-    if (type === "error") this._onError = cb;
-  }
-
-  open() {}
-  setRequestHeader() {}
-  send() {
-    this._onProgress?.({
-      lengthComputable: true,
-      loaded: 50,
-      total: 100,
-    } as ProgressEvent);
-    queueMicrotask(() => this._onLoad?.());
-  }
-}
+/**
+ * Successful PUT for the early-attach upload.
+ *
+ * Was a local class; now the shared helper, because the uploader also reads
+ * `getResponseHeader("ETag")` and listens for `abort` (it gained a real cancel
+ * path). A stub missing either blows up inside the uploader with a `TypeError`
+ * rather than failing an assertion here.
+ */
+const FakeXHR = createFakeXHR();
 
 beforeEach(() => {
   localStorage.clear();
