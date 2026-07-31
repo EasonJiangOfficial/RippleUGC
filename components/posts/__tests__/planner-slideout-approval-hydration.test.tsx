@@ -607,3 +607,112 @@ describe("brand-managed campaign", () => {
     expect(screen.queryByTestId(EXISTING_TOGGLE)).toBeNull();
   });
 });
+
+// ───────────────────────────────────────────────────────────────────────────
+// 6. THE SUBMIT MUST NOT RACE THE TOGGLE'S PATCH  (Codex stop-gate)
+// ───────────────────────────────────────────────────────────────────────────
+
+/**
+ * The fourth way this same bug can happen.
+ *
+ * On an existing row the toggle persists through its own PATCH and only
+ * refreshes `existingPost` AFTER that round-trip resolves. For the whole
+ * in-flight window `persistedRequireApproval` — and so `effectiveRequireApproval`,
+ * which the submit body carries — still holds the PRE-flip value. Submitting in
+ * that window writes the stale flag over the flip that is still in flight, and
+ * the post silently ends up UN-held: exactly what the owner reported three
+ * times, reachable again through timing alone.
+ *
+ * The window is real, not theoretical: the toggles carry `disabled` on
+ * `isSavingRequireApproval`, but the submit button deliberately does not (it is
+ * kept clickable so refusals arrive as toasts), and a `<form>` submits on Enter
+ * regardless of the button's state.
+ */
+describe("submit does not race the in-flight approval PATCH", () => {
+  /**
+   * Like `stubServer`, but the approval PATCH never settles — pinning the
+   * component in the in-flight window instead of relying on scheduler timing,
+   * which would make this test flaky rather than deterministic.
+   */
+  function stubServerWithHangingApprovalPatch(post: Record<string, unknown>) {
+    vi.stubGlobal("EventSource", FakeEventSource);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        let body: Record<string, unknown> | null = null;
+        if (init?.body && typeof init.body === "string") {
+          try {
+            body = JSON.parse(init.body) as Record<string, unknown>;
+          } catch {
+            body = null;
+          }
+        }
+        calls.push({ url, method, body });
+
+        if (url.includes("/api/user/plan")) {
+          return { ok: true, json: async () => ({ isPro: true }) } as Response;
+        }
+        // The flag-only PATCH: accepted, never resolved.
+        if (
+          method === "PATCH" &&
+          body &&
+          "creatorRequireApproval" in body &&
+          !("postToAccountIds" in body)
+        ) {
+          return new Promise<Response>(() => {});
+        }
+        if (url.includes("/api/posts/post-1")) {
+          return { ok: true, json: async () => post } as Response;
+        }
+        if (url.includes("/api/posts")) {
+          return { ok: true, json: async () => ({ id: "post-new" }) } as Response;
+        }
+        return { ok: true, json: async () => ({}) } as Response;
+      }),
+    );
+  }
+
+  it("refuses to finalize while the approval PATCH is still in flight", async () => {
+    // Column says "no hold"; the creator flips it ON and immediately hits
+    // Schedule. Pre-fix, the body carried the stale `false`.
+    stubServerWithHangingApprovalPatch(blankDraft({ creatorRequireApproval: false }));
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
+
+    const toggle = await screen.findByTestId(COMPOSE_TOGGLE);
+    fireEvent.click(toggle);
+
+    // The PATCH is out and unresolved.
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) => c.method === "PATCH" && !!c.body && "creatorRequireApproval" in c.body,
+        ),
+      ).toBe(true),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /schedule post/i }));
+
+    // Give the submit every chance to go out before asserting it did not.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(finalizeCall()).toBeUndefined();
+  });
+
+  it("finalizes normally once no approval PATCH is in flight", async () => {
+    // The guard must not be a permanent block — the same flow with a settling
+    // PATCH still schedules, carrying the NEW value.
+    const post = blankDraft({ creatorRequireApproval: false });
+    stubServer(post);
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
+
+    const toggle = await screen.findByTestId(COMPOSE_TOGGLE);
+    fireEvent.click(toggle);
+    await waitFor(() => expect(post.creatorRequireApproval).toBe(true));
+
+    fireEvent.click(screen.getByRole("button", { name: /schedule post/i }));
+
+    await waitFor(() => expect(finalizeCall()).toBeDefined());
+    expect(finalizeCall()!.body).toHaveProperty("creatorRequireApproval", true);
+  });
+});

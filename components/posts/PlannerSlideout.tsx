@@ -1932,6 +1932,34 @@ export function PlannerSlideout({
       return;
     }
 
+    // Codex stop-gate: the submit must not RACE the creator-hold PATCH.
+    //
+    // On a row that already exists, the toggle persists through its own
+    // `handleToggleRequireApproval` PATCH and only refreshes `existingPost`
+    // AFTER that round-trip resolves. For the whole in-flight window
+    // `persistedRequireApproval` — and therefore `effectiveRequireApproval`,
+    // which the submit body carries — still reads the PRE-flip value. Saving in
+    // that window writes the stale flag and clobbers the flip that is still in
+    // flight, silently un-holding a post the creator had just held.
+    //
+    // That is the exact defect this feature has now been fixed for three times
+    // (#1198 → #1199 → #1201), reachable again through timing alone, so this
+    // refuses rather than races. The two toggles were already gated on
+    // `isSavingRequireApproval` (their `disabled` props); the submit was not.
+    //
+    // Guarded in the HANDLER, and deliberately NOT by disabling the submit
+    // button. Two reasons. The button's own comment (see its `disabled` prop)
+    // records a prior decision to keep it clickable so every refusal arrives as
+    // a specific toast rather than a dead control with no explanation — a
+    // silently-disabled button had left users stuck "after entering all their
+    // info". And a `<form>` submits on Enter from a focused input regardless of
+    // the button's state, so disabling it would not close the window anyway.
+    // The PATCH is one round-trip, so this is a brief and self-explaining wait.
+    if (isSavingRequireApproval) {
+      toast.info("Saving the approval setting — try again in a moment.");
+      return;
+    }
+
     if (uploadMode === "file" && !file && !persistedVideoId) {
       return toast.error("Please select a video file.");
     }
