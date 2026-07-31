@@ -20,6 +20,7 @@ const videoFindFirstMock = vi.fn();
 const videoDeleteManyMock = vi.fn();
 const deleteStorageObjectMock = vi.fn();
 const objectExistsMock = vi.fn();
+const listMultipartPartsMock = vi.fn();
 
 vi.mock("@/lib/session", () => ({
   requireSession: () => requireSessionMock(),
@@ -28,6 +29,7 @@ vi.mock("@/lib/storage", () => ({
   abortMultipartUpload: (...args: unknown[]) => abortMultipartUploadMock(...args),
   deleteStorageObject: (...args: unknown[]) => deleteStorageObjectMock(...args),
   objectExists: (...args: unknown[]) => objectExistsMock(...args),
+  listMultipartParts: (...args: unknown[]) => listMultipartPartsMock(...args),
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -57,6 +59,8 @@ beforeEach(() => {
   deleteStorageObjectMock.mockResolvedValue(undefined);
   // Default: the key is provably gone after a clean abort.
   objectExistsMock.mockResolvedValue(false);
+  // Default: abort left no billable parts behind.
+  listMultipartPartsMock.mockResolvedValue([]);
 });
 
 describe("aborting frees the billable parts", () => {
@@ -222,11 +226,74 @@ describe("storageCleared is proven, never assumed", () => {
     abortMultipartUploadMock.mockRejectedValue(noSuchUpload);
     deleteStorageObjectMock.mockResolvedValue(undefined);
     objectExistsMock.mockResolvedValue(false);
+  // Default: abort left no billable parts behind.
+  listMultipartPartsMock.mockResolvedValue([]);
 
     const res = await POST(req({ videoId: "vid1", uploadId: "upload-1" }));
 
     expect(deleteStorageObjectMock).toHaveBeenCalledWith("u1/vid1.mov");
     expect(videoDeleteManyMock).toHaveBeenCalled();
     expect(await res.json()).toEqual({ aborted: true, storageCleared: true });
+  });
+});
+
+describe("parts are billed separately from the object, and are proven too", () => {
+  const noSuchUpload = Object.assign(new Error("no such upload"), {
+    name: "NoSuchUpload",
+    $metadata: { httpStatusCode: 404 },
+  });
+
+  it("checks for leftover parts, not just the object", async () => {
+    // HeadObject cannot see multipart parts — they are not objects. A clean
+    // HeadObject therefore proves nothing about part storage.
+    await POST(req({ videoId: "vid1", uploadId: "upload-1" }));
+    expect(listMultipartPartsMock).toHaveBeenCalledWith("u1/vid1.mov", "upload-1");
+  });
+
+  it("keeps the row when parts survive an apparently successful abort", async () => {
+    // AWS documents this: parts still in flight can land AFTER abort returns
+    // success. The object is absent, so an object-only check would have
+    // released the row while part storage kept billing.
+    objectExistsMock.mockResolvedValue(false);
+    listMultipartPartsMock.mockResolvedValue([{ partNumber: 1, etag: '"e1"' }]);
+
+    const res = await POST(req({ videoId: "vid1", uploadId: "upload-1" }));
+
+    expect(videoDeleteManyMock).not.toHaveBeenCalled();
+    expect(await res.json()).toEqual({ aborted: true, storageCleared: false });
+  });
+
+  it("retries the abort exactly once when parts remain, and releases if that clears them", async () => {
+    objectExistsMock.mockResolvedValue(false);
+    listMultipartPartsMock
+      .mockResolvedValueOnce([{ partNumber: 1, etag: '"e1"' }])
+      .mockResolvedValueOnce([]);
+
+    const res = await POST(req({ videoId: "vid1", uploadId: "upload-1" }));
+
+    // Once for the original abort, once for the documented retry — bounded.
+    expect(abortMultipartUploadMock).toHaveBeenCalledTimes(2);
+    expect(videoDeleteManyMock).toHaveBeenCalled();
+    expect(await res.json()).toEqual({ aborted: true, storageCleared: true });
+  });
+
+  it("treats NoSuchUpload from the part listing as clear, not as a failure", async () => {
+    // The upload is gone, so nothing is accruing. This must not be mistaken
+    // for an unreadable list.
+    listMultipartPartsMock.mockRejectedValue(noSuchUpload);
+
+    const res = await POST(req({ videoId: "vid1", uploadId: "upload-1" }));
+
+    expect(await res.json()).toEqual({ aborted: true, storageCleared: true });
+    expect(videoDeleteManyMock).toHaveBeenCalled();
+  });
+
+  it("fails CLOSED when the part listing is unreadable", async () => {
+    listMultipartPartsMock.mockRejectedValue(new Error("throttled"));
+
+    const res = await POST(req({ videoId: "vid1", uploadId: "upload-1" }));
+
+    expect(videoDeleteManyMock).not.toHaveBeenCalled();
+    expect(await res.json()).toEqual({ aborted: true, storageCleared: false });
   });
 });
