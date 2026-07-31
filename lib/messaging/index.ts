@@ -30,10 +30,10 @@ import { decrypt } from "@/lib/encrypt";
 import { postQueue, type PublishJobData } from "@/lib/queue";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import {
-  EFFECTIVE_PLAN_SELECT,
-  type EffectivePlanUser,
-} from "@/lib/plan";
-import { isUltraManagedCreator } from "@/lib/ultra/managed";
+  MANAGED_CREATOR_SELECT,
+  isVaManagedCreator,
+  type ManagedCreator,
+} from "@/lib/va/managed-creator";
 import { dispatchUltraPost } from "@/lib/ultra/dispatch";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { sendApprovalDecisionEmail } from "@/lib/email/approval-decision";
@@ -442,14 +442,15 @@ export async function handleApprovalDecision(
       status: true,
       scheduledAt: true,
       // Ultra-managed dispatch detection (see the APPROVED branch): the creator's
-      // effective PLAN alone decides whether the approval routes through the
-      // dispatch choke point (Ultra is Ripple's own creator offer, not a brand
-      // concept). TRAP C1: userId must be selected so dispatch can resolve the
+      // ROSTER MEMBERSHIP alone decides whether the approval routes through the
+      // dispatch choke point — see lib/va/managed-creator.ts for why this is a
+      // membership question and NOT the plan question spec Q17 might suggest.
+      // TRAP C1: userId must be selected so dispatch can resolve the
       // VA/campaign roster.
       userId: true,
       campaignId: true,
       videoId: true,
-      user: { select: EFFECTIVE_PLAN_SELECT },
+      user: { select: MANAGED_CREATOR_SELECT },
     },
   });
 
@@ -487,18 +488,27 @@ export async function handleApprovalDecision(
   // the legacy claim/enqueue block and fall through to the shared winner-only
   // tail below (ApprovalRecord stamp + decision email + platform message edits).
   //
-  // PRODUCT MODEL (owner): Ultra is Ripple's own creator offer, NOT a brand
-  // concept — so the route keys off the creator's PLAN, not the campaign's brand
-  // shape. An Ultra creator's own / community post now dispatches exactly like a
-  // brand-sponsored one (retiring the old `isBrandSponsoredCampaign` coupling).
-  // Every FREE/PRO/MAX approval keeps the legacy behavior verbatim — the branch
-  // is strictly Ultra-scoped (§6 / TRAP B12). `post.user` is a required relation
-  // (always present for a real row), but a caller/test with a narrower mock may
-  // omit it — isUltraManagedCreator fails closed to the legacy path (never
-  // throws). Cast acknowledges that runtime reality.
-  const planUser = post.user as EffectivePlanUser | null | undefined;
+  // PRODUCT MODEL (owner): staff fulfilment is not a brand concept — so the
+  // route keys off ROSTER MEMBERSHIP, not the campaign's brand shape. A managed
+  // creator's own / community post dispatches exactly like a brand-sponsored one
+  // (retiring the old `isBrandSponsoredCampaign` coupling).
+  //
+  // ⛔ DO NOT re-key this on the plan. Spec Q17 moved the ULTRA entitlements into
+  // PRO and MAX, and it is tempting to read that as "so this should now be
+  // plan ∈ {PRO, MAX}". It must not be: `dispatchUltraPost` below requires
+  // campaignId + creativePhase FEEDBACK + editorState DONE, which an ordinary
+  // PRO/MAX post has none of, so a plan-keyed fork would fail EVERY PRO/MAX
+  // approval with `not-ready`. lib/va/managed-creator.ts has the full argument;
+  // `__tests__/plan-vs-membership-chokepoint.test.ts` fails if this regresses.
+  //
+  // Every unrostered approval keeps the legacy behavior verbatim (§6 / TRAP
+  // B12). `post.user` is a required relation (always present for a real row),
+  // but a caller/test with a narrower mock may omit it — isVaManagedCreator
+  // fails closed to the legacy path (never throws). Cast acknowledges that
+  // runtime reality.
+  const managedUser = post.user as ManagedCreator | null | undefined;
   const isUltraManagedApprove =
-    decision === "APPROVED" && isUltraManagedCreator(planUser);
+    decision === "APPROVED" && isVaManagedCreator(managedUser);
 
   if (isUltraManagedApprove) {
     // Belt-and-suspenders: dispatchUltraPost is contractually non-throwing (it

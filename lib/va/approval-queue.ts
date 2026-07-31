@@ -23,7 +23,7 @@
 import { prisma } from "@/lib/prisma";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
-import { ULTRA_MANAGED_PLAN } from "@/lib/ultra/managed";
+import { MANAGED_CREATOR_WHERE } from "@/lib/va/managed-creator";
 
 /** Signed-URL TTL for the preview + the shareable "send to brand" link (10 min). */
 const PREVIEW_TTL_SECONDS = 600;
@@ -105,18 +105,20 @@ export async function getVaApprovalQueue(
       // DONE is an editorState value).
       creativePhase: "FEEDBACK",
       editorState: "DONE",
-      // ROSTER-scoped only. The Ultra tier is Ripple's own creator offer, so the
-      // VA sees EVERY held post of their assigned creators — brand-sponsored or
+      // ROSTER-scoped only — staff fulfilment is a MEMBERSHIP question, so the
+      // VA sees EVERY held post of their assigned creators, brand-sponsored or
       // not (the old `campaign: { brandId, brand.orgType }` brand filter is
       // retired; `isBrandSponsored` per row drives the card's brand affordances).
       userId: { in: [...creatorIds] },
-      // DEFENSE-IN-DEPTH plan fence: the queue is a Ripple/Ultra surface, so a
-      // creator who has since dropped off the ULTRA plan disappears here even if
-      // a stale VaAssignment persists. Safe (never hides a legitimate post):
-      // VaAssignment creation already rejects a non-ULTRA creator
-      // (app/api/admin/ultra/va-assignments/route.ts), so every assigned creator
-      // in scope is ULTRA at assignment time; this only drops a LATER downgrade.
-      user: { plan: ULTRA_MANAGED_PLAN },
+      // DEFENSE-IN-DEPTH membership fence. This used to be a plan fence
+      // (`user: { plan: ULTRA }`) whose stated job was dropping a creator who
+      // had since fallen off the tier while a stale VaAssignment persisted. Spec
+      // Q17 deleted that tier, and the fence is re-expressed against the roster
+      // itself — which is what the entry above already scopes by, so this is a
+      // pure belt-and-suspenders check against a caller passing a stale
+      // `creatorIds` set. See lib/va/managed-creator.ts for why membership, not
+      // plan, is the correct key for the whole managed chain.
+      user: MANAGED_CREATOR_WHERE,
     },
     orderBy: { scheduledAt: "asc" },
     take: MAX_ROWS,

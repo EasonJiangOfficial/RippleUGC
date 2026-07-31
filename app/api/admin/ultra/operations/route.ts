@@ -21,6 +21,7 @@
  */
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
+import { MANAGED_CREATOR_WHERE } from "@/lib/va/managed-creator";
 import { prisma } from "@/lib/prisma";
 import { utcStartOfDay } from "@/lib/date-utc";
 import { buildOpsRows } from "@/lib/ultra/ops-panel";
@@ -39,8 +40,11 @@ export async function GET(): Promise<NextResponse> {
   const fetchWindowStart = new Date(todayStart.getTime() - DAY_MS);
   const fetchWindowEnd = new Date(todayStart.getTime() + 2 * DAY_MS);
 
+  // MEMBERSHIP: the runsheet is today's staff work, so it covers exactly the
+  // creators a VA is assigned to (spec Q17 deleted the plan tier this filtered
+  // on; see lib/va/managed-creator.ts).
   const creators = await prisma.user.findMany({
-    where: { plan: "ULTRA", role: "CREATOR" },
+    where: { ...MANAGED_CREATOR_WHERE, role: "CREATOR" },
     select: { id: true, name: true, email: true },
     orderBy: { email: "asc" },
   });

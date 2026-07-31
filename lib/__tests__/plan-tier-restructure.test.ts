@@ -1,13 +1,21 @@
 /**
- * Ripple V2 TIER RESTRUCTURE — LITE / PRO / MAX, with ULTRA folded into MAX.
+ * Ripple V2 TIER RESTRUCTURE — LITE / PRO / MAX, with ULTRA DELETED.
  *
  * Owner spec: Q4 (Sheet handoff for PRO/MAX, LITE keeps auto-posting),
  * Q5 (LITE/PRO/MAX; ULTRA folds into MAX), Q7 (0/100/500 credits),
- * Q8 (LITE is NOT credit-metered at all).
+ * Q8 (LITE is NOT credit-metered at all), Q17 (delete the ULTRA tier outright).
+ *
+ * ⚠️ Q17 SUPERSEDED Q5's "fold". ULTRA is no longer a tier at all: `PLAN_TIERS`
+ * omits it, so `plan === "ULTRA"` is a COMPILE ERROR anywhere the static type is
+ * `PlanTier`. The label survives only as an unreachable Postgres enum tombstone
+ * (see prisma/schema.prisma), mapped to MAX at the DB boundary by
+ * `planTierFromDb`. The sections below that used to assert "ULTRA still works"
+ * now assert the opposite, and the fold table is expressed as what MAX must NOT
+ * inherit.
  *
  * The four invariants this file exists to pin — each one is a defect that would
  * otherwise ship silently, because LITE is a brand-new enum value that every
- * pre-existing gate classifies by ACCIDENT ("not PRO, not MAX, not ULTRA"):
+ * pre-existing gate classifies by ACCIDENT ("not PRO, not MAX"):
  *
  *   1. A LITE user NEVER reaches a credit check. LITE's "0 credits" is not a
  *      zero balance — it is being outside the credit system. Modelling it as a
@@ -15,11 +23,11 @@
  *      INSUFFICIENT_CREDITS the moment the credit gate goes live.
  *   2. A LITE user IS still metered — by the OLD plan-quota path. Two metering
  *      systems coexist by design; the old one must not be deleted or bypassed.
- *   3. MAX receives every ULTRA entitlement that is a pure ENTITLEMENT, and
- *      deliberately does NOT receive the ones that would commit Ripple staff to
- *      human work (see the fold table in the unit report).
- *   4. ULTRA itself keeps working. Production has 0 ULTRA users, so the customer
- *      migration is a no-op — but the code paths must still compile and behave.
+ *   3. MAX receives every ULTRA ENTITLEMENT, and deliberately does NOT inherit
+ *      the ULTRA RESTRICTIONS or the staff-fulfilment commitments (which moved
+ *      to roster membership, not a plan — see lib/va/managed-creator.ts).
+ *   4. The tier is GONE, in the type system and at runtime, and a residual DB
+ *      column value resolves to MAX rather than crashing or leaking "ULTRA".
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -44,8 +52,12 @@ vi.mock("@/lib/stripe", async () => {
 
 import { isCreditMeteredPlan, monthlyCreditAllotment } from "@/lib/credits/plans";
 import { isFreePortfolioPlan } from "@/lib/portfolio/entitlement";
-import { isBotWarmupAllowed } from "@/lib/posts/warmup-gate";
-import { PLAN_TIERS, isPlanTier, type PlanTier } from "@/lib/plan-tiers";
+import {
+  PLAN_TIERS,
+  isPlanTier,
+  planTierFromDb,
+  type PlanTier,
+} from "@/lib/plan-tiers";
 import {
   PLAN_LIMITS,
   canCreateCampaign,
@@ -100,7 +112,7 @@ describe("LITE never reaches a credit check (spec Q8)", () => {
   });
 
   it("every non-metered tier resolves to null, not 0", () => {
-    for (const plan of ["FREE", "LITE", "ULTRA", "ADMIN"] as const) {
+    for (const plan of ["FREE", "LITE", "ADMIN"] as const) {
       expect(monthlyCreditAllotment(plan)).toBeNull();
     }
   });
@@ -182,11 +194,9 @@ describe("LITE's limits are an INDEPENDENT row, not an alias of FREE", () => {
 // 3. ULTRA → MAX FOLD (and the deliberate NON-folds)
 // ───────────────────────────────────────────────────────────────────────────
 describe("ULTRA entitlements that MAX receives (folded)", () => {
-  it("MAX passes every membership set ULTRA passes", () => {
+  it("MAX passes every membership set the deleted tier passed", () => {
     expect(isProTierPlan("MAX")).toBe(true);
     expect(isMaxTierPlan("MAX")).toBe(true);
-    expect(isProTierPlan("ULTRA")).toBe(true);
-    expect(isMaxTierPlan("ULTRA")).toBe(true);
   });
 
   it("LITE passes NEITHER — it is below PRO", () => {
@@ -194,35 +204,50 @@ describe("ULTRA entitlements that MAX receives (folded)", () => {
     expect(isMaxTierPlan("LITE")).toBe(false);
   });
 
-  it("MAX and ULTRA route scheduled posts identically (Q4 + Q5 fold)", () => {
+  it("a residual ULTRA column value routes exactly like MAX (Q4 + Q17)", () => {
+    // `publishRoutingForPlan` takes the RAW DB plan and narrows internally, so
+    // a tombstoned row that somehow survives the migration still routes — it
+    // does not fall through to a default or throw.
     expect(publishRoutingForPlan("ULTRA")).toBe(publishRoutingForPlan("MAX"));
+    expect(isExternalHandoffPlan("ULTRA")).toBe(isExternalHandoffPlan("MAX"));
   });
 });
 
-describe("ULTRA entitlements deliberately NOT folded into MAX", () => {
-  it("PLAN_LIMITS.ULTRA stays ABOVE MAX — folding would silently raise a MARKETED cap", () => {
-    expect(PLAN_LIMITS.ULTRA.campaigns).toBeGreaterThan(
-      PLAN_LIMITS.MAX.campaigns,
+describe("ULTRA RESTRICTIONS deliberately NOT inherited by MAX", () => {
+  it("MAX's caps are UNCHANGED by the deletion — no marketed cap moved", () => {
+    // The deleted tier's caps sat ABOVE MAX. Deleting a tier must not raise the
+    // tier below it: MAX still sits above PRO and nowhere near the old ceiling.
+    expect(PLAN_LIMITS.MAX.campaigns).toBeGreaterThanOrEqual(
+      PLAN_LIMITS.PRO.campaigns,
     );
-    expect(PLAN_LIMITS.ULTRA.postsPerDay).toBeGreaterThan(
-      PLAN_LIMITS.MAX.postsPerDay,
+    expect(PLAN_LIMITS.MAX.postsPerDay).toBeGreaterThanOrEqual(
+      PLAN_LIMITS.PRO.postsPerDay,
     );
+    // And the tier itself has no row left to copy from.
+    expect(PLAN_LIMITS).not.toHaveProperty("ULTRA");
+    expect(MARKETED_LIMITS).not.toHaveProperty("ultra");
   });
 
-  it("the warmup-bot rule is an ULTRA RESTRICTION, not an entitlement — MAX keeps the bot", () => {
-    // Folding this would DISABLE the warmup bot for all 139 MAX users.
-    expect(isBotWarmupAllowed(settled("ULTRA"))).toBe(false);
-    expect(isBotWarmupAllowed(settled("MAX"))).toBe(true);
-    expect(isBotWarmupAllowed(settled("LITE"))).toBe(true);
+  it("the warmup-bot RESTRICTION is gone entirely — every paid tier keeps the bot", () => {
+    // `isBotWarmupAllowed` was DELETED with the tier (Q17 §1, owner: "Just
+    // remove the ULTRA branch") — its whole body was the ULTRA branch, so what
+    // remained was a function that always returned true. Inheriting the
+    // restriction instead would have disabled the warmup bot for all 140
+    // paying MAX users. The caps below are the only warmup gate now.
+    expect(PLAN_LIMITS.MAX.warmupsPerDay).toBeGreaterThan(0);
+    expect(PLAN_LIMITS.PRO.warmupsPerDay).toBeGreaterThan(0);
   });
 
-  it("the free-portfolio real-subscription waiver stays ULTRA-only", () => {
-    // ULTRA is operator-granted and usually carries a non-Stripe sentinel, so
-    // it is exempt from the real-sub requirement. Folding that waiver would
-    // hand a free $50 portfolio to every trial MAX user (83 in production).
+  it("the free-portfolio real-subscription waiver did NOT widen (still paying-MAX-only)", () => {
+    // ⚠️ DELIBERATELY NOT DONE — spec Q17 §3 asks for the $50 portfolio to be
+    // free "on Pro and Max", but the waiver it would ride on was ULTRA's
+    // operator-grant exemption. Widening it here would hand a free $50
+    // portfolio to every TRIAL MAX user (135 of production's 140 MAX rows are
+    // trial-created), so it is blocked on the owner. See lib/portfolio/
+    // entitlement.ts.
     const noSub = { adminRole: "USER", stripeSubscriptionId: null };
-    expect(isFreePortfolioPlan({ ...noSub, plan: "ULTRA" })).toBe(true);
     expect(isFreePortfolioPlan({ ...noSub, plan: "MAX" })).toBe(false);
+    expect(isFreePortfolioPlan({ ...noSub, plan: "PRO" })).toBe(false);
     expect(
       isFreePortfolioPlan({
         adminRole: "USER",
@@ -243,27 +268,35 @@ describe("ULTRA entitlements deliberately NOT folded into MAX", () => {
   });
 });
 
-describe("ULTRA still works after the restructure", () => {
-  it("stays in the Plan tier list and resolves through effectivePlan untouched", () => {
-    expect(PLAN_TIERS).toContain("ULTRA");
-    expect(effectivePlan(settled("ULTRA"))).toBe("ULTRA");
-    // ULTRA is never trial-downgraded, even with an expired trial + no decision.
-    expect(
-      effectivePlan({
-        plan: "ULTRA",
-        trialEndsAt: new Date(Date.now() - 1000),
-        stripeSubscriptionId: null,
-        trialDecisionMade: false,
-      }),
-    ).toBe("ULTRA");
+describe("ULTRA is GONE after the restructure (spec Q17)", () => {
+  it("is not a tier, and is not accepted by the runtime guard", () => {
+    expect(PLAN_TIERS).not.toContain("ULTRA");
+    expect(isPlanTier("ULTRA")).toBe(false);
   });
 
-  it("keeps its own enforcement limits", async () => {
-    prismaMock.user.findUnique.mockResolvedValue(settled("ULTRA"));
+  it("a residual DB column value narrows to MAX at the boundary", () => {
+    // Postgres has no `ALTER TYPE ... DROP VALUE`, so the label still exists in
+    // the physical enum. `planTierFromDb` is the ONE place that can produce a
+    // PlanTier from it, and it maps to MAX.
+    expect(planTierFromDb("ULTRA")).toBe("MAX");
+  });
+
+  it("effectivePlan never returns ULTRA, and a tombstoned row resolves to MAX", async () => {
+    const row = {
+      plan: "ULTRA" as const,
+      trialEndsAt: null,
+      stripeSubscriptionId: null,
+      trialDecisionMade: true,
+    };
+    expect(effectivePlan(row)).toBe("MAX");
+
+    // …and it is enforced against MAX's caps, not a missing ULTRA row (which
+    // would have thrown on `.postsPerDay` of undefined).
+    prismaMock.user.findUnique.mockResolvedValue(row);
     prismaMock.scheduledPost.count.mockResolvedValue(
-      PLAN_LIMITS.ULTRA.postsPerDay - 1,
+      PLAN_LIMITS.MAX.postsPerDay - 1,
     );
-    expect((await canCreatePost("ultra-user")).allowed).toBe(true);
+    expect((await canCreatePost("tombstoned-user")).allowed).toBe(true);
   });
 });
 
@@ -304,9 +337,13 @@ describe("publishRoutingForPlan — the single Q4 tier predicate", () => {
 // 5. ONE SOURCE OF TRUTH FOR THE PLAN UNION
 // ───────────────────────────────────────────────────────────────────────────
 describe("PLAN_TIERS is the single source of truth for the Plan union", () => {
-  it("lists exactly the schema's Plan enum values", () => {
+  it("lists exactly the schema's REACHABLE Plan enum values", () => {
+    // ULTRA is absent BY DESIGN: it survives in the Postgres enum as an
+    // unreachable tombstone, but it is not an application tier. That asymmetry
+    // is the whole point of `planTierFromDb` (asserted above) — every DB read
+    // narrows through it, so nothing downstream can ever hold "ULTRA".
     expect([...PLAN_TIERS].sort()).toEqual(
-      ["ADMIN", "FREE", "LITE", "MAX", "PRO", "ULTRA"].sort(),
+      ["ADMIN", "FREE", "LITE", "MAX", "PRO"].sort(),
     );
   });
 
@@ -319,6 +356,7 @@ describe("PLAN_TIERS is the single source of truth for the Plan union", () => {
 
   it("isPlanTier is a real runtime guard", () => {
     expect(isPlanTier("LITE")).toBe(true);
+    expect(isPlanTier("ULTRA")).toBe(false);
     expect(isPlanTier("lite")).toBe(false);
     expect(isPlanTier("PLATINUM")).toBe(false);
     expect(isPlanTier(null)).toBe(false);

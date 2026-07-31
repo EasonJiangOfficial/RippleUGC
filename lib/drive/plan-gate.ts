@@ -9,7 +9,8 @@
  * (worker/index.ts `processDriveWatchFolder`) NEVER re-checks the owner's plan,
  * so a folder provisioned during a trial keeps auto-importing posts FOREVER
  * after the trial (or paid plan) lapses to FREE. There is no demote-on-lapse
- * analog for the regular tiers (ULTRA has `demoteUltraDriveFolders`; PRO/MAX
+ * analog for the regular tiers (managed creators have `demoteUltraDriveFolders`;
+ * PRO/MAX
  * trials have nothing), and a FREE user never hits a reconcile path that would
  * stop it.
  *
@@ -32,10 +33,17 @@
  * transient DB error while LOADING the owner still propagates from the caller's
  * query exactly as today — it never becomes a silent skip here.
  *
- * ULTRA is untouched: `effectivePlan` passes ULTRA (and ADMIN) through as-is
- * (operator-granted, never trial-downgraded), so an Ultra creator always
- * resolves to an allowed tier here. The separate ULTRA→non-ULTRA raw-footage
- * remediation (`demoteUltraDriveFolders`) is complementary and unaffected.
+ * MANAGED CREATORS are untouched by this gate, but the reason CHANGED with spec
+ * Q17 and the difference matters. It used to be that `effectivePlan` passed
+ * ULTRA through as-is (operator-granted, never trial-downgraded), so an Ultra
+ * creator was structurally incapable of lapsing here. That tier is gone: a
+ * managed creator now holds PRO or MAX like anyone else, and a MAX creator whose
+ * TRIAL lapses DOES resolve to FREE and WILL be paused by this gate. That is the
+ * correct behaviour (an unpaid account should not auto-import), but it is a real
+ * behavioural difference from the old tier, so it is stated rather than implied.
+ *
+ * The separate roster-departure raw-footage remediation
+ * (`demoteUltraDriveFolders`) is complementary and unaffected.
  */
 import { driveWatchFolderLabel } from "@/lib/drive/va-working-hours";
 import {

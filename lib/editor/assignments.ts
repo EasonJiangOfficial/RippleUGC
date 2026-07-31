@@ -13,6 +13,10 @@
 import { prisma } from "@/lib/prisma";
 import { EDITOR_STAFF_ROLES, EDITOR_TEAM_ROLE } from "@/lib/editor/session";
 import { isPlatformOrgId } from "@/lib/platform-org";
+import {
+  MANAGED_CREATOR_SELECT,
+  isVaManagedCreator,
+} from "@/lib/va/managed-creator";
 
 export interface OrgAccount {
   userId: string;
@@ -117,13 +121,15 @@ export async function assignEditorToStudent(
 
     const student = await prisma.user.findUnique({
       where: { id: creatorUserId },
-      select: { plan: true, brandId: true },
+      select: { brandId: true, ...MANAGED_CREATOR_SELECT },
     });
-    // Only an Ultra creator who is unattached OR already on this platform org —
-    // never steal a creator committed to a different org.
+    // Only a ROSTERED creator who is unattached OR already on this platform org
+    // — never steal a creator committed to a different org. Membership, not plan
+    // (spec Q17 deleted the ULTRA tier this used to test); assigning an editor is
+    // staff-fulfilment work. See lib/va/managed-creator.ts.
     if (
       !student ||
-      student.plan !== "ULTRA" ||
+      !isVaManagedCreator(student) ||
       (student.brandId !== null && student.brandId !== brandId)
     ) {
       return { status: "invalid-student" };

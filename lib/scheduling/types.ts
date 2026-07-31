@@ -57,7 +57,7 @@ export type ScheduleOrigin =
   | "DRIVE_BATCH_IMPORT"
   /** `processDriveWatchFolder` in `worker/index.ts` — Drive watch-folder auto-post. */
   | "DRIVE_WATCH_WORKER"
-  /** `lib/ultra/script-drop.ts` — ULTRA daily script drop (videoless, no job). */
+  /** `lib/ultra/script-drop.ts` — the managed daily script drop (videoless, no job). */
   | "ULTRA_SCRIPT_DROP"
   /** `lib/posts/ensure-daily-rows.ts` — planner grid slots (videoless, no job). */
   | "PLANNER_DAILY_ROWS"

@@ -24,7 +24,7 @@ import type { ScheduleIntent, ScheduleOrigin } from "../types";
 // next-auth, which `./import-boundary.test.ts` enforces). That asymmetry is
 // what makes the drift guard at the bottom of this file possible at all.
 import { effectivePlan, EFFECTIVE_PLAN_SELECT } from "@/lib/plan";
-import { PLAN_TIERS, type PlanTier } from "@/lib/plan-tiers";
+import { PLAN_TIERS, planTierFromDb, type PlanTier } from "@/lib/plan-tiers";
 import { HANDOFF_SHEET_ENV_VARS } from "@/lib/sheets/handoff-config";
 
 /**
@@ -97,8 +97,6 @@ describe("resolvePublishDestination — the Q4 tier split", () => {
   it.each([
     ["PRO", "EXTERNAL_SHEET"],
     ["MAX", "EXTERNAL_SHEET"],
-    // Folded into MAX (Q5) and already staff-fulfilled in its own right.
-    ["ULTRA", "EXTERNAL_SHEET"],
     // Q4 verbatim: "for lite it uses postforme still".
     ["LITE", "PUBLISH_QUEUE"],
     // Not a V2 tier — lapsed trials / coaching accounts. Routing them to a
@@ -110,6 +108,21 @@ describe("resolvePublishDestination — the Q4 tier split", () => {
     const { client } = clientReturning(settledUser(plan));
     await expect(resolvePublishDestination(intent(), client)).resolves.toBe(
       expected,
+    );
+  });
+
+  /**
+   * Spec Q17 deleted ULTRA, which used to have its own row above (it routed to
+   * EXTERNAL_SHEET, "folded into MAX (Q5) and already staff-fulfilled in its own
+   * right"). The ROUTING it asserted is preserved rather than dropped: a residual
+   * ULTRA row narrows to MAX at the DB boundary, and MAX routes to EXTERNAL_SHEET
+   * — so the destination for those users is byte-identical, by construction.
+   */
+  it("a residual ULTRA row still lands on EXTERNAL_SHEET, via the MAX fold", async () => {
+    expect(planTierFromDb("ULTRA")).toBe("MAX");
+    const { client } = clientReturning(settledUser(planTierFromDb("ULTRA")));
+    await expect(resolvePublishDestination(intent(), client)).resolves.toBe(
+      "EXTERNAL_SHEET",
     );
   });
 
@@ -225,7 +238,8 @@ describe("resolvePublishDestination — only diverts what would actually publish
 describe("resolvePublishDestination — activation is gated on the Sheet existing", () => {
   it("falls back to the publish queue for PRO/MAX when the Sheet is NOT configured", async () => {
     unprovisionSheet();
-    for (const plan of ["PRO", "MAX", "ULTRA"] as const) {
+    // (Q17: the ULTRA arm folded into MAX — see the tier-split describe above.)
+    for (const plan of ["PRO", "MAX"] as const) {
       const { client } = clientReturning(settledUser(plan));
       await expect(resolvePublishDestination(intent(), client)).resolves.toBe(
         "PUBLISH_QUEUE",

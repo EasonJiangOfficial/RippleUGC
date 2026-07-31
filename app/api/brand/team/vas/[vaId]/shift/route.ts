@@ -47,7 +47,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireOrgManager } from "@/lib/community/auth";
 import { VA_ROLE } from "@/lib/va/auth";
-import { ULTRA_MANAGED_PLAN } from "@/lib/ultra/managed";
+import { MANAGED_CREATOR_WHERE } from "@/lib/va/managed-creator";
 import { buildShiftProfile } from "@/lib/ultra/schedule-context";
 import {
   vaShiftBodySchema,
@@ -96,7 +96,10 @@ async function resolveEditableBrandVa(
   // VaAssignment, not seat). A brand-org VA can hold such an assignment while its
   // seat is non-platform, so this is the fence the oldest-seat flag misses.
   const ultraAssignment = await prisma.vaAssignment.findFirst({
-    where: { vaUserId: vaId, creator: { plan: ULTRA_MANAGED_PLAN } },
+    // No creator-plan fence: this IS a VaAssignment query, so every row it can
+    // return already proves roster membership (spec Q17 deleted the ULTRA plan
+    // the old `creator: { plan: … }` filter tested; see lib/va/managed-creator.ts).
+    where: { vaUserId: vaId },
     select: { id: true },
   });
   if (ultraAssignment) return { error: notFound() };

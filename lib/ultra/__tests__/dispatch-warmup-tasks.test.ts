@@ -213,13 +213,8 @@ function brandApprovedPostRow() {
     // Brand-ready footage (editor finished) so the Inc 9 footage guard passes.
     creativePhase: "FEEDBACK",
     editorState: "DONE",
-    // effectivePlan(user) — plan ULTRA passes straight through.
-    user: {
-      plan: "ULTRA",
-      trialEndsAt: null,
-      stripeSubscriptionId: null,
-      trialDecisionMade: true,
-    },
+    // ROSTERED creator (spec Q17: dispatch gates on MEMBERSHIP, not the plan).
+    user: { managedByVa: { id: "va-assignment-1" } },
     // isBrandSponsoredCampaign — brandId set + non-COMMUNITY orgType.
     campaign: { brandId: "brand-1", brand: { orgType: "BRAND" } },
   };

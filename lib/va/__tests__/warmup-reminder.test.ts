@@ -1,5 +1,14 @@
 /**
- * VA warmup reminder enqueue — idempotency + ULTRA/VA guards.
+ * VA warmup reminder enqueue — idempotency + ROSTER guard.
+ *
+ * ⚠️ Spec Q17 deleted the ULTRA tier. The gate here used to be a two-step
+ * `plan === "ULTRA"` AND `VaAssignment exists`; it is now the roster lookup
+ * ALONE (lib/va/managed-creator.ts). That is not a weakening — the assignment
+ * was always the stricter of the two, because a reminder is addressed to a
+ * SPECIFIC VA, so no assignment means there is nobody to remind. The cases below
+ * pin both directions: an unrostered creator gets nothing regardless of plan, and
+ * a rostered creator gets the reminder regardless of plan (including a paying
+ * MAX — the population that must NOT be treated as staff-managed by default).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -105,13 +114,8 @@ describe("enqueueVaWarmupReminder", () => {
 });
 
 describe("scheduleVaWarmupRemindersForUltraPost", () => {
-  it("no-ops when creator is not ULTRA", async () => {
-    userFindUnique.mockResolvedValue({
-      plan: "MAX",
-      trialEndsAt: null,
-      stripeSubscriptionId: "sub_x",
-      trialDecisionMade: true,
-    });
+  it("no-ops for an UNROSTERED paying creator, and never reads their plan", async () => {
+    vaAssignmentFindUnique.mockResolvedValue(null);
     await scheduleVaWarmupRemindersForUltraPost(
       "post-1",
       new Date("2026-07-06T15:00:00.000Z"),
@@ -119,15 +123,11 @@ describe("scheduleVaWarmupRemindersForUltraPost", () => {
       Date.parse("2026-07-06T12:00:00.000Z"),
     );
     expect(vaWarmupReminderQueueAdd).not.toHaveBeenCalled();
+    // The plan is not consulted at all — membership is the whole gate.
+    expect(userFindUnique).not.toHaveBeenCalled();
   });
 
   it("no-ops when no VA is assigned", async () => {
-    userFindUnique.mockResolvedValue({
-      plan: "ULTRA",
-      trialEndsAt: null,
-      stripeSubscriptionId: null,
-      trialDecisionMade: true,
-    });
     vaAssignmentFindUnique.mockResolvedValue(null);
     await scheduleVaWarmupRemindersForUltraPost(
       "post-1",
@@ -138,13 +138,7 @@ describe("scheduleVaWarmupRemindersForUltraPost", () => {
     expect(vaWarmupReminderQueueAdd).not.toHaveBeenCalled();
   });
 
-  it("enqueues only the pre reminder for ULTRA + assigned VA", async () => {
-    userFindUnique.mockResolvedValue({
-      plan: "ULTRA",
-      trialEndsAt: null,
-      stripeSubscriptionId: null,
-      trialDecisionMade: true,
-    });
+  it("enqueues only the pre reminder for a ROSTERED creator with an assigned VA", async () => {
     vaAssignmentFindUnique.mockResolvedValue({ vaUserId: "va-1" });
     const now = Date.parse("2026-07-06T12:00:00.000Z");
     const scheduledAt = new Date("2026-07-06T15:00:00.000Z");
@@ -168,12 +162,6 @@ describe("scheduleVaWarmupRemindersForUltraPost", () => {
   });
 
   it("FIX 3 — an explicit preLeadMin fires the pre reminder at slot − preLeadMin (NOT the SiteSettings default), without reloading SiteSettings", async () => {
-    userFindUnique.mockResolvedValue({
-      plan: "ULTRA",
-      trialEndsAt: null,
-      stripeSubscriptionId: null,
-      trialDecisionMade: true,
-    });
     vaAssignmentFindUnique.mockResolvedValue({ vaUserId: "va-1" });
     // SiteSettings.prePostScrollMin is 5 here — the DIFFERENT (wrong) lead the
     // helper would use if it ignored the caller's resolved profile lead.
@@ -209,15 +197,8 @@ describe("scheduleVaWarmupRemindersForUltraPost", () => {
 
 describe("enqueueVaPostWarmupReminderAfterPublish — fires near the window START, decoupled from window length (refuter 1.3)", () => {
   const SETTLE_MS = 60_000; // the fixed post-publish settle delay
-  const ultraUser = {
-    plan: "ULTRA" as const,
-    trialEndsAt: null,
-    stripeSubscriptionId: null,
-    trialDecisionMade: true,
-  };
 
   it("enqueues the POST reminder at a small FIXED settle after publish — not SiteSettings.postPostScrollMin", async () => {
-    userFindUnique.mockResolvedValue(ultraUser);
     vaAssignmentFindUnique.mockResolvedValue({ vaUserId: "va-1" });
     // postPostScrollMin is 5 (== the default POST window length). If the code
     // still sourced the delay from it the reminder would fire 5 min out; the fix
@@ -241,7 +222,6 @@ describe("enqueueVaPostWarmupReminderAfterPublish — fires near the window STAR
   });
 
   it("the reminder lands STRICTLY BEFORE the POST window closes under equal 5/5 defaults (the core bug)", async () => {
-    userFindUnique.mockResolvedValue(ultraUser);
     vaAssignmentFindUnique.mockResolvedValue({ vaUserId: "va-1" });
 
     // Model the window the sweep enforces: window = [slot, slot + warmupPostMin].
@@ -269,13 +249,19 @@ describe("enqueueVaPostWarmupReminderAfterPublish — fires near the window STAR
     expect(runAt).not.toBe(oldRunAt);
   });
 
-  it("no-ops when the creator is not ULTRA", async () => {
-    userFindUnique.mockResolvedValue({
-      plan: "MAX",
-      trialEndsAt: null,
-      stripeSubscriptionId: "sub_x",
-      trialDecisionMade: true,
-    });
+  it("no-ops for an UNROSTERED paying creator, and never reads their plan", async () => {
+    vaAssignmentFindUnique.mockResolvedValue(null);
+    await enqueueVaPostWarmupReminderAfterPublish(
+      "post-1",
+      "creator-1",
+      Date.parse("2026-07-06T15:00:00.000Z"),
+    );
+    expect(vaWarmupReminderQueueAdd).not.toHaveBeenCalled();
+    expect(userFindUnique).not.toHaveBeenCalled();
+  });
+
+  it("no-ops when no VA is assigned", async () => {
+    vaAssignmentFindUnique.mockResolvedValue(null);
     await enqueueVaPostWarmupReminderAfterPublish(
       "post-1",
       "creator-1",
@@ -284,15 +270,16 @@ describe("enqueueVaPostWarmupReminderAfterPublish — fires near the window STAR
     expect(vaWarmupReminderQueueAdd).not.toHaveBeenCalled();
   });
 
-  it("no-ops when no VA is assigned", async () => {
-    userFindUnique.mockResolvedValue(ultraUser);
-    vaAssignmentFindUnique.mockResolvedValue(null);
+  it("Q17 REGRESSION — a ROSTERED creator on the paying MAX plan still gets the reminder", async () => {
+    // The plan column is irrelevant now. Before Q17 this creator would have been
+    // refused (plan !== ULTRA) even though a VA is assigned to them.
+    vaAssignmentFindUnique.mockResolvedValue({ vaUserId: "va-1" });
     await enqueueVaPostWarmupReminderAfterPublish(
       "post-1",
       "creator-1",
       Date.parse("2026-07-06T15:00:00.000Z"),
     );
-    expect(vaWarmupReminderQueueAdd).not.toHaveBeenCalled();
+    expect(vaWarmupReminderQueueAdd).toHaveBeenCalledTimes(1);
   });
 });
 

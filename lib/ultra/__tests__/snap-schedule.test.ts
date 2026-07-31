@@ -2,10 +2,12 @@
  * lib/ultra/__tests__/snap-schedule.test.ts — Inc 5b CREATE-time VA-grid snap.
  *
  * Realistic coverage:
- *   - Gating: EVERY ULTRA creator's post is managed (brand, community, or own
- *     campaign alike — Ultra is Ripple's own creator offer, not a brand concept).
- *     FREE/PRO/MAX and a missing plan are NOT managed — those callers keep the
- *     raw client time (byte-identical rail).
+ *   - Gating: EVERY ROSTERED creator's post is managed (brand, community, or own
+ *     campaign alike — staff fulfilment is Ripple's own creator offer, not a
+ *     brand concept). Spec Q17 deleted the ULTRA tier this used to spell as a
+ *     plan check; the gate is now roster MEMBERSHIP (`managedByVa`). An
+ *     UNROSTERED creator — including a paying PRO/MAX one — is NOT managed and
+ *     keeps the raw client time (byte-identical rail).
  *   - Snap forward to the first free qualifying grid slot.
  *   - 409 (conflict) when the grid horizon is genuinely exhausted.
  *   - Fallback to the requested time on a VA/profile misconfiguration.
@@ -31,7 +33,7 @@ import {
   type CampaignSlot,
 } from "@/lib/va/schedule";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
-import type { EffectivePlanUser } from "@/lib/plan";
+import type { ManagedCreator } from "@/lib/va/managed-creator";
 
 const PACIFIC = "America/Los_Angeles";
 
@@ -53,21 +55,13 @@ const CAMPAIGN_C1: CampaignSlot = {
   accountKey: "c1",
 };
 
-function ultraUser(): EffectivePlanUser {
-  return {
-    plan: "ULTRA",
-    trialEndsAt: null,
-    stripeSubscriptionId: null,
-    trialDecisionMade: true,
-  };
+/** A creator ON the staff roster (holds a VaAssignment). */
+function rosteredCreator(): ManagedCreator {
+  return { managedByVa: { id: "va-assignment-1" } };
 }
-function planUser(plan: EffectivePlanUser["plan"]): EffectivePlanUser {
-  return {
-    plan,
-    trialEndsAt: null,
-    stripeSubscriptionId: null,
-    trialDecisionMade: true,
-  };
+/** A creator NOT on the roster — the shape every paying PRO/MAX creator has. */
+function unrosteredCreator(): ManagedCreator {
+  return { managedByVa: null };
 }
 
 const BRAND = { brandId: "b1", brand: { orgType: "BRAND" } };
@@ -75,36 +69,47 @@ const COMMUNITY = { brandId: "b1", brand: { orgType: COMMUNITY_ORG_TYPE } };
 
 beforeEach(() => loadCtx.mockReset());
 
-describe("isVaGridManaged — plan-only gating (brand coupling retired)", () => {
-  // TEST 12 (both directions). The predicate is now the creator's PLAN alone;
-  // the campaign's brand shape is irrelevant. An Ultra creator's community/own
-  // post is grid-managed exactly like a brand post.
-  it("ULTRA + brand-sponsored campaign → managed", () => {
-    expect(isVaGridManaged(ultraUser(), BRAND)).toBe(true);
+describe("isVaGridManaged — membership-only gating (brand coupling retired)", () => {
+  // TEST 12 (both directions). The predicate is now the creator's ROSTER
+  // MEMBERSHIP alone; the campaign's brand shape is irrelevant. A rostered
+  // creator's community/own post is grid-managed exactly like a brand post.
+  it("rostered + brand-sponsored campaign → managed", () => {
+    expect(isVaGridManaged(rosteredCreator(), BRAND)).toBe(true);
   });
 
-  it("ULTRA + community campaign → NOW managed (was NOT, pre-debrand)", () => {
-    expect(isVaGridManaged(ultraUser(), COMMUNITY)).toBe(true);
+  it("rostered + community campaign → NOW managed (was NOT, pre-debrand)", () => {
+    expect(isVaGridManaged(rosteredCreator(), COMMUNITY)).toBe(true);
   });
 
-  it("ULTRA + own (no brand) campaign → NOW managed (was NOT, pre-debrand)", () => {
-    expect(isVaGridManaged(ultraUser(), { brandId: null, brand: null })).toBe(true);
+  it("rostered + own (no brand) campaign → NOW managed (was NOT, pre-debrand)", () => {
+    expect(isVaGridManaged(rosteredCreator(), { brandId: null, brand: null })).toBe(
+      true,
+    );
   });
 
-  it("ULTRA with no campaign argument → still managed (plan-only decision)", () => {
-    expect(isVaGridManaged(ultraUser())).toBe(true);
+  it("rostered with no campaign argument → still managed (membership-only decision)", () => {
+    expect(isVaGridManaged(rosteredCreator())).toBe(true);
   });
 
-  it("PRO / MAX / FREE → NOT managed regardless of campaign (mutation anchor)", () => {
-    expect(isVaGridManaged(planUser("PRO"), BRAND)).toBe(false);
-    expect(isVaGridManaged(planUser("MAX"), BRAND)).toBe(false);
-    expect(isVaGridManaged(planUser("FREE"), BRAND)).toBe(false);
-    // Even on a brandless own campaign, a non-Ultra creator is never managed.
-    expect(isVaGridManaged(planUser("PRO"), { brandId: null, brand: null })).toBe(false);
+  it("Q17 ANCHOR — an UNROSTERED creator is never managed, whatever the campaign", () => {
+    // This is the load-bearing case for spec Q17. Production has 140 PRO/MAX
+    // rows and ZERO VaAssignment rows: if this predicate were widened to a plan
+    // check, every one of those creators' posts would be forced onto a VA grid
+    // that has no VA, and `snapUltraScheduledAt` would start rewriting the times
+    // they picked. Membership keeps that population on the raw client rail.
+    expect(isVaGridManaged(unrosteredCreator(), BRAND)).toBe(false);
+    expect(isVaGridManaged(unrosteredCreator(), COMMUNITY)).toBe(false);
+    expect(isVaGridManaged(unrosteredCreator(), { brandId: null, brand: null })).toBe(
+      false,
+    );
+    expect(isVaGridManaged(unrosteredCreator())).toBe(false);
   });
 
-  it("missing plan user → NOT managed", () => {
+  it("missing creator row → NOT managed (fail-closed)", () => {
     expect(isVaGridManaged(null, BRAND)).toBe(false);
+    expect(isVaGridManaged(undefined, BRAND)).toBe(false);
+    // An omitted relation (a narrower select) reads as unmanaged, never managed.
+    expect(isVaGridManaged({}, BRAND)).toBe(false);
   });
 });
 

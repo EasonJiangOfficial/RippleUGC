@@ -103,15 +103,17 @@ interface State {
   target: Record<string, unknown> | null;
   // The mock HONESTLY evaluates the route's schedulable predicate against these
   // fields so a reverted predicate is caught (mutation anchor):
-  //   NEW: `plan` (the owner's plan; the route filters user.plan == ULTRA).
-  //        Undefined ⇒ treated as ULTRA (a VA-managed creator's campaign).
+  //   NEW: `managed` (is the owner on the VA-managed roster; the route filters
+  //        user.managedByVa isNot null). Undefined ⇒ treated as managed.
+  //        (Spec Q17: this used to be `plan` == ULTRA. Membership replaced the
+  //        plan because the plan is gone; the predicate's ROLE is unchanged.)
   //   OLD: `brandId` + `orgType` (brand-sponsored: brandId set + non-COMMUNITY).
   affected: Array<{
     id: string;
     userId: string;
     dailyVideos: number;
     postIntervalMin: number | null;
-    plan?: string;
+    managed?: boolean;
     brandId?: string | null;
     orgType?: string;
   }>;
@@ -159,8 +161,10 @@ beforeEach(() => {
     }
     // Affected-campaigns guard query. HONESTLY evaluate the schedulable predicate
     // the route emits so a reverted predicate is caught (mutation anchor):
-    //   NEW: user.plan == ULTRA   OLD: brandId != null && brand.orgType != COMMUNITY
-    const planReq = (where.user as { plan?: string } | undefined)?.plan;
+    //   NEW: user.managedByVa isNot null
+    //   OLD: brandId != null && brand.orgType != COMMUNITY
+    const managedReq =
+      (where.user as { managedByVa?: { isNot?: null } } | undefined)?.managedByVa;
     // `brandId` is a bare string in the master branch (scope filter, not a
     // predicate); the OLD non-master predicate is `{ not: null }`. Only the latter
     // is a schedulable filter, so evaluate it only when it's that object shape.
@@ -172,8 +176,8 @@ beforeEach(() => {
       (brandIdCond as { not?: null }).not === null;
     const notOrg = (where.brand as { orgType?: { not?: string } } | undefined)?.orgType?.not;
     const rows = state.affected.filter((r) => {
-      // NEW plan predicate — undefined plan is treated as a VA-managed ULTRA creator.
-      if (planReq !== undefined && (r.plan ?? "ULTRA") !== planReq) return false;
+      // NEW membership predicate — an omitted `managed` means "on the roster".
+      if (managedReq !== undefined && (r.managed ?? true) !== true) return false;
       // OLD brand-sponsored predicate (present only if the route predicate reverts).
       if (brandIdNotNull && (r.brandId ?? null) === null) return false;
       if (notOrg !== undefined && (r.orgType ?? null) === notOrg) return false;
@@ -411,12 +415,18 @@ describe("PATCH campaigns capacity guard — non-managed & authz", () => {
   });
 });
 
-describe("PATCH campaigns capacity guard — schedulable predicate (Ultra plan, brand-free)", () => {
+describe("PATCH campaigns capacity guard — schedulable predicate (VA roster, brand-free)", () => {
   // The predicate that decides whether a dailyVideos raise consumes VA capacity
-  // keys on the creator's PLAN (== ULTRA) — the SAME shared predicate
-  // loadVaRosterCampaignSlots uses for the roster — NOT brand-sponsorship. Ultra
-  // is Ripple's own creator offer, so an Ultra creator's own / community / brand
-  // campaign ALL occupy the VA grid; a non-Ultra creator's campaign never does.
+  // keys on the creator's ROSTER MEMBERSHIP (a VaAssignment row exists) — the
+  // SAME shared predicate loadVaRosterCampaignSlots uses — NOT brand-sponsorship.
+  // Managed fulfilment is Ripple's own staffed offer, so a managed creator's own /
+  // community / brand campaign ALL occupy the VA grid; an unmanaged creator's
+  // campaign never does.
+  //
+  // ⚠️ SPEC Q17 swapped the term, not the shape: it read `user.plan == ULTRA`
+  // before the tier was deleted. Membership is the RIGHT replacement and not
+  // merely the available one — a plan-widened predicate would have pulled every
+  // PRO/MAX creator's campaign into a VA capacity grid they have no VA on.
   // The RETIRED brand-sponsored filter (brandId set + non-COMMUNITY brand) wrongly
   // SKIPPED an Ultra creator's own / community campaigns — which DO consume VA
   // capacity — so an over-capacity raise on them slipped through: the stuck-state
@@ -437,8 +447,8 @@ describe("PATCH campaigns capacity guard — schedulable predicate (Ultra plan, 
     };
   }
 
-  it("GUARDS an Ultra creator's NON-brand campaign — a full VA 409s the raise (seam proof)", async () => {
-    // brandId null + plan ULTRA. The retired brand filter DROPPED this row
+  it("GUARDS a MANAGED creator's NON-brand campaign — a full VA 409s the raise (seam proof)", async () => {
+    // brandId null + on the roster. The retired brand filter DROPPED this row
     // (brandId null) and skipped the guard, letting a wildly-over-capacity raise
     // commit. The plan predicate now HITS the guard → 409, no write.
     wireManagedVa({
@@ -446,7 +456,7 @@ describe("PATCH campaigns capacity guard — schedulable predicate (Ultra plan, 
       userId: "creator_r",
       dailyVideos: 2,
       postIntervalMin: 120,
-      plan: "ULTRA",
+      managed: true,
       brandId: null,
     });
     const res = await PATCH(patch("camp_r", { dailyVideos: 40 }), params("camp_r"));
@@ -457,16 +467,16 @@ describe("PATCH campaigns capacity guard — schedulable predicate (Ultra plan, 
     expect(p.campaignUpdate).not.toHaveBeenCalled();
   });
 
-  it("GUARDS an Ultra creator's COMMUNITY campaign (was skipped under the retired brand filter)", async () => {
-    // Community brand + plan ULTRA. The retired filter dropped community rows
-    // (orgType == COMMUNITY) and skipped the guard; under the plan predicate the
-    // Ultra creator's community campaign occupies the VA grid → the guard runs.
+  it("GUARDS a MANAGED creator's COMMUNITY campaign (was skipped under the retired brand filter)", async () => {
+    // Community brand + on the roster. The retired filter dropped community rows
+    // (orgType == COMMUNITY) and skipped the guard; under the membership predicate
+    // the managed creator's community campaign occupies the VA grid → guard runs.
     wireManagedVa({
       id: "camp_r",
       userId: "creator_r",
       dailyVideos: 2,
       postIntervalMin: 120,
-      plan: "ULTRA",
+      managed: true,
       brandId: "brand_comm",
       orgType: COMMUNITY_ORG_TYPE,
     });
@@ -478,16 +488,18 @@ describe("PATCH campaigns capacity guard — schedulable predicate (Ultra plan, 
     expect(p.campaignUpdate).not.toHaveBeenCalled();
   });
 
-  it("SKIPS a non-Ultra creator's campaign even when VA-managed (edit commits)", async () => {
-    // plan != ULTRA. The creator is NOT on Ripple's VA-managed roster, so editing
-    // their campaign can't affect any VA grid — affected is empty, the guard never
-    // runs, and an otherwise wildly-over-capacity raise (40 videos) COMMITS.
+  it("SKIPS an UNMANAGED creator's campaign (edit commits)", async () => {
+    // No VaAssignment row. The creator is NOT on Ripple's VA-managed roster, so
+    // editing their campaign can't affect any VA grid — affected is empty, the
+    // guard never runs, and an otherwise wildly-over-capacity raise (40 videos)
+    // COMMITS. Post-Q17 the creator's PLAN is irrelevant here: a PRO or MAX
+    // creator with no VA is skipped exactly like a FREE one.
     wireManagedVa({
       id: "camp_r",
       userId: "creator_r",
       dailyVideos: 2,
       postIntervalMin: 120,
-      plan: "PRO",
+      managed: false,
       brandId: null,
     });
     const res = await PATCH(patch("camp_r", { dailyVideos: 40 }), params("camp_r"));

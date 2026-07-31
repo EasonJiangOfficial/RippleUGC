@@ -18,12 +18,14 @@ const base = {
 };
 
 describe("requiresDriveForPlan", () => {
+  // ULTRA is absent: spec Q17 deleted the tier, and `CreatorPlan` is the
+  // app-level `PlanTier` union, so naming it here would not even compile.
+  // A residual DB row narrows to MAX before it reaches this function.
   it.each([
     ["FREE", false, false],
     ["FREE", true, true],
     ["PRO", false, true],
     ["MAX", false, true],
-    ["ULTRA", false, true],
     ["ADMIN", false, true],
   ] as const)("plan=%s trialing=%s → %s", (plan, trialing, expected) => {
     expect(requiresDriveForPlan(plan, trialing)).toBe(expected);

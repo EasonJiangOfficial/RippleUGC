@@ -51,7 +51,16 @@ const invite = {
   creatorUserId: "creator-1",
   expiresAt: new Date(Date.now() + 86400000),
   acceptedAt: null,
-  creator: { id: "creator-1", plan: "ULTRA", brandId: "brand-1", name: "Creator" },
+  creator: {
+    id: "creator-1",
+    // ENTITLEMENT (spec Q17): a paying MAX creator, resolved via effectivePlan.
+    plan: "MAX",
+    trialEndsAt: null,
+    stripeSubscriptionId: "sub_live",
+    trialDecisionMade: true,
+    brandId: "brand-1",
+    name: "Creator",
+  },
 };
 
 function accept(token = RAW_TOKEN) {
@@ -299,10 +308,17 @@ describe("POST /api/ultra/va-invites/[token]/accept", () => {
     expect(mockTx.vaAssignment.create).not.toHaveBeenCalled();
   });
 
-  it("410s when the creator dropped off Ultra", async () => {
+  it("410s when the creator's entitlement lapsed", async () => {
     mockTx.vaInvite.findUnique.mockResolvedValue({
       ...invite,
-      creator: { ...invite.creator, plan: "MAX" },
+      creator: {
+        ...invite.creator,
+        // Column still MAX; the trial lapsed undecided so `effectivePlan`
+        // resolves FREE. A raw-column gate would let this VA land anyway.
+        trialEndsAt: new Date(Date.now() - 86_400_000),
+        stripeSubscriptionId: null,
+        trialDecisionMade: false,
+      },
     });
     const res = await accept();
     expect(res.status).toBe(410);
@@ -397,29 +413,35 @@ describe("POST /api/ultra/va-invites/[token]/accept", () => {
     expect(mockTx.vaAssignment.create).toHaveBeenCalled();
   });
 
-  it("(VA-1) 409s BEFORE any write when the acceptor is an ULTRA creator (self-lockout guard)", async () => {
+  it("(VA-1) 409s BEFORE any write when the acceptor is a MANAGED creator (self-lockout guard)", async () => {
     // The org lookup (by the creator's brandId) returns the org shape; the
-    // acceptor lookup (by the session userId) returns plan ULTRA → 409.
+    // acceptor lookup (by the session userId) returns a ROSTER row → 409.
+    //
+    // ⚠️ Spec Q17: MEMBERSHIP, not plan. The hazard is that `sessionIsVa()`
+    // would hard-confine a staff-fulfilled creator's own account to /va. That
+    // is specific to a creator who is THEMSELVES being fulfilled — deliberately
+    // NOT widened to PRO/MAX, which would forbid every paying creator from ever
+    // acting as someone else's VA.
     mockTx.user.findUnique.mockImplementation(
       async (args: { where: { id: string } }) =>
         args.where.id === "va-1"
-          ? { plan: "ULTRA" }
+          ? { managedByVa: { id: "va-assignment-1" } }
           : { brandName: "Acme", name: "Acme", orgType: "BRAND" },
     );
     const res = await accept();
     expect(res.status).toBe(409);
     const body = await res.json();
-    expect(body.error).toMatch(/Ultra creator/i);
+    expect(body.error).toMatch(/managed creator/i);
     expect(mockTx.vaAssignment.create).not.toHaveBeenCalled();
     expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
     expect(mockAttach).not.toHaveBeenCalled();
   });
 
-  it("(VA-1) a NON-ultra acceptor (plan MAX) passes the plan guard and completes", async () => {
+  it("(VA-1) an UNROSTERED acceptor — even a paying MAX one — passes the guard and completes", async () => {
     mockTx.user.findUnique.mockImplementation(
       async (args: { where: { id: string } }) =>
         args.where.id === "va-1"
-          ? { plan: "MAX" }
+          ? { plan: "MAX", managedByVa: null }
           : { brandName: "Acme", name: "Acme", orgType: "BRAND" },
     );
     const res = await accept();

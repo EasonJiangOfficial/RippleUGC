@@ -20,7 +20,9 @@ import {
  *
  * Server 409s (VA over-capacity, cross-org creator) and 404s surface as READABLE
  * inline messages via describeAdminApiError — never a raw-JSON toast (B3). The
- * creator pool is ULTRA-only (both APIs filter on ULTRA_MANAGED_PLAN server-side).
+ * creator pool is roster-only (both APIs filter on VA-managed membership
+ * server-side — lib/va/managed-creator.ts; spec Q17 deleted the ULTRA plan the
+ * old `ULTRA_MANAGED_PLAN` constant named).
  *
  * NOTE (owner/orchestrator decision pending): brand-CAMPAIGN assignment for
  * normal brand staff is intentionally NOT here — a platform-seated staffer can't

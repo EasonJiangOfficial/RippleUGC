@@ -1,15 +1,21 @@
 /**
- * ULTRA replay pins for POST /api/stripe/webhook (Inc 9).
+ * Webhook replay pins for a residual ULTRA row — POST /api/stripe/webhook.
  *
- * After an admin Ultra-approve cancels the creator's legacy PRO/MAX
- * subscription, delayed/replayed Stripe events for that legacy sub MUST NOT
- * clobber the ULTRA plan. Pins the three existing guards:
- *   1. activatePro `preserveUltra` — the user.update data carries NO `plan`
- *      key for an ULTRA user (checkout.session.completed / invoice.paid).
- *   2. deactivatePro plan pin — the guarded updateMany WHERE pins
- *      plan IN (PRO, MAX), so an ULTRA user matches 0 rows on
- *      customer.subscription.deleted replay.
- *   3. (syncPlanFromStripe's ULTRA early return is pinned in
+ * ═══ WHAT SPEC Q17 CHANGED ════════════════════════════════════════════════
+ * Written when an admin Ultra-approve CANCELLED the creator's legacy PRO/MAX
+ * subscription: a delayed replay for that sub would then have written
+ * `plan: "PRO"` over the operator-granted ULTRA tier, a real downgrade.
+ * `activatePro` carried a `preserveUltra` branch that omitted the `plan` key.
+ *
+ * Q17 deleted the tier and the approve-time cancel together, so neither half of
+ * that hazard remains — and `preserveUltra` is deleted with them. What survives,
+ * and is still pinned here:
+ *   1. an activation replay now WRITES the mapped plan; for a residual ULTRA row
+ *      that means it lands on a real tier instead of an unrepresentable one;
+ *   2. deactivatePro's plan pin is UNCHANGED — the guarded updateMany WHERE
+ *      pins plan IN (PRO, MAX), so a residual ULTRA row still matches 0 rows on
+ *      a customer.subscription.deleted replay and is never downgraded by one;
+ *   3. (syncPlanFromStripe's matching change is pinned in
  *      lib/__tests__/sync-plan-from-stripe.test.ts.)
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -137,7 +143,7 @@ describe("POST /api/stripe/webhook — ULTRA replay never clobbers the plan", ()
     expect(mockUserUpdateMany).not.toHaveBeenCalled();
   });
 
-  it("checkout.session.completed REPLAY (approval-canceled sub) keeps ULTRA even when the price maps to MAX", async () => {
+  it("checkout.session.completed REPLAY now WRITES the mapped plan (MAX — the fold target)", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_ultra_checkout",
       type: "checkout.session.completed",
@@ -149,11 +155,10 @@ describe("POST /api/stripe/webhook — ULTRA replay never clobbers the plan", ()
         },
       },
     });
-    // A redelivered completed-Checkout for the sub the approval ALREADY canceled
-    // retrieves a canceled sub — inert, so the double-billing guard falls
-    // through and preserveUltra keeps the plan (billing re-stamp is a harmless
-    // pilot residual; the LIVE-sub double-billing case is pinned separately in
-    // ultra-double-billing.test.ts).
+    // A redelivered completed-Checkout retrieves a cancelled sub — inert, so it
+    // falls through to the ordinary re-stamp. Post-Q17 that re-stamp includes
+    // `plan`, and the price here maps to MAX, which is precisely where the ULTRA
+    // tombstone folds — so the write is lateral in effect as well as legal.
     mockSubRetrieve.mockResolvedValue({ ...legacySub, status: "canceled" });
     mockPlanForPriceId.mockReturnValue("MAX");
 
@@ -164,7 +169,7 @@ describe("POST /api/stripe/webhook — ULTRA replay never clobbers the plan", ()
     const { data } = mockUserUpdate.mock.calls[0][0] as {
       data: Record<string, unknown>;
     };
-    expect("plan" in data).toBe(false);
+    expect(data.plan).toBe("MAX");
   });
 
   it("customer.subscription.deleted replay matches 0 rows — the WHERE pins plan PRO/MAX", async () => {

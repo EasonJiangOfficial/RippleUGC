@@ -184,12 +184,19 @@ import { mintEditTask } from "@/lib/editor/pool";
 // ── Seed helpers ──────────────────────────────────────────────────────────
 const COMMUNITY_ORG = "COMMUNITY";
 
-/** An ULTRA creator's user snapshot (effectivePlan → ULTRA). */
-function ultraUser(id: string): Row {
-  return { id, plan: "ULTRA", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true };
+/**
+ * A ROSTERED creator's user snapshot — holds a VaAssignment (`managedByVa`).
+ *
+ * Spec Q17 deleted the ULTRA tier these fixtures used to spell as `plan:
+ * "ULTRA"`. Every upstream predicate in this pipeline (pool-mint, the VA queue)
+ * now keys on roster MEMBERSHIP instead; see lib/va/managed-creator.ts.
+ */
+function rosteredUser(id: string): Row {
+  return { id, managedByVa: { id: `va-assign-${id}` } };
 }
-function nonUltraUser(id: string): Row {
-  return { id, plan: "MAX", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true };
+/** An UNROSTERED creator — the shape all 140 paying PRO/MAX rows have. */
+function unrosteredUser(id: string): Row {
+  return { id, managedByVa: null };
 }
 
 /**
@@ -294,7 +301,7 @@ async function attach(postId: string) {
 // ═════════════════════════════════════════════════════════════════════════
 describe("brand-null Ultra own post — mint → attach → VA queue (reachability)", () => {
   it("mintPoolTasksForOpenUltraRows mints a brand-null task (created, brandId null, NOT no-brand)", async () => {
-    seedScriptRow({ id: "sp-own", user: ultraUser("creator-1"), campaignId: "camp-own", brandId: null });
+    seedScriptRow({ id: "sp-own", user: rosteredUser("creator-1"), campaignId: "camp-own", brandId: null });
 
     const summary = await mintPoolTasksForOpenUltraRows();
 
@@ -307,7 +314,7 @@ describe("brand-null Ultra own post — mint → attach → VA queue (reachabili
   });
 
   it("the minted brand-null row drives through ready-attach to PENDING_APPROVAL and reaches the VA queue", async () => {
-    seedScriptRow({ id: "sp-own", user: ultraUser("creator-1"), campaignId: "camp-own", brandId: null });
+    seedScriptRow({ id: "sp-own", user: rosteredUser("creator-1"), campaignId: "camp-own", brandId: null });
 
     await mintPoolTasksForOpenUltraRows();
     const attachResult = await attach("sp-own");
@@ -338,7 +345,7 @@ describe("brand-null Ultra own post — mint → attach → VA queue (reachabili
     // Simulate the reverted seam by asserting the CURRENT (fixed) behavior is the
     // ONLY thing that lets an Ultra brand-null row mint. A revert (restore the
     // unconditional `brandId===null → no-brand`) makes this expectation RED.
-    seedScriptRow({ id: "sp-own", user: ultraUser("creator-1"), campaignId: "camp-own", brandId: null });
+    seedScriptRow({ id: "sp-own", user: rosteredUser("creator-1"), campaignId: "camp-own", brandId: null });
     const res = await mintEditTask("sp-own");
     expect(res.created).toBe(true);
     expect(res.reason).toBeUndefined();
@@ -352,7 +359,7 @@ describe("COMMUNITY Ultra post — included by pool-mint + reaches the VA queue"
   it("mints a community task (brandId set to the community org) and it reaches the queue", async () => {
     seedScriptRow({
       id: "sp-comm",
-      user: ultraUser("creator-2"),
+      user: rosteredUser("creator-2"),
       campaignId: "camp-comm",
       brandId: "community-org",
       brandOrgType: COMMUNITY_ORG,
@@ -373,10 +380,10 @@ describe("COMMUNITY Ultra post — included by pool-mint + reaches the VA queue"
   });
 
   it("MUTATION SMOKE (pool-mint filter): both brand-null AND community rows sweep in one pass", async () => {
-    seedScriptRow({ id: "sp-own", user: ultraUser("c1"), campaignId: "camp-own", brandId: null });
+    seedScriptRow({ id: "sp-own", user: rosteredUser("c1"), campaignId: "camp-own", brandId: null });
     seedScriptRow({
       id: "sp-comm",
-      user: ultraUser("c2"),
+      user: rosteredUser("c2"),
       campaignId: "camp-comm",
       brandId: "community-org",
       brandOrgType: COMMUNITY_ORG,
@@ -390,20 +397,20 @@ describe("COMMUNITY Ultra post — included by pool-mint + reaches the VA queue"
 });
 
 // ═════════════════════════════════════════════════════════════════════════
-// R3 — NON-Ultra behavior is UNTOUCHED ("thats separate").
+// R3 — UNROSTERED behavior is UNTOUCHED ("thats separate").
 // ═════════════════════════════════════════════════════════════════════════
-describe("non-Ultra behavior unchanged (R3)", () => {
-  it("a NON-Ultra brand-null campaign STILL gets reason 'no-brand' (never minted)", async () => {
-    seedScriptRow({ id: "sp-nb", user: nonUltraUser("free-1"), campaignId: "camp-x", brandId: null });
+describe("unrostered behavior unchanged (R3)", () => {
+  it("an UNROSTERED brand-null campaign STILL gets reason 'no-brand' (never minted)", async () => {
+    seedScriptRow({ id: "sp-nb", user: unrosteredUser("free-1"), campaignId: "camp-x", brandId: null });
     const res = await mintEditTask("sp-nb");
     expect(res).toEqual({ created: false, editTaskId: null, reason: "no-brand" });
     expect(taskFor("sp-nb")).toBeUndefined();
   });
 
-  it("a NON-Ultra BRANDED campaign mints normally (brandId denormalized, unchanged)", async () => {
+  it("an UNROSTERED BRANDED campaign mints normally (brandId denormalized, unchanged)", async () => {
     seedScriptRow({
       id: "sp-b",
-      user: nonUltraUser("free-2"),
+      user: unrosteredUser("free-2"),
       campaignId: "camp-b",
       brandId: "brand-real",
       brandOrgType: "BRAND",
@@ -415,9 +422,9 @@ describe("non-Ultra behavior unchanged (R3)", () => {
 });
 
 // ═════════════════════════════════════════════════════════════════════════
-// R4 — VA-queue plan fence (defense-in-depth).
+// R4 — VA-queue membership fence (defense-in-depth).
 // ═════════════════════════════════════════════════════════════════════════
-describe("VA-queue plan fence (R4)", () => {
+describe("VA-queue membership fence (R4)", () => {
   /** Put a row directly into the VA-queue-visible state for the fence tests. */
   function seedHeldRow(user: Row): Row {
     const row = seedScriptRow({ id: "sp-held", user, campaignId: "camp-h", brandId: null });
@@ -431,17 +438,18 @@ describe("VA-queue plan fence (R4)", () => {
     return row;
   }
 
-  it("an ULTRA creator's held post IS visible in the queue", async () => {
-    seedHeldRow(ultraUser("creator-9"));
+  it("a ROSTERED creator's held post IS visible in the queue", async () => {
+    seedHeldRow(rosteredUser("creator-9"));
     const queue = await getVaApprovalQueue(["creator-9"]);
     expect(queue.map((r) => r.id)).toEqual(["sp-held"]);
   });
 
-  it("MUTATION SMOKE (queue fence): the SAME creator flipped to NON-ULTRA (assignment persisting) disappears", async () => {
-    const row = seedHeldRow(ultraUser("creator-9"));
-    // The VaAssignment still lists creator-9 (we still pass them in), but the
-    // creator dropped off ULTRA. The `user: { plan: ULTRA }` fence must hide it.
-    (row.user as Row).plan = "FREE";
+  it("MUTATION SMOKE (queue fence): the SAME creator taken OFF the roster (stale id set persisting) disappears", async () => {
+    const row = seedHeldRow(rosteredUser("creator-9"));
+    // The caller still passes creator-9 in (a stale roster id set), but the
+    // VaAssignment row is gone. The `user: MANAGED_CREATOR_WHERE` fence must
+    // hide the post — this is the defense-in-depth half of R4.
+    (row.user as Row).managedByVa = null;
     const queue = await getVaApprovalQueue(["creator-9"]);
     expect(queue).toHaveLength(0);
   });

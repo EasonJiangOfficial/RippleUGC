@@ -20,7 +20,7 @@ const mockUserFindUnique = vi.fn();
 const mockUserUpdate = vi.fn();
 const mockConnectedAccountUpdateMany = vi.fn();
 
-// The route now wraps the plan write + the ULTRA drive-folder backfill in one
+// The route now wraps the plan write + the managed drive-folder backfill in one
 // interactive transaction. The folder store is where-HONORING so a backfill can
 // be asserted for real; tx.user.update IS mockUserUpdate so existing assertions
 // on the plan write are unchanged.
@@ -154,8 +154,9 @@ describe("POST /api/pricing/decision/free", () => {
 
   it("downgrades an expired-trial MAX user to FREE and marks the decision", async () => {
     // Non-regression: an ordinary MAX creator (trial lapsed, no real sub) must
-    // still self-downgrade to FREE exactly as before — the ULTRA exemption must
-    // not accidentally block MAX.
+    // still self-downgrade to FREE exactly as before — the managed-creator
+    // exemption must not accidentally block an ordinary MAX creator. This is the
+    // spec-Q17 anchor: a plan-keyed refusal would trap all 140 MAX rows here.
     mockUserFindUnique.mockResolvedValue({
       plan: "MAX",
       stripeSubscriptionId: null,
@@ -257,19 +258,24 @@ describe("POST /api/pricing/decision/free", () => {
     expect(res.status).toBe(404);
   });
 
-  describe("ULTRA is downgradeable only by an admin (owner directive 2026-07-10)", () => {
-    it("REGRESSION: an ULTRA creator with a made decision is refused (409) and NOTHING is mutated", async () => {
+  describe("a MANAGED creator is downgradeable only by an admin (owner directive 2026-07-10)", () => {
+    // ⚠️ Spec Q17 re-keyed this refusal from `plan === "ULTRA"` to roster
+    // MEMBERSHIP. The directive's substance is unchanged and so are the
+    // assertions: what made self-downgrade unacceptable was that the creator's
+    // content is in production with staff, which is a roster fact. Keying it on
+    // PRO/MAX instead would forbid all 140 paying creators from ever
+    // downgrading themselves.
+    it("REGRESSION: a MANAGED creator with a made decision is refused (409) and NOTHING is mutated", async () => {
       // Before the fix this returned 200 and wrote plan=FREE on the creator
       // (trialDecisionMade=true skips the idempotent 409 gate, and the
       // admin-override sentinel is not a real sub so the Stripe-cancel branch
-      // was also skipped). ULTRA is an operator-granted managed comp tier and
-      // must NEVER be self-downgraded — refuse before any billing mutation or
-      // plan write.
+      // was also skipped).
       mockUserFindUnique.mockResolvedValue({
-        plan: "ULTRA",
+        plan: "MAX",
         stripeSubscriptionId: "admin-override",
         trialEndsAt: EXPIRED,
         trialDecisionMade: true,
+        managedByVa: { id: "va-assignment-1" },
       });
       folderStore.rows = [
         {
@@ -297,18 +303,17 @@ describe("POST /api/pricing/decision/free", () => {
       expect(body.error).toMatch(/manage|operator/i);
     });
 
-    it("an ULTRA creator who genuinely owes a trial decision is STILL refused (409, no write)", async () => {
-      // Edge case: an ULTRA user with trialDecisionMade=false + an expired trial
-      // + no real sub genuinely satisfies needsTrialDecision(). ULTRA is
-      // operator-granted and never trial-downgraded, so even this path must
-      // refuse rather than self-downgrade. (Reaching here at all is suspicious —
-      // an admin-granted ULTRA carries the admin-override sentinel, which makes
-      // needsTrialDecision() false; see CONCERNS in the handoff report.)
+    it("a MANAGED creator who genuinely owes a trial decision is STILL refused (409, no write)", async () => {
+      // Edge case: trialDecisionMade=false + an expired trial + no real sub
+      // genuinely satisfies needsTrialDecision(). A managed creator's content is
+      // in production with staff, so even this path must refuse rather than
+      // self-downgrade — the refusal is checked BEFORE the trial gate.
       mockUserFindUnique.mockResolvedValue({
-        plan: "ULTRA",
+        plan: "MAX",
         stripeSubscriptionId: null,
         trialEndsAt: EXPIRED,
         trialDecisionMade: false,
+        managedByVa: { id: "va-assignment-1" },
       });
 
       const res = await POST();
@@ -318,9 +323,9 @@ describe("POST /api/pricing/decision/free", () => {
       expect(mockCancelStripeSubscription).not.toHaveBeenCalled();
     });
 
-    it("a non-ULTRA (PRO) downgrade still succeeds and does NOT touch the folder", async () => {
-      // Non-regression: PRO is not ULTRA — it self-downgrades to FREE (200) and,
-      // because plan!==ULTRA, the drive-folder backfill does not run.
+    it("an UNROSTERED (PRO) downgrade still succeeds and does NOT touch the folder", async () => {
+      // Non-regression: an unrostered creator self-downgrades to FREE (200) and,
+      // because they were never managed, the drive-folder backfill does not run.
       mockUserFindUnique.mockResolvedValue({
         plan: "PRO",
         stripeSubscriptionId: null,

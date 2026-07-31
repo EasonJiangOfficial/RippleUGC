@@ -10,6 +10,12 @@
  */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import {
+  EFFECTIVE_PLAN_SELECT,
+  effectivePlan,
+  isProTierPlan,
+  type EffectivePlanUser,
+} from "@/lib/plan";
 import { hashInviteToken } from "@/lib/va/invite-token";
 
 export async function GET(
@@ -21,7 +27,7 @@ export async function GET(
   const invite = await prisma.vaInvite.findUnique({
     where: { tokenHash: hashInviteToken(token) },
     include: {
-      creator: { select: { name: true, plan: true } },
+      creator: { select: { name: true, ...EFFECTIVE_PLAN_SELECT } },
     },
   });
 
@@ -31,7 +37,13 @@ export async function GET(
 
   const expired = invite.expiresAt < new Date();
   const accepted = Boolean(invite.acceptedAt);
-  const creatorStillUltra = invite.creator.plan === "ULTRA";
+  // ENTITLEMENT, resolved (spec Q17: the managed service is implemented in PRO
+  // and MAX). NOT the raw column — 135 of production's 140 MAX rows are
+  // trial-created and a lapsed trial still STORES `MAX` while resolving to FREE,
+  // so a raw read would keep an expired trial's invite live.
+  const creatorStillEntitled = isProTierPlan(
+    effectivePlan(invite.creator as EffectivePlanUser),
+  );
 
   return NextResponse.json({
     invite: {
@@ -41,7 +53,7 @@ export async function GET(
       acceptedAt: invite.acceptedAt?.toISOString() ?? null,
       expired,
       accepted,
-      creatorStillUltra,
+      creatorStillEntitled,
       creator: {
         name: invite.creator.name,
       },

@@ -23,6 +23,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import {
+  EFFECTIVE_PLAN_SELECT,
+  effectivePlan,
+  isProTierPlan,
+  type EffectivePlanUser,
+} from "@/lib/plan";
+import {
+  MANAGED_CREATOR_SELECT,
+  isVaManagedCreator,
+} from "@/lib/va/managed-creator";
 import { resolveVaMaxCreators } from "@/lib/va/auth";
 import {
   attachTeamMemberTx,
@@ -135,14 +145,27 @@ export async function POST(
         const invite = await tx.vaInvite.findUnique({
           where: { tokenHash: hashInviteToken(token) },
           include: {
-            creator: { select: { id: true, plan: true, brandId: true, name: true } },
+            creator: {
+              select: {
+                id: true,
+                brandId: true,
+                name: true,
+                ...EFFECTIVE_PLAN_SELECT,
+              },
+            },
           },
         });
         if (!invite) throw new AcceptError(404, "Invite not found");
         if (invite.acceptedAt) throw new AcceptError(410, "Invite already accepted");
         if (invite.expiresAt < new Date()) throw new AcceptError(410, "Invite has expired");
-        if (invite.creator.plan !== "ULTRA") {
-          throw new AcceptError(410, "Creator is no longer on Ultra");
+        // ENTITLEMENT re-check at ACCEPT time — resolved, not the raw column
+        // (spec Q17). An invite sent while the creator was paying must not still
+        // land a VA on them after their plan lapsed.
+        if (!isProTierPlan(effectivePlan(invite.creator as EffectivePlanUser))) {
+          throw new AcceptError(
+            410,
+            "Creator is no longer on a plan that includes a VA",
+          );
         }
         if (userEmail !== invite.vaEmail.toLowerCase()) {
           throw new AcceptError(
@@ -205,20 +228,24 @@ export async function POST(
           throw crossOrgConfinedSeatError(crossOrgSeat);
         }
 
-        // (VA-1) An ULTRA creator must not become a VA: sessionIsVa()
+        // (VA-1) A MANAGED creator must not become a VA: sessionIsVa()
         // (lib/va/session.ts) would then hard-confine THIS account to /va via
-        // middleware, locking the paying creator out of their own dashboard. Read
-        // the acting user's plan IN-TX and fail closed BEFORE any write. (ULTRA is
-        // operator-granted and never trial-downgraded, so the raw plan is
-        // authoritative here.)
+        // middleware, locking them out of their own dashboard. Read the acting
+        // user IN-TX and fail closed BEFORE any write.
+        //
+        // MEMBERSHIP, not plan (spec Q17 deleted the ULTRA tier this tested).
+        // Deliberately NOT widened to PRO/MAX: that would forbid every paying
+        // creator from ever acting as someone else's VA, which is a restriction
+        // nobody asked for. The hazard is specific to a creator who is THEMSELVES
+        // being fulfilled. See lib/va/managed-creator.ts.
         const acceptor = await tx.user.findUnique({
           where: { id: userId! },
-          select: { plan: true },
+          select: MANAGED_CREATOR_SELECT,
         });
-        if (acceptor?.plan === "ULTRA") {
+        if (isVaManagedCreator(acceptor)) {
           throw new AcceptError(
             409,
-            "You're an Ultra creator — your account can't also be a VA, or you'd lose access to your own dashboard. Have someone else accept this invite.",
+            "You're a managed creator — your account can't also be a VA, or you'd lose access to your own dashboard. Have someone else accept this invite.",
           );
         }
 

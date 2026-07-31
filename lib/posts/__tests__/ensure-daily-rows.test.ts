@@ -162,17 +162,36 @@ beforeEach(() => {
 });
 
 describe("ensureDailyRows", () => {
-  it("skips ULTRA creators — script-drop cron owns their daily rows", async () => {
-    mocks.prisma.user.findUnique.mockResolvedValue({ plan: "ULTRA" });
+  it("skips ROSTERED creators — the script-drop cron owns their daily rows", async () => {
+    // Spec Q17: membership, not plan. Two writers for one creator's daily rows
+    // would collide, and the script-drop cron is the one that fills a rostered
+    // creator's planner. Keying this on PRO/MAX instead would silently stop
+    // generating daily rows for all 140 paying creators.
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      managedByVa: { id: "va-assignment-1" },
+    });
 
     const res = await ensureDailyRows({
-      userId: "u-ultra",
+      userId: "u-rostered",
       today: "2026-06-18",
       tzOffsetMinutes: 0,
     });
 
     expect(res.created).toBe(0);
     expect(mocks.prisma.campaign.findMany).not.toHaveBeenCalled();
+  });
+
+  it("does NOT skip an unrostered paying creator (the Q17 anchor)", async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({ managedByVa: null });
+    mocks.prisma.campaign.findMany.mockResolvedValue([]);
+
+    await ensureDailyRows({
+      userId: "u-paying",
+      today: "2026-06-18",
+      tzOffsetMinutes: 0,
+    });
+
+    expect(mocks.prisma.campaign.findMany).toHaveBeenCalled();
   });
 
   it("creates the deficit (N − today's count) for a campaign", async () => {

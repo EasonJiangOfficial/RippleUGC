@@ -55,7 +55,7 @@ export interface CreatorOnboardingSignals {
  * LITE resolves to FALSE, and that is DELIBERATE, not an oversight. The Drive
  * batch-import routes (`/api/videos/from-drive-batch`, `/from-drive-folder`,
  * `/api/drive/folders`, `POST /api/campaigns/[id]/drive-watch`) are all behind
- * `requireProUser()`, whose tier set is PRO|MAX|ULTRA|ADMIN — LITE is not in it.
+ * `requireProUser()`, whose tier set is PRO|MAX|ADMIN — LITE is not in it.
  * Putting a Drive step on a LITE roadmap would send the creator to a feature
  * their plan cannot use and the API would 403.
  *
@@ -68,11 +68,7 @@ export function requiresDriveForPlan(plan: CreatorPlan, isTrialing: boolean): bo
   // LITE cannot reach any Drive route (all are requireProUser / PRO+).
   if (plan === "LITE" && !isTrialing) return false;
   return (
-    plan === "PRO" ||
-    plan === "MAX" ||
-    plan === "ULTRA" ||
-    plan === "ADMIN" ||
-    isTrialing
+    plan === "PRO" || plan === "MAX" || plan === "ADMIN" || isTrialing
   );
 }
 

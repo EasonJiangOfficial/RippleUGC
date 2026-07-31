@@ -27,16 +27,28 @@
 
 import { WARMUP_FEATURE_ENABLED } from "@/lib/feature-flags";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
-import { effectivePlan, type EffectivePlanUser } from "@/lib/plan";
 
 /**
- * Is the automated engagement bot allowed for this user?
- * ULTRA creators are warmed by a human VA — the bot must never run for them.
- * Uses `effectivePlan` (ULTRA/ADMIN pass through before the trial branch).
+ * `isBotWarmupAllowed(user)` USED TO LIVE HERE and is deliberately GONE.
+ *
+ * Its entire body was `effectivePlan(user) !== "ULTRA"` — a RESTRICTION, not a
+ * grant: ULTRA creators were warmed by a human VA, so the bot had to stay off
+ * for them. Spec Q17 deleted the ULTRA tier, and §1 is explicit about what that
+ * means here: "Deleting ULTRA deletes the restriction. PRO/MAX keep the warmup
+ * bot. Do NOT 'fold' this — folding it would disable the warmup bot for all 139
+ * MAX users. Just remove the ULTRA branch."
+ *
+ * With the branch gone the predicate was a constant `true`, so it is removed
+ * outright rather than left as a plausible-looking gate a future reader would
+ * assume still gates something. The REAL entitlement check is unchanged and
+ * lives where it always did: `PLAN_LIMITS[plan].warmupsPerDay > 0`, which is 10
+ * for PRO and 25 for MAX, and 0 for FREE and LITE.
+ *
+ * ⚠️ Do NOT reinstate this as a roster-membership check either. It is tempting
+ * ("a VA still warms rostered creators by hand"), but that is a different rule
+ * than the one Q17 §1 decided, and inventing it here would silently disable the
+ * bot for the first creator an operator puts on the roster.
  */
-export function isBotWarmupAllowed(user: EffectivePlanUser): boolean {
-  return effectivePlan(user) !== "ULTRA";
-}
 
 /** The minimal account shape the warmup-eligibility predicate needs. */
 export interface WarmupEligibleAccountInput {
@@ -82,9 +94,7 @@ export function isWarmupEligibleAccount(
 export function shouldScheduleWarmupAtCreation(
   runWarmup: boolean,
   accounts: readonly WarmupEligibleAccountInput[],
-  user?: EffectivePlanUser,
 ): boolean {
-  if (user && !isBotWarmupAllowed(user)) return false;
   return runWarmup && accounts.some(isWarmupEligibleAccount);
 }
 

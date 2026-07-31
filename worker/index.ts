@@ -73,7 +73,7 @@ import {
 import {
   driveImportSkipAlertMessage,
   driveWatchFolderLabel,
-  isUltraCreator,
+  isVaManagedDriveOwner,
   resolveDriveImportFolderId,
   resolveRawPollFolderId,
   resolveVaWorkingHours,
@@ -83,6 +83,7 @@ import {
   evaluateDriveWatchPlan,
   driveWatchPlanSkipMessage,
 } from "@/lib/drive/plan-gate";
+import { MANAGED_CREATOR_SELECT } from "@/lib/va/managed-creator";
 import {
   signalRawFootageArrived,
   restampFootageReadyForCreator,
@@ -4001,6 +4002,10 @@ const driveWatchWorker = roles.has("scrape") ? new Worker(
             trialEndsAt: true,
             stripeSubscriptionId: true,
             trialDecisionMade: true,
+            // Spec Q17: the READY-import hold is keyed on roster MEMBERSHIP, not
+            // on a plan tier — see lib/va/managed-creator.ts. Selected here so
+            // `isVaManagedDriveOwner` can answer it with no extra query per tick.
+            ...MANAGED_CREATOR_SELECT,
           },
         },
       },
@@ -4206,6 +4211,8 @@ type DriveWatchFolderWithRelations = Awaited<
     trialEndsAt: Date | null;
     stripeSubscriptionId: string | null;
     trialDecisionMade: boolean;
+    // Spec Q17: roster membership, the READY-import hold's key.
+    managedByVa: { id: string } | null;
   };
 };
 
@@ -4372,9 +4379,9 @@ function trackDriveScheduledTime(args: {
 async function pollRawFolderForFootage(
   folder: DriveWatchFolderWithRelations,
 ): Promise<void> {
-  const isUltra = isUltraCreator(folder.user.plan);
+  const isUltra = isVaManagedDriveOwner(folder.user);
   const rawFolderId = resolveRawPollFolderId(folder, isUltra);
-  if (!rawFolderId) return; // not Ultra, or RAW unset/aliases main/READY
+  if (!rawFolderId) return; // not managed, or RAW unset/aliases main/READY
 
   if (!folder.driveAccessToken || !folder.driveRefreshToken) return;
 
@@ -4462,15 +4469,16 @@ async function processDriveWatchFolder(
   // imports stopped. The watch row is left completely intact (no delete, no
   // column mutation), so a re-upgrade resumes imports on the next tick with no
   // reprovisioning. Placed FIRST so a lapsed owner never reaches Drive I/O.
-  // ULTRA/ADMIN pass through effectivePlan as-is, so the Ultra path is
-  // unaffected (and demoteUltraDriveFolders still handles its raw-footage case).
+  // Owner-plan re-check (#78). Spec Q17 note: this now applies to managed
+  // creators too — they hold PRO/MAX like anyone else rather than a
+  // never-downgraded operator tier. See lib/drive/plan-gate.ts.
   const planDecision = evaluateDriveWatchPlan(folder.user);
   if (!planDecision.allowed) {
     console.warn(`${label} ${driveWatchPlanSkipMessage(folder, planDecision)}`);
     return;
   }
 
-  const isUltra = isUltraCreator(folder.user.plan);
+  const isUltra = isVaManagedDriveOwner(folder.user);
   const importFolderId = resolveDriveImportFolderId(folder, isUltra);
 
   // FAIL-CLOSED (Inc 8 + raw-guard): never import from a folder KNOWN to be the

@@ -8,6 +8,10 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { enqueueEmail } from "@/lib/email/outbox";
 import {
+  MANAGED_CREATOR_SELECT,
+  isVaManagedCreator,
+} from "@/lib/va/managed-creator";
+import {
   buildUltraApplicationReceivedEmail,
   ultraApplicationReceivedMessageKey,
 } from "@/lib/email/ultra-application";
@@ -57,10 +61,14 @@ export async function GET() {
   ]);
 
   const plan = user?.plan ?? "FREE";
-  const effectiveStatus =
-    plan === "ULTRA"
-      ? "APPROVED"
-      : application?.status ?? "NONE";
+  // "Already approved" used to be inferred from `plan === "ULTRA"` — approval
+  // WAS the plan grant. Spec Q17 deleted the tier and approval no longer touches
+  // the plan, so the ROSTER row is the observable fact that the creator is being
+  // fulfilled; the application row itself carries the decision otherwise. See
+  // lib/va/managed-creator.ts.
+  const effectiveStatus = assignment
+    ? "APPROVED"
+    : application?.status ?? "NONE";
 
   return NextResponse.json({
     status: effectiveStatus,
@@ -115,11 +123,11 @@ export async function POST(req: NextRequest) {
 
   const user = await prisma.user.findUnique({
     where: { id: userId! },
-    select: { plan: true, name: true, email: true },
+    select: { name: true, email: true, ...MANAGED_CREATOR_SELECT },
   });
-  if (user?.plan === "ULTRA") {
+  if (isVaManagedCreator(user)) {
     return NextResponse.json(
-      { error: "You are already on Ripple Ultra" },
+      { error: "You are already on the managed service" },
       { status: 409 },
     );
   }
@@ -204,12 +212,12 @@ export async function POST(req: NextRequest) {
       }),
       prisma.user.findUnique({
         where: { id: userId! },
-        select: { plan: true },
+        select: MANAGED_CREATOR_SELECT,
       }),
     ]);
-    if (current || freshUser?.plan === "ULTRA") {
-      // A decision already landed (APPROVED / ULTRA) or a row exists in a
-      // non-reappliable state — never resurrect it.
+    if (current || isVaManagedCreator(freshUser)) {
+      // A decision already landed (APPROVED / already rostered) or a row exists
+      // in a non-reappliable state — never resurrect it.
       return decidedResponse();
     }
     // Genuinely new applicant → create. A concurrent create loses the unique

@@ -47,15 +47,29 @@ describe("evaluateDriveWatchPlan — allowed tiers (PRO+)", () => {
     });
   });
 
-  it("allows an ULTRA owner (operator-granted, never trial-downgraded)", () => {
-    // ULTRA passes through effectivePlan as-is even with an expired trial date.
-    const ultra: EffectivePlanUser = {
+  it("a residual ULTRA row is admitted AS MAX when it carries the operator sentinel", () => {
+    // Spec Q17 deleted the tier. The column value narrows to MAX, and MAX *is*
+    // subject to the trial rule — so an expired trial with NO subscription now
+    // resolves to FREE and is REFUSED. The migration stamps the operator-grant
+    // sentinel precisely so a re-homed grant keeps Drive access.
+    const tombstonedWithGrant: EffectivePlanUser = {
       plan: "ULTRA",
       trialEndsAt: past(),
-      stripeSubscriptionId: null,
+      stripeSubscriptionId: "admin-override",
       trialDecisionMade: false,
     };
-    expect(evaluateDriveWatchPlan(ultra)).toEqual({ allowed: true, plan: "ULTRA" });
+    expect(evaluateDriveWatchPlan(tombstonedWithGrant)).toEqual({
+      allowed: true,
+      plan: "MAX",
+    });
+
+    // Without the sentinel the SAME row falls to FREE — the hole step 1 of the
+    // migration exists to close.
+    const tombstonedNoGrant: EffectivePlanUser = {
+      ...tombstonedWithGrant,
+      stripeSubscriptionId: null,
+    };
+    expect(evaluateDriveWatchPlan(tombstonedNoGrant).allowed).toBe(false);
   });
 
   it("allows an ADMIN owner (operator-granted)", () => {

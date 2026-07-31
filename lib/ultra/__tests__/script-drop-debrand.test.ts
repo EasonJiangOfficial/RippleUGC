@@ -49,6 +49,7 @@ vi.mock("@/lib/alerts/record", () => ({
 }));
 
 import { runUltraScriptDrop } from "@/lib/ultra/script-drop";
+import { MANAGED_CREATOR_WHERE } from "@/lib/va/managed-creator";
 
 const NOW = new Date("2026-07-10T07:00:00.000Z");
 const PAST = new Date("2026-01-01T00:00:00.000Z");
@@ -94,14 +95,17 @@ afterEach(() => {
 });
 
 describe("runUltraScriptDrop — debranded eligibility WHERE (R1 seam 4)", () => {
-  it("selects ULTRA creators' campaigns with NO brand / community exclusion", async () => {
+  it("selects ROSTERED creators' campaigns with NO brand / community exclusion", async () => {
     prismaMock.user.findMany.mockResolvedValue([]);
 
     await runUltraScriptDrop(NOW);
 
     const args = prismaMock.user.findMany.mock.calls[0][0];
-    // Keyed on the ULTRA plan.
-    expect(args.where.plan).toBe("ULTRA");
+    // Keyed on roster MEMBERSHIP (spec Q17 deleted the ULTRA plan this used to
+    // read). A plan predicate here would drop scripts for all 140 paying
+    // PRO/MAX creators, who have no VA to write them.
+    expect(args.where).toEqual(MANAGED_CREATOR_WHERE);
+    expect(args.where.plan).toBeUndefined();
     const campWhere = args.select.campaigns.where;
     // Only the non-brand campaign-eligibility guards survive.
     expect(campWhere.isMaster).toBe(false);

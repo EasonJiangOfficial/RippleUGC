@@ -23,7 +23,7 @@
  *       · a stored `plan === "MAX"` still on trial  → MAX → no-op,
  *       · a lapsed-trial stored-MAX user whose trial expired + no decision
  *         resolves to FREE via needsTrialDecision   → GRANT (the gap case),
- *       · ULTRA / ADMIN                             → no-op,
+ *       · ADMIN                                     → no-op,
  *       · PRO (paying subscriber)                   → no-op (see below).
  *
  * PRO IS A DELIBERATE NO-OP (owner sign-off pending — see PR CONCERNS). A paying
@@ -76,7 +76,6 @@ export type CreatorTrialGrantDecision =
         | "effective-plan-LITE"
         | "effective-plan-PRO"
         | "effective-plan-MAX"
-        | "effective-plan-ULTRA"
         | "effective-plan-ADMIN";
     };
 
@@ -94,14 +93,16 @@ export function decideCreatorTrialGrant(
   }
 
   const plan = effectivePlan(user);
-  // Already MAX-or-better (active trial, stored MAX, ULTRA, ADMIN) → nothing to
-  // grant. PRO is a paying subscriber → deliberate no-op (do not disturb paid
-  // state). Only a genuinely FREE effective plan gets the fresh trial.
+  // Already MAX-or-better (active trial, stored MAX, ADMIN) → nothing to grant.
+  // PRO is a paying subscriber → deliberate no-op (do not disturb paid state).
+  // Only a genuinely FREE effective plan gets the fresh trial.
+  //
+  // There is no `case "ULTRA"` — spec Q17 deleted the tier, and `effectivePlan`
+  // maps a residual ULTRA column value to MAX, so such a row is caught by the
+  // MAX case above and still correctly denied a fresh trial.
   switch (plan) {
     case "MAX":
       return { grant: false, reason: "effective-plan-MAX" };
-    case "ULTRA":
-      return { grant: false, reason: "effective-plan-ULTRA" };
     case "ADMIN":
       return { grant: false, reason: "effective-plan-ADMIN" };
     case "PRO":

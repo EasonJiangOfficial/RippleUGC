@@ -4,7 +4,7 @@
  *
  * NEGATIVE-HEAVY by design: the grant must fire in exactly the narrow gap case
  * (effective plan FREE, never granted) and be a strict NO-OP everywhere else —
- * active trial, stored/effective MAX, ULTRA, ADMIN, a paying PRO, and any row
+ * active trial, stored/effective MAX, ADMIN, a paying PRO, and any row
  * that was already granted once (the one-shot marker). Each no-op asserts
  * `grant: false` AND that NO trialEndsAt is produced.
  *
@@ -124,11 +124,15 @@ describe("decideCreatorTrialGrant — NO-OP when already MAX-or-better / active 
     expect(d.reason).toBe("effective-plan-MAX");
   });
 
-  it("ULTRA user → no-op", () => {
+  it("a residual ULTRA row → no-op, reported as MAX", () => {
+    // Spec Q17 deleted the tier; the column value narrows to MAX at the DB
+    // boundary, so this row is caught by the MAX case. Still correctly DENIED a
+    // fresh trial — the outcome that matters — but the reason string reflects
+    // the tier it actually resolved to, since "ULTRA" is no longer a PlanTier.
     const d = decideCreatorTrialGrant(user({ plan: "ULTRA" }), NOW);
     expect(d.grant).toBe(false);
     if (d.grant) throw new Error("expected no grant");
-    expect(d.reason).toBe("effective-plan-ULTRA");
+    expect(d.reason).toBe("effective-plan-MAX");
   });
 
   it("ADMIN user → no-op", () => {

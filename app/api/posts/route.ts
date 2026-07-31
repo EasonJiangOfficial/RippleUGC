@@ -25,6 +25,10 @@ import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
 import { toNumOrNull } from "@/lib/money";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { shouldScheduleWarmupAtCreation } from "@/lib/posts/warmup-gate";
+import {
+  MANAGED_CREATOR_SELECT,
+  type ManagedCreator,
+} from "@/lib/va/managed-creator";
 import { scheduleVaWarmupRemindersForUltraPost } from "@/lib/va/warmup-reminder";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { notifyApprovalRequest } from "@/lib/messaging";
@@ -182,7 +186,10 @@ export async function POST(req: NextRequest) {
 
   const planUser = await prisma.user.findUnique({
     where: { id: userId! },
-    select: EFFECTIVE_PLAN_SELECT,
+    // Both the effective PLAN (credit/limit checks) and roster MEMBERSHIP (the
+    // VA-grid snap) are read off this row — two different questions since spec
+    // Q17; see lib/va/managed-creator.ts.
+    select: { ...EFFECTIVE_PLAN_SELECT, ...MANAGED_CREATOR_SELECT } as const,
   });
 
   // Verify the video belongs to the user
@@ -273,12 +280,12 @@ export async function POST(req: NextRequest) {
   // R2: held posts start at PENDING_APPROVAL; everything else starts SCHEDULED.
   const initialStatus = needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
 
-  // Inc 5b/9 — an ULTRA creator's post into a VA-managed brand campaign is
-  // SNAPPED to the VA grid (its time is not client-chosen). The snap + the row
-  // create run as ONE advisory-locked transaction below so two concurrent
-  // creates can't pick the same slot. Strictly gated: FREE/PRO/MAX (and ULTRA
-  // own/community) rows keep the raw client time, byte-for-byte.
-  const isManaged = isVaGridManaged(planUser as EffectivePlanUser | null, postCampaign);
+  // Inc 5b/9 — a ROSTERED creator's post is SNAPPED to the VA grid (its time is
+  // not client-chosen). The snap + the row create run as ONE advisory-locked
+  // transaction below so two concurrent creates can't pick the same slot.
+  // Strictly gated on roster membership (spec Q17; lib/va/managed-creator.ts):
+  // every unrostered row keeps the raw client time, byte-for-byte.
+  const isManaged = isVaGridManaged(planUser as ManagedCreator | null, postCampaign);
 
   // Buffer logic — needs 5 min only when something has to happen BEFORE the
   // scheduled time:
@@ -287,7 +294,7 @@ export async function POST(req: NextRequest) {
   //   - Approval: a held post that's later approved publishes via a 5-min
   //     buffer, so reserve the lead time up front and ignore postNow.
   // Otherwise 30 sec is enough for BullMQ to pick up the publish job.
-  const willRunWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts, planUser ?? undefined);
+  const willRunWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts);
   const needsLeadTime = willRunWarmup || needsApproval;
   // postNow opts into the absolute minimum buffer (10 sec) — barely
   // enough for BullMQ to pick up the job. Only honored when there's
@@ -673,7 +680,7 @@ export async function POST(req: NextRequest) {
     // false (no warmup anywhere), and the "Cancel warmup" button / cancel
     // paths clear it (so the worker skips warmup too). It also drives the
     // "Cancel warmup" button visibility in the planner slideout.
-    const willScheduleWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts, planUser ?? undefined);
+    const willScheduleWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts);
 
     if (willScheduleWarmup) {
       await prisma.scheduledPost.update({

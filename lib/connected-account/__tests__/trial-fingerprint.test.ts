@@ -178,19 +178,27 @@ describe("recordFingerprintAndEnforce", () => {
     expect(prismaMock.socialAccountFingerprint.findUnique).not.toHaveBeenCalled();
   });
 
-  it("REGRESSION: an ULTRA connecting user is NOT recycled — no write, alert raised, recycled=false", async () => {
+  it("REGRESSION: a ROSTERED connecting user is NOT recycled — no write, alert raised, recycled=false", async () => {
     // Recycle candidate (different user, original not paying) BUT the connecting
-    // account is a managed ULTRA comp. Owner directive 2026-07-10: ULTRA may be
-    // downgraded ONLY from the admin side. Before the fix this dropped the
-    // creator to FREE (revoking their trial) purely for connecting a social
-    // account. After: the drop is suppressed, an operator alert preserves the
-    // abuse signal, and the plan is left untouched.
+    // account is a staff-managed creator. Owner directive 2026-07-10: a managed
+    // comp may be downgraded ONLY from the admin side. Before the fix this
+    // dropped the creator to FREE (revoking their trial) purely for connecting a
+    // social account. After: the drop is suppressed, an operator alert preserves
+    // the abuse signal, and the plan is left untouched.
+    //
+    // ⚠️ Spec Q17 re-keyed the exemption from `plan === "ULTRA"` to roster
+    // MEMBERSHIP. That is the SAME population, expressed correctly: the reason
+    // to spare the row was always "a VA is fulfilling for this creator, so only
+    // an operator may change their standing", never the billing tier.
     prismaMock.socialAccountFingerprint.findUnique.mockResolvedValue({
       firstUserId: "u-old",
     });
     prismaMock.user.findUnique
       .mockResolvedValueOnce({ stripeSubscriptionId: null }) // original owner
-      .mockResolvedValueOnce({ plan: "ULTRA" }); // connecting user's plan
+      .mockResolvedValueOnce({
+        stripeSubscriptionId: null,
+        managedByVa: { id: "va-assignment-1" },
+      }); // connecting user — ON the roster
     folderStore.rows = [
       {
         id: "f-legacy",
@@ -284,17 +292,19 @@ describe("recordFingerprintAndEnforce", () => {
   });
 
   it.each(["FREE", "PRO", "MAX"] as const)(
-    "a %s connecting user is STILL recycled to FREE (non-ULTRA is unaffected), no alert",
+    "an UNROSTERED %s connecting user is STILL recycled to FREE, no alert",
     async (connectingPlan) => {
-      // Non-regression: the ULTRA exemption must not leak to ordinary tiers — a
-      // FREE/PRO/MAX connecting account recycling a non-paying original is still
-      // dropped to FREE exactly as before, with no ULTRA alert raised.
+      // Non-regression: the roster exemption must not leak to ordinary paying
+      // creators — an unrostered FREE/PRO/MAX account recycling a non-paying
+      // original is still dropped to FREE exactly as before, with no alert.
+      // MAX is included deliberately: it is the tier ULTRA folded into, so a
+      // plan-keyed exemption would have silently spared 140 production rows.
       prismaMock.socialAccountFingerprint.findUnique.mockResolvedValue({
         firstUserId: "u-old",
       });
       prismaMock.user.findUnique
         .mockResolvedValueOnce({ stripeSubscriptionId: null }) // original owner
-        .mockResolvedValueOnce({ plan: connectingPlan }); // connecting user's plan
+        .mockResolvedValueOnce({ plan: connectingPlan, managedByVa: null }); // connecting user
 
       const res = await recordFingerprintAndEnforce(args);
 

@@ -1,5 +1,24 @@
 /**
  * Admin VA↔creator assignment routes (platform-wide).
+ *
+ * ═══ THIS IS THE ROSTER-ADMISSION SURFACE (spec Q17) ═══════════════════════
+ * Everywhere else in the managed chain, "may this creator be managed?" is a
+ * MEMBERSHIP question answered by a VaAssignment row. HERE it cannot be — this
+ * route is what CREATES that row, so keying its candidate pool on membership
+ * would make the roster unreachable: nobody could ever be added.
+ *
+ * So this one surface asks the ENTITLEMENT question instead: is the creator on a
+ * tier that includes the managed-service entitlements — PRO or MAX (Q17). It
+ * used to ask `plan === "ULTRA"`, which was both the entitlement AND the
+ * membership because the tier conflated them.
+ *
+ * ⚠️ AND IT MUST RESOLVE THE EFFECTIVE PLAN, NOT THE STORED COLUMN. The old
+ * ULTRA filter was safe as a raw `where` because ULTRA was never trial-derived.
+ * PRO/MAX are not: 135 of production's 140 MAX rows are trial-created, and a
+ * lapsed trial still STORES `MAX` while resolving to FREE. A raw
+ * `plan: { in: ["PRO","MAX"] }` here would offer expired trials as assignable
+ * managed clients. The DB filter below is therefore a documented SUPERSET and
+ * the authoritative check is re-applied in JS with `effectivePlan`.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
@@ -15,13 +34,36 @@ import {
 } from "@/lib/ultra/va-capacity";
 import { transferOrCancelVaWarmup } from "@/lib/va/warmup-transfer";
 import { isPlatformOrgId } from "@/lib/platform-org";
+import { demoteUltraDriveFolders } from "@/lib/drive/demote-ultra-folders";
+import {
+  EFFECTIVE_PLAN_SELECT,
+  effectivePlan,
+  isProTierPlan,
+  PRO_TIER_PLANS,
+  type EffectivePlanUser,
+} from "@/lib/plan";
 
-/** GET — all VAs, Ultra creators, and current assignments. */
+/**
+ * DB pre-filter for creators who MIGHT be entitled to the managed service — a
+ * SUPERSET, never the authority (see the module header). Re-apply
+ * {@link isManagedEntitledCreator} in JS on every row this returns.
+ */
+const MANAGED_ENTITLED_PRE_FILTER: Prisma.UserWhereInput = {
+  plan: { in: [...PRO_TIER_PLANS] },
+  role: "CREATOR",
+};
+
+/** THE entitlement gate. Resolves the effective plan; never reads the column. */
+function isManagedEntitledCreator(user: EffectivePlanUser): boolean {
+  return isProTierPlan(effectivePlan(user));
+}
+
+/** GET — all VAs, managed-eligible creators, and current assignments. */
 export async function GET() {
   const { error } = await requireAdmin();
   if (error) return error;
 
-  const [vaMembers, ultraCreators, assignments] = await Promise.all([
+  const [vaMembers, candidateCreators, assignments] = await Promise.all([
     prisma.brandTeamMember.findMany({
       where: { role: VA_ROLE },
       select: {
@@ -33,8 +75,8 @@ export async function GET() {
       orderBy: { invitedAt: "asc" },
     }),
     prisma.user.findMany({
-      where: { plan: "ULTRA", role: "CREATOR" },
-      select: { id: true, name: true, email: true },
+      where: MANAGED_ENTITLED_PRE_FILTER,
+      select: { id: true, name: true, email: true, ...EFFECTIVE_PLAN_SELECT },
       orderBy: { email: "asc" },
     }),
     prisma.vaAssignment.findMany({
@@ -64,7 +106,12 @@ export async function GET() {
         maxByVa.has(m.userId) ? { maxCreators: maxByVa.get(m.userId)! } : null,
       ),
     })),
-    creators: ultraCreators,
+    // Re-apply the authoritative gate in JS — the DB filter above is a superset
+    // that still contains lapsed MAX trials (see the module header). Strip the
+    // effective-plan inputs back out so the response shape is unchanged.
+    creators: candidateCreators
+      .filter((c) => isManagedEntitledCreator(c))
+      .map((c) => ({ id: c.id, name: c.name, email: c.email })),
     assignments: assignments.map((a) => ({
       id: a.id,
       vaUserId: a.vaUserId,
@@ -133,12 +180,21 @@ export async function POST(req: NextRequest) {
           }),
           tx.user.findUnique({
             where: { id: creatorUserId },
-            select: { id: true, plan: true, role: true, brandId: true },
+            select: {
+              id: true,
+              role: true,
+              brandId: true,
+              ...EFFECTIVE_PLAN_SELECT,
+            },
           }),
         ]);
         if (!vaSeat) throw new AssignError(404, "VA not found");
-        if (!creator || creator.plan !== "ULTRA" || creator.role !== "CREATOR") {
-          throw new AssignError(404, "Ultra creator not found");
+        if (
+          !creator ||
+          creator.role !== "CREATOR" ||
+          !isManagedEntitledCreator(creator)
+        ) {
+          throw new AssignError(404, "Eligible creator not found");
         }
 
         // (S6 / platform) ORG MATCH. requireVa (lib/va/auth.ts) scopes a VA's
@@ -361,9 +417,20 @@ export async function DELETE(req: NextRequest) {
   // (now invisible — A is no longer assigned) and the daily WarmupTask rows sit
   // unclaimed under a VA who no longer manages the creator. Terminal
   // (DONE/MISSED/window-past) rows are preserved for accounting.
+  //
+  // (Q17) AND backfill the creator's legacy drive-watch folders in the SAME tx.
+  // This used to hang off the ULTRA plan write (app/api/admin/route.ts's
+  // `demotedFromUltra`), because the plan was what gated the worker's READY-only
+  // import hold. Membership gates it now (lib/drive/va-working-hours.ts
+  // `isVaManagedDriveOwner`), so THIS is the moment the hold is released — and
+  // an un-backfilled `folderId` still pointing at the RAW inbox would let the
+  // poller auto-import and PUBLISH unedited raw footage on the next tick. The
+  // delete and the backfill MUST be atomic: a creator must never be left
+  // off-roster with unremediated folders.
   await prisma.$transaction(async (tx) => {
     await tx.vaAssignment.delete({ where: { id: assignment.id } });
     await transferOrCancelVaWarmup(tx, { creatorUserId });
+    await demoteUltraDriveFolders(tx, creatorUserId);
   });
   return NextResponse.json({ ok: true });
 }

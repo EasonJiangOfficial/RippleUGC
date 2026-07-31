@@ -258,6 +258,9 @@ describe("getPlanStatus", () => {
       trialCampaignsUsed: 0,
       trialDecisionMade: false,
       stripeSubscriptionId: null,
+      // The staff-fulfilment roster relation getPlanStatus selects. Null =
+      // unrostered, which is what every production row is today.
+      managedByVa: null,
       ...overrides,
     };
   }
@@ -389,38 +392,46 @@ describe("getPlanStatus", () => {
     expect(status!.uploads.today).toBe(4);
   });
 
-  // ── isUltra — drives the Drive READY-folder field (DriveReadyFolderField) ──
+  // ── isVaManaged — drives the Drive READY-folder field (DriveReadyFolderField)
   // Regression coverage for the seam that produces the value: nothing
   // previously asserted on this field, so a future edit could silently drop
-  // or mis-derive it (component tests only inject isUltra as a prop and can't
+  // or mis-derive it (component tests only inject the flag as a prop and can't
   // catch that).
-  describe("isUltra", () => {
-    it("is true when the effective (and stored) plan is ULTRA", async () => {
-      mockUserFindUnique.mockResolvedValue(userRow({ plan: "ULTRA" }));
+  //
+  // ⚠️ Spec Q17 renamed this from `isUltra` and — more importantly — CHANGED THE
+  // QUESTION it answers, from a plan tier to roster MEMBERSHIP. The field feeds
+  // a staff-fulfilment UI (a VA drops edited cuts into the creator's Drive READY
+  // folder), which is only meaningful for a creator a VA is actually filling
+  // for. Deriving it from PRO/MAX instead would show that UI to all 140 paying
+  // creators, none of whom have a VA.
+  describe("isVaManaged", () => {
+    it("is true when the creator holds a VaAssignment", async () => {
+      mockUserFindUnique.mockResolvedValue(
+        userRow({ plan: "PRO", managedByVa: { id: "va-assignment-1" } }),
+      );
 
       const status = await getPlanStatus("u1");
 
-      expect(status!.plan).toBe("ULTRA");
-      expect(status!.isUltra).toBe(true);
+      expect(status!.isVaManaged).toBe(true);
     });
 
     it.each(["FREE", "PRO", "MAX", "ADMIN"] as const)(
-      "is false for every non-ULTRA effective plan (%s)",
+      "is false for EVERY plan when there is no roster row (%s)",
       async (plan) => {
         mockUserFindUnique.mockResolvedValue(userRow({ plan }));
 
         const status = await getPlanStatus("u1");
 
         expect(status!.plan).toBe(plan);
-        expect(status!.isUltra).toBe(false);
+        expect(status!.isVaManaged).toBe(false);
       },
     );
 
-    it("follows the EFFECTIVE plan, not the stored plan: an active-trial FREE user (effective MAX) is not Ultra", async () => {
+    it("is INDEPENDENT of the effective plan: an active-trial FREE user (effective MAX) is not managed", async () => {
       // Stored plan is FREE; an active trial upgrades the EFFECTIVE plan to
-      // MAX (isPro/isMax become true). isUltra must NOT piggyback on that
-      // upgrade — trials never grant Ultra, so isUltra stays false even
-      // though isPro/isMax flip true from the very same `plan` variable.
+      // MAX (isPro/isMax become true). isVaManaged must NOT piggyback on that
+      // upgrade — a trial grants entitlements, never a staff assignment — so it
+      // stays false even though isPro/isMax flip true.
       mockUserFindUnique.mockResolvedValue(
         userRow({ trialEndsAt: new Date("2026-06-09T12:00:00.000Z") }),
       );
@@ -431,7 +442,20 @@ describe("getPlanStatus", () => {
       expect(status!.plan).toBe("MAX");
       expect(status!.isPro).toBe(true);
       expect(status!.isMax).toBe(true);
-      expect(status!.isUltra).toBe(false);
+      expect(status!.isVaManaged).toBe(false);
+    });
+
+    it("the two axes are orthogonal: a rostered FREE creator is managed but NOT entitled", async () => {
+      // The entitlement/membership split spec Q17 introduced, in one assertion.
+      mockUserFindUnique.mockResolvedValue(
+        userRow({ plan: "FREE", managedByVa: { id: "va-assignment-1" } }),
+      );
+
+      const status = await getPlanStatus("u1");
+
+      expect(status!.isVaManaged).toBe(true);
+      expect(status!.isPro).toBe(false);
+      expect(status!.isMax).toBe(false);
     });
   });
 });

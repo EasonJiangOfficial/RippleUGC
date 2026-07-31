@@ -21,7 +21,7 @@
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { ULTRA_MANAGED_PLAN } from "@/lib/ultra/managed";
+import { MANAGED_CREATOR_WHERE } from "@/lib/va/managed-creator";
 import {
   instantToLocal,
   localMinToUtc,
@@ -206,15 +206,19 @@ export async function loadVaRosterCampaignSlots(
     where: {
       userId: { in: [...managedCreatorIds] },
       archivedAt: null,
-      // PRODUCT MODEL (owner): an ULTRA creator's posts are ALL VA-managed — the
-      // roster grid is built from every active campaign of the roster's ULTRA
+      // PRODUCT MODEL (owner): a managed creator's posts are ALL VA-managed —
+      // the roster grid is built from every active campaign of the roster's
       // creators (own / community / brand alike). The old brand filter
-      // (`brandId != null` + non-COMMUNITY brand) is retired; we instead pin the
-      // OWNER's plan to ULTRA. Expressed as a DB join on `user.plan` — exact
-      // because ULTRA is never trial-derived (see lib/ultra/managed.ts). A
-      // non-ULTRA creator that happens to sit in the VA's roster contributes NO
-      // grid slots.
-      user: { plan: ULTRA_MANAGED_PLAN },
+      // (`brandId != null` + non-COMMUNITY brand) is retired.
+      //
+      // Membership, not plan (spec Q17 deleted ULTRA; see
+      // lib/va/managed-creator.ts). Still a pure DB join — `VaAssignment
+      // .creatorUserId` is @unique, so this is a relational EXISTS, exactly as
+      // cheap as the `user.plan` equality it replaced. Redundant with
+      // `userId: { in: managedCreatorIds }` above by construction, and kept for
+      // the same defense-in-depth reason: a creator taken OFF the roster
+      // contributes no grid slots even if a caller passes a stale id set.
+      user: MANAGED_CREATOR_WHERE,
       dailyVideos: { gt: 0 },
     },
     select: {

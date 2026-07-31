@@ -14,7 +14,6 @@ import {
   type EffectivePlanUser,
   type Plan,
 } from "@/lib/plan";
-import { isBotWarmupAllowed } from "@/lib/posts/warmup-gate";
 import { WARMUP_FEATURE_ENABLED } from "@/lib/feature-flags";
 
 const schema = z.object({
@@ -72,18 +71,11 @@ export async function PATCH(
         return NextResponse.json({ error: "User not found" }, { status: 404 });
       }
 
-      if (!isBotWarmupAllowed(user as EffectivePlanUser)) {
-        return NextResponse.json(
-          {
-            error:
-              user.plan === "ULTRA"
-                ? "Auto warmup on Ultra is handled by your dedicated account manager."
-                : "Auto warmup is available on Pro and Max plans.",
-          },
-          { status: 403 },
-        );
-      }
-
+      // The ULTRA-only `isBotWarmupAllowed` refusal that used to sit here is
+      // gone with the tier (spec Q17 §1 — deleting ULTRA deletes the
+      // RESTRICTION; PRO and MAX keep the warmup bot). The real entitlement
+      // check is the `warmupsPerDay` cap immediately below, which was always
+      // the gate that produced the "available on Pro and Max" copy.
       const plan = effectivePlan(user as EffectivePlanUser);
       const limit = PLAN_LIMITS[plan].warmupsPerDay;
       if (limit <= 0) {

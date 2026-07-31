@@ -32,12 +32,17 @@ describe("impersonationViewPlanStatus — full read-only view grant", () => {
     expect(impersonationViewPlanStatus().isAdmin).toBe(false);
   });
 
-  it("is NOT flagged as Ultra — a leader viewing-as is not an Ultra creator", () => {
+  it("is NOT flagged as VA-managed — a leader viewing-as is not on the staff roster", () => {
     // Explicit false (not merely absent): the Drive READY-folder field
-    // (DriveReadyFolderField, keyed off isUltra) must fail closed while
+    // (DriveReadyFolderField, keyed off isVaManaged) must fail closed while
     // impersonating, since the view is read-only and the leader is not the
-    // Ultra creator being viewed.
-    expect(impersonationViewPlanStatus().isUltra).toBe(false);
+    // rostered creator being viewed.
+    //
+    // Was `isUltra` until spec Q17 deleted that tier. Note the flag stays FALSE
+    // even though the grant hands out full MAX access above — that is the
+    // entitlement/membership split: impersonation grants ENTITLEMENTS, never a
+    // staff assignment.
+    expect(impersonationViewPlanStatus().isVaManaged).toBe(false);
   });
 
   it("flags itself as an impersonation grant", () => {
@@ -75,7 +80,7 @@ describe("impersonationViewPlanStatus — full read-only view grant", () => {
       "storedPlan",
       "isPro",
       "isMax",
-      "isUltra",
+      "isVaManaged",
       "isAdmin",
       "trialUser",
       "limits",

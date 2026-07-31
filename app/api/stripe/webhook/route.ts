@@ -250,21 +250,21 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
     ? new Date(subscription.cancel_at * 1000)
     : null;
 
-  // ULTRA is operator-granted (never priced via a self-serve tier). A user
-  // holding a legacy PRO/MAX Stripe subscription must NOT be clobbered back
-  // to that tier on renewal events — keep the plan, still sync the billing
-  // fields so Stripe state (sub id, price id, expiry) stays accurate.
-  const preserveUltra = user.plan === "ULTRA" && plan !== "ULTRA";
-  if (preserveUltra) {
-    console.log(
-      `[stripe/webhook] user ${user.id} is ULTRA — preserving plan over ${plan} (price ${priceId})`,
-    );
-  }
-
+  // `preserveUltra` USED TO LIVE HERE and is deliberately GONE (spec Q17 §2,
+  // which names it as dead code once the tier is deleted). It was
+  // `user.plan === "ULTRA" && plan !== "ULTRA"`, and it suppressed the `plan`
+  // write so a renewal event on a legacy PRO/MAX subscription could not clobber
+  // an operator-granted ULTRA back down to the tier they were leaving.
+  //
+  // Removing it is safe because there is nothing left for it to protect:
+  // production holds 0 ULTRA rows (verified read-only 2026-07-31), and
+  // 20260731140000_delete_ultra_plan_tier rewrites any that appear before deploy
+  // to MAX. `planForPriceId` no longer returns ULTRA either, so the second half
+  // of the old condition could never be false anyway.
   await prisma.user.update({
     where: { id: user.id },
     data: {
-      ...(preserveUltra ? {} : { plan }),
+      plan,
       stripeSubscriptionId: subscription.id,
       stripePriceId: priceId,
       planExpiresAt,
@@ -434,190 +434,32 @@ async function handleWarmupSubscriptionEvent(
 }
 
 /**
- * A Stripe subscription in one of these statuses still invoices (or will), so
- * leaving it live double-bills an ULTRA creator. Terminal / never-started
- * statuses (canceled, incomplete_expired, incomplete, paused) are inert — a
- * completed-Checkout REPLAY of the sub the approval already canceled retrieves
- * one of those and needs no action. Mirrors CANCELABLE_STATUSES in
- * lib/ultra/cancel-legacy-subscription.ts.
- */
-const ULTRA_DOUBLE_BILL_BILLABLE_STATUSES: ReadonlySet<string> = new Set([
-  "active",
-  "past_due",
-  "trialing",
-  "unpaid",
-]);
-
-/**
- * A cancel that fails because the sub is ALREADY canceled / gone (a concurrent
- * webhook or the approve landing between our read and the cancel) is a benign
- * no-op, not a failure. Duck-typed on Stripe's `code` / message (repo
- * convention — see lib/stripe-customer.ts / cancel-legacy-subscription.ts) so
- * it holds across SDK instances and test mocks.
- */
-function isAlreadyCanceledStripeError(err: unknown): boolean {
-  if (typeof err !== "object" || err === null) return false;
-  const code = (err as { code?: unknown }).code;
-  if (code === "resource_missing") return true;
-  const message = (err as { message?: unknown }).message;
-  return (
-    typeof message === "string" &&
-    /already[\s-]+(been[\s-]+)?canceled|no such subscription|canceled subscription/i.test(
-      message,
-    )
-  );
-}
-
-/**
- * Classify a `subscriptions.cancel` failure that is NOT an already-canceled
- * no-op (that benign case is handled by {@link isAlreadyCanceledStripeError}
- * upstream). A genuinely TRANSIENT failure — network/timeout (no HTTP
- * response), rate-limit (429), or a Stripe/gateway 5xx — WILL likely succeed on
- * a later attempt, so the caller RETHROWS it: the webhook returns 500 for its
- * retry-on-failure policy and Stripe redelivers, re-attempting the cancel until
- * the live legacy sub is gone (otherwise it double-bills forever). A hard,
- * non-retryable 4xx (bad request / auth / permission / card) fails identically
- * on every retry, so it is TERMINAL — the caller alerts for manual action and
- * acks instead of hammering Stripe for ~3 days.
+ * ═══ THE ULTRA DOUBLE-BILLING GUARD USED TO LIVE HERE — DELETED (spec Q17) ══
  *
- * Fail SAFE: an unrecognized error defaults to RETRYABLE. For real money we
- * would rather retry a cancel than silently drop it. Duck-typed on `statusCode`
- * / `type` (repo convention) so it holds across SDK instances and test mocks.
- */
-function isRetryableStripeCancelError(err: unknown): boolean {
-  if (typeof err !== "object" || err === null) return true; // unknown → retry
-  const e = err as { statusCode?: unknown; type?: unknown };
-  const status = typeof e.statusCode === "number" ? e.statusCode : undefined;
-  if (status !== undefined) {
-    if (status === 429 || status >= 500) return true; // rate-limit / 5xx → retry
-    if (status >= 400) return false; // hard 4xx → terminal
-  }
-  const type = typeof e.type === "string" ? e.type : undefined;
-  if (type === "StripeConnectionError" || type === "StripeAPIError" || type === "StripeRateLimitError") {
-    return true; // no response / 5xx / 429
-  }
-  if (
-    type === "StripeInvalidRequestError" ||
-    type === "StripeAuthenticationError" ||
-    type === "StripePermissionError" ||
-    type === "StripeCardError"
-  ) {
-    return false; // deterministic client error → same failure every retry
-  }
-  return true; // no status, no recognized type → treat as transient (retry)
-}
-
-/**
- * DOUBLE-BILLING GUARD (Codex Inc 9 finding): a creator can open a PRO/MAX
- * Checkout session BEFORE their Ultra application is approved and complete it
- * AFTER. The admin approve runs the ONE-SHOT legacy-sub cancel against the
- * billing pointers that existed AT approval time, so it never sees this
- * Checkout's brand-new subscription. When the Checkout completes, `activatePro`
- * would keep plan=ULTRA (preserveUltra) yet still record the new LIVE PRO/MAX
- * sub — leaving the creator paying for Ultra AND the self-serve tier.
+ * Removed as one unit: `ULTRA_DOUBLE_BILL_BILLABLE_STATUSES`,
+ * `isAlreadyCanceledStripeError`, `isRetryableStripeCancelError`,
+ * `neutralizeUltraLegacyCheckoutSub`, and the four call sites that ran it ahead
+ * of `activatePro` (checkout.session.completed, checkout.session
+ * .async_payment_succeeded, customer.subscription.created/updated, and
+ * invoice.payment_succeeded).
  *
- * Neutralize it at the source: when a checkout.session.completed /
- * async_payment_succeeded resolves to an ULTRA user whose just-created
- * subscription is a genuinely BILLABLE legacy PRO/MAX sub, cancel it
- * immediately, alert an admin, and return true so the caller SKIPS
- * `activatePro` (the live sub is never recorded as the ULTRA user's billing
- * pointer). A completed-Checkout event is the one moment a NEW sub is created,
- * so cancelling here stops the double-billing regardless of event ordering.
+ * WHAT IT DID: a creator could open a self-serve PRO/MAX Checkout BEFORE their
+ * Ultra application was approved and complete it AFTER. Approval had already
+ * cancelled the subs that existed at approval time, so it never saw this new
+ * one; `activatePro` would then keep plan=ULTRA (via `preserveUltra`) while
+ * recording the new live PRO/MAX sub, leaving the creator paying for Ultra AND
+ * a self-serve tier. The guard cancelled that sub at the source.
  *
- * Returns FALSE to let `activatePro` run unchanged for:
- *   - a non-ULTRA user (the normal PRO/MAX purchase path);
- *   - an unmapped / non-plan price (activatePro alerts on unmapped);
- *   - an already-canceled / terminal sub — a delayed REPLAY of the sub the
- *     approval already killed: inert, no LIVE double-billing to stop, handled
- *     by activatePro's existing preserveUltra path exactly as before.
+ * WHY IT IS GONE: every premise it rested on is. Spec Q17 deleted the ULTRA
+ * tier, so `user.plan !== "ULTRA"` — its entry condition — is now unsatisfiable;
+ * `preserveUltra` is gone from `activatePro`; and approval no longer cancels
+ * anything, because a PRO/MAX subscription is exactly what pays for the managed
+ * service now (see app/api/admin/ultra/applications/[id]/route.ts). A PRO/MAX
+ * sub on an approved creator is no longer a double-bill — it is the bill.
+ *
+ * ⛔ Do not reinstate this against roster membership. Cancelling a rostered
+ * creator's subscription would cancel the subscription that entitles them.
  */
-async function neutralizeUltraLegacyCheckoutSub(
-  customerId: string,
-  subscription: Stripe.Subscription,
-): Promise<boolean> {
-  const priceId = subscriptionPriceId(subscription);
-  const plan = priceId ? planForPriceId(priceId) : null;
-  // Only a self-serve PRO/MAX plan sub can double-bill an ULTRA creator. The
-  // Ultra price (operator-granted) and any unmapped price are not our concern.
-  if (plan !== "PRO" && plan !== "MAX") return false;
-
-  // Only a genuinely-billable sub is a LIVE double-billing risk. A terminal
-  // sub is inert — let activatePro handle the (harmless) replay unchanged.
-  if (!ULTRA_DOUBLE_BILL_BILLABLE_STATUSES.has(subscription.status)) {
-    return false;
-  }
-
-  // Resolve the customer's user. Mirror activatePro's single-winner guard: a
-  // @unique stripeCustomerId means one row; never act on an ambiguous set.
-  const users = await prisma.user.findMany({
-    where: { stripeCustomerId: customerId },
-    select: { id: true, plan: true },
-  });
-  if (users.length !== 1) return false; // 0 → not ours; >1 → activatePro alerts
-  const user = users[0];
-  if (user.plan !== "ULTRA") return false;
-
-  // Cancel the live legacy sub. Tolerate an already-canceled race as success.
-  try {
-    await stripe.subscriptions.cancel(subscription.id, { prorate: false });
-  } catch (err) {
-    if (!isAlreadyCanceledStripeError(err)) {
-      // The self-serve sub is STILL LIVE and billing on top of Ultra. NEVER fall
-      // through to activatePro in EITHER branch below — we must not record a live
-      // self-serve sub on an ULTRA user.
-      const retryable = isRetryableStripeCancelError(err);
-      await recordAlert({
-        severity: "CRITICAL",
-        source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
-        code: ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
-        message: retryable
-          ? `ULTRA user ${user.id} completed a legacy ${plan} Checkout (sub ${subscription.id}) — the auto-cancel hit a TRANSIENT error; the webhook will 500 so Stripe redelivers and re-attempts the cancel (double-billing not yet stopped)`
-          : `ULTRA user ${user.id} completed a legacy ${plan} Checkout (sub ${subscription.id}) but the auto-cancel FAILED with a non-retryable error — cancel it manually in Stripe to stop double-billing`,
-        entityType: "user",
-        entityId: user.id,
-        error: err,
-        context: {
-          customerId,
-          subscriptionId: subscription.id,
-          plan,
-          status: subscription.status,
-          retryable,
-        },
-      });
-      if (retryable) {
-        // (G2) Rethrow so the webhook returns 500 for this retry-on-failure lane
-        // → Stripe redelivers and the neutralizer re-attempts the cancel on the
-        // next delivery, returning true/200 once it succeeds. A prior version
-        // swallowed this (return true), so the ledger was marked succeeded and a
-        // transient failure left the legacy sub billing an ULTRA creator forever.
-        throw err;
-      }
-      // Non-retryable hard 4xx: identical failure on every retry → TERMINAL.
-      // Ack (skip activatePro, don't retry for 3 days); the CRITICAL alert above
-      // drives the manual cancel.
-      return true;
-    }
-  }
-
-  // Canceled (or already-canceled race) — the double-billing is stopped. Alert
-  // at WARN so admins see the flow anomaly (a creator checked out mid-Ultra-
-  // application); entity-scoped so it dedupes per creator.
-  await recordAlert({
-    severity: "WARN",
-    source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
-    code: ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
-    message: `ULTRA user ${user.id} completed a legacy ${plan} Checkout after Ultra approval (sub ${subscription.id}) — auto-canceled to prevent double-billing`,
-    entityType: "user",
-    entityId: user.id,
-    context: {
-      customerId,
-      subscriptionId: subscription.id,
-      plan,
-      status: subscription.status,
-    },
-  });
-  return true;
-}
 
 /**
  * S3 — retrieve the LIVE subscription for a lane that must branch on the
@@ -1033,16 +875,6 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
       ) {
         break;
       }
-      // DOUBLE-BILLING GUARD: a legacy PRO/MAX Checkout an ULTRA creator opened
-      // before approval must not activate a second billing on top of Ultra.
-      if (
-        await neutralizeUltraLegacyCheckoutSub(
-          session.customer as string,
-          subscription,
-        )
-      ) {
-        break;
-      }
       await activatePro(session.customer as string, subscription);
       break;
     }
@@ -1078,16 +910,6 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
       ) {
         break;
       }
-      // DOUBLE-BILLING GUARD (see checkout.session.completed above): the async
-      // settle of a legacy PRO/MAX Checkout an ULTRA creator opened pre-approval.
-      if (
-        await neutralizeUltraLegacyCheckoutSub(
-          session.customer as string,
-          subscription,
-        )
-      ) {
-        break;
-      }
       await activatePro(session.customer as string, subscription);
       break;
     }
@@ -1115,17 +937,6 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
             subscription.customer as string,
             subscription,
             "activate",
-          )
-        ) {
-          break;
-        }
-        // A1: an ULTRA creator's pre-approval legacy PRO/MAX Checkout can also
-        // activate via this lane — neutralize the live legacy sub before
-        // activatePro so it is never recorded on top of Ultra (double-billing).
-        if (
-          await neutralizeUltraLegacyCheckoutSub(
-            subscription.customer as string,
-            subscription,
           )
         ) {
           break;
@@ -1180,19 +991,6 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
           invoice.customer as string,
           subscription,
           "activate",
-        )
-      ) {
-        break;
-      }
-      // A1: gate the invoice.paid activation lane with the same double-billing
-      // neutralizer the checkout lanes use — an ULTRA creator's live legacy
-      // PRO/MAX sub must never be (re)recorded on top of Ultra. The subscription
-      // here is already the freshly-retrieved live object (live-status gated
-      // above), so this neutralizes on current status.
-      if (
-        await neutralizeUltraLegacyCheckoutSub(
-          invoice.customer as string,
-          subscription,
         )
       ) {
         break;

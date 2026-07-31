@@ -1,8 +1,15 @@
 /**
- * VA-3 — the delayed warmup reminder re-asserts the ULTRA entitlement at FIRE
- * time (loadReminderContext), not only at enqueue. A creator who downgraded
- * between scheduling and firing must NOT receive the reminder (no notification,
- * no email), even though the post's status still passes the coarse gate.
+ * VA-3 — the delayed warmup reminder re-asserts MEMBERSHIP at FIRE time
+ * (loadReminderContext), not only at enqueue. A creator who came OFF the VA
+ * roster between scheduling and firing must NOT produce a reminder (no
+ * notification, no email), even though the post's status still passes the
+ * coarse gate.
+ *
+ * This used to re-assert the ULTRA PLAN. Spec Q17 deleted that tier and the
+ * managed chain is keyed on the roster instead (lib/va/managed-creator.ts), so
+ * the fire-time re-check is now the roster lookup itself. The GUARANTEE is
+ * unchanged and is what these tests pin: a reminder addressed to a VA who is no
+ * longer assigned must not go out.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -37,22 +44,9 @@ vi.mock("@/lib/email/outbox", () => ({
 
 import { processVaWarmupReminderJob } from "@/lib/va/warmup-reminder";
 
-const ULTRA_USER = {
-  name: "Cleo",
-  plan: "ULTRA",
-  trialEndsAt: null,
-  stripeSubscriptionId: null,
-  trialDecisionMade: true,
-};
-const DOWNGRADED_USER = {
-  name: "Cleo",
-  plan: "FREE",
-  trialEndsAt: null,
-  stripeSubscriptionId: null,
-  trialDecisionMade: true,
-};
+const CREATOR = { name: "Cleo" };
 
-function fullPost(user: typeof ULTRA_USER) {
+function fullPost(user: typeof CREATOR) {
   return {
     userId: "creator-1",
     scheduledAt: new Date("2026-07-08T15:00:00.000Z"),
@@ -71,24 +65,25 @@ beforeEach(() => {
   });
 });
 
-describe("processVaWarmupReminderJob — VA-3 fire-time plan guard", () => {
-  it("NO-OPS (no notification, no email) when the creator is no longer ULTRA at fire time", async () => {
+describe("processVaWarmupReminderJob — VA-3 fire-time membership guard", () => {
+  it("NO-OPS (no notification, no email) when the creator left the roster before fire time", async () => {
     // (1) status gate passes: pre reminder + SCHEDULED post.
     scheduledPostFindUnique.mockResolvedValueOnce({ status: "SCHEDULED" });
-    // (2) loadReminderContext: full post whose creator has since downgraded.
-    scheduledPostFindUnique.mockResolvedValueOnce(fullPost(DOWNGRADED_USER));
+    // (2) loadReminderContext: full post, but the assignment is gone.
+    scheduledPostFindUnique.mockResolvedValueOnce(fullPost(CREATOR));
+    vaAssignmentFindUnique.mockResolvedValueOnce(null);
 
     await processVaWarmupReminderJob("post-1", "pre");
 
     expect(createNotification).not.toHaveBeenCalled();
     expect(enqueueEmail).not.toHaveBeenCalled();
-    // The VA-assignment lookup is never reached — we bail on the plan check.
-    expect(vaAssignmentFindUnique).not.toHaveBeenCalled();
+    // The roster IS the gate now, so it is read exactly once and then bails.
+    expect(vaAssignmentFindUnique).toHaveBeenCalledTimes(1);
   });
 
-  it("STILL FIRES (notification + email) for a creator who is genuinely ULTRA at fire time", async () => {
+  it("STILL FIRES (notification + email) for a creator still on the roster at fire time", async () => {
     scheduledPostFindUnique.mockResolvedValueOnce({ status: "SCHEDULED" });
-    scheduledPostFindUnique.mockResolvedValueOnce(fullPost(ULTRA_USER));
+    scheduledPostFindUnique.mockResolvedValueOnce(fullPost(CREATOR));
 
     await processVaWarmupReminderJob("post-1", "pre");
 
@@ -97,7 +92,21 @@ describe("processVaWarmupReminderJob — VA-3 fire-time plan guard", () => {
     expect(vaAssignmentFindUnique).toHaveBeenCalledTimes(1);
   });
 
-  it("still bails on the coarse status gate BEFORE the plan check (unchanged behavior)", async () => {
+  it("does NOT gate on the creator's PLAN — a lapsed MAX trial still gets its VA reminder", async () => {
+    // ⛔ THE REGRESSION THIS EXISTS TO CATCH. Re-adding a plan check here (the
+    // "obvious" reading of Q17: plan ∈ PRO|MAX) would silently drop reminders
+    // for a rostered creator whose trial lapsed — the VA would stop being told
+    // to warm accounts, with no error anywhere. Membership is the gate.
+    scheduledPostFindUnique.mockResolvedValueOnce({ status: "SCHEDULED" });
+    scheduledPostFindUnique.mockResolvedValueOnce(fullPost(CREATOR));
+
+    await processVaWarmupReminderJob("post-1", "pre");
+
+    expect(createNotification).toHaveBeenCalledTimes(1);
+    expect(enqueueEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it("still bails on the coarse status gate BEFORE loading context (unchanged behavior)", async () => {
     // A pre reminder for a non-SCHEDULED post returns immediately.
     scheduledPostFindUnique.mockResolvedValueOnce({ status: "PUBLISHED" });
     await processVaWarmupReminderJob("post-1", "pre");

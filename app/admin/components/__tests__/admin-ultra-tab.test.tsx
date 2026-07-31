@@ -110,7 +110,8 @@ beforeEach(() => {
       return jsonResponse({
         applications: APPLICATIONS,
         capacityRemaining: 2,
-        ultraCreators: [],
+        // Spec Q17 renamed this payload field with the tier it was named for.
+        managedCreators: [],
         brands: [],
       });
     }

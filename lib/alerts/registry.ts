@@ -594,10 +594,12 @@ export const ALERT_CODES = {
   // per creator so it dedupes across 5-min sweep ticks; `context` carries count +
   // oldest age. WARN (backlog, not an outage).
   ULTRA_LATE_BACKLOG: "ULTRA_LATE_BACKLOG",
-  // ULTRA admin approve (Inc 9): the legacy PRO/MAX Stripe subscription could
-  // not be canceled. The plan already flipped to ULTRA (approval is never
-  // blocked by Stripe) — an operator must cancel the subscription manually to
-  // stop double-billing.
+  // ⚠️ RETIRED EMITTER, KEPT CODE (spec Q17). Managed-tier approve (Inc 9) used
+  // to cancel the creator's legacy PRO/MAX Stripe subscription and raised this
+  // when the cancel failed. Q17 deleted the tier AND the approve-time cancel, so
+  // nothing emits this any more. The CODE stays: historical Alert rows in
+  // production carry it, and dropping a registry key would orphan them in the
+  // admin alert views. Do not re-point it at a new emitter — mint a new code.
   ULTRA_LEGACY_SUB_CANCEL_FAILED: "ULTRA_LEGACY_SUB_CANCEL_FAILED",
   // ULTRA Drive READY import (Inc 8): a READY file was imported as a Video but
   // could NOT be code-matched to a script row (no/ambiguous RUGC code, wrong

@@ -3,7 +3,7 @@
  * GET /api/admin/ultra/operations.
  *
  * Focus: the admin gate is airtight (401/403 → ZERO prisma calls), the roster
- * is pinned to plan=ULTRA/role=CREATOR, every downstream query is scoped to
+ * is pinned to VA-managed membership + role=CREATOR, every downstream query is scoped to
  * exactly the roster ids (IDOR surface), leaked foreign rows from a sloppy
  * query can never surface in the response, and the VaProfile lookup is
  * deduped + skipped when nobody is assigned.
@@ -92,13 +92,21 @@ describe("roster + query scoping (IDOR surface)", () => {
     { id: "u-ultra-2", name: "Bob", email: "bob@x.com" },
   ];
 
-  it("roster query pins plan ULTRA AND role CREATOR (never plan-only or role-only)", async () => {
+  // Spec Q17 deleted the ULTRA plan; the roster predicate is now MEMBERSHIP
+  // (a VaAssignment row exists) AND role CREATOR. The IDOR concern is unchanged
+  // — a membership-only or role-only WHERE would still widen the dashboard past
+  // the staff-fulfilment roster — so the shape of this assertion is preserved
+  // exactly, with the plan term swapped for the relation term.
+  it("roster query pins VA-MANAGED membership AND role CREATOR (never one alone)", async () => {
     await GET();
     expect(userFindMany).toHaveBeenCalledTimes(1);
     const arg = userFindMany.mock.calls[0][0] as {
       where: Record<string, unknown>;
     };
-    expect(arg.where).toEqual({ plan: "ULTRA", role: "CREATOR" });
+    expect(arg.where).toEqual({
+      managedByVa: { isNot: null },
+      role: "CREATOR",
+    });
   });
 
   it("every downstream query is scoped to exactly the roster ids", async () => {

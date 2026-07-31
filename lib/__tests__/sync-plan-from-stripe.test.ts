@@ -196,14 +196,41 @@ describe("syncPlanFromStripe — return shape", () => {
     expect(mockUserUpdateMany).not.toHaveBeenCalled();
   });
 
-  it("ULTRA early return: never touches Stripe or the row, even with a legacy real sub (Inc 9 guard #3)", async () => {
-    // An Ultra creator whose legacy PRO/MAX sub id is still stamped (e.g. the
-    // approve-time cancel failed and cleanup is pending manual action) must
-    // never be reconciled back to a Stripe-derived tier by this sync.
+  it("Q17 — the ULTRA bypass is GONE: a residual row with a REAL sub is reconciled from Stripe", async () => {
+    // ⚠️ REVERSED BY spec Q17. This used to assert an early return: an Ultra
+    // creator whose legacy PRO/MAX sub id was still stamped must never be
+    // reconciled back to a Stripe-derived tier, because the tier was
+    // operator-granted and outranked whatever Stripe said.
+    //
+    // With the tier deleted there is no rank to defend. A row holding a REAL
+    // `sub_` id is a paying customer, and Stripe is the authority for what they
+    // are paying for — so the sync now runs normally and writes the mapped
+    // tier. The migration deliberately leaves such rows' subscription id ALONE
+    // for exactly this reason (only NULL ids get the operator sentinel).
     mockUserFindUnique.mockResolvedValue({
       plan: "ULTRA",
       stripeCustomerId: "cus_1",
       stripeSubscriptionId: "sub_legacy",
+      trialEndsAt: null,
+    });
+    mockSubscriptionsList.mockResolvedValue(subList("sub_legacy", "price_pro"));
+    mockUserUpdateMany.mockResolvedValue({ count: 1 });
+
+    const result = await syncPlanFromStripe("u1");
+
+    expect(result).toEqual({ success: true });
+    expect(mockSubscriptionsList).toHaveBeenCalled();
+    expect(mockUserUpdateMany).toHaveBeenCalled();
+  });
+
+  it("Q17 — the OPERATOR-SENTINEL bypass still protects a re-homed grant", async () => {
+    // The protection did not disappear, it MOVED: a grant carries
+    // 'admin-override' (stamped by step 1 of the migration), and that bypass is
+    // still honoured — so an operator comp is never clobbered by Stripe.
+    mockUserFindUnique.mockResolvedValue({
+      plan: "MAX",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "admin-override",
       trialEndsAt: null,
     });
 

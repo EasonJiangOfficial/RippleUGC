@@ -7,7 +7,7 @@
  * Focus: the DB must NEVER store a raw invite token for NEW invites. The only
  * place the raw token may appear is the invite email; both persisted columns
  * (legacy `token` + new `tokenHash`) must carry the SHA-256 hex digest of the
- * exact raw token embedded in that email. Plus realistic negatives: non-ULTRA
+ * exact raw token embedded in that email. Plus realistic negatives: unentitled
  * 403, BRAND 403, self-invite 400, existing-VA 409 — each asserting the
  * ABSENCE of writes/emails — and revoke tenant-scoping.
  *
@@ -53,7 +53,15 @@ vi.mock("@/lib/rate-limit", () => ({
 
 import { GET, POST, DELETE } from "../route";
 
-const CREATOR = { plan: "ULTRA", name: "Cleo Creator", email: "creator@own.com" };
+// ENTITLEMENT (spec Q17): a paying MAX creator, resolved via effectivePlan.
+const CREATOR = {
+  plan: "MAX",
+  trialEndsAt: null,
+  stripeSubscriptionId: "sub_live",
+  trialDecisionMade: true,
+  name: "Cleo Creator",
+  email: "creator@own.com",
+};
 
 function sha256Hex(raw: string): string {
   return createHash("sha256").update(raw, "utf8").digest("hex");
@@ -152,8 +160,15 @@ describe("POST /api/ultra/va-invites — no raw token at rest", () => {
     expect(first).not.toBe(second);
   });
 
-  it("403s a non-ULTRA creator (PRO) and writes/emails NOTHING", async () => {
-    mockPrisma.user.findUnique.mockResolvedValue({ ...CREATOR, plan: "PRO" });
+  it("403s a creator whose EFFECTIVE plan is below Pro and writes/emails NOTHING", async () => {
+    // Column still reads MAX; the trial lapsed undecided so `effectivePlan`
+    // resolves FREE. A raw-column gate would wrongly admit this creator.
+    mockPrisma.user.findUnique.mockResolvedValue({
+      ...CREATOR,
+      trialEndsAt: new Date(Date.now() - 86_400_000),
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+    });
     const res = await POST(postReq({ email: "va@test.com" }));
     expect(res.status).toBe(403);
     expect(mockPrisma.vaInvite.create).not.toHaveBeenCalled();

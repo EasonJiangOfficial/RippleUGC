@@ -11,7 +11,6 @@ import { toNum } from "@/lib/money";
 import { startOfDay, subDays } from "date-fns";
 import { requireAdmin } from "@/lib/admin-auth";
 import { ADMIN_OVERRIDE_SUBSCRIPTION_ID, cancelStripeSubscription } from "@/lib/plan";
-import { demoteUltraDriveFolders } from "@/lib/drive/demote-ultra-folders";
 import { z } from "zod";
 import { monthlyRevenueForSubscription } from "@/lib/pricing-revenue";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
@@ -433,7 +432,11 @@ export async function GET(_req: NextRequest) {
 
 const updateUserSchema = z.object({
   userId: z.string().min(1),
-  plan: z.enum(["FREE", "PRO", "MAX", "ULTRA", "ADMIN"]).optional(),
+  // ULTRA is absent on purpose (spec Q17 deleted the tier). The value still
+  // exists in the Postgres enum as a tombstone, so this z.enum is what stops an
+  // operator writing a plan the app no longer models — a request carrying
+  // "ULTRA" now 400s instead of resurrecting the tier one row at a time.
+  plan: z.enum(["FREE", "PRO", "MAX", "ADMIN"]).optional(),
   // adminRole is a separate field from `plan`: it controls /admin access AND
   // the posting-gate bypass in canPostForUser(). Flipping plan does NOT
   // change adminRole. Self-demotion is allowed (we don't block the caller
@@ -515,15 +518,8 @@ async function patchHandler(req: NextRequest) {
       updateData.stripeSubscriptionId = null;
       updateData.stripePriceId = null;
       updateData.planExpiresAt = null;
-    } else if (
-      plan === "PRO" ||
-      plan === "MAX" ||
-      plan === "ULTRA" ||
-      plan === "ADMIN"
-    ) {
+    } else if (plan === "PRO" || plan === "MAX" || plan === "ADMIN") {
       // Mark as admin-override so syncPlanFromStripe doesn't downgrade.
-      // ULTRA is always an operator comp (apply-approved, never self-serve),
-      // so it takes the exact same sentinel treatment as a PRO/MAX grant.
       updateData.stripeSubscriptionId = ADMIN_OVERRIDE_SUBSCRIPTION_ID;
     }
   }
@@ -553,27 +549,25 @@ async function patchHandler(req: NextRequest) {
     }
   }
 
-  // ULTRA → non-ULTRA is a fail-closed trigger. In the SAME transaction as the
-  // plan write, backfill this creator's legacy drive-watch folders so a
-  // `folderId` that may still point at the ULTRA RAW inbox can never be
-  // auto-imported (and published, unedited) once `isUltra` flips false. The
-  // plan write and the folder backfill MUST be atomic — a user must never be
-  // left non-ULTRA with unremediated folders. `updateData.plan` captures BOTH
-  // the explicit `plan` path and the `trialDays` path (which writes plan
-  // "MAX"/"FREE"); the schema forbids sending both at once.
-  const demotedFromUltra =
-    user.plan === "ULTRA" &&
-    typeof updateData.plan === "string" &&
-    updateData.plan !== "ULTRA";
+  // ⚠️ THE RAW-FOOTAGE REMEDIATION MOVED — IT DID NOT GO AWAY (spec Q17).
+  //
+  // A `demotedFromUltra` trigger used to sit here: an ULTRA → non-ULTRA plan
+  // write backfilled the creator's legacy drive-watch folders in the SAME tx, so
+  // a `folderId` still pointing at the RAW inbox could never be auto-imported
+  // and published unedited once the worker's hold released.
+  //
+  // The plan no longer gates that hold — roster MEMBERSHIP does
+  // (lib/drive/va-working-hours.ts `isVaManagedDriveOwner`). So the moment of
+  // release is no longer a plan write at all, and this trigger would never fire.
+  // The remediation now runs where the release actually happens: the roster
+  // delete in DELETE /api/admin/ultra/va-assignments, atomically with it.
+  //
+  // Do NOT re-add a plan-keyed version here — it would be dead, and its presence
+  // would imply the hazard is covered on a path where it is not.
 
-  await prisma.$transaction(async (tx) => {
-    await tx.user.update({
-      where: { id: userId },
-      data: updateData,
-    });
-    if (demotedFromUltra) {
-      await demoteUltraDriveFolders(tx, userId);
-    }
+  await prisma.user.update({
+    where: { id: userId },
+    data: updateData,
   });
 
   if (plan !== undefined) {

@@ -13,6 +13,7 @@ import {
 } from "@/lib/plan";
 import { SAPIENT_FEEDBACK_ENABLED } from "@/lib/feature-flags";
 import type { Plan } from "@/lib/plan-features";
+import { isMaxTierPlan } from "@/lib/plan";
 
 /** Monthly scan cap by effective plan (ADMIN unlimited). */
 export const SAPIENT_MONTHLY_SCAN_CAP = 10;
@@ -59,9 +60,10 @@ export async function requireSapientAccess(): Promise<SapientAccess> {
   const plan = effectivePlan(user as EffectivePlanUser);
   const isAdmin = user.adminRole === "ADMIN";
 
-  // MAX and above: ULTRA (operator-granted, above MAX) gets everything MAX
-  // gets — only tiers below Max are denied.
-  if (!isAdmin && !["MAX", "ULTRA"].includes(plan)) {
+  // MAX and above — only tiers below Max are denied. (ULTRA was listed here as
+  // "above MAX" until spec Q17 deleted it; such a row now resolves to MAX and is
+  // admitted by the MAX entry, which is the correct reason.)
+  if (!isAdmin && !isMaxTierPlan(plan)) {
     return deny(403, "Video Feedback is a Max-plan feature.", { upgrade: true });
   }
   return { userId, plan, isAdmin, error: null };

@@ -755,14 +755,26 @@ describe("Q14 — timeouts, return-to-pool, and IDEMPOTENT refunds", () => {
     expect([...fake.credits.accounts.values()][0].balanceCredits).toBe(96);
   });
 
-  it("a non-metered creator's timeout refunds 0 and does NOT crash the sweep", async () => {
-    // An ULTRA creator is eligible for the marketplace but is NOT credit-metered,
-    // so nothing was charged. refundCredits must return NOTHING_TO_REFUND rather
-    // than throwing — the sweep would otherwise die on the first such row.
-    fake.seedUser({ id: CREATOR, plan: "ULTRA", brandId: ORG_A });
-    const created = await submitRequest({ plan: "ULTRA" });
+  it("a request with NO ledger debit refunds 0 and does NOT crash the sweep", async () => {
+    // ⚠️ Spec Q17 deleted ULTRA, which was the ONLY marketplace-eligible plan
+    // that was not credit-metered — `EDIT_REQUEST_ELIGIBLE_PLANS` and
+    // `CREDIT_METERED_PLANS` are now the SAME list (PRO, MAX), so a non-metered
+    // eligible creator is no longer reachable through the plan.
+    //
+    // The guard it covered is NOT dead, so this test is rewritten rather than
+    // deleted: `refundCredits` returns the typed NOTHING_TO_REFUND whenever the
+    // LEDGER holds no debit for the reference — an admin-voided debit, a row
+    // predating metering, or a partially-migrated request — and
+    // `refundEditRequestCredits` must turn that into 0, not an exception. A
+    // sweep that threw here would die on the FIRST such row and strand every
+    // later timeout in the batch.
+    await seedFundedCreator();
+    const created = await submitRequest();
     if (!created.ok) throw new Error("setup failed");
-    expect(created.creditsCharged).toBe(0);
+    expect(created.creditsCharged).toBe(4);
+    // Model "was never actually charged": remove the debit from the ledger, so
+    // the per-reference refund bound computes Σ|DEBIT| = 0.
+    fake.credits.ledgerEntries.clear();
 
     const later = new Date(Date.now() + EDIT_REQUEST_CLAIM_WINDOW_MS + 1000);
     const summary = await sweepEditRequestTimeouts(later);

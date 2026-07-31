@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
-import { ULTRA_MANAGED_PLAN } from "@/lib/ultra/managed";
+import { MANAGED_CREATOR_WHERE } from "@/lib/va/managed-creator";
 
 const requireAdminMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/admin-auth", () => ({
@@ -30,7 +30,7 @@ vi.mock("@/lib/prisma", () => ({
 
 // The route delegates the org-scoped assignment logic to the SHARED lib
 // (its platform auto-attach is covered by that lib's own tests) — mock it at the
-// unit boundary so this file pins ONLY the route's admin gate, ULTRA gate,
+// unit boundary so this file pins ONLY the route's admin gate, roster gate,
 // platform resolve, and result→status mapping.
 const assignEditorToStudentMock = vi.hoisted(() => vi.fn());
 const unassignEditorMock = vi.hoisted(() => vi.fn());
@@ -41,13 +41,16 @@ vi.mock("@/lib/editor/assignments", () => ({
 
 import { GET, POST, DELETE } from "../route";
 
-const ULTRA_CREATOR = { plan: ULTRA_MANAGED_PLAN, role: "CREATOR" };
+// Spec Q17 deleted the ULTRA plan this used to carry. The assignable pool is
+// the staff-fulfilment ROSTER (`managedByVa`), so the fixture is a rostered
+// creator; see lib/va/managed-creator.ts.
+const ROSTERED_CREATOR = { managedByVa: { id: "va-assignment-1" }, role: "CREATOR" };
 
 beforeEach(() => {
   vi.clearAllMocks();
   requireAdminMock.mockResolvedValue({ userId: "admin-1", error: null });
   userFindFirstMock.mockResolvedValue({ id: "platform-1" });
-  userFindUniqueMock.mockResolvedValue(ULTRA_CREATOR);
+  userFindUniqueMock.mockResolvedValue(ROSTERED_CREATOR);
   userFindManyMock.mockResolvedValue([]);
   brandTeamFindManyMock.mockResolvedValue([]);
   editorAssignmentFindManyMock.mockResolvedValue([]);
@@ -85,7 +88,7 @@ describe("GET /api/admin/ultra/editor-assignments", () => {
     expect(brandTeamFindManyMock).not.toHaveBeenCalled();
   });
 
-  it("filters the creator pool to ULTRA creators only (never a re-typed literal)", async () => {
+  it("filters the creator pool to ROSTERED creators only (never a re-typed literal)", async () => {
     userFindManyMock.mockResolvedValue([
       { id: "c-1", name: "Cara", email: "cara@x.com" },
     ]);
@@ -97,13 +100,13 @@ describe("GET /api/admin/ultra/editor-assignments", () => {
     ]);
     // Mutation smoke: breaking the plan filter fails HERE.
     expect(userFindManyMock).toHaveBeenCalledWith({
-      where: { plan: ULTRA_MANAGED_PLAN, role: "CREATOR" },
+      where: { ...MANAGED_CREATOR_WHERE, role: "CREATOR" },
       select: { id: true, name: true, email: true },
       orderBy: { email: "asc" },
     });
   });
 
-  it("returns platform-org editors + links; no platform org → empty editors/links but still the ULTRA pool", async () => {
+  it("returns platform-org editors + links; no platform org → empty editors/links but still the ROSTER pool", async () => {
     userFindFirstMock.mockResolvedValue(null); // no platform org yet
     userFindManyMock.mockResolvedValue([
       { id: "c-1", name: "Cara", email: "cara@x.com" },
@@ -112,7 +115,7 @@ describe("GET /api/admin/ultra/editor-assignments", () => {
     const body = await res.json();
     expect(body.editors).toEqual([]);
     expect(body.assignments).toEqual([]);
-    // ULTRA creators are org-independent — still returned so the picker works.
+    // Rostered creators are org-independent — still returned so the picker works.
     expect(body.creators).toHaveLength(1);
     // No org → the org-scoped queries are skipped entirely.
     expect(brandTeamFindManyMock).not.toHaveBeenCalled();
@@ -171,12 +174,14 @@ describe("POST /api/admin/ultra/editor-assignments", () => {
     expect(assignEditorToStudentMock).not.toHaveBeenCalled();
   });
 
-  it("404s a NON-ULTRA creator BEFORE calling the assign lib (B2 ULTRA gate)", async () => {
-    userFindUniqueMock.mockResolvedValue({ plan: "PRO", role: "CREATOR" });
+  it("404s an UNROSTERED creator BEFORE calling the assign lib (B2 membership gate)", async () => {
+    // A paying PRO creator who is not on the roster. Widening this gate to the
+    // plan would make every PRO/MAX creator assignable to a staff editor seat.
+    userFindUniqueMock.mockResolvedValue({ managedByVa: null, role: "CREATOR" });
     const res = await POST(postReq({ editorUserId: "ed-1", creatorUserId: "c-1" }));
     expect(res.status).toBe(404);
-    expect((await res.json()).error).toBe("Ultra creator not found");
-    // Mutation smoke: removing the ULTRA gate lets the lib run — fails HERE.
+    expect((await res.json()).error).toBe("Managed creator not found");
+    // Mutation smoke: removing the membership gate lets the lib run — fails HERE.
     expect(assignEditorToStudentMock).not.toHaveBeenCalled();
   });
 
@@ -184,7 +189,7 @@ describe("POST /api/admin/ultra/editor-assignments", () => {
     userFindUniqueMock.mockResolvedValue(null);
     const res = await POST(postReq({ editorUserId: "ed-1", creatorUserId: "ghost" }));
     expect(res.status).toBe(404);
-    expect((await res.json()).error).toBe("Ultra creator not found");
+    expect((await res.json()).error).toBe("Managed creator not found");
     expect(assignEditorToStudentMock).not.toHaveBeenCalled();
   });
 
@@ -195,7 +200,7 @@ describe("POST /api/admin/ultra/editor-assignments", () => {
     expect((await res.json()).error).toBe("Editor not found");
   });
 
-  it("409s a CROSS-ORG creator (lib invalid-student after the ULTRA gate)", async () => {
+  it("409s a CROSS-ORG creator (lib invalid-student after the membership gate)", async () => {
     assignEditorToStudentMock.mockResolvedValue({ status: "invalid-student" });
     const res = await POST(postReq({ editorUserId: "ed-1", creatorUserId: "c-1" }));
     expect(res.status).toBe(409);

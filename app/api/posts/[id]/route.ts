@@ -70,6 +70,10 @@ import {
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { resubmitGateFor } from "@/lib/review-link/resubmit-gate";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
+import {
+  MANAGED_CREATOR_SELECT,
+  type ManagedCreator,
+} from "@/lib/va/managed-creator";
 import { notifyApprovalRequest } from "@/lib/messaging";
 import {
   notifyEditorsRevisionRequested,
@@ -2290,16 +2294,16 @@ async function patchHandler(req: NextRequest, { params }: Params) {
 
   // ─── Inc 5b/9 (D1) — VA-grid-managed reschedule: snap + per-VA lock ───────
   //
-  // A VA-grid-managed ULTRA brand post (VAs never choose times, plan §7) whose
+  // A VA-grid-managed post of a ROSTERED creator (VAs never choose times, §7) whose
   // scheduledAt AND/OR campaign changes must be SNAPPED forward to the first free
   // VA-grid slot under the per-VA advisory lock — mirroring the CREATE path that
   // PR #719 fixed. The EDIT path was never covered: a managed post could be
   // PATCHed to ANY time or moved into a managed campaign off-grid, then re-enqueued
   // at that raw time (the slot-unique index only catches an EXACT same-slot
-  // collision, not a stagger/gap violation). The gate is STRICT: FREE/PRO/MAX,
-  // ULTRA own/community, and a move OUT to a non-managed campaign all keep the raw
-  // client time byte-for-byte (isVaGridManaged → false). `finalCampaignId`
-  // accounts for a campaign move; a detach (null) is never managed.
+  // collision, not a stagger/gap violation). The gate is STRICT: an unrostered
+  // creator, and a move OUT to a non-managed campaign, both keep the raw client
+  // time byte-for-byte (isVaGridManaged → false). `finalCampaignId` accounts for
+  // a campaign move; a detach (null) is never managed.
   const finalCampaignIdForSnap =
     nextCampaignId !== undefined ? nextCampaignId : post.campaignId;
   const campaignChangedForSnap =
@@ -2311,17 +2315,16 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     const [planUser, snapCampaign] = await Promise.all([
       prisma.user.findUnique({
         where: { id: userId! },
-        select: EFFECTIVE_PLAN_SELECT,
+        // MEMBERSHIP only — this row feeds the VA-grid snap decision and
+        // nothing else here (spec Q17; see lib/va/managed-creator.ts).
+        select: { ...MANAGED_CREATOR_SELECT } as const,
       }),
       prisma.campaign.findUnique({
         where: { id: finalCampaignIdForSnap },
         select: { id: true, brandId: true, brand: { select: { orgType: true } } },
       }),
     ]);
-    managedSnap = isVaGridManaged(
-      planUser as EffectivePlanUser | null,
-      snapCampaign,
-    );
+    managedSnap = isVaGridManaged(planUser as ManagedCreator | null, snapCampaign);
   }
 
   // `effectiveScheduledAt` is the time actually written + used for the publish-job

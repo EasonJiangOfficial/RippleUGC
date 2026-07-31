@@ -45,6 +45,7 @@ vi.mock("@/lib/notification-service", () => ({
 }));
 
 import { mintOpenUltraRowsForCreator } from "@/lib/editor/pool-mint";
+import { MANAGED_CREATOR_WHERE } from "@/lib/va/managed-creator";
 
 beforeEach(() => {
   store.rows.length = 0;
@@ -53,7 +54,7 @@ beforeEach(() => {
 });
 
 describe("mintOpenUltraRowsForCreator", () => {
-  it("is SCOPED to the given creator and keys on the Ultra open-row predicate", async () => {
+  it("is SCOPED to the given creator and keys on the roster open-row predicate", async () => {
     store.rows.push({ id: "sp-1" });
     await mintOpenUltraRowsForCreator("creator-42");
 
@@ -63,7 +64,9 @@ describe("mintOpenUltraRowsForCreator", () => {
     expect(where.creativePhase).toBe("NOT_STARTED");
     expect(where.ultraScriptDroppedAt).toEqual({ not: null });
     expect(where.editTask).toEqual({ is: null });
-    expect(where.user).toEqual({ plan: "ULTRA" });
+    // MEMBERSHIP, not plan (spec Q17 deleted ULTRA). This is a staff
+    // script-drop row, so its creator is on the roster by construction.
+    expect(where.user).toEqual(MANAGED_CREATOR_WHERE);
   });
 
   it("mints one task per open row and counts ONLY created ones (P2002 no-op excluded)", async () => {

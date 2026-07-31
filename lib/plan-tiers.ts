@@ -23,9 +23,23 @@
  * time, in BOTH directions:
  *
  *   · `satisfies readonly PrismaPlan[]` — nothing bogus can be added here.
- *   · {@link EVERY_PRISMA_PLAN_IS_A_PLAN_TIER} — a `Record<PrismaPlan, …>`, so
- *     adding a value to `enum Plan` in schema.prisma without adding it here is
- *     a compile error IN THIS FILE, naming the missing key.
+ *   · {@link PRISMA_PLAN_TO_TIER} — a `Record<PrismaPlan, PlanTier>`, so adding
+ *     a value to `enum Plan` in schema.prisma without deciding which app-level
+ *     tier it maps to is a compile error IN THIS FILE, naming the missing key.
+ *
+ * ═══ WHY THE MAP IS NOT THE IDENTITY (spec Q17) ════════════════════════════
+ * `PLAN_TIERS` is deliberately a STRICT SUBSET of the Prisma enum. `ULTRA` was
+ * deleted as a product tier (spec Q17) but survives in the Postgres enum as an
+ * unreachable tombstone, because Postgres cannot `ALTER TYPE … DROP VALUE` in
+ * place. So the two lists can no longer be the same list, and the relationship
+ * between them is a TOTAL MAPPING rather than an equality:
+ *
+ *   every DB plan  →  exactly one app tier        (PRISMA_PLAN_TO_TIER)
+ *   ULTRA          →  MAX                          (spec Q5 migration target)
+ *
+ * The payoff is that `plan === "ULTRA"` is now a COMPILE ERROR anywhere the
+ * static type is `PlanTier` — which is how ULTRA's ~1150 references were made
+ * mechanically findable instead of grep-findable.
  *
  * The import is `import type`, so it is fully erased — no runtime dependency on
  * @prisma/client, and this module stays safe for the Railway worker AND for
@@ -51,20 +65,17 @@ import type { Plan as PrismaPlan } from "@prisma/client";
  *         via Post-for-Me under the old plan-quota path.
  * PRO   — 100 credits/month (spec Q7). Scheduled posts hand off (spec Q4).
  * MAX   — 500 credits/month (spec Q7). Scheduled posts hand off (spec Q4).
- *         ULTRA folds into MAX at the entitlement level (spec Q5).
- * ULTRA — the legacy managed / done-for-you tier. RETAINED IN THE ENUM ON
- *         PURPOSE: removing an in-use Postgres enum value breaks every read of
- *         the column, and the ULTRA code paths (VA grid, script drop, Drive
- *         READY import) are still live. Production has 0 ULTRA users, so the
- *         customer-facing fold is a no-op.
  * ADMIN — staff/operator tier. Unlimited; never a billing tier.
+ *
+ * `ULTRA` is ABSENT ON PURPOSE — spec Q17 deleted it as a product tier and
+ * re-implemented its entitlements in PRO and MAX. It still exists in the
+ * Postgres enum as a tombstone; see {@link PRISMA_PLAN_TO_TIER}.
  */
 export const PLAN_TIERS = [
   "FREE",
   "LITE",
   "PRO",
   "MAX",
-  "ULTRA",
   "ADMIN",
 ] as const satisfies readonly PrismaPlan[];
 
@@ -72,28 +83,53 @@ export const PLAN_TIERS = [
 export type PlanTier = (typeof PLAN_TIERS)[number];
 
 /**
- * COMPILE-TIME EXHAUSTIVENESS GUARD — the half `satisfies` cannot express.
+ * COMPILE-TIME TOTALITY GUARD — the half `satisfies` cannot express, and the
+ * runtime narrowing from "what the database can hold" to "what the app models".
  *
  * `PLAN_TIERS satisfies readonly PrismaPlan[]` proves every entry is a real
  * plan. It does NOT prove the reverse: a value added to `enum Plan` in
- * schema.prisma but forgotten here would leave `PLAN_TIERS` a strict subset,
- * and every `Record<PlanTier, …>` in the codebase would silently stop covering
- * the new tier — which is precisely how a brand-new plan ends up unmetered.
+ * schema.prisma but forgotten here would leave the new tier unmapped, and every
+ * `Record<PlanTier, …>` in the codebase would silently stop covering it — which
+ * is precisely how a brand-new plan ends up unmetered.
  *
  * This `Record<PrismaPlan, PlanTier>` closes it: a missing key is a compile
  * error here, naming the tier. Exported (rather than a throwaway local) so it
  * is unmistakably load-bearing and no cleanup pass deletes it as dead code.
+ *
+ * ⚠️ `ULTRA: "MAX"` IS NOT A TYPO. Spec Q17 deleted ULTRA; spec Q5 names MAX as
+ * the migration target for the (zero) existing ULTRA customers. The row exists
+ * so that a legacy `ULTRA` byte still sitting in the column — which the data
+ * migration should have rewritten, but which we must handle if it has not yet
+ * run, or if a stale replica serves one — resolves to the tier that carries the
+ * same entitlements, rather than crashing a `PLAN_LIMITS[plan]` lookup with
+ * `undefined`. It is a tombstone translation, never a live product tier.
  */
-export const EVERY_PRISMA_PLAN_IS_A_PLAN_TIER: Readonly<
-  Record<PrismaPlan, PlanTier>
-> = Object.freeze({
-  FREE: "FREE",
-  LITE: "LITE",
-  PRO: "PRO",
-  MAX: "MAX",
-  ULTRA: "ULTRA",
-  ADMIN: "ADMIN",
-});
+export const PRISMA_PLAN_TO_TIER: Readonly<Record<PrismaPlan, PlanTier>> =
+  Object.freeze({
+    FREE: "FREE",
+    LITE: "LITE",
+    PRO: "PRO",
+    MAX: "MAX",
+    // Tombstone — see the warning above. Q17 deleted the tier, Q5 sends its
+    // customers to MAX.
+    ULTRA: "MAX",
+    ADMIN: "ADMIN",
+  });
+
+/**
+ * Narrow a RAW DATABASE plan (the Prisma enum, which still contains the ULTRA
+ * tombstone) to the app-level {@link PlanTier} union.
+ *
+ * Call this at the boundary — immediately after reading `User.plan` — so that
+ * everything downstream holds a `PlanTier` and `plan === "ULTRA"` is a compile
+ * error rather than a plausible-looking branch a future reader will trust.
+ *
+ * Total by construction: {@link PRISMA_PLAN_TO_TIER} is a `Record` over the
+ * whole Prisma enum, so there is no `undefined` case and no default branch.
+ */
+export function planTierFromDb(plan: PrismaPlan): PlanTier {
+  return PRISMA_PLAN_TO_TIER[plan];
+}
 
 /**
  * Runtime guard for untrusted input (a query param, an admin form field, a

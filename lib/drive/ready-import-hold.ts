@@ -70,7 +70,7 @@ export async function recordReadyImportHold(
     severity,
     source: ALERT_SOURCES.DRIVE_WATCH,
     code: ALERT_CODES.DRIVE_READY_UNMATCHED_IMPORT,
-    message: `ULTRA READY import held: "${input.fileName}" imported but NOT attached — ${REASON_LABEL[input.reason]}. ${input.detail}`,
+    message: `Managed READY import held: "${input.fileName}" imported but NOT attached — ${REASON_LABEL[input.reason]}. ${input.detail}`,
     entityType: "video",
     entityId: input.videoId,
     context: {

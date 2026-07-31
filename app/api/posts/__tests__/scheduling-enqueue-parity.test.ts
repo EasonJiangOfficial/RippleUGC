@@ -154,7 +154,22 @@ beforeEach(() => {
   planMocks.canCreatePost.mockResolvedValue({ allowed: true });
   planMocks.incrementPostUsage.mockResolvedValue(undefined);
   approvalMock.postNeedsApproval.mockReturnValue(false);
-  db.user.findUnique.mockResolvedValue({ id: USER_ID, plan: "ULTRA" });
+  // Spec Q17 deleted the ULTRA tier this fixture used to carry, and that plan
+  // was doing invisible work here: it was NOT credit-metered, so the debit in
+  // `recordScheduledPostPublishable` short-circuited before touching the DB.
+  // A FREE creator keeps that property (and AUTO_PUBLISH routing) so this suite
+  // still asserts the scheduling wiring it was written for, not the credit
+  // engine. `managedByVa: null` is the roster relation the route now selects —
+  // whether the row is VA-grid managed is driven by the `isVaGridManaged` mock
+  // below, exactly as before.
+  db.user.findUnique.mockResolvedValue({
+    id: USER_ID,
+    plan: "FREE",
+    trialEndsAt: null,
+    stripeSubscriptionId: null,
+    trialDecisionMade: true,
+    managedByVa: null,
+  });
   db.video.findFirst.mockResolvedValue({ id: "vid-1", userId: USER_ID });
   db.connectedAccount.findMany.mockResolvedValue([
     { id: ACCOUNT_ID, userId: USER_ID, platform: "INSTAGRAM", username: "ig_user" },

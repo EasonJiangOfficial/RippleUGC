@@ -1,10 +1,16 @@
 /**
- * WHY the ULTRA-downgrade drive hole is a BLOCKER, not a nit.
+ * WHY the managed-creator drive hole is a BLOCKER, not a nit.
  *
  * This documents (cheaply, at the gate seam — NOT by driving the full worker)
- * the second half of the incident: once a creator is downgraded, isUltra flips
- * false, so the worker's ULTRA hold `if (isUltra) { … importUltraReadyFile(…,
- * "PENDING_APPROVAL") }` (worker/index.ts) no longer runs. Imported rows fall to
+ * the second half of the incident: once a creator LEAVES the managed roster the
+ * gate flips false, so the worker's hold `if (isManaged) { … importUltraReadyFile
+ * (…, "PENDING_APPROVAL") }` (worker/index.ts) no longer runs.
+ *
+ * ⚠️ Spec Q17 deleted the ULTRA tier, so the trigger is now ROSTER REMOVAL
+ * rather than a plan downgrade — but the hazard is byte-for-byte the same, and
+ * that is exactly why this file was rewritten instead of deleted. The
+ * remediation (`demoteUltraDriveFolders`) moved with it: it now runs inside the
+ * VA-assignment DELETE transaction, the moment the hold actually releases. Imported rows fall to
  * the legacy path whose status is:
  *
  *     const status = postNeedsApproval(folder.campaign) ? "PENDING_APPROVAL" : "SCHEDULED";
@@ -20,18 +26,19 @@
  */
 import { describe, it, expect } from "vitest";
 import { postNeedsApproval } from "@/lib/approval/gate";
-import { isUltraCreator } from "@/lib/drive/va-working-hours";
+import { isVaManagedDriveOwner } from "@/lib/drive/va-working-hours";
 
-/** The worker's exact status derivation for a non-ULTRA import row. */
+/** The worker's exact status derivation for an UNMANAGED import row. */
 function workerImportStatus(campaign: Parameters<typeof postNeedsApproval>[0]): string {
   return postNeedsApproval(campaign) ? "PENDING_APPROVAL" : "SCHEDULED";
 }
 
-describe("post-downgrade auto-publish consequence (BLOCKER rationale)", () => {
-  it("a downgraded creator is no longer ULTRA, so the ULTRA PENDING_APPROVAL hold is skipped", () => {
-    expect(isUltraCreator("PRO")).toBe(false);
-    expect(isUltraCreator("FREE")).toBe(false);
-    expect(isUltraCreator("MAX")).toBe(false);
+describe("post-de-rostering auto-publish consequence (BLOCKER rationale)", () => {
+  it("a de-rostered creator is no longer managed, so the PENDING_APPROVAL hold is skipped", () => {
+    // The VaAssignment row is gone — whatever the plan says.
+    expect(isVaManagedDriveOwner({ managedByVa: null })).toBe(false);
+    // Positive control, so the assertions above can actually fail on a mutation.
+    expect(isVaManagedDriveOwner({ managedByVa: { id: "va-assignment-1" } })).toBe(true);
   });
 
   it("a non-brand campaign import is created SCHEDULED (auto-publishes), not held", () => {

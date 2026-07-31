@@ -52,7 +52,7 @@
  * not built. See the unit report.
  */
 import type { Prisma } from "@prisma/client";
-import { ULTRA_MANAGED_PLAN } from "@/lib/ultra/managed";
+import { MANAGED_CREATOR_WHERE } from "@/lib/va/managed-creator";
 import { EDIT_REQUEST_ELIGIBLE_PLANS } from "@/lib/editor/requests";
 
 export { EDIT_REQUEST_ELIGIBLE_PLANS };
@@ -121,8 +121,8 @@ export const POOL_GATE_SITES = Object.freeze({
   A3: "lib/editor/pool-eligibility.ts ultraPlannerMintWhere (videoId + creativePhase)",
   A4: "lib/editor/pool.ts mintEditTask brand-null fail-close (unchanged; EditRequest covers brand-null)",
   A5: "lib/editor/raw-footage-signal.ts (inherits the shared predicate)",
-  B1: "lib/va/approval-queue.ts (ULTRA-only by design; PRO/MAX terminate at the creator)",
-  B2: "lib/drive/ready-import.ts (ULTRA-only by design; PRO/MAX deliver via deliveredAssetPath)",
+  B1: "lib/va/approval-queue.ts (roster-only by design; PRO/MAX terminate at the creator)",
+  B2: "lib/drive/ready-import.ts (roster-only by design; PRO/MAX deliver via deliveredAssetPath)",
   B3: "lib/drive/ready-attach.ts (inherits B2)",
   B4: "lib/editor/pool-mint.ts notifyPoolEditors brand-null hole (pre-existing; EditRequest fan-out has none)",
   B5: "lib/editor/stale-nudge.ts brand-null alert exclusion (EditRequest uses the Q14 sweep instead)",
@@ -154,14 +154,18 @@ export function ultraPlannerMintWhere(
     videoId: null,
     creativePhase: "NOT_STARTED",
     editTask: { is: null },
-    // A1 — the plan gate. ULTRA only, and safe as a RAW DB predicate for exactly
-    // one reason: `effectivePlan` returns `plan` unchanged for ULTRA and no other
-    // plan can ever resolve TO ULTRA (lib/ultra/managed.ts). ⚠️ THAT EQUIVALENCE
-    // DOES NOT HOLD FOR PRO/MAX — 135 of 139 production MAX users are
-    // trial-created and a lapsed trial still STORES `MAX` while resolving to
-    // FREE. Any future widening of THIS predicate must resolve the effective plan
-    // in JS; see `poolEligibleCreatorPreFilter` in lib/editor/requests.ts.
-    user: { plan: ULTRA_MANAGED_PLAN },
+    // A1 — the MEMBERSHIP gate, formerly a plan gate (spec Q17 deleted ULTRA;
+    // see lib/va/managed-creator.ts). This is a script row minted by the staff
+    // script drop, so the creator it belongs to is by definition on the roster.
+    //
+    // ⚠️ DO NOT "WIDEN" THIS TO PRO/MAX. It is deliberately NOT the entitlement
+    // question. And note that a plan predicate could not be written here safely
+    // anyway: this is a RAW DB `where`, and the stored column is not the
+    // effective plan — 135 of production's 140 MAX rows are trial-created, and a
+    // lapsed trial still STORES `MAX` while resolving to FREE. Anything that
+    // genuinely needs the plan must resolve it in JS; see
+    // `poolEligibleCreatorPreFilter` in lib/editor/requests.ts.
+    user: MANAGED_CREATOR_WHERE,
     ...(creatorUserId ? { userId: creatorUserId } : {}),
   };
 }

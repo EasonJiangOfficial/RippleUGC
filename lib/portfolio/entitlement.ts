@@ -36,11 +36,20 @@ export interface PortfolioOwnerPlan {
  */
 export function isFreePortfolioPlan(owner: PortfolioOwnerPlan): boolean {
   if (owner.adminRole === "ADMIN" || owner.plan === "ADMIN") return true;
-  // ULTRA is strictly above MAX and always operator-granted (apply-only,
-  // often carrying the admin-override sentinel instead of a real sub id) —
-  // free portfolio, no real-sub requirement (that check only exists to
-  // exclude the self-serve MAX trial).
-  if (owner.plan === "ULTRA") return true;
+  // ⚠️ DELIBERATELY NOT IMPLEMENTED — spec Q17 §3, blocked on the owner.
+  //
+  // An `if (owner.plan === "ULTRA") return true;` branch used to sit here: ULTRA
+  // got a free portfolio (~$50 of real value) with no real-subscription
+  // requirement, because the tier was operator-granted and often carried the
+  // `admin-override` sentinel rather than a Stripe sub id. Q17 deleted the tier
+  // and says its entitlements land in PRO and MAX — but it flags THIS ONE as
+  // OPEN, because it is real money: extending the waiver to PRO+MAX would hand
+  // free portfolios to the 83 non-subscribed MAX rows.
+  //
+  // So the branch is removed (the tier it tested no longer exists) and the
+  // waiver is NOT re-granted anywhere. The rule below is unchanged and remains
+  // the whole policy: paying MAX only. Do not "finish" this without an owner
+  // decision on Q17 §3.
   return (
     owner.plan === "MAX" &&
     isRealStripeSubscriptionId(owner.stripeSubscriptionId)

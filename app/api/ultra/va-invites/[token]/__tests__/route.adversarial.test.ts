@@ -41,7 +41,16 @@ const dbRow = {
   createdAt: new Date("2026-07-01T00:00:00Z"),
   expiresAt: new Date(Date.now() + 86_400_000),
   acceptedAt: null as Date | null,
-  creator: { name: "Cleo Creator", plan: "ULTRA", email: CREATOR_EMAIL },
+  // ENTITLEMENT (spec Q17): a paying MAX creator, resolved through
+  // `effectivePlan` — not the deleted ULTRA tier and not the raw column.
+  creator: {
+    name: "Cleo Creator",
+    plan: "MAX",
+    trialEndsAt: null,
+    stripeSubscriptionId: "sub_live",
+    trialDecisionMade: true,
+    email: CREATOR_EMAIL,
+  },
 };
 
 function details(token: string) {
@@ -71,7 +80,7 @@ describe("GET /api/ultra/va-invites/[token] — hashed lookup", () => {
     expect(body.invite.vaEmail).toBe("va@test.com");
     expect(body.invite.expired).toBe(false);
     expect(body.invite.accepted).toBe(false);
-    expect(body.invite.creatorStillUltra).toBe(true);
+    expect(body.invite.creatorStillEntitled).toBe(true);
   });
 
   it("404s the STORED digest itself — a leaked DB row is not replayable", async () => {
@@ -101,12 +110,23 @@ describe("GET /api/ultra/va-invites/[token] — response minimization", () => {
     expect(body.invite.creator).toEqual({ name: "Cleo Creator" });
   });
 
-  it("asks Prisma for creator {name, plan} ONLY — email never even queried", async () => {
+  it("asks Prisma for creator {name + the effective-plan inputs} ONLY — email never even queried", async () => {
     await details(RAW_TOKEN);
     const include = mockFindUnique.mock.calls[0][0].include as {
       creator: { select: Record<string, boolean> };
     };
-    expect(include.creator.select).toEqual({ name: true, plan: true });
+    // Spec Q17 widened this select from `{ name, plan }` to `{ name,
+    // ...EFFECTIVE_PLAN_SELECT }`: the gate resolves the EFFECTIVE plan now, so
+    // it needs the trial/subscription columns too. `email` is still absent —
+    // that is the minimization this test exists for.
+    expect(include.creator.select).toEqual({
+      name: true,
+      plan: true,
+      trialEndsAt: true,
+      stripeSubscriptionId: true,
+      trialDecisionMade: true,
+    });
+    expect(include.creator.select).not.toHaveProperty("email");
   });
 
   it("never echoes token material or internal creatorUserId in the body", async () => {
@@ -130,16 +150,25 @@ describe("GET /api/ultra/va-invites/[token] — state flags for the landing page
     expect(body.invite.expired).toBe(true);
   });
 
-  it("flags an ACCEPTED invite and a creator who dropped off Ultra", async () => {
+  it("flags an ACCEPTED invite and a creator whose entitlement lapsed", async () => {
     mockFindUnique.mockResolvedValue({
       ...dbRow,
       acceptedAt: new Date("2026-07-05T00:00:00Z"),
-      creator: { name: "Cleo Creator", plan: "MAX", email: CREATOR_EMAIL },
+      creator: {
+        name: "Cleo Creator",
+        // Column still reads MAX; the trial lapsed with no decision, so
+        // `effectivePlan` resolves FREE and the invite must show as dead.
+        plan: "MAX",
+        trialEndsAt: new Date(Date.now() - 86_400_000),
+        stripeSubscriptionId: null,
+        trialDecisionMade: false,
+        email: CREATOR_EMAIL,
+      },
     });
     const res = await details(RAW_TOKEN);
     const body = await res.json();
     expect(body.invite.accepted).toBe(true);
-    expect(body.invite.creatorStillUltra).toBe(false);
+    expect(body.invite.creatorStillEntitled).toBe(false);
     expect(JSON.stringify(body)).not.toContain(CREATOR_EMAIL);
   });
 });

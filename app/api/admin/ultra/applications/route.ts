@@ -4,6 +4,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
+import { MANAGED_CREATOR_WHERE } from "@/lib/va/managed-creator";
 import {
   computeVaCapacityRemaining,
   countAssignmentsByVa,
@@ -14,7 +15,7 @@ export async function GET() {
   const { error } = await requireAdmin();
   if (error) return error;
 
-  const [applications, assignments, vaMembers, ultraCreators, brands] = await Promise.all([
+  const [applications, assignments, vaMembers, managedCreators, brands] = await Promise.all([
     prisma.ultraApplication.findMany({
       orderBy: [{ status: "asc" }, { appliedAt: "asc" }],
       include: {
@@ -35,8 +36,12 @@ export async function GET() {
       where: { role: VA_ROLE },
       select: { userId: true },
     }),
+    // MEMBERSHIP: this list feeds the brand-reassign picker, and
+    // PATCH /api/admin/ultra/creators/[id]/brand accepts ROSTERED creators only
+    // — the two must agree or the picker offers rows the action 404s. Spec Q17
+    // deleted the plan tier this filtered on; see lib/va/managed-creator.ts.
     prisma.user.findMany({
-      where: { plan: "ULTRA", role: "CREATOR" },
+      where: { ...MANAGED_CREATOR_WHERE, role: "CREATOR" },
       select: {
         id: true,
         email: true,
@@ -82,7 +87,7 @@ export async function GET() {
     })),
     capacityRemaining,
     maxPerVa: VA_MAX_CREATORS,
-    ultraCreators,
+    managedCreators,
     brands,
   });
 }

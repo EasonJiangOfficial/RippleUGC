@@ -89,7 +89,7 @@ function makeTx(overrides: {
 } = {}) {
   const creator =
     overrides.creator === undefined
-      ? { id: "creator-1", plan: "ULTRA", role: "CREATOR", brandId: "brand-1" }
+      ? { id: "creator-1", plan: "MAX", role: "CREATOR", brandId: "brand-1" }
       : overrides.creator;
   const vaOrgId = overrides.vaOrgId ?? "brand-1";
   const vaWarmupUpdateMany = vi.fn().mockResolvedValue({ count: 0 });
@@ -174,7 +174,7 @@ describe("POST /api/admin/ultra/va-assignments", () => {
   });
 
   it("(S6) rejects 409 when the creator has NO org assigned", async () => {
-    const tx = makeTx({ creator: { id: "creator-1", plan: "ULTRA", role: "CREATOR", brandId: null } });
+    const tx = makeTx({ creator: { id: "creator-1", plan: "MAX", role: "CREATOR", brandId: null } });
     transactionMock.mockImplementation(async (fn: (t: unknown) => Promise<void>) => fn(tx));
 
     const res = await POST(postReq({ vaUserId: "va-1", creatorUserId: "creator-1" }));
@@ -404,7 +404,7 @@ describe("POST platform-org auto-attach", () => {
     const seatOrgIsPlatform = opts.seatOrgIsPlatform ?? true;
     const creator =
       opts.creator === undefined
-        ? { id: "creator-1", plan: "ULTRA", role: "CREATOR", brandId: null }
+        ? { id: "creator-1", plan: "MAX", role: "CREATOR", brandId: null }
         : opts.creator;
 
     const membershipUpsert = vi.fn().mockResolvedValue({ id: "mem-1" });
@@ -465,7 +465,7 @@ describe("POST platform-org auto-attach", () => {
     return tx;
   }
 
-  it("(10) platform VA seat + ULTRA creator with NO org → assignment + membership upsert + brandId stamped (all three)", async () => {
+  it("(10) platform VA seat + entitled creator with NO org → assignment + membership upsert + brandId stamped (all three)", async () => {
     const tx = makePlatformVaTx({ vaCount: 0 });
     transactionMock.mockImplementation(async (fn: (t: unknown) => Promise<void>) => fn(tx));
     const res = await POST(postReq({ vaUserId: "va-1", creatorUserId: "creator-1" }));
@@ -486,7 +486,7 @@ describe("POST platform-org auto-attach", () => {
 
   it("(11) platform VA seat + creator ALREADY on platform (membership drift) → membership HEALED, assignment created, brandId UNTOUCHED", async () => {
     const tx = makePlatformVaTx({
-      creator: { id: "creator-1", plan: "ULTRA", role: "CREATOR", brandId: "platform-1" },
+      creator: { id: "creator-1", plan: "MAX", role: "CREATOR", brandId: "platform-1" },
       vaCount: 0,
     });
     transactionMock.mockImplementation(async (fn: (t: unknown) => Promise<void>) => fn(tx));
@@ -500,7 +500,7 @@ describe("POST platform-org auto-attach", () => {
 
   it("(12) platform VA seat + creator committed to a DIFFERENT org → 409 and NO membership/brandId writes", async () => {
     const tx = makePlatformVaTx({
-      creator: { id: "creator-1", plan: "ULTRA", role: "CREATOR", brandId: "other-org" },
+      creator: { id: "creator-1", plan: "MAX", role: "CREATOR", brandId: "other-org" },
       vaCount: 0,
     });
     transactionMock.mockImplementation(async (fn: (t: unknown) => Promise<void>) => fn(tx));
@@ -516,7 +516,7 @@ describe("POST platform-org auto-attach", () => {
     const tx = makePlatformVaTx({
       seatBrandId: "brand-legacy",
       seatOrgIsPlatform: false,
-      creator: { id: "creator-1", plan: "ULTRA", role: "CREATOR", brandId: null },
+      creator: { id: "creator-1", plan: "MAX", role: "CREATOR", brandId: null },
       vaCount: 0,
     });
     transactionMock.mockImplementation(async (fn: (t: unknown) => Promise<void>) => fn(tx));
@@ -529,7 +529,7 @@ describe("POST platform-org auto-attach", () => {
 
   it("(14) platform VA seat at CAPACITY → 409 AND no membership/brandId side effects (checks fire BEFORE auto-attach — #753)", async () => {
     const tx = makePlatformVaTx({
-      creator: { id: "creator-1", plan: "ULTRA", role: "CREATOR", brandId: null },
+      creator: { id: "creator-1", plan: "MAX", role: "CREATOR", brandId: null },
       vaCount: 3, // default cap 3 → 3 >= 3 rejects
       profile: { id: "prof-1", timezone: "America/Los_Angeles", workingHours: { start: "09:00", end: "17:00" } },
     });
@@ -542,16 +542,38 @@ describe("POST platform-org auto-attach", () => {
     expect(tx._spies.vaCreate).not.toHaveBeenCalled();
   });
 
-  it("(15) non-ULTRA creator → 404 unchanged, NO writes", async () => {
+  // Spec Q17: this is an ADMISSION surface, so it is the one place that must
+  // still gate on ENTITLEMENT (plan ∈ PRO|MAX) rather than on membership —
+  // keying it on the roster would be circular and nobody could ever be added.
+  // PRO is now eligible (it was not when the gate read plan === "ULTRA"), so the
+  // ineligible fixture moves DOWN a tier rather than sideways; FREE is the
+  // nearest plan that is genuinely outside the entitlement.
+  it("(15) creator below the entitlement (FREE) → 404 unchanged, NO writes", async () => {
     const tx = makePlatformVaTx({
-      creator: { id: "creator-1", plan: "PRO", role: "CREATOR", brandId: null },
+      creator: { id: "creator-1", plan: "FREE", role: "CREATOR", brandId: null },
     });
     transactionMock.mockImplementation(async (fn: (t: unknown) => Promise<void>) => fn(tx));
     const res = await POST(postReq({ vaUserId: "va-1", creatorUserId: "creator-1" }));
     expect(res.status).toBe(404);
-    expect((await res.json()).error).toMatch(/Ultra creator not found/i);
+    expect((await res.json()).error).toMatch(/Eligible creator not found/i);
     expect(tx._spies.membershipUpsert).not.toHaveBeenCalled();
     expect(tx._spies.vaCreate).not.toHaveBeenCalled();
+  });
+
+  // …and the entitlement is genuinely a RANGE now, not a single value: PRO is
+  // admitted where the old `plan === "ULTRA"` gate would have 404'd it. Without
+  // this the assertion above would pass just as well against a gate that still
+  // admitted exactly one plan.
+  it("(15b) PRO creator IS admitted (the entitlement widened, spec Q17)", async () => {
+    const tx = makePlatformVaTx({
+      creator: { id: "creator-1", plan: "PRO", role: "CREATOR", brandId: null },
+      vaCount: 0,
+      profile: { id: "prof-1", timezone: "America/Los_Angeles", workingHours: { start: "09:00", end: "17:00" } },
+    });
+    transactionMock.mockImplementation(async (fn: (t: unknown) => Promise<void>) => fn(tx));
+    const res = await POST(postReq({ vaUserId: "va-1", creatorUserId: "creator-1" }));
+    expect(res.status).toBe(200);
+    expect(tx._spies.vaCreate).toHaveBeenCalled();
   });
 });
 
@@ -561,10 +583,15 @@ describe("DELETE /api/admin/ultra/va-assignments", () => {
     const vaWarmupDeleteMany = vi.fn().mockResolvedValue({ count: 0 });
     const warmupDeleteMany = vi.fn().mockResolvedValue({ count: 0 });
     const vaWarmupUpdateMany = vi.fn().mockResolvedValue({ count: 0 });
+    const driveFindMany = vi.fn().mockResolvedValue([]);
+    const driveUpdate = vi.fn().mockResolvedValue({});
     const tx = {
       vaAssignment: { delete: vaDeleteMock },
       vaWarmupTask: { updateMany: vaWarmupUpdateMany, deleteMany: vaWarmupDeleteMany },
       warmupTask: { deleteMany: warmupDeleteMany },
+      // Spec Q17: unassignment is now ALSO the drive-folder demotion point —
+      // see the third assertion block below for why.
+      driveWatchFolder: { findMany: driveFindMany, update: driveUpdate },
     };
     transactionMock.mockImplementation(async (fn: (t: unknown) => Promise<void>) => fn(tx));
 
@@ -580,6 +607,59 @@ describe("DELETE /api/admin/ultra/va-assignments", () => {
     expect(vaWarmupDeleteMany).toHaveBeenCalledTimes(1);
     expect(vaWarmupUpdateMany).not.toHaveBeenCalled();
     expect(warmupDeleteMany).toHaveBeenCalledTimes(1);
+    // …and the legacy drive-folder backfill runs in the SAME tx, scoped to this
+    // creator and to rows that have neither a raw nor a ready folder yet.
+    expect(driveFindMany).toHaveBeenCalledWith({
+      where: { userId: "creator-1", rawFolderId: null, readyFolderId: null },
+      select: { id: true, folderId: true },
+    });
+  });
+
+  /**
+   * ⚠️ SPEC Q17 MOVED THE DRIVE-FOLDER BACKFILL TO THIS ROUTE.
+   *
+   * It used to hang off the ULTRA plan write in `app/api/admin/route.ts`
+   * (`demotedFromUltra`), because the PLAN was what gated the worker's
+   * READY-only import hold. Q17 deleted the plan and re-keyed that hold onto
+   * MEMBERSHIP (`isVaManagedDriveOwner`), which made the plan-keyed backfill
+   * dead code — leaving unassignment as a path that released the hold WITHOUT
+   * remediating `folderId`. A single-folder row still pointing at the RAW inbox
+   * would then let the poller auto-import and publish unedited raw footage on
+   * the very next tick. This pins the backfill to the unassignment tx.
+   */
+  it("backfills rawFolderId from folderId for the unassigned creator, in the SAME tx", async () => {
+    vaFindUniqueMock.mockResolvedValue({ id: "assign-1" });
+    const driveUpdate = vi.fn().mockResolvedValue({});
+    const tx = {
+      vaAssignment: { delete: vaDeleteMock },
+      vaWarmupTask: {
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+        deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
+      warmupTask: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      driveWatchFolder: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: "dwf-1", folderId: "gd-raw-1" },
+          // A stub row that never had a folder picked carries no raw-footage
+          // risk and must NOT be stamped.
+          { id: "dwf-stub", folderId: "" },
+        ]),
+        update: driveUpdate,
+      },
+    };
+    transactionMock.mockImplementation(async (fn: (t: unknown) => Promise<void>) => fn(tx));
+
+    const req = new NextRequest("http://localhost/api/admin/ultra/va-assignments", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ creatorUserId: "creator-1" }),
+    });
+    expect((await DELETE(req)).status).toBe(200);
+    expect(driveUpdate).toHaveBeenCalledTimes(1);
+    expect(driveUpdate).toHaveBeenCalledWith({
+      where: { id: "dwf-1" },
+      data: { rawFolderId: "gd-raw-1" },
+    });
   });
 
   it("404s (no tx) when the creator has no assignment", async () => {

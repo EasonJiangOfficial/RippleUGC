@@ -9,7 +9,7 @@
 import { ReferenceVideoType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { createScheduledPostRow } from "@/lib/scheduling/create";
-import { ULTRA_MANAGED_PLAN } from "@/lib/ultra/managed";
+import { MANAGED_CREATOR_WHERE } from "@/lib/va/managed-creator";
 import {
   localDayWindowUtc,
   slotScheduledAtUtc,
@@ -812,8 +812,10 @@ export async function runUltraScriptDrop(
     cap: opts?.maxLlmGenerationsPerRun ?? MAX_LLM_GENERATIONS_PER_RUN,
   };
 
-  const ultraUsers = await prisma.user.findMany({
-    where: { plan: ULTRA_MANAGED_PLAN },
+  // MEMBERSHIP, not plan (spec Q17 deleted ULTRA). The script drop is staff
+  // work, so it runs for the creators a VA is actually assigned to.
+  const managedCreators = await prisma.user.findMany({
+    where: MANAGED_CREATOR_WHERE,
     select: {
       id: true,
       email: true,
@@ -823,9 +825,9 @@ export async function runUltraScriptDrop(
           isMaster: false,
           archivedAt: null,
           dailyVideos: { gt: 0 },
-          // Eligibility keys on the creator's ULTRA plan (above), never the
-          // campaign's brand shape. The retired `OR: [{ brandId: null },
-          // { brand.orgType not COMMUNITY }]` predicate is GONE so an Ultra
+          // Eligibility keys on the creator's ROSTER MEMBERSHIP (above), never
+          // the campaign's brand shape. The retired `OR: [{ brandId: null },
+          // { brand.orgType not COMMUNITY }]` predicate is GONE so a rostered
           // creator's OWN (brand-null) AND COMMUNITY campaigns drop scripts too,
           // matching the debranded downstream seams (pool-mint, VA queue,
           // dispatch). Only the non-brand campaign-eligibility guards remain.
@@ -856,7 +858,7 @@ export async function runUltraScriptDrop(
     slotConflicts: 0,
   };
 
-  for (const user of ultraUsers) {
+  for (const user of managedCreators) {
     if (user.campaigns.length === 0) continue;
     summary.creators += 1;
     for (const campaign of user.campaigns) {
