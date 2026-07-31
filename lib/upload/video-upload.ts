@@ -293,17 +293,45 @@ async function uploadMultipart(
     .map(([partNumber, etag]) => ({ partNumber, etag }))
     .sort((a, b) => a.partNumber - b.partNumber);
 
-  const completeRes = await deps.fetch("/api/videos/multipart/complete", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ videoId, uploadId, parts: completedParts }),
-  });
+  // The signal is passed so a cancel lands DURING finalization too. Without it
+  // the check above was the last cancellation point, leaving a window where
+  // clicking X still produced a finished object.
+  let completeRes: Response;
+  try {
+    completeRes = await deps.fetch("/api/videos/multipart/complete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ videoId, uploadId, parts: completedParts }),
+      signal,
+    });
+  } catch (err) {
+    // `fetch` rejects with an AbortError when the signal fires. That is a
+    // cancel, not a failure — but the completion may ALREADY have been applied
+    // server-side before the connection dropped, so clean up regardless.
+    await abort();
+    if (signal?.aborted || (err as { name?: string })?.name === "AbortError") {
+      throw new UploadCancelledError();
+    }
+    throw err;
+  }
   if (!completeRes.ok) {
     // The route aborts server-side on its own failures, but a network error or
     // a non-JSON response never reaches that path — abort from here too. Abort
     // is idempotent, so doing it twice is harmless.
     await abort();
     throw new Error(await readError(completeRes, "Failed to finish upload"));
+  }
+
+  // Completion won the race against the cancel. The object now EXISTS, so the
+  // cleanup verb is no longer `AbortMultipartUpload` — that returns
+  // `NoSuchUpload` on a finished upload and frees nothing. The abort route
+  // handles this by falling back to deleting the object; calling it here is
+  // what triggers that path. Skipping it would leave a full object billing
+  // indefinitely with its Video row deleted and nothing pointing at it, and
+  // the bucket's incomplete-upload lifecycle rule would never reap it.
+  if (signal?.aborted) {
+    await abort();
+    throw new UploadCancelledError();
   }
 
   onProgress?.(100);
