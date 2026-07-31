@@ -73,7 +73,10 @@
  */
 import { prisma } from "@/lib/prisma";
 import { createNotification } from "@/lib/notification-service";
-import { editorsInScopeForRequest } from "@/lib/editor/scope";
+import {
+  editorsInScopeForRequest,
+  EDITOR_SCOPE_FANOUT_READ_LIMIT,
+} from "@/lib/editor/scope";
 
 /**
  * The deep link every editor-facing marketplace notification points at.
@@ -89,7 +92,13 @@ export const CREATOR_EDITING_PATH = "/editing";
  * ⚠️ ALL THREE ARE BOUNDS, NOT TUNING KNOBS. Raising one without re-reading the
  * docblock above re-opens the failure it closes.
  */
-export const EDITOR_FANOUT_MAX_RECIPIENTS = 200;
+/**
+ * DERIVED from the scope module's read limit, not declared independently. The
+ * read there takes `LIMIT + 1` precisely so this cap can detect truncation; two
+ * separate literals that must stay exactly one apart is how a bounded read
+ * quietly stops covering the cap it exists to serve.
+ */
+export const EDITOR_FANOUT_MAX_RECIPIENTS = EDITOR_SCOPE_FANOUT_READ_LIMIT - 1;
 export const EDITOR_FANOUT_CONCURRENCY = 8;
 export const EDITOR_FANOUT_DEADLINE_MS = 3_000;
 

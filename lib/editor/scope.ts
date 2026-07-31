@@ -152,7 +152,34 @@ export function editRequestScopeWhere(
  * A brand editor is included only if they also hold an ACTIVE EditorProfile:
  * marketplace participation is an admin grant, so a legacy per-creator editor
  * who was never provisioned is not spammed with marketplace requests.
+ *
+ * ⚠️ BOUNDED AT THE QUERY, not only at the caller. The fan-out in
+ * `lib/editor/notifications.ts` caps how many editors it WRITES to
+ * (`EDITOR_FANOUT_MAX_RECIPIENTS`), but that cap is applied to this function's
+ * RESULT — so without a `take` here the DB read itself stayed unbounded and
+ * every new request loaded the entire editor population into memory before
+ * throwing most of it away. Two editors exist in production today, so this is
+ * headroom rather than a live incident; it is bounded here because the read is
+ * on the critical path of a CHARGED creator request, and "small table today"
+ * is the assumption that stops being true silently.
+ *
+ * The `+ 1` is deliberate: it lets the caller SEE that more editors existed
+ * than it will notify (it reports `truncated`) instead of a full page reading
+ * as a complete population.
+ *
+ * ⚠️ This bounds each of the TWO reads, so the union is bounded at 2N, not N.
+ * That is intentional and sufficient — the point is a ceiling, not an exact
+ * page — but do not read this as "at most N rows are loaded".
+ *
+ * `lib/editor/notifications.ts` derives its write cap FROM this constant
+ * (`EDITOR_FANOUT_MAX_RECIPIENTS = EDITOR_SCOPE_FANOUT_READ_LIMIT - 1`) rather
+ * than declaring its own 200. The dependency runs that way because
+ * notifications already imports this module and the reverse would be circular
+ * — and because two independent literals that must stay one apart is precisely
+ * how a "bounded" read quietly stops covering the cap it exists to serve.
  */
+export const EDITOR_SCOPE_FANOUT_READ_LIMIT = 201;
+
 export async function editorsInScopeForRequest(
   brandId: string | null,
   client: PrismaOrTx = prisma,
@@ -161,6 +188,7 @@ export async function editorsInScopeForRequest(
     client.editorProfile.findMany({
       where: { globalScope: true, active: true },
       select: { userId: true },
+      take: EDITOR_SCOPE_FANOUT_READ_LIMIT,
     }),
     brandId
       ? client.brandTeamMember.findMany({
@@ -170,6 +198,7 @@ export async function editorsInScopeForRequest(
             user: { editorProfile: { active: true } },
           },
           select: { userId: true },
+          take: EDITOR_SCOPE_FANOUT_READ_LIMIT,
         })
       : Promise.resolve([] as { userId: string }[]),
   ]);
