@@ -81,10 +81,9 @@ export type StatusActor = "user" | "worker" | "system";
  *     the user creates a new post.
  *   - FAILED → only SCHEDULED (retry) or CANCELLED (give up). Going
  *     straight to PUBLISHED would skip the worker entirely.
- *   - REJECTED → SCHEDULED ONLY (fix + re-queue). A creator can re-queue a
- *     rejected post; the create/reschedule routing re-holds it at
- *     PENDING_APPROVAL if the campaign still requires approval (the creator
- *     never sets PENDING_APPROVAL themselves — F1).
+ *   - REJECTED → NOTHING (2026-07-31). A denied post now leaves REJECTED ONLY
+ *     through the explicit RESUBMIT (`PATCH { resubmitForReview: true }`),
+ *     which always lands it at PENDING_APPROVAL. See the entry below.
  *   - PENDING_APPROVAL → CANCELLED ONLY. A held post is NOT locked for cancel
  *     (the creator may drop the idea), but the creator can NEVER release it to
  *     SCHEDULED (that would bypass brand approval — F2/IDOR). Only the brand's
@@ -106,9 +105,33 @@ const USER_TRANSITIONS: Readonly<Record<PostStatus, readonly PostStatus[]>> = {
   PARTIALLY_PUBLISHED: [],
   FAILED: ["SCHEDULED", "CANCELLED"],
   CANCELLED: [],
-  // Fix + re-queue (SCHEDULED). The reschedule routing re-holds it at
-  // PENDING_APPROVAL if the campaign requires approval — never the user (F1).
-  REJECTED: ["SCHEDULED"],
+  // ─── NOTHING. A denied post has exactly one way out, and this is not it. ──
+  //
+  // Owner 2026-07-31, verbatim: "if a reviewer denied it, it shouldnt be
+  // allowed to be scheduled".
+  //
+  // This used to be `["SCHEDULED"]`, and the re-hold was EMERGENT rather than
+  // enforced: the resubmit UI sent `{ status: "SCHEDULED",
+  // creatorRequireApproval: true }` and relied on the SECOND field riding along
+  // to make `postNeedsApproval` bounce the post back to PENDING_APPROVAL. Any
+  // ordinary PATCH that sent only `{ status: "SCHEDULED" }` — a crafted
+  // request, a planner status picker, a client that simply omitted the flag —
+  // moved a denied post straight onto the schedule with nobody re-reviewing it.
+  // The worker's `status === "REJECTED"` skip (worker/index.ts) could not help:
+  // the row was not REJECTED any more.
+  //
+  // So the door is closed at the matrix. The ONLY exit is now
+  // `PATCH { resubmitForReview: true }` (app/api/posts/[id]/route.ts), which
+  // does not go through this matrix at all — exactly as the three other
+  // re-hold triggers do not — and which:
+  //   - refuses unless the VIDEO actually changed (lib/review-link/resubmit-gate);
+  //   - lands the post at PENDING_APPROVAL unconditionally, brand-gated or not;
+  //   - guarantees an exit from that hold (a brand's /approve, or
+  //     `creatorRequireApproval: true` + the creator's own /self-approve).
+  //
+  // A creator who wants to abandon a denied post deletes it; CANCELLED was
+  // never reachable from REJECTED and is deliberately not added here.
+  REJECTED: [],
 };
 
 /**

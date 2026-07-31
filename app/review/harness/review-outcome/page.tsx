@@ -12,8 +12,10 @@ import { ReviewOutcomeStates } from "@/e2e/visual/harness-components/ReviewOutco
  *
  * `?state=` selects the surface: `denied` (default), `denied-draft` (the
  * TARGET-LESS row the owner reported, which takes the COMPOSE branch),
- * `denied-no-note`, `accepted`, `accepted-no-note`, and `no-decision` (an
- * ordinary SCHEDULED post, which must render NOTHING — the #1173 case).
+ * `denied-no-note`, `denied-same-video` / `denied-same-video-draft` (the video
+ * has NOT been replaced, so the resubmit is disabled with the reason on
+ * screen), `accepted`, `accepted-no-note`, and `no-decision` (an ordinary
+ * SCHEDULED post, which must render NOTHING — the #1173 case).
  *
  * Gated out of production builds (`next build` / `next start` / any Vercel
  * deploy always run with NODE_ENV=production): this route only renders under

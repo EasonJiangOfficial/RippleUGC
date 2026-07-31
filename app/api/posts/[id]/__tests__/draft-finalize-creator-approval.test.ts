@@ -387,29 +387,51 @@ describe("blank-draft finalize — the trigger is PRECISE (no existing row is re
   });
 });
 
-describe("re-queue of a self-held post carries the hold from the ROW", () => {
-  it("REJECTED → SCHEDULED with the flag omitted from the body ⇒ re-held, not released", async () => {
-    // The creator re-queues a post they had held. The client sends no flag, so
-    // the hold has to come off the row — otherwise a self-held post silently
-    // un-holds the first time it is re-queued.
+describe("a DENIED post is never released by a status PATCH (owner, 2026-07-31)", () => {
+  it("refuses the bare status move even on a row the creator had held", async () => {
+    // This used to rely on the hold being re-derived from the ROW. It worked,
+    // but only because the row happened to carry the flag — see the next test
+    // for what happened when it did not.
     currentRow = draftRow({
       status: "REJECTED",
       creatorRequireApproval: true,
     });
     existingTargetCount = 1;
 
-    await PATCH(makeReq({ status: "SCHEDULED" }), { params });
+    const res = await PATCH(makeReq({ status: "SCHEDULED" }), { params });
 
-    expect(currentRow.status).toBe("PENDING_APPROVAL");
+    expect(res.status).toBe(409);
+    expect(currentRow.status).toBe("REJECTED");
     expect(postQueueAddMock).not.toHaveBeenCalled();
   });
 
-  it("REJECTED → SCHEDULED on a row with NO flag ⇒ plain SCHEDULED (unchanged behaviour)", async () => {
+  it("refuses it on a row with NO flag — THIS is the hole that shipped", async () => {
+    // Before 2026-07-31 this case asserted `SCHEDULED` and called it "unchanged
+    // behaviour": a post a reviewer had DENIED went straight back onto the
+    // publish schedule because the row carried no creator-hold flag and the
+    // client sent none. That is the owner's "if a reviewer denied it, it
+    // shouldnt be allowed to be scheduled", encoded as an expectation.
     currentRow = draftRow({ status: "REJECTED", creatorRequireApproval: null });
     existingTargetCount = 1;
 
-    await PATCH(makeReq({ status: "SCHEDULED" }), { params });
+    const res = await PATCH(makeReq({ status: "SCHEDULED" }), { params });
 
-    expect(currentRow.status).toBe("SCHEDULED");
+    expect(res.status).toBe(409);
+    expect(currentRow.status).toBe("REJECTED");
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+  });
+
+  it("the explicit resubmit holds it, and holds it with an exit", async () => {
+    // The replacement route out of REJECTED. No flag on the row, none in the
+    // body — the ROUTE asserts both the hold and the exit column.
+    currentRow = draftRow({ status: "REJECTED", creatorRequireApproval: null });
+    existingTargetCount = 1;
+
+    const res = await PATCH(makeReq({ resubmitForReview: true }), { params });
+
+    expect(res.status).toBe(200);
+    expect(currentRow.status).toBe("PENDING_APPROVAL");
+    expect(currentRow.creatorRequireApproval).toBe(true);
+    expect(postQueueAddMock).not.toHaveBeenCalled();
   });
 });
