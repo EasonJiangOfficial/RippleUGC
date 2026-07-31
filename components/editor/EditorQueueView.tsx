@@ -82,7 +82,7 @@ export function EditorQueueView() {
       </header>
 
       {errorMsg && (
-        <div className="flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400">
+        <div className="flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-700 dark:text-red-400">
           <AlertTriangle className="h-4 w-4 shrink-0" /> {errorMsg}
         </div>
       )}
@@ -154,14 +154,24 @@ function PoolRowCard({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded bg-[var(--accent)]/15 px-2 py-0.5 font-mono text-xs text-[var(--accent)]">
+            {/*
+              ⚠️ TEXT IS `--color-primary`, BACKGROUND IS `--accent`. They are
+              NOT interchangeable and the mismatch is the whole point of this
+              comment: `--accent` is a SURFACE token (`--accent:
+              var(--surface-hover)`, app/globals.css:29). As a 15%-alpha
+              BACKGROUND wash it is correct and intended; as `text-…` it paints
+              the label in the hover-background colour, which is near-invisible
+              against that very wash in BOTH themes. Guarded repo-wide by
+              app/__tests__/accent-token-is-not-a-text-colour.test.ts.
+            */}
+            <span className="rounded bg-[var(--accent)]/15 px-2 py-0.5 font-mono text-xs text-[var(--color-primary)]">
               {row.rugcCode}
             </span>
             <span className="truncate text-sm font-medium text-[var(--foreground)]">
               {row.creator.name ?? "Creator"}
             </span>
             {row.footageReadyAt && (
-              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-400">
+              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
                 <Clapperboard className="h-3 w-3" /> Footage ready
               </span>
             )}
@@ -176,14 +186,31 @@ function PoolRowCard({
           type="button"
           onClick={onAction}
           disabled={busy}
-          className="shrink-0 rounded-lg bg-[var(--accent)] px-3 py-2 text-sm font-medium text-white transition disabled:opacity-60"
+          /*
+            ⚠️ THIRD instance of the same `--accent` mistake, and the worst one:
+            this is the row's PRIMARY action. `--accent` resolves to
+            `--surface-hover`, which is `#eaeaed` in the light theme — so
+            `bg-[var(--accent)] text-white` painted white text on near-white at
+            roughly 1.2:1. The button was effectively invisible in light mode
+            until the visual capture at /review/harness/editor-queue showed it.
+            `--color-primary` is the token every other primary action in this
+            app resolves to (`.btn-primary`, app/globals.css), so this now
+            matches that surface as well.
+
+            The foreground is `--color-primary-foreground`, NOT `text-white`:
+            the brand primary is user-themeable, so a hardcoded white can go
+            unreadable the moment a light brand colour is chosen. That pairing
+            rule has its own guard — lib/__tests__/themed-text-contrast.guard
+            .test.ts — which caught this exact line on the first full run.
+          */
+          className="shrink-0 rounded-lg bg-[var(--color-primary)] px-3 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition disabled:opacity-60"
         >
           {busy ? "…" : actionLabel}
         </button>
       </div>
 
       {row.revisionNote && (
-        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
           <span className="font-semibold">Changes requested:</span> {row.revisionNote}
         </div>
       )}
@@ -195,12 +222,18 @@ function PoolRowCard({
       )}
 
       <div className="flex flex-wrap items-center gap-3">
+        {/*
+          ⚠️ `--color-primary`, NOT `--accent` — see the rugc-code badge above.
+          `--accent` is a surface token, so link TEXT coloured with it paints in
+          the hover-background colour and disappears into the card.
+        */}
         {ref?.videoUrl && (
           <a
             href={ref.videoUrl}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 text-xs text-[var(--accent)] hover:underline"
+            className="inline-flex items-center gap-1 text-xs text-[var(--color-primary)] hover:underline"
+            data-testid="editor-queue-reference"
           >
             <ExternalLink className="h-3.5 w-3.5" /> Reference video
           </a>
