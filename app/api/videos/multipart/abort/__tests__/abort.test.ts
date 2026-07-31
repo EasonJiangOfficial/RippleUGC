@@ -18,12 +18,14 @@ const requireSessionMock = vi.fn();
 const abortMultipartUploadMock = vi.fn();
 const videoFindFirstMock = vi.fn();
 const videoDeleteManyMock = vi.fn();
+const deleteStorageObjectMock = vi.fn();
 
 vi.mock("@/lib/session", () => ({
   requireSession: () => requireSessionMock(),
 }));
 vi.mock("@/lib/storage", () => ({
   abortMultipartUpload: (...args: unknown[]) => abortMultipartUploadMock(...args),
+  deleteStorageObject: (...args: unknown[]) => deleteStorageObjectMock(...args),
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -50,13 +52,14 @@ beforeEach(() => {
   videoFindFirstMock.mockResolvedValue({ id: "vid1", storagePath: "u1/vid1.mov" });
   videoDeleteManyMock.mockResolvedValue({ count: 1 });
   abortMultipartUploadMock.mockResolvedValue(undefined);
+  deleteStorageObjectMock.mockResolvedValue(undefined);
 });
 
 describe("aborting frees the billable parts", () => {
   it("calls AbortMultipartUpload with the row's storage path and the given uploadId", async () => {
     const res = await POST(req({ videoId: "vid1", uploadId: "upload-1" }));
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ aborted: true });
+    expect(await res.json()).toEqual({ aborted: true, storageCleared: true });
     expect(abortMultipartUploadMock).toHaveBeenCalledWith("u1/vid1.mov", "upload-1");
   });
 
@@ -115,5 +118,59 @@ describe("idempotence", () => {
     const res = await POST(req({ videoId: "", uploadId: "upload-1" }));
     expect(res.status).toBe(400);
     expect(abortMultipartUploadMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("the completed-upload race, and the orphan it can leave", () => {
+  /** S3's shape when the multipart upload no longer exists. */
+  const noSuchUpload = Object.assign(new Error("The specified upload does not exist."), {
+    name: "NoSuchUpload",
+    $metadata: { httpStatusCode: 404 },
+  });
+
+  it("deletes the finished OBJECT when the upload already completed", async () => {
+    // Cancel landed between the last part and CompleteMultipartUpload winning.
+    // AbortMultipartUpload frees nothing here — the cleanup verb is DeleteObject.
+    abortMultipartUploadMock.mockRejectedValue(noSuchUpload);
+
+    const res = await POST(req({ videoId: "vid1", uploadId: "upload-1" }));
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ aborted: true, storageCleared: true });
+    expect(deleteStorageObjectMock).toHaveBeenCalledWith("u1/vid1.mov");
+    // Storage is provably clear, so releasing the row is safe.
+    expect(videoDeleteManyMock).toHaveBeenCalled();
+  });
+
+  it("KEEPS the Video row when the object survives — the row is the only pointer to the key", async () => {
+    // The regression this pins: deleting the row here converts a tracked,
+    // recoverable orphan into an invisible one. Nothing else in the system
+    // records that S3 key — AbortIncompleteMultipartUpload ignores completed
+    // objects, and every other cleanup path starts from a Video row. Leaking a
+    // small DB row is strictly better than leaking a 500 MB billed object.
+    abortMultipartUploadMock.mockRejectedValue(noSuchUpload);
+    deleteStorageObjectMock.mockRejectedValue(new Error("s3 unavailable"));
+
+    const res = await POST(req({ videoId: "vid1", uploadId: "upload-1" }));
+
+    expect(videoDeleteManyMock).not.toHaveBeenCalled();
+    // Still a 200 — the user's cancel DID happen, and a successful cancel must
+    // never surface as an error toast. The honest detail rides in the body.
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ aborted: true, storageCleared: false });
+  });
+
+  it("still propagates a genuine abort failure instead of silently deleting the row", async () => {
+    // Not NoSuchUpload: the parts may still be live and billable, so this must
+    // NOT be swallowed as a successful cancel.
+    abortMultipartUploadMock.mockRejectedValue(
+      Object.assign(new Error("AccessDenied"), { name: "AccessDenied" }),
+    );
+
+    const res = await POST(req({ videoId: "vid1", uploadId: "upload-1" }));
+
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    expect(deleteStorageObjectMock).not.toHaveBeenCalled();
+    expect(videoDeleteManyMock).not.toHaveBeenCalled();
   });
 });
