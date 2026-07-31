@@ -146,7 +146,10 @@ vi.mock("@/lib/storage", () => ({ createSignedDownloadUrl: mockSignedUrl }));
 
 import { getVaApprovalQueue } from "../approval-queue";
 
-import { ENTITLED_MANAGED_CREATOR } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
+import {
+  ENTITLED_MANAGED_CREATOR,
+  lapsedManagedCreator,
+} from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 beforeEach(() => {
   vi.clearAllMocks();
   mockSignedUrl.mockResolvedValue("https://signed.example/x");
@@ -179,6 +182,31 @@ describe("getVaApprovalQueue — roster predicate (brand coupling retired)", () 
     expect(byId.get("p-brand")?.isBrandSponsored).toBe(true);
     expect(byId.get("p-own")?.isBrandSponsored).toBe(false);
     expect(byId.get("p-community")?.isBrandSponsored).toBe(false);
+  });
+
+  it("drops a LAPSED-TRIAL creator's posts — entitlement expired, roster row intact", async () => {
+    // The `where` can only narrow by roster; effectivePlan is not expressible
+    // as a Prisma filter, so the entitlement half runs in JS after the query.
+    // A creator whose trial lapsed (row still reads plan "MAX") must vanish
+    // from every VA's queue — while their VaAssignment is left alone.
+    const lapsedDataset: Row[] = [
+      row({ id: "p-entitled", userId: "cA" }),
+      row({
+        id: "p-lapsed",
+        userId: "cA",
+        user: { id: "cA", name: "Casey", ...lapsedManagedCreator() },
+      }),
+    ];
+    mockPrisma.scheduledPost.findMany.mockImplementation(
+      async (args: { where: QueueWhere }): Promise<Row[]> =>
+        lapsedDataset.filter((r) => matches(args.where, r)),
+    );
+
+    const ids = (await getVaApprovalQueue(["cA"])).map((r) => r.id);
+    expect(ids).toEqual(["p-entitled"]);
+    // The gate SUSPENDS fulfilment — the module has no delete capability at all,
+    // so the assignment row cannot be torn down here.
+    expect("vaAssignment" in mockPrisma).toBe(false);
   });
 
   it("drops NOT-ready cuts — EDITING and mid-edit never appear (FIX 1 footage gate)", async () => {

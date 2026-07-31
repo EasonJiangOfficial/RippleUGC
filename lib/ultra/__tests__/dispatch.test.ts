@@ -131,7 +131,11 @@ import {
   type CampaignSlot,
 } from "@/lib/va/schedule";
 
-import { ENTITLED_PLAN_FIELDS } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
+import {
+  activeTrialPlanFields,
+  ENTITLED_PLAN_FIELDS,
+  lapsedManagedCreator,
+} from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 const POST_ID = "post-abc";
 const CAMPAIGN_ID = "camp-1";
@@ -488,6 +492,37 @@ describe("dispatchUltraPost — guards", () => {
     expect(h.loadUltraScheduleContext).not.toHaveBeenCalled();
     expect(h.postQueueAdd).not.toHaveBeenCalled();
     expect(h.scheduledPostUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("LAPSED-TRIAL rostered creator falls back (not-ultra) — entitlement expired", async () => {
+    // Membership is intact and the row still reads plan "MAX" (135 of the 140
+    // real MAX rows are trial-created), so a membership-only guard would have
+    // dispatched this into the staff chain forever. effectivePlan resolves it
+    // to FREE, so dispatch must decline and leave the post on the legacy path.
+    h.scheduledPostFindUnique.mockResolvedValue({
+      ...guardRow(),
+      user: lapsedManagedCreator(),
+    });
+
+    const res = await dispatchUltraPost({ postId: POST_ID, now: NOW });
+    expect(res.ok).toBe(false);
+    expect(res.reason).toBe("not-ultra");
+    expect(h.loadUltraScheduleContext).not.toHaveBeenCalled();
+    expect(h.postQueueAdd).not.toHaveBeenCalled();
+    expect(h.scheduledPostUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("rostered creator on an ACTIVE trial still dispatches (entitled)", async () => {
+    h.scheduledPostFindUnique.mockResolvedValue({
+      ...guardRow(),
+      user: {
+        managedByVa: { id: "va-assignment-1" },
+        ...activeTrialPlanFields(),
+      },
+    });
+
+    const res = await dispatchUltraPost({ postId: POST_ID, now: NOW });
+    expect(res.ok).toBe(true);
   });
 
   it("post with no video short-circuits (no-video) without scheduling", async () => {

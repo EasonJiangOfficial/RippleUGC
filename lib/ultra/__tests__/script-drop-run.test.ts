@@ -53,7 +53,7 @@ vi.mock("@/lib/alerts/record", () => ({
 
 import { runUltraScriptDrop } from "@/lib/ultra/script-drop";
 
-import { ENTITLED_MANAGED_CREATOR } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
+import { ENTITLED_MANAGED_CREATOR, lapsedManagedCreator } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 const NOW = new Date("2026-07-08T07:00:00.000Z");
 const PAST = new Date("2026-01-01T00:00:00.000Z");
 
@@ -101,6 +101,48 @@ beforeEach(() => {
 
 afterEach(() => {
   process.env.OPENAI_API_KEY = originalOpenAiKey;
+});
+
+describe("runUltraScriptDrop — entitlement × membership", () => {
+  it("SKIPS a LAPSED-TRIAL rostered creator and still drops for an entitled one", async () => {
+    // The roster query narrows by membership only (effectivePlan is not
+    // expressible as a Prisma filter), so the entitlement half runs in JS. A
+    // lapsed creator stops receiving dropped scripts — and `ensureDailyRows`
+    // correspondingly stops suppressing their ordinary self-serve rows, so they
+    // are never left with no rows at all.
+    prismaMock.user.findMany.mockResolvedValue([
+      {
+        id: "u-lapsed",
+        email: "lapsed@example.com",
+        name: "Lapsed",
+        ...lapsedManagedCreator(),
+        campaigns: [
+          { id: "camp-L", name: "Lapsed", dailyVideos: 1, createdAt: PAST, brandId: null },
+        ],
+      },
+      {
+        id: "u-entitled",
+        email: "entitled@example.com",
+        name: "Entitled",
+        ...ENTITLED_MANAGED_CREATOR,
+        campaigns: [
+          { id: "camp-E", name: "Entitled", dailyVideos: 1, createdAt: PAST, brandId: null },
+        ],
+      },
+    ]);
+    h.listSources.mockResolvedValue(
+      sourceWith({ id: "v1", caption: "hook line", transcript: "say hi" }),
+    );
+
+    const summary = await runUltraScriptDrop(NOW);
+
+    // Only the entitled creator was processed.
+    expect(summary.creators).toBe(1);
+    expect(summary.campaigns).toBe(1);
+    // ROW PRESERVATION: the drop never deletes an assignment — it has no
+    // vaAssignment capability at all.
+    expect("vaAssignment" in prismaMock).toBe(false);
+  });
 });
 
 describe("runUltraScriptDrop — per-campaign isolation (4.0)", () => {

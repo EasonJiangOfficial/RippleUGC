@@ -94,7 +94,7 @@ vi.mock("@/lib/alerts/record", () => ({
 import { recordFingerprintAndEnforce } from "../trial-fingerprint";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 
-import { ENTITLED_PLAN_FIELDS } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
+import { ENTITLED_PLAN_FIELDS, lapsedManagedCreator } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.socialAccountFingerprint.create.mockResolvedValue({});
@@ -197,10 +197,9 @@ describe("recordFingerprintAndEnforce", () => {
     prismaMock.user.findUnique
       .mockResolvedValueOnce({ stripeSubscriptionId: null }) // original owner
       .mockResolvedValueOnce({
-        stripeSubscriptionId: null,
         managedByVa: { id: "va-assignment-1" },
         ...ENTITLED_PLAN_FIELDS,
-      }); // connecting user — ON the roster
+      }); // connecting user — ON the roster, entitlement live
     folderStore.rows = [
       {
         id: "f-legacy",
@@ -231,6 +230,34 @@ describe("recordFingerprintAndEnforce", () => {
         entityId: "u-new",
       }),
     );
+  });
+
+  it("a LAPSED-TRIAL rostered creator no longer earns the managed exemption", async () => {
+    // The exemption is a FULFILMENT privilege, so it requires a live entitlement
+    // as well as a roster row. The two agree on the case that matters: a creator
+    // still inside their trial resolves to MAX and keeps the exemption (asserted
+    // above), while one who already lapsed to FREE has no live trial left for
+    // the guard to protect. The VaAssignment row is not touched either way —
+    // this module has no vaAssignment capability at all.
+    prismaMock.socialAccountFingerprint.findUnique.mockResolvedValue({
+      firstUserId: "u-old",
+    });
+    prismaMock.user.findUnique
+      .mockResolvedValueOnce({ stripeSubscriptionId: null }) // original owner
+      .mockResolvedValueOnce(lapsedManagedCreator()); // connecting — rostered, lapsed
+
+    const res = await recordFingerprintAndEnforce(args);
+
+    // Not exempted → the ordinary recycle path runs.
+    expect(res.recycled).toBe(true);
+    // The suppression alert is the exemption's signature; it must NOT fire.
+    expect(mockRecordAlert).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: ALERT_CODES.ULTRA_TRIAL_RECYCLE_BLOCKED,
+      }),
+    );
+    // ROW PRESERVATION: no roster teardown is even reachable from here.
+    expect("vaAssignment" in prismaMock).toBe(false);
   });
 
   it("STATE HYGIENE: the demotion CLEARS a non-real grant sentinel in the same write", async () => {

@@ -32,7 +32,10 @@ import {
 } from "@/lib/posts/ensure-daily-rows";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 
-import { ENTITLED_PLAN_FIELDS } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
+import {
+  ENTITLED_PLAN_FIELDS,
+  lapsedManagedCreator,
+} from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 // ─── Pure helper: parseLocalDate ─────────────────────────────────────────────
 
 describe("parseLocalDate", () => {
@@ -170,7 +173,7 @@ describe("ensureDailyRows", () => {
     // generating daily rows for all 140 paying creators.
     mocks.prisma.user.findUnique.mockResolvedValue({
       managedByVa: { id: "va-assignment-1" },
-        ...ENTITLED_PLAN_FIELDS,
+      ...ENTITLED_PLAN_FIELDS,
     });
 
     const res = await ensureDailyRows({
@@ -181,6 +184,24 @@ describe("ensureDailyRows", () => {
 
     expect(res.created).toBe(0);
     expect(mocks.prisma.campaign.findMany).not.toHaveBeenCalled();
+  });
+
+  it("LAPSED-TRIAL rostered creator is NO LONGER skipped — they get ordinary rows", async () => {
+    // The suppression above exists because the script-drop cron fills a managed
+    // creator's planner instead. That cron now applies the SAME entitlement ×
+    // membership gate, so it stops serving a lapsed creator — and if this site
+    // kept suppressing them on membership alone they would get NO rows at all,
+    // from either writer. The two must flip together.
+    mocks.prisma.user.findUnique.mockResolvedValue(lapsedManagedCreator());
+    mocks.prisma.campaign.findMany.mockResolvedValue([]);
+
+    await ensureDailyRows({
+      userId: "u-lapsed",
+      today: "2026-06-18",
+      tzOffsetMinutes: 0,
+    });
+
+    expect(mocks.prisma.campaign.findMany).toHaveBeenCalled();
   });
 
   it("does NOT skip an unrostered paying creator (the Q17 anchor)", async () => {

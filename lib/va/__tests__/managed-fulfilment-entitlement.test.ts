@@ -1,0 +1,306 @@
+/**
+ * lib/va/__tests__/managed-fulfilment-entitlement.test.ts
+ *
+ * THE REGRESSION SUITE for the entitlement × membership fulfilment gate.
+ *
+ * ═══ WHAT BROKE ════════════════════════════════════════════════════════════
+ * The managed chain used to be gated on `effectivePlan(user) === "ULTRA"`, so
+ * losing the plan self-revoked staff fulfilment on the very next request.
+ * Splitting entitlement from membership replaced that with a bare `VaAssignment`
+ * lookup — and silently deleted the expiry. A creator whose plan lapsed to FREE
+ * kept managed fulfilment FOREVER.
+ *
+ * The trap is that the raw `plan` column lies: `effectivePlan` resolves a lapsed
+ * trial to FREE while the row still reads `plan: "MAX"`, and 135 of the 140 MAX
+ * rows in production are trial-created. Any check that trusts the column — or
+ * that runs against a payload where the trial columns were never selected —
+ * re-opens the hole. Hence the fail-closed validation asserted below.
+ *
+ * ═══ WHAT THIS FILE PINS ═══════════════════════════════════════════════════
+ *  1. The entitlement matrix on the shared helper itself.
+ *  2. Both PURE fulfilment predicates (grid snap, Drive-watch owner).
+ *  3. That a denial NEVER deletes the VaAssignment row — a lapse SUSPENDS
+ *     fulfilment so re-subscribing resumes without re-onboarding. Enforced
+ *     structurally, over the real source files, not just behaviourally.
+ *
+ * Per-site denial coverage for the seven DB-backed sites lives in each site's
+ * own suite, where the prisma harness already exists; see the "lapsed" cases in
+ * lib/ultra/__tests__/dispatch.test.ts, lib/va/__tests__/approval-queue.test.ts,
+ * lib/ultra/__tests__/roster-campaign-slots.test.ts,
+ * lib/ultra/__tests__/script-drop-run.test.ts,
+ * lib/posts/__tests__/ensure-daily-rows.test.ts,
+ * lib/ultra/__tests__/approval-dispatch-wiring.test.ts and
+ * lib/connected-account/__tests__/trial-fingerprint.test.ts.
+ */
+import fs from "node:fs";
+import path from "node:path";
+
+import { describe, it, expect } from "vitest";
+
+import { isVaManagedDriveOwner } from "@/lib/drive/va-working-hours";
+import { isVaGridManaged } from "@/lib/ultra/snap-schedule";
+import {
+  hasManagedFulfilmentEntitlement,
+  isVaManagedCreator,
+  isVaManagedFulfilmentActive,
+  MANAGED_FULFILMENT_SELECT,
+} from "@/lib/va/managed-creator";
+
+import {
+  activeTrialPlanFields,
+  ENTITLED_PLAN_FIELDS,
+  ENTITLED_PRO_PLAN_FIELDS,
+  entitledManagedCreator,
+  FREE_PLAN_FIELDS,
+  LAPSED_TRIAL_PLAN_FIELDS,
+  lapsedManagedCreator,
+  unrosteredEntitledCreator,
+} from "./fixtures/managed-fulfilment";
+
+const ROSTER = { managedByVa: { id: "va-assignment-1" } };
+
+describe("isVaManagedFulfilmentActive — BOTH halves are required", () => {
+  it("rostered + entitled (paid MAX) → fulfilment ACTIVE", () => {
+    expect(isVaManagedFulfilmentActive(entitledManagedCreator())).toBe(true);
+  });
+
+  it("rostered + entitled (paid PRO) → fulfilment ACTIVE", () => {
+    expect(
+      isVaManagedFulfilmentActive({ ...ROSTER, ...ENTITLED_PRO_PLAN_FIELDS }),
+    ).toBe(true);
+  });
+
+  it("THE REGRESSION — rostered but LAPSED TRIAL (row still reads MAX) → DENIED", () => {
+    const lapsed = lapsedManagedCreator();
+    // The shape is exactly the production hazard: membership is intact and the
+    // plan column says MAX, so the OLD membership-only gate said "fulfil".
+    expect(lapsed.plan).toBe("MAX");
+    expect(isVaManagedCreator(lapsed)).toBe(true);
+    expect(isVaManagedFulfilmentActive(lapsed)).toBe(false);
+  });
+
+  it("rostered + explicitly downgraded to FREE → DENIED", () => {
+    expect(isVaManagedFulfilmentActive({ ...ROSTER, ...FREE_PLAN_FIELDS })).toBe(
+      false,
+    );
+  });
+
+  it("rostered + LITE (a real V2 tier, but below PRO) → DENIED", () => {
+    expect(
+      isVaManagedFulfilmentActive({
+        ...ROSTER,
+        plan: "LITE",
+        trialEndsAt: null,
+        stripeSubscriptionId: "sub_live_lite",
+        trialDecisionMade: true,
+      }),
+    ).toBe(false);
+  });
+
+  it("entitled but NOT rostered → DENIED (membership is still required)", () => {
+    expect(isVaManagedFulfilmentActive(unrosteredEntitledCreator())).toBe(false);
+  });
+
+  it("an ACTIVE trial is entitled even from a FREE plan column", () => {
+    // This is precisely why the gate cannot be a Prisma `plan` filter:
+    // effectivePlan UPGRADES a trialling FREE row to MAX, so a
+    // `plan: { in: [PRO, MAX] }` prefilter would DROP an entitled creator.
+    expect(
+      isVaManagedFulfilmentActive({ ...ROSTER, ...activeTrialPlanFields("FREE") }),
+    ).toBe(true);
+  });
+
+  it("the ULTRA tombstone resolves to MAX and is still fulfilled (spec Q5)", () => {
+    expect(
+      isVaManagedFulfilmentActive({
+        ...ROSTER,
+        plan: "ULTRA",
+        trialEndsAt: null,
+        stripeSubscriptionId: "sub_legacy_ultra",
+        trialDecisionMade: true,
+      }),
+    ).toBe(true);
+  });
+
+  it("ADMIN — the operator tier — is fulfilled", () => {
+    expect(
+      isVaManagedFulfilmentActive({
+        ...ROSTER,
+        plan: "ADMIN",
+        trialEndsAt: null,
+        stripeSubscriptionId: null,
+        trialDecisionMade: false,
+      }),
+    ).toBe(true);
+  });
+});
+
+describe("FAIL-CLOSED on missing or ambiguous plan data", () => {
+  it("null / undefined → DENIED", () => {
+    expect(isVaManagedFulfilmentActive(null)).toBe(false);
+    expect(isVaManagedFulfilmentActive(undefined)).toBe(false);
+  });
+
+  it("rostered but plan columns entirely ABSENT → DENIED", () => {
+    // THE FAIL-OPEN HAZARD THIS GUARDS. A caller that forgot
+    // MANAGED_FULFILMENT_SELECT hands over `{ managedByVa }` alone. Feed that
+    // straight to effectivePlan and every falsy trial column reads as "no trial
+    // pending", so it returns the RAW plan — "MAX" for the 135 trial rows — i.e.
+    // it would answer ENTITLED for exactly the creators this gate must deny.
+    expect(isVaManagedFulfilmentActive({ ...ROSTER })).toBe(false);
+  });
+
+  it.each([
+    ["trialDecisionMade", { trialDecisionMade: undefined }],
+    ["trialEndsAt", { trialEndsAt: undefined }],
+    ["stripeSubscriptionId", { stripeSubscriptionId: undefined }],
+    ["plan", { plan: undefined }],
+  ])("a SINGLE missing column (%s) → DENIED", (_name, hole) => {
+    expect(
+      isVaManagedFulfilmentActive({
+        ...ROSTER,
+        ...ENTITLED_PLAN_FIELDS,
+        ...hole,
+      }),
+    ).toBe(false);
+  });
+
+  it.each([
+    ["an unknown plan string", { plan: "PLATINUM" }],
+    ["a lower-case tier", { plan: "max" }],
+    ["a non-string plan", { plan: 7 as unknown as string }],
+    ["a string trialEndsAt", { trialEndsAt: "2020-01-01" as unknown as Date }],
+    ["a numeric trialDecisionMade", { trialDecisionMade: 1 as unknown as boolean }],
+  ])("ambiguous/mistyped data (%s) → DENIED", (_name, bad) => {
+    expect(
+      isVaManagedFulfilmentActive({
+        ...ROSTER,
+        ...ENTITLED_PLAN_FIELDS,
+        ...bad,
+      }),
+    ).toBe(false);
+  });
+
+  it("MANAGED_FULFILMENT_SELECT actually selects every column the gate reads", () => {
+    // If this drifts, callers spreading it would silently start failing closed.
+    expect(MANAGED_FULFILMENT_SELECT).toMatchObject({
+      managedByVa: { select: { id: true } },
+      plan: true,
+      trialEndsAt: true,
+      stripeSubscriptionId: true,
+      trialDecisionMade: true,
+    });
+  });
+
+  it("the entitlement half is independently fail-closed", () => {
+    expect(hasManagedFulfilmentEntitlement(null)).toBe(false);
+    expect(hasManagedFulfilmentEntitlement({})).toBe(false);
+    expect(hasManagedFulfilmentEntitlement(ENTITLED_PLAN_FIELDS)).toBe(true);
+    expect(hasManagedFulfilmentEntitlement(LAPSED_TRIAL_PLAN_FIELDS)).toBe(false);
+  });
+});
+
+describe("SITE — isVaGridManaged (create/reschedule grid snap)", () => {
+  it("rostered + entitled → grid-managed", () => {
+    expect(isVaGridManaged(entitledManagedCreator(), null)).toBe(true);
+  });
+
+  it("rostered + LAPSED trial → NOT grid-managed (falls back to client time)", () => {
+    expect(isVaGridManaged(lapsedManagedCreator(), null)).toBe(false);
+  });
+
+  it("rostered + FREE → NOT grid-managed", () => {
+    expect(isVaGridManaged({ ...ROSTER, ...FREE_PLAN_FIELDS }, null)).toBe(false);
+  });
+
+  it("membership-only payload (ambiguous plan) → NOT grid-managed", () => {
+    expect(isVaGridManaged({ ...ROSTER }, null)).toBe(false);
+  });
+});
+
+describe("SITE — isVaManagedDriveOwner (worker Drive-watch READY hold)", () => {
+  it("rostered + entitled → footage is HELD for staff", () => {
+    expect(isVaManagedDriveOwner(entitledManagedCreator())).toBe(true);
+  });
+
+  it("rostered + LAPSED trial → no longer held (self-serve auto-publish)", () => {
+    expect(isVaManagedDriveOwner(lapsedManagedCreator())).toBe(false);
+  });
+
+  it("rostered + active trial → still held", () => {
+    expect(
+      isVaManagedDriveOwner({ ...ROSTER, ...activeTrialPlanFields() }),
+    ).toBe(true);
+  });
+
+  it("membership-only payload (ambiguous plan) → not held", () => {
+    expect(isVaManagedDriveOwner({ ...ROSTER })).toBe(false);
+  });
+});
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * THE ROW-PRESERVATION INVARIANT
+ * ══════════════════════════════════════════════════════════════════════════
+ * An entitlement lapse SUSPENDS fulfilment; it must never tear the assignment
+ * down, so a creator who re-subscribes resumes with no re-onboarding.
+ *
+ * Asserting "no delete happened" inside one mocked call proves almost nothing —
+ * it passes vacuously for any code path that simply wasn't reached. So this is
+ * enforced STRUCTURALLY instead, over the real files: only the three admin
+ * routes that own teardown may delete a VaAssignment, and none of the fulfilment
+ * modules may.
+ */
+const ROOT = path.resolve(__dirname, "..", "..", "..");
+
+/** The nine fulfilment sites, plus the shared helper module itself. */
+const FULFILMENT_MODULES = [
+  "lib/va/managed-creator.ts",
+  "lib/messaging/index.ts",
+  "lib/ultra/dispatch.ts",
+  "lib/va/approval-queue.ts",
+  "lib/ultra/schedule-context.ts",
+  "lib/ultra/script-drop.ts",
+  "lib/ultra/snap-schedule.ts",
+  "lib/posts/ensure-daily-rows.ts",
+  "lib/drive/va-working-hours.ts",
+  "lib/connected-account/trial-fingerprint.ts",
+];
+
+/** The ONLY files permitted to delete a VaAssignment row. */
+const AUTHORIZED_DELETERS = [
+  "app/api/brand/team/va-assignments/route.ts",
+  "app/api/admin/ultra/va-assignments/route.ts",
+  "app/api/admin/ultra/creators/[id]/brand/route.ts",
+];
+
+/** `prisma.vaAssignment.delete(…)` / `.deleteMany(…)`, however it is spelled. */
+const VA_DELETE_RE = /vaAssignment\s*\.\s*delete(Many)?\s*\(/;
+
+describe("a fulfilment denial NEVER deletes the VaAssignment row", () => {
+  it.each(FULFILMENT_MODULES)("%s contains no VaAssignment delete", (rel) => {
+    const file = path.join(ROOT, rel);
+    expect(fs.existsSync(file), `${rel} is missing — did a site move?`).toBe(true);
+    const src = fs.readFileSync(file, "utf8");
+    expect(VA_DELETE_RE.test(src)).toBe(false);
+  });
+
+  it("the authorized teardown routes still exist and still own the delete", () => {
+    // The vacuity canary: if this stops matching, the assertion above has
+    // silently become "nobody deletes anything anywhere" and proves nothing.
+    const found = AUTHORIZED_DELETERS.filter((rel) => {
+      const file = path.join(ROOT, rel);
+      return fs.existsSync(file) && VA_DELETE_RE.test(fs.readFileSync(file, "utf8"));
+    });
+    expect(found).toEqual(AUTHORIZED_DELETERS);
+  });
+
+  it("the fulfilment gate is a pure predicate — it cannot write anything", () => {
+    // isVaManagedFulfilmentActive is synchronous and side-effect free, so a
+    // denial is structurally incapable of mutating the roster.
+    const before = lapsedManagedCreator();
+    const snapshot = JSON.stringify(before);
+    expect(isVaManagedFulfilmentActive(before)).toBe(false);
+    expect(JSON.stringify(before)).toBe(snapshot);
+    expect(before.managedByVa).toEqual({ id: "va-assignment-1" });
+  });
+});

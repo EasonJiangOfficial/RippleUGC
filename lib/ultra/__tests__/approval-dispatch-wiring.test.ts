@@ -330,7 +330,10 @@ import { dispatchUltraPost } from "@/lib/ultra/dispatch";
 import { buildDayGrids, onBrandApproval, WARMUP_PRE, WARMUP_POST, VA_MIN_GAP } from "@/lib/va/schedule";
 import { DELETE } from "@/app/api/posts/[id]/route";
 
-import { ENTITLED_PLAN_FIELDS } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
+import {
+  ENTITLED_PLAN_FIELDS,
+  lapsedManagedCreator,
+} from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 // ─── Fixtures ──────────────────────────────────────────────────────────────────
 const NOW = new Date("2026-07-08T08:00:00.000Z"); // before the 09:00–17:00 UTC shift
 const CREATOR = "creator-1";
@@ -536,6 +539,44 @@ describe("handleApprovalDecision — routing keys on ROSTER MEMBERSHIP, not bran
     // Legacy path still enqueues exactly one publish job.
     expect(queueAdd).toHaveBeenCalledTimes(1);
     expect(queueAdd.mock.calls[0][1]).toEqual({ scheduledPostId: "post-B" });
+  });
+
+  it("LAPSED-TRIAL rostered creator takes the LEGACY path — and KEEPS their VaAssignment", async () => {
+    // The entitlement half of the gate. Membership is intact and the row still
+    // reads plan "MAX" (135 of the 140 real MAX rows are trial-created), so the
+    // membership-only chokepoint routed this into staff dispatch forever.
+    // effectivePlan resolves it to FREE, so the approval must fall back to the
+    // legacy path — exactly what the old `plan === "ULTRA"` fork did on lapse.
+    seedRoster();
+    const original = new Date(NOW.getTime() + 60 * MS_MIN);
+    seedHeldPost("post-lapsed", {
+      user: lapsedManagedCreator(),
+      scheduledAt: original,
+    });
+
+    const res = await handleApprovalDecision(
+      "post-lapsed",
+      null,
+      "APPROVED",
+      "brand-user",
+      "Acme",
+    );
+    expect(res.success).toBe(true);
+
+    const row = store.posts.get("post-lapsed");
+    expect(row.status).toBe("SCHEDULED");
+    // Same discriminators as the unrostered case: dispatch was NOT taken.
+    expect(store.warmupTasks).toHaveLength(0);
+    expect(row.vaDecidedAt).toBeNull();
+    expect(row.scheduledAt.getTime()).toBe(original.getTime());
+    expect(scheduleVaWarmupReminders).not.toHaveBeenCalled();
+    expect(queueAdd).toHaveBeenCalledTimes(1);
+
+    // ★ ROW PRESERVATION. Suspension is not teardown: the assignment survives,
+    // so re-subscribing resumes managed fulfilment with no re-onboarding.
+    expect(store.vaAssignments).toContainEqual(
+      expect.objectContaining({ creatorUserId: CREATOR, vaUserId: VA }),
+    );
   });
 
   it("a ROSTERED creator on a COMMUNITY (non-brand) campaign NOW DISPATCHES", async () => {

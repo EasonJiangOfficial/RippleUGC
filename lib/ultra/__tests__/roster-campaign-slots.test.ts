@@ -84,7 +84,7 @@ vi.mock("@/lib/prisma", () => ({
 
 import { loadVaRosterCampaignSlots } from "@/lib/ultra/schedule-context";
 
-import { ENTITLED_PLAN_FIELDS } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
+import { ENTITLED_PLAN_FIELDS, lapsedManagedCreator } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 function campaign(overrides: Partial<CampaignRow>): CampaignRow {
   return {
     id: "camp",
@@ -132,6 +132,29 @@ describe("loadVaRosterCampaignSlots — membership-scoped roster (brand coupling
     ];
     const slots = await loadVaRosterCampaignSlots(["cR", "cM", "cF"]);
     expect(slots.map((s) => s.campaignId)).toEqual(["rostered-own"]);
+  });
+
+  it("EXCLUDES a LAPSED-TRIAL rostered creator's campaign (entitlement half of the gate)", async () => {
+    // The Prisma `where` can only narrow by roster — effectivePlan is not
+    // expressible as a filter (it UPGRADES a trialling FREE row to MAX), so the
+    // entitlement half runs in JS. A lapsed creator contributes NO grid slots,
+    // so the VA grid stops allocating their capacity; the campaign row and the
+    // VaAssignment are both left untouched.
+    store.campaigns = [
+      campaign({ id: "entitled", userId: "cE" }),
+      campaign({
+        id: "lapsed",
+        userId: "cL",
+        user: lapsedManagedCreator(),
+      }),
+    ];
+    const slots = await loadVaRosterCampaignSlots(["cE", "cL"]);
+    expect(slots.map((s) => s.campaignId)).toEqual(["entitled"]);
+    // The campaign itself is untouched — only its grid contribution is suspended.
+    expect((store.campaigns as CampaignRow[]).map((c) => c.id)).toEqual([
+      "entitled",
+      "lapsed",
+    ]);
   });
 
   it("excludes archived and paused (dailyVideos 0) campaigns", async () => {
