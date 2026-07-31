@@ -89,6 +89,24 @@ export interface InspirationVideoCard {
   readonly title: string | null;
   readonly thumbnailUrl: string | null;
   readonly videoUrl: string | null;
+  /**
+   * Permalink to the original post.
+   *
+   * This USED to be stripped by `toCard` — it was selected purely as a
+   * cross-source identity key for `dedupePromotedPad` and the comments here
+   * said "never exposed on the wire". That was a statement of scope, not a
+   * privacy decision: it is a public permalink to a public post, the same
+   * value `GET /api/campaigns/[id]/inspiration` already returns for campaign
+   * inspiration videos and `lib/inspiration/ask-links.ts` already returns for
+   * Ask citation cards, and the picker already surfaces a source link built
+   * from `videoUrl` behind its "Copy link" button. Nothing about it was being
+   * withheld from the user; it simply had no client-side consumer.
+   *
+   * Now it has one. `InlineVideoPlayer` renders an "Open on <Platform>"
+   * escape hatch in its FAILED state, and without a permalink a failed play
+   * in the reference-video picker is a dead end.
+   */
+  readonly postUrl: string | null;
   readonly platform: string;
   /** ISO 8601. */
   readonly createdAt: string;
@@ -297,11 +315,6 @@ interface NormalisedRow extends InspirationVideoCard {
   readonly _createdAt: Date;
   /** Creator handle (TrendVideo.creatorHandle / PublicCreator.username). */
   readonly creatorHandle: string | null;
-  /**
-   * Cross-source identity key (never exposed on the wire — stripped by
-   * `toCard`). See `dedupePromotedPad`.
-   */
-  readonly postUrl: string | null;
 }
 
 const TREND_SELECT = {
@@ -315,8 +328,8 @@ const TREND_SELECT = {
   viewCount: true,
   likeCount: true,
   creatorHandle: true,
-  // Cross-source identity key only — never exposed on the wire (`toCard`
-  // doesn't copy it). See `dedupePromotedPad` below for why this is needed.
+  // Serves two purposes: the cross-source identity key `dedupePromotedPad`
+  // needs, AND the permalink `toCard` now returns (see InspirationVideoCard).
   postUrl: true,
 } as const;
 
@@ -330,7 +343,7 @@ const PCV_SELECT = {
   viewCount: true,
   likeCount: true,
   creator: { select: { platform: true, username: true } },
-  // Cross-source identity key only — never exposed on the wire.
+  // Identity key for `dedupePromotedPad` AND the permalink `toCard` returns.
   postUrl: true,
 } as const;
 
@@ -401,7 +414,7 @@ function dedupePromotedPad(
   return padRows.filter((r) => !r.postUrl || !primaryPostUrls.has(r.postUrl));
 }
 
-/** Strip the internal fields before returning on the wire. */
+/** Strip the internal sort/dedupe fields before returning on the wire. */
 function toCard(c: NormalisedRow): InspirationVideoCard {
   return {
     id: c.id,
@@ -409,6 +422,7 @@ function toCard(c: NormalisedRow): InspirationVideoCard {
     title: c.title,
     thumbnailUrl: c.thumbnailUrl,
     videoUrl: c.videoUrl,
+    postUrl: c.postUrl,
     platform: c.platform,
     createdAt: c.createdAt,
     viewCount: c.viewCount,

@@ -768,6 +768,113 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(300);
     },
   },
+
+  // ── Reference-video picker: preview sub-view on the SHARED body ──────────
+  //
+  // Owner report 2026-07-29: the picker's preview had no metrics and never
+  // played inline, while the inspiration slide-outs did both — "The slide out
+  // should be the same." Both preview sub-views now render `VideoDetailBody`.
+  //
+  // Each preview case CLICKS a real card rather than being handed a
+  // pre-opened preview: the sub-view only exists as a result of that click,
+  // and the panel's max-w-xl → max-w-5xl widening is driven by the same state
+  // change. Feeding a fixture straight into the preview would prove the
+  // fixture renders, not that the interaction produces the state.
+  //
+  // The player states are `preparing` / `unavailable` rather than `playing` —
+  // Chromium here has no H.264 decoder and there is no ffmpeg to author a
+  // WebM fixture, and these are the two states most first plays actually
+  // reach (~38.5% production mirror coverage on this picker's first page).
+  {
+    slug: "picker-preview-catalogue-preparing",
+    path: "/review/harness/inspiration-picker-preview?case=catalogue-preparing",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByRole("button", { name: /Preview 3 hooks that stopped/i })
+        .click();
+      await page.waitForTimeout(600);
+    },
+  },
+  {
+    slug: "picker-preview-catalogue-failed",
+    path: "/review/harness/inspiration-picker-preview?case=catalogue-failed",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByRole("button", { name: /Preview 3 hooks that stopped/i })
+        .click();
+      await page.waitForTimeout(600);
+    },
+  },
+  // The control: the GRID, still at max-w-xl. Widening the panel
+  // unconditionally would strand this 2-column layout across 1024px.
+  {
+    slug: "picker-preview-catalogue-grid",
+    path: "/review/harness/inspiration-picker-preview?case=catalogue-grid",
+    settleMs: 600,
+  },
+  {
+    slug: "picker-preview-campaign-preparing",
+    path: "/review/harness/inspiration-picker-preview?case=campaign-preparing",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByRole("button", { name: /Preview Their best performing reel/i })
+        .click();
+      await page.waitForTimeout(600);
+    },
+  },
+  {
+    slug: "picker-preview-campaign-failed",
+    path: "/review/harness/inspiration-picker-preview?case=campaign-failed",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByRole("button", { name: /Preview Their best performing reel/i })
+        .click();
+      await page.waitForTimeout(600);
+    },
+  },
+  // SCROLLED variants. The panel's content lives in its own internal
+  // `overflow-y-auto` div inside a `position: fixed` panel, so the outer
+  // document never grows and a `fullPage` screenshot only ever shows
+  // scroll-top 0 — never far enough to reach SCRIPT, which is the entire
+  // point of moving it full-width beneath both columns.
+  {
+    slug: "picker-preview-catalogue-script-scrolled",
+    path: "/review/harness/inspiration-picker-preview?case=catalogue-preparing",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByRole("button", { name: /Preview 3 hooks that stopped/i })
+        .click();
+      await page.waitForTimeout(600);
+      await page.evaluate(() => {
+        document
+          .querySelector('[data-testid="video-transcript-section"]')
+          ?.scrollIntoView({ block: "center" });
+      });
+      await page.waitForTimeout(200);
+    },
+  },
+  {
+    slug: "picker-preview-campaign-script-scrolled",
+    path: "/review/harness/inspiration-picker-preview?case=campaign-preparing",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByRole("button", { name: /Preview Their best performing reel/i })
+        .click();
+      await page.waitForTimeout(600);
+      await page.evaluate(() => {
+        document
+          .querySelector('[data-testid="video-transcript-section"]')
+          ?.scrollIntoView({ block: "center" });
+      });
+      await page.waitForTimeout(200);
+    },
+  },
 ];
 
 /**
