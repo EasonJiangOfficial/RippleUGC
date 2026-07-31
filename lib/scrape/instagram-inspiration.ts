@@ -32,6 +32,7 @@ import {
 import { extractProviderDisplayName } from "@/lib/inspiration/creator-display-name";
 import {
   fetchLooter2Post,
+  classifyLooter2PostFetch,
   fetchLooter2Reels,
   fetchLooter2UserFeed,
   resolveInstagramUserId,
@@ -773,26 +774,105 @@ export async function fetchInstagramPostViaRapidApi(
     return null;
   }
 
-  const mediaType = inferInstagramMediaType(postUrlOrShortcode);
-  console.log(
-    `[IG Single] Fetching ${mediaType} via RapidAPI (looter2): ${postUrlOrShortcode}`,
+  const media = await fetchLooter2Post(
+    looter2PostUrlFor(postUrlOrShortcode),
+    { tier: options.tier },
   );
-
-  // Looter2 only accepts full URLs on /post. If the caller passed a bare
-  // shortcode (the pre-migration helper supported this), reconstruct a
-  // canonical URL using the inferred type — keeps the public signature
-  // backward-compatible.
-  const postUrl = postUrlOrShortcode.includes("/")
-    ? postUrlOrShortcode
-    : `https://www.instagram.com/${mediaType === "post" ? "p" : "reel"}/${postUrlOrShortcode}/`;
-
-  const media = await fetchLooter2Post(postUrl, { tier: options.tier });
   if (!media) {
     // fetchLooter2Post already logged a structured bail= reason; return
     // null so the caller falls through to oEmbed / yt-dlp.
     return null;
   }
 
+  const mapped = mapLooter2PostPayload(media, postUrlOrShortcode);
+  return mapped.kind === "ok" ? mapped.result : null;
+}
+
+/**
+ * Discriminated outcome of a single-post fetch — the same lookup
+ * {@link fetchInstagramPostViaRapidApi} makes, WITHOUT the final collapse to
+ * `null`.
+ *
+ * Exists because that collapse is lossy in a way that reaches the end user.
+ * `fetchInstagramPostViaRapidApi` returns the same `null` for "Instagram says
+ * this post is deleted", "the request timed out", and "the payload came back
+ * empty" — three situations whose only honest user-facing advice is
+ * mutually contradictory (paste a different link / try again / either). The
+ * paste-a-reference flow (lib/scrape/fetch-single-video.ts) needs the
+ * distinction to write an honest message; nothing else does, which is exactly
+ * why this is a SECOND function rather than a widened return type on the
+ * first — the existing helper's ~8 callers keep their null contract untouched.
+ *
+ * Note the two failure kinds that are NOT here: a provider 402 / 429 and a
+ * budget denial THROW (see {@link classifyLooter2PostFetch}), because they say
+ * nothing about the post at all.
+ */
+export type InstagramSinglePostOutcome =
+  | { kind: "ok"; result: RapidApiSinglePostResult }
+  /** Instagram's own `{ status: false }` envelope — deleted / private / age-gated. */
+  | { kind: "confirmed-gone"; detail: string }
+  /** The lookup returned a body, but it carried no field worth keeping. */
+  | { kind: "no-usable-fields"; detail: string }
+  /** Timeout, 5xx, empty payload, missing key, open breaker — cause unknown. */
+  | { kind: "indeterminate"; detail: string };
+
+/**
+ * Looter2 only accepts full URLs on /post. If the caller passed a bare
+ * shortcode (the pre-migration helper supported this), reconstruct a
+ * canonical URL using the inferred type — keeps the public signature
+ * backward-compatible.
+ */
+function looter2PostUrlFor(postUrlOrShortcode: string): string {
+  const mediaType = inferInstagramMediaType(postUrlOrShortcode);
+  console.log(
+    `[IG Single] Fetching ${mediaType} via RapidAPI (looter2): ${postUrlOrShortcode}`,
+  );
+  return postUrlOrShortcode.includes("/")
+    ? postUrlOrShortcode
+    : `https://www.instagram.com/${mediaType === "post" ? "p" : "reel"}/${postUrlOrShortcode}/`;
+}
+
+/**
+ * Same single-post lookup as {@link fetchInstagramPostViaRapidApi}, preserving
+ * WHY it failed. One network call, identical cost and identical budget tier.
+ *
+ * Propagates {@link Looter2BudgetExhaustedError},
+ * {@link Looter2PaymentRequiredError} and {@link Looter2RateLimitError}
+ * un-wrapped — see classifyLooter2PostFetch's doc.
+ */
+export async function fetchInstagramPostViaRapidApiDetailed(
+  postUrlOrShortcode: string,
+  options: { tier?: Looter2Tier } = {},
+): Promise<InstagramSinglePostOutcome> {
+  if (!process.env.RAPIDAPI_KEY) {
+    console.warn(
+      `[IG Single] RAPIDAPI_KEY not set — skipping RapidAPI (${postUrlOrShortcode})`,
+    );
+    return { kind: "indeterminate", detail: "no-api-key" };
+  }
+
+  const outcome = await classifyLooter2PostFetch(
+    looter2PostUrlFor(postUrlOrShortcode),
+    { tier: options.tier },
+  );
+  if (outcome.kind !== "ok") return outcome;
+  return mapLooter2PostPayload(outcome.payload, postUrlOrShortcode);
+}
+
+/**
+ * Map a raw looter2 `/post` body into {@link RapidApiSinglePostResult}.
+ *
+ * PURE (aside from diagnostic logging) and shared by both fetchers above, so
+ * the null-contract helper and the detail-preserving one can never drift on
+ * field-fallback order or on what counts as a usable payload.
+ */
+function mapLooter2PostPayload(
+  media: Record<string, unknown>,
+  postUrlOrShortcode: string,
+): Extract<
+  InstagramSinglePostOutcome,
+  { kind: "ok" } | { kind: "no-usable-fields" } | { kind: "indeterminate" }
+> {
   // Below is the mapper that converts the looter2 body into the public
   // RapidApiSinglePostResult shape. Diagnostic logging mirrors the
   // pre-migration helper so existing log queries (`[IG Single] RapidAPI
@@ -815,7 +895,7 @@ export async function fetchInstagramPostViaRapidApi(
     console.warn(
       `[IG Single] RapidAPI bail=error-payload (${apiErr}) for ${postUrlOrShortcode}`,
     );
-    return null;
+    return { kind: "indeterminate", detail: `error-payload:${apiErr}` };
   }
 
   // Numeric IG media id (`pk` / `id`) is the strong signal — the shortcode /
@@ -933,23 +1013,27 @@ export async function fetchInstagramPostViaRapidApi(
     Boolean(caption);
 
   if (!hasUsableSignal) {
+    const keys = Object.keys(media).slice(0, 12).join(",");
     console.warn(
       `[IG Single] RapidAPI bail=no-usable-fields — payload had no usable fields ` +
-        `(keys=[${Object.keys(media).slice(0, 12).join(",")}]) for ${postUrlOrShortcode}`,
+        `(keys=[${keys}]) for ${postUrlOrShortcode}`,
     );
-    return null;
+    return { kind: "no-usable-fields", detail: `keys=[${keys}]` };
   }
 
   return {
-    platformVideoId,
-    caption: caption ?? null,
-    thumbnailUrl: thumbnailUrl ?? null,
-    mediaUrl: mediaUrl ?? null,
-    viewCount,
-    likeCount,
-    commentCount,
-    postedAt,
-    owner: extractLooter2Owner(media),
+    kind: "ok",
+    result: {
+      platformVideoId,
+      caption: caption ?? null,
+      thumbnailUrl: thumbnailUrl ?? null,
+      mediaUrl: mediaUrl ?? null,
+      viewCount,
+      likeCount,
+      commentCount,
+      postedAt,
+      owner: extractLooter2Owner(media),
+    },
   };
 }
 

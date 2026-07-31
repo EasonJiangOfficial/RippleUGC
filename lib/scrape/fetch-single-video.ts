@@ -30,13 +30,165 @@
  * Railway worker to avoid Vercel IP blocks.
  */
 import { execFile } from "child_process";
-import { fetchInstagramPostViaRapidApi } from "./instagram-inspiration";
+import { fetchInstagramPostViaRapidApiDetailed } from "./instagram-inspiration";
 import { fetchTikTokPostDetailViaRapidApi } from "./tiktok-inspiration";
+import {
+  Looter2PaymentRequiredError,
+  Looter2RateLimitError,
+} from "./looter2";
 import {
   Looter2BudgetExhaustedError,
   type Looter2Tier,
 } from "./looter2-budget";
 import { extractTikTokHandle } from "@/lib/platform-display";
+
+// ─── Instagram failure modes ────────────────────────────────────────────────
+
+/**
+ * WHY these are distinguished at all.
+ *
+ * Every one of these used to reach the user as the SAME sentence: "…(RapidAPI
+ * returned no usable data). Try again in a moment, or paste a different
+ * Instagram link." Both suggestions in it are wrong for most of these modes —
+ * retrying can NEVER clear a 402 or a deleted post, and a different link can
+ * never clear a 402, a 429, or a timeout. The message was not merely vague; it
+ * sent the user to do work that provably cannot succeed, while the real cause
+ * (billing, throttle, dead endpoint, dead post) had already been computed one
+ * or two frames down the stack and thrown away.
+ */
+export type InstagramFetchFailureMode =
+  /** RapidAPI HTTP 402 — the PLAN is exhausted or unpaid. Owner-only fix. */
+  | "provider-payment-required"
+  /** RapidAPI HTTP 429 — provider throttle. Clears on its own. */
+  | "provider-rate-limited"
+  /** The provider accepted the request and never answered inside TIMEOUT_MS. */
+  | "provider-timeout"
+  /** Provider 5xx / socket error / open circuit breaker. */
+  | "provider-unavailable"
+  /** Instagram's own `status: false` — deleted, private, or age-restricted. */
+  | "post-gone"
+  /** A body came back, but with nothing usable in it. */
+  | "empty-payload"
+  /** `RAPIDAPI_KEY` absent — a deploy misconfiguration, not a user problem. */
+  | "no-api-key";
+
+/**
+ * Per-mode user-facing copy. Deliberately says only what is TRUE about what
+ * the user can do next:
+ *
+ *   mode                       retry helps?   different link helps?
+ *   ────────────────────────────────────────────────────────────────
+ *   provider-payment-required        no                 no
+ *   provider-rate-limited           yes                 no
+ *   provider-timeout                yes                 no
+ *   provider-unavailable            yes                 no
+ *   post-gone                        no                yes
+ *   empty-payload                   yes                yes
+ *
+ * The 402 copy states the situation and the fact that the user cannot fix it,
+ * WITHOUT naming the provider, the plan, or the billing state — a creator
+ * should never be shown our vendor's invoice status.
+ */
+const INSTAGRAM_FAILURE_COPY: Record<InstagramFetchFailureMode, string> = {
+  "provider-payment-required":
+    "Instagram video lookups are paused on our side right now. This isn't a " +
+    "problem with your link — trying again or pasting a different one won't " +
+    "help until we've restored it. The team has been notified.",
+  "provider-rate-limited":
+    "Instagram is limiting how fast we can look up videos right now. Wait a " +
+    "minute and try the same link again — a different link won't help.",
+  "provider-timeout":
+    "Instagram took too long to respond. Try the same link again in a moment " +
+    "— a different link won't help.",
+  "provider-unavailable":
+    "Instagram video lookups are having trouble right now. Try the same link " +
+    "again in a moment — a different link won't help.",
+  "post-gone":
+    "Instagram says that post isn't available — it may have been deleted, or " +
+    "it may be private or age-restricted. Trying again won't help; paste a " +
+    "different Instagram link.",
+  // Keeps the legacy "(RapidAPI returned no usable data)" phrasing: this is
+  // the one mode where BOTH suggestions are genuinely fair, so the original
+  // sentence was already correct here — and only here.
+  "empty-payload":
+    "Could not fetch Instagram video metadata (RapidAPI returned no usable " +
+    "data). Try again in a moment, or paste a different Instagram link.",
+  "no-api-key":
+    "Could not fetch Instagram video metadata (RAPIDAPI_KEY is not configured)",
+};
+
+/**
+ * An Instagram single-video fetch that failed, carrying BOTH the user-safe
+ * copy and the operator-facing detail.
+ *
+ * `userMessage` is what a creator may see and is ALWAYS the per-mode copy
+ * above — never a provider string, never a billing state. `message` defaults
+ * to the same text (so a caller that naively surfaces `err.message`, like
+ * app/api/posts/[id]/reference-video/from-url/route.ts's 422, is safe by
+ * default rather than by remembering) but may be overridden with a technical
+ * string on operator-facing paths such as the worker's `fetchError` column.
+ *
+ * `status` is mirrored onto the object so `lib/scrape/scrape-alert-severity.ts`
+ * `httpStatusOf`'s STRUCTURAL check still classifies a wrapped 402 as
+ * SCRAPE_PROVIDER_PAYMENT_REQUIRED rather than falling back to text matching.
+ */
+export class InstagramMetadataUnavailableError extends Error {
+  readonly mode: InstagramFetchFailureMode;
+  /** Copy that is always safe to render to a creator. */
+  readonly userMessage: string;
+  /** Operator-facing detail — never rendered to a creator. */
+  readonly diagnostic: string;
+  /** Present for provider HTTP failures (402 / 429). */
+  readonly status?: number;
+
+  constructor(
+    mode: InstagramFetchFailureMode,
+    diagnostic: string,
+    options: {
+      cause?: unknown;
+      status?: number;
+      /** Operator-facing `message`; `userMessage` is unaffected. */
+      operatorMessage?: string;
+    } = {},
+  ) {
+    super(options.operatorMessage ?? INSTAGRAM_FAILURE_COPY[mode], {
+      cause: options.cause,
+    });
+    this.name = "InstagramMetadataUnavailableError";
+    this.mode = mode;
+    this.userMessage = INSTAGRAM_FAILURE_COPY[mode];
+    this.diagnostic = diagnostic;
+    if (options.status !== undefined) this.status = options.status;
+  }
+
+  /** True when telling the user to retry would be honest. */
+  get retryable(): boolean {
+    return this.mode !== "provider-payment-required" && this.mode !== "post-gone";
+  }
+
+  /** True when telling the user to try a DIFFERENT link would be honest. */
+  get differentLinkHelps(): boolean {
+    return this.mode === "post-gone" || this.mode === "empty-payload";
+  }
+}
+
+/**
+ * Map a looter2 `indeterminate` detail string onto a user-meaningful mode.
+ * The detail vocabulary is produced by `classifyLooter2PostFetch`
+ * (lib/scrape/looter2.ts) — keep the two in step.
+ */
+function modeFromLooter2Detail(detail: string): InstagramFetchFailureMode {
+  if (detail === "no-api-key") return "no-api-key";
+  if (detail === "provider-degraded") return "provider-unavailable";
+  // axios sets ECONNABORTED on its own timeout; ETIMEDOUT comes from the OS.
+  if (/^request-network:(ECONNABORTED|ETIMEDOUT)$/.test(detail)) {
+    return "provider-timeout";
+  }
+  // Any other transport-level failure (reset, DNS) or a non-2xx status.
+  if (/^request-(network|failed):/.test(detail)) return "provider-unavailable";
+  // empty-payload / error-envelope:… / payload-error:… / error-payload:…
+  return "empty-payload";
+}
 
 /**
  * True when this process can reasonably spawn `yt-dlp`.
@@ -537,16 +689,29 @@ async function fetchInstagramSingleVideo(
 ): Promise<SingleVideoMetadata> {
   const hasKey = Boolean(process.env.RAPIDAPI_KEY);
   const ytdlpAllowed = canSpawnYtDlp();
+
+  // Why the RapidAPI rung failed, carried forward so the final throw below can
+  // say something true instead of the one-size-fits-all "try again / try a
+  // different link". Null until something actually fails.
+  let failure: { mode: InstagramFetchFailureMode; diagnostic: string } | null =
+    null;
+  const fallbackNote = ytdlpAllowed
+    ? "falling back to oembed/yt-dlp"
+    : "no yt-dlp on this runtime; failing closed";
+
   if (hasKey) {
     console.log(
       `[fetch-single-video] instagram via rapidapi: ${parsed.normalizedUrl}`,
     );
     try {
-      const rapid = await fetchInstagramPostViaRapidApi(
+      // The *Detailed variant makes the SAME single billed call as
+      // fetchInstagramPostViaRapidApi — it just doesn't discard why it failed.
+      const outcome = await fetchInstagramPostViaRapidApiDetailed(
         parsed.normalizedUrl,
         options,
       );
-      if (rapid) {
+      if (outcome.kind === "ok") {
+        const rapid = outcome.result;
         console.log(
           `[fetch-single-video] instagram via rapidapi: OK (${parsed.normalizedUrl})`,
         );
@@ -569,11 +734,19 @@ async function fetchInstagramSingleVideo(
             : null,
         };
       }
+
+      failure =
+        outcome.kind === "confirmed-gone"
+          ? { mode: "post-gone", diagnostic: `status:false ${outcome.detail}` }
+          : outcome.kind === "no-usable-fields"
+            ? { mode: "empty-payload", diagnostic: `no-usable-fields ${outcome.detail}` }
+            : {
+                mode: modeFromLooter2Detail(outcome.detail),
+                diagnostic: outcome.detail,
+              };
       console.warn(
-        `[fetch-single-video] instagram via rapidapi: empty result — ` +
-          (ytdlpAllowed
-            ? "falling back to oembed/yt-dlp"
-            : "no yt-dlp on this runtime; failing closed"),
+        `[fetch-single-video] instagram via rapidapi: ${failure.mode} ` +
+          `(${failure.diagnostic}) — ${fallbackNote}`,
       );
     } catch (err) {
       // Budget exhaustion is a typed soft failure. On Vercel (no yt-dlp
@@ -595,16 +768,43 @@ async function fetchInstagramSingleVideo(
           `[fetch-single-video] instagram via rapidapi: budget exhausted — ` +
             "falling back to oembed/yt-dlp",
         );
+      } else if (
+        err instanceof Looter2PaymentRequiredError ||
+        err instanceof Looter2RateLimitError
+      ) {
+        // Provider-side denials, newly TYPED on /post (see
+        // classifyLooter2PostFetch). Handled exactly like budget exhaustion:
+        // yt-dlp is a genuine second rung on the worker/local, so fall through
+        // there — but on Vercel there is no second rung, and collapsing these
+        // into the generic "no usable data" throw is precisely the bug this
+        // change exists to kill.
+        const mode: InstagramFetchFailureMode =
+          err instanceof Looter2PaymentRequiredError
+            ? "provider-payment-required"
+            : "provider-rate-limited";
+        if (!ytdlpAllowed) {
+          throw new InstagramMetadataUnavailableError(mode, err.message, {
+            cause: err,
+            status: err.statusCode,
+          });
+        }
+        failure = { mode, diagnostic: err.message };
+        console.warn(
+          `[fetch-single-video] instagram via rapidapi: ${mode} — ` +
+            `${fallbackNote} (${err.message})`,
+        );
       } else {
-        // fetchInstagramPostViaRapidApi already swallows axios errors and
-        // returns null; this catches any unexpected throw.
+        // fetchInstagramPostViaRapidApiDetailed returns (rather than throws)
+        // for every soft failure; this catches any unexpected throw.
         const msg = err instanceof Error ? err.message : String(err);
+        failure = { mode: "provider-unavailable", diagnostic: msg };
         console.warn(
           `[fetch-single-video] instagram via rapidapi: unexpected error (${msg}) — falling back`,
         );
       }
     }
   } else {
+    failure = { mode: "no-api-key", diagnostic: "RAPIDAPI_KEY not configured" };
     console.warn(
       `[fetch-single-video] instagram: RAPIDAPI_KEY not configured — ` +
         (ytdlpAllowed
@@ -633,18 +833,32 @@ async function fetchInstagramSingleVideo(
   }
 
   if (!ytdlp && !oembed) {
+    // Vercel — RapidAPI was the ONLY rung, so its failure IS the answer. This
+    // is the throw that produced the owner's "(RapidAPI returned no usable
+    // data). Try again in a moment…" toast for every mode indiscriminately.
     if (!ytdlpAllowed) {
-      throw new Error(
-        hasKey
-          ? "Could not fetch Instagram video metadata (RapidAPI returned no usable data). Try again in a moment, or paste a different Instagram link."
-          : "Could not fetch Instagram video metadata (RAPIDAPI_KEY is not configured)",
+      const mode = failure?.mode ?? (hasKey ? "empty-payload" : "no-api-key");
+      throw new InstagramMetadataUnavailableError(
+        mode,
+        failure?.diagnostic ?? "no rapidapi outcome recorded",
       );
     }
+    // Worker / local — every rung failed. Keep the multi-rung diagnostic in
+    // the message (this path is operator-facing, not a user toast) but carry
+    // the mode so callers can still branch on it.
     const reason = hasKey
-      ? "rapidapi returned no data and yt-dlp/oembed failed"
+      ? `rapidapi ${failure?.mode ?? "returned no data"} (${failure?.diagnostic ?? "n/a"}) and yt-dlp/oembed failed`
       : "no RAPIDAPI_KEY configured and yt-dlp/oembed failed";
-    throw new Error(
-      `Could not fetch Instagram video metadata (${reason}${ytdlpError ? `: ${ytdlpError}` : ""})`,
+    const diagnostic = `${reason}${ytdlpError ? `: ${ytdlpError}` : ""}`;
+    throw new InstagramMetadataUnavailableError(
+      failure?.mode ?? (hasKey ? "empty-payload" : "no-api-key"),
+      diagnostic,
+      {
+        // Preserve the historical multi-rung diagnostic as the `message` —
+        // worker/example-video.ts persists it into the row's `fetchError`,
+        // where the yt-dlp text is the whole point.
+        operatorMessage: `Could not fetch Instagram video metadata (${diagnostic})`,
+      },
     );
   }
 

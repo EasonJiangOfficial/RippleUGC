@@ -9,8 +9,14 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // ─── Prisma mock ────────────────────────────────────────────────────────────
 const { prismaMock } = vi.hoisted(() => ({
   prismaMock: {
-    publicCreatorVideo: { findFirst: vi.fn(), upsert: vi.fn() },
-    trendVideo: { findUnique: vi.fn() },
+    // findMany backs the postUrl-identity rung of findExistingReference (the
+    // Instagram shortcode-vs-numeric-pk bridge — see that function's doc).
+    publicCreatorVideo: {
+      findFirst: vi.fn(),
+      findMany: vi.fn(async () => []),
+      upsert: vi.fn(),
+    },
+    trendVideo: { findUnique: vi.fn(), findMany: vi.fn(async () => []) },
     publicCreator: { upsert: vi.fn() },
   },
 }));
@@ -67,6 +73,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.publicCreatorVideo.findFirst.mockResolvedValue(null);
   prismaMock.trendVideo.findUnique.mockResolvedValue(null);
+  prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
+  prismaMock.trendVideo.findMany.mockResolvedValue([]);
   // Default: mirror succeeds with a durable URL derived from the key.
   mirrorThumbnailMock.mockImplementation(
     async (items: ReadonlyArray<{ key: string; url: string | null }>) =>
