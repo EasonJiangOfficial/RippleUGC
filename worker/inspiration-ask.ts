@@ -16,7 +16,7 @@
  *      (web search), creative (no web), or lookup (no web) — with no extra
  *      LLM call. See lib/inspiration/ask.ts#classifyAskModelTier.
  *   3. Call OpenAI Responses API (`gpt-5.6-luna` @ `reasoning: { effort:
- *      "max" }` as of 2026-07-31) with `OPENAI_API_KEY`. The GENERATIVE tier
+ *      "high" }` as of 2026-07-31) with `OPENAI_API_KEY`. The GENERATIVE tier
  *      alone gets `tools: [{ type: "web_search" }]` so asks that need
  *      outside information stay grounded; CREATIVE and LOOKUP get no tools.
  *      Auth is metered API billing — never the Claude Code CLI /
@@ -73,27 +73,33 @@ import {
 /**
  * Hard timeout for LOOKUP / CREATIVE — no web round-trips.
  *
- * 2026-07-31 gpt-5.6-luna @ `reasoning: { effort: "max" }` resize (owner:
- * "for the research agent use gpt 5.6 luna on max"). The 3-minute budget
- * below was sized for gpt-4o-mini, a non-reasoning model with near-instant
- * time-to-first-token. `max` is a different regime: published third-party
+ * 2026-07-31 gpt-5.6-luna resize. The 3-minute budget this replaced was sized
+ * for gpt-4o-mini, a non-reasoning model with near-instant time-to-first-
+ * token. A reasoning model is a different regime: published third-party
  * benchmarks (artificialanalysis.ai/models/gpt-5-6-luna, 2026-07) measure
- * gpt-5.6-luna (max)'s time-to-first-token at ~117-119s BEFORE it emits any
- * answer text — that's reasoning time alone, and OpenAI's own guidance
- * frames `max` as varying further with prompt complexity, i.e. that
- * benchmark figure is an average, not a worst case. Sized at ~4x that
- * measured average TTFT (480s) to leave real margin for a slower-than-
- * benchmark reasoning pass plus generation, rather than a number with no
- * grounding. Re-check against production p95s once this ships — a
- * benchmark's average TTFT is not a production worst case.
+ * gpt-5.6-luna at MAX effort emitting nothing for ~117-119s — that's reasoning
+ * time alone — and OpenAI frames effort as varying further with prompt
+ * complexity, i.e. that figure is an average, not a worst case. This was sized
+ * at ~4x that measured average TTFT (480s).
+ *
+ * DELIBERATELY NOT LOWERED when effort dropped max -> high later the same day
+ * (owner: "For Luna maybe don't use max. Use high or something"). `high` is
+ * certainly faster than `max`, but no published TTFT measurement for luna at
+ * `high` exists, so any reduced number here would be invented precision. A
+ * budget sized for `max` remains a valid upper bound for `high`; it is a
+ * BACKSTOP against a wedged call, not a latency target, and the asymmetry is
+ * lopsided — over-holding the queue lock costs some throughput, while cutting
+ * off a legitimately-slow answer destroys a metered, already-paid-for result.
+ * Re-derive both budgets from production p95s once `high` has real traffic.
  */
 const LLM_TIMEOUT_MS = 8 * 60 * 1000;
 /**
  * Hard timeout for GENERATIVE — longer because web_search may round-trip,
  * but still hard-bounded so a wedged call can never hold the queue.
  *
- * 2026-07-31 gpt-5.6-luna @ max resize (see LLM_TIMEOUT_MS docstring for the
- * TTFT data this is based on). GENERATIVE pays the same reasoning latency as
+ * 2026-07-31 gpt-5.6-luna resize (see LLM_TIMEOUT_MS docstring for the TTFT
+ * data this is based on, and for why neither budget dropped when effort went
+ * max -> high). GENERATIVE pays the same reasoning latency as
  * LOOKUP/CREATIVE PLUS one or more `web_search` tool round-trips before the
  * model can finish reasoning about what it found, so it keeps a larger
  * multiple of the measured average TTFT than the non-web tiers: ~6x (720s)
@@ -153,17 +159,20 @@ const FAILED_ANSWER =
  * OpenAI model for every Ask tier — owner instruction 2026-07-31, verbatim:
  * "for the research agent use gpt 5.6 luna on max" (superseding the prior
  * 2026-07-27 "cheap non claude model maybe gpt" choice of gpt-4o-mini).
- * Tiers differ only in the web_search tool grant and (as of this change) the
- * shared `reasoning: { effort: "max" }` request field below — not the model
- * id.
+ * Tiers differ only in the web_search tool grant and the shared
+ * `reasoning` request field below — not the model id.
+ *
+ * EFFORT, revised the same day: "For Luna maybe don't use max. Use high or
+ * something." The model id is unchanged; only the effort dropped to `high`.
  *
  * COST: luna is the EFFICIENT member of the gpt-5.6 family, not the flagship
  * — $0.20/1M input and $1.20/1M output (developers.openai.com/api/docs/
  * pricing, 2026-07-31), against gpt-4o-mini's $0.15/$0.60. So per token this
  * is only ~1.33x input and 2x output. The cost of this swap is NOT the
- * per-token price; it is TOKEN VOLUME: `max` reasoning bills its reasoning
- * tokens as OUTPUT tokens, and a max-effort model emits far more of them
- * than gpt-4o-mini ever did. Watch the metered output-token counts, not the
+ * per-token price; it is TOKEN VOLUME: reasoning tokens bill as OUTPUT
+ * tokens, and a reasoning model emits far more of them than gpt-4o-mini ever
+ * did — which is exactly why the effort step-down to `high` is a cost lever
+ * and not just a latency one. Watch the metered output-token counts, not the
  * rate card. See lib/usage/cost-model.ts for the rate rows this swap
  * requires — without them every ask meters at $0.
  *
@@ -259,11 +268,13 @@ async function runAskLlm(
     model: ASK_MODEL,
     instructions: systemPrompt,
     input: userPrompt,
-    // Owner instruction 2026-07-31: "gpt 5.6 luna on max" — every tier, not
-    // just generative. `max` bills its reasoning tokens as OUTPUT tokens
-    // (see ASK_MODEL docstring), so this is a real cost decision, not a
-    // free quality dial.
-    reasoning: { effort: "max" },
+    // Owner instruction 2026-07-31 (SUPERSEDING the same day's "on max"):
+    // "For Luna maybe don't use max. Use high or something." Applies to every
+    // tier, not just generative. Effort bills its reasoning tokens as OUTPUT
+    // tokens (see ASK_MODEL docstring), so stepping down from `max` is a real
+    // cost reduction, not a free quality dial in reverse — and `high` is the
+    // documented default for this model family, not a degraded setting.
+    reasoning: { effort: "high" },
   };
   if (tier === "generative") {
     // Web access for the generative tier only — freshness/current-events/
@@ -531,7 +542,7 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
 
     // Model routing — cheap heuristic classification, no extra LLM call.
     // See lib/inspiration/ask.ts#classifyAskModelTier. All tiers use
-    // gpt-5.6-luna @ max reasoning (2026-07-31); only generative gets
+    // gpt-5.6-luna @ high reasoning (2026-07-31); only generative gets
     // web_search.
     const modelTier = classifyAskModelTier(question, {
       hasVideoLinks: linkUrls.length > 0,
