@@ -472,3 +472,87 @@ describe("create-route failures", () => {
     expect(f.urlsHit()).not.toContain("/api/videos/multipart/abort");
   });
 });
+
+describe("cancel racing finalization (Codex stop-gate finding)", () => {
+  /**
+   * The window this closes: every part has landed, the pre-complete
+   * `signal.aborted` check has already passed, and the user clicks X while
+   * `CompleteMultipartUpload` is in flight.
+   *
+   * Before the fix the complete `fetch` never received the signal, so the
+   * upload finalized anyway and `uploadVideoFile` RESOLVED — reporting success
+   * for an upload the user cancelled. Worse, the object now exists, so
+   * `AbortMultipartUpload` answers `NoSuchUpload` and frees nothing, while the
+   * abort route deletes the Video row — leaving a full object billing forever
+   * with nothing in the system pointing at it. The bucket's
+   * incomplete-multipart lifecycle rule does not reap a COMPLETED object.
+   */
+  it("aborts and reports cancellation when the cancel lands during complete", async () => {
+    const size = 40 * MiB;
+    const controller = new AbortController();
+    const f = makeFetch({ size });
+
+    // Fire the cancel exactly when finalization starts — the previously
+    // unreachable window.
+    const fetchWithRace = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url) === "/api/videos/multipart/complete") controller.abort();
+      return (f.fetch as unknown as typeof fetch)(url, init);
+    }) as unknown as typeof fetch;
+
+    await expect(
+      uploadVideoFile(
+        fakeFile(size),
+        { signal: controller.signal },
+        { fetch: fetchWithRace, put: okPut() },
+      ),
+    ).rejects.toSatisfy(isUploadCancelled);
+
+    // The object may now exist, so cleanup is mandatory — this is the call
+    // that drives the abort route's delete-the-object fallback.
+    expect(
+      (fetchWithRace as unknown as { mock: { calls: [string][] } }).mock.calls.map((c) => String(c[0])),
+    ).toContain("/api/videos/multipart/abort");
+  });
+
+  it("passes the caller's signal to the complete request so a cancel can interrupt it", async () => {
+    const size = 40 * MiB;
+    const controller = new AbortController();
+    const f = makeFetch({ size });
+    let completeInit: RequestInit | undefined;
+
+    const spyFetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url) === "/api/videos/multipart/complete") completeInit = init;
+      return (f.fetch as unknown as typeof fetch)(url, init);
+    }) as unknown as typeof fetch;
+
+    await uploadVideoFile(
+      fakeFile(size),
+      { signal: controller.signal },
+      { fetch: spyFetch, put: okPut() },
+    );
+
+    expect(completeInit?.signal).toBe(controller.signal);
+  });
+
+  it("still does NOT send the signal on the abort request — cancel must not cancel its own cleanup", async () => {
+    const size = 40 * MiB;
+    const controller = new AbortController();
+    const f = makeFetch({ size, completeOk: false });
+    let abortInit: RequestInit | undefined;
+
+    const spyFetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url) === "/api/videos/multipart/abort") abortInit = init;
+      return (f.fetch as unknown as typeof fetch)(url, init);
+    }) as unknown as typeof fetch;
+
+    await expect(
+      uploadVideoFile(
+        fakeFile(size),
+        { signal: controller.signal },
+        { fetch: spyFetch, put: okPut() },
+      ),
+    ).rejects.toThrow();
+
+    expect(abortInit?.signal).toBeUndefined();
+  });
+});

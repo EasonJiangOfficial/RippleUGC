@@ -22,7 +22,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
-import { abortMultipartUpload } from "@/lib/storage";
+import { abortMultipartUpload, deleteStorageObject } from "@/lib/storage";
 import { prisma } from "@/lib/prisma";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 
@@ -30,6 +30,28 @@ const schema = z.object({
   videoId: z.string().min(1),
   uploadId: z.string().min(1),
 });
+
+/**
+ * True when S3 says the multipart upload no longer exists — it either already
+ * completed (the race this route has to survive) or was already aborted.
+ *
+ * Matched on `name`/`Code` rather than the message: the AWS SDK v3 surfaces
+ * this as a `NoSuchUpload` service exception, and the human-readable message
+ * is not part of the contract. `$metadata.httpStatusCode === 404` is the
+ * belt-and-braces arm for a transport that loses the code.
+ */
+function isNoSuchUploadError(err: unknown): boolean {
+  const e = err as {
+    name?: string;
+    Code?: string;
+    $metadata?: { httpStatusCode?: number };
+  } | null;
+  return (
+    e?.name === "NoSuchUpload" ||
+    e?.Code === "NoSuchUpload" ||
+    e?.$metadata?.httpStatusCode === 404
+  );
+}
 
 async function postHandler(req: NextRequest) {
   const { userId, error } = await requireSession();
@@ -55,7 +77,38 @@ async function postHandler(req: NextRequest) {
 
   // Abort FIRST — freeing the billable parts is the whole point of this route,
   // and it must not be skipped because the row cleanup below had a problem.
-  await abortMultipartUpload(video.storagePath, uploadId);
+  //
+  // ── The completed-upload race ────────────────────────────────────────────
+  // `AbortMultipartUpload` only frees an upload that is still IN PROGRESS. If
+  // the user cancelled in the window between the final part landing and
+  // `CompleteMultipartUpload` returning, the upload is already finished — S3
+  // answers `NoSuchUpload` and the finished OBJECT is left behind. That is the
+  // worst possible outcome: we then delete the Video row below, so a full
+  // (up to 500 MB) object bills indefinitely with nothing in the system
+  // pointing at it, and the `AbortIncompleteMultipartUpload` lifecycle rule
+  // does NOT reap it — that rule only ever targets *incomplete* uploads.
+  //
+  // So `NoSuchUpload` is not an error here, it is a different cleanup verb:
+  // delete the object instead. Doing this server-side closes the race no
+  // matter how the client is timed, which is why it belongs here rather than
+  // only in the uploader.
+  try {
+    await abortMultipartUpload(video.storagePath, uploadId);
+  } catch (err) {
+    if (!isNoSuchUploadError(err)) throw err;
+    // Already completed (or already aborted). Remove the object if one landed.
+    // Best-effort: a genuinely absent key also 204s, so this is safe either way.
+    try {
+      await deleteStorageObject(video.storagePath);
+    } catch (deleteErr) {
+      console.error(
+        `[multipart/abort] upload ${uploadId} for video ${video.id} was already ` +
+          `complete and the finished object could not be deleted — ORPHANED at ` +
+          `${video.storagePath}, this key bills until removed manually:`,
+        deleteErr,
+      );
+    }
+  }
 
   // Row cleanup is best-effort: the storage cost is already dealt with, and
   // failing the request here would show the user an error for a cancel that
