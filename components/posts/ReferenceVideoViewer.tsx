@@ -5,10 +5,22 @@
  * reference video and surfaces the same detail sections as the inspiration
  * trending-video slide-outs (VideoPreviewSlideout / AddToPlannerSlideout).
  *
- * Layout (mirrors AddToPlannerSlideout, minus campaign / "Add to Auto Poster"):
- *   * LEFT  — InlineVideoPlayer + title + View on <platform> + Unlink
- *   * RIGHT — VideoInsightsPanel (Performance / Why trending / Post details)
- *             + VideoTranscriptSection (stored script, or Transcribe → Script)
+ * Layout is no longer expressed here: it is `VideoDetailBody`, the ONE shared
+ * body every inspiration slide-out now composes (see that component's module
+ * doc for the owner report that forced the extraction). This surface supplies
+ * only what is specific to an ATTACHED reference:
+ *   * `actions`           — Unlink (campaign / "Add to Auto Poster" are
+ *                           intentionally absent: the user is already on a
+ *                           planner post row)
+ *   * `transcriptActions` — "Transcribe → Script" / "Use as Script"
+ *   * `player`            — the YouTube iframe override
+ *
+ * One deliberate change came with that migration: the SCRIPT block used to sit
+ * inside the right-hand insights column here, while both inspiration
+ * slide-outs already rendered it full-width beneath both columns. Full-width is
+ * correct and is what `VideoTranscriptSection` was extracted to make possible —
+ * a narrow script column is the exact thing the owner called "cramped". This
+ * surface was the last one still doing it the old way.
  *
  * Why a SlideoutPanel (not Modal): the owner asked for the same UI as the
  * inspiration trending slideout. Nesting above PlannerSlideout uses
@@ -46,6 +58,7 @@ import { ExternalLink, FileText, Play, Trash2, Video } from "lucide-react";
 import {
   deriveEmbed,
   safeExternalHref,
+  toPlayerPlatform,
   type EmbedKind,
   type ReferenceVideoSnapshot,
   type ReferenceVideoType,
@@ -53,9 +66,7 @@ import {
 } from "@/lib/planner/reference-video";
 import { useReferenceTranscript } from "@/components/posts/useReferenceTranscript";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
-import { InlineVideoPlayer } from "@/components/inspiration/InlineVideoPlayer";
-import { VideoInsightsPanel } from "@/components/inspiration/VideoInsightsPanel";
-import { VideoTranscriptSection } from "@/components/inspiration/VideoTranscriptSection";
+import { VideoDetailBody } from "@/components/inspiration/VideoDetailBody";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
@@ -82,15 +93,6 @@ export interface ReferenceVideoViewerProps {
    * server-side even when omitted.
    */
   readonly onScriptFilled?: (script: string) => void;
-}
-
-type PlayerPlatform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
-
-function toPlayerPlatform(platform: string | null): PlayerPlatform {
-  const upper = (platform ?? "").toUpperCase();
-  if (upper === "TIKTOK") return "TIKTOK";
-  if (upper === "YOUTUBE") return "YOUTUBE";
-  return "INSTAGRAM";
 }
 
 // ─── Component ──────────────────────────────────────────────────────────────
@@ -310,161 +312,142 @@ function ReferenceVideoBody({
   const viewHref = useMemo(() => safeExternalHref(effectiveUrl), [effectiveUrl]);
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
-        {/* LEFT — portrait video + title + reference actions */}
-        <div className="space-y-4 lg:w-[280px] lg:shrink-0">
-          <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[70vh]">
-            {youtubeEmbed ? (
-              <EmbedFrame
-                embed={youtubeEmbed}
-                snapshot={snapshot}
-                externalUrl={effectiveUrl}
-              />
-            ) : (
-              <InlineVideoPlayer
-                id={referenceVideoId}
-                source={referenceType}
-                posterUrl={posterUrl}
-                platform={platform}
-                postUrl={postUrl}
-              />
-            )}
-          </div>
-
-          <div className="space-y-1">
-            <div className="text-sm font-medium text-themed">
-              {snapshot.title?.trim() || "Untitled"}
-            </div>
-            <div className="flex items-center gap-2 text-xs text-themed-dim">
-              <span className="uppercase tracking-wider">
-                {snapshot.platform ?? "—"}
-              </span>
-              {viewHref ? (
-                <a
-                  href={viewHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 underline"
-                >
-                  {viewOnLabel(snapshot.platform)}
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-              ) : null}
-            </div>
-          </div>
-
-          {/* Unlink — reference-specific; campaign / Add-to-Auto-Poster are
-              intentionally omitted (user is already on a planner post row). */}
-          <div className="border-t border-themed pt-4">
-            {confirmUnlink ? (
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="text-themed-muted">Remove reference?</span>
-                <Button
-                  type="button"
-                  variant="danger"
-                  onClick={handleConfirmUnlink}
-                  disabled={unlinking}
-                >
-                  {unlinking ? "Removing…" : "Confirm"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() => setConfirmUnlink(false)}
-                  disabled={unlinking}
-                >
-                  Cancel
-                </Button>
-              </div>
-            ) : (
+    <VideoDetailBody
+      id={referenceVideoId}
+      source={referenceType}
+      platform={platform}
+      posterUrl={posterUrl}
+      postUrl={postUrl}
+      title={snapshot.title?.trim() || "Untitled"}
+      subtitle={
+        <>
+          <span className="uppercase tracking-wider">
+            {snapshot.platform ?? "—"}
+          </span>
+          {viewHref ? (
+            <a
+              href={viewHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 underline"
+            >
+              {viewOnLabel(snapshot.platform)}
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          ) : null}
+        </>
+      }
+      // YouTube has no playable media path in InlineVideoPlayer (permanently
+      // unsupported), so the privacy-enhanced iframe stays the player for it.
+      player={
+        youtubeEmbed ? (
+          <EmbedFrame
+            embed={youtubeEmbed}
+            snapshot={snapshot}
+            externalUrl={effectiveUrl}
+          />
+        ) : undefined
+      }
+      // Unlink — reference-specific; campaign / Add-to-Auto-Poster are
+      // intentionally omitted (user is already on a planner post row).
+      actions={
+        <div className="border-t border-themed pt-4">
+          {confirmUnlink ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-themed-muted">Remove reference?</span>
+              <Button
+                type="button"
+                variant="danger"
+                onClick={handleConfirmUnlink}
+                disabled={unlinking}
+              >
+                {unlinking ? "Removing…" : "Confirm"}
+              </Button>
               <Button
                 type="button"
                 variant="ghost"
-                onClick={() => setConfirmUnlink(true)}
+                onClick={() => setConfirmUnlink(false)}
+                disabled={unlinking}
               >
-                <span className="inline-flex items-center gap-2">
-                  <Trash2 className="w-4 h-4" />
-                  Unlink
-                </span>
+                Cancel
               </Button>
-            )}
-          </div>
+            </div>
+          ) : (
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setConfirmUnlink(true)}
+            >
+              <span className="inline-flex items-center gap-2">
+                <Trash2 className="w-4 h-4" />
+                Unlink
+              </span>
+            </Button>
+          )}
         </div>
-
-        {/* RIGHT — insights + script (same components as trending slideouts) */}
-        <div className="min-w-0 flex-1 space-y-5">
-          <VideoInsightsPanel
-            item={{
-              id: referenceVideoId,
-              source: referenceType,
-              platform,
-            }}
-            onTranscript={setStoredTranscript}
-          />
-
-          <VideoTranscriptSection
-            transcript={effectiveTranscript}
-            actions={
-              effectiveTranscript ? (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={handleUseAsScript}
-                  disabled={fillingScript}
-                >
-                  {fillingScript ? (
-                    <span className="inline-flex items-center gap-2">
-                      <Spinner size="sm" />
-                      Adding…
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-2">
-                      <FileText className="w-4 h-4" />
-                      Use as Script
-                    </span>
-                  )}
-                </Button>
-              ) : (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={handleGenerateTranscript}
-                  disabled={transcribing || budgetExhausted}
-                >
-                  {transcribing ? (
-                    <span className="inline-flex items-center gap-2">
-                      <Spinner size="sm" />
-                      Transcribing…
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-2">
-                      <FileText className="w-4 h-4" />
-                      Transcribe → Script
-                    </span>
-                  )}
-                </Button>
-              )
-            }
+      }
+      transcript={effectiveTranscript}
+      onStoredTranscript={setStoredTranscript}
+      transcriptActions={
+        effectiveTranscript ? (
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={handleUseAsScript}
+            disabled={fillingScript}
           >
-            {transcriptStatus && (
-              <span
-                className="block text-[10px] text-themed-dim"
-                role="status"
-                aria-live="polite"
-              >
-                {transcriptStatus}
+            {fillingScript ? (
+              <span className="inline-flex items-center gap-2">
+                <Spinner size="sm" />
+                Adding…
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-2">
+                <FileText className="w-4 h-4" />
+                Use as Script
               </span>
             )}
-            {transcriptError && (
-              <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-xs text-red-700 dark:text-red-300">
-                {transcriptError}
-              </div>
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={handleGenerateTranscript}
+            disabled={transcribing || budgetExhausted}
+          >
+            {transcribing ? (
+              <span className="inline-flex items-center gap-2">
+                <Spinner size="sm" />
+                Transcribing…
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-2">
+                <FileText className="w-4 h-4" />
+                Transcribe → Script
+              </span>
             )}
-          </VideoTranscriptSection>
-        </div>
-      </div>
-    </div>
+          </Button>
+        )
+      }
+      transcriptExtra={
+        <>
+          {transcriptStatus && (
+            <span
+              className="block text-[10px] text-themed-dim"
+              role="status"
+              aria-live="polite"
+            >
+              {transcriptStatus}
+            </span>
+          )}
+          {transcriptError && (
+            <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-xs text-red-700 dark:text-red-300">
+              {transcriptError}
+            </div>
+          )}
+        </>
+      }
+    />
   );
 }
 

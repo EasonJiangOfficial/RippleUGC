@@ -124,6 +124,41 @@ beforeEach(() => {
         json: async () => ({ items: [], nextCursor: null }),
       } as Response;
     }
+    // Opening a campaign preview mounts the SHARED VideoDetailBody, which
+    // fetches insights (VideoInsightsPanel) and probes playback
+    // (InlineVideoPlayer). Neither is what this file is about — answer them
+    // minimally so the preview renders its real shell rather than an error one.
+    if (url.includes("/insights")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          viewCount: 5000,
+          likeCount: 250,
+          commentCount: 3,
+          viewsPerHour: null,
+          engagementRate: null,
+          rank: null,
+          caption: "Great hook",
+          hashtags: [],
+          postedAt: "2026-06-01T00:00:00.000Z",
+          creatorHandle: "creatorx",
+          followerCount: null,
+          transcript: null,
+        }),
+      } as Response;
+    }
+    if (url.includes("/play")) {
+      // Terminal and non-retryable, so no poll timer outlives the test.
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          state: "unsupported",
+          reason: "no-playable-media-for-TIKTOK",
+        }),
+      } as Response;
+    }
     throw new Error(`unexpected fetch: ${method} ${url}`);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -297,8 +332,11 @@ describe("InspirationPickerPanel — campaign tab", () => {
       await screen.findByRole("button", { name: /preview multi-sentence clip/i }),
     );
     // Removing the normalizeScriptSentences() call at the render site would
-    // collapse this back to a single space-joined sentence and fail here.
-    const el = screen.getByTestId("transcript-text");
+    // collapse this back to a single space-joined sentence and fail here. The
+    // testid is VideoTranscriptSection's — the campaign preview now renders
+    // the SHARED body, so the script is the same full-width block every other
+    // inspiration slide-out draws, not a bespoke <pre>.
+    const el = screen.getByTestId("video-transcript-text");
     expect(el.textContent).toBe("Hello world.\nThis is a test.");
   });
 
