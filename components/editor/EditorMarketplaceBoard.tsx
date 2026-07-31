@@ -499,9 +499,10 @@ function ReferenceLink({ request }: { request: EditorRequestDto }) {
   // ⚠️ COLOURED WITH `--color-primary`, NOT `--accent`. `--accent` is a SURFACE
   // token (`--accent: var(--surface-hover)` in app/globals.css:29), so
   // `text-[var(--accent)]` paints link text in the hover-background colour —
-  // near-invisible in BOTH themes. Caught in the visual capture; the same
-  // mistake is still live in `EditorQueueView.tsx` and is reported as a
-  // separate finding.
+  // near-invisible in BOTH themes. Caught in the visual capture. The same
+  // mistake existed in `EditorQueueView.tsx` (the rugc-code badge and its own
+  // Reference video link) and is now fixed there too, with a visual harness at
+  // /review/harness/editor-queue proving both themes.
   return href ? (
     <a
       href={href}
