@@ -141,6 +141,38 @@ export const RATE_TABLE: readonly RateEntry[] = [
     effectiveDate: "2026-07-17",
     version: 1,
   },
+  // OpenAI gpt-5.6-luna chat — $1.00 / 1M input tokens, $6.00 / 1M output
+  // tokens. Added 2026-07-31: the Inspiration Ask research agent moved off
+  // gpt-4o-mini onto gpt-5.6-luna @ `reasoning: { effort: "max" }` (owner:
+  // "for the research agent use gpt 5.6 luna on max" — see
+  // worker/inspiration-ask.ts's ASK_MODEL docstring). Without this row,
+  // worker/inspiration-ask.ts:275-300's `meterUsage({ model: ASK_MODEL, ... })`
+  // calls would meter against a model `findRate` cannot resolve, and
+  // costUsageRows prices an unrated row at exactly ZERO — silently zeroing
+  // out the cost dashboard for the most expensive feature on the platform.
+  // NOTE: `max` reasoning bills its reasoning tokens as part of the OUTPUT
+  // token count, so this output rate is charged against more tokens per ask
+  // than gpt-4o-mini ever was, on top of the ~10x higher output price below.
+  {
+    provider: "openai",
+    operation: "chat",
+    model: "gpt-5.6-luna",
+    unit: "input_token",
+    centsPerUnit: centsPer(100, BigInt(1_000_000)),
+    source: "OpenAI GPT-5.6 model-guidance doc (gpt-5.6-luna input, 2026-07)",
+    effectiveDate: "2026-07-31",
+    version: 1,
+  },
+  {
+    provider: "openai",
+    operation: "chat",
+    model: "gpt-5.6-luna",
+    unit: "output_token",
+    centsPerUnit: centsPer(600, BigInt(1_000_000)),
+    source: "OpenAI GPT-5.6 model-guidance doc (gpt-5.6-luna output, 2026-07)",
+    effectiveDate: "2026-07-31",
+    version: 1,
+  },
   // Groq whisper-large-v3-turbo — $0.04 / audio-hour (see
   // lib/groq-transcription.ts docstring), i.e. 4 cents / 3600 seconds.
   {
@@ -223,6 +255,23 @@ export const RATE_TABLE: readonly RateEntry[] = [
   // The model is the empty-string wildcard on purpose: the tool is priced per
   // call by tier, not per chat model, so a future model swap on the Ask path
   // must not silently fall back to unrated/$0 again.
+  //
+  // RE-VERIFIED 2026-07-31 for the gpt-5.6-luna @ max swap (owner: "for the
+  // research agent use gpt 5.6 luna on max"), per the instruction on the
+  // original source comment above. Finding: OpenAI's current Responses API
+  // web_search pricing is tiered by REASONING vs NON-REASONING model, not by
+  // "mini vs full" as this row's original comment assumed — reasoning models
+  // (the gpt-5.x family, including gpt-5.6-luna, and the o-series) are
+  // $10/1k calls with search-content tokens billed at the calling model's
+  // own token rate; non-reasoning models are $25/1k calls with search-
+  // content tokens free (developers.openai.com/api/docs/pricing, fetched
+  // 2026-07-31). gpt-5.6-luna IS a reasoning model, so this row's $10/1k
+  // rate is UNCHANGED and correctly applies going forward — no rate edit
+  // needed. Flagging a pre-existing, out-of-scope gap this surfaced: this
+  // row only meters the flat per-call fee, never the ~8k search-content
+  // input tokens OpenAI bills per call at the model's token rate, so actual
+  // web_search cost is understated for every tier, before and after this
+  // model swap alike.
   {
     provider: "openai",
     operation: "chat",

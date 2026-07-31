@@ -112,6 +112,42 @@ describe("findRate — version pinning", () => {
     expect(rate?.model).toBe(""); // the wildcard entry itself has model === ""
   });
 
+  // 2026-07-31 gpt-5.6-luna @ max swap (Inspiration Ask research agent) —
+  // without these rows, worker/inspiration-ask.ts's meterUsage({ model:
+  // "gpt-5.6-luna", ... }) calls would resolve to an unrated row and cost
+  // $0, silently zeroing the cost dashboard for the platform's most
+  // expensive feature. Proof, not eyeball: findRate must actually resolve
+  // both rows at the model's real rate.
+  it("finds gpt-5.6-luna input/output rates ($1.00 / $6.00 per 1M tokens)", () => {
+    const inputRate = findRate("openai", "chat", "gpt-5.6-luna", "input_token", new Date("2026-07-31"));
+    const outputRate = findRate("openai", "chat", "gpt-5.6-luna", "output_token", new Date("2026-07-31"));
+    expect(inputRate).not.toBeNull();
+    expect(outputRate).not.toBeNull();
+    // 100c/1e6 reduces (rational() lowest-terms invariant) to 1/10,000 =
+    // $1.00/1M input; 600c/1e6 reduces to 3/5,000 = $6.00/1M output.
+    expect(inputRate!.centsPerUnit.numerator).toBe(BigInt(1));
+    expect(inputRate!.centsPerUnit.denominator).toBe(BigInt(10_000));
+    expect(outputRate!.centsPerUnit.numerator).toBe(BigInt(3));
+    expect(outputRate!.centsPerUnit.denominator).toBe(BigInt(5_000));
+  });
+
+  it("returns null for gpt-5.6-luna before its 2026-07-31 effectiveDate — no retroactive pricing", () => {
+    const rate = findRate("openai", "chat", "gpt-5.6-luna", "input_token", new Date("2026-07-30"));
+    expect(rate).toBeNull();
+  });
+
+  it("still resolves the untouched gpt-4o-mini rows after the gpt-5.6-luna rows were added (historical pricing intact)", () => {
+    const inputRate = findRate("openai", "chat", "gpt-4o-mini", "input_token", new Date("2026-07-31"));
+    const outputRate = findRate("openai", "chat", "gpt-4o-mini", "output_token", new Date("2026-07-31"));
+    // 15c/1e6 reduces to 3/200,000 = $0.15/1M; 60c/1e6 reduces to 3/50,000 =
+    // $0.60/1M (rational() lowest-terms invariant — see the numerators
+    // above too).
+    expect(inputRate?.centsPerUnit.numerator).toBe(BigInt(3));
+    expect(inputRate?.centsPerUnit.denominator).toBe(BigInt(200_000));
+    expect(outputRate?.centsPerUnit.numerator).toBe(BigInt(3));
+    expect(outputRate?.centsPerUnit.denominator).toBe(BigInt(50_000));
+  });
+
   it("S3: Groq chat (llama-3.3-70b-versatile) has BOTH input and output token rates (help-chat chokepoint)", () => {
     const inputRate = findRate("groq", "chat", "llama-3.3-70b-versatile", "input_token", new Date("2026-07-20"));
     const outputRate = findRate("groq", "chat", "llama-3.3-70b-versatile", "output_token", new Date("2026-07-20"));
@@ -330,6 +366,21 @@ describe("OpenAI web_search_call is priced, not silently free", () => {
     );
     expect(row!.rated).toBe(true);
     expect(roundCategoryCents(row!.costCents)).toBe(250);
+  });
+
+  // 2026-07-31: gpt-5.6-luna is a reasoning model, so per re-verified OpenAI
+  // pricing its web_search_call rate stays on the existing $10/1k-calls
+  // wildcard row (see that row's updated source comment in cost-model.ts) —
+  // explicit proof the wildcard still resolves for the new model id, not
+  // just an arbitrary placeholder string.
+  it("resolves the web_search_call wildcard rate for gpt-5.6-luna specifically", () => {
+    const rate = findRate("openai", "chat", "gpt-5.6-luna", "web_search_call", new Date("2026-07-31"));
+    expect(rate).not.toBeNull();
+    expect(rate?.model).toBe("");
+    // 1000c/1000 reduces (rational() lowest-terms invariant) to 1/1 = 1 cent
+    // per call ($10 / 1,000 calls).
+    expect(rate!.centsPerUnit.numerator).toBe(BigInt(1));
+    expect(rate!.centsPerUnit.denominator).toBe(BigInt(1));
   });
 
   it("warns ONCE per distinct unrated unit and still costs it at zero without throwing", () => {

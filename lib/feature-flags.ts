@@ -159,7 +159,9 @@ export const REFERRAL_PROGRAM_ENABLED: boolean =
  * Inspiration Ask agent (OpenAI Responses RAG chat) master kill-switch —
  * owner decision 2026-07-11 (originally for Claude CLI subscription quota;
  * 2026-07-27 Ask moved to metered OpenAI `gpt-4o-mini` + optional
- * `web_search` — this flag still kills the feature at both seams).
+ * `web_search`; 2026-07-31 moved again to `gpt-5.6-luna` @
+ * `reasoning: { effort: "max" }` — owner: "for the research agent use gpt
+ * 5.6 luna on max" — this flag still kills the feature at both seams).
  *
  * Lives here (not in worker/) so `app/api/inspiration/ask/route.ts` can
  * import it directly — the repo rule is "never import worker code into the
