@@ -25,6 +25,7 @@ import { requireSession } from "@/lib/session";
 import {
   abortMultipartUpload,
   deleteStorageObject,
+  listMultipartParts,
   objectExists,
 } from "@/lib/storage";
 import { prisma } from "@/lib/prisma";
@@ -115,46 +116,86 @@ async function postHandler(req: NextRequest) {
     }
   }
 
-  // ── Prove the key is clear; never assume it ──────────────────────────────
-  // This flag gates an IRREVERSIBLE delete of the only pointer this system has
-  // to an S3 key, so it has to be established, not initialised optimistically.
-  // Previously it defaulted to `true` and was only ever falsified, which meant
-  // the success path asserted "storage is clear" without ever checking — and a
-  // successful `AbortMultipartUpload` does not by itself prove no object sits
-  // at the key.
+  // ── Prove storage is clear; never assume it ──────────────────────────────
+  // This gates an IRREVERSIBLE delete of the only pointer this system has to
+  // an S3 key, so it must be established rather than initialised optimistically.
   //
-  // `objectExists` is the right primitive because it fails CLOSED: it returns
-  // false only on a genuine 404 and rethrows every other error, so a broken or
-  // throttled check can never masquerade as "absent". Both branches above
-  // funnel through it, so one rule decides the outcome regardless of path.
+  // S3 bills TWO distinct things here, and one check cannot cover both:
   //
-  // SCOPE, stated precisely: HeadObject proves no completed OBJECT remains. It
-  // says nothing about leftover *parts* from an incomplete upload — those are
-  // not objects and never appear here. That gap is exactly what the bucket's
-  // `AbortIncompleteMultipartUpload` lifecycle rule is for, and it is why that
-  // rule is still worth adding even though it could not have caught the
-  // completed-object orphan this route now handles. The two cover disjoint
-  // halves: this check covers what would be untracked and permanent, the
-  // lifecycle rule covers what is invisible but self-expiring.
-  let storageCleared = false;
+  //   1. A completed OBJECT at the key. Proved absent by HeadObject.
+  //   2. Leftover PARTS of an incomplete upload. These are NOT objects, never
+  //      appear in HeadObject, and are billed independently. A successful
+  //      `AbortMultipartUpload` does not fully guarantee their removal either:
+  //      AWS documents that when part uploads are still in flight against the
+  //      same uploadId, abort can return success while those late parts land
+  //      afterwards, and the remedy is to call abort again.
+  //
+  // Both are checked, and both must come back clear. Naming them separately is
+  // deliberate — a single `storageCleared` derived from HeadObject alone
+  // claimed more than it proved, which is exactly how (2) would be released.
+  //
+  // Both probes fail CLOSED: `objectExists` returns false only on a genuine 404
+  // and rethrows otherwise, and an unreadable part list is treated as "parts
+  // may remain". A throttled or broken check can never read as "absent".
+  let objectCleared = false;
   try {
-    storageCleared = !(await objectExists(video.storagePath));
+    objectCleared = !(await objectExists(video.storagePath));
   } catch (headErr) {
-    // Cannot prove it is gone, so treat it as present. Keeping a stale row is
-    // recoverable; releasing it while an object survives is not.
-    storageCleared = false;
     console.error(
-      `[multipart/abort] could not verify ${video.storagePath} is clear for ` +
-        `video ${video.id} — keeping the Video row so the key stays tracked:`,
+      `[multipart/abort] could not verify the object at ${video.storagePath} ` +
+        `for video ${video.id}:`,
       headErr,
     );
   }
 
+  /**
+   * True when the upload holds no billable parts. A `NoSuchUpload` here is the
+   * GOOD outcome — the upload is gone, so nothing is accruing.
+   */
+  const partsAreClear = async (): Promise<boolean> => {
+    try {
+      return (await listMultipartParts(video.storagePath, uploadId)).length === 0;
+    } catch (err) {
+      if (isNoSuchUploadError(err)) return true;
+      console.error(
+        `[multipart/abort] could not list parts for upload ${uploadId} ` +
+          `(video ${video.id}):`,
+        err,
+      );
+      return false;
+    }
+  };
+
+  let partsCleared = await partsAreClear();
+  if (!partsCleared) {
+    // AWS's documented remedy for parts that landed after an abort: abort
+    // again. Exactly one retry — bounded on purpose, since a loop here would
+    // hold a user-facing cancel request open against a persistently unhealthy
+    // bucket. If it is still not clear, the row is kept and the log below is
+    // the recovery signal.
+    try {
+      await abortMultipartUpload(video.storagePath, uploadId);
+    } catch (retryErr) {
+      if (!isNoSuchUploadError(retryErr)) {
+        console.error(
+          `[multipart/abort] retry abort failed for upload ${uploadId} ` +
+            `(video ${video.id}):`,
+          retryErr,
+        );
+      }
+    }
+    partsCleared = await partsAreClear();
+  }
+
+  const storageCleared = objectCleared && partsCleared;
+
   if (!storageCleared) {
     console.error(
-      `[multipart/abort] object REMAINS at ${video.storagePath} (video ` +
-        `${video.id}, upload ${uploadId}) and bills until removed. The Video ` +
-        `row is being kept deliberately so the key is still recoverable.`,
+      `[multipart/abort] storage NOT clear for video ${video.id} at ` +
+        `${video.storagePath} (upload ${uploadId}) — object cleared: ` +
+        `${objectCleared}, parts cleared: ${partsCleared}. This bills until ` +
+        `removed. The Video row is being kept deliberately so the key stays ` +
+        `recoverable.`,
     );
   }
 
