@@ -16,8 +16,14 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireEditor } from "@/lib/editor/auth";
-import { deliverEditRequest } from "@/lib/editor/requests";
+import {
+  DELIVERY_CONTENT_TYPES,
+  MAX_DELIVERY_BYTES,
+  deliverEditRequest,
+  isOwnedEditDeliveryPath,
+} from "@/lib/editor/requests";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { headObject } from "@/lib/storage";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -40,6 +46,50 @@ async function postHandler(req: Request, { params }: Params) {
   }
 
   const { id } = await params;
+
+  // ── RE-VERIFY WHAT STORAGE ACTUALLY HOLDS, BEFORE THE ROW FLIPS. ────────
+  // `assetPath` is a client claim even though this route minted it, and the PUT
+  // it points at is the client's to make or skip. Without this, "delivered"
+  // could mean an empty key: the row flips, the creator is notified their edit
+  // is ready, and the file does not exist. The path shape is checked FIRST so a
+  // hostile key never reaches a storage call at all, and again inside
+  // `deliverEditRequest` — this is the friendly half, that one is authoritative.
+  if (!isOwnedEditDeliveryPath(parsed.data.assetPath, id)) {
+    return NextResponse.json(
+      {
+        error:
+          "That file could not be verified. Re-upload the finished cut and try again.",
+      },
+      { status: 400 },
+    );
+  }
+  const head = await headObject(parsed.data.assetPath).catch(() => null);
+  if (!head) {
+    return NextResponse.json(
+      {
+        error:
+          "We could not find the uploaded file. Re-upload the finished cut and try again.",
+      },
+      { status: 400 },
+    );
+  }
+  const storedType = (head.contentType ?? "").toLowerCase().split(";")[0].trim();
+  if (storedType && !DELIVERY_CONTENT_TYPES.has(storedType)) {
+    return NextResponse.json(
+      { error: "The delivered file is not a video. Re-export and try again." },
+      { status: 415 },
+    );
+  }
+  if (
+    typeof head.contentLength === "number" &&
+    (head.contentLength <= 0 || head.contentLength > MAX_DELIVERY_BYTES)
+  ) {
+    return NextResponse.json(
+      { error: "The delivered file is empty or too large." },
+      { status: 413 },
+    );
+  }
+
   const result = await deliverEditRequest(id, userId, brandId, {
     assetPath: parsed.data.assetPath,
     note: parsed.data.note ?? null,

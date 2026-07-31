@@ -1,0 +1,148 @@
+"use client";
+
+/**
+ * components/editor/EditorMarketplaceView.tsx — the TRANSPORT half of the
+ * editor marketplace. `EditorMarketplaceBoard` owns the pixels; this owns the
+ * network, and nothing else.
+ *
+ * The split is not decoration. It is what lets the visual harness render the
+ * REAL board (and the REAL container, over a stubbed `fetch`) instead of a copy
+ * that drifts, and it keeps every rendering decision testable without a network.
+ *
+ * ═══ THE DELIVERY UPLOAD IS THREE HOPS, IN THIS ORDER ══════════════════════
+ *   1. POST /api/editor/requests/[id]/upload-url → a presigned PUT whose KEY IS
+ *      SERVER-DERIVED (`edit-deliveries/{requestId}/…`) and whose length and
+ *      content type are INSIDE the signature.
+ *   2. PUT the bytes straight to storage. They never transit our server.
+ *   3. POST /api/editor/requests/[id]/deliver with the server-issued key.
+ *
+ * The client never chooses the key. That matters because the delivered path
+ * later becomes `Video.storagePath` on a row owned by the CREATOR — see
+ * `isOwnedEditDeliveryPath` in lib/editor/requests.ts for the full argument.
+ * If the PUT fails, step 3 never runs, so a failed upload can never mark a job
+ * delivered.
+ */
+import { useCallback, useEffect, useState } from "react";
+import {
+  EditorMarketplaceBoard,
+  type ActionResult,
+  type EditorMarketplaceQueueDto,
+} from "@/components/editor/EditorMarketplaceBoard";
+
+export function EditorMarketplaceView() {
+  const [queue, setQueue] = useState<EditorMarketplaceQueueDto | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch("/api/editor/requests", { cache: "no-store" });
+      if (!res.ok) {
+        setLoadError("Could not load the marketplace. Try again in a moment.");
+        return;
+      }
+      setQueue((await res.json()) as EditorMarketplaceQueueDto);
+      setLoadError(null);
+    } catch {
+      setLoadError("Could not load the marketplace. Try again in a moment.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const onClaim = useCallback(async (id: string): Promise<ActionResult> => {
+    try {
+      const res = await fetch(`/api/editor/requests/${id}/claim`, {
+        method: "POST",
+      });
+      if (res.ok) return { ok: true, status: res.status };
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      // The status is carried through UNCHANGED so the board can tell the RACE
+      // (409 — normal) apart from a genuine failure. Collapsing it to a bare
+      // message is what makes a working marketplace look broken.
+      return { ok: false, status: res.status, error: data?.error };
+    } catch {
+      return { ok: false, error: "Network error — please try again." };
+    }
+  }, []);
+
+  const onDeliver = useCallback(
+    async (id: string, file: File, note: string | null): Promise<ActionResult> => {
+      try {
+        // ── 1. A server-derived, length-bound upload target. ────────────────
+        const presign = await fetch(`/api/editor/requests/${id}/upload-url`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            filename: file.name,
+            contentType: file.type || "video/mp4",
+            sizeBytes: file.size,
+          }),
+        });
+        if (!presign.ok) {
+          const data = (await presign.json().catch(() => null)) as
+            | { error?: string }
+            | null;
+          return {
+            ok: false,
+            status: presign.status,
+            error: data?.error ?? "Could not prepare the upload.",
+          };
+        }
+        const target = (await presign.json()) as {
+          uploadUrl: string;
+          storagePath: string;
+          contentType: string;
+        };
+
+        // ── 2. The bytes go straight to storage. ────────────────────────────
+        const put = await fetch(target.uploadUrl, {
+          method: "PUT",
+          headers: { "Content-Type": target.contentType },
+          body: file,
+        });
+        if (!put.ok) {
+          return {
+            ok: false,
+            status: put.status,
+            error: "The upload did not complete. Try again.",
+          };
+        }
+
+        // ── 3. Only now is the job marked delivered. ────────────────────────
+        const deliver = await fetch(`/api/editor/requests/${id}/deliver`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ assetPath: target.storagePath, note }),
+        });
+        if (deliver.ok) return { ok: true, status: deliver.status };
+        const data = (await deliver.json().catch(() => null)) as
+          | { error?: string }
+          | null;
+        return {
+          ok: false,
+          status: deliver.status,
+          error: data?.error ?? "Could not deliver this job.",
+        };
+      } catch {
+        return { ok: false, error: "Network error — please try again." };
+      }
+    },
+    [],
+  );
+
+  return (
+    <EditorMarketplaceBoard
+      queue={queue}
+      loading={loading}
+      loadError={loadError}
+      onClaim={onClaim}
+      onDeliver={onDeliver}
+      onRefresh={() => void load()}
+    />
+  );
+}

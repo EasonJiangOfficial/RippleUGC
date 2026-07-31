@@ -46,10 +46,12 @@ import {
   EDIT_REQUEST_CLAIM_WINDOW_MS,
   EDIT_REQUEST_MAX_RECLAIMS,
   EDIT_REQUEST_STATUS,
-  notifyCreatorRequestCancelled,
-  notifyEditorsRequestAvailable,
   refundEditRequestCredits,
 } from "@/lib/editor/requests";
+import {
+  notifyCreatorRequestCancelled,
+  notifyEditorsRequestAvailable,
+} from "@/lib/editor/notifications";
 
 /** Bound each tick so a backlog cannot produce an unbounded transaction. */
 export const EDIT_REQUEST_SWEEP_BATCH = 200;
@@ -133,9 +135,15 @@ async function sweepUnclaimedRequests(
       cancelled += 1;
       const credits = await refundEditRequestCredits(row.id, row.creatorUserId);
       refundedCredits += credits;
-      await notifyCreatorRequestCancelled(row.id, row.creatorUserId, credits).catch(
-        () => {},
-      );
+      // Q14 OUTCOME 1 — "nobody claimed it". The cause is passed explicitly so
+      // the creator's inbox message names WHICH timeout happened; the two
+      // outcomes are different stories and must not collapse into one.
+      await notifyCreatorRequestCancelled(
+        row.id,
+        row.creatorUserId,
+        credits,
+        EDIT_REQUEST_CANCEL_REASON.CLAIM_TIMEOUT,
+      ).catch(() => undefined);
     } catch {
       failed += 1;
     }
@@ -246,9 +254,14 @@ async function sweepAbandonedClaims(
       cancelled += 1;
       const credits = await refundEditRequestCredits(row.id, row.creatorUserId);
       refundedCredits += credits;
-      await notifyCreatorRequestCancelled(row.id, row.creatorUserId, credits).catch(
-        () => {},
-      );
+      // Q14 OUTCOME 2 — "an editor claimed it and never delivered". Different
+      // cause, different copy, different creator-facing badge.
+      await notifyCreatorRequestCancelled(
+        row.id,
+        row.creatorUserId,
+        credits,
+        EDIT_REQUEST_CANCEL_REASON.DELIVERY_TIMEOUT,
+      ).catch(() => undefined);
     } catch {
       failed += 1;
     }

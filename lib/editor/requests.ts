@@ -47,14 +47,18 @@ import type { Plan, Prisma } from "@prisma/client";
 import { createId } from "@paralleldrive/cuid2";
 import { prisma } from "@/lib/prisma";
 import { debitCreditsInTx, refundCredits, CREDIT_TX_OPTIONS } from "@/lib/credits";
-import { createNotification } from "@/lib/notification-service";
 import {
   editRequestScopeWhere,
-  editorsInScopeForRequest,
   resolveEditorScope,
   type EditorScope,
 } from "@/lib/editor/scope";
 import { recordEditorEarningInTx } from "@/lib/editor/earnings";
+import {
+  notifyCreatorRequestCancelled,
+  notifyCreatorRequestDelivered,
+  notifyEditorClaimConfirmed,
+  notifyEditorsRequestAvailable,
+} from "@/lib/editor/notifications";
 
 /** The request lifecycle. CHECK-constrained in the DB to exactly these four. */
 export const EDIT_REQUEST_STATUS = {
@@ -198,6 +202,63 @@ export function isOwnedEditRequestAssetPath(
   const prefix = editRequestAssetPrefix(creatorUserId);
   if (!storagePath.startsWith(prefix)) return false;
   // Must name something INSIDE the prefix, not the prefix itself.
+  return storagePath.length > prefix.length;
+}
+
+/**
+ * ═══ THE DELIVERED CUT'S STORAGE NAMESPACE ═════════════════════════════════
+ * The editor's `assetPath` is CLIENT-SUPPLIED, and it is not inert data: on the
+ * creator's "Add to Post Planner" press it becomes `Video.storagePath` for a row
+ * owned by the CREATOR (lib/editor/creator-requests.ts:499). So an unguarded
+ * path would let any editor name ANY object in the bucket — another creator's
+ * private upload, an unpublished cut — and have the platform mint a Video row
+ * pointing at it and hand a signed download to someone else. That is the exact
+ * defect class `isOwnedEditRequestAssetPath` closes on the ingredient side, and
+ * it was open on this side.
+ *
+ * The namespace is bound to the REQUEST, not to the editor: the request already
+ * encodes who may deliver it (the claim CAS checks `editorUserId`), and keying by
+ * request means a re-delivery after a Q14 return-to-pool cannot collide with the
+ * previous editor's abandoned upload.
+ */
+export const EDIT_DELIVERY_PREFIX = "edit-deliveries";
+
+/**
+ * A delivered cut is a video. Deliberately NARROWER than the ingredient
+ * allowlist: an editor delivers a finished render, never a still or a music bed,
+ * and a short list is one fewer thing that can be smuggled into a creator's
+ * library. Enforced at BOTH ends — bound into the presigned PUT, and re-checked
+ * against the object's real `ContentType` before the row flips to DELIVERED.
+ */
+export const DELIVERY_CONTENT_TYPES: ReadonlySet<string> = new Set([
+  "video/mp4",
+  "video/quicktime",
+  "video/webm",
+  "video/x-m4v",
+]);
+
+/** 4 GB. Generous for a finished vertical cut, finite for the bucket. */
+export const MAX_DELIVERY_BYTES = 4 * 1024 * 1024 * 1024;
+
+export function editDeliveryPrefix(editRequestId: string): string {
+  return `${EDIT_DELIVERY_PREFIX}/${editRequestId}/`;
+}
+
+/**
+ * True iff `storagePath` is inside THIS request's delivery namespace and
+ * contains no traversal. Same rejections as the ingredient guard: `..` anywhere,
+ * a leading `/`, backslashes (normalised into separators by some storage
+ * layers), and NULs.
+ */
+export function isOwnedEditDeliveryPath(
+  storagePath: string,
+  editRequestId: string,
+): boolean {
+  if (!storagePath || storagePath.startsWith("/")) return false;
+  if (storagePath.includes("..") || storagePath.includes("\\")) return false;
+  if (storagePath.includes("\u0000")) return false;
+  const prefix = editDeliveryPrefix(editRequestId);
+  if (!storagePath.startsWith(prefix)) return false;
   return storagePath.length > prefix.length;
 }
 
@@ -387,14 +448,19 @@ export async function createEditRequest(
     CREDIT_TX_OPTIONS,
   );
 
-  // Fan out to every editor in scope (Q12.4). Best-effort, OUTSIDE the
-  // transaction — a notification failure must never roll back a paid request.
+  // Fan out to every editor in scope (Q12.4).
+  //
+  // OUTSIDE the transaction, which has already COMMITTED by this line — so
+  // there is no longer a transaction for a notification failure to roll back.
+  // The fan-out is bounded (recipient cap + concurrency cap + wall-clock
+  // deadline) and never throws; see lib/editor/notifications.ts. The `.catch`
+  // is belt-and-braces against a future refactor reintroducing a throwing path.
   if (outcome.ok) {
     await notifyEditorsRequestAvailable(
       editRequestId,
       input.brandId ?? null,
       input.title ?? input.caption ?? "New edit request",
-    ).catch(() => {});
+    ).catch(() => undefined);
   }
 
   return outcome;
@@ -439,7 +505,7 @@ export async function claimEditRequest(
   }
 
   const now = new Date();
-  return prisma.$transaction<ClaimEditRequestResult>(async (tx) => {
+  const result = await prisma.$transaction<ClaimEditRequestResult>(async (tx) => {
     const claim = await tx.editRequest.updateMany({
       where: {
         id: editRequestId,
@@ -481,6 +547,17 @@ export async function claimEditRequest(
     if (!row) return { ok: false, status: 404, message: "Request not found." };
     return { ok: true, editRequestId, creatorUserId: row.creatorUserId };
   });
+
+  // Q12.4 — CLAIM CONFIRMATION to the winner, after the CAS has committed.
+  // Only the editor who actually matched 1 row gets this: the loser of the race
+  // took the `claim.count === 0` branch above and never reaches here, so the
+  // confirmation can never tell two editors the same job is theirs.
+  if (result.ok) {
+    await notifyEditorClaimConfirmed(editRequestId, editorUserId).catch(
+      () => undefined,
+    );
+  }
+  return result;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -512,6 +589,20 @@ export async function deliverEditRequest(
       ok: false,
       status: 400,
       message: "Attach the finished video before marking this request delivered.",
+    };
+  }
+
+  // ── DELIVERY PATH OWNERSHIP, BEFORE THE ROW IS EVER TOUCHED. ─────────────
+  // The path is client-supplied and later becomes `Video.storagePath` on a row
+  // owned by the CREATOR. Anything outside this request's own namespace is
+  // refused — see `isOwnedEditDeliveryPath`. The presign route mints keys inside
+  // this prefix server-side, so a legitimate editor never sees this branch.
+  if (!isOwnedEditDeliveryPath(assetPath, editRequestId)) {
+    return {
+      ok: false,
+      status: 400,
+      message:
+        "That file could not be verified. Re-upload the finished cut and try again.",
     };
   }
 
@@ -685,86 +776,23 @@ export async function refundEditRequestCredits(
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// NOTIFICATIONS (Q12.4)
+// NOTIFICATIONS (Q12.4) — implemented in lib/editor/notifications.ts
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
- * Fan out "a new request is available" to every editor in scope — global editors
- * plus the request org's brand editors. Mirrors `notifyPoolEditors`
- * (lib/editor/pool-mint.ts), including the per-(request, editor) dedupeKey so a
- * re-notify can never spam.
+ * Re-exported, NOT re-implemented. The fan-out lives in
+ * lib/editor/notifications.ts because it needs three bounds (recipient cap,
+ * concurrency cap, wall-clock deadline) that have nothing to do with the request
+ * lifecycle, and burying them here made the fan-out look like a one-line
+ * `Promise.all` — which is what it used to be, and what made a paid submit
+ * O(editors) slow.
  */
-export async function notifyEditorsRequestAvailable(
-  editRequestId: string,
-  brandId: string | null,
-  label: string,
-): Promise<void> {
-  const editorIds = await editorsInScopeForRequest(brandId);
-  await Promise.all(
-    editorIds.map((userId) =>
-      createNotification({
-        userId,
-        type: "EDITOR_REQUEST_AVAILABLE",
-        title: "New edit request available",
-        body: truncate(label, 140),
-        linkUrl: "/editor/requests",
-        dedupeKey: `editor-request-available:${editRequestId}:${userId}`,
-      }).catch(() => undefined),
-    ),
-  );
-}
-
-/**
- * "Your edit is done" — the creator-facing half of Q12.4.
- *
- * This did NOT exist anywhere in the repo: every `EDITOR_*` notification type
- * was editor-directed and the pool's submit path sent nothing at all. Q12.4
- * ("the creator... should get notified... when the editing is done") requires it.
- */
-export async function notifyCreatorRequestDelivered(
-  editRequestId: string,
-): Promise<void> {
-  const row = await prisma.editRequest.findUnique({
-    where: { id: editRequestId },
-    select: { creatorUserId: true, title: true, caption: true },
-  });
-  if (!row) return;
-  await createNotification({
-    userId: row.creatorUserId,
-    type: "EDIT_REQUEST_DELIVERED",
-    title: "Your edited video is ready",
-    body: truncate(
-      row.title || row.caption || "Your edit request has been delivered.",
-      140,
-    ),
-    linkUrl: "/editing",
-    dedupeKey: `edit-request-delivered:${editRequestId}`,
-  }).catch(() => undefined);
-}
-
-/** Notify the creator that their request was cancelled and credits returned. */
-export async function notifyCreatorRequestCancelled(
-  editRequestId: string,
-  creatorUserId: string,
-  refundedCredits: number,
-): Promise<void> {
-  await createNotification({
-    userId: creatorUserId,
-    type: "EDIT_REQUEST_CANCELLED",
-    title: "Edit request cancelled",
-    body:
-      refundedCredits > 0
-        ? `No editor picked this up in time, so it was cancelled and ${refundedCredits} credits were returned to your balance.`
-        : "No editor picked this up in time, so the request was cancelled.",
-    linkUrl: "/editing",
-    dedupeKey: `edit-request-cancelled:${editRequestId}`,
-  }).catch(() => undefined);
-}
-
-function truncate(value: string, max: number): string {
-  const s = value.trim();
-  return s.length <= max ? s : `${s.slice(0, max - 1)}…`;
-}
+export {
+  notifyCreatorRequestCancelled,
+  notifyCreatorRequestDelivered,
+  notifyEditorClaimConfirmed,
+  notifyEditorsRequestAvailable,
+} from "@/lib/editor/notifications";
 
 /** Re-exported so callers need one import for the scope type. */
 export type { EditorScope };

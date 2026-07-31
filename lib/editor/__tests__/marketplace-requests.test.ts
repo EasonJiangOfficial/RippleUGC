@@ -53,6 +53,7 @@ import {
   claimEditRequest,
   createEditRequest,
   deliverEditRequest,
+  editDeliveryPrefix,
 } from "@/lib/editor/requests";
 import { sweepEditRequestTimeouts } from "@/lib/editor/request-sweep";
 import { provisionMarketplaceEditor } from "@/lib/editor/provisioning";
@@ -65,6 +66,15 @@ import {
 const CREATOR = "u_creator";
 const ORG_A = "org_a";
 const ORG_B = "org_b";
+
+/**
+ * A delivery key inside the request's OWN namespace — the only shape
+ * `deliverEditRequest` accepts. Derived here rather than hard-coded so these
+ * tests break if the prefix rule ever changes, instead of silently testing a
+ * string the production guard would now reject.
+ */
+const deliveryPath = (editRequestId: string) =>
+  `${editDeliveryPrefix(editRequestId)}cut.mp4`;
 
 async function seedFundedCreator(plan = "MAX", brandId: string | null = ORG_A) {
   fake.seedUser({ id: CREATOR, plan, brandId });
@@ -416,20 +426,20 @@ describe("Q13 — delivery records earnings, and money is OFF", () => {
 
     // An editor who does NOT hold the claim cannot deliver it.
     const foreign = await deliverEditRequest(created.editRequestId, "ed_2", ORG_A, {
-      assetPath: "out/cut.mp4",
+      assetPath: deliveryPath(created.editRequestId),
     });
     expect(foreign.ok).toBe(false);
     expect((foreign as { status: number }).status).toBe(403);
     expect(fake.editorEarnings.size).toBe(0);
 
     const ok = await deliverEditRequest(created.editRequestId, "ed_1", ORG_A, {
-      assetPath: "out/cut.mp4",
+      assetPath: deliveryPath(created.editRequestId),
     });
     expect(ok.ok).toBe(true);
 
     const row = fake.editRequests.get(created.editRequestId)!;
     expect(row.status).toBe(EDIT_REQUEST_STATUS.DELIVERED);
-    expect(row.deliveredAssetPath).toBe("out/cut.mp4");
+    expect(row.deliveredAssetPath).toBe(deliveryPath(created.editRequestId));
     expect(row.deliveryDeadlineAt).toBeNull();
 
     // EXACTLY ONE accrual, and it is RECORDED — never PAID.
@@ -453,12 +463,12 @@ describe("Q13 — delivery records earnings, and money is OFF", () => {
     await claimEditRequest(created.editRequestId, "ed_1", ORG_A);
 
     await deliverEditRequest(created.editRequestId, "ed_1", ORG_A, {
-      assetPath: "out/cut.mp4",
+      assetPath: deliveryPath(created.editRequestId),
     });
     // A retry: the CAS no longer matches (status is DELIVERED), so it 409s and no
     // second accrual is written. The unique on editRequestId is the backstop.
     const retry = await deliverEditRequest(created.editRequestId, "ed_1", ORG_A, {
-      assetPath: "out/cut.mp4",
+      assetPath: deliveryPath(created.editRequestId),
     });
     expect(retry.ok).toBe(false);
     expect([...fake.editorEarnings.values()]).toHaveLength(1);
@@ -494,6 +504,61 @@ describe("Q13 — delivery records earnings, and money is OFF", () => {
     expect([...fake.editorEarnings.values()]).toHaveLength(1);
     // Same amount reported both times, so a caller cannot double-count either.
     expect(second.amountCents).toBe(first.amountCents);
+  });
+
+  /**
+   * ⚠️ THE DELIVERED PATH IS NOT INERT DATA.
+   *
+   * On the creator's "Add to Post Planner" press, `deliveredAssetPath` becomes
+   * `Video.storagePath` on a row owned by the CREATOR
+   * (lib/editor/creator-requests.ts). So an unguarded, client-supplied path lets
+   * a claiming editor name ANY object in the bucket — another creator's private
+   * upload — and have the platform mint a Video row pointing at it. Each case
+   * below is a distinct escape shape, and each must be refused BEFORE the row
+   * flips and BEFORE any earning is accrued.
+   */
+  it("refuses a delivery path outside THIS request's namespace", async () => {
+    await seedFundedCreator();
+    const created = await submitRequest();
+    if (!created.ok) throw new Error("setup failed");
+    fake.seedEditor("ed_1", { brandId: ORG_A });
+    await claimEditRequest(created.editRequestId, "ed_1", ORG_A);
+
+    const escapes = [
+      // Somebody else's namespace entirely.
+      "videos/u_other/private-cut.mp4",
+      // Another REQUEST's delivery namespace.
+      `${editDeliveryPrefix("er_someone_else")}cut.mp4`,
+      // A creator's INGREDIENT namespace.
+      "edit-requests/u_other/a1/raw.mp4",
+      // Traversal out of a legitimate-looking prefix.
+      `${editDeliveryPrefix(created.editRequestId)}../../videos/u_other/x.mp4`,
+      // Absolute path.
+      `/${editDeliveryPrefix(created.editRequestId)}cut.mp4`,
+      // The prefix itself, naming no object.
+      editDeliveryPrefix(created.editRequestId),
+    ];
+
+    for (const assetPath of escapes) {
+      const res = await deliverEditRequest(created.editRequestId, "ed_1", ORG_A, {
+        assetPath,
+      });
+      expect(res.ok, `expected refusal for ${assetPath}`).toBe(false);
+      expect((res as { status: number }).status).toBe(400);
+    }
+
+    // STATE assertion: nothing moved, and no editor was ever paid for it.
+    const row = fake.editRequests.get(created.editRequestId)!;
+    expect(row.status).toBe(EDIT_REQUEST_STATUS.CLAIMED);
+    expect(row.deliveredAssetPath).toBeNull();
+    expect(fake.editorEarnings.size).toBe(0);
+
+    // Positive control: the SAME editor, on the SAME request, with a key inside
+    // the namespace — so the refusals above are about the path, not the caller.
+    const good = await deliverEditRequest(created.editRequestId, "ed_1", ORG_A, {
+      assetPath: deliveryPath(created.editRequestId),
+    });
+    expect(good.ok).toBe(true);
   });
 
   it("refuses a delivery with no finished asset", async () => {
@@ -671,7 +736,7 @@ describe("Q14 — timeouts, return-to-pool, and IDEMPOTENT refunds", () => {
     fake.seedEditor("ed_1", { brandId: ORG_A });
     await claimEditRequest(created.editRequestId, "ed_1", ORG_A);
     await deliverEditRequest(created.editRequestId, "ed_1", ORG_A, {
-      assetPath: "out/cut.mp4",
+      assetPath: deliveryPath(created.editRequestId),
     });
 
     const wayLater = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);

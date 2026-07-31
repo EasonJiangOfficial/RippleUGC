@@ -1,0 +1,371 @@
+/**
+ * Q12.4 — THE TWO-WAY NOTIFICATIONS, AND THE THREE BOUNDS ON THE FAN-OUT.
+ *
+ * Owner, verbatim: "the creator and also the editor should get notified when
+ * they get videos and stuff and when the editing is done."
+ *
+ * ═══ WHAT IS ASSERTED, AND WHY IT IS NOT VACUOUS ═══════════════════════════
+ * Two of these properties genuinely can only be observed through the transport,
+ * so `createNotification` is the ONE thing mocked — and it is mocked as an
+ * INSTRUMENT (it records recipients, measures peak concurrency, and can be made
+ * to throw), not as a rubber stamp. The recipient SET is asserted as a set of
+ * ids derived from real `EditorProfile` / `BrandTeamMember` rows in the fake, so
+ * loosening the scope predicate changes the assertion; the failure-isolation
+ * test asserts LEDGER STATE after every notification throws, which no spy count
+ * could tell you.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createFakeMarketplacePrisma } from "@/lib/editor/__tests__/fake-marketplace-prisma";
+
+const fake = createFakeMarketplacePrisma();
+
+vi.mock("@/lib/prisma", () => ({
+  get prisma() {
+    return fake.client;
+  },
+}));
+
+/**
+ * The instrumented transport. `calls` is the evidence for the recipient set;
+ * `peakInFlight` is the evidence for the concurrency bound; `mode` lets a test
+ * make every write fail without touching production code.
+ */
+const notify = vi.hoisted(() => {
+  const state = {
+    calls: [] as Array<{
+      userId: string;
+      type: string;
+      title: string;
+      body: string;
+      linkUrl?: string;
+      dedupeKey?: string;
+      skipEmail?: boolean;
+    }>,
+    peakInFlight: 0,
+    inFlight: 0,
+    mode: "ok" as "ok" | "throw" | "fail" | "hang",
+    delayMs: 0,
+  };
+  return state;
+});
+
+vi.mock("@/lib/notification-service", () => ({
+  createNotification: vi.fn(async (params: Record<string, unknown>) => {
+    notify.calls.push(params as never);
+    notify.inFlight += 1;
+    notify.peakInFlight = Math.max(notify.peakInFlight, notify.inFlight);
+    try {
+      if (notify.delayMs > 0) {
+        await new Promise((r) => setTimeout(r, notify.delayMs));
+      }
+      if (notify.mode === "throw") throw new Error("notification transport down");
+      if (notify.mode === "fail") return { ok: false, error: "write failed" };
+      if (notify.mode === "hang") {
+        await new Promise(() => {
+          /* never resolves — the deadline must win */
+        });
+      }
+      return { ok: true, notificationId: `n_${notify.calls.length}` };
+    } finally {
+      notify.inFlight -= 1;
+    }
+  }),
+}));
+
+import {
+  EDITOR_FANOUT_CONCURRENCY,
+  EDITOR_FANOUT_DEADLINE_MS,
+  EDITOR_FANOUT_MAX_RECIPIENTS,
+  EDITOR_MARKETPLACE_PATH,
+  notifyCreatorRequestCancelled,
+  notifyEditorClaimConfirmed,
+  notifyEditorsRequestAvailable,
+} from "@/lib/editor/notifications";
+import {
+  EDIT_REQUEST_REF_TYPE,
+  EDIT_REQUEST_STATUS,
+  claimEditRequest,
+  createEditRequest,
+} from "@/lib/editor/requests";
+
+const CREATOR = "u_creator";
+const ORG_A = "org_a";
+const ORG_B = "org_b";
+
+async function seedFundedCreator(brandId: string | null = ORG_A) {
+  fake.seedUser({ id: CREATOR, plan: "MAX", brandId });
+  await fake.seedCredits(CREATOR, 100);
+}
+
+async function submitRequest(brandId: string | null = ORG_A) {
+  const res = await createEditRequest({
+    creatorUserId: CREATOR,
+    plan: "MAX",
+    referenceVideoId: "https://www.tiktok.com/@ref/video/1",
+    brandId,
+    title: "Gym bag essentials",
+  });
+  if (!res.ok) throw new Error(`setup failed: ${res.reason}`);
+  return res;
+}
+
+const recipientsOfType = (type: string) =>
+  notify.calls.filter((c) => c.type === type).map((c) => c.userId).sort();
+
+beforeEach(() => {
+  fake.reset();
+  vi.clearAllMocks();
+  notify.calls = [];
+  notify.peakInFlight = 0;
+  notify.inFlight = 0;
+  notify.mode = "ok";
+  notify.delayMs = 0;
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("the recipient set — exactly the editors who could take the job", () => {
+  it("global editors + the org's ACTIVE brand seats, and nobody else", async () => {
+    await seedFundedCreator(ORG_A);
+
+    fake.seedEditor("ed_global", { globalScope: true });
+    fake.seedEditor("ed_brand_a", { brandId: ORG_A });
+    // ── The four populations that must NOT be notified. ──────────────────
+    fake.seedEditor("ed_brand_b", { brandId: ORG_B }); // another org
+    fake.seedEditor("ed_inactive_global", { globalScope: true, active: false });
+    fake.seedEditor("ed_inactive_brand", { brandId: ORG_A, active: false });
+    // A team seat with NO EditorProfile at all — Q15 makes marketplace access
+    // an admin grant, so a legacy per-creator editor is not spammed.
+    fake.teamMembers.set("btm_legacy", {
+      id: "btm_legacy",
+      brandId: ORG_A,
+      userId: "ed_legacy_no_profile",
+      role: "EDITOR",
+      invitedAt: new Date(),
+    });
+
+    await submitRequest(ORG_A);
+
+    expect(recipientsOfType("EDITOR_REQUEST_AVAILABLE")).toEqual([
+      "ed_brand_a",
+      "ed_global",
+    ]);
+  });
+
+  it("a BRAND-NULL (own-content) request reaches global editors only", async () => {
+    await seedFundedCreator(null);
+    fake.seedEditor("ed_global", { globalScope: true });
+    fake.seedEditor("ed_brand_a", { brandId: ORG_A });
+
+    await submitRequest(null);
+
+    // No org ⇒ no brand seats to include. A brand editor must NOT start seeing
+    // every own-content request on the platform.
+    expect(recipientsOfType("EDITOR_REQUEST_AVAILABLE")).toEqual(["ed_global"]);
+  });
+
+  it("an editor holding BOTH a brand seat and global scope is notified ONCE", async () => {
+    await seedFundedCreator(ORG_A);
+    fake.seedEditor("ed_both", { brandId: ORG_A, globalScope: true });
+
+    await submitRequest(ORG_A);
+
+    expect(recipientsOfType("EDITOR_REQUEST_AVAILABLE")).toEqual(["ed_both"]);
+  });
+
+  it("every editor message is in-app ONLY — email is out of scope this wave", async () => {
+    await seedFundedCreator(ORG_A);
+    fake.seedEditor("ed_global", { globalScope: true });
+    const created = await submitRequest(ORG_A);
+    await claimEditRequest(created.editRequestId, "ed_global", null);
+    await notifyCreatorRequestCancelled("er_x", CREATOR, 4);
+
+    expect(notify.calls.length).toBeGreaterThan(0);
+    for (const call of notify.calls) {
+      expect(call.skipEmail, `type=${call.type}`).toBe(true);
+    }
+  });
+
+  it("editor notifications deep-link to the marketplace page that exists", async () => {
+    await seedFundedCreator(ORG_A);
+    fake.seedEditor("ed_global", { globalScope: true });
+    const created = await submitRequest(ORG_A);
+    await claimEditRequest(created.editRequestId, "ed_global", null);
+
+    const editorCalls = notify.calls.filter((c) => c.type.startsWith("EDITOR_"));
+    expect(editorCalls.length).toBe(2);
+    for (const call of editorCalls) {
+      expect(call.linkUrl).toBe(EDITOR_MARKETPLACE_PATH);
+    }
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("the fan-out is BOUNDED", () => {
+  it("caps the recipient list and reports it as truncated", async () => {
+    const over = EDITOR_FANOUT_MAX_RECIPIENTS + 25;
+    for (let i = 0; i < over; i += 1) {
+      fake.seedEditor(`ed_${i}`, { globalScope: true });
+    }
+
+    const res = await notifyEditorsRequestAvailable("er_1", null, "A job");
+
+    expect(res.truncated).toBe(true);
+    expect(res.attempted).toBe(EDITOR_FANOUT_MAX_RECIPIENTS);
+    expect(notify.calls).toHaveLength(EDITOR_FANOUT_MAX_RECIPIENTS);
+  });
+
+  it("never has more than EDITOR_FANOUT_CONCURRENCY writes in flight", async () => {
+    for (let i = 0; i < 40; i += 1) {
+      fake.seedEditor(`ed_${i}`, { globalScope: true });
+    }
+    // A real await inside each write, so overlapping calls actually overlap —
+    // without it every call would resolve before the next began and the peak
+    // would be 1 no matter how broken the batching was.
+    notify.delayMs = 2;
+
+    await notifyEditorsRequestAvailable("er_1", null, "A job");
+
+    expect(notify.calls).toHaveLength(40);
+    expect(notify.peakInFlight).toBeGreaterThan(1);
+    expect(notify.peakInFlight).toBeLessThanOrEqual(EDITOR_FANOUT_CONCURRENCY);
+  });
+
+  it("a hung transport is abandoned at the deadline instead of blocking forever", async () => {
+    for (let i = 0; i < 16; i += 1) {
+      fake.seedEditor(`ed_${i}`, { globalScope: true });
+    }
+    notify.mode = "hang";
+
+    const startedAt = Date.now();
+    const res = await notifyEditorsRequestAvailable("er_1", null, "A job");
+    const elapsed = Date.now() - startedAt;
+
+    expect(res.timedOut).toBe(true);
+    // Bounded by the deadline (plus scheduling slack), NOT unbounded.
+    expect(elapsed).toBeLessThan(EDITOR_FANOUT_DEADLINE_MS * 2);
+    // Only the FIRST chunk was ever dispatched — the rest were never started.
+    expect(notify.calls.length).toBeLessThanOrEqual(EDITOR_FANOUT_CONCURRENCY);
+  }, 20_000);
+
+  it("dedupes per (request, editor) so a Q14 re-offer cannot spam", async () => {
+    fake.seedEditor("ed_1", { globalScope: true });
+    await notifyEditorsRequestAvailable("er_1", null, "A job");
+    await notifyEditorsRequestAvailable("er_1", null, "A job re-opened");
+
+    const keys = notify.calls.map((c) => c.dedupeKey);
+    expect(keys).toEqual([
+      "editor-request-available:er_1:ed_1",
+      "editor-request-available:er_1:ed_1",
+    ]);
+    // Same key twice ⇒ the notification layer's @unique collapses the second.
+    expect(new Set(keys).size).toBe(1);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("a notification can NEVER roll back or fail the request", () => {
+  it("every notification THROWING still commits and charges the request", async () => {
+    await seedFundedCreator(ORG_A);
+    fake.seedEditor("ed_global", { globalScope: true });
+    notify.mode = "throw";
+
+    const created = await createEditRequest({
+      creatorUserId: CREATOR,
+      plan: "MAX",
+      referenceVideoId: "https://www.tiktok.com/@ref/video/1",
+      brandId: ORG_A,
+      title: "Gym bag essentials",
+    });
+
+    // ── STATE, not a spy: the row exists and the LEDGER holds the debit. ───
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    expect(created.creditsCharged).toBe(4);
+
+    const row = fake.editRequests.get(created.editRequestId)!;
+    expect(row.status).toBe(EDIT_REQUEST_STATUS.AVAILABLE);
+
+    const ledger = fake.ledgerFor(EDIT_REQUEST_REF_TYPE, created.editRequestId);
+    expect(ledger).toHaveLength(1);
+    expect(ledger[0].type).toBe("DEBIT");
+    expect(ledger[0].amountCredits).toBe(-4);
+  });
+
+  it("a THROWING claim confirmation still leaves the claim won", async () => {
+    await seedFundedCreator(ORG_A);
+    fake.seedEditor("ed_1", { brandId: ORG_A });
+    const created = await submitRequest(ORG_A);
+
+    notify.mode = "throw";
+    const claim = await claimEditRequest(created.editRequestId, "ed_1", ORG_A);
+
+    expect(claim.ok).toBe(true);
+    const row = fake.editRequests.get(created.editRequestId)!;
+    expect(row.status).toBe(EDIT_REQUEST_STATUS.CLAIMED);
+    expect(row.editorUserId).toBe("ed_1");
+  });
+
+  it("a failing transport is REPORTED, not swallowed into a false success", async () => {
+    fake.seedEditor("ed_1", { globalScope: true });
+    fake.seedEditor("ed_2", { globalScope: true });
+    notify.mode = "fail";
+
+    const res = await notifyEditorsRequestAvailable("er_1", null, "A job");
+
+    expect(res.attempted).toBe(2);
+    expect(res.delivered).toBe(0);
+    expect(res.failed).toBe(2);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("the claim CONFIRMATION goes to the winner, and only the winner", () => {
+  it("exactly one editor is confirmed after a two-way race", async () => {
+    await seedFundedCreator(ORG_A);
+    const created = await submitRequest(ORG_A);
+    fake.seedEditor("ed_1", { brandId: ORG_A });
+    fake.seedEditor("ed_2", { brandId: ORG_A });
+    notify.calls = [];
+
+    const [a, b] = await Promise.all([
+      claimEditRequest(created.editRequestId, "ed_1", ORG_A),
+      claimEditRequest(created.editRequestId, "ed_2", ORG_A),
+    ]);
+
+    const winner = [a, b].find((r) => r.ok);
+    expect(winner).toBeDefined();
+
+    const confirmed = recipientsOfType("EDITOR_REQUEST_CLAIMED");
+    expect(confirmed).toHaveLength(1);
+    // …and it is the editor who actually holds the row.
+    expect(confirmed[0]).toBe(fake.editRequests.get(created.editRequestId)!.editorUserId);
+  });
+
+  it("returns false rather than throwing when the request is gone", async () => {
+    await expect(
+      notifyEditorClaimConfirmed("er_missing", "ed_1"),
+    ).resolves.toBe(false);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("Q14 — the two cancellation causes produce two different messages", () => {
+  it("CLAIM_TIMEOUT and DELIVERY_TIMEOUT do not share a title or a body", async () => {
+    await notifyCreatorRequestCancelled("er_1", CREATOR, 4, "CLAIM_TIMEOUT");
+    await notifyCreatorRequestCancelled("er_2", CREATOR, 4, "DELIVERY_TIMEOUT");
+
+    const [unclaimed, undelivered] = notify.calls;
+    expect(unclaimed.title).not.toBe(undelivered.title);
+    expect(unclaimed.body).not.toBe(undelivered.body);
+    expect(unclaimed.body).toContain("No editor picked this up");
+    expect(undelivered.body).toContain("didn't deliver in time");
+    // Both still say what happened to the money.
+    expect(unclaimed.body).toContain("4 credits");
+    expect(undelivered.body).toContain("4 credits");
+  });
+
+  it("a non-metered creator is told it was cancelled WITHOUT a credit figure", async () => {
+    await notifyCreatorRequestCancelled("er_1", CREATOR, 0, "CLAIM_TIMEOUT");
+    expect(notify.calls[0].body).not.toContain("credit");
+  });
+});

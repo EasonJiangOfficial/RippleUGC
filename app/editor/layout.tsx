@@ -24,7 +24,13 @@
 import { useEffect, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { LayoutDashboard, LayoutGrid, ListChecks, UserCog } from "lucide-react";
+import {
+  LayoutDashboard,
+  LayoutGrid,
+  ListChecks,
+  Store,
+  UserCog,
+} from "lucide-react";
 import {
   AccessCheckFailedCard,
   VerifyingAccessScreen,
@@ -44,6 +50,11 @@ const EDITOR_HOME = "/editor/dashboard";
 
 const EDITOR_NAV = [
   { name: "Dashboard", href: EDITOR_HOME, icon: LayoutDashboard },
+  // Q12 marketplace. Deliberately a SEPARATE entry from "Queue": Queue is the
+  // ULTRA EditTask pool (planner-minted, Drive-delivered, money-free);
+  // Marketplace is the charged EditRequest pool with Q14 refund timers. Same
+  // verb, different subsystems — see app/editor/marketplace/page.tsx.
+  { name: "Marketplace", href: "/editor/marketplace", icon: Store },
   { name: "Queue", href: "/editor/queue", icon: ListChecks },
   { name: "Overall", href: "/editor/overall", icon: LayoutGrid },
 ] as const;

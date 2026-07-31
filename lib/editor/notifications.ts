@@ -1,0 +1,369 @@
+/**
+ * lib/editor/notifications.ts — THE Q12.4 TWO-WAY NOTIFICATIONS.
+ *
+ * Owner spec Q12.4, verbatim: "the creator and also the editor should get
+ * notified when they get videos and stuff and when the editing is done."
+ *
+ * Four messages, in-app only:
+ *   1. EDITOR_REQUEST_AVAILABLE — fanned out to every editor in scope when a
+ *      request enters the pool (and again when the Q14 sweep re-offers one).
+ *   2. EDITOR_REQUEST_CLAIMED   — to the editor who WON the claim race. This is
+ *      the claim CONFIRMATION: after a race, "I clicked and the row vanished for
+ *      everyone else" is exactly the moment a person needs to be told which of
+ *      the two of them actually got the job.
+ *   3. EDIT_REQUEST_DELIVERED   — to the creator, "your edit is ready".
+ *   4. EDIT_REQUEST_CANCELLED   — to the creator, on either Q14 timeout.
+ *
+ * ═══ EMAIL IS OUT OF SCOPE THIS WAVE — AND THAT IS ENFORCED, NOT ASSUMED ═══
+ * Every call below passes `skipEmail: true`. `createNotification`'s DEFAULT is
+ * to enqueue an email (lib/notification-service.ts:172), so "we didn't build the
+ * email" would NOT have meant "no email is sent" — it would have meant an
+ * unreviewed email template going out to every editor on every request, plus a
+ * `User.findUnique` and an outbox write per recipient inside the creator's
+ * request. Opting out is therefore both the scope-correct and the latency-correct
+ * choice. ⚠️ FOLLOW-UP: an editor-facing "new job" email and a creator-facing
+ * "your edit is ready" email are unbuilt. See the unit report.
+ *
+ * ═══ THE FAN-OUT IS BOUNDED THREE WAYS, AND CANNOT FAIL A REQUEST ══════════
+ * Q12.2 sends a request to ALL editors, and `createEditRequest` charges the
+ * creator 4 credits. An unbounded `Promise.all` over the editor population would
+ * therefore put an O(editors) burst of DB writes on the critical path of a PAID
+ * request — the exact shape that turns a growing marketplace into a slow, then
+ * failing, submit button.
+ *
+ *   1. RECIPIENT CAP  — at most `EDITOR_FANOUT_MAX_RECIPIENTS` editors are
+ *      notified per request. Beyond that the fan-out reports `truncated` rather
+ *      than growing without limit.
+ *   2. CONCURRENCY CAP — writes go out in chunks of `EDITOR_FANOUT_CONCURRENCY`,
+ *      never all at once. 200 simultaneous writes would exhaust the Prisma
+ *      connection pool and stall UNRELATED queries in the same process; 8 at a
+ *      time cannot.
+ *   3. WALL-CLOCK DEADLINE — the whole fan-out is abandoned after
+ *      `EDITOR_FANOUT_DEADLINE_MS`. Bounding the rounds is not enough on its own:
+ *      one hung write would otherwise hold the request open indefinitely.
+ *
+ * ═══ INLINE-vs-DEFERRED: DELIBERATELY INLINE, AND WHY ══════════════════════
+ * These run INLINE (awaited after the transaction commits), not fire-and-forget.
+ * A bare `void notify()` in a Next.js route handler is not "deferred" — it is
+ * "maybe never": the serverless invocation can be frozen the moment the response
+ * is written, so the writes silently vanish, and they vanish MOST OFTEN under
+ * load, which is when the notification matters. Since the three bounds above cap
+ * the added latency at a known ceiling, awaiting a bounded fan-out is strictly
+ * better than firing an unbounded one into a process that may not survive.
+ *
+ * A real deferral would need a durable queue (the `Outbox`/worker rail). That is
+ * the right long-term home and is flagged as a follow-up — but it is a new
+ * transport, not something to smuggle in behind a `void`.
+ *
+ * ═══ FAILURE MODE: A NOTIFICATION CAN NEVER ROLL BACK A REQUEST ════════════
+ * Structurally, not by convention:
+ *   - every call site invokes these AFTER its `$transaction` has committed, so
+ *     there is no open transaction left to roll back;
+ *   - `createNotification` is already best-effort (it returns `ok: false`, it
+ *     does not throw) and each call is additionally `.catch()`-ed;
+ *   - each function here returns a RESULT and never throws — `runBounded` has no
+ *     rejecting path.
+ * `lib/editor/__tests__/marketplace-notifications.test.ts` proves it by making
+ * every notification write throw and asserting the request still commits, is
+ * still charged, and is still claimable.
+ *
+ * lib-only + WORKER-SAFE: Prisma + lib/notification-service only. The Q14 sweep
+ * runs in the Railway worker and re-offers requests through here, so this module
+ * must never import next/*, next-auth, or lib/plan.ts.
+ */
+import { prisma } from "@/lib/prisma";
+import { createNotification } from "@/lib/notification-service";
+import { editorsInScopeForRequest } from "@/lib/editor/scope";
+
+/**
+ * The deep link every editor-facing marketplace notification points at.
+ * Single constant so the notification and the page can never drift — a dead
+ * notification link is worse than no notification.
+ */
+export const EDITOR_MARKETPLACE_PATH = "/editor/marketplace";
+
+/** Where a creator lands from a request notification. */
+export const CREATOR_EDITING_PATH = "/editing";
+
+/**
+ * ⚠️ ALL THREE ARE BOUNDS, NOT TUNING KNOBS. Raising one without re-reading the
+ * docblock above re-opens the failure it closes.
+ */
+export const EDITOR_FANOUT_MAX_RECIPIENTS = 200;
+export const EDITOR_FANOUT_CONCURRENCY = 8;
+export const EDITOR_FANOUT_DEADLINE_MS = 3_000;
+
+export interface EditorFanoutResult {
+  /** Recipients we actually tried to write, after the cap. */
+  readonly attempted: number;
+  /** Writes that reported success (a dedupe counts as success — it means the
+   *  editor has already been told). */
+  readonly delivered: number;
+  /** Writes that failed or threw. Reported, never fatal. */
+  readonly failed: number;
+  /** TRUE ⇒ more editors were in scope than the cap allows. */
+  readonly truncated: boolean;
+  /** TRUE ⇒ the wall-clock deadline stopped the fan-out early. */
+  readonly timedOut: boolean;
+}
+
+const EMPTY_FANOUT: EditorFanoutResult = Object.freeze({
+  attempted: 0,
+  delivered: 0,
+  failed: 0,
+  truncated: false,
+  timedOut: false,
+});
+
+/**
+ * Run `task` over `items` in bounded chunks, under a wall-clock deadline.
+ *
+ * NEVER REJECTS. A task that throws is counted as a failure; a deadline that
+ * expires stops further chunks and marks the run `timedOut`. In-flight writes
+ * from the abandoned chunk are not cancelled (a DB write cannot be) — we simply
+ * stop WAITING for them, which is the property the caller needs.
+ */
+async function runBounded<T>(
+  items: readonly T[],
+  task: (item: T) => Promise<boolean>,
+  opts: { concurrency: number; deadlineMs: number },
+): Promise<{ delivered: number; failed: number; timedOut: boolean }> {
+  let delivered = 0;
+  let failed = 0;
+  let timedOut = false;
+  const startedAt = Date.now();
+
+  for (let i = 0; i < items.length; i += opts.concurrency) {
+    const remaining = opts.deadlineMs - (Date.now() - startedAt);
+    if (remaining <= 0) {
+      timedOut = true;
+      break;
+    }
+
+    const chunk = items.slice(i, i + opts.concurrency);
+    const chunkRun = Promise.all(
+      chunk.map(async (item) => {
+        try {
+          return await task(item);
+        } catch {
+          return false;
+        }
+      }),
+    );
+
+    // The deadline race. The timer is ALWAYS cleared — a dangling timer is the
+    // teardown-error class that makes a green suite exit 1.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), remaining);
+    });
+
+    let outcome: boolean[] | null;
+    try {
+      outcome = await Promise.race([chunkRun, deadline]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+
+    if (outcome === null) {
+      timedOut = true;
+      // Do not let the abandoned chunk surface as an unhandled rejection.
+      void chunkRun.catch(() => {});
+      break;
+    }
+
+    for (const ok of outcome) {
+      if (ok) delivered += 1;
+      else failed += 1;
+    }
+  }
+
+  return { delivered, failed, timedOut };
+}
+
+/**
+ * Q12.4 + Q12.2 — "The video is sent to all the editors."
+ *
+ * ═══ THE RECIPIENT SET ═════════════════════════════════════════════════════
+ * Exactly `editorsInScopeForRequest(brandId)` (lib/editor/scope.ts): every
+ * ACTIVE GLOBAL editor, plus the request org's brand editor seats that also hold
+ * an ACTIVE `EditorProfile`. That is the SAME population the pool READ and the
+ * claim CAS admit — so nobody is ever notified about work they cannot take, and
+ * nobody who can take it is left uninformed. Deriving a second, looser recipient
+ * list here is the bug this deliberately does not have.
+ *
+ * Inactive and unprovisioned editors are NOT recipients: marketplace
+ * participation is an admin grant (Q15), so a legacy per-creator editor who was
+ * never provisioned is not spammed.
+ */
+export async function notifyEditorsRequestAvailable(
+  editRequestId: string,
+  brandId: string | null,
+  label: string,
+): Promise<EditorFanoutResult> {
+  let recipients: string[];
+  try {
+    recipients = await editorsInScopeForRequest(brandId);
+  } catch {
+    // Even resolving the audience must not be able to fail a paid request.
+    return EMPTY_FANOUT;
+  }
+
+  const truncated = recipients.length > EDITOR_FANOUT_MAX_RECIPIENTS;
+  const targets = truncated
+    ? recipients.slice(0, EDITOR_FANOUT_MAX_RECIPIENTS)
+    : recipients;
+
+  const body = truncate(label, 140);
+  const { delivered, failed, timedOut } = await runBounded(
+    targets,
+    async (userId) => {
+      const res = await createNotification({
+        userId,
+        type: "EDITOR_REQUEST_AVAILABLE",
+        title: "New edit request available",
+        body,
+        linkUrl: EDITOR_MARKETPLACE_PATH,
+        // Per (request, editor) — a re-offer after a Q14 return-to-pool can
+        // never spam the same editor twice for the same request.
+        dedupeKey: `editor-request-available:${editRequestId}:${userId}`,
+        skipEmail: true,
+      });
+      return res.ok;
+    },
+    {
+      concurrency: EDITOR_FANOUT_CONCURRENCY,
+      deadlineMs: EDITOR_FANOUT_DEADLINE_MS,
+    },
+  );
+
+  return { attempted: targets.length, delivered, failed, truncated, timedOut };
+}
+
+/**
+ * Q12.4 — the CLAIM CONFIRMATION, to the winner of the race.
+ *
+ * Q12.2 makes claiming a race that exactly one editor wins. The loser is told
+ * synchronously (409, on screen). The WINNER needs the durable half: an inbox
+ * row that says the job is theirs, with a link to it — because the pool row they
+ * clicked has by then moved out of the "available" list entirely.
+ */
+export async function notifyEditorClaimConfirmed(
+  editRequestId: string,
+  editorUserId: string,
+): Promise<boolean> {
+  try {
+    const row = await prisma.editRequest.findUnique({
+      where: { id: editRequestId },
+      select: { title: true, caption: true, deliveryDeadlineAt: true },
+    });
+    // No row ⇒ nothing to confirm. Sending "you claimed this" for a request that
+    // does not exist would produce an inbox item whose link goes nowhere.
+    if (!row) return false;
+    const label = row.title || row.caption || "an edit request";
+    const due = row.deliveryDeadlineAt
+      ? ` Deliver it by ${formatDeadline(row.deliveryDeadlineAt)}.`
+      : "";
+    const res = await createNotification({
+      userId: editorUserId,
+      type: "EDITOR_REQUEST_CLAIMED",
+      title: "You claimed this edit",
+      body: truncate(`${label} is yours to edit.${due}`, 200),
+      linkUrl: EDITOR_MARKETPLACE_PATH,
+      dedupeKey: `editor-request-claimed:${editRequestId}:${editorUserId}`,
+      skipEmail: true,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Q12.4's creator half — "notified... when the editing is done."
+ *
+ * This did not exist anywhere in the repo before the marketplace: every
+ * `EDITOR_*` notification type was editor-directed and the ULTRA pool's submit
+ * path sent nothing at all.
+ */
+export async function notifyCreatorRequestDelivered(
+  editRequestId: string,
+): Promise<boolean> {
+  try {
+    const row = await prisma.editRequest.findUnique({
+      where: { id: editRequestId },
+      select: { creatorUserId: true, title: true, caption: true },
+    });
+    if (!row) return false;
+    const res = await createNotification({
+      userId: row.creatorUserId,
+      type: "EDIT_REQUEST_DELIVERED",
+      title: "Your edited video is ready",
+      body: truncate(
+        row.title || row.caption || "Your edit request has been delivered.",
+        140,
+      ),
+      linkUrl: CREATOR_EDITING_PATH,
+      dedupeKey: `edit-request-delivered:${editRequestId}`,
+      skipEmail: true,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Q14 — the request was cancelled on timeout and the credits went back.
+ *
+ * ⚠️ THE TWO TIMEOUT OUTCOMES GET DIFFERENT COPY. "Nobody claimed it" and "an
+ * editor took it and never delivered" are different events with different
+ * implications for whether the creator should try again, and collapsing them
+ * into one message is the same mistake the UI is required not to make.
+ */
+export async function notifyCreatorRequestCancelled(
+  editRequestId: string,
+  creatorUserId: string,
+  refundedCredits: number,
+  cause: "CLAIM_TIMEOUT" | "DELIVERY_TIMEOUT" = "CLAIM_TIMEOUT",
+): Promise<boolean> {
+  const refundClause =
+    refundedCredits > 0
+      ? ` ${refundedCredits} credit${refundedCredits === 1 ? "" : "s"} went back to your balance.`
+      : "";
+  const body =
+    cause === "DELIVERY_TIMEOUT"
+      ? `The editor who claimed this didn't deliver in time, so it was cancelled.${refundClause}`
+      : `No editor picked this up in time, so it was cancelled.${refundClause}`;
+
+  try {
+    const res = await createNotification({
+      userId: creatorUserId,
+      type: "EDIT_REQUEST_CANCELLED",
+      title:
+        cause === "DELIVERY_TIMEOUT"
+          ? "Edit request cancelled — editor didn't deliver"
+          : "Edit request cancelled — nobody claimed it",
+      body,
+      linkUrl: CREATOR_EDITING_PATH,
+      dedupeKey: `edit-request-cancelled:${editRequestId}`,
+      skipEmail: true,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+function truncate(value: string, max: number): string {
+  const s = value.trim();
+  return s.length <= max ? s : `${s.slice(0, max - 1)}…`;
+}
+
+function formatDeadline(d: Date): string {
+  try {
+    return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  } catch {
+    return d.toISOString().slice(0, 10);
+  }
+}
