@@ -153,8 +153,14 @@ export default function PublicReviewPage({
   const { token } = use(params);
 
   const [state, setState] = useState<LoadState>({ kind: "LOADING" });
+  /**
+   * The OPTIONAL note, shared by both decisions. It is deliberately NOT behind
+   * a "leave feedback" mode any more: hiding it made writing a note an
+   * alternative to deciding, which is exactly the coupling the owner asked us
+   * to break. Now the reviewer sees one text box and two buttons, and the note
+   * rides along with whichever button they press.
+   */
   const [feedback, setFeedback] = useState("");
-  const [showFeedback, setShowFeedback] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -185,7 +191,7 @@ export default function PublicReviewPage({
 
   /** POST an action, then re-render from the SERVER's view of the status. */
   const act = useCallback(
-    async (action: "approve" | "deny" | "feedback") => {
+    async (action: "approve" | "deny") => {
       setSubmitting(true);
       setActionError(null);
       try {
@@ -194,10 +200,12 @@ export default function PublicReviewPage({
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body:
-              action === "feedback"
-                ? JSON.stringify({ feedback })
-                : JSON.stringify({}),
+            // The SAME optional field on both endpoints. A blank box sends
+            // nothing, which both routes treat as "no note" — so an approval
+            // with no feedback is byte-identical to the pre-2026-07-30 request.
+            body: JSON.stringify(
+              feedback.trim() ? { feedback: feedback.trim() } : {},
+            ),
           },
         );
         if (!res.ok) {
@@ -219,7 +227,6 @@ export default function PublicReviewPage({
         // including an idempotent replay (applied: false).
         void data;
         await load();
-        setShowFeedback(false);
       } catch {
         setActionError("Something went wrong. Please try again.");
       } finally {
@@ -368,12 +375,29 @@ export default function PublicReviewPage({
         {/* ── Outcome / actions ─────────────────────────────────────────── */}
         <section className="mt-5">
           {review.status === "APPROVED" && (
-            <MessageCard
-              tone="success"
-              icon={<CheckCircle2 className="h-7 w-7" />}
-              title="Approved"
-              body="Thanks — this video has been approved and is scheduled to publish. Nothing else is needed from you."
-            />
+            <>
+              <MessageCard
+                tone="success"
+                icon={<CheckCircle2 className="h-7 w-7" />}
+                title="Approved"
+                body="Thanks — this video has been approved and is scheduled to publish. Nothing else is needed from you."
+              />
+              {/* An APPROVAL can now carry a note, so a revisit has to show it
+                  back — otherwise the reviewer has no way to confirm the thing
+                  they wrote actually went anywhere. Echoed from
+                  `submittedFeedback`, which is gated on this decision having
+                  come through THIS link (see toPublicReviewView). */}
+              {review.submittedFeedback && (
+                <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                    Your note to the creator
+                  </h2>
+                  <blockquote className="mt-2 whitespace-pre-wrap rounded-lg border-l-2 border-amber-300 bg-amber-50 px-3 py-2 text-sm text-slate-700 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-slate-300">
+                    {review.submittedFeedback}
+                  </blockquote>
+                </div>
+              )}
+            </>
           )}
 
           {/* ── SCHEDULED, but NOBODY approved it — the honest status for the
@@ -395,6 +419,30 @@ export default function PublicReviewPage({
               icon={<CalendarClock className="h-7 w-7" />}
               title="Scheduled — no approval needed"
               body="This video didn't require review before publishing, so it's on its way as scheduled. Nothing else is needed from you."
+            />
+          )}
+
+          {/* ── NO APPROVAL NEEDED, and we will NOT claim it is moving ──────
+              The sibling of the card above, minus one sentence — and that
+              missing sentence is the whole point. "so it's on its way as
+              scheduled" was measured false for 4 of 64 live links: past due,
+              never enqueued, one ~14 hours overdue (the owner's own row, which
+              is how this surfaced). This card keeps only what is provable —
+              the campaign required no review, so there is nothing for the
+              reviewer to do — and says nothing about WHEN it publishes.
+
+              It deliberately does not explain the stall. An anonymous reviewer
+              cannot act on "stuck in the queue" and has no business reading our
+              operational state; failing honest here means saying less. Same
+              neutral tone and calendar icon as its in-flight sibling, because
+              to the reviewer these are the same situation — nothing is being
+              asked of them. */}
+          {review.status === "NO_APPROVAL_NEEDED" && (
+            <MessageCard
+              tone="neutral"
+              icon={<CalendarClock className="h-7 w-7" />}
+              title="No approval needed"
+              body="This video didn't require review before publishing, so there's nothing needed from you."
             />
           )}
 
@@ -466,92 +514,69 @@ export default function PublicReviewPage({
                 </p>
               )}
 
-              {!showFeedback ? (
-                /* ── APPROVE / DENY, the owner's two verbs ────────────────
-                   Approve is the affirmative and gets the solid colour; Deny
-                   is equally reachable but styled as the destructive
-                   secondary, because it is the one that stops a creator's
-                   video going out. "Request changes" sits underneath as the
-                   softer third option — a denial WITH a reason — so a reviewer
-                   who has something specific to say is not forced to choose
-                   between a bare "no" and saying nothing. */
-                <div className="flex flex-col gap-3">
-                  <div className="flex flex-col gap-3 sm:flex-row">
-                    <button
-                      type="button"
-                      onClick={() => void act("approve")}
-                      disabled={submitting}
-                      className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {submitting ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <CheckCircle2 className="h-4 w-4" />
-                      )}
-                      Approve
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void act("deny")}
-                      disabled={submitting}
-                      className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-rose-300 bg-white px-5 py-3 text-sm font-semibold text-rose-700 transition hover:bg-rose-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 disabled:cursor-not-allowed disabled:opacity-60 dark:border-rose-500/40 dark:bg-slate-900 dark:text-rose-300 dark:hover:bg-rose-500/10"
-                    >
-                      <Ban className="h-4 w-4" />
-                      Deny
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowFeedback(true);
-                      setActionError(null);
-                    }}
-                    disabled={submitting}
-                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-400 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-                  >
-                    <MessageSquare className="h-4 w-4" />
-                    Deny with feedback
-                  </button>
-                </div>
-              ) : (
+              {/* ── ONE optional note, then the two decisions ──────────────
+                  The note is no longer a third button hiding a mode switch. It
+                  used to be "Deny with feedback", which made writing anything
+                  down an ALTERNATIVE to approving — so a reviewer who liked the
+                  video but had one suggestion had to either stay silent or
+                  reject work they were happy with. The owner's ruling:
+                  "feedback should not be tied to deny or approve status ... an
+                  additional thing that could be added on top".
+
+                  So: the box is always visible, always optional, and explicitly
+                  labelled as such. Whichever button is pressed carries whatever
+                  is in it. The button styling is unchanged — Approve keeps the
+                  solid affirmative, Deny the destructive secondary. */}
+              <div className="flex flex-col gap-4">
                 <div>
                   <label
                     htmlFor="review-feedback"
-                    className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+                    className="flex items-center gap-2 text-sm font-medium text-slate-700 dark:text-slate-300"
                   >
-                    What needs to change?
+                    <MessageSquare className="h-4 w-4 text-slate-400 dark:text-slate-500" />
+                    Feedback for the creator
+                    <span className="font-normal text-slate-400 dark:text-slate-500">
+                      (optional)
+                    </span>
                   </label>
                   <textarea
                     id="review-feedback"
                     value={feedback}
                     onChange={(e) => setFeedback(e.target.value)}
-                    rows={5}
+                    rows={4}
                     maxLength={1000}
-                    autoFocus
-                    placeholder="Share what you'd like the creator to adjust…"
-                    className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-200 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:ring-slate-700"
+                    disabled={submitting}
+                    placeholder="Anything you'd like the creator to know — with an approval or a denial."
+                    className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-200 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:ring-slate-700"
                   />
-                  <div className="mt-3 flex flex-col gap-2 sm:flex-row-reverse">
-                    <button
-                      type="button"
-                      onClick={() => void act("feedback")}
-                      disabled={submitting || feedback.trim().length === 0}
-                      className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white transition hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
-                    >
-                      {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-                      Send feedback
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowFeedback(false)}
-                      disabled={submitting}
-                      className="inline-flex flex-1 items-center justify-center rounded-xl border border-slate-300 px-5 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                    >
-                      Cancel
-                    </button>
-                  </div>
                 </div>
-              )}
+                <div className="flex flex-col gap-3 sm:flex-row">
+                  <button
+                    type="button"
+                    onClick={() => void act("approve")}
+                    disabled={submitting}
+                    data-testid="review-approve"
+                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {submitting ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="h-4 w-4" />
+                    )}
+                    Approve
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void act("deny")}
+                    disabled={submitting}
+                    data-testid="review-deny"
+                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-rose-300 bg-white px-5 py-3 text-sm font-semibold text-rose-700 transition hover:bg-rose-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 disabled:cursor-not-allowed disabled:opacity-60 dark:border-rose-500/40 dark:bg-slate-900 dark:text-rose-300 dark:hover:bg-rose-500/10"
+                  >
+                    <Ban className="h-4 w-4" />
+                    Deny
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </section>

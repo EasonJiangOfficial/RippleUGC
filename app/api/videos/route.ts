@@ -7,6 +7,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { deleteStorageObject } from "@/lib/storage";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { revokeReviewLinksForVideo } from "@/lib/review-link/token";
 
 export async function GET(_req: NextRequest) {
   const { userId, error } = await requireSession();
@@ -45,6 +46,23 @@ async function deleteHandler(req: NextRequest) {
     select: { id: true, storagePath: true, thumbnailPath: true },
   });
   if (!video) return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+  // ── REVOKE THE PUBLIC REVIEW LINKS FIRST ────────────────────────────────
+  // Owner-reported: deleting a video left its public review link live, still
+  // rendering the page with the video attached. `ScheduledPost.video` is
+  // `onDelete: Cascade`, so the happy path takes the post row and its token
+  // with it — but the deletes below are NOT atomic and storage goes first. If
+  // `video.delete` fails after `deleteStorageObject` succeeded, the post row
+  // survives with a non-null `videoId` and a live token, so the resolve-time
+  // gate still admits it and an anonymous holder keeps getting the review page
+  // for content we just deleted.
+  //
+  // Revoking up front makes the worst case a DEAD link to a live video instead
+  // of a LIVE link to a deleted one. See `revokeReviewLinksForVideo`. This runs
+  // before any destructive step precisely so a failure below cannot leave a
+  // reachable link; it is not best-effort and is deliberately NOT wrapped in a
+  // catch — if we cannot close the public hole, we do not proceed to delete.
+  await revokeReviewLinksForVideo(video.id);
 
   await deleteStorageObject(video.storagePath);
   if (video.thumbnailPath) {

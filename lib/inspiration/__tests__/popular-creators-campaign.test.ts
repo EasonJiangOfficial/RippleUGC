@@ -207,11 +207,15 @@ describe("setCreatorPopular — popularCampaignId persistence", () => {
   });
 });
 
-describe("setCreatorPopular — campaign assign syncs niche", () => {
-  // Owner 2026-07-28: updating the campaign assignment on Popular Creators
-  // must also update the niche to that campaign's niche.
+describe("setCreatorPopular — campaign assign preserves a manual niche (bug #112)", () => {
+  // Owner 2026-07-28 (#1151) briefly made campaign-assign overwrite
+  // popularNicheId unconditionally, which clobbered a niche the admin had
+  // picked by hand via the per-row "Assign to campaign…" select — reported
+  // as bug #112. Restored here as fill-if-null, matching #1144's original
+  // fix and the SAME hasManuallySetNiche predicate the bulk-assign
+  // classifier (AdminInspirationTab.tsx) now shares.
 
-  it("campaign-assign overwrites a prior niche with the campaign's niche", async () => {
+  it("campaign-assign PRESERVES a manually-set niche instead of overwriting it with the campaign's niche", async () => {
     store.niches.set("niche-beauty", { id: "niche-beauty" });
     store.campaigns.set("camp-food", {
       id: "camp-food",
@@ -234,9 +238,18 @@ describe("setCreatorPopular — campaign assign syncs niche", () => {
       campaignId: "camp-food",
     });
 
-    expect(result.popularNicheId).toBe("niche-fitness");
+    // The manual niche (niche-beauty) survives — NOT niche-fitness (the
+    // campaign's own niche). Campaign provenance is still recorded.
+    expect(result.popularNicheId).toBe("niche-beauty");
     expect(result.popularCampaignId).toBe("camp-food");
     expect(result.isPopular).toBe(true);
+
+    // Non-vacuity: prove the write actually reached Prisma with the
+    // preserved niche, not merely that the in-memory return value looks
+    // right — read the row back out of the fake store directly.
+    expect(store.creators.get("creator-1")!.popularNicheId).toBe(
+      "niche-beauty",
+    );
   });
 
   it("campaign-assign derives niche when popularNicheId was null", async () => {
@@ -265,7 +278,32 @@ describe("setCreatorPopular — campaign assign syncs niche", () => {
     expect(result.popularCampaignId).toBe("camp-food");
   });
 
-  it("campaign-assign rejects a niche-less campaign (niche is required)", async () => {
+  it("campaign-assign rejects a niche-less campaign when the creator has no niche of its own either", async () => {
+    store.campaigns.set("camp-nicheless", {
+      id: "camp-nicheless",
+      nicheId: null,
+      masterCampaignId: null,
+    });
+    store.creators.set("creator-1", {
+      id: "creator-1",
+      username: "testcreator",
+      platform: "INSTAGRAM",
+      isPopular: true,
+      popularNicheId: null,
+      popularCampaignId: null,
+      popularRank: 0,
+    });
+
+    await expect(
+      setCreatorPopular({
+        creatorId: "creator-1",
+        isPopular: true,
+        campaignId: "camp-nicheless",
+      }),
+    ).rejects.toThrow(/no niche yet/i);
+  });
+
+  it("campaign-assign to a niche-less campaign SUCCEEDS when the creator already has a manual niche (fill-if-null rescues it)", async () => {
     store.campaigns.set("camp-nicheless", {
       id: "camp-nicheless",
       nicheId: null,
@@ -282,13 +320,18 @@ describe("setCreatorPopular — campaign assign syncs niche", () => {
       popularRank: 0,
     });
 
-    await expect(
-      setCreatorPopular({
-        creatorId: "creator-1",
-        isPopular: true,
-        campaignId: "camp-nicheless",
-      }),
-    ).rejects.toThrow(/no niche yet/i);
+    const result = await setCreatorPopular({
+      creatorId: "creator-1",
+      isPopular: true,
+      campaignId: "camp-nicheless",
+    });
+
+    // The manual niche is what makes this assignable at all — the campaign
+    // itself has none. Previously (pre-#112 fix) this rejected outright,
+    // because the old code always tried to resolve the niche FROM the
+    // campaign, ignoring an existing manual pick.
+    expect(result.popularNicheId).toBe("niche-beauty");
+    expect(result.popularCampaignId).toBe("camp-nicheless");
   });
 });
 

@@ -60,6 +60,17 @@ const createSchema = z.object({
    * lead time and can't be skipped.
    */
   postNow: z.boolean().default(false),
+  /**
+   * Per-post CREATOR self-hold — the Auto Poster slideout's "Require approval
+   * before publishing" toggle.
+   *
+   * `.optional()` with NO `.default(true)`, deliberately. "On by default" is a
+   * property of the COMPOSER, not of this API: defaulting it true here would
+   * silently start holding posts created by POST /api/posts/draft, the Drive
+   * batch import, AddToPlannerSlideout, and every script — none of which has a
+   * user standing by to release them.
+   */
+  creatorRequireApproval: z.boolean().optional(),
   // Per-account TikTok settings keyed by connectedAccountId. Required for
   // every TIKTOK accountId in `accountIds` — validated below. No default
   // values per TikTok's content sharing guidelines; the user must select
@@ -144,7 +155,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { videoId, description, script, scheduledAt, accountIds, campaignId, hashtags, firstComment, recordWarmup, runWarmup, postNow } = parsed.data;
+  const { videoId, description, script, scheduledAt, accountIds, campaignId, hashtags, firstComment, recordWarmup, runWarmup, postNow, creatorRequireApproval } = parsed.data;
   // `let` so Post Now can override it to "as soon as possible" below (the UI's
   // time picker is minute-granular, so without this Post Now waits for the next
   // whole-minute slot instead of publishing immediately).
@@ -245,12 +256,18 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Auto Feedback gate: a creator's post into a brand-managed campaign whose
-  // brand force-enabled approval is HELD at PENDING_APPROVAL instead of
-  // SCHEDULED — it does NOT publish until the brand approves. Brand-managed
-  // ONLY (isBrandSponsoredCampaign, via postNeedsApproval); own/community
-  // campaigns are never held. Fails closed (see lib/approval/gate.ts).
-  const needsApproval = postNeedsApproval(postCampaign);
+  // Approval gate. TWO ways a post is HELD at PENDING_APPROVAL instead of
+  // SCHEDULED (it does NOT publish until released):
+  //   1. BRAND — a brand-managed campaign whose brand force-enabled approval.
+  //      Brand-managed ONLY (isBrandSponsoredCampaign); the creator can't opt
+  //      out and the flag below is not even consulted.
+  //   2. CREATOR — this post carries an explicit `creatorRequireApproval:true`
+  //      from the composer AND no brand owns the campaign.
+  // The value is request input; there is no row to select it from yet.
+  // Fails closed (see lib/approval/gate.ts).
+  const needsApproval = postNeedsApproval(postCampaign, {
+    creatorRequireApproval,
+  });
   // R2: held posts start at PENDING_APPROVAL; everything else starts SCHEDULED.
   const initialStatus = needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
 
@@ -391,6 +408,13 @@ export async function POST(req: NextRequest) {
       ...(hashtags ? { hashtags } : {}),
       ...(firstComment ? { firstComment } : {}),
       ...(campaignId ? { campaignId } : {}),
+      // Per-post creator self-hold. Persisted so a later re-queue (a rejected
+      // post sent back to SCHEDULED, a campaign move) re-derives the SAME hold
+      // decision from the row instead of silently un-holding it. Omitted when
+      // the client did not send the field, so the column stays NULL rather than
+      // being written false — NULL and false behave identically to the gate,
+      // but NULL records "this composer never asked".
+      ...(creatorRequireApproval !== undefined ? { creatorRequireApproval } : {}),
       // Inc 9: only a VA-grid-managed row occupies a VA slot, so ONLY it is
       // constrained by the (narrowed) partial slot-unique index. Non-managed
       // rows stay unflagged (default false) → free to share an instant.

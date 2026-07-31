@@ -998,37 +998,68 @@ describe("PATCH /api/posts/[id] — re-queue resets stale targets", () => {
     videoId: "vid-failed",
   };
 
-  it("REJECTED → SCHEDULED on a NON-approval campaign: REJECTED targets reset to SCHEDULED (consistent with parent)", async () => {
+  it("REJECTED → SCHEDULED is REFUSED even on a NON-approval campaign", async () => {
+    // 2026-07-31 — owner: "if a reviewer denied it, it shouldnt be allowed to
+    // be scheduled". This case used to assert the OPPOSITE: parent to
+    // SCHEDULED, targets reset to SCHEDULED, nobody re-reviewing. On a
+    // non-approval campaign the gate returned false, so the post simply went
+    // back on the schedule. `USER_TRANSITIONS.REJECTED` is now `[]`, so the
+    // move is refused before any write. (The FAILED-post case below still
+    // covers the stale-target reset, which is unchanged for that path.)
     scheduledPostFindFirstMock.mockResolvedValueOnce(REJECTED_POST);
     scheduledPostUpdateMock.mockImplementation(({ where, data }: any) =>
       Promise.resolve({ ...REJECTED_POST, ...data, id: where.id }),
     );
-    postNeedsApprovalMock.mockReturnValue(false); // not held
+    postNeedsApprovalMock.mockReturnValue(false); // not held — and it no longer matters
     postTargetCountMock.mockResolvedValue(1);
 
     const res = await PATCH(
       makePatch("post-rej", { status: "SCHEDULED" }),
       { params: Promise.resolve({ id: "post-rej" }) },
     );
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(409);
 
-    // Parent moves to SCHEDULED…
+    // Refused BEFORE any write — no parent status move, no target touch.
     const statusWrites = scheduledPostUpdateManyMock.mock.calls
       .map((c) => c[0].data?.status)
       .filter(Boolean);
-    expect(statusWrites).toContain("SCHEDULED");
+    expect(statusWrites).not.toContain("SCHEDULED");
+    expect(postTargetUpdateManyMock).not.toHaveBeenCalled();
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+  });
 
-    // …and the stale REJECTED/FAILED targets are reset to SCHEDULED to match.
+  it("the explicit RESUBMIT holds a denied post and pins its targets", async () => {
+    // The replacement path. `postNeedsApproval` returns FALSE here — the hold
+    // is asserted by the route, not derived from campaign policy, which is
+    // exactly the hole the case above used to document.
+    scheduledPostFindFirstMock.mockResolvedValueOnce(REJECTED_POST);
+    scheduledPostUpdateMock.mockImplementation(({ where, data }: any) =>
+      Promise.resolve({ ...REJECTED_POST, ...data, id: where.id }),
+    );
+    postNeedsApprovalMock.mockReturnValue(false);
+    postTargetCountMock.mockResolvedValue(1);
+
+    const res = await PATCH(
+      makePatch("post-rej", { resubmitForReview: true }),
+      { params: Promise.resolve({ id: "post-rej" }) },
+    );
+    expect(res.status).toBe(200);
+
+    const statusWrites = scheduledPostUpdateManyMock.mock.calls
+      .map((c) => c[0].data?.status)
+      .filter(Boolean);
+    expect(statusWrites).toContain("PENDING_APPROVAL");
+    expect(statusWrites).not.toContain("SCHEDULED");
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+
+    // Every target pinned to PENDING_APPROVAL so the worker never claims one.
     expect(postTargetUpdateManyMock).toHaveBeenCalledWith({
-      where: {
-        scheduledPostId: "post-rej",
-        status: { in: ["FAILED", "REJECTED"] },
-      },
-      data: { status: "SCHEDULED" },
+      where: { scheduledPostId: "post-rej" },
+      data: { status: "PENDING_APPROVAL" },
     });
   });
 
-  it("REJECTED → SCHEDULED on an APPROVAL-required campaign: re-holds to PENDING_APPROVAL, ALL targets pinned to PENDING_APPROVAL", async () => {
+  it("RESUBMIT on an APPROVAL-required campaign: re-holds to PENDING_APPROVAL, ALL targets pinned to PENDING_APPROVAL", async () => {
     scheduledPostFindFirstMock.mockResolvedValueOnce(REJECTED_POST);
     scheduledPostUpdateMock.mockImplementation(({ where, data }: any) =>
       Promise.resolve({ ...REJECTED_POST, ...data, id: where.id }),
@@ -1044,7 +1075,7 @@ describe("PATCH /api/posts/[id] — re-queue resets stale targets", () => {
     postTargetCountMock.mockResolvedValue(1);
 
     const res = await PATCH(
-      makePatch("post-rej", { status: "SCHEDULED" }),
+      makePatch("post-rej", { resubmitForReview: true }),
       { params: Promise.resolve({ id: "post-rej" }) },
     );
     expect(res.status).toBe(200);
@@ -1273,9 +1304,14 @@ describe("PATCH /api/posts/[id] — re-queue resets stale targets", () => {
   });
 
   it("re-queue with postToAccountIds does NOT run the stale-target reset (targets were just recreated at the new status)", async () => {
-    scheduledPostFindFirstMock.mockResolvedValueOnce(REJECTED_POST);
+    // Fixtured on the FAILED reschedule rather than a denied post: after
+    // 2026-07-31 a denied post cannot reach SCHEDULED at all, and the ONE path
+    // out of REJECTED always re-holds — so `isRequeueToScheduled &&
+    // !reHoldForApproval`, the branch this test is about, is now reachable only
+    // from FAILED. The behaviour under test is unchanged.
+    scheduledPostFindFirstMock.mockResolvedValueOnce(FAILED_POST);
     scheduledPostUpdateMock.mockImplementation(({ where, data }: any) =>
-      Promise.resolve({ ...REJECTED_POST, ...data, id: where.id }),
+      Promise.resolve({ ...FAILED_POST, ...data, id: where.id }),
     );
     postNeedsApprovalMock.mockReturnValue(false);
     postTargetCountMock.mockResolvedValue(1);
@@ -1283,12 +1319,13 @@ describe("PATCH /api/posts/[id] — re-queue resets stale targets", () => {
       { id: "acct-1", platform: "INSTAGRAM", username: "ig" },
     ]);
 
+    const future = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     const res = await PATCH(
-      makePatch("post-rej", {
-        status: "SCHEDULED",
+      makePatch("post-failed", {
+        scheduledAt: future,
         postToAccountIds: ["acct-1"],
       }),
-      { params: Promise.resolve({ id: "post-rej" }) },
+      { params: Promise.resolve({ id: "post-failed" }) },
     );
     expect(res.status).toBe(200);
 
@@ -1338,8 +1375,16 @@ describe("PATCH /api/posts/[id] — videoId: null detach (defect 2)", () => {
     // regression guards against is the truthy check silently omitting it
     // from `data`, leaving the prior videoId (and its live review link)
     // attached.
-    const casCall = scheduledPostUpdateManyMock.mock.calls.at(-1)?.[0];
-    expect(casCall.data).toHaveProperty("videoId", null);
+    // Locate the write by WHAT IT CARRIES, not by call order: a detach now also
+    // issues a follow-up disarm write (`{ publishJobId: null }`, which clears
+    // the retained BullMQ job — see "detach disarms the row" in
+    // app/api/posts/[id]/__tests__/patch-parent-cas.test.ts), so `.at(-1)` is
+    // no longer the CAS and asserting on it tested the wrong call.
+    const casCall = scheduledPostUpdateManyMock.mock.calls
+      .map((c) => c[0])
+      .find((a) => a?.data && "videoId" in a.data);
+    expect(casCall).toBeDefined();
+    expect(casCall!.data).toHaveProperty("videoId", null);
 
     const body = await res.json();
     expect(body.videoId).toBeNull();

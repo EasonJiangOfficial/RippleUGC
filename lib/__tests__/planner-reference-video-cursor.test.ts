@@ -30,6 +30,7 @@ function card(
     title: `${type}:${id}`,
     thumbnailUrl: null,
     videoUrl: null,
+    postUrl: null,
     platform: "tiktok",
     createdAt,
     viewCount: 0,

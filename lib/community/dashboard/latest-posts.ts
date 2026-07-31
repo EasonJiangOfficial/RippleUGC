@@ -16,11 +16,13 @@
  * (`connectedAccount.campaign.brandId === scopeBrandId`), so a creator shared
  * with another brand never exposes that brand's posts here.
  *
- * NOTE on marked-irrelevant: the planned `markedIrrelevantAt` exclusion is
- * NOT applied because the column does not exist in `prisma/schema.prisma`
- * (checked at build time). When that feature merges, add
- * `markedIrrelevantAt: null` to {@link latestPostsWhere} so hidden posts drop
- * out of this feed too.
+ * NOTE on marked-irrelevant (2026-07-30 correction: `markedIrrelevantAt`
+ * DOES exist on `PlatformPost`, `prisma/schema.prisma:1704` — the "column
+ * doesn't exist" premise below was stale/wrong): the exclusion is simply NOT
+ * WIRED UP here yet — a separate, pre-existing gap from the Top-Videos path
+ * (`./content.ts`), which does apply it. Add `markedIrrelevantAt: null` to
+ * {@link latestPostsWhere} when this feed is meant to hide brand-marked-
+ * irrelevant posts too.
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";

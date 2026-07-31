@@ -52,6 +52,16 @@ interface Surface {
   action?: (page: Page) => Promise<void>;
   /** Skip this surface at viewports where the state cannot exist. */
   viewports?: ReadonlyArray<"desktop" | "mobile">;
+  /**
+   * Emulate `prefers-reduced-motion: reduce` for this surface.
+   *
+   * Needed because the reduced-motion branch is a genuinely DIFFERENT render,
+   * not a slowed-down one — RippleLoader swaps its animated droplet for a
+   * static mark — and it resolves from a media query AFTER mount, so it cannot
+   * be forced by a prop or a URL parameter. Register the same path twice (with
+   * and without) to capture both.
+   */
+  reducedMotion?: boolean;
 }
 
 const SURFACES: Surface[] = [
@@ -101,6 +111,24 @@ const SURFACES: Surface[] = [
     path: "/review/harness/trending-now-empty",
     settleMs: 500,
   },
+  // ── The inline loader (E2, 2026-07-30) ───────────────────────────────────
+  // Two registrations of ONE route. `reduced` is the state that was broken:
+  // with `prefers-reduced-motion: reduce` AND `hideLabel` the loader rendered
+  // an empty span, so every migrated Spinner and every loading Button was
+  // invisible to reduce-motion users. `settleMs` covers the post-mount media
+  // query resolving — screenshotting at first paint would capture the
+  // pre-hydration state and prove nothing.
+  {
+    slug: "loading-indicators",
+    path: "/review/harness/loading-indicators",
+    settleMs: 400,
+  },
+  {
+    slug: "loading-indicators-reduced",
+    path: "/review/harness/loading-indicators",
+    reducedMotion: true,
+    settleMs: 400,
+  },
   { slug: "lesson-finish-footer", path: "/review/harness/lesson-finish-footer" },
   {
     // PROVES the disabled Finish button's tooltip actually renders on hover —
@@ -129,6 +157,67 @@ const SURFACES: Surface[] = [
     settleMs: 400,
   },
   {
+    // 2026-07-30 — feedback decoupled from the decision. The pending screen now
+    // shows ONE optional note box above Approve / Deny instead of a third
+    // "Deny with feedback" button that swapped the panel for a textarea.
+    slug: "review-approved-with-feedback",
+    path: "/review/harness/public-review?state=approved-with-feedback",
+    settleMs: 400,
+  },
+  // ─── The review OUTCOME loop on the Auto Poster slide-out ─────────────────
+  // Owner 2026-07-30: "when the reviewer denies, where does it show up on the
+  // post planner slide out?" — for a TARGET-LESS row the honest answer was
+  // "nowhere" (that row takes the COMPOSE branch, where the denial banner never
+  // rendered). Both branches are captured.
+  // The post DETAIL page — the screen in the owner's screenshot.
+  {
+    slug: "post-detail-denied",
+    path: "/review/harness/post-review-outcome/harness-post-review-outcome?state=denied",
+    settleMs: 500,
+  },
+  {
+    slug: "post-detail-accepted",
+    path: "/review/harness/post-review-outcome/harness-post-review-outcome?state=accepted",
+    settleMs: 500,
+  },
+  {
+    slug: "post-detail-no-decision",
+    path: "/review/harness/post-review-outcome/harness-post-review-outcome?state=no-decision",
+    settleMs: 500,
+  },
+  {
+    slug: "planner-denied",
+    path: "/review/harness/review-outcome?state=denied",
+    settleMs: 500,
+  },
+  {
+    slug: "planner-denied-draft",
+    path: "/review/harness/review-outcome?state=denied-draft",
+    settleMs: 500,
+  },
+  {
+    slug: "planner-denied-no-note",
+    path: "/review/harness/review-outcome?state=denied-no-note",
+    settleMs: 500,
+  },
+  {
+    slug: "planner-accepted",
+    path: "/review/harness/review-outcome?state=accepted",
+    settleMs: 500,
+  },
+  {
+    slug: "planner-accepted-no-note",
+    path: "/review/harness/review-outcome?state=accepted-no-note",
+    settleMs: 500,
+  },
+  {
+    // The #1173 case and the majority of rows: SCHEDULED, no decision on file.
+    // The panel must render NOTHING here.
+    slug: "planner-no-decision",
+    path: "/review/harness/review-outcome?state=no-decision",
+    settleMs: 500,
+  },
+  {
     slug: "review-already-published",
     path: "/review/harness/public-review?state=already-published",
     settleMs: 400,
@@ -138,6 +227,15 @@ const SURFACES: Surface[] = [
     // campaign that never required approval must NOT read as "Approved".
     slug: "review-scheduled-no-approval",
     path: "/review/harness/public-review?state=scheduled-no-approval",
+    settleMs: 400,
+  },
+  {
+    // FIX 1b (2026-07-30): the SAME post status as the surface above, but past
+    // due with no publishJobId. The card above claims "on its way as
+    // scheduled", which was measured false for 4 of 64 live links (incl. the
+    // owner's). Captured next to it so the two cards can be compared directly.
+    slug: "review-no-approval-stalled",
+    path: "/review/harness/public-review?state=no-approval-stalled",
     settleMs: 400,
   },
   {
@@ -208,6 +306,43 @@ const SURFACES: Surface[] = [
     slug: "planner-review-link",
     path: "/review/harness/planner-review-link",
     settleMs: 700,
+  },
+  // Task #129 — targetless-row planner display (real PostPlannerTable).
+  {
+    slug: "planner-targetless-status",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 700,
+  },
+  // Task #129 — targetless-row PostCard display (campaign page / dashboard).
+  {
+    slug: "post-card-targetless-status",
+    path: "/review/harness/post-card-targetless-status",
+  },
+  // Task #129 — targetless-row post-detail page display.
+  {
+    slug: "post-detail-targetless-status",
+    path: `/review/harness/post-detail-targetless-status/harness-post-129`,
+  },
+  // Task #129 — targetless-row PostCalendar display (month view's "selected
+  // day" panel — the one surface in this component that renders the raw
+  // status badge). Opens the panel by clicking today's day-number cell.
+  {
+    slug: "post-calendar-targetless-status",
+    path: "/review/harness/post-calendar-targetless-status",
+    action: async (page) => {
+      const today = new Date().getDate();
+      // Click the day-NUMBER span itself, not the day cell's full bounding
+      // box — the cell is large enough that its box center can land on top
+      // of one of the stacked post mini-blocks inside it, which stops
+      // propagation and navigates to /posts/[id] instead of opening the
+      // panel. The number span sits alone above the post blocks, so a click
+      // there can only bubble to the cell's own onClick.
+      const daySpan = page
+        .locator("span", { hasText: new RegExp(`^${today}$`) })
+        .first();
+      await daySpan.click();
+      await page.waitForTimeout(300);
+    },
   },
   {
     // THE HOVER-REVEALED COPY BUTTON, ON A REAL ROW. Desktop only: below 640px
@@ -494,6 +629,314 @@ const SURFACES: Surface[] = [
     },
   },
 
+  // ── Creator-side "Require approval before publishing" (owner 2026-07-29) ──
+  // The toggle defaults ON, so `?state=on` IS the composer as it opens. The
+  // `off` capture drives the REAL toggle rather than feeding a different
+  // fixture, so it proves the interaction produces the state (Post now becomes
+  // usable again, the schedule label reverts) rather than proving a prop.
+  {
+    slug: "planner-creator-approval-on",
+    path: "/review/harness/planner-creator-approval?state=on",
+    settleMs: 500,
+    action: async (page) => {
+      await page
+        .getByTestId("creator-require-approval-toggle")
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "planner-creator-approval-off",
+    path: "/review/harness/planner-creator-approval?state=on",
+    settleMs: 500,
+    action: async (page) => {
+      const toggle = page.getByTestId("creator-require-approval-toggle");
+      await toggle.scrollIntoViewIfNeeded();
+      await toggle.click();
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    slug: "planner-creator-approval-held",
+    path: "/review/harness/planner-creator-approval?state=held",
+    settleMs: 600,
+  },
+
+  // ── The EXISTING-post toggle (owner bug 2026-07-30) ──────────────────────
+  // #1198 rendered the control only in the COMPOSE form, so a post that already
+  // existed could not have its approval changed — the owner turned it on and
+  // the review page still said "No approval needed". These three prove the
+  // control now exists on a live post, reads the PERSISTED value rather than
+  // the compose form's default-ON state, and sits alongside (not instead of)
+  // the release control on a held post.
+  {
+    slug: "planner-existing-approval-off",
+    path: "/review/harness/planner-creator-approval?state=existing-off",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByTestId("existing-creator-require-approval-toggle")
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    // Drives the REAL toggle rather than feeding the `existing-on` fixture, so
+    // the capture proves the interaction produces the state (the post flips to
+    // Pending approval and the release control appears) instead of proving a
+    // prop was passed.
+    slug: "planner-existing-approval-on",
+    path: "/review/harness/planner-creator-approval?state=existing-off",
+    settleMs: 600,
+    action: async (page) => {
+      const toggle = page.getByTestId("existing-creator-require-approval-toggle");
+      await toggle.scrollIntoViewIfNeeded();
+      await toggle.click();
+      await page.waitForTimeout(400);
+      await toggle.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    // The held post at the toggle. Its companion `-banner` capture below shows
+    // the release control on the SAME post — the two together are the "both
+    // ways out" evidence; the slide-out scrolls internally, so no single
+    // viewport can hold both.
+    slug: "planner-existing-approval-held-toggle",
+    path: "/review/harness/planner-creator-approval?state=held",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByTestId("existing-creator-require-approval-toggle")
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "planner-existing-approval-held-banner",
+    path: "/review/harness/planner-creator-approval?state=held",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByTestId("self-held-banner").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    // THE headline proof: click the toggle on a live SCHEDULED post and the
+    // post becomes genuinely held — status badge flips to PENDING APPROVAL and
+    // the "Waiting for approval" release banner appears. Before this change
+    // there was no control to click at all.
+    slug: "planner-existing-approval-becomes-held",
+    path: "/review/harness/planner-creator-approval?state=existing-off",
+    settleMs: 600,
+    action: async (page) => {
+      const toggle = page.getByTestId("existing-creator-require-approval-toggle");
+      await toggle.scrollIntoViewIfNeeded();
+      await toggle.click();
+      await page.getByTestId("self-held-banner").waitFor({ timeout: 5000 });
+      await page.getByTestId("self-held-banner").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(200);
+    },
+  },
+
+  // ── The TARGET-LESS DRAFT (owner bug 2026-07-30, round 3) ────────────────
+  // The surface the owner was actually looking at, and the one neither #1198
+  // nor #1199 covered. A planner-created row with ZERO targets takes the
+  // `isBlankDraftMode` branch and renders the COMPOSE form — so the existing-
+  // post toggle above never appears for it, and the compose toggle it DOES
+  // render used to read local `useState(true)` regardless of the column.
+  // Every earlier capture fixtured a post WITH targets, which is why two
+  // rounds of screenshots looked right while the reported screen stayed wrong.
+  {
+    // The owner's row verbatim: `creatorRequireApproval` null. Must read OFF,
+    // and the schedule field must say "Schedule" (not "Publish no earlier
+    // than") because nothing is holding this post.
+    slug: "planner-draft-approval-off",
+    path: "/review/harness/planner-creator-approval?state=draft-off",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByTestId("creator-require-approval-toggle")
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    // The persisted-ON draft, fed as a fixture: toggle ON and the schedule
+    // field relabelled, purely from the column.
+    slug: "planner-draft-approval-persisted-on",
+    path: "/review/harness/planner-creator-approval?state=draft-on",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByTestId("creator-require-approval-toggle")
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    // THE headline proof for this round: click the compose toggle on the
+    // owner's draft and it PERSISTS immediately (the stub applies the PATCH
+    // and echoes the row back), so the control follows the SERVER rather than
+    // a local optimistic flip. Before this change the click moved local state
+    // only and was thrown away on close.
+    slug: "planner-draft-approval-becomes-held",
+    path: "/review/harness/planner-creator-approval?state=draft-off",
+    settleMs: 600,
+    action: async (page) => {
+      const toggle = page.getByTestId("creator-require-approval-toggle");
+      await toggle.scrollIntoViewIfNeeded();
+      await toggle.click();
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-testid="creator-require-approval-toggle"]')
+            ?.getAttribute("aria-checked") === "true",
+        undefined,
+        { timeout: 5000 },
+      );
+      await toggle.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(250);
+    },
+  },
+
+  // ── Onboarding-roadmap "plan" step honest copy ("Open your planner") ────
+  // Both load via a client-side stubbed fetch on mount.
+  {
+    slug: "onboarding-plan-step-card",
+    path: "/review/harness/onboarding-plan-step-card",
+    settleMs: 400,
+  },
+  {
+    slug: "onboarding-plan-step-locked-nav",
+    path: "/review/harness/onboarding-plan-step-locked-nav",
+    settleMs: 400,
+  },
+  {
+    // The locked reason ("Locked — Open your planner to unlock") only paints
+    // on screen via the toast Sidebar fires on click of a locked item — the
+    // title-attribute tooltip and sr-only span are both invisible in a
+    // screenshot. Driven through a real click on the real "Analytics" link.
+    slug: "onboarding-plan-step-locked-nav-reason",
+    path: "/review/harness/onboarding-plan-step-locked-nav",
+    settleMs: 400,
+    action: async (page) => {
+      // `force: true` — the link is `aria-disabled` (not a real DOM
+      // disabled state; it stays a clickable <a> with an onClick that
+      // preventDefault()s and fires the toast), which Playwright's
+      // actionability check otherwise refuses to click.
+      await page.getByRole("link", { name: /Analytics/i }).click({ force: true });
+      await page.waitForTimeout(300);
+    },
+  },
+
+  // ── Reference-video picker: preview sub-view on the SHARED body ──────────
+  //
+  // Owner report 2026-07-29: the picker's preview had no metrics and never
+  // played inline, while the inspiration slide-outs did both — "The slide out
+  // should be the same." Both preview sub-views now render `VideoDetailBody`.
+  //
+  // Each preview case CLICKS a real card rather than being handed a
+  // pre-opened preview: the sub-view only exists as a result of that click,
+  // and the panel's max-w-xl → max-w-5xl widening is driven by the same state
+  // change. Feeding a fixture straight into the preview would prove the
+  // fixture renders, not that the interaction produces the state.
+  //
+  // The player states are `preparing` / `unavailable` rather than `playing` —
+  // Chromium here has no H.264 decoder and there is no ffmpeg to author a
+  // WebM fixture, and these are the two states most first plays actually
+  // reach (~38.5% production mirror coverage on this picker's first page).
+  {
+    slug: "picker-preview-catalogue-preparing",
+    path: "/review/harness/inspiration-picker-preview?case=catalogue-preparing",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByRole("button", { name: /Preview 3 hooks that stopped/i })
+        .click();
+      await page.waitForTimeout(600);
+    },
+  },
+  {
+    slug: "picker-preview-catalogue-failed",
+    path: "/review/harness/inspiration-picker-preview?case=catalogue-failed",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByRole("button", { name: /Preview 3 hooks that stopped/i })
+        .click();
+      await page.waitForTimeout(600);
+    },
+  },
+  // The control: the GRID, still at max-w-xl. Widening the panel
+  // unconditionally would strand this 2-column layout across 1024px.
+  {
+    slug: "picker-preview-catalogue-grid",
+    path: "/review/harness/inspiration-picker-preview?case=catalogue-grid",
+    settleMs: 600,
+  },
+  {
+    slug: "picker-preview-campaign-preparing",
+    path: "/review/harness/inspiration-picker-preview?case=campaign-preparing",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByRole("button", { name: /Preview Their best performing reel/i })
+        .click();
+      await page.waitForTimeout(600);
+    },
+  },
+  {
+    slug: "picker-preview-campaign-failed",
+    path: "/review/harness/inspiration-picker-preview?case=campaign-failed",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByRole("button", { name: /Preview Their best performing reel/i })
+        .click();
+      await page.waitForTimeout(600);
+    },
+  },
+  // SCROLLED variants. The panel's content lives in its own internal
+  // `overflow-y-auto` div inside a `position: fixed` panel, so the outer
+  // document never grows and a `fullPage` screenshot only ever shows
+  // scroll-top 0 — never far enough to reach SCRIPT, which is the entire
+  // point of moving it full-width beneath both columns.
+  {
+    slug: "picker-preview-catalogue-script-scrolled",
+    path: "/review/harness/inspiration-picker-preview?case=catalogue-preparing",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByRole("button", { name: /Preview 3 hooks that stopped/i })
+        .click();
+      await page.waitForTimeout(600);
+      await page.evaluate(() => {
+        document
+          .querySelector('[data-testid="video-transcript-section"]')
+          ?.scrollIntoView({ block: "center" });
+      });
+      await page.waitForTimeout(200);
+    },
+  },
+  {
+    slug: "picker-preview-campaign-script-scrolled",
+    path: "/review/harness/inspiration-picker-preview?case=campaign-preparing",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByRole("button", { name: /Preview Their best performing reel/i })
+        .click();
+      await page.waitForTimeout(600);
+      await page.evaluate(() => {
+        document
+          .querySelector('[data-testid="video-transcript-section"]')
+          ?.scrollIntoView({ block: "center" });
+      });
+      await page.waitForTimeout(200);
+    },
+  },
+
   // ── Creator edit-request page (owner spec Q12.5) ─────────────────────────
   // The REAL `EditRequestBoard` on fixtures. It owns no transport, so there is
   // nothing to stub and nothing that can drift from the shipped component.
@@ -596,60 +1039,6 @@ const VIEWPORTS = [
 
 const THEMES = ["light", "dark"] as const;
 
-/**
- * The theme is CLASS-BASED (`.dark` / `.light` on the root, driven by
- * ThemeProvider's localStorage read) — NOT `prefers-color-scheme`. So seeding
- * `localStorage.theme` is necessary but NOT sufficient evidence: if the class
- * never lands, or a surface hardcodes its own background, every "dark"
- * screenshot is a light screenshot with a dark filename and the whole
- * dark-mode review is worthless.
- *
- * This asserts the PAINTED pixel colour before each capture, so a mislabelled
- * screenshot fails the run instead of being filed as evidence. Dark paints
- * `rgb(9, 9, 11)`.
- */
-async function assertPaintedTheme(
-  page: Page,
-  theme: "light" | "dark",
-  slug: string,
-  viewport: string,
-): Promise<void> {
-  // ⚠️ NO inner function declarations inside `page.evaluate`: this file runs
-  // under `tsx`, and esbuild's keep-names transform wraps named function
-  // expressions in a `__name(...)` helper that does not exist in the page's
-  // realm ("ReferenceError: __name is not defined").
-  const painted = await page.evaluate(() => {
-    const root = document.documentElement;
-    // The body usually paints; fall back to the root when it is transparent.
-    const bodyBg = document.body
-      ? getComputedStyle(document.body).backgroundColor
-      : "";
-    const rootBg = getComputedStyle(root).backgroundColor;
-    const transparent =
-      bodyBg === "" || bodyBg === "transparent" || bodyBg === "rgba(0, 0, 0, 0)";
-    return {
-      classes: root.className,
-      background: transparent ? rootBg : bodyBg,
-    };
-  });
-
-  const expectedClass = theme === "dark" ? "dark" : "light";
-  const expectedBg = theme === "dark" ? "rgb(9, 9, 11)" : null;
-
-  if (!painted.classes.split(/\s+/).includes(expectedClass)) {
-    throw new Error(
-      `[${slug}--${viewport}--${theme}] root class is "${painted.classes}" — expected to contain "${expectedClass}". ` +
-        `The theme is class-based; without the class this screenshot is mislabelled.`,
-    );
-  }
-  if (expectedBg && painted.background !== expectedBg) {
-    throw new Error(
-      `[${slug}--${viewport}--${theme}] painted background is ${painted.background}, expected ${expectedBg}. ` +
-        `A dark-named screenshot that paints light is not evidence.`,
-    );
-  }
-}
-
 async function waitForServer(url: string, timeoutMs: number): Promise<void> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
@@ -734,12 +1123,39 @@ async function main() {
             width: viewport.width,
             height: viewport.height,
           });
+          // BEFORE navigating: the component reads the media query on mount.
+          if (surface.reducedMotion) {
+            await page.emulateMedia({ reducedMotion: "reduce" });
+          }
           await page.goto(`${BASE_URL}${surface.path}`, {
             waitUntil: "networkidle",
           });
           if (surface.settleMs) await page.waitForTimeout(surface.settleMs);
           if (surface.action) await surface.action(page);
-          await assertPaintedTheme(page, theme, surface.slug, viewport.name);
+
+          // ── PROVE THE THEME ACTUALLY APPLIED ──────────────────────────────
+          // Theming here is CLASS-BASED (`.dark` on <html>, set by
+          // ThemeProvider from the localStorage seed above). Playwright's
+          // `colorScheme` option is a NO-OP for it, so a "dark" screenshot that
+          // silently rendered light is a real and previously-unnoticed failure
+          // mode — the file name would still say `--dark`. Assert the painted
+          // background instead of trusting the seed: bail loudly rather than
+          // bank a mislabelled image as evidence.
+          const bg = await page.evaluate(
+            () => getComputedStyle(document.body).backgroundColor,
+          );
+          // The two painted `body` backgrounds of the app shell, measured (NOT
+          // guessed): zinc-950 in dark, and the near-white app canvas in light —
+          // which is `rgb(247, 247, 248)`, not pure white. Pinning the real
+          // values is the point; a lenient check would pass on the very mix-up
+          // it exists to catch.
+          const expected =
+            theme === "dark" ? "rgb(9, 9, 11)" : "rgb(247, 247, 248)";
+          if (bg !== expected) {
+            throw new Error(
+              `[visual] ${surface.slug} ${viewport.name} ${theme}: body background is ${bg}, expected ${expected} — the ${theme} theme did not apply, so this capture is not evidence.`,
+            );
+          }
           const filename = `${surface.slug}--${viewport.name}--${theme}.png`;
           const outPath = path.join(SCREENSHOT_DIR, filename);
           await page.screenshot({ path: outPath, fullPage: true });

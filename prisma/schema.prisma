@@ -97,6 +97,28 @@ model User {
   verificationExpiry   DateTime?
   passwordResetCode    String?
   passwordResetExpiry  DateTime?
+  /// FAILED reset-code submissions, counted server-side (#121). The code is
+  /// 6 numeric digits (randomInt(100000, 1000000) — 900,000 values, ~19.8
+  /// bits), which is trivially brute-forced without a cap. Deliberately NOT
+  /// zeroed when forgot-password issues a NEW code: an attacker who can
+  /// request codes at will would otherwise reset their own guess budget on
+  /// demand, so this is a per-ACCOUNT budget that spans codes. Cleared only by
+  /// a SUCCESSFUL reset, or when a lockout expires.
+  passwordResetAttempts Int      @default(0)
+  /// Set when `passwordResetAttempts` crosses MAX_RESET_CODE_ATTEMPTS. While
+  /// in the future, the pending code is already destroyed and no new code is
+  /// issued. Nullable ⇒ never locked.
+  passwordResetLockedUntil DateTime?
+  /// Sessions issued before this instant are revoked (#121).
+  ///
+  /// This app is `session: { strategy: "jwt" }` with NO NextAuth adapter, so a
+  /// session is a self-contained signed cookie — there is no row to delete
+  /// (the `Session` model below is vestigial and referenced nowhere). Killing
+  /// an outstanding session therefore REQUIRES a server-side signal, and this
+  /// is it: stamped when a password reset completes, compared in the `jwt`
+  /// callback against the token's `authAt` claim. Nullable, no backfill — a
+  /// user who has never reset has no stamp, so deploying this logs nobody out.
+  sessionsValidFrom    DateTime?
 
   /// Coaching-account provenance. True ONLY when this User row was
   /// auto-provisioned by a brand/community TEAM invite (no account existed for
@@ -1284,6 +1306,25 @@ model ScheduledPost {
   // read on every mint and every public request.
   autoFeedbackOverride Boolean?
 
+  // Per-post CREATOR self-hold (owner 2026-07-29, "Auto Poster slideout").
+  // `true` = the creator asked for this post to wait at PENDING_APPROVAL until
+  // it is released — either by them in-app (POST /api/posts/[id]/self-approve)
+  // or by their campaign manager through the public review link.
+  //
+  // NULLABLE, no DB default, and NEVER @default(true). A non-null default would
+  // have Postgres stamp every existing ScheduledPost row and retro-arm approval
+  // on posts nobody opted in. "On by default" lives in the composer's React
+  // state, not here. NULL and false both mean "no hold".
+  //
+  // Read ONLY by lib/approval/gate.ts's creator branch, which additionally
+  // requires `campaign == null || campaign.brandId == null`, so it can never
+  // affect a brand-sponsored post — the brand's own requireApproval wins there
+  // and a creator can neither add nor remove a brand's gate.
+  //
+  // Do NOT confuse with `autoFeedbackOverride` above: that is the review-LINK
+  // kill switch (may this post have a URL at all), this is the publish hold.
+  creatorRequireApproval Boolean?
+
   // ─── Link-decision provenance ─────────────────────────────────────────────
   // Set when a decision arrived through the PUBLIC LINK rather than from a
   // logged-in brand member. Follows the `PlatformPost.markedIrrelevantBy`
@@ -1296,6 +1337,81 @@ model ScheduledPost {
   // provenance for exactly the on-site-only posts this feature targets.
   reviewDecidedVia String? // "PUBLIC_LINK" (REVIEW_DECIDED_VIA_PUBLIC_LINK)
   reviewDecidedAt  DateTime?
+
+  // ─── WHICH VIDEO the recorded decision was ABOUT ──────────────────────────
+  // Owner 2026-07-31, verbatim: "for resubmitting for review it should make the
+  // user change the video and reupload a new one, right now I just hit resubmit
+  // without doing anything and it worked".
+  //
+  // `reviewDecidedVia` / `reviewDecidedAt` record THAT a decision happened and
+  // through which door. Neither records WHAT WAS DECIDED ON — so nothing in the
+  // system could tell "the reviewer denied this exact cut" from "the reviewer
+  // denied a cut that has since been replaced". That single missing fact is two
+  // bugs at once:
+  //
+  //   1. RESUBMIT-WITHOUT-CHANGING-ANYTHING. The creator hits "Resubmit for
+  //      review" on the identical video and it goes back into the queue, so the
+  //      reviewer re-watches the cut they already denied.
+  //   2. THE INVERSE, AND WORSE — SWAP-AFTER-APPROVAL. An APPROVED post sits at
+  //      SCHEDULED carrying the approval stamp; the creator replaces the video;
+  //      nothing re-holds it, so the stamp now describes a video that is no
+  //      longer attached, the creator UI renders "Accepted" on the strength of
+  //      it, and the worker publishes a cut no reviewer ever saw.
+  //
+  // Both are decided by ONE comparison — `videoId !== reviewDecidedVideoId` —
+  // which is why this is a column and not two heuristics. Written in the SAME
+  // atomic statement as the two stamps above (lib/review-link/actions.ts) so a
+  // decision can never exist without the video it was about, cleared with them
+  // on resubmit, and cleared on a video swap that supersedes the decision.
+  //
+  // NULLABLE, NO `@default` — the `creatorRequireApproval` trap: a default
+  // backfills every existing row, retro-claiming a decision that never happened.
+  // A pre-existing decided row simply has NULL here and is treated as "no anchor
+  // on file"; production has one such row and it is deliberately not backfilled
+  // (inventing a videoId would be fabricating provenance).
+  //
+  // NOT a relation, and there is deliberately no FK: the Video it names may be
+  // deleted (replace-video detaches the old row), and an FK would either block
+  // that delete or cascade this stamp away — destroying the fact it exists to
+  // remember. Do not "tidy" this into a `Video` relation.
+  reviewDecidedVideoId String?
+
+  // ─── Reviewer feedback, ORTHOGONAL to the decision ───────────────────────
+  // Owner 2026-07-30, verbatim: "feedback should not be tied to deny or approve
+  // status ... Feedback should be like an additional thing that could be added
+  // on top of the deny or accept status."
+  //
+  // `rejectionReason` above CANNOT express that: it is denial-specific by
+  // definition (every reader — the campaign feedback feed at
+  // /api/campaigns/[id]/feedback, BrandFeedbackCard, the brand approval queue,
+  // the Discord/Slack reject modals, the decision email — treats a non-null
+  // value as "this post was rejected, and here is why"), and
+  // `handleApprovalDecision` explicitly NULLS it on every approve. Storing an
+  // approval's note there would put approved posts into the rejection feed.
+  //
+  // So this is a SECOND, decision-agnostic column. It is written ONLY by the
+  // public review link path (lib/review-link/actions.ts), in the SAME atomic
+  // provenance stamp as `reviewDecidedVia` / `reviewDecidedAt`, so a note can
+  // never exist without the decision that carried it. On a DENY-with-feedback
+  // the text lands in BOTH columns: `rejectionReason` so every pre-existing
+  // consumer above keeps working byte-for-byte, and here so the creator UI has
+  // one field to read regardless of which way the decision went.
+  //
+  // `rejectionReason` is RETAINED, not migrated and not superseded — it has
+  // production rows and five independent readers. Nothing is dropped.
+  //
+  // NULLABLE with NO DEFAULT. A non-null default would have Postgres stamp
+  // every existing ScheduledPost row (the trap documented on
+  // `creatorRequireApproval` above); NULL is the only honest value for a post
+  // no reviewer has written on. Cleared on resubmit (PATCH /api/posts/[id],
+  // the REJECTED → SCHEDULED re-queue) together with the rest of the prior
+  // decision, so a resubmitted post never carries a stale reviewer note.
+  //
+  // PRIVACY: echoed back to the anonymous review page ONLY when
+  // `reviewDecidedVia === "PUBLIC_LINK"` — see `toPublicReviewView`. It holds
+  // the REVIEWER's words, never the creator's; nothing the creator writes is
+  // ever stored here.
+  reviewFeedback String? @db.Text
 
   // ─── Transcript ("Transcribe my video" on the post detail page) ──────────
   // ASR (Groq) transcript of the post's OWN uploaded video, produced on demand
@@ -4240,6 +4356,14 @@ model OrgResource {
 
   @@index([brandId])
   @@index([brandId, folderId])
+  /// ONE row per S3 object. Upload confirmation is a plain POST that consumes no
+  /// server-side claim, so a retried confirm (lost response, double-click,
+  /// offline client) re-sends the same storagePath — and without this index it
+  /// minted a SECOND row over the SAME bytes. Both rows then look "unattached",
+  /// and deleting either destroys the object the other still points at, 404ing
+  /// every download from it. Postgres treats NULLs as distinct, so the LINK
+  /// resources (storagePath IS NULL) are unaffected.
+  @@unique([storagePath])
 }
 
 // ─── Post Comments (brand pre-publish review feedback) ──────────────────────

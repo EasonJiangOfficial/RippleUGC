@@ -29,6 +29,13 @@
  *   * Esc closes (handled by a window keydown listener in addition to
  *     SlideoutPanel's backdrop click).
  *   * Click outside the panel (the backdrop) cancels selection.
+ *   * Clicking a card swaps the grid for a PREVIEW sub-view (Back to list
+ *     returns, without closing the panel). Both preview sub-views —
+ *     `PickerPreview` for the catalogue tabs, `CampaignPreview` for "This
+ *     campaign" — render `VideoDetailBody`, the SAME body the three
+ *     inspiration slide-outs use, and supply only their own action rows. The
+ *     panel widens to max-w-5xl while a preview is open (the two-column body
+ *     needs the room; the 2-col grid does not).
  *
  * Error handling:
  *   * 403 on PATCH (non-Pro) → "Pro required" toast + upgrade link.
@@ -71,8 +78,9 @@ import { useToast } from "@/lib/toast-context";
 import { InstagramIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { ReferenceFromUrlInput } from "@/components/posts/ReferenceFromUrlInput";
 import { EmbedFrame } from "@/components/posts/ReferenceVideoViewer";
+import { VideoDetailBody } from "@/components/inspiration/VideoDetailBody";
 import { useReferenceTranscript } from "@/components/posts/useReferenceTranscript";
-import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
+import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import {
   copyLinkLabel,
   deriveEmbed,
@@ -83,6 +91,7 @@ import {
   resolveCopyLinkUrl,
   safeExternalHref,
   snapshotFromCard,
+  toPlayerPlatform,
   viewOnLabel,
   formatReferenceMetric,
   decodeSnapshot,
@@ -745,6 +754,28 @@ export function InspirationPickerPanel({
     return () => window.removeEventListener("keydown", handler);
   }, [open, onClose]);
 
+  // ─── Preview scroll reset ───────────────────────────────────────────────
+  //
+  // The panel's content sits in ONE internal `overflow-y-auto` scroller shared
+  // by the grid and the preview. Swapping the grid for a preview does not
+  // reset `scrollTop`, so clicking a card further down the grid used to open
+  // the preview already scrolled past its own toolbar — the user's first sight
+  // of the video they just picked was its middle, with "Back to list" and
+  // "Attach as reference" above the fold. Cheap to notice only once the
+  // preview got tall enough to hold the scroll (it now carries a full insights
+  // column and a full-width script). Scrolling the preview's own top into view
+  // on entry fixes it without SlideoutPanel needing to expose its scroller.
+  const previewKey = previewCard
+    ? keyForCard(previewCard)
+    : previewCampaignCard
+      ? previewCampaignCard.id
+      : null;
+  const previewTopRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!previewKey) return;
+    previewTopRef.current?.scrollIntoView({ block: "start" });
+  }, [previewKey]);
+
   // ─── Render ─────────────────────────────────────────────────────────────
 
   return (
@@ -756,30 +787,40 @@ export function InspirationPickerPanel({
           ? "Preview video"
           : "Inspiration & references"
       }
-      width="max-w-xl"
+      // CONDITIONAL, mirroring `title` above. The grid is a 2-column layout
+      // (COLUMN_COUNT) of small tiles and looks sparse and stranded at
+      // max-w-5xl; the preview is the shared two-column VideoDetailBody and has
+      // no room for its insights column at max-w-xl. Widening only while a
+      // preview is open is what lets both be right — and max-w-5xl is exactly
+      // what the three other inspiration slide-outs already use.
+      width={previewCard || previewCampaignCard ? "max-w-5xl" : "max-w-xl"}
       // This panel opens ON TOP of the Auto Poster slideout. Without the
       // elevated layer it shares the base z-index and renders BEHIND the
       // planner — the user clicks an inspiration video and sees nothing.
       layer={SLIDEOUT_LAYER_ELEVATED}
     >
       {previewCard ? (
-        <PickerPreview
-          card={previewCard}
-          attaching={submittingKey === keyForCard(previewCard)}
-          onBack={() => setPreviewCard(null)}
-          onAttach={() => handlePick(previewCard)}
-        />
+        <div ref={previewTopRef}>
+          <PickerPreview
+            card={previewCard}
+            attaching={submittingKey === keyForCard(previewCard)}
+            onBack={() => setPreviewCard(null)}
+            onAttach={() => handlePick(previewCard)}
+          />
+        </div>
       ) : previewCampaignCard ? (
-        <CampaignPreview
-          card={previewCampaignCard}
-          attaching={submittingKey === previewCampaignCard.id}
-          canUseTranscript={Boolean(onUseTranscript)}
-          onBack={() => setPreviewCampaignCard(null)}
-          onAttach={() => handleAttachCampaign(previewCampaignCard)}
-          onUseTranscript={() =>
-            handleUseCampaignTranscript(previewCampaignCard)
-          }
-        />
+        <div ref={previewTopRef}>
+          <CampaignPreview
+            card={previewCampaignCard}
+            attaching={submittingKey === previewCampaignCard.id}
+            canUseTranscript={Boolean(onUseTranscript)}
+            onBack={() => setPreviewCampaignCard(null)}
+            onAttach={() => handleAttachCampaign(previewCampaignCard)}
+            onUseTranscript={() =>
+              handleUseCampaignTranscript(previewCampaignCard)
+            }
+          />
+        </div>
       ) : (
       <div className="space-y-4">
         {/* Tabs + a one-line explainer for whichever tab is active */}
@@ -1061,6 +1102,16 @@ function Card({ card, focused, submitting, onClick }: CardProps) {
 // the same hook + 202-polling as the attached-reference viewer; attaching
 // reuses the parent's handlePick (so the linked-state render path is identical
 // to picking from the grid).
+//
+// The BODY is `VideoDetailBody` — the same composition the three inspiration
+// slide-outs use. Owner report (2026-07-29): "why doesnt this slidout have all
+// the metrics And allow the user just to play on the component instead of
+// having to go to Instagram or TikTok ... This should still be the same
+// component." Before that this sub-view rendered ZERO metrics and played
+// through `EmbedFrame`, which only truly plays YouTube iframes and raw `.mp4`
+// URLs — so every Instagram and TikTok card fell through to a static poster
+// with a full-bleed "View on Instagram" pill. Only the ACTION ROW below is
+// picker-specific now.
 
 interface PickerPreviewProps {
   readonly card: ReferenceVideoCard;
@@ -1073,9 +1124,17 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
   const toast = useToast();
   const snapshot = useMemo(() => snapshotFromCard(card), [card]);
   const effectiveUrl = snapshot.videoUrl ?? snapshot.postUrl;
-  const embed = useMemo(
-    () => deriveEmbed({ platform: snapshot.platform, videoUrl: effectiveUrl }),
-    [snapshot.platform, effectiveUrl],
+  const platform = toPlayerPlatform(card.platform);
+  // YouTube has no playable-media path anywhere in this codebase, so
+  // `canPlayInline` is false for it and InlineVideoPlayer would only ever show
+  // its permanently-unsupported shell. The privacy-enhanced iframe stays the
+  // player for YT cards — the same override ReferenceVideoViewer makes.
+  const youtubeEmbed = useMemo(
+    () =>
+      platform === "YOUTUBE"
+        ? deriveEmbed({ platform: snapshot.platform, videoUrl: effectiveUrl })
+        : null,
+    [platform, snapshot.platform, effectiveUrl],
   );
   const {
     transcript,
@@ -1088,13 +1147,19 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
     referenceType: card.type,
     referenceVideoId: card.id,
   });
+  // The STORED script from the insights payload VideoDetailBody already
+  // fetches — free, no ASR spend. A freshly-transcribed one wins when the user
+  // pressed "Get transcript" (same precedence as ReferenceVideoViewer).
+  const [storedTranscript, setStoredTranscript] = useState<string | null>(null);
+  const effectiveTranscript = transcript ?? storedTranscript;
 
   const externalHref = safeExternalHref(effectiveUrl);
 
   // Copy the IG/TikTok source link so the user doesn't have to open the video
-  // and copy the URL by hand. Picker cards carry only `videoUrl` (postUrl is
-  // null), so resolveCopyLinkUrl falls back to it; the button is hidden when
-  // neither field is a safe external URL.
+  // and copy the URL by hand. `resolveCopyLinkUrl` prefers the permalink and
+  // falls back to `videoUrl`; the button is hidden when neither field is a safe
+  // external URL. (Catalogue cards carry a real `postUrl` as of the
+  // picker-preview unification — see InspirationVideoCard.)
   const copyUrl = resolveCopyLinkUrl(snapshot);
   const [copied, setCopied] = useState(false);
   const handleCopyLink = useCallback(async () => {
@@ -1111,130 +1176,144 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
 
   return (
     <div className="space-y-4">
-      <button
-        type="button"
-        onClick={onBack}
-        className="inline-flex items-center gap-1 text-xs font-medium text-themed-dim hover:text-themed"
-      >
-        <ArrowLeft className="w-3.5 h-3.5" />
-        Back to list
-      </button>
-
-      {/* Playback */}
-      <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[50vh]">
-        <EmbedFrame embed={embed} snapshot={snapshot} externalUrl={effectiveUrl} />
-      </div>
-
-      {/* Title + platform + open-original */}
-      <div className="space-y-1">
-        <div className="text-sm font-medium text-themed">
-          {snapshot.title?.trim() || "Untitled"}
-        </div>
-        <div className="flex items-center gap-2 text-xs text-themed-dim">
-          <span className="uppercase tracking-wider">
-            {snapshot.platform ?? "-"}
-          </span>
-          {externalHref && (
-            <a
-              href={externalHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 underline"
-            >
-              {viewOnLabel(snapshot.platform)}
-              <ExternalLink className="w-3 h-3" />
-            </a>
-          )}
-        </div>
-      </div>
-
-      {/* Actions — attach OR transcribe */}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
+      {/* Toolbar row: Back + the picker's actions.
+       *
+       * The actions are FULL-WIDTH here rather than in VideoDetailBody's
+       * left-column `actions` slot (where ReferenceVideoViewer's single Unlink
+       * button sits happily). The picker has three, and a 280px column forced
+       * them into a vertical stack that pushed "Copy … link" below the panel's
+       * internal scroll fold at a 900px viewport — captured and seen. Attaching
+       * is the entire purpose of this panel, so its primary CTA must not
+       * require a scroll to reach. */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <button
           type="button"
-          variant="primary"
-          onClick={() => void onAttach()}
-          disabled={attaching}
+          onClick={onBack}
+          className="inline-flex items-center gap-1 py-2 text-xs font-medium text-themed-dim hover:text-themed"
         >
-          {attaching ? (
-            <span className="inline-flex items-center gap-2">
-              <Spinner size="sm" />
-              Attaching…
-            </span>
-          ) : (
-            "Attach as reference"
-          )}
-        </Button>
+          <ArrowLeft className="w-3.5 h-3.5" />
+          Back to list
+        </button>
 
-        <div className="inline-flex flex-col items-start gap-0.5">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
-            variant="secondary"
-            onClick={requestTranscript}
-            // Budget-exhausted denials must not offer a retry that's a
-            // guaranteed no-op until the daily counter resets — same
-            // reasoning as InlineVideoPlayer's isPermanentlyUnsupported.
-            disabled={transcribing || budgetExhausted}
+            variant="primary"
+            onClick={() => void onAttach()}
+            disabled={attaching}
           >
-            {transcribing ? (
+            {attaching ? (
               <span className="inline-flex items-center gap-2">
                 <Spinner size="sm" />
-                Transcribing…
+                Attaching…
               </span>
             ) : (
-              <span className="inline-flex items-center gap-2">
-                <FileText className="w-4 h-4" />
-                {transcript ? "Show transcript" : "Get transcript"}
-              </span>
+              "Attach as reference"
             )}
           </Button>
-          {transcriptStatus && (
-            <span
-              className="text-[10px] text-themed-dim"
-              role="status"
-              aria-live="polite"
+
+          <div className="inline-flex flex-col items-start gap-0.5">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={requestTranscript}
+              // Budget-exhausted denials must not offer a retry that's a
+              // guaranteed no-op until the daily counter resets — same
+              // reasoning as InlineVideoPlayer's isPermanentlyUnsupported.
+              disabled={transcribing || budgetExhausted}
             >
-              {transcriptStatus}
-            </span>
+              {transcribing ? (
+                <span className="inline-flex items-center gap-2">
+                  <Spinner size="sm" />
+                  Transcribing…
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-2">
+                  <FileText className="w-4 h-4" />
+                  {transcript ? "Show transcript" : "Get transcript"}
+                </span>
+              )}
+            </Button>
+            {transcriptStatus && (
+              <span
+                className="text-[10px] text-themed-dim"
+                role="status"
+                aria-live="polite"
+              >
+                {transcriptStatus}
+              </span>
+            )}
+          </div>
+
+          {/* Copy IG/TikTok source link */}
+          {copyUrl && (
+            <Button type="button" variant="secondary" onClick={handleCopyLink}>
+              <span className="inline-flex items-center gap-2">
+                {copied ? (
+                  <Check className="w-4 h-4" />
+                ) : (
+                  <LinkIcon className="w-4 h-4" />
+                )}
+                {copied ? "Copied" : copyLinkLabel(snapshot.platform)}
+              </span>
+            </Button>
           )}
         </div>
-
-        {/* Copy IG/TikTok source link */}
-        {copyUrl && (
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={handleCopyLink}
-          >
-            <span className="inline-flex items-center gap-2">
-              {copied ? (
-                <Check className="w-4 h-4" />
-              ) : (
-                <LinkIcon className="w-4 h-4" />
-              )}
-              {copied ? "Copied" : copyLinkLabel(snapshot.platform)}
-            </span>
-          </Button>
-        )}
       </div>
 
-      {/* Transcript / error — display-only reflow, one sentence per line;
-       *  the stored transcript itself is never mutated. */}
-      {transcript && (
-        <div className="rounded-lg border border-themed bg-black/5 dark:bg-white/5 p-3 max-h-48 overflow-y-auto">
-          <pre
-            data-testid="transcript-text"
-            className="text-xs text-themed-muted whitespace-pre-wrap font-sans"
-          >
-            {normalizeScriptSentences(transcript)}
-          </pre>
-        </div>
-      )}
-      {transcriptError && (
-        <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-xs text-red-700 dark:text-red-300">
-          {transcriptError}
-        </div>
-      )}
+      <VideoDetailBody
+        id={card.id}
+        source={card.type}
+        platform={platform}
+        // NOT re-wrapped in selfHealingThumbUrl: the listing endpoint already
+        // healed this URL server-side (videos-list.ts's normaliseTrend /
+        // normalisePcv), so wrapping again would point /api/thumbnail at
+        // itself. Campaign cards are the opposite case — see CampaignPreview.
+        posterUrl={card.thumbnailUrl}
+        // The "Open on <Platform>" escape hatch InlineVideoPlayer renders in
+        // its FAILED state — the whole reason the catalogue DTO now carries a
+        // permalink. Without it a failed play here would be a dead end.
+        postUrl={card.postUrl ?? undefined}
+        title={snapshot.title?.trim() || "Untitled"}
+        subtitle={
+          <>
+            <span className="uppercase tracking-wider">
+              {snapshot.platform ?? "-"}
+            </span>
+            {externalHref && (
+              <a
+                href={externalHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 underline"
+              >
+                {viewOnLabel(snapshot.platform)}
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
+          </>
+        }
+        player={
+          youtubeEmbed ? (
+            <EmbedFrame
+              embed={youtubeEmbed}
+              snapshot={snapshot}
+              externalUrl={effectiveUrl}
+            />
+          ) : undefined
+        }
+        // No left-column `actions`: this surface's controls live in the
+        // full-width toolbar above (see the comment there).
+        transcript={effectiveTranscript}
+        onStoredTranscript={setStoredTranscript}
+        transcriptExtra={
+          transcriptError ? (
+            <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-xs text-red-700 dark:text-red-300">
+              {transcriptError}
+            </div>
+          ) : undefined
+        }
+      />
     </div>
   );
 }
@@ -1518,92 +1597,75 @@ function CampaignPreview({
     [card],
   );
   const effectiveUrl = snapshot.videoUrl ?? snapshot.postUrl;
-  const embed = useMemo(
-    () => deriveEmbed({ platform: snapshot.platform, videoUrl: effectiveUrl }),
-    [snapshot.platform, effectiveUrl],
-  );
   const externalHref = safeExternalHref(effectiveUrl);
-  const views = formatReferenceMetric(card.viewCount);
-  const likes = formatReferenceMetric(card.likeCount);
+  // A campaign card's `id` IS a PublicCreatorVideo id — the `source:
+  // "campaign"` discriminator is a UI-only tag choosing the ATTACH path
+  // (from-url vs. the enum PATCH), NOT a different backing model. See
+  // lib/inspiration/campaign-videos.ts's module doc. So the id can be passed
+  // verbatim to the insights, play, and thumbnail routes as
+  // PUBLIC_CREATOR_VIDEO — no new endpoint, no new enum.
+  const platform = toPlayerPlatform(card.platform);
+  // Campaign thumbnails come off the campaign endpoint as RAW provider URLs
+  // (campaign-videos.ts's `thumbnailUrl: v.thumbnailUrl ?? null`), unlike the
+  // catalogue's, which videos-list.ts has already healed server-side. Signed
+  // IG/TikTok CDN URLs expire within hours, so these MUST be routed through
+  // /api/thumbnail or the poster silently rots to a broken image.
+  const posterUrl = selfHealingThumbUrl(
+    card.id,
+    "PUBLIC_CREATOR_VIDEO",
+    card.thumbnailUrl,
+  );
+  // Views/likes are no longer rendered inline here: VideoInsightsPanel now
+  // shows views, velocity, likes AND comments, plus engagement rate, creator
+  // rank, and post details. Keeping the old two-metric line would duplicate
+  // two of those tiles a few pixels away. This sub-view showing exactly
+  // "185 views · 2 likes" is what the owner's report was a screenshot of.
+  const [storedTranscript, setStoredTranscript] = useState<string | null>(null);
+  // The campaign endpoint already ships a transcript for these rows; the
+  // insights payload is the fallback for rows scraped before it did.
+  const effectiveTranscript = card.transcript ?? storedTranscript;
 
   return (
     <div className="space-y-4">
-      <button
-        type="button"
-        onClick={onBack}
-        className="inline-flex items-center gap-1 text-xs font-medium text-themed-dim hover:text-themed"
-      >
-        <ArrowLeft className="w-3.5 h-3.5" />
-        Back to list
-      </button>
+      {/* Toolbar row — same reasoning as PickerPreview's: full-width so the
+       *  primary CTA never falls below the panel's internal scroll fold. */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex items-center gap-1 py-2 text-xs font-medium text-themed-dim hover:text-themed"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          Back to list
+        </button>
 
-      {/* Playback */}
-      <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[50vh]">
-        <EmbedFrame embed={embed} snapshot={snapshot} externalUrl={effectiveUrl} />
-      </div>
-
-      {/* Title + platform + metrics + open-original */}
-      <div className="space-y-1">
-        <div className="text-sm font-medium text-themed">
-          {snapshot.title?.trim() || "Untitled"}
-        </div>
-        <div className="flex flex-wrap items-center gap-2 text-xs text-themed-dim">
-          <span className="uppercase tracking-wider">
-            {snapshot.platform ?? "-"}
-          </span>
-          {views && (
-            <span className="inline-flex items-center gap-1">
-              <Eye className="w-3 h-3" />
-              {views}
-            </span>
-          )}
-          {likes && (
-            <span className="inline-flex items-center gap-1">
-              <Heart className="w-3 h-3" />
-              {likes}
-            </span>
-          )}
-          {externalHref && (
-            <a
-              href={externalHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 underline"
+        <div className="flex flex-wrap items-center gap-2">
+          {card.canAttach && (
+            <Button
+              type="button"
+              variant="primary"
+              onClick={() => void onAttach()}
+              disabled={attaching}
             >
-              {viewOnLabel(snapshot.platform)}
-              <ExternalLink className="w-3 h-3" />
-            </a>
+              {attaching ? (
+                <span className="inline-flex items-center gap-2">
+                  <Spinner size="sm" />
+                  Attaching…
+                </span>
+              ) : (
+                "Attach as reference"
+              )}
+            </Button>
+          )}
+          {canUseTranscript && card.transcript && (
+            <Button type="button" variant="secondary" onClick={onUseTranscript}>
+              <span className="inline-flex items-center gap-2">
+                <FileText className="w-4 h-4" />
+                Use transcript
+              </span>
+            </Button>
           )}
         </div>
-      </div>
-
-      {/* Actions — attach OR use transcript */}
-      <div className="flex flex-wrap items-center gap-2">
-        {card.canAttach && (
-          <Button
-            type="button"
-            variant="primary"
-            onClick={() => void onAttach()}
-            disabled={attaching}
-          >
-            {attaching ? (
-              <span className="inline-flex items-center gap-2">
-                <Spinner size="sm" />
-                Attaching…
-              </span>
-            ) : (
-              "Attach as reference"
-            )}
-          </Button>
-        )}
-        {canUseTranscript && card.transcript && (
-          <Button type="button" variant="secondary" onClick={onUseTranscript}>
-            <span className="inline-flex items-center gap-2">
-              <FileText className="w-4 h-4" />
-              Use transcript
-            </span>
-          </Button>
-        )}
       </div>
 
       {!card.canAttach && (
@@ -1613,18 +1675,36 @@ function CampaignPreview({
         </p>
       )}
 
-      {/* Transcript — display-only reflow, one sentence per line; the
-       *  stored transcript itself is never mutated. */}
-      {card.transcript && (
-        <div className="rounded-lg border border-themed bg-black/5 dark:bg-white/5 p-3 max-h-48 overflow-y-auto">
-          <pre
-            data-testid="transcript-text"
-            className="text-xs text-themed-muted whitespace-pre-wrap font-sans"
-          >
-            {normalizeScriptSentences(card.transcript)}
-          </pre>
-        </div>
-      )}
+      <VideoDetailBody
+        id={card.id}
+        source="PUBLIC_CREATOR_VIDEO"
+        platform={platform}
+        posterUrl={posterUrl}
+        postUrl={card.postUrl ?? undefined}
+        title={snapshot.title?.trim() || "Untitled"}
+        subtitle={
+          <>
+            <span className="uppercase tracking-wider">
+              {snapshot.platform ?? "-"}
+            </span>
+            {externalHref && (
+              <a
+                href={externalHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 underline"
+              >
+                {viewOnLabel(snapshot.platform)}
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
+          </>
+        }
+        // No left-column `actions`: this surface's controls live in the
+        // full-width toolbar above.
+        transcript={effectiveTranscript}
+        onStoredTranscript={setStoredTranscript}
+      />
     </div>
   );
 }

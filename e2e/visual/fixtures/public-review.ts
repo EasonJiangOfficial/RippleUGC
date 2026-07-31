@@ -69,14 +69,34 @@ export const HARNESS_REVIEW_STATES: Record<
   string,
   { readonly label: string; readonly response: unknown; readonly status?: number }
 > = {
-  // THE actionable screen: Approve / Deny / Deny with feedback.
+  // THE actionable screen: one OPTIONAL note, then Approve / Deny.
+  //
+  // 2026-07-30: the note used to be a third button ("Deny with feedback") that
+  // swapped the whole panel for a textarea, which made writing anything down an
+  // ALTERNATIVE to approving. Owner: "feedback should not be tied to deny or
+  // approve status ... an additional thing that could be added on top". The box
+  // is now always visible, always optional, and rides with either decision.
   pending: {
-    label: "Awaiting a decision — Approve / Deny",
+    label: "Awaiting a decision — optional feedback + Approve / Deny",
     response: { state: "OK", review: view("PENDING") },
   },
   approved: {
     label: "Approved (decision recorded, not yet live)",
     response: { state: "OK", review: view("APPROVED") },
+  },
+  // The combination that was IMPOSSIBLE before 2026-07-30: a reviewer who is
+  // happy with the video AND has something to pass on. `rejectionReason` could
+  // never hold this (the approve path nulls it), so the note lives on
+  // `reviewFeedback` and is echoed back here.
+  "approved-with-feedback": {
+    label: "Approved WITH a note — the newly-possible combination",
+    response: {
+      state: "OK",
+      review: view("APPROVED", {
+        submittedFeedback:
+          "Really strong — for the next one, try holding the product up at the very start so it lands in the first second.",
+      }),
+    },
   },
   // FIX 1 (2026-07-29): the owner-reported bug. Every campaign in production
   // has `approvalMode: "NONE"`, so a post never enters PENDING_APPROVAL and
@@ -88,6 +108,19 @@ export const HARNESS_REVIEW_STATES: Record<
     response: {
       state: "OK",
       review: view("SCHEDULED_NO_APPROVAL_NEEDED"),
+    },
+  },
+  // FIX 1b (2026-07-30): the SAME underlying post status (SCHEDULED) as
+  // `scheduled-no-approval` above, but the post is past due with no
+  // `publishJobId` — measured on 4 of 64 live links, including the owner's own
+  // row. The card above would tell this reviewer the video is "on its way as
+  // scheduled", which is false. This one drops the schedule claim and keeps
+  // only the provable half. Captured side by side so the two are compared.
+  "no-approval-stalled": {
+    label: "No approval needed — dispatch NOT in flight (past due, unenqueued)",
+    response: {
+      state: "OK",
+      review: view("NO_APPROVAL_NEEDED"),
     },
   },
   denied: {

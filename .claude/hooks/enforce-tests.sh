@@ -50,7 +50,12 @@ echo "[hook] Code changed — running type-check + tests..." >&2
 START=$(date +%s)
 
 # ── 1. Type check (fast, fail early) ─────────────────────────────────────────
-TYPECHECK_OUTPUT=$(npx tsc --noEmit 2>&1)
+# NODE_OPTIONS is not optional: tsc exhausts Node's default heap (~2GB) on a
+# project this size and dies before reporting anything, which reads as a pass
+# here rather than a failure. Scoped to this step only — vitest forks a worker
+# pool and a 5GB ceiling PER WORKER would exhaust the machine. See ## CI in
+# the repo CLAUDE.md.
+TYPECHECK_OUTPUT=$(NODE_OPTIONS=--max-old-space-size=5120 npx tsc --noEmit 2>&1)
 TYPECHECK_EXIT=$?
 
 # Filter out known pre-existing test-file type errors that we tolerate.
@@ -75,7 +80,13 @@ fi
 # vitest's real result: the "Tests" summary line and the "FAIL" file list.
 # A run only fails if it reports "N failed" with N > 0, lists a failing test
 # file, or never produced a summary at all (a genuine crash / config error).
-TEST_OUTPUT=$(npm test -- --run 2>&1)
+# Invoked directly rather than through `npm test -- --run`: the `test` script is
+# already `vitest run`, so that form expanded to `vitest run --run`. The
+# NODE_OPTIONS pair matches the invocation the repo CLAUDE.md documents as
+# mandatory — webstorage off, and a raised heap. Never scope this to a glob:
+# scoped runs merged red twice (#721, #728) by skipping suites that import the
+# changed module.
+TEST_OUTPUT=$(NODE_OPTIONS="--no-experimental-webstorage --max-old-space-size=5120" npx vitest run 2>&1)
 TEST_EXIT=$?
 
 # The vitest test-count line, e.g.:
@@ -115,7 +126,7 @@ if [ "$TESTS_FAILED" -ne 0 ]; then
     echo "$FAILED_LINES" >&2
     echo "" >&2
   fi
-  echo "Fix the failures before finishing. (Run: npm test -- --run)" >&2
+  echo "Fix the failures before finishing. (Run: NODE_OPTIONS=\"--no-experimental-webstorage --max-old-space-size=5120\" npx vitest run)" >&2
   exit 2
 fi
 

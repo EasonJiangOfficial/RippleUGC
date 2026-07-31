@@ -161,6 +161,62 @@ export async function revokeReviewLink(
   return { revoked: result.count > 0 };
 }
 
+/**
+ * Revoke EVERY live link pointing at a given video — the deletion off-switch.
+ *
+ * ────────────────────────────────────────────────────────────────────────────
+ * OWNER-REPORTED 2026-07-30: "if I delete a video from a row it should delete
+ * the link right now it still shows the page and the vid attached".
+ *
+ * `ScheduledPost.video` is `onDelete: Cascade`, so deleting a `Video` normally
+ * deletes the posts referencing it and their tokens along with them. Measured
+ * read-only in production the same day: 0 of 180 live links pointed at a
+ * missing or null video, so that cascade plus the resolve-time `videoId` gate
+ * genuinely do hold today. This function is NOT redundant with them, for one
+ * specific reason:
+ *
+ *   `DELETE /api/videos` deletes the STORAGE OBJECT FIRST and the row second
+ *   (deliberately — see that route). If the DB delete then fails, the bytes are
+ *   gone but the post row SURVIVES, still carrying a live token and a non-null
+ *   `videoId`. The resolve-time gate checks that `videoId` is non-null, which it
+ *   still is, so the link keeps resolving and the page keeps rendering with a
+ *   dead player. That is exactly the reported symptom, and no cascade fires
+ *   because no row was ever deleted.
+ *
+ * Calling this BEFORE the destructive work inverts the failure mode: a partial
+ * delete leaves a DEAD LINK to a video that still exists, rather than a LIVE
+ * LINK to a video that does not. A dead link is recoverable (the brand rotates)
+ * and leaks nothing; a live link to deleted content is precisely the exposure
+ * the owner objected to. Order over atomicity, because the storage delete
+ * cannot join a database transaction.
+ *
+ * Revoking is also strictly safer than nulling the token: `resolveReviewLink`
+ * checks revocation FIRST, so the kill is immediate, and keeping the dead token
+ * lets a later request be answered "revoked" instead of a bare 404.
+ *
+ * IDEMPOTENT: scoped to rows that still have a token and are not already
+ * revoked, so re-running it is a no-op that reports 0.
+ * ────────────────────────────────────────────────────────────────────────────
+ *
+ * @returns how many links were killed (0 is a normal, non-error outcome).
+ */
+export async function revokeReviewLinksForVideo(
+  videoId: string,
+  now: Date = new Date(),
+): Promise<{ revoked: number }> {
+  const result = await prisma.scheduledPost.updateMany({
+    where: {
+      // The videoId filter IS the safety property. Without it this revokes
+      // every link in the table.
+      videoId,
+      reviewPublicId: { not: null },
+      reviewLinkRevokedAt: null,
+    },
+    data: { reviewLinkRevokedAt: now },
+  });
+  return { revoked: result.count };
+}
+
 /** Absolute URL for a token, for the share affordance and emails. */
 export function buildReviewLinkUrl(token: string): string {
   const base = (

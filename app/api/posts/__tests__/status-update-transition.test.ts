@@ -78,8 +78,10 @@ function simulatePatchStatus(input: SimInput): Outcome {
     return { httpStatus: 404, body: { error: "Not found" } };
   }
   // editableStatuses gate — mirrors route.ts. REJECTED is included so the
-  // creator can resubmit (REJECTED → SCHEDULED). PENDING_APPROVAL is a legacy
-  // status kept editable so a stale row can still be cancelled.
+  // creator can still EDIT a denied post (replace the video, then resubmit via
+  // `resubmitForReview`) — NOT so they can status-PATCH it onto the schedule;
+  // the matrix blocks that separately. PENDING_APPROVAL is a legacy status kept
+  // editable so a stale row can still be cancelled.
   const editableStatuses: PostStatus[] = [
     "SCHEDULED",
     "FAILED",
@@ -247,14 +249,25 @@ describe("PATCH /api/posts/[id] status — editableStatuses precondition", () =>
     expect(out.httpStatus).toBe(409);
   });
 
-  it("200 when post is REJECTED and creator resubmits to SCHEDULED", () => {
-    // REJECTED is editable so the creator can fix-and-requeue.
+  it("409 transition-guard when a bare status PATCH tries REJECTED \u2192 SCHEDULED", () => {
+    // 2026-07-31 \u2014 the owner\'s "if a reviewer denied it, it shouldnt be
+    // allowed to be scheduled". REJECTED stays in `editableStatuses` (the
+    // creator must still be able to replace the video and resubmit), but the
+    // MATRIX no longer carries the edge, so a plain status PATCH \u2014 crafted,
+    // or from a client that forgot the re-hold flag \u2014 can no longer put a
+    // denied video back on the schedule unreviewed. The resubmit travels as
+    // `{ resubmitForReview: true }` and never reaches this guard.
     const out = simulatePatchStatus({
       sessionUserId: "u1",
       post: { id: "p1", userId: "u1", status: "REJECTED" },
       body: { status: "SCHEDULED" },
     });
-    expect(out.httpStatus).toBe(200);
+    expect(out.httpStatus).toBe(409);
+    if (out.httpStatus === 409) {
+      expect(out.body.phase).toBe("status-transition");
+      expect(out.body.from).toBe("REJECTED");
+      expect(out.body.to).toBe("SCHEDULED");
+    }
   });
 
   it("409 transition-guard when REJECTED → CANCELLED (matrix-blocked, real { phase, from, to } branch)", () => {

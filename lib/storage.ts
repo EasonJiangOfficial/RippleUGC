@@ -68,46 +68,72 @@ function getBucket(): string {
  * Generate a presigned PUT URL so the browser can upload directly to S3.
  * The URL expires in 15 minutes (900 seconds).
  *
- * ─── `contentLength` IS A SECURITY PARAMETER, NOT A HINT ──────────────────
- * A cross-review (2026-07-30) found that this signer constrained the KEY and
- * the CONTENT TYPE but NOT the body length, so every caller's validated
- * `sizeBytes` was decorative: a client could request a URL declaring
- * `sizeBytes: 1`, then PUT a 2 GB body with that same URL and never call the
- * confirmation step. S3 accepts and retains the object, the size cap is
- * bypassed entirely, and the bytes are billed with nothing referencing them.
+ * `contentLength` (optional) BINDS THE BODY SIZE INTO THE SIGNATURE.
  *
- * Passing `contentLength` closes that: `PutObjectCommand`'s `ContentLength`
- * lands in the SigV4 `X-Amz-SignedHeaders` set (verified empirically against
- * @aws-sdk/s3-request-presigner in this repo — the default signed-header set
- * for a PUT is already `content-length;host`), so S3 itself rejects any PUT
- * whose actual body length differs from the signed value. The browser sets
- * `Content-Length` from the real body and cannot forge it (it is a forbidden
- * header), which makes the bound exact rather than advisory.
+ * Without it, a presigned PUT constrains the key and the content type and
+ * nothing else: a caller that declared a 1-byte upload to obtain the URL can
+ * PUT two gigabytes with it, and S3 stores and bills for them (cross-model
+ * review B5, 2026-07-30 — the org-resources 100 MB / 500 MB caps were validated
+ * server-side and then never entered the signed operation, so they constrained
+ * only clients that chose to be honest). SigV4 presigning lists the headers it
+ * covers in `X-Amz-SignedHeaders`; S3 recomputes the signature from the headers
+ * the request actually carried, so a body of any other length is rejected with
+ * SignatureDoesNotMatch before it is stored. Browsers set `Content-Length`
+ * themselves for a Blob/File body, so an honest upload of the declared size is
+ * unaffected and needs no client change.
  *
- * Optional so the pre-existing callers are untouched. New upload paths should
- * pass it; `lib/editor/ingredient-storage.ts` is the reference use.
+ * This is an EXACT length, not a range. A range (`content-length-range`) is
+ * only expressible through a presigned POST policy, which would mean adding
+ * `@aws-sdk/s3-presigned-post` and rewriting every browser uploader behind this
+ * function from a bare PUT to a multipart POST. An exact bound is enough here
+ * because the client already knows the exact size — declaring it is how it got
+ * the URL.
+ *
+ * OMITTING the argument is byte-identical to the previous behaviour, which is
+ * why all six existing call sites (videos/presign, portfolio/upload-url,
+ * admin/portfolio-builder, sapient/upload-url, courses lesson upload-url,
+ * help/screenshot) are untouched.
  */
 export async function createSignedUploadUrl(
   path: string,
   contentType?: string,
   contentLength?: number,
 ): Promise<string> {
+  if (contentLength !== undefined) {
+    if (!Number.isInteger(contentLength) || contentLength <= 0) {
+      throw new Error(
+        `createSignedUploadUrl: contentLength must be a positive integer (got ${contentLength})`,
+      );
+    }
+  }
   const client = getS3Client();
   const command = new PutObjectCommand({
     Bucket: getBucket(),
     Key: path,
     ...(contentType ? { ContentType: contentType } : {}),
-    ...(typeof contentLength === "number" && Number.isInteger(contentLength) && contentLength > 0
-      ? { ContentLength: contentLength }
-      : {}),
+    ...(contentLength !== undefined ? { ContentLength: contentLength } : {}),
   });
   return getSignedUrl(client, command, {
     expiresIn: 900,
-    // Explicit rather than relying on the default set: if a future SDK version
-    // stops hoisting `content-length` by default, the size bound must fail
-    // LOUDLY at signing time, not silently stop being enforced.
-    ...(typeof contentLength === "number" && contentLength > 0
-      ? { signableHeaders: new Set(["content-length"]) }
+    // These have to be named EXPLICITLY. Measured offline while fixing B5: a
+    // presigned PUT from this SDK signs `host` and nothing else by default —
+    // `X-Amz-SignedHeaders=host`. So passing `ContentType` above has never
+    // constrained anything either, contrary to what several comments in this
+    // codebase claimed; it only set the metadata S3 records if the client
+    // happens to send that type. (Content type is still enforced for org
+    // resources, but at CONFIRM time, off the object's real `ContentType` —
+    // see `createFileResourceFromUpload`.)
+    //
+    // Both are opt-in with `contentLength` so the other five call sites keep
+    // their exact current signature shape. The org-resources uploader sends
+    // precisely the size and type it declared to get this URL
+    // (components/org/OrgResourcesPage.tsx), so binding them costs it nothing.
+    ...(contentLength !== undefined
+      ? {
+          signableHeaders: new Set(
+            contentType ? ["content-length", "content-type"] : ["content-length"],
+          ),
+        }
       : {}),
   });
 }

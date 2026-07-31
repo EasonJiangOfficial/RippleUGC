@@ -26,6 +26,13 @@ export default async function VideoFeedbackPage() {
   // AI Video Feedback feature comes back.
   redirect("/posts/create");
   // if (!SAPIENT_FEEDBACK_ENABLED) notFound();
+  //
+  // Deliberately left commented, not a bug: the unconditional redirect above
+  // means this route is fully closed to everyone right now, independent of
+  // onboarding-roadmap lock state — restoring only this guard without the
+  // rest of the body would be a no-op. Restore it together with the return
+  // below when the feature comes back; NAV_RULES still lists "/video-feedback"
+  // (lib/creator/onboarding-roadmap-shared.ts) for exactly that day.
   // await redirectIfCreatorNavLocked("/video-feedback");
   // return <VideoFeedback />;
 }

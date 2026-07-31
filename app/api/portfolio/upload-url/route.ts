@@ -107,7 +107,11 @@ export async function POST(req: NextRequest) {
   const storagePath = `portfolio-assets/${assetId}.${extFor(contentType)}`;
 
   try {
-    const uploadUrl = await createSignedUploadUrl(storagePath, contentType);
+    // Task #131: bind the validated `sizeBytes` into the signature so the cap
+    // enforced above (25 MB image / 100 MB video) is not merely advisory — a
+    // client that got a URL for a 1-byte upload could otherwise still PUT up
+    // to any size and have S3 accept and bill it.
+    const uploadUrl = await createSignedUploadUrl(storagePath, contentType, sizeBytes);
     return NextResponse.json({ storagePath, uploadUrl });
   } catch (err) {
     console.error("[portfolio/upload-url] failed:", err);
