@@ -14,7 +14,7 @@
  * safe and is what keeps the worker able to load this module.
  */
 import { isCreditMeteredPlan } from "@/lib/credits/plans";
-import { debitCreditsInTx, type DebitRefusalReason } from "@/lib/credits/debit";
+import { debitCredits, debitCreditsInTx, type DebitRefusalReason } from "@/lib/credits/debit";
 import { loadEffectivePlan } from "@/lib/credits/effective-plan";
 import type { ScheduleIntent, ScheduleOrigin } from "./types";
 
@@ -71,7 +71,9 @@ export function scheduledPostChargeKey(postId: string): string {
  *                       user-INTENDED: the user configured a folder and drops
  *                       files into it, so each import is their deliberate act
  *                       (contrast the two genuinely automatic origins below).
- *                       ⚠️ See `CHARGE_UNWIRED_ORIGINS` — not live yet.
+ *                       LIVE as of this wave — `worker/index.ts` now passes
+ *                       `tx` and `plan` on the intent, and the waiver set that
+ *                       used to skip it is GONE.
  *
  *   FREE, and why
  *   ─────────────
@@ -106,54 +108,57 @@ export const CHARGEABLE_SCHEDULE_ORIGINS: ReadonlySet<ScheduleOrigin> = new Set<
 ]);
 
 /**
- * ⚠️ CHARGEABLE, BUT NOT YET CHARGED — the one honest gap in this wiring.
+ * ⛔ THERE IS NO WAIVER SET ANY MORE, AND THERE MUST NEVER BE ONE AGAIN.
  *
- * `DRIVE_WATCH_WORKER` (worker/index.ts:4955) creates its row inside a
- * `$transaction({ maxWait: 5s, timeout: 10s })` but does not pass that `tx` on
- * the intent, and `worker/**` is owned by a different unit. Without the handle
- * the debit cannot join the insert's transaction, and the alternatives are all
- * worse than waiting:
+ * `CHARGE_UNWIRED_ORIGINS` used to live here holding exactly one member,
+ * `DRIVE_WATCH_WORKER`, because `worker/index.ts` created its row inside a
+ * `$transaction` it did not pass on the intent. That is fixed — the worker now
+ * passes `tx` and `plan` — and the SET ITSELF IS DELETED rather than left empty.
  *
- *   - debiting on a SEPARATE connection cannot see the uncommitted row, so a
- *     refusal could not roll it back and a compensating delete would target a
- *     row that is not visible yet;
- *   - throwing would take a LIVE feature offline — the poller's catch deletes
- *     the Video and its `(userId, driveFileId)` dedupe marker, so every
- *     watch-folder delivery would stall.
- *
- * So this origin is skipped EXPLICITLY and visibly rather than silently, and
- * `__tests__/credit-charge.test.ts` pins both the skip and the fact that it is
- * the ONLY one. THE ENTIRE FIX IS TWO LINES AT worker/index.ts:4956 — add
- * `tx,` and `plan: await loadEffectivePlan(folder.userId, tx),` to the intent
- * — and then delete this set. Until then, watch-folder imports are free.
+ * Deleting it is the point. An empty waiver set is an invitation: the next
+ * origin that turns out to be awkward to wire gets added to it "temporarily",
+ * and a free posting rail hides behind a name that reads like a decision. With
+ * no set, the only way to make an origin free is to leave it out of
+ * `CHARGEABLE_SCHEDULE_ORIGINS` above — where every absence is documented
+ * individually and `__tests__/charge-call-sites.test.ts` enforces that every
+ * chargeable site hands over a `tx`.
  */
-export const CHARGE_UNWIRED_ORIGINS: ReadonlySet<ScheduleOrigin> = new Set<ScheduleOrigin>([
-  "DRIVE_WATCH_WORKER",
-]);
 
 /**
- * ⚠️ PROMOTION_GAP — a chargeable post that this seam structurally cannot see.
+ * ✅ PROMOTION — CLOSED. Kept as documentation of what closed it.
  *
- * A `CREATOR_DRAFT` shell is free because it has no video. It becomes a real,
- * publishable post when the creator attaches one through
- * `PATCH /api/posts/[id]` — which is an UPDATE, so it never reaches a
- * row-CREATION hook. The same is true of `EDIT_REQUEST_DELIVERY` rows, which
- * land with a video but no targets and no `publishJobId` and are scheduled by a
- * later update (./types.ts:63-73 says the POST credit is owed at exactly that
- * moment).
+ * THE HOLE: a `CREATOR_DRAFT` shell is free at creation because it has no video.
+ * It becomes a real, publishable post when the creator attaches one through
+ * `PATCH /api/posts/[id]` — an UPDATE, which by construction never reaches a
+ * row-CREATION hook. `EDIT_REQUEST_DELIVERY` rows are the same shape from the
+ * other direction: they land WITH a video but with no targets and no
+ * `publishJobId`, and ./types.ts:63-73 says the 1 POST credit is owed at exactly
+ * the moment the creator schedules them.
  *
- * This is not a new hole: `app/api/posts/draft/route.ts:113-117` already claims
- * the OLD daily quota is "enforced via PATCH `/api/posts/[id]`" and there is no
- * such call, so promotion bypasses BOTH metering systems today.
+ * It was never only a credits hole: `app/api/posts/draft/route.ts:113-117`
+ * claims the OLD daily quota is "enforced via PATCH `/api/posts/[id]`" and no
+ * such call existed, so promotion bypassed BOTH metering systems.
  *
- * Closing it needs a second seam on the UPDATE path — most naturally in
- * `lib/scheduling/enqueue.ts`'s `enqueueScheduledPublish`, which every publish
- * mint already routes through and which receives a `ScheduleIntent`. Both files
- * belong to other units. Recorded here, next to the charge, so it cannot be
- * mistaken for an oversight.
+ * THE FIX is `recordScheduledPostPublishable` below, called from the two places
+ * a row can become publishable:
+ *
+ *   1. `lib/scheduling/enqueue.ts`'s `enqueueScheduledPublish` — BEFORE the
+ *      `publishJobId` mint and before the Q4 Sheet handoff;
+ *   2. `app/api/posts/[id]/route.ts`'s promotion gate — BEFORE the handler
+ *      writes anything, so a refusal leaves the row exactly as it was.
+ *
+ * ⚠️ WHY TWO CALL SITES AND NOT ONE. `enqueueScheduledPublish` is NOT the
+ * universal publish chokepoint it is sometimes described as. Its own docblock
+ * (enqueue.ts:20-41) enumerates FIVE `publishJobId` mint sites deliberately left
+ * off it, and `app/api/posts/[id]/route.ts` — the promotion path itself — is one
+ * of them. Charging only at `enqueueScheduledPublish` would have closed nothing.
+ *
+ * Both sites pass the SAME `scheduledPostChargeKey(postId)`, so "charged at
+ * create, then enqueued" and "promoted, then enqueued" both cost exactly one
+ * credit. Non-double-charging is structural, not a rule someone must remember.
  */
-export const PROMOTION_GAP =
-  "PATCH /api/posts/[id] promotes a videoless shell to a real post without a charge";
+export const PROMOTION_SEAM =
+  "PATCH /api/posts/[id] and enqueueScheduledPublish both charge via recordScheduledPostPublishable";
 
 /**
  * Does this row cost a credit?
@@ -302,19 +307,18 @@ export async function assertSchedulingAllowed(
  * ─── ORDER OF CHECKS, ALL OF WHICH ARE LOAD-BEARING ───────────────────────
  * 1. NOT A CHARGEABLE ROW → return. Nothing is read; a planner shell or a
  *    digest-minted slot must not even touch the credit tables.
- * 2. ORIGIN NOT WIRED YET → return. See `CHARGE_UNWIRED_ORIGINS`.
- * 3. RESOLVE THE EFFECTIVE PLAN. From the intent when the caller supplied it,
+ * 2. RESOLVE THE EFFECTIVE PLAN. From the intent when the caller supplied it,
  *    else Prisma-only from the row owner. A user row that does not exist is
  *    fail-CLOSED (throw), never "not metered".
- * 4. NOT CREDIT-METERED → return, having touched NOTHING (owner spec Q8).
+ * 3. NOT CREDIT-METERED → return, having touched NOTHING (owner spec Q8).
  *    ⚠️ THIS CHECK MUST STAY ABOVE THE `tx` REQUIREMENT BELOW. A LITE creator
  *    must never be blocked by a credits error — not by an insufficient
  *    balance, and not by our own plumbing either. Move it down and a missing
  *    `tx` would start throwing at LITE users about a currency they are not
  *    metered on, which is the single most likely way this design goes wrong
  *    (lib/credits/plans.ts's file header; lib/credits/__tests__/lite-not-metered.test.ts).
- * 5. NO TRANSACTION → throw. Fail closed; see `ScheduleChargeUnroutableError`.
- * 6. DEBIT, one per created row, keyed on the post id.
+ * 4. NO TRANSACTION → throw. Fail closed; see `ScheduleChargeUnroutableError`.
+ * 5. DEBIT, one per created row, keyed on the post id.
  *
  * ─── WHY A LOOP AND NOT A SINGLE `unitCount` ──────────────────────────────
  * Each row is an independently refundable post, so each needs its own
@@ -338,12 +342,9 @@ export async function recordScheduledPostsCreated(
   // (1) Free by shape or by origin — no read, no write, no credit table touched.
   if (!isChargeableScheduleIntent(intent)) return;
 
-  // (2) Chargeable in principle, not yet plumbed. Deliberate and pinned by test.
-  if (CHARGE_UNWIRED_ORIGINS.has(intent.origin)) return;
-
   if (postIds.length === 0) return;
 
-  // (3) The EFFECTIVE plan. `intent.tx` is passed when present so the plan is
+  // (2) The EFFECTIVE plan. `intent.tx` is passed when present so the plan is
   // read in the same snapshot as the row being charged for.
   const plan =
     intent.plan ?? (await loadEffectivePlan(intent.userId, intent.tx ?? undefined));
@@ -355,12 +356,12 @@ export async function recordScheduledPostsCreated(
     );
   }
 
-  // (4) OWNER SPEC Q8 — LITE (and FREE / ADMIN / ULTRA) are OUTSIDE the credit
+  // (3) OWNER SPEC Q8 — LITE (and FREE / ADMIN / ULTRA) are OUTSIDE the credit
   // system, not short of credits. Return before the transaction requirement
   // below, before any balance read, and before any write.
   if (!isCreditMeteredPlan(plan)) return;
 
-  // (5) Fail closed rather than create an uncharged post.
+  // (4) Fail closed rather than create an uncharged post.
   const tx = intent.tx;
   if (!tx) {
     throw new ScheduleChargeUnroutableError(
@@ -370,7 +371,7 @@ export async function recordScheduledPostsCreated(
     );
   }
 
-  // (6) Charge. Same transaction as the insert (lib/credits/debit.ts:31).
+  // (5) Charge. Same transaction as the insert (lib/credits/debit.ts:31).
   for (const postId of postIds) {
     const debit = await debitCreditsInTx(tx, {
       userId: intent.userId,
@@ -394,5 +395,95 @@ export async function recordScheduledPostsCreated(
         message: debit.message,
       });
     }
+  }
+}
+
+/**
+ * ⛳ EXTENSION POINT 3 of 3 — THE PROMOTION CHARGE (closes `PROMOTION_SEAM`).
+ *
+ * Called when an EXISTING row becomes publishable, as opposed to when a row is
+ * created. Read `PROMOTION_SEAM` above for the hole this closes and why it
+ * needs two call sites.
+ *
+ * ─── HOW THIS DIFFERS FROM EXTENSION POINT 2, AND WHY ─────────────────────
+ *
+ * 1. ORIGIN IS NOT CONSULTED. `CHARGEABLE_SCHEDULE_ORIGINS` answers "was
+ *    CREATING this row a deliberate scheduling act", which is the right
+ *    question at insert time and the WRONG one here. By the time a row is being
+ *    made publishable, every origin's row is a real post going out: a planner
+ *    shell that got a video is a post, and an `EDIT_REQUEST_DELIVERY` row being
+ *    scheduled is the exact moment ./types.ts:70 says the POST credit falls due
+ *    ("the 4 EDIT credits were already taken at request submission" — those are
+ *    a different action at a different rate; this is the 1 POST credit, and
+ *    charging it here is what makes an edited post cost 4 + 1 rather than 4).
+ *    So the only shape condition is `hasVideo` — there is nothing to publish
+ *    without one.
+ *
+ * 2. A TRANSACTION IS OPTIONAL, NOT REQUIRED. Extension point 2 fails CLOSED on
+ *    a missing `tx` because its row is created inside one and a non-atomic
+ *    debit could bill for a post that rolled back. Here the ordering IS the
+ *    safety argument instead: BOTH call sites charge BEFORE the write that
+ *    makes the post publishable. A refusal throws, and the post is left exactly
+ *    as unpublishable as it already was — no `publishJobId`, no Sheet row, no
+ *    queue entry. There is nothing to unwind, so demanding a transaction would
+ *    only force callers to open one for no benefit. When a caller does have one
+ *    (it does not today), it is used.
+ *
+ * 3. IT IS SAFE TO CALL ON AN ALREADY-CHARGED POST, and both call sites do.
+ *    `scheduledPostChargeKey` is a function of the post id alone, so a post
+ *    charged at creation replays as a duplicate ack here — `debitCreditsInTx`
+ *    acks a known key BEFORE the kill switch, the frozen check and the balance
+ *    check (lib/credits/debit.ts:135-143), so an already-paid post is never
+ *    blocked from publishing by a balance that has since fallen. That is the
+ *    whole reason this can be a blanket call rather than a conditional one.
+ */
+export async function recordScheduledPostPublishable(
+  intent: ScheduleIntent,
+  postId: string,
+): Promise<void> {
+  // (1) Nothing to publish → free, and no credit table is touched. Deliberately
+  // NOT an origin check — see the docblock.
+  if (!intent.hasVideo) return;
+
+  // (2) The EFFECTIVE plan, fail-CLOSED on a missing user.
+  const plan =
+    intent.plan ?? (await loadEffectivePlan(intent.userId, intent.tx ?? undefined));
+  if (plan === null) {
+    throw new ScheduleChargeUnroutableError(
+      intent.origin,
+      intent.userId,
+      "the row owner has no User record, so no effective plan could be resolved",
+    );
+  }
+
+  // (3) OWNER SPEC Q8 — LITE/FREE/ADMIN/ULTRA are outside the credit system.
+  if (!isCreditMeteredPlan(plan)) return;
+
+  // (4) Charge, or replay-ack a post that already paid at creation. Uses the
+  // caller's transaction when there is one; otherwise its own.
+  const input = {
+    userId: intent.userId,
+    plan,
+    action: "POST" as const,
+    unitCount: 1,
+    refType: SCHEDULED_POST_REF_TYPE,
+    refId: postId,
+    idempotencyKey: scheduledPostChargeKey(postId),
+    memo: `Scheduled post (${intent.origin})`,
+  };
+  const debit = intent.tx
+    ? await debitCreditsInTx(intent.tx, input)
+    : await debitCredits(input);
+
+  if (!debit.ok) {
+    throw new ScheduleCreditsRefusedError({
+      reason: debit.reason,
+      requiredCredits: debit.requiredCredits,
+      balanceCredits: debit.balanceCredits,
+      shortfallCredits: debit.shortfallCredits,
+      userId: intent.userId,
+      origin: intent.origin,
+      message: debit.message,
+    });
   }
 }

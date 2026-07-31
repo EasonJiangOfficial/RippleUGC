@@ -161,3 +161,43 @@ describe("the specific cases that make this rule load-bearing for billing", () =
     },
   );
 });
+
+describe("MIRROR FIDELITY — an ABSENT trialEndsAt behaves like a null one", () => {
+  /**
+   * The original is `isTrialActive` (lib/plan.ts:123-127), whose body is
+   * `if (!trialEndsAt) return false`. This mirror used `!== null`, which agrees
+   * with it on every value the TYPE admits and CRASHES on an absent field where
+   * the original returns false.
+   *
+   * That divergence was invisible until `loadEffectivePlan` started being
+   * reached from the credit seam in `PATCH /api/posts/[id]`: a caller handing
+   * over a partially-selected user turned a plan read into a 500 on the
+   * promotion path. The differential matrix above cannot catch it, because it
+   * constructs TYPED inputs and `Date | null` has no third case — so the claim
+   * needs its own test, stated at the untyped boundary the crash came from.
+   */
+  const partial = { plan: "FREE", stripeSubscriptionId: null, trialDecisionMade: false };
+
+  it("does not throw when the field was never selected", () => {
+    expect(() =>
+      resolveEffectivePlan(partial as unknown as CreditEffectivePlanUser, NOW),
+    ).not.toThrow();
+  });
+
+  it("reads as NO TRIAL, exactly as `isTrialActive` does", () => {
+    expect(resolveEffectivePlan(partial as unknown as CreditEffectivePlanUser, NOW)).toBe("FREE");
+    // Same answer as the well-formed `null` spelling of the same fact.
+    expect(
+      resolveEffectivePlan({ ...partial, trialEndsAt: null } as CreditEffectivePlanUser, NOW),
+    ).toBe("FREE");
+  });
+
+  it("still resolves a REAL active trial to MAX — the fix is not a blanket false", () => {
+    expect(
+      resolveEffectivePlan(
+        { plan: "FREE", trialEndsAt: FUTURE, stripeSubscriptionId: null, trialDecisionMade: false },
+        NOW,
+      ),
+    ).toBe("MAX");
+  });
+});

@@ -27,7 +27,8 @@ import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 
-import { CHARGEABLE_SCHEDULE_ORIGINS, CHARGE_UNWIRED_ORIGINS } from "../hooks";
+import * as hooks from "../hooks";
+import { CHARGEABLE_SCHEDULE_ORIGINS } from "../hooks";
 import type { ScheduleOrigin } from "../types";
 
 const ROOT = path.resolve(__dirname, "..", "..", "..");
@@ -143,7 +144,6 @@ describe("every CHARGEABLE creator hands the hook a transaction to debit in", ()
     const missing = SITES.filter(
       (s) =>
         CHARGEABLE_SCHEDULE_ORIGINS.has(s.origin as ScheduleOrigin) &&
-        !CHARGE_UNWIRED_ORIGINS.has(s.origin as ScheduleOrigin) &&
         /hasVideo\s*:\s*true/.test(s.intent) &&
         !/\btx\s*[:,]/.test(s.intent),
     );
@@ -164,7 +164,6 @@ describe("every CHARGEABLE creator hands the hook a transaction to debit in", ()
     const missing = SITES.filter(
       (s) =>
         CHARGEABLE_SCHEDULE_ORIGINS.has(s.origin as ScheduleOrigin) &&
-        !CHARGE_UNWIRED_ORIGINS.has(s.origin as ScheduleOrigin) &&
         /hasVideo\s*:\s*true/.test(s.intent) &&
         !/\bplan\s*:/.test(s.intent),
     );
@@ -189,15 +188,47 @@ describe("every CHARGEABLE creator hands the hook a transaction to debit in", ()
   });
 });
 
-describe("the deliberately-unwired origin is recorded, not forgotten", () => {
-  it("DRIVE_WATCH_WORKER is the only chargeable origin still missing its `tx`", () => {
-    // ⚠️ CROSS-UNIT: worker/index.ts belongs to another unit this wave. When it
-    // starts passing `tx`, delete it from CHARGE_UNWIRED_ORIGINS and this test
-    // flips to enforcing the charge instead of documenting its absence.
+describe("the last unwired origin is now WIRED, and the waiver set is gone", () => {
+  it("DRIVE_WATCH_WORKER passes `tx` AND `plan` — watch-folder posts are no longer free", () => {
+    // This assertion is the inverse of the one it replaced. `CHARGE_UNWIRED_ORIGINS`
+    // used to hold exactly this origin because worker/index.ts created its row
+    // inside a `$transaction` it did not hand to the intent, so every Drive
+    // watch-folder import was an unmetered post. Both fields are now present.
     const site = SITES.find((s) => s.origin === "DRIVE_WATCH_WORKER");
     expect(site, "the Drive watch-folder creator disappeared").toBeTruthy();
     expect(site!.file).toBe("worker/index.ts");
-    expect(/\btx\s*[:,]/.test(site!.intent)).toBe(false);
-    expect([...CHARGE_UNWIRED_ORIGINS]).toEqual(["DRIVE_WATCH_WORKER"]);
+    expect(
+      /\btx\s*[:,]/.test(site!.intent),
+      "worker/index.ts stopped passing `tx` — the Drive debit can no longer join " +
+        "the insert's transaction and this path is free again",
+    ).toBe(true);
+    expect(/\bplan\s*:/.test(site!.intent)).toBe(true);
+  });
+
+  it("NO WAIVER SET EXISTS — a free-by-omission origin cannot hide behind a name", () => {
+    // The set is DELETED, not emptied. An empty `CHARGE_UNWIRED_ORIGINS` would
+    // be an invitation to add "just one" awkward origin back and quietly
+    // reopen a free posting rail. Re-exporting anything of that shape from
+    // hooks.ts fails here.
+    const waiverish = Object.keys(hooks).filter((k) =>
+      /UNWIRED|UNCHARGED|WAIV|EXEMPT|SKIP/i.test(k),
+    );
+    expect(
+      waiverish,
+      "a charge-waiver export reappeared in lib/scheduling/hooks.ts; make the " +
+        "origin free by omitting it from CHARGEABLE_SCHEDULE_ORIGINS (where every " +
+        "absence is documented) instead of listing an exemption",
+    ).toEqual([]);
+  });
+
+  it("every chargeable origin is now live — no origin is chargeable-but-skipped", () => {
+    // Whole-population check rather than a spot check on one origin.
+    const skipped = SITES.filter(
+      (s) =>
+        CHARGEABLE_SCHEDULE_ORIGINS.has(s.origin as ScheduleOrigin) &&
+        /hasVideo\s*:\s*true/.test(s.intent) &&
+        !/\btx\s*[:,]/.test(s.intent),
+    );
+    expect(skipped.map((s) => `${s.file}:${s.line} (${s.origin})`)).toEqual([]);
   });
 });

@@ -198,7 +198,16 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // dead code, and this one is what CANCELS AND REFUNDS a creator's 4 credits
     // when no editor picks the job up, so leaving it unwired would silently keep
     // creators charged for work that never happens.
-    expect(cronLineIdxs.length).toBe(47);
+    //
+    // 47 -> 48 (Ripple V2, Hyper Credits): "credit-cycle-rollover", 03:00 UTC
+    // daily. THE SAME LESSON AGAIN, and the most expensive instance of it yet:
+    // `lib/credits/cycle.ts` shipped as a complete, fully tested grant/expire
+    // engine with ZERO call sites while the CHARGE path was already live — so
+    // every credit-metered creator would have sat at a 0 balance and been
+    // refused INSUFFICIENT_CREDITS on their first schedule. `runCreditCycle`
+    // (lib/credits/cycle-driver.ts) is the caller, and this count is what stops
+    // it from being silently unregistered again.
+    expect(cronLineIdxs.length).toBe(48);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {

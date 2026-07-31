@@ -36,7 +36,6 @@ import { grantCycleCredits } from "@/lib/credits/cycle";
 import { createScheduledPostRow, createScheduledPostRows } from "../create";
 import {
   CHARGEABLE_SCHEDULE_ORIGINS,
-  CHARGE_UNWIRED_ORIGINS,
   ScheduleChargeUnroutableError,
   ScheduleCreditsRefusedError,
   isChargeableScheduleIntent,
@@ -434,22 +433,27 @@ describe("the free origins stay free", () => {
     expect([...fp.accounts.values()][0].balanceCredits).toBe(100);
   });
 
-  it("DRIVE_WATCH_WORKER is the ONLY deliberately-unwired chargeable origin", async () => {
-    // ⚠️ A KNOWN, DELIBERATE GAP, pinned so it cannot spread and cannot be
-    // forgotten. worker/index.ts:4955 creates its row inside a transaction it
-    // does not pass on the intent, and worker/** belongs to another unit. This
-    // assertion is what makes removing the waiver a one-line change with a
-    // failing test to guide it.
-    expect([...CHARGE_UNWIRED_ORIGINS]).toEqual(["DRIVE_WATCH_WORKER"]);
-
+  it("DRIVE_WATCH_WORKER IS NOW CHARGED — the waiver that made it free is gone", async () => {
+    // The inverse of the assertion this replaces. This origin used to be the
+    // single member of `CHARGE_UNWIRED_ORIGINS` and returned before any debit,
+    // so every Drive watch-folder import was a free post. Deleting the waiver
+    // is what this proves; `charge-call-sites.test.ts` separately proves the
+    // real worker call site now hands over the `tx` that makes it possible.
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
     await createScheduledPostRow(intent({ origin: "DRIVE_WATCH_WORKER" }), insert());
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(100);
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(99);
   });
 
-  it("every unwired origin is itself chargeable — the waiver cannot hide a free-by-design origin", () => {
-    for (const origin of CHARGE_UNWIRED_ORIGINS) {
-      expect(CHARGEABLE_SCHEDULE_ORIGINS.has(origin)).toBe(true);
-    }
+  it("a Drive watch import with no credits is REFUSED, so the post never commits", async () => {
+    // The worker's catch treats this as a clean rollback (nothing committed)
+    // and clears the dedupe marker so the file re-imports after a top-up.
+    fp.seedUser({ id: USER, plan: "PRO" });
+    const create = insert();
+    await expect(
+      createScheduledPostRow(intent({ origin: "DRIVE_WATCH_WORKER", plan: null }), create),
+    ).rejects.toBeInstanceOf(ScheduleCreditsRefusedError);
+    // The insert DID run — the throw is what unwinds the caller's transaction.
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(fp.ledgerEntries.size).toBe(0);
   });
 });

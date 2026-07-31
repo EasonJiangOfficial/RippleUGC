@@ -103,6 +103,31 @@ export {
   type RefundCreditsResult,
 } from "./refund";
 
+// ─── WHICH CYCLE IS THIS (billing period, NEVER wall-clock) ────────────────
+// Read lib/credits/billing-cycle.ts before deriving a cycleKey anywhere else.
+// A `${y}-${m}` key off the clock double-grants every creator whose billing
+// anchor is not the 1st, and it does so silently.
+export {
+  billingAnchorDay,
+  billingCycleKey,
+  billingPeriodStart,
+  formatCycleKey,
+  MAX_BILLING_ANCHOR_DAY,
+  previousBillingCycleKey,
+  previousBillingPeriodStart,
+  type BillingAnchorUser,
+} from "./billing-cycle";
+
+// ─── THE DRIVER — the engine's only caller (worker cron) ───────────────────
+export {
+  CREDIT_CYCLE_CONCURRENCY,
+  CREDIT_CYCLE_MAX_USERS,
+  CREDIT_CYCLE_PAGE_SIZE,
+  runCreditCycle,
+  type CreditCycleRunSummary,
+  type RunCreditCycleOptions,
+} from "./cycle-driver";
+
 // ─── Monthly cycle ─────────────────────────────────────────────────────────
 export {
   expireCycleCredits,

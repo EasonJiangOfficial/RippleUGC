@@ -60,6 +60,10 @@ import {
   type EffectivePlanUser,
 } from "@/lib/plan";
 import {
+  isScheduleCreditsRefusedError,
+  recordScheduledPostPublishable,
+} from "@/lib/scheduling/hooks";
+import {
   isVaGridManaged,
   rescheduleManagedUltraPost,
 } from "@/lib/ultra/snap-schedule";
@@ -1706,6 +1710,105 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     post.status === "SCHEDULED" &&
     post.publishJobId == null &&
     (await prisma.postTarget.count({ where: { scheduledPostId: id } })) === 0;
+
+  // ═══ HYPER CREDITS — THE PROMOTION CHARGE (owner spec Q1/Q3/Q6) ═══════════
+  //
+  // The `canCreatePost` gate further up has enforced the OLD daily quota on
+  // draft→real promotion since long before credits existed. This is the same
+  // event seen by the NEW metering system, and it has to live in this handler
+  // for the same reason: a videoless shell becoming a publishable post is a row
+  // UPDATE, so it reaches no row-CREATION hook and the create-time charge in
+  // `lib/scheduling/hooks.ts` structurally cannot see it. See `PROMOTION_SEAM`
+  // there. `app/api/posts/draft/route.ts:113-117` claimed the old quota was
+  // "enforced via PATCH /api/posts/[id]" and no such call ever existed, so this
+  // transition was free under BOTH regimes.
+  //
+  // ─── PLACEMENT: STILL BEFORE EVERY WRITE ────────────────────────────────
+  // Nothing in this handler has been persisted at this point — the parent write
+  // is ~800 lines below. A refusal therefore answers 402 having changed NOTHING,
+  // so the row stays exactly as unpublishable as it already was and cannot be
+  // picked up by `recoverOverdueScheduledPosts` and published for free. Placing
+  // the charge next to the `publishJobId` mint at the bottom of the handler
+  // would leave a refused post already carrying its new video and targets,
+  // which that sweep WOULD eventually re-enqueue.
+  //
+  // It sits here rather than beside the quota gate purely to REUSE
+  // `isDraftFinalize` (computed directly above): "first targets on a draft" is
+  // already this route's tested name for one of the two promotion shapes, and
+  // its `postTarget.count` is already paid for.
+  //
+  // ─── THE PREDICATE: A TRANSITION, NOT A STATE ───────────────────────────
+  // Deliberately narrow. It fires on the two shapes that actually promote a row
+  // and on nothing else, so ordinary edits — caption autosave, reorder,
+  // reschedule, retarget, approve/release — never touch the credit path:
+  //
+  //   isDraftFinalize  a SCHEDULED, never-enqueued row receiving its FIRST
+  //                    targets. Covers `EDIT_REQUEST_DELIVERY`, which lands
+  //                    WITH a video and no targets and whose 1 POST credit
+  //                    lib/scheduling/types.ts:64-75 says falls due at exactly
+  //                    this moment (the 4 EDIT credits were taken at submission).
+  //   gainsVideo       a `CREATOR_DRAFT` shell (null videoId) receiving one, on
+  //                    a row that already has targets. Same condition as the
+  //                    quota gate above, so the extra count runs only on that
+  //                    path.
+  //
+  // `publishJobId == null` on both makes this fire at most once in a post's
+  // life. Correctness does not rest on the predicate being tight, only on it
+  // being a superset of the real transition: the debit is keyed on
+  // `scheduledPostChargeKey(post.id)`, so a post that already paid at creation
+  // replays as an ack and is never charged twice.
+  //
+  // Tutorial posts are excluded for the same reason the quota gate excludes
+  // them — demo rows must never become real posts.
+  const gainsVideo = videoId != null && post.videoId == null;
+  const promotesToPublishable =
+    !isExistingTutorialPost &&
+    post.publishJobId == null &&
+    effectiveVideoId != null &&
+    (isDraftFinalize ||
+      (gainsVideo &&
+        (await prisma.postTarget.count({ where: { scheduledPostId: id } })) > 0));
+
+  if (promotesToPublishable) {
+    try {
+      await recordScheduledPostPublishable(
+        {
+          // Names the SEAM (a draft-shaped row being finalized), not the row's
+          // birth origin — which this handler does not know and does not need
+          // to. Origin is deliberately NOT consulted by the publish seam's
+          // charge decision; it reaches only the ledger memo and the 402 below.
+          origin: "CREATOR_DRAFT",
+          // The ROW OWNER, not the acting session user. They are the same here
+          // (the `findFirst` at the top matches on `userId`), but the credit
+          // belongs to whoever owns the post.
+          userId: post.userId,
+          campaignId: post.campaignId,
+          hasVideo: true,
+          hasTargets: true,
+          willPublish: true,
+        },
+        id,
+      );
+    } catch (err) {
+      // Owner spec Q6: block, and hand the UI every number the buy-top-ups
+      // upsell needs as typed fields. Same shape as POST /api/posts.
+      if (isScheduleCreditsRefusedError(err)) {
+        return NextResponse.json(
+          {
+            error: err.message,
+            reason: err.reason,
+            requiredCredits: err.requiredCredits,
+            balanceCredits: err.balanceCredits,
+            shortfallCredits: err.shortfallCredits,
+            buyCreditsUrl: "/pricing",
+          },
+          { status: 402 },
+        );
+      }
+      throw err;
+    }
+  }
+
   // ─── CREATOR FLAG RAISE — the fourth hold trigger ─────────────────────────
   //
   // Owner bug 2026-07-30: #1198 shipped the creator "Require approval before

@@ -53,6 +53,7 @@ import type { PublishJobData } from "@/lib/queue";
 import { writeScheduledPostToHandoffSheet } from "@/lib/sheets/handoff-writer";
 import type { HandoffFailureKind } from "@/lib/sheets/handoff-writer";
 import { resolvePublishDestination } from "./destination";
+import { recordScheduledPostPublishable } from "./hooks";
 import type { ScheduleIntent } from "./types";
 
 /** What was actually enqueued. Returned so callers/tests can assert on it. */
@@ -157,6 +158,24 @@ export async function enqueueScheduledPublish(
   args: EnqueueScheduledPublishArgs,
 ): Promise<EnqueuedPublishJob> {
   const { postId, scheduledAt, intent, afterEnqueue } = args;
+
+  // ⛳ CREDIT SEAM — FIRST, BEFORE EVERY WRITE AND BOTH RAILS.
+  //
+  // This is the last point at which a post is still unpublishable, and that is
+  // exactly why the charge goes here: `recordScheduledPostPublishable` throws
+  // `ScheduleCreditsRefusedError` on an insufficient balance, and at this line
+  // nothing has been minted, nothing has been queued and no Sheet row exists —
+  // so the refusal leaves the post precisely as it was. Move it below either
+  // branch and a refused post is already on a rail.
+  //
+  // It runs ABOVE the destination split on purpose. `EXTERNAL_SHEET` is the
+  // PRO/MAX rail (spec Q4) and PRO/MAX are precisely the credit-metered plans —
+  // charging only the queue rail would make the metered tiers the free ones.
+  //
+  // For a post already charged at creation this is a duplicate ack that writes
+  // nothing (see the docblock on extension point 3), so the three call sites
+  // that create-and-then-enqueue pay exactly one credit in total.
+  await recordScheduledPostPublishable(intent, postId);
 
   // ⛳ Destination seam (see ./destination.ts) — LIVE as of Ripple V2. This is
   // the ONE consumer of the Q4 tier predicate; PRO/MAX resolve to

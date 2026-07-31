@@ -157,6 +157,9 @@ import {
 // lib/scheduling/__tests__/import-boundary.test.ts), so importing it here does
 // NOT widen the worker/Next.js boundary violation.
 import { createScheduledPostRow } from "@/lib/scheduling/create";
+import { isScheduleCreditsRefusedError } from "@/lib/scheduling/hooks";
+import { loadEffectivePlan } from "@/lib/credits/effective-plan";
+import { runCreditCycle } from "@/lib/credits/cycle-driver";
 import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
 import type { WiseBatchJobData } from "@/lib/payout/wise-batch-queue";
 import { runWiseBatchPayout } from "@/lib/payout/wise-batch";
@@ -2751,6 +2754,73 @@ if (roles.has("housekeeping")) cron.schedule("0 5 * * *", () => {
   });
 });
 
+// ─── HYPER CREDITS: the monthly cycle roll-over — daily at 03:00 UTC (V2) ───
+//
+// THE ENGINE'S ONLY CALLER. `lib/credits/cycle.ts` grants and expires; before
+// this cron it had none, so every credit-metered creator would have sat at a 0
+// balance while the CHARGE path (wired last wave) refused their first schedule
+// with INSUFFICIENT_CREDITS. `lib/credits/account.ts:5-7` states the invariant:
+// "Nothing here ever gives a user credits — that is `grantCycleCredits` and only
+// `grantCycleCredits`."
+//
+// ⚠️ DAILY, NOT MONTHLY, AND THAT IS THE DESIGN. Each user's cycleKey comes from
+// THEIR billing period (lib/credits/billing-cycle.ts), not from the clock, so on
+// the ~29 days that are not a given user's anniversary both calls are duplicate
+// acks that write nothing, and on the one day that is, the cycle rolls over. A
+// missed tick therefore self-heals on the next one instead of skipping a user's
+// whole month — which a "0 3 1 * *" monthly cron structurally cannot do, and
+// which also mis-buckets every creator whose anchor is not the 1st.
+//
+// ⚠️ THIS MOVES MONEY, so the same safety properties the escrow sweep below
+// documents apply here:
+//   - idempotency is STRUCTURAL (CreditCycleEvent's UNIQUE (account, cycleKey,
+//     kind)), so a redelivered or hand-re-run tick cannot double-grant even
+//     though it invents no key of its own;
+//   - the run is BOUNDED — cursor-paged, capped concurrency, hard user ceiling
+//     (see the exported constants in lib/credits/cycle-driver.ts);
+//   - each user is its own transaction and fail-softs, so one poisoned account
+//     cannot cost every later user their month.
+//
+// Prisma-only lib logic (lib/credits imports no next/*, enforced by
+// lib/credits/__tests__/boundary.test.ts), so it is safe in this process.
+if (roles.has("housekeeping")) cron.schedule("0 3 * * *", () => {
+  void safeWithCronLock("credit-cycle-rollover", 30 * 60 * 1000, async () => {
+    console.log("[cron] Running Hyper Credits cycle roll-over...");
+    const s = await runCreditCycle();
+    // Digest line even when nothing changed (proof-of-run) — mirrors every
+    // other daily money cron in this file.
+    console.log(
+      `[cron] credit-cycle-rollover: ${s.scanned} scanned, ` +
+        `${s.granted} granted (+${s.grantedCredits} credits), ${s.grantDuplicates} already-granted, ` +
+        `${s.notMetered} not-metered, ${s.expired} expired (-${s.expiredCredits} credits), ` +
+        `${s.expiryDuplicates} already-expired, ${s.failed} failed` +
+        `${s.truncated ? ", TRUNCATED at the user ceiling" : ""} in ${s.durationMs}ms`,
+    );
+
+    // A non-zero `failed` means real creators did not get their allotment. The
+    // driver deliberately swallows each one to protect the rest of the run, so
+    // this alert is the ONLY signal that it happened.
+    if (s.failed > 0 || s.truncated) {
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.WORKER_PROCESS,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message:
+          `Hyper Credits cycle roll-over completed with ${s.failed} failed user(s)` +
+          `${s.truncated ? ` and was TRUNCATED at the ${s.scanned}-user ceiling` : ""}. ` +
+          `Those creators have NOT received this cycle's allotment; the next daily tick retries them.`,
+        context: { ...s },
+      });
+    }
+    // NOTE: no `heartbeat(...)` call. `ServiceName` (lib/worker-heartbeat.ts) is
+    // a closed union in a file this unit does not own, and several money crons
+    // here (the edit-request timeout sweep, the escrow deposit release) already
+    // run without one. The digest line + the ERROR alert above are the run's
+    // observability. Adding "credit-cycle-rollover" to that union is a
+    // one-line follow-up for whoever owns it.
+  });
+});
+
 // ─── Escrow reconciliation — runs daily at 03:00 UTC (U7) ─────────────────
 // Read-only: internal ledger-vs-cache invariant sweep, Ripple-treasury-vs-
 // ledger drift check (Stripe + Wise platform balances), and stale-OPEN-
@@ -4965,9 +5035,20 @@ async function processDriveWatchFolder(
             // same payload, same returned row. lib/scheduling is Prisma-only,
             // so this adds NO Next.js import to the worker's graph.
             //
-            // ⚠️ NOTE for the credits implementer: this runs INSIDE the
-            // $transaction below (maxWait 5s / timeout 10s). Slow I/O in the
-            // pre-check hook will blow that timeout.
+            // CREDIT-CHARGED as of Ripple V2 (owner spec Q1/Q3). `tx` is the
+            // load-bearing field: the 1-credit POST debit is posted through
+            // `debitCreditsInTx` on THIS handle, so the charge and the row
+            // commit or roll back together and a refusal cannot leave an
+            // unbilled post behind. Without it `lib/scheduling/hooks.ts` fails
+            // CLOSED and this path throws for every PRO/MAX creator.
+            //
+            // `plan` is resolved through `lib/credits/effective-plan.ts` — the
+            // worker-safe mirror — because there is no session here and
+            // `lib/plan.ts` pulls next-auth. Reading it on `tx` puts the plan in
+            // the SAME snapshot as the row being charged for. Passing it
+            // explicitly also keeps the hook from re-querying inside the
+            // advisory-locked debit (this runs inside the $transaction below,
+            // maxWait 5s / timeout 10s — slow I/O in the hook blows that).
             const created = await createScheduledPostRow(
               {
                 origin: "DRIVE_WATCH_WORKER",
@@ -4977,6 +5058,8 @@ async function processDriveWatchFolder(
                 hasVideo: true,
                 hasTargets: targetSeeds.length > 0,
                 willPublish: !needsApproval,
+                tx,
+                plan: await loadEffectivePlan(folder.userId, tx),
               },
               () =>
                 tx.scheduledPost.create({
@@ -5002,6 +5085,72 @@ async function processDriveWatchFolder(
           { maxWait: 5_000, timeout: 10_000 },
         )
         .catch(async (err: unknown) => {
+          // ─── CREDIT REFUSAL (V2): AN EXPECTED OUTCOME, NOT A FAILURE ──────
+          //
+          // The creator is out of Hyper Credits (or the kill switch is engaged,
+          // or their account is frozen). `recordScheduledPostsCreated` threw
+          // INSIDE the transaction callback, so unlike every other rejection
+          // here this one PROVES a clean rollback: the callback never returned,
+          // so the commit was never attempted and the lost-commit-ack case
+          // below is impossible. No commit-witness read is needed.
+          //
+          // Degrade the same way the "no publishable targets" branch above
+          // does, and for the same reason: free the S3 object and delete the
+          // Video, which clears the (userId, driveFileId) dedupe marker so the
+          // file is re-imported once the creator tops up. Leaving the marker
+          // would silently swallow the delivery forever. The loop `continue`s,
+          // so one skint creator's folder cannot stall any other file, folder
+          // or user in this poll.
+          //
+          // WARN, not ERROR, and its own alert code path: this is a billing
+          // outcome the product intends (owner spec Q6, "block with an upsell"),
+          // and routing it into DRIVE_IMPORT_TX_FAILED would bury a real
+          // transaction bug under routine out-of-credit noise.
+          if (isScheduleCreditsRefusedError(err)) {
+            console.warn(
+              `${label} "${file.name}" NOT scheduled — creator ${folder.userId} has insufficient Hyper Credits ` +
+                `(needs ${err.requiredCredits}, has ${err.balanceCredits}, short ${err.shortfallCredits}; reason ${err.reason}). ` +
+                `Rolled back cleanly; clearing the import marker so this file is retried after a top-up.`,
+            );
+            await deleteStorageObject(storagePath).catch((e) =>
+              console.warn(
+                `${label} Failed to delete storage object ${storagePath} after a credit refusal:`,
+                e,
+              ),
+            );
+            await prisma.video.delete({ where: { id: video.id } }).catch((e) =>
+              console.warn(
+                `${label} Failed to delete video ${video.id} after a credit refusal:`,
+                e,
+              ),
+            );
+            await recordAlert({
+              severity: "WARN",
+              source: ALERT_SOURCES.DRIVE_WATCH,
+              code: ALERT_CODES.DRIVE_IMPORT_TX_FAILED,
+              message:
+                `Drive watch import for "${file.name}" (folder ${folder.id}) was BLOCKED by Hyper Credits: ` +
+                `${err.reason} — ${err.requiredCredits} credit(s) required, ${err.balanceCredits} available. ` +
+                `Nothing was scheduled and nothing was charged; the import marker was cleared so the file ` +
+                `re-imports automatically once the creator has credits.`,
+              error: err,
+              entityType: "video",
+              entityId: video.id,
+              context: {
+                fileName: file.name,
+                folderId: folder.id,
+                campaignId: folder.campaignId,
+                creatorUserId: folder.userId,
+                outcome: "credits-refused",
+                reason: err.reason,
+                requiredCredits: err.requiredCredits,
+                balanceCredits: err.balanceCredits,
+                shortfallCredits: err.shortfallCredits,
+              },
+            });
+            return null;
+          }
+
           // F17 (2026-07-30 cross-review, codex GPT-5.6): CONFIRM BEFORE
           // COMPENSATING. A rejected `$transaction` does NOT prove the
           // transaction rolled back. Postgres can COMMIT and then lose the

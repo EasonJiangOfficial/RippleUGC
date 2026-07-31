@@ -69,13 +69,20 @@ export interface FakeCreditLedgerEntryRow {
   createdAt: Date;
 }
 
-/** Exactly the columns `CREDIT_EFFECTIVE_PLAN_SELECT` asks for. */
+/**
+ * The columns `CREDIT_EFFECTIVE_PLAN_SELECT` asks for, plus `createdAt` — the
+ * BILLING ANCHOR the cycle driver derives every `cycleKey` from
+ * (lib/credits/billing-cycle.ts). Without it a driver test could not tell an
+ * anniversary-billed user from a calendar-month one, which is the single
+ * behaviour that suite exists to pin.
+ */
 export interface FakeUserRow {
   id: string;
   plan: Plan;
   trialEndsAt: Date | null;
   stripeSubscriptionId: string | null;
   trialDecisionMade: boolean;
+  createdAt: Date;
 }
 
 export interface FakeCreditCycleEventRow {
@@ -399,8 +406,10 @@ export function createFakePrisma() {
     },
     async findMany({
       where,
+      orderBy,
     }: {
       where?: { creditAccountId?: string; cycleKey?: string; kind?: string };
+      orderBy?: { cycleKey?: "asc" | "desc" };
     } = {}) {
       const out: FakeCreditCycleEventRow[] = [];
       for (const e of cycleEvents.values()) {
@@ -409,7 +418,23 @@ export function createFakePrisma() {
         if (where?.kind && e.kind !== where.kind) continue;
         out.push({ ...e });
       }
+      if (orderBy?.cycleKey) {
+        // `cycleKey` is `YYYY-MM-DD` (lib/credits/billing-cycle.ts), so the
+        // driver relies on lexicographic order BEING chronological order.
+        // Sorting as a plain string here is the same comparison Postgres does.
+        const dir = orderBy.cycleKey === "desc" ? -1 : 1;
+        out.sort((a, b) => dir * (a.cycleKey < b.cycleKey ? -1 : a.cycleKey > b.cycleKey ? 1 : 0));
+      }
       return out;
+    },
+    /** `findFirst` = the first row of the ordered `findMany`, or null. Used by
+     *  the cycle driver to locate the last cycle it actually granted. */
+    async findFirst(args: {
+      where?: { creditAccountId?: string; cycleKey?: string; kind?: string };
+      orderBy?: { cycleKey?: "asc" | "desc" };
+    } = {}) {
+      const rows = await creditCycleEvent.findMany(args);
+      return rows[0] ?? null;
     },
     async create({
       data,
@@ -445,10 +470,88 @@ export function createFakePrisma() {
    */
   const users = new Map<string, FakeUserRow>();
 
+  /**
+   * The cycle driver's candidate predicate, evaluated for real.
+   *
+   * ⚠️ IT THROWS ON A SHAPE IT DOES NOT UNDERSTAND, and that is deliberate. The
+   * lazy alternative — return every row for an unrecognised `where` — would make
+   * the driver suite VACUOUS in the worst direction: "a downgraded LITE user is
+   * still swept so their balance expires" and "a stored-FREE user on an active
+   * trial IS metered" both pass trivially if the filter matches everyone. A loud
+   * failure when the production predicate changes shape is the point.
+   */
+  const matchesUserWhere = (row: FakeUserRow, where: unknown): boolean => {
+    if (!where || typeof where !== "object") return true;
+    const w = where as Record<string, unknown>;
+    const keys = Object.keys(w);
+    if (keys.length === 0) return true;
+    if (keys.length !== 1 || keys[0] !== "OR") {
+      throw new Error(
+        `fake user.findMany: unsupported where shape ${JSON.stringify(keys)} — ` +
+          `teach this fake the new predicate rather than letting it match everything`,
+      );
+    }
+    const clauses = w.OR as Record<string, unknown>[];
+    return clauses.some((clause) => {
+      if ("plan" in clause) {
+        const p = clause.plan as { in: string[] };
+        return p.in.includes(row.plan);
+      }
+      if ("trialEndsAt" in clause) {
+        const t = clause.trialEndsAt as { gt: Date };
+        return row.trialEndsAt !== null && row.trialEndsAt.getTime() > t.gt.getTime();
+      }
+      if ("creditAccount" in clause) {
+        const c = clause.creditAccount as { isNot: null };
+        if (c.isNot !== null) {
+          throw new Error("fake user.findMany: only `creditAccount: { isNot: null }` is modelled");
+        }
+        return accountsByUser.has(row.id);
+      }
+      throw new Error(
+        `fake user.findMany: unsupported OR clause ${JSON.stringify(Object.keys(clause))}`,
+      );
+    });
+  };
+
   const user = {
     async findUnique({ where }: { where: { id: string }; select?: unknown }) {
       const row = users.get(where.id);
       return row ? { ...row } : null;
+    },
+    /**
+     * Cursor paging as Prisma really does it: `orderBy` id ascending, `cursor`
+     * naming a row and `skip: 1` excluding it. Modelled faithfully because the
+     * driver's bound IS the paging — a `findMany` that ignored `take` would let
+     * a "does it page?" test pass against an implementation that loaded the
+     * whole table.
+     */
+    async findMany({
+      where,
+      orderBy,
+      take,
+      cursor,
+      skip,
+    }: {
+      where?: unknown;
+      select?: unknown;
+      orderBy?: { id?: "asc" | "desc" };
+      take?: number;
+      cursor?: { id: string };
+      skip?: number;
+    } = {}) {
+      if (orderBy && orderBy.id !== "asc") {
+        throw new Error("fake user.findMany: only `orderBy: { id: 'asc' }` is modelled");
+      }
+      let rows = [...users.values()]
+        .filter((r) => matchesUserWhere(r, where))
+        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      if (cursor) {
+        const at = rows.findIndex((r) => r.id === cursor.id);
+        rows = at === -1 ? [] : rows.slice(at + (skip ?? 0));
+      }
+      if (typeof take === "number") rows = rows.slice(0, take);
+      return rows.map((r) => ({ ...r }));
     },
   };
 
@@ -585,6 +688,9 @@ export function createFakePrisma() {
         trialEndsAt: null,
         stripeSubscriptionId: "sub_seeded",
         trialDecisionMade: true,
+        // Default billing anchor: the 1st. A test that cares about anniversary
+        // billing (the cycle driver's whole point) sets this explicitly.
+        createdAt: new Date("2025-01-01T00:00:00.000Z"),
         ...row,
       });
     },

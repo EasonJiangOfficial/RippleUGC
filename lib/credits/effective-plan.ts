@@ -88,8 +88,16 @@ export function resolveEffectivePlan(
 ): Plan {
   if (user.plan === "ADMIN" || user.plan === "ULTRA") return user.plan;
   if (needsTrialDecision(user, now)) return "FREE";
-  const trialActive =
-    user.trialEndsAt !== null && user.trialEndsAt.getTime() > now.getTime();
+  // ⚠️ TRUTHINESS, not `!== null` — this line is a MIRROR of `isTrialActive`
+  // (lib/plan.ts:123-127), whose body is `if (!trialEndsAt) return false`.
+  // `!== null` was a silent divergence: it agrees with the original on every
+  // value the TYPE admits (`Date | null`), and CRASHES on an ABSENT field where
+  // the original returns false. That is not hypothetical — `loadEffectivePlan`
+  // is now reached from the credit seam in `PATCH /api/posts/[id]`, so any
+  // caller handing over a partially-selected user turns a plan read into a
+  // 500. A mirror that only matches the original on well-formed input is not a
+  // mirror; `needsTrialDecision` above already uses this exact idiom.
+  const trialActive = Boolean(user.trialEndsAt) && user.trialEndsAt!.getTime() > now.getTime();
   return trialActive ? "MAX" : user.plan;
 }
 

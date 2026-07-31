@@ -66,6 +66,22 @@ import type { ScheduleIntent } from "../types";
 const NOW = new Date("2026-08-01T12:00:00.000Z").getTime();
 const SCHEDULED = new Date("2026-08-01T14:00:00.000Z"); // NOW + 2h
 
+/**
+ * `plan: "LITE"` is load-bearing FOR THIS FILE ONLY, and is not a claim about
+ * the production callers.
+ *
+ * `enqueueScheduledPublish` now opens with the promotion charge
+ * (`recordScheduledPostPublishable`, see hooks.ts extension point 3). LITE is
+ * outside the credit system entirely (owner spec Q8), so the seam returns
+ * before it reads or writes anything — which keeps every assertion below about
+ * the ENQUEUE MECHANICS this file exists to pin (jobId format, write-before-add
+ * ordering, delay clamping, un-caught reminder) instead of about credits.
+ *
+ * The charge's own behaviour at this seam — that it runs before both rails,
+ * that a refusal leaves nothing minted, and that a post already charged at
+ * creation is not charged twice — is pinned in ./publish-charge.test.ts against
+ * the real credit engine.
+ */
 const INTENT: ScheduleIntent = {
   origin: "CREATOR_API",
   userId: "user-1",
@@ -73,6 +89,7 @@ const INTENT: ScheduleIntent = {
   hasVideo: true,
   hasTargets: true,
   willPublish: true,
+  plan: "LITE",
 };
 
 beforeEach(() => {
