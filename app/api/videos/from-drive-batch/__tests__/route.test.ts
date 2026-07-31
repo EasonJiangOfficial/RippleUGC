@@ -67,8 +67,8 @@ vi.mock("@/lib/storage", () => ({
   deleteStorageObject: (...args: unknown[]) => deleteStorageObjectMock(...args),
 }));
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", () => {
+  const prismaStub: Record<string, unknown> = {
     connectedAccount: {
       findMany: (args: unknown) => connectedAccountFindManyMock(args),
     },
@@ -85,8 +85,16 @@ vi.mock("@/lib/prisma", () => ({
     user: {
       findUnique: (args: unknown) => userFindUniqueMock(args),
     },
-  },
-}));
+    /**
+     * The credit debit joins the insert's transaction (lib/scheduling/hooks.ts),
+     * so the non-managed create path now opens one. The callback runs inline
+     * against this same stub, preserving the exact call sequence this suite was
+     * written against.
+     */
+    $transaction: async (fn: (tx: unknown) => unknown) => fn(prismaStub),
+  };
+  return { prisma: prismaStub };
+});
 
 vi.mock("@/lib/queue", () => ({
   postQueue: {
@@ -176,8 +184,14 @@ beforeEach(() => {
   postQueueAddMock.mockResolvedValue(undefined);
   enqueuePostReminderMock.mockResolvedValue(undefined);
   // Non-ULTRA creator: the awaited Ultra VA-reminder helper must no-op.
+  // ADMIN, not PRO: this suite is about download integrity, storage cleanup and
+  // enqueue ordering, and ADMIN is a real `requireProUser`-passing tier that is
+  // NOT credit-metered (lib/credits/plans.ts) — so the schedule-time credit
+  // debit returns before any balance read and cannot make these assertions
+  // depend on a seeded balance. The charge itself is covered by
+  // lib/scheduling/__tests__/credit-charge.test.ts and its call-site sweep.
   userFindUniqueMock.mockResolvedValue({
-    plan: "PRO",
+    plan: "ADMIN",
     trialEndsAt: null,
     stripeSubscriptionId: "sub_1",
     trialDecisionMade: true,

@@ -65,6 +65,17 @@ export {
   type CreditMeteredPlan,
 } from "./plans";
 
+// ─── WORKER-SAFE PLAN RESOLUTION ───────────────────────────────────────────
+// A deliberate, drift-guarded MIRROR of `effectivePlan` (lib/plan.ts) for the
+// call sites that cannot import it — `lib/scheduling/` and the worker. Read
+// lib/credits/effective-plan.ts before touching either copy.
+export {
+  CREDIT_EFFECTIVE_PLAN_SELECT,
+  loadEffectivePlan,
+  resolveEffectivePlan,
+  type CreditEffectivePlanUser,
+} from "./effective-plan";
+
 // ─── Accounts and balances ─────────────────────────────────────────────────
 export {
   getCreditBalance,

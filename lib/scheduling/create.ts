@@ -36,12 +36,29 @@ import type { ScheduleIntent } from "./types";
 /**
  * Create ONE `ScheduledPost` row through the shared seam.
  *
- * Behaviour is exactly `await create()` plus two inert hook calls. The thunk
- * is invoked exactly once, and its rejection propagates unchanged — every
- * existing caller's `catch` (the ULTRA compensating delete, the Drive
+ * The thunk is invoked exactly once, and its rejection propagates unchanged —
+ * every existing caller's `catch` (the ULTRA compensating delete, the Drive
  * commit-witness, the route-level 500 handlers) keeps seeing the same error.
  *
+ * ⚠️ `recordScheduledPostsCreated` NOW HAS BEHAVIOUR AND CAN THROW. It posts
+ * the 1-credit POST charge (owner spec Q1/Q3) for a chargeable row belonging to
+ * a credit-metered creator, and a refusal — insufficient balance, the kill
+ * switch, a frozen account — surfaces as `ScheduleCreditsRefusedError` AFTER
+ * the insert has run.
+ *
+ * That ordering is deliberate and is the whole atomicity argument: the charge
+ * is posted through `debitCreditsInTx` on `intent.tx`, i.e. inside the SAME
+ * transaction as the insert, so the throw unwinds both. A caller that supplies
+ * a `tx` gets "charged and scheduled, or neither" for free. A caller that does
+ * not is refused outright rather than allowed to create an unbilled post — see
+ * `../hooks.ts`.
+ *
+ * Routes should catch `ScheduleCreditsRefusedError` and answer 402 with the
+ * typed numbers it carries (Q6's buy-top-ups upsell); anything else stays a
+ * 500 exactly as before.
+ *
  * @param intent describes the row for the extension points; see `ScheduleIntent`.
+ *   Pass `tx` and `plan` on any intent that can be charged.
  * @param create performs the actual insert. Must return the created row.
  */
 export async function createScheduledPostRow<R extends { id: string }>(

@@ -56,8 +56,8 @@ vi.mock("@/lib/storage", () => ({
   uploadBuffer: (...a: unknown[]) => uploadBufferMock(...a),
   deleteStorageObject: (...a: unknown[]) => deleteStorageObjectMock(...a),
 }));
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", () => {
+  const prismaStub: Record<string, unknown> = {
     connectedAccount: { findMany: (a: unknown) => connectedAccountFindManyMock(a) },
     campaign: { findFirst: (a: unknown) => campaignFindFirstMock(a) },
     video: { create: (a: unknown) => videoCreateMock(a), delete: vi.fn() },
@@ -65,9 +65,23 @@ vi.mock("@/lib/prisma", () => ({
       create: (a: unknown) => scheduledPostCreateMock(a),
       update: (a: unknown) => scheduledPostUpdateMock(a),
     },
-    user: { findUnique: vi.fn(async () => ({ plan: "PRO" })) },
-  },
-}));
+    // ADMIN, not PRO: this suite is about download integrity, storage cleanup and
+    // enqueue ordering, and ADMIN is a real `requireProUser`-passing tier that is
+    // NOT credit-metered (lib/credits/plans.ts) — so the schedule-time credit
+    // debit returns before any balance read and cannot make these assertions
+    // depend on a seeded balance. The charge itself is covered by
+    // lib/scheduling/__tests__/credit-charge.test.ts and its call-site sweep.
+    user: { findUnique: vi.fn(async () => ({ plan: "ADMIN" })) },
+    /**
+     * The credit debit joins the insert's transaction (lib/scheduling/hooks.ts),
+     * so the non-managed create path now opens one. The callback runs inline
+     * against this same stub, preserving the exact call sequence this suite was
+     * written against.
+     */
+    $transaction: async (fn: (tx: unknown) => unknown) => fn(prismaStub),
+  };
+  return { prisma: prismaStub };
+});
 vi.mock("@/lib/queue", () => ({
   postQueue: { add: (...a: unknown[]) => postQueueAddMock(...a) },
   enqueuePostReminder: (...a: unknown[]) => enqueuePostReminderMock(...a),

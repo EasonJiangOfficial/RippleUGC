@@ -1,0 +1,163 @@
+/**
+ * ANTI-DRIFT SENTINEL — the worker-safe plan mirror must equal the real thing.
+ *
+ * `lib/credits/effective-plan.ts` re-expresses `effectivePlan` (lib/plan.ts:150)
+ * so that `lib/scheduling/` and the Railway worker can resolve a user's tier
+ * without importing `lib/plan.ts`, which pulls `next/server` and `next-auth`.
+ *
+ * A mirror is only safe while it is exact, and the failure mode is silent and
+ * expensive in both directions: a mirror that says PRO where the product says
+ * FREE charges credits to someone the product treats as unpaid; one that says
+ * FREE where the product says MAX hands out free posts. So this suite imports
+ * BOTH implementations and runs them over an exhaustive matrix of the four
+ * inputs the rule reads. It is the reason duplicating the branch is acceptable
+ * at all.
+ *
+ * ⚠️ IF THIS SUITE GOES RED, DO NOT "FIX" THE MIRROR TO MATCH A NEW EXPECTED
+ * VALUE. It compares two implementations, so red means they disagree — decide
+ * which one is right, change that one, and let the comparison confirm it.
+ */
+import { describe, it, expect, afterEach, vi } from "vitest";
+import type { Plan } from "@prisma/client";
+
+import { effectivePlan, EFFECTIVE_PLAN_SELECT } from "@/lib/plan";
+import {
+  CREDIT_EFFECTIVE_PLAN_SELECT,
+  resolveEffectivePlan,
+  type CreditEffectivePlanUser,
+} from "@/lib/credits/effective-plan";
+
+const NOW = new Date("2026-07-31T12:00:00.000Z");
+const PAST = new Date("2026-07-01T00:00:00.000Z");
+const FUTURE = new Date("2026-08-30T00:00:00.000Z");
+
+const ALL_PLANS: readonly Plan[] = ["FREE", "LITE", "PRO", "MAX", "ULTRA", "ADMIN"];
+const TRIAL_ENDS: readonly (Date | null)[] = [null, PAST, FUTURE, NOW];
+const SUBSCRIPTIONS: readonly (string | null)[] = [null, "sub_live_1", "admin-override"];
+const DECISIONS: readonly boolean[] = [true, false];
+
+function matrix(): CreditEffectivePlanUser[] {
+  const out: CreditEffectivePlanUser[] = [];
+  for (const plan of ALL_PLANS)
+    for (const trialEndsAt of TRIAL_ENDS)
+      for (const stripeSubscriptionId of SUBSCRIPTIONS)
+        for (const trialDecisionMade of DECISIONS)
+          out.push({ plan, trialEndsAt, stripeSubscriptionId, trialDecisionMade });
+  return out;
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("lib/credits/effective-plan mirrors lib/plan.ts exactly", () => {
+  it("reads the SAME four columns — an omitted one would silently change the answer", () => {
+    // `effectivePlan` warns that an omitted `stripeSubscriptionId` reads as "no
+    // subscription" and can wrongly downgrade a PAYING user, which is why both
+    // sides name their select rather than inlining it.
+    expect(Object.keys(CREDIT_EFFECTIVE_PLAN_SELECT).sort()).toEqual(
+      Object.keys(EFFECTIVE_PLAN_SELECT).sort(),
+    );
+  });
+
+  it("agrees with effectivePlan on all 144 combinations of plan x trial x subscription x decision", () => {
+    // Both read wall-clock time (`effectivePlan` via `Date.now()` /
+    // `new Date()`), so the clock is frozen — otherwise a case sitting exactly
+    // ON the boundary could resolve differently between the two calls.
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+
+    const cases = matrix();
+    expect(cases).toHaveLength(
+      ALL_PLANS.length * TRIAL_ENDS.length * SUBSCRIPTIONS.length * DECISIONS.length,
+    );
+
+    const disagreements: string[] = [];
+    for (const user of cases) {
+      const real = effectivePlan(user);
+      const mirrored = resolveEffectivePlan(user, NOW);
+      if (real !== mirrored) {
+        disagreements.push(
+          `plan=${user.plan} trialEndsAt=${user.trialEndsAt?.toISOString() ?? "null"} ` +
+            `sub=${user.stripeSubscriptionId ?? "null"} decided=${user.trialDecisionMade}: ` +
+            `lib/plan.ts said ${real}, lib/credits said ${mirrored}`,
+        );
+      }
+    }
+
+    expect(
+      disagreements,
+      disagreements.length
+        ? `the worker-safe mirror has DRIFTED from effectivePlan:\n  ${disagreements.join("\n  ")}`
+        : "",
+    ).toEqual([]);
+  });
+
+  it("the matrix is non-vacuous: it produces every plan the rule can return", () => {
+    // Guards the guard. If the matrix only ever produced one outcome, agreement
+    // would prove nothing.
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    const outcomes = new Set(matrix().map((u) => resolveEffectivePlan(u, NOW)));
+    expect([...outcomes].sort()).toEqual(["ADMIN", "FREE", "LITE", "MAX", "PRO", "ULTRA"]);
+  });
+});
+
+describe("the specific cases that make this rule load-bearing for billing", () => {
+  it("a LAPSED trial resolves to FREE even though the column still says MAX", () => {
+    // Registration sets plan="MAX" and never auto-downgrades. 135 of 139
+    // production MAX users are trial-created, so metering the raw column would
+    // charge credits to the largest group of unpaid accounts in the system.
+    expect(
+      resolveEffectivePlan(
+        {
+          plan: "MAX",
+          trialEndsAt: PAST,
+          stripeSubscriptionId: null,
+          trialDecisionMade: false,
+        },
+        NOW,
+      ),
+    ).toBe("FREE");
+  });
+
+  it("an ACTIVE trial resolves to MAX regardless of the stored column", () => {
+    expect(
+      resolveEffectivePlan(
+        {
+          plan: "FREE",
+          trialEndsAt: FUTURE,
+          stripeSubscriptionId: null,
+          trialDecisionMade: false,
+        },
+        NOW,
+      ),
+    ).toBe("MAX");
+  });
+
+  it("a real paid subscription is never trial-downgraded", () => {
+    expect(
+      resolveEffectivePlan(
+        {
+          plan: "PRO",
+          trialEndsAt: PAST,
+          stripeSubscriptionId: "sub_live_1",
+          trialDecisionMade: false,
+        },
+        NOW,
+      ),
+    ).toBe("PRO");
+  });
+
+  it.each(["ADMIN", "ULTRA"] as const)(
+    "%s passes through untouched — operator-granted tiers are never trial-gated",
+    (plan) => {
+      expect(
+        resolveEffectivePlan(
+          { plan, trialEndsAt: PAST, stripeSubscriptionId: null, trialDecisionMade: false },
+          NOW,
+        ),
+      ).toBe(plan);
+    },
+  );
+});

@@ -13,7 +13,14 @@
  *   • a rejection propagates unchanged — every migrated caller relies on this
  *     (the ULTRA script drop's compensating delete, the Drive worker's
  *     commit-witness catch, the routes' 500 handlers);
- *   • the hooks are inert and cannot alter the outcome.
+ *   • the hooks cannot alter the outcome for a row that costs nothing.
+ *
+ * ⚠️ THE FIXTURE IS DELIBERATELY A NON-METERED CREATOR. The post-insert hook is
+ * no longer inert — it posts the 1-credit POST charge (lib/scheduling/hooks.ts)
+ * — so a metered intent here would need a seeded balance and would make this
+ * suite about billing instead of about the wrapper's transparency. Owner spec
+ * Q8's LITE exemption gives a clean, real, zero-I/O fixture for that. The
+ * charge itself is covered by `./credit-charge.test.ts` and its call-site sweep.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { createScheduledPostRow, createScheduledPostRows } from "../create";
@@ -26,6 +33,9 @@ const INTENT: ScheduleIntent = {
   hasVideo: true,
   hasTargets: true,
   willPublish: true,
+  // LITE is outside the credit system (owner spec Q8), so the charge hook
+  // returns before any balance read, any account read, and any I/O at all.
+  plan: "LITE",
 };
 
 beforeEach(() => {
@@ -108,8 +118,12 @@ describe("createScheduledPostRows (createMany batch)", () => {
   });
 });
 
-describe("extension-point hooks are inert in this change", () => {
-  it("assertSchedulingAllowed refuses nothing, for any intent", async () => {
+describe("extension-point hooks", () => {
+  it("assertSchedulingAllowed is STILL inert — it performs no I/O, for any intent", async () => {
+    // Load-bearing: two callers run it inside a transaction, one under an
+    // advisory lock with a 10s timeout. Slow I/O here would blow that timeout
+    // and serialise every creator on the campaign. The credit charge lives in
+    // the POST-insert hook precisely so this one can stay free.
     const { assertSchedulingAllowed } = await import("../hooks");
     for (const hasVideo of [true, false]) {
       await expect(
@@ -118,11 +132,21 @@ describe("extension-point hooks are inert in this change", () => {
     }
   });
 
-  it("recordScheduledPostsCreated records nothing and resolves", async () => {
+  it("recordScheduledPostsCreated is a no-op for a non-metered creator", async () => {
     const { recordScheduledPostsCreated } = await import("../hooks");
     await expect(
       recordScheduledPostsCreated(INTENT, ["post-1", "post-2"]),
     ).resolves.toBeUndefined();
     await expect(recordScheduledPostsCreated(INTENT, [])).resolves.toBeUndefined();
+  });
+
+  it("an empty id list never charges, whatever the plan", async () => {
+    // `createScheduledPostRows` (the planner's `createMany`) passes an EMPTY
+    // list because `createMany` returns only a count. That must read as
+    // "nothing to charge", never as a charge with a missing reference.
+    const { recordScheduledPostsCreated } = await import("../hooks");
+    await expect(
+      recordScheduledPostsCreated({ ...INTENT, plan: "MAX" }, []),
+    ).resolves.toBeUndefined();
   });
 });

@@ -34,6 +34,7 @@
  *     store by mutating a returned object.
  */
 import { Prisma } from "@prisma/client";
+import type { Plan } from "@prisma/client";
 import type { PrismaTx } from "@/lib/credits/tx";
 
 export interface FakeCreditAccountRow {
@@ -66,6 +67,15 @@ export interface FakeCreditLedgerEntryRow {
   memo: string | null;
   createdById: string | null;
   createdAt: Date;
+}
+
+/** Exactly the columns `CREDIT_EFFECTIVE_PLAN_SELECT` asks for. */
+export interface FakeUserRow {
+  id: string;
+  plan: Plan;
+  trialEndsAt: Date | null;
+  stripeSubscriptionId: string | null;
+  trialDecisionMade: boolean;
 }
 
 export interface FakeCreditCycleEventRow {
@@ -424,6 +434,24 @@ export function createFakePrisma() {
     },
   };
 
+  /**
+   * The four `User` columns `lib/credits/effective-plan.ts` reads, and nothing
+   * else.
+   *
+   * Deliberately minimal: this fake exists to exercise the CREDIT modules, and
+   * a broader `user` delegate would invite tests that quietly depend on user
+   * behaviour this store does not model. `findUnique` returns `null` for an
+   * unseeded id, which is the fail-CLOSED case the scheduling hook must handle.
+   */
+  const users = new Map<string, FakeUserRow>();
+
+  const user = {
+    async findUnique({ where }: { where: { id: string }; select?: unknown }) {
+      const row = users.get(where.id);
+      return row ? { ...row } : null;
+    },
+  };
+
   /** Absent by default — the production module reads a missing row as DISENGAGED. */
   const creditKillSwitch = {
     async findUnique({ where }: { where: { id: string } }) {
@@ -469,6 +497,7 @@ export function createFakePrisma() {
     creditLedgerEntry: typeof creditLedgerEntry;
     creditCycleEvent: typeof creditCycleEvent;
     creditKillSwitch: typeof creditKillSwitch;
+    user: typeof user;
     $transaction<T>(fn: (tx: FakeClient) => Promise<T>, options?: unknown): Promise<T>;
     $executeRaw(...args: unknown[]): Promise<number>;
   }
@@ -478,6 +507,7 @@ export function createFakePrisma() {
     creditLedgerEntry,
     creditCycleEvent,
     creditKillSwitch,
+    user,
     async $transaction<T>(fn: (tx: FakeClient) => Promise<T>): Promise<T> {
       // LOCK SCOPE: a nested $transaction REUSES the enclosing scope, mirroring
       // pg_advisory_xact_lock's real semantics (locks stack within one
@@ -543,6 +573,21 @@ export function createFakePrisma() {
     ledgerEntries,
     cycleEvents,
     killSwitchRows,
+    users,
+    /**
+     * Seed the four columns the effective-plan rule reads. Defaults describe an
+     * ordinary long-standing paid account (no trial dates, decision made), so a
+     * test that cares only about the plan writes one field.
+     */
+    seedUser(row: { id: string } & Partial<Omit<FakeUserRow, "id">>) {
+      users.set(row.id, {
+        plan: "PRO",
+        trialEndsAt: null,
+        stripeSubscriptionId: "sub_seeded",
+        trialDecisionMade: true,
+        ...row,
+      });
+    },
     /** Clears every internal Map IN PLACE — keeps the same `client` identity so a
      * `vi.mock("@/lib/prisma", ...)` captured once at module load still sees a
      * freshly-empty store from `beforeEach`. */
@@ -555,6 +600,7 @@ export function createFakePrisma() {
       cycleEventsByIdemKey.clear();
       cycleEventsByTriple.clear();
       killSwitchRows.clear();
+      users.clear();
       lockLog.length = 0;
       txLockScopes.length = 0;
       currentTxLocks = null;

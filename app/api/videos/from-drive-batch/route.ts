@@ -12,9 +12,11 @@ import { requireSession } from "@/lib/session";
 import { uploadBuffer, deleteStorageObject } from "@/lib/storage";
 import { prisma } from "@/lib/prisma";
 import { createScheduledPostRow } from "@/lib/scheduling/create";
+import { isScheduleCreditsRefusedError } from "@/lib/scheduling/hooks";
+import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
 import { scheduleVaWarmupRemindersForUltraPost } from "@/lib/va/warmup-reminder";
-import { canCreatePost, incrementPostUsage, requireProUser, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
+import { canCreatePost, incrementPostUsage, requireProUser, effectivePlan, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
 import { createManagedUltraPost, isVaGridManaged } from "@/lib/ultra/snap-schedule";
 import { mintWarmupTasks } from "@/lib/ultra/dispatch-effects";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -189,6 +191,14 @@ export async function POST(req: NextRequest) {
     // (userId, driveFileId) dedupe marker survives, so deleting would strand a
     // live post on missing media AND make the file un-re-importable (E1).
     let persisted = false;
+    /**
+     * The Video row id, once committed — hoisted out of the try because the
+     * catch below has to be able to undo it. A credit refusal (Q6) rolls back
+     * the ScheduledPost but NOT this row, which was created earlier and outside
+     * that transaction; leaving it would keep the `(userId, driveFileId)`
+     * dedupe marker in place and make the file un-re-importable after a top-up.
+     */
+    let createdVideoId: string | null = null;
     try {
       // Bound the client-supplied schedule time server-side. A far-future time
       // parks a BullMQ delayed job in Redis indefinitely, so cap the horizon for
@@ -420,6 +430,7 @@ export async function POST(req: NextRequest) {
             driveFileId: file.driveFileId,
           },
         });
+        createdVideoId = videoId;
       } catch (err) {
         // ONLY the (userId, driveFileId) dedupe unique means already-imported.
         // A storagePath P2002 (also @unique on Video) must surface as its own
@@ -487,8 +498,15 @@ export async function POST(req: NextRequest) {
       // (lib/scheduling/create.ts) — same payload, same client, same result
       // shape as the inlined create it replaces.
       //
-      // NOTE for the credits implementer: on the managed path this runs INSIDE
-      // createManagedUltraPost's advisory-locked snap transaction.
+      // On the managed path this runs INSIDE createManagedUltraPost's
+      // advisory-locked snap transaction.
+      //
+      // ⚠️ `db` IS PASSED AS `intent.tx`. This import screen is a deliberate
+      // user action that lands a real video on a real schedule, so it pays the
+      // same 1 credit as `POST /api/posts` (owner spec Q1) — charging one and
+      // not the other would make "import from Drive" a free posting rail. The
+      // handle is what lets lib/scheduling/hooks.ts debit inside the insert's
+      // transaction, so a refusal leaves no post behind.
       const createScheduledPost = (
         db: typeof prisma | Prisma.TransactionClient,
         scheduledAt: Date,
@@ -501,6 +519,8 @@ export async function POST(req: NextRequest) {
             hasVideo: true,
             hasTargets: accounts.length > 0,
             willPublish: !needsApproval,
+            tx: db,
+            plan: planUser ? effectivePlan(planUser) : null,
           },
           () => db.scheduledPost.create({ data: buildData(scheduledAt) }),
         );
@@ -573,7 +593,15 @@ export async function POST(req: NextRequest) {
         warmupPreMin = result.warmupPreMin;
         warmupPostMin = result.warmupPostMin;
       } else {
-        post = await createScheduledPost(prisma, requestedAt);
+        // Wrapped in a transaction ONLY so the credit debit has one to join —
+        // see the identical note in app/api/posts/route.ts. The insert is a
+        // single statement with a nested `targets.create` and was already
+        // atomic on its own; what this adds is the `tx` handle the charge
+        // needs in order to commit with the row.
+        post = await prisma.$transaction(
+          (tx) => createScheduledPost(tx, requestedAt),
+          CREDIT_TX_OPTIONS,
+        );
       }
 
       // Durable rows (Video + ScheduledPost) are now BOTH committed. From here on
@@ -657,6 +685,39 @@ export async function POST(req: NextRequest) {
         status: "success",
       });
     } catch (err) {
+      // ── OWNER SPEC Q6: an insufficient balance BLOCKS this file, honestly. ──
+      // Handled ahead of the generic branch because it is not an error at all —
+      // it is the metering system working. The post never existed (the debit
+      // and the insert shared a transaction and both unwound), so this mirrors
+      // the `conflict` / `paused` cleanup exactly: undo the Video row and its
+      // storage object so the SAME Drive file re-imports cleanly once the user
+      // tops up. Without the Video delete, the `(userId, driveFileId)` unique
+      // marker would block that retry forever.
+      //
+      // Every other file in the batch keeps processing: a batch of 10 with 3
+      // credits left must import 3 and say precisely why the other 7 did not.
+      if (isScheduleCreditsRefusedError(err)) {
+        if (createdVideoId) {
+          await prisma.video.delete({ where: { id: createdVideoId } }).catch(() => {});
+        }
+        if (uploadedPath) {
+          await deleteStorageObject(uploadedPath).catch((e) =>
+            console.warn(
+              `[from-drive-batch] Failed to delete orphaned storage object ${uploadedPath}:`,
+              e,
+            ),
+          );
+          uploadedPath = null;
+        }
+        results.push({
+          filename: file.filename,
+          videoId: "",
+          postId: "",
+          status: "error",
+          error: err.message,
+        });
+        continue;
+      }
       console.error(`[from-drive-batch] Error processing ${file.filename}:`, err);
       // Clean up the uploaded object ONLY when no durable rows were committed
       // (E1). Once `persisted` is true the Video + ScheduledPost exist and point
