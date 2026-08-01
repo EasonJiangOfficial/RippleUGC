@@ -22,6 +22,7 @@ import {
   planParts,
   shouldUseMultipart,
 } from "@/lib/upload/part-plan";
+import { partBudget } from "@/lib/upload/part-budget";
 import { MAX_LESSON_VIDEO_BYTES } from "@/lib/community/lesson-upload-limits";
 
 const MiB = 1024 * 1024;
@@ -54,6 +55,13 @@ describe("multipart threshold selection", () => {
     expect(MAX_CONCURRENT_PARTS).toBe(5);
     expect(MAX_CONCURRENT_PARTS).toBeLessThan(6);
     expect(MAX_PART_ATTEMPTS).toBe(3);
+  });
+
+  it("sizes the SHARED budget from it — the cap is global, not per upload", () => {
+    // The constant is only under the per-origin ceiling if it is enforced once
+    // across every in-flight upload. Applied per upload it was 5 x N, which is
+    // the bug `lib/upload/part-budget.ts` exists to fix.
+    expect(partBudget.limit).toBe(MAX_CONCURRENT_PARTS);
   });
 });
 

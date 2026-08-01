@@ -113,16 +113,29 @@ export const PART_SIZE_GRANULARITY = 1024 * 1024;
 export const SIGN_BATCH_PARTS = 50;
 
 /**
- * How many part uploads run at once.
+ * How many part uploads run at once — GLOBALLY, across every in-flight upload
+ * in the document, NOT per upload.
  *
  * 5, sitting just under the ~6-connections-per-origin ceiling browsers enforce
  * for HTTP/1.1. Going higher does not add throughput — the extra requests queue
  * in the browser rather than opening new sockets — while staying one under the
  * cap keeps a connection free so a retry can start immediately instead of
- * waiting behind a 16 MiB part. This is the entire speed fix: five concurrent
- * streams each get their own TCP congestion window, so an upload capped by the
- * bandwidth-delay product rather than by the user's line speed goes roughly 5x
- * faster.
+ * waiting behind a 16 MiB part. That is the speed fix for ONE upload: five
+ * concurrent streams each get their own TCP congestion window, so an upload
+ * capped by the bandwidth-delay product rather than by the user's line speed
+ * goes several times faster.
+ *
+ * THE SCOPE IS THE LOAD-BEARING HALF, and it used to be wrong. This number was
+ * applied per upload, so four lesson videos dragged in together asked for 20
+ * simultaneous PUTs against one origin. The browser ran ~6 and queued the rest
+ * in issue order, which starved the later uploads to a literal 0% and pushed
+ * every retry to the back of a 14-deep queue. `lib/upload/part-budget.ts` now
+ * enforces this as a shared, max-min-fair budget across all uploads.
+ *
+ * It is therefore ALSO, and necessarily, the per-upload ceiling: an upload
+ * spawns no more part workers than there are slots it could ever win, and one
+ * upload running alone still holds all five. Two numbers would only be needed
+ * if we wanted to cap a lone upload BELOW the global budget, and we do not.
  */
 export const MAX_CONCURRENT_PARTS = 5;
 
