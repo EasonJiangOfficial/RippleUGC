@@ -169,10 +169,12 @@ export async function GET() {
       image: true,
       plan: true,
       role: true,
-      // Needed by AppLayout's onboarding gate: an admin must never be bounced
-      // into a setup wizard. `adminRole` and `plan: "ADMIN"` are INDEPENDENT
-      // fields — either can be set without the other — so the gate checks
-      // both, matching lib/portfolio/entitlement.ts#isFreePortfolioPlan.
+      // Needed by AppLayout's onboarding gate: staff must never be bounced into
+      // a setup wizard. That gate keys on `adminRole` ALONE — `plan: "ADMIN"`
+      // is the comp/override sentinel (a free unlimited account for a partner
+      // or test user) and confers no staff identity, so it must NOT open the
+      // gate. See the comment on the check itself in
+      // components/layout/AppLayout.tsx.
       adminRole: true,
       creatorHeadline: true,
       creatorBio: true,
