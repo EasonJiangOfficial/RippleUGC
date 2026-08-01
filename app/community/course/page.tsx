@@ -449,6 +449,10 @@ function LessonRow({
       const { path } = await uploadLessonFile(lesson.id, file, kind, {
         signal: controller.signal,
         onProgress: (pct) => setUpload((s) => (s ? { ...s, pct } : s)),
+        // Last byte sent; the server is now assembling the parts. Flips the
+        // pill from a stalled "100%" to "Finishing up…" so a slow finalize
+        // reads as progress rather than a hang.
+        onFinalizing: () => setUpload((s) => (s ? { ...s, pct: 100, finalizing: true } : s)),
       });
       if (kind === "video") {
         const durationSec = await readDuration(file).catch(() => null);

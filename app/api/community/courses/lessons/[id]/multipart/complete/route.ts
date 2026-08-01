@@ -116,6 +116,22 @@ async function postHandler(
   return NextResponse.json({ path, videoPath: path });
 }
 
+/**
+ * S3's `CompleteMultipartUpload` is NOT instant on a large upload. It assembles
+ * every part server-side, and when the browser could not read part ETags (a
+ * cross-origin XHR cannot unless the bucket CORS exposes them) this route also
+ * calls `listMultipartParts`, which PAGINATES at 1,000 parts per request.
+ *
+ * A 5 GB upload is hundreds of parts. On Vercel's short default budget that is
+ * a 504 AFTER every byte has already been paid for and uploaded — the worst
+ * possible place to time out, because the user has done all the waiting and
+ * gets nothing. Owner hit exactly this: a 2 GB upload sat at 100% forever.
+ *
+ * 300s matches the other long-running routes in this app
+ * (`brand/refresh`, `community/refresh`).
+ */
+export const maxDuration = 300;
+
 export const POST = withJsonErrorBoundary(
   "community/courses/lessons/[id]/multipart/complete POST",
   postHandler,

@@ -95,6 +95,17 @@ export type UploadDeps = {
 export type UploadOptions = {
   /** Receives an honest 0-100 of bytes transferred. */
   onProgress?: (percent: number) => void;
+  /**
+   * Fires once, after the LAST BYTE is sent but BEFORE the upload is finished.
+   *
+   * Byte progress hits 100% the moment the final part leaves the browser, but
+   * the upload is not done: `CompleteMultipartUpload` still has to assemble
+   * every part server-side, which on a multi-GB file is not instant. Without
+   * this signal a caller can only show "100%", so a working-but-slow finalize
+   * and a dead one look identical — which is exactly how a 2 GB upload was
+   * reported as "stuck at 100%".
+   */
+  onFinalizing?: () => void;
   signal?: AbortSignal;
 };
 
@@ -211,7 +222,7 @@ function batchStartFor(partNumber: number): number {
 export async function runMultipartUpload(
   file: UploadableFile,
   session: MultipartSession,
-  { onProgress, signal }: UploadOptions,
+  { onProgress, onFinalizing, signal }: UploadOptions,
   deps: UploadDeps,
 ): Promise<void> {
   /** Abort is MANDATORY on both cancel and unrecoverable error — the parts
@@ -372,6 +383,10 @@ export async function runMultipartUpload(
     await abort();
     throw new UploadCancelledError();
   }
+
+  // Every byte is sent; what remains is server-side assembly. Tell the caller
+  // so it can stop showing a bar that has nothing left to fill.
+  onFinalizing?.();
 
   // Ascending part order — S3 rejects an out-of-order part list, and these
   // finished in whatever order the concurrent workers happened to complete.
