@@ -259,7 +259,11 @@ export const PLAN_LANDING_INCLUDED: Record<SoldTier, readonly string[]> = {
   lite: [
     `${PLAN_LIMITS.lite.postsPerDay} video uploads per day`,
     campaignLabel(PLAN_LIMITS.lite.campaigns),
-    "Schedule & auto-post to Instagram, TikTok, YouTube & Facebook",
+    // Kept short deliberately: at the landing card's column width the longer
+    // "Schedule & auto-post to …" phrasing wrapped to THREE lines, which left
+    // its vertically-centred check mark floating beside the middle line and
+    // made the Lite card's bullet list read as ragged next to Pro's one-liners.
+    "Auto-post to Instagram, TikTok, YouTube & Facebook",
     "Manual video upload",
   ],
   pro: [
