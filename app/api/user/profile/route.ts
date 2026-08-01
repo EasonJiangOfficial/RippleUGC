@@ -169,6 +169,11 @@ export async function GET() {
       image: true,
       plan: true,
       role: true,
+      // Needed by AppLayout's onboarding gate: an admin must never be bounced
+      // into a setup wizard. `adminRole` and `plan: "ADMIN"` are INDEPENDENT
+      // fields — either can be set without the other — so the gate checks
+      // both, matching lib/portfolio/entitlement.ts#isFreePortfolioPlan.
+      adminRole: true,
       creatorHeadline: true,
       creatorBio: true,
       onboardingCompleted: true,
