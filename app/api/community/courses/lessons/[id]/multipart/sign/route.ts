@@ -42,8 +42,8 @@ import { createSignedPartUploadUrl } from "@/lib/storage";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 import {
   isLessonUploadPath,
-  lessonSizeExceededMessage,
-  lessonUploadLimit,
+  lessonUploadLimitForPath,
+  lessonSizeExceededMessageForPath,
 } from "@/lib/community/lesson-upload-limits";
 import { SIGN_BATCH_PARTS, choosePartSize, planParts } from "@/lib/upload/part-plan";
 
@@ -79,7 +79,10 @@ async function postHandler(
     );
   }
 
-  const { path, uploadId, contentType, sizeBytes, fromPartNumber, count } = parsed.data;
+  // `contentType` is deliberately NOT destructured. The schema still validates
+  // it (rejecting anything that is not video/* or application/pdf), but no
+  // decision may be derived from it here — see the cap check below.
+  const { path, uploadId, sizeBytes, fromPartNumber, count } = parsed.data;
 
   // The key must sit inside THIS lesson's own prefix, rebuilt from the server's
   // orgId and the lesson we just authorised. Never trust the path as sent.
@@ -88,9 +91,17 @@ async function postHandler(
   }
 
   // Re-checked on EVERY call, not just at create — see the docblock.
-  if (sizeBytes > lessonUploadLimit(contentType).maxBytes) {
+  //
+  // The cap comes from the PATH, never from `contentType`. `path` was minted
+  // server-side at create and re-validated by `isLessonUploadPath` two lines
+  // up, so its extension is an unforgeable record of what this upload is.
+  // `contentType` is just a claim in this request body, and re-deriving the
+  // cap from it let a caller create as `application/pdf` (25 MB cap, `.pdf`
+  // key) and then sign as `video/mp4` at 5 GB — a 200x bypass of the PDF cap
+  // with the bytes landing on the `.pdf` key. Do not reintroduce it.
+  if (sizeBytes > lessonUploadLimitForPath(path).maxBytes) {
     return NextResponse.json(
-      { error: lessonSizeExceededMessage(contentType) },
+      { error: lessonSizeExceededMessageForPath(path) },
       { status: 413 },
     );
   }
