@@ -82,6 +82,58 @@ export function lessonSizeExceededMessage(contentType: string): string {
 }
 
 /**
+ * The cap for an upload ALREADY IN FLIGHT, derived from the object key.
+ *
+ * ── WHY THIS EXISTS (a real bypass, shipped in #1225) ──────────────────────
+ * `lessonUploadLimit(contentType)` reads a value the CLIENT sends. That is
+ * correct exactly once — on `create`, where the declared type is also what
+ * picks the extension of the key the server mints. It is NOT safe on any
+ * later call about the same upload, because nothing tied the two together:
+ *
+ *   1. POST create  { contentType: "application/pdf", sizeBytes: 20 MB }
+ *      → passes the 25 MB PDF cap, returns uploadId + a key ending `.pdf`
+ *   2. POST sign    { same uploadId, contentType: "video/mp4",
+ *                     sizeBytes: 5 GB }
+ *      → re-derives the cap from the NEW type, passes the 5 GB video cap,
+ *        and hands back part URLs for a 5 GB write
+ *
+ * A 200x bypass of the PDF cap, with the bytes landing on a `.pdf` key.
+ *
+ * The key is the one thing the client cannot forge: it is built server-side
+ * from `requireOrgLeader()`'s orgId and the route's lessonId, and
+ * `isLessonUploadPath` re-validates its exact shape on every call. So the
+ * extension already carries the upload's type, immutably, for free — no extra
+ * storage, and nothing to keep in sync.
+ *
+ * Use this for `sign` and any other post-create endpoint. Use
+ * `lessonUploadLimit` ONLY on `create`.
+ *
+ * Unknown extensions fail CLOSED to the PDF (smaller) cap rather than
+ * defaulting to video's — an unrecognised key should never buy the larger
+ * budget.
+ */
+export function lessonUploadLimitForPath(path: string): {
+  maxBytes: number;
+  label: string;
+  isPdf: boolean;
+} {
+  const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+  // Only the video extensions the create route can actually mint earn the
+  // video cap. Anything else — "pdf", or a shape this list has not seen —
+  // gets the smaller one.
+  const isVideo = ["mp4", "quicktime", "mov", "avi", "webm", "x-msvideo"].includes(ext);
+  return isVideo
+    ? { maxBytes: MAX_LESSON_VIDEO_BYTES, label: MAX_LESSON_VIDEO_LABEL, isPdf: false }
+    : { maxBytes: MAX_LESSON_PDF_BYTES, label: MAX_LESSON_PDF_LABEL, isPdf: true };
+}
+
+/** 413 copy for an in-flight upload, keyed off the path rather than a claim. */
+export function lessonSizeExceededMessageForPath(path: string): string {
+  const { label, isPdf } = lessonUploadLimitForPath(path);
+  return isPdf ? `PDF exceeds the ${label} limit` : `Video exceeds the ${label} limit`;
+}
+
+/**
  * The ONLY S3 prefix a lesson's uploads may occupy.
  *
  * Both arguments come from the SERVER — `orgId` from `requireOrgLeader()` and
