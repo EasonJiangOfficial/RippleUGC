@@ -234,6 +234,86 @@ describe("the size cap is enforced server-side", () => {
     expect(createSignedPartUploadUrlMock).not.toHaveBeenCalled();
   });
 
+  /**
+   * THE BYPASS (found by stop-gate review of #1225, fixed here).
+   *
+   * `sign` used to re-derive the cap from the `contentType` in ITS OWN request
+   * body. Nothing tied that to what `create` established, so:
+   *
+   *   create { contentType: "application/pdf", sizeBytes: 20 MB }
+   *     → passes the 25 MB PDF cap, mints a key ending `.pdf`
+   *   sign   { same key, contentType: "video/mp4", sizeBytes: 5 GB }
+   *     → re-derived the VIDEO cap, passed, and handed back part URLs for a
+   *       5 GB write landing on that `.pdf` key
+   *
+   * A 200x bypass of the PDF cap. The cap now comes from the path — minted
+   * server-side and re-validated by `isLessonUploadPath` — which the caller
+   * cannot forge.
+   */
+  const PDF_PATH = `community-courses/${ORG}/${LESSON}/11111111-2222-3333-4444-555555555555.pdf`;
+
+  it("SECURITY: sign cannot lift a .pdf upload to the video cap by re-declaring contentType", async () => {
+    const res = await SIGN(
+      req(
+        {
+          path: PDF_PATH,
+          uploadId: "u-1",
+          // The lie. Ignored — the key says pdf.
+          contentType: "video/mp4",
+          sizeBytes: 5 * GiB,
+          fromPartNumber: 1,
+          count: 5,
+        },
+        "sign",
+      ),
+      ctx(),
+    );
+
+    expect(res.status).toBe(413);
+    expect(await res.json()).toMatchObject({ error: "PDF exceeds the 25 MB limit" });
+    expect(createSignedPartUploadUrlMock).not.toHaveBeenCalled();
+  });
+
+  it("SECURITY: a .pdf upload within the PDF cap still signs — the guard is not just a blanket refusal", async () => {
+    const res = await SIGN(
+      req(
+        {
+          path: PDF_PATH,
+          uploadId: "u-1",
+          contentType: "application/pdf",
+          sizeBytes: 20 * MiB,
+          fromPartNumber: 1,
+          count: 1,
+        },
+        "sign",
+      ),
+      ctx(),
+    );
+
+    expect(res.status).toBe(200);
+    expect(createSignedPartUploadUrlMock).toHaveBeenCalled();
+  });
+
+  it("SECURITY: a .mp4 upload is NOT dragged down to the PDF cap — the path decides both ways", async () => {
+    const res = await SIGN(
+      req(
+        {
+          path: PATH,
+          uploadId: "u-1",
+          // Under-declared type; the key says mp4, so the video cap applies.
+          contentType: "application/pdf",
+          sizeBytes: 2 * GiB,
+          fromPartNumber: 1,
+          count: 5,
+        },
+        "sign",
+      ),
+      ctx(),
+    );
+
+    expect(res.status).toBe(200);
+  });
+
   it("create requires sizeBytes at all — a plan cannot be built without it", async () => {
     const res = await CREATE(req({ contentType: "video/mp4" }), ctx());
     expect(res.status).toBe(400);
