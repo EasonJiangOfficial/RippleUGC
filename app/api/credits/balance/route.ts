@@ -60,8 +60,9 @@ export type CreditBalanceResponse =
       editCostCredits: number;
       /** Operator freeze — a frozen account can schedule nothing. */
       accountStatus: "ACTIVE" | "FROZEN";
-      /** The billing period the balance belongs to; unused credits expire at
-       *  its end (owner spec Q2, no rollover). */
+      /** The billing period the balance belongs to. Unused credits ROLL OVER
+       *  past its end — this REVERSES owner spec Q2 (2026-07-31). The key is
+       *  informational only; no balance is swept when it changes. */
       currentCycleKey: string | null;
       lowBalance: boolean;
     };
