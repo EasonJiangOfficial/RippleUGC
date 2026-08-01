@@ -183,6 +183,14 @@ async function postHandler(
   return NextResponse.json({ aborted: true, storageCleared });
 }
 
+/**
+ * Abort also does real S3 work — it verifies storage is clear via
+ * `objectExists` + `listMultipartParts` (paginating) before releasing, and may
+ * retry the abort once. Give it room; a cancel that 504s leaves billable parts
+ * behind, which is the exact cost this route exists to prevent.
+ */
+export const maxDuration = 300;
+
 export const POST = withJsonErrorBoundary(
   "community/courses/lessons/[id]/multipart/abort POST",
   postHandler,
