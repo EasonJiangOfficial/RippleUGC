@@ -222,7 +222,7 @@ describe("quoteCredits — the UI must never disable a LITE user's Schedule butt
   });
 });
 
-describe("refundCredits / expireCycleCredits — plan-agnostic, and safe for LITE", () => {
+describe("refundCredits / the operator expireCycleCredits — plan-agnostic, and safe for LITE", () => {
   it("refunding a LITE user is a typed no-op, not a crash and not a credit", async () => {
     const res = await refundCredits({
       userId: "u_lite",
@@ -236,17 +236,20 @@ describe("refundCredits / expireCycleCredits — plan-agnostic, and safe for LIT
     expect(fp.accounts.size).toBe(0);
   });
 
-  it("expiring a LITE user is a no-op and creates nothing", async () => {
+  it("an operator expiry against a LITE user is a no-op and creates nothing", async () => {
     const res = await expireCycleCredits({ userId: "u_lite", cycleKey: "2026-07" });
     expect(res.expiredCredits).toBe(0);
     expect(fp.accounts.size).toBe(0);
     expect(fp.cycleEvents.size).toBe(0);
   });
 
-  it("THE DOWNGRADE CASE: an ex-PRO user's stranded balance STILL expires after they move to LITE", async () => {
-    // Expiry is deliberately plan-agnostic. If it were gated on "is currently
-    // metered", a PRO->LITE downgrade would leave a real balance sitting on the
-    // account forever, and it would come back to life on a later re-upgrade.
+  it("SUPPORT CAN STILL ZERO AN EX-PRO USER'S BALANCE AFTER THEY MOVE TO LITE", async () => {
+    // ⚠️ THIS IS NOT THE CYCLE BEHAVIOUR. As of 2026-07-31 credits roll over
+    // (reversing spec Q2) and a downgraded user KEEPS their balance — see
+    // __tests__/cycle-driver.test.ts. What is pinned here is that the operator
+    // capability stays plan-agnostic: if it were gated on "is currently
+    // metered", support could not act on a downgraded account at all (fraud,
+    // chargeback, closure), which is the one case they most need it for.
     await grantCycleCredits({ userId: "u_down", plan: "PRO", cycleKey: "2026-07" });
     const res = await expireCycleCredits({ userId: "u_down", cycleKey: "2026-07" });
     expect(res.expiredCredits).toBe(100);

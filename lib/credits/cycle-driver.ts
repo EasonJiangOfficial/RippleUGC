@@ -10,30 +10,54 @@
  * sits at a 0 balance and `debitCredits` refuses INSUFFICIENT_CREDITS on their
  * first schedule attempt. This module is the missing call.
  *
- * ═══ EXPIRE FIRST, THEN GRANT. THIS ORDER IS NOT NEGOTIABLE. ═══════════════
- * `expireCycleCreditsInTx` sweeps `account.balanceCredits` IN FULL — it reads
- * the cached balance and posts the negative of it (cycle.ts:276-297). It takes
- * no plan and no amount; "expire" means "zero this account".
+ * ═══ A BOUNDARY RUN GRANTS. IT EXPIRES NOTHING. CREDITS ROLL OVER. ════════
+ * ⚠️ 2026-07-31 — THIS REVERSES OWNER SPEC Q2 ("Monthly allotment + top-ups,
+ * unused expire"). The owner changed their mind: credits ROLL OVER, purchased
+ * TOPUP credits included. This driver used to close the previous cycle with
+ * `expireCycleCreditsInTx` before opening the new one; THAT LEG IS GONE. A
+ * boundary run now does exactly one thing — grant the new allowance — and the
+ * balance accumulates without limit.
  *
- * So GRANT-THEN-EXPIRE destroys the grant it just made: the fresh allotment is
- * in `balanceCredits` by the time expiry reads it, and the user ends the run at
- * ZERO — the exact outcome this whole unit exists to prevent, and a silent one
- * (both calls report success; the ledger even balances).
+ * The rollover is asserted as a POSITIVE, NAMED PROPERTY in
+ * `__tests__/cycle-driver.test.ts` ("A BOUNDARY RUN EXPIRES NOTHING", "a balance
+ * carries across TWO consecutive boundaries", "purchased TOPUP credits survive a
+ * boundary"), not left as an absence of code. Re-adding a sweep here fails those
+ * tests, which is the point: a stale comment claiming credits expire is how
+ * somebody re-adds expiry in three months.
  *
- * cycle.ts:20-28 is the same hazard seen from the other side: it explains that
- * `CreditCycleEvent` exists precisely so a LATE retry of 2026-07's expiry cannot
- * "cheerfully sweep 2026-08's fresh balance under 2026-07's name". The event row
- * makes the SECOND attempt safe. Nothing makes the FIRST attempt safe except
- * running expiry before the grant. There is a test named for this.
+ * `expireCycleCredits` still EXISTS — as an operator/support capability for
+ * fraud, chargebacks and account closure (see cycle.ts). It has no scheduled
+ * caller and must not acquire one.
+ *
+ * ═══ WHERE A ROLLOVER CAP WOULD GO, IF THE OWNER EVER ASKS ════════════════
+ * ⚠️ NOT IMPLEMENTED, AND DELIBERATELY SO — the owner asked for uncapped
+ * rollover, full stop. Recorded here only so the next person does not have to
+ * re-derive it: unlimited rollover means an unbounded liability (a MAX creator
+ * banking 500/mo for a year holds 6,000 credits and can spend them in one
+ * burst, and every credit is real COGS). If a cap is ever wanted, the ONE place
+ * it belongs is `rollUserCycle` below — clamp AFTER the grant by posting a
+ * single compensating ADJUSTMENT entry down to `k * monthlyCreditAllotment(plan)`,
+ * inside the same transaction, guarded by its own CreditCycleEvent kind so it is
+ * idempotent like everything else here. Do NOT implement it by shrinking the
+ * grant (that makes `lifetimeGrantedCredits` lie) and do NOT implement it as a
+ * direct write to `balanceCredits` (that breaks reconciliation forever).
+ * Inactivity expiry is the other common mitigation and would instead be a new
+ * operator-driven job calling the existing `expireCycleCredits` capability.
+ * ⚠️ Either one raises the question this engine currently does not have to
+ * answer — WHICH credits die first — and that is the dated-bucket schema change
+ * cycle.ts's header warns about.
  *
  * ═══ IDEMPOTENCY IS STRUCTURAL, AND THE CADENCE LEANS ON IT ════════════════
- * Both calls are guarded by `CreditCycleEvent`'s UNIQUE (account, cycleKey,
- * kind), and `cycleKey` comes from the user's BILLING PERIOD (./billing-cycle.ts)
- * — not from the clock. Two consequences the schedule depends on:
+ * The grant is guarded by `CreditCycleEvent`'s UNIQUE (account, cycleKey, kind),
+ * and `cycleKey` comes from the user's BILLING PERIOD (./billing-cycle.ts) — not
+ * from the clock. ⚠️ REMOVING EXPIRY MADE THIS GUARD MORE LOAD-BEARING, NOT
+ * LESS: there is no end-of-cycle sweep left to wash away a double-grant, so a
+ * duplicate allotment is now PERMANENT. Two consequences the schedule depends
+ * on:
  *
  *   - the driver runs DAILY, not monthly. On the ~29 days that are not a given
- *     user's anniversary, both calls are duplicate acks that write nothing. On
- *     the one day that is, they roll the cycle over. A missed day therefore
+ *     user's anniversary, the grant is a duplicate ack that writes nothing. On
+ *     the one day that is, it opens the new cycle. A missed day therefore
  *     SELF-HEALS on the next run instead of skipping a month, which a monthly
  *     cron cannot do;
  *   - a redelivered / overlapping / hand-re-run tick cannot double-grant, even
@@ -56,7 +80,10 @@
 import type { Plan } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { billingCycleKey } from "./billing-cycle";
-import { expireCycleCreditsInTx, grantCycleCreditsInTx } from "./cycle";
+// ⚠️ `expireCycleCreditsInTx` is NOT imported, and must not be. Credits roll
+// over (2026-07-31, reverses spec Q2); expiry is an operator capability with no
+// scheduled caller. See the header.
+import { grantCycleCreditsInTx } from "./cycle";
 import { CREDIT_EFFECTIVE_PLAN_SELECT, resolveEffectivePlan } from "./effective-plan";
 import { CREDIT_METERED_PLANS } from "./plans";
 import { CREDIT_TX_OPTIONS } from "./tx";
@@ -108,10 +135,12 @@ export interface CreditCycleRunSummary {
   grantDuplicates: number;
   /** Users skipped because their EFFECTIVE plan is not credit-metered (Q8). */
   notMetered: number;
-  /** Users whose previous cycle was newly closed. */
-  expired: number;
-  expiredCredits: number;
-  expiryDuplicates: number;
+  // ⚠️ THERE ARE DELIBERATELY NO `expired` / `expiredCredits` / `expiryDuplicates`
+  // COUNTERS. They existed until 2026-07-31 and were removed with the expiry
+  // leg: credits roll over, so a boundary run can never expire anything and a
+  // counter that is structurally always 0 is worse than no counter — it reads
+  // like the sweep ran and found nothing. If you are adding them back, you are
+  // adding cycle expiry back; read the header first.
   /** Users whose roll-over threw. The run CONTINUED past each one. */
   failed: number;
   /** True when `CREDIT_CYCLE_MAX_USERS` cut the run short. */
@@ -157,10 +186,15 @@ interface CycleDriverUser {
  *   2. an ACTIVE trial — `resolveEffectivePlan` returns MAX for these
  *      REGARDLESS of the stored plan, so a stored-FREE trialing user is metered
  *      and clause (1) would miss them entirely.
- *   3. HAS A CREDIT ACCOUNT — the DOWNGRADE case, and the reason expiry takes no
- *      plan at all (cycle.ts:218-224). A user who dropped PRO → LITE mid-cycle
- *      still holds a real balance that must still expire; gating the sweep on
- *      "currently metered" would strand it on the account forever.
+ *   3. HAS A CREDIT ACCOUNT — kept, but ⚠️ NO LONGER LOAD-BEARING as of
+ *      2026-07-31. It existed for the DOWNGRADE sweep: a user who dropped
+ *      PRO → LITE still held a balance that had to expire. Under rollover that
+ *      balance is simply KEPT, so a non-metered account holder is now a pure
+ *      no-op that costs one skipped row per night. It is retained rather than
+ *      deleted because it is the only clause that keeps every account holder
+ *      visible to the money job — a returning subscriber, and any future
+ *      per-account maintenance leg, cannot be silently missed. Delete it only
+ *      with that trade made consciously.
  */
 function candidateWhere(now: Date) {
   return {
@@ -172,93 +206,42 @@ function candidateWhere(now: Date) {
   };
 }
 
-/** The shape `expireCycleCreditsInTx` returns, for the "nothing to close" case. */
-const NO_EXPIRY = {
-  duplicate: false,
-  expiredCredits: 0,
-  balanceCredits: 0,
-  creditAccountId: "",
-} as const;
-
 /**
- * Roll ONE user's cycle over: close the period that ended, open the one that
- * started. Both in a SINGLE transaction, so a user is either fully rolled over
- * or completely untouched — never expired-but-not-granted, which would leave a
- * paying creator at zero until the next tick.
+ * Roll ONE user's cycle over: OPEN the period that started, and that is all.
  *
- * ═══ THE DRIVER EXPIRES ONLY A CYCLE IT ACTUALLY OPENED ════════════════════
- * The obvious implementation closes `previousBillingCycleKey(user, now)`. It is
- * WRONG, and its first suite run proved it by zeroing every user's balance on
- * the SECOND tick. The mechanism:
+ * ═══ THERE IS NO CLOSE LEG. THE BALANCE CARRIES. ══════════════════════════
+ * ⚠️ 2026-07-31, reversing spec Q2. This function used to close the previous
+ * cycle with `expireCycleCreditsInTx` first, and a great deal of care went into
+ * WHICH cycle to close (the answer was "the most recent one this account was
+ * actually granted", because a computed `previousBillingCycleKey` names periods
+ * the user never had and zeroes them on the second tick). All of that is now
+ * moot: nothing is closed, so there is no wrong cycle to close. The whole
+ * hazard class went away with the leg.
  *
- *   tick 1 — the user has no CreditAccount yet. `expireCycleCreditsInTx`
- *            correctly no-ops (it must never provision an account as a side
- *            effect of a sweep, cycle.ts:249-254) and, having no account to
- *            hang it on, records NO `CreditCycleEvent`. The grant then creates
- *            the account and credits it.
- *   tick 2 — the same computed "previous" key comes round again. This time the
- *            account EXISTS and there is still no EXPIRY event for that key, so
- *            the structural guard does not fire and the sweep takes the whole
- *            fresh balance — under the name of a period the user never had.
+ * What remains is one grant, in one transaction, so a user is either granted or
+ * completely untouched. It is still a transaction rather than a bare call
+ * because the grant itself is two writes — the ledger entry and the
+ * CreditCycleEvent — and they are all-or-nothing (cycle.ts).
  *
- * The guard cannot save us here: `CreditCycleEvent` makes a REPEATED expiry
- * safe, and this is a FIRST expiry of a cycle that was never granted.
- *
- * So the rule is stated positively instead: CLOSE THE MOST RECENT CYCLE THIS
- * ACCOUNT WAS ACTUALLY GRANTED, and only when that is not the cycle we are
- * about to open. That is sound in every case the computed key gets wrong:
- *
- *   - NEVER GRANTED (new account, or an account holding only purchased
- *     top-ups): there is no last grant, so nothing is swept. A balance we did
- *     not issue is not ours to expire on a period boundary we cannot locate.
- *   - STEADY STATE / SAME-DAY RE-RUN: the last grant IS the opening cycle, so
- *     the expiry leg is skipped outright rather than relying on a duplicate ack.
- *   - OUTAGE LONGER THAN A PERIOD: the last grant is two or more cycles back.
- *     A computed "previous" key would name a cycle that was never granted and
- *     skip the sweep, silently rolling a stale balance forward. This closes the
- *     real one.
- *
- * `cycleKey` is `YYYY-MM-DD` (./billing-cycle.ts), so lexicographic DESC over
- * the column is chronological — no date parsing, and it uses the existing
- * `(creditAccountId, createdAt)` / uniqueness indexes rather than a new one.
+ * ⚠️ A boundary run reads no balance and writes no negative entry. If you find
+ * yourself adding a `creditAccount.findUnique` here to decide whether to sweep
+ * something, you are re-adding cycle expiry. Read the file header.
  */
 async function rollUserCycle(user: CycleDriverUser, now: Date) {
   const openingKey = billingCycleKey(user, now);
   const plan = resolveEffectivePlan(user, now);
 
   return prisma.$transaction(async (tx) => {
-    // (1) CLOSE the last cycle we opened, if it is not the one opening now.
-    //     Deliberately takes NO plan — a downgraded PRO → LITE user still holds
-    //     a real balance that must still expire (cycle.ts:218-224).
-    const account = await tx.creditAccount.findUnique({ where: { userId: user.id } });
-    let expiry: {
-      duplicate: boolean;
-      expiredCredits: number;
-      balanceCredits: number;
-      creditAccountId: string;
-    } = { ...NO_EXPIRY };
-
-    if (account) {
-      const lastGrant = await tx.creditCycleEvent.findFirst({
-        where: { creditAccountId: account.id, kind: "GRANT" },
-        orderBy: { cycleKey: "desc" },
-      });
-      if (lastGrant && lastGrant.cycleKey !== openingKey) {
-        expiry = await expireCycleCreditsInTx(tx, {
-          userId: user.id,
-          cycleKey: lastGrant.cycleKey,
-        });
-      }
-    }
-
-    // (2) OPEN the new period. MUST come second — see the file header.
+    // OPEN the new period. Idempotent per (account, cycleKey, GRANT) — and that
+    // guard is now the ONLY thing standing between a redelivered tick and a
+    // permanent double allotment, because nothing sweeps it back.
     const grant = await grantCycleCreditsInTx(tx, {
       userId: user.id,
       plan,
       cycleKey: openingKey,
     });
 
-    return { expiry, grant };
+    return { grant };
   }, CREDIT_TX_OPTIONS);
 }
 
@@ -283,7 +266,8 @@ async function mapWithConcurrency<T>(
 
 /**
  * THE MONTHLY ROLL-OVER, run daily. Grants each metered creator their allotment
- * for the billing period they are currently in, and expires the one before it.
+ * for the billing period they are currently in. ⚠️ IT EXPIRES NOTHING — credits
+ * roll over as of 2026-07-31 (reverses spec Q2); see the file header.
  *
  * ─── PARTIAL FAILURE: ISOLATE AND CONTINUE, NEVER ABORT ───────────────────
  * One user's roll-over failing must not cost every later user their month. A
@@ -315,9 +299,6 @@ export async function runCreditCycle(
     grantedCredits: 0,
     grantDuplicates: 0,
     notMetered: 0,
-    expired: 0,
-    expiredCredits: 0,
-    expiryDuplicates: 0,
     failed: 0,
     truncated: false,
     durationMs: 0,
@@ -346,14 +327,7 @@ export async function runCreditCycle(
 
     await mapWithConcurrency(page, concurrency, async (user) => {
       try {
-        const { expiry, grant } = await rollUserCycle(user, now);
-
-        if (expiry.duplicate) {
-          summary.expiryDuplicates += 1;
-        } else if (expiry.expiredCredits > 0) {
-          summary.expired += 1;
-          summary.expiredCredits += expiry.expiredCredits;
-        }
+        const { grant } = await rollUserCycle(user, now);
 
         if (grant.skipped) {
           summary.notMetered += 1;

@@ -1,12 +1,21 @@
 /**
- * `grantCycleCredits` / `expireCycleCredits` (lib/credits/cycle.ts) — spec Q2:
- * "Monthly allotment + top-ups, unused expire".
+ * `grantCycleCredits` (lib/credits/cycle.ts) — the monthly allotment — plus the
+ * OPERATOR-ONLY `expireCycleCredits` capability.
  *
- * Both are driven by a CRON, so both must be idempotent per (user, cycle): a
- * retried, redelivered or overlapping tick must never double-grant and never
- * double-expire. That guarantee is structural — CreditCycleEvent carries a
- * UNIQUE (creditAccountId, cycleKey, kind) — not merely a matter of the caller
- * choosing a good idempotency key.
+ * ⚠️ 2026-07-31 — CREDITS ROLL OVER, REVERSING OWNER SPEC Q2 ("Monthly
+ * allotment + top-ups, unused expire"). Nothing expires at a cycle boundary; the
+ * balance accumulates, purchased TOPUP credits included. `expireCycleCredits`
+ * survives ONLY as a hand-invoked support action (fraud, chargeback, closure)
+ * and has no scheduled caller — the boundary-level proof of that lives in
+ * __tests__/cycle-driver.test.ts.
+ *
+ * The grant is driven by a CRON, so it must be idempotent per (user, cycle): a
+ * retried, redelivered or overlapping tick must never double-grant. That
+ * guarantee is structural — CreditCycleEvent carries a UNIQUE
+ * (creditAccountId, cycleKey, kind) — not merely a matter of the caller choosing
+ * a good idempotency key. Removing expiry made it MORE important, not less:
+ * there is no longer an end-of-cycle sweep to wash a double-grant away, so an
+ * over-grant is permanent.
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
@@ -32,9 +41,22 @@ holder.current = fp.client;
 
 import { grantCycleCredits, expireCycleCredits } from "@/lib/credits/cycle";
 import { debitCredits } from "@/lib/credits/debit";
-import { assertCreditInvariant } from "@/lib/credits/ledger";
+import { assertCreditInvariant, postCreditEntry } from "@/lib/credits/ledger";
 import { getOrCreateCreditAccount } from "@/lib/credits/account";
-import { InvalidCreditEntryError } from "@/lib/credits/errors";
+import { InsufficientCreditsError, InvalidCreditEntryError } from "@/lib/credits/errors";
+
+/** A purchased top-up, as the Stripe webhook would post it. */
+async function purchaseTopUp(userId: string, credits: number, key: string) {
+  const account = await getOrCreateCreditAccount(userId);
+  return postCreditEntry({
+    creditAccountId: account.id,
+    type: "TOPUP",
+    amountCredits: credits,
+    refType: "STRIPE_TOPUP",
+    refId: key,
+    idempotencyKey: key,
+  });
+}
 
 beforeEach(() => {
   fp.reset();
@@ -130,8 +152,128 @@ describe("grantCycleCredits — the monthly allotment", () => {
   });
 });
 
-describe("expireCycleCredits — unused credits expire, no rollover", () => {
-  it("sweeps the whole remaining balance to zero", async () => {
+describe("CREDITS ROLL OVER — the engine level (reverses spec Q2, 2026-07-31)", () => {
+  it("consecutive cycle grants ACCUMULATE — the balance is never reset", async () => {
+    // ⚠️ MUTATION SENTINEL FOR THE REVERSAL. Re-introduce any per-cycle sweep,
+    // at any layer, and this is the first thing that fails.
+    await grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-07", credits: 100 });
+    await grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-08", credits: 100 });
+    const third = await grantCycleCredits({
+      userId: "u1",
+      plan: "PRO",
+      cycleKey: "2026-09",
+      credits: 100,
+    });
+
+    expect(third.balanceCredits).toBe(300);
+    // And it got there WITHOUT any EXPIRY entry existing.
+    expect([...fp.ledgerEntries.values()].filter((e) => e.type === "EXPIRY")).toHaveLength(0);
+  });
+
+  it("UNSPENT credits carry forward alongside the next allotment", async () => {
+    await grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-07", credits: 30 });
+    await debitCredits({
+      userId: "u1",
+      plan: "PRO",
+      action: "POST",
+      refType: "SCHEDULED_POST_GROUP",
+      refId: "g1",
+      idempotencyKey: "d1",
+    });
+    // 30 granted − 1 spent = 29 left over.
+    const next = await grantCycleCredits({
+      userId: "u1",
+      plan: "PRO",
+      cycleKey: "2026-08",
+      credits: 30,
+    });
+    expect(next.balanceCredits).toBe(59);
+  });
+
+  it("PURCHASED (TOPUP) credits roll over too — the owner was explicit", async () => {
+    // Top-ups are NOT treated differently at a boundary, because the boundary
+    // does not touch the balance at all. A future rollover cap that spared
+    // purchased credits would need dated buckets; there are none.
+    await grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-07", credits: 100 });
+    await purchaseTopUp("u1", 250, "stripe-topup-1");
+    expect((await grantCycleCredits({
+      userId: "u1",
+      plan: "PRO",
+      cycleKey: "2026-08",
+      credits: 100,
+    })).balanceCredits).toBe(450);
+
+    const acct = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
+    // GRANT + TOPUP both still roll into lifetimeGranted (ledger.ts:75) —
+    // rollover changed expiry only, not the rollup semantics.
+    expect(acct!.lifetimeGrantedCredits).toBe(BigInt(450));
+  });
+
+  it("the cached balance still equals the entry sum after several boundaries", async () => {
+    await grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-07", credits: 100 });
+    await purchaseTopUp("u1", 20, "t1");
+    await grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-08", credits: 100 });
+    await debitCredits({
+      userId: "u1",
+      plan: "PRO",
+      action: "EDIT",
+      refType: "EDIT_JOB",
+      refId: "j1",
+      idempotencyKey: "d1",
+    });
+    await grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-09", credits: 100 });
+
+    const accountId = [...fp.accounts.keys()][0];
+    const derived = await assertCreditInvariant(accountId);
+    expect(derived.balanceCredits).toBe(316); // 100 + 20 + 100 − 4 + 100
+  });
+
+  it("A RETRIED BOUNDARY STILL DOES NOT DOUBLE-GRANT — now permanently, not until the next sweep", async () => {
+    // The reversal raised the stakes on the idempotency guard: an accidental
+    // second allotment used to be washed away at cycle end. Now it is forever.
+    await grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-07", credits: 100 });
+    await grantCycleCredits({
+      userId: "u1",
+      plan: "PRO",
+      cycleKey: "2026-07",
+      idempotencyKey: "a-brand-new-attempt-id",
+      credits: 100,
+    });
+    await grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-08", credits: 100 });
+
+    const acct = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
+    expect(acct!.balanceCredits).toBe(200); // NOT 300
+  });
+
+  it("A ROLLED-OVER BALANCE STILL CANNOT GO NEGATIVE", async () => {
+    // No-overdraft is unchanged by the reversal: the ledger refuses any write
+    // that would take the balance below zero, however the balance was built up.
+    await grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-07", credits: 1 });
+    await grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-08", credits: 1 });
+    const accountId = [...fp.accounts.keys()][0];
+
+    await expect(
+      postCreditEntry({
+        creditAccountId: accountId,
+        type: "DEBIT",
+        amountCredits: -3,
+        idempotencyKey: "overdraft",
+      }),
+    ).rejects.toThrow(InsufficientCreditsError);
+
+    const acct = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
+    expect(acct!.balanceCredits).toBe(2);
+  });
+});
+
+describe("expireCycleCredits — the OPERATOR capability, never the cycle policy", () => {
+  // ⚠️ THESE TESTS DO NOT DESCRIBE CYCLE BEHAVIOUR. As of 2026-07-31 nothing
+  // calls this on a schedule; it is the hand-invoked support action for fraud,
+  // chargebacks and account closure. What is pinned here is that the MECHANISM
+  // still works — idempotent, ledger-correct, account-provisioning-free — so
+  // that nobody has to rebuild it under incident pressure. That a cycle boundary
+  // never reaches it is proven in __tests__/cycle-driver.test.ts.
+  it("sweeps the whole remaining balance to zero when an operator invokes it", async () => {
     await grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-07", credits: 30 });
     await debitCredits({
       userId: "u1",
@@ -207,7 +349,7 @@ describe("expireCycleCredits — unused credits expire, no rollover", () => {
     expect(acct!.balanceCredits).toBe(50); // UNTOUCHED
   });
 
-  it("expires a DIFFERENT cycle normally", async () => {
+  it("two separate operator actions on the same account are independent (the key namespaces them)", async () => {
     await grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-07", credits: 10 });
     await expireCycleCredits({ userId: "u1", cycleKey: "2026-07" });
     await grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-08", credits: 20 });
@@ -231,8 +373,8 @@ describe("expireCycleCredits — unused credits expire, no rollover", () => {
   });
 });
 
-describe("cycle events — a full month reconciles", () => {
-  it("grant -> spend -> expire -> grant leaves the cache equal to the entry sum at every step", async () => {
+describe("cycle events — an account reconciles across an operator expiry too", () => {
+  it("grant -> spend -> OPERATOR expire -> grant leaves the cache equal to the entry sum at every step", async () => {
     await grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-07", credits: 10 });
     const accountId = [...fp.accounts.keys()][0];
     await assertCreditInvariant(accountId);

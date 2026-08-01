@@ -13,9 +13,19 @@
  * able to call `refundCredits`. Enforced at every depth by
  * lib/credits/__tests__/boundary.test.ts.
  *
+ * ─── ⚠️ CREDITS ROLL OVER (2026-07-31, REVERSES OWNER SPEC Q2) ───────────
+ * Spec Q2 read "Monthly allotment + top-ups, unused expire". The owner reversed
+ * it. A cycle boundary now GRANTS the new allowance and EXPIRES NOTHING, so the
+ * balance accumulates without limit — purchased TOPUP credits included. There is
+ * no rollover cap and no inactivity expiry, deliberately.
+ *
+ * `expireCycleCredits` is still exported below, but it is an OPERATOR/SUPPORT
+ * capability (fraud, chargeback, account closure) with NO scheduled caller. Read
+ * lib/credits/cycle.ts before wiring it into anything.
+ *
  * ─── WHAT THIS MODULE OWNS, AND WHAT IT DOES NOT ─────────────────────────
- * Owns: the ledger, pricing, debit/refund/grant/expire, balance reads, the kill
- * switch, and reconciliation.
+ * Owns: the ledger, pricing, debit/refund/grant, balance reads, the operator
+ * expiry capability, the kill switch, and reconciliation.
  *
  * Also owns the CREDIT POLICY — which plans are metered and their allotments
  * (lib/credits/plans.ts, owner spec Q7/Q8). That is genuinely credit-domain
@@ -118,7 +128,7 @@ export {
   type BillingAnchorUser,
 } from "./billing-cycle";
 
-// ─── THE DRIVER — the engine's only caller (worker cron) ───────────────────
+// ─── THE DRIVER — the engine's only caller (worker cron). GRANTS ONLY. ─────
 export {
   CREDIT_CYCLE_CONCURRENCY,
   CREDIT_CYCLE_MAX_USERS,
@@ -128,7 +138,8 @@ export {
   type RunCreditCycleOptions,
 } from "./cycle-driver";
 
-// ─── Monthly cycle ─────────────────────────────────────────────────────────
+// ─── Monthly cycle (GRANT only — nothing expires; see the header) ──────────
+// `expireCycleCredits` here is the OPERATOR capability, not cycle policy.
 export {
   expireCycleCredits,
   expireCycleCreditsInTx,

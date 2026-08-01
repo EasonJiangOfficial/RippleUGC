@@ -2757,17 +2757,23 @@ if (roles.has("housekeeping")) cron.schedule("0 5 * * *", () => {
 
 // ─── HYPER CREDITS: the monthly cycle roll-over — daily at 03:00 UTC (V2) ───
 //
-// THE ENGINE'S ONLY CALLER. `lib/credits/cycle.ts` grants and expires; before
-// this cron it had none, so every credit-metered creator would have sat at a 0
+// THE ENGINE'S ONLY CALLER. `lib/credits/cycle.ts` grants; before this cron it
+// had no caller at all, so every credit-metered creator would have sat at a 0
 // balance while the CHARGE path (wired last wave) refused their first schedule
 // with INSUFFICIENT_CREDITS. `lib/credits/account.ts:5-7` states the invariant:
 // "Nothing here ever gives a user credits — that is `grantCycleCredits` and only
 // `grantCycleCredits`."
 //
+// ⚠️ THIS RUN GRANTS AND EXPIRES NOTHING. Credits ROLL OVER as of 2026-07-31,
+// reversing owner spec Q2 ("unused expire") — the balance accumulates across
+// periods, purchased TOPUP credits included. `expireCycleCredits` still exists
+// as an operator/support capability and MUST NOT be given a scheduled caller;
+// see lib/credits/cycle-driver.ts's header.
+//
 // ⚠️ DAILY, NOT MONTHLY, AND THAT IS THE DESIGN. Each user's cycleKey comes from
 // THEIR billing period (lib/credits/billing-cycle.ts), not from the clock, so on
-// the ~29 days that are not a given user's anniversary both calls are duplicate
-// acks that write nothing, and on the one day that is, the cycle rolls over. A
+// the ~29 days that are not a given user's anniversary the grant is a duplicate
+// ack that writes nothing, and on the one day that is, the cycle rolls over. A
 // missed tick therefore self-heals on the next one instead of skipping a user's
 // whole month — which a "0 3 1 * *" monthly cron structurally cannot do, and
 // which also mis-buckets every creator whose anchor is not the 1st.
@@ -2793,8 +2799,7 @@ if (roles.has("housekeeping")) cron.schedule("0 3 * * *", () => {
     console.log(
       `[cron] credit-cycle-rollover: ${s.scanned} scanned, ` +
         `${s.granted} granted (+${s.grantedCredits} credits), ${s.grantDuplicates} already-granted, ` +
-        `${s.notMetered} not-metered, ${s.expired} expired (-${s.expiredCredits} credits), ` +
-        `${s.expiryDuplicates} already-expired, ${s.failed} failed` +
+        `${s.notMetered} not-metered, ${s.failed} failed` +
         `${s.truncated ? ", TRUNCATED at the user ceiling" : ""} in ${s.durationMs}ms`,
     );
 

@@ -18,10 +18,15 @@
  *      silently gets double credits every month, and nothing in the engine can
  *      notice: `CreditCycleEvent`'s unique triple is (account, cycleKey, kind),
  *      and the two keys genuinely differ.
- *   2. LATE / RE-RUN EXPIRY. A cron that fires late, or is re-run by hand the
- *      next day, must still NAME THE CYCLE IT IS CLOSING. Deriving the key from
- *      the clock inside a late run expires the wrong month — cycle.ts:20-28
- *      describes exactly this and is why `CreditCycleEvent` exists at all.
+ *   2. LATE / RE-RUN GRANTS. A cron that fires late, or is re-run by hand the
+ *      next day, must still NAME THE PERIOD IT IS GRANTING. Deriving the key
+ *      from the clock inside a late run mints an allotment under a key nobody
+ *      has seen before, and the structural guard does not fire.
+ *
+ * ⚠️ BOTH FAILURES GOT STRICTLY WORSE ON 2026-07-31, when credits became
+ * ROLL-OVER (reversing spec Q2). There is no longer an end-of-cycle sweep to
+ * wash an accidental extra allotment away: an over-grant is now PERMANENT, and
+ * compounds every month it recurs.
  *
  * Both are invisible until someone reconciles the ledger months later, which is
  * why the driver's suite asserts the KEY and asserts a second run at a later
@@ -147,7 +152,22 @@ export function billingCycleKey(user: BillingAnchorUser, now: Date): string {
   return formatCycleKey(billingPeriodStart(user, now));
 }
 
-/** The cycle a boundary run is CLOSING. Pass to `expireCycleCredits`. */
+/**
+ * The period immediately before the one containing `now`.
+ *
+ * ⚠️ 2026-07-31 — THIS NO LONGER HAS A PRODUCTION CALLER, and its old docstring
+ * ("the cycle a boundary run is CLOSING; pass to `expireCycleCredits`") is now
+ * WRONG. Credits ROLL OVER (reverses spec Q2), so a boundary run closes nothing
+ * and `runCreditCycle` never expires. Kept because it is pure, tested date
+ * arithmetic that reporting and operator scripts legitimately want ("what did
+ * last period look like").
+ *
+ * ⚠️ IF YOU ARE ABOUT TO PASS THIS TO `expireCycleCredits` ON A SCHEDULE, STOP —
+ * that is re-introducing cycle expiry. It was ALSO the wrong key even back when
+ * expiry was policy: a computed "previous" key names periods the user never had,
+ * which zeroed every balance on the second tick (lib/credits/cycle-driver.ts's
+ * history).
+ */
 export function previousBillingCycleKey(user: BillingAnchorUser, now: Date): string {
   return formatCycleKey(previousBillingPeriodStart(user, now));
 }

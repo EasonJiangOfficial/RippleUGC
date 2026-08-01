@@ -16,12 +16,18 @@
  *
  *     balanceCredits = Σ CreditLedgerEntry.amountCredits   (signed, all types)
  *
- * That is the whole invariant, with no cycle-scoping — which is only true
- * because end-of-cycle expiry is posted as a real negative EXPIRY entry rather
- * than by resetting the column. `expireCycleCredits` MUST never be
- * reimplemented as a direct write to `balanceCredits`; doing so would make the
- * cache permanently disagree with the entry sum and silently disable
- * reconciliation forever. There is a test pinning exactly this.
+ * That is the whole invariant, with no cycle-scoping. Two things keep it true:
+ *
+ *   - ⚠️ CREDITS ROLL OVER (2026-07-31, reverses spec Q2). A cycle boundary
+ *     grants and expires NOTHING, so there is no periodic reset to scope the sum
+ *     around and a single undated bucket is sufficient. The dated-bucket
+ *     question ("which credits die first") only arises if a rollover cap or an
+ *     inactivity expiry is ever added — see lib/credits/cycle-driver.ts;
+ *   - EXPIRY, where an operator does invoke it, is posted as a real negative
+ *     EXPIRY entry rather than by resetting the column. `expireCycleCredits`
+ *     MUST never be reimplemented as a direct write to `balanceCredits`; doing
+ *     so would make the cache permanently disagree with the entry sum and
+ *     silently disable reconciliation forever. There is a test pinning this.
  *
  * Two further rollups are cached and independently cross-checked, giving
  * `assertCreditInvariant` three chances to notice drift instead of one:

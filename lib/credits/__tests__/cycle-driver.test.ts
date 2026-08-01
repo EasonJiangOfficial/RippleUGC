@@ -8,11 +8,17 @@
  * the one that fails if the driver is ever reduced to a no-op.
  *
  * The other four claims, each a specific way this goes silently wrong:
- *   1. EXPIRE BEFORE GRANT. Reversing the order wipes the grant that was just
- *      made (expiry sweeps the whole cached balance), leaving every paying
- *      creator at ZERO while both calls report success.
+ *   1. A BOUNDARY RUN EXPIRES NOTHING. ⚠️ 2026-07-31 — credits ROLL OVER,
+ *      reversing owner spec Q2 ("Monthly allotment + top-ups, unused expire").
+ *      The driver used to sweep the closing cycle's balance to zero before
+ *      granting; that leg is gone. The tests below assert rollover as a POSITIVE
+ *      property — balances accumulate across boundaries, purchased TOPUP credits
+ *      survive, and NO EXPIRY entry or event is ever written by a run — so that
+ *      re-adding a sweep in three months fails a named test rather than
+ *      silently restoring behaviour the owner reversed.
  *   2. THE KEY IS THE BILLING PERIOD. Deriving it from `new Date()` double-grants
- *      every creator whose anchor is not the 1st, once per month, forever.
+ *      every creator whose anchor is not the 1st, once per month, forever — and
+ *      under rollover there is no sweep left to wash that away, so it compounds.
  *   3. REDELIVERY IS SAFE. A retried / overlapping / hand-re-run tick must grant
  *      nothing the second time and leave the balance untouched.
  *   4. ONE BAD USER MUST NOT COST EVERYONE ELSE THEIR MONTH.
@@ -34,9 +40,10 @@ holder.current = fp.client;
 
 import { runCreditCycle, CREDIT_CYCLE_PAGE_SIZE } from "@/lib/credits/cycle-driver";
 import { billingCycleKey } from "@/lib/credits/billing-cycle";
-import { debitCredits } from "@/lib/credits/debit";
+import { debitCredits, quoteCredits } from "@/lib/credits/debit";
 import { grantCycleCredits } from "@/lib/credits/cycle";
-import { assertCreditInvariant } from "@/lib/credits/ledger";
+import { assertCreditInvariant, postCreditEntry } from "@/lib/credits/ledger";
+import { getOrCreateCreditAccount } from "@/lib/credits/account";
 
 /** Anchor day 15 — deliberately NOT the 1st, so a wall-clock key differs. */
 const ANCHOR_15 = new Date("2025-03-15T09:30:00.000Z");
@@ -44,6 +51,23 @@ const ANCHOR_15 = new Date("2025-03-15T09:30:00.000Z");
 const MID_CYCLE = new Date("2026-07-20T03:00:00.000Z");
 /** The NEXT anchor day — the roll-over moment. */
 const NEXT_ANCHOR = new Date("2026-08-15T03:00:00.000Z");
+/** The anchor day AFTER that — a SECOND consecutive boundary. */
+const THIRD_ANCHOR = new Date("2026-09-15T03:00:00.000Z");
+
+/** A purchased top-up, as the Stripe webhook would post it. */
+async function purchaseTopUp(userId: string, credits: number, key: string) {
+  const account = await getOrCreateCreditAccount(userId);
+  await postCreditEntry({
+    creditAccountId: account.id,
+    type: "TOPUP",
+    amountCredits: credits,
+    refType: "STRIPE_TOPUP",
+    refId: key,
+    idempotencyKey: key,
+  });
+}
+
+const entryTypes = () => [...fp.ledgerEntries.values()].map((e) => e.type);
 
 const balanceOf = async (userId: string) =>
   (await fp.client.creditAccount.findUnique({ where: { userId } }))?.balanceCredits ?? null;
@@ -125,33 +149,59 @@ describe("THE DRIVER GRANTS — the failure this unit exists to fix", () => {
   it("the ledger invariant holds for every account the driver touched", async () => {
     fp.seedUser({ id: "u_pro", plan: "PRO", createdAt: ANCHOR_15 });
     await runCreditCycle({ now: MID_CYCLE });
-    await runCreditCycle({ now: NEXT_ANCHOR }); // an expiry entry too
+    await runCreditCycle({ now: NEXT_ANCHOR }); // a second cycle rolled on top
     const accountId = (await fp.client.creditAccount.findUnique({
       where: { userId: "u_pro" },
     }))!.id;
-    // Cached balance === the sum of every entry. A grant/expiry pair that wrote
-    // the balance directly instead of appending a ledger row breaks this.
+    // Cached balance === the sum of every entry. A grant that wrote the balance
+    // directly instead of appending a ledger row breaks this — and under
+    // rollover the drift would never be reset away by a sweep either.
     await expect(assertCreditInvariant(accountId)).resolves.not.toThrow();
   });
 });
 
-describe("EXPIRE FIRST, THEN GRANT — reversing this zeroes every paying creator", () => {
-  it("the new allotment SURVIVES the roll-over", async () => {
-    // ⚠️ MUTATION SENTINEL for the ordering. `expireCycleCreditsInTx` sweeps
-    // `account.balanceCredits` IN FULL — it takes no amount. Grant-then-expire
-    // therefore destroys the grant it just made and leaves the user at 0, with
-    // both calls reporting success and the ledger still balancing.
+describe("A BOUNDARY RUN GRANTS AND EXPIRES NOTHING — credits ROLL OVER", () => {
+  // ⚠️ 2026-07-31, REVERSING OWNER SPEC Q2. Q2 read "Monthly allotment +
+  // top-ups, unused expire" and the driver used to sweep the closing cycle to
+  // zero before granting. The owner changed their mind: credits roll over,
+  // purchased credits included, with NO cap and NO inactivity expiry.
+  //
+  // These assertions are deliberately POSITIVE ("the balance accumulated", "no
+  // EXPIRY entry exists") rather than an absence of code, because an absence of
+  // code is exactly what somebody fills back in.
+
+  it("⚠️ THE REVERSAL SENTINEL: a boundary run writes NO expiry, of any kind", async () => {
+    // Re-add an expiry leg to `rollUserCycle` and this is the first thing that
+    // fails — at BOTH layers: no negative EXPIRY ledger entry, and no EXPIRY
+    // CreditCycleEvent (which a zero-balance sweep would still record).
     fp.seedUser({ id: "u_pro", plan: "PRO", createdAt: ANCHOR_15 });
 
-    await runCreditCycle({ now: MID_CYCLE }); // opens 2026-07-15 with 100
-    expect(await balanceOf("u_pro")).toBe(100);
+    await runCreditCycle({ now: MID_CYCLE });
+    await runCreditCycle({ now: NEXT_ANCHOR });
+    await runCreditCycle({ now: THIRD_ANCHOR });
 
-    await runCreditCycle({ now: NEXT_ANCHOR }); // closes 2026-07-15, opens 2026-08-15
-
-    expect(await balanceOf("u_pro")).toBe(100);
+    expect(entryTypes()).not.toContain("EXPIRY");
+    expect((await eventsFor("u_pro")).map((e) => e.kind)).toEqual(["GRANT", "GRANT", "GRANT"]);
+    // Three allotments, none of them swept.
+    expect(await balanceOf("u_pro")).toBe(300);
   });
 
-  it("UNUSED CREDITS DO NOT ROLL OVER (spec Q2) — the leftover is swept, not added", async () => {
+  it("the balance CARRIES ACROSS TWO CONSECUTIVE BOUNDARIES", async () => {
+    fp.seedUser({ id: "u_pro", plan: "PRO", createdAt: ANCHOR_15 });
+
+    await runCreditCycle({ now: MID_CYCLE }); // opens 2026-07-15
+    expect(await balanceOf("u_pro")).toBe(100);
+
+    await runCreditCycle({ now: NEXT_ANCHOR }); // opens 2026-08-15
+    expect(await balanceOf("u_pro")).toBe(200);
+
+    await runCreditCycle({ now: THIRD_ANCHOR }); // opens 2026-09-15
+    expect(await balanceOf("u_pro")).toBe(300);
+  });
+
+  it("UNUSED CREDITS ROLL OVER — the leftover is ADDED to the new allotment, not swept", async () => {
+    // ⚠️ THE MUTATION SENTINEL FOR THE OWNER'S REVERSAL. This test asserted the
+    // exact opposite (100, `expired: 1`, `expiredCredits: 60`) until 2026-07-31.
     fp.seedUser({ id: "u_pro", plan: "PRO", createdAt: ANCHOR_15 });
     await runCreditCycle({ now: MID_CYCLE });
 
@@ -168,34 +218,43 @@ describe("EXPIRE FIRST, THEN GRANT — reversing this zeroes every paying creato
     }
     expect(await balanceOf("u_pro")).toBe(60);
 
-    const s = await runCreditCycle({ now: NEXT_ANCHOR });
+    await runCreditCycle({ now: NEXT_ANCHOR });
 
-    // Exactly the new allotment — NOT 160.
-    expect(await balanceOf("u_pro")).toBe(100);
-    expect(s.expired).toBe(1);
-    expect(s.expiredCredits).toBe(60);
+    // 60 carried + 100 new. NOT 100.
+    expect(await balanceOf("u_pro")).toBe(160);
   });
 
-  it("expiry names the CLOSING cycle and the grant names the OPENING one", async () => {
+  it("PURCHASED (TOPUP) CREDITS SURVIVE A BOUNDARY — the owner was explicit", async () => {
+    // Purchased credits are not distinguished from granted ones at a boundary,
+    // because the boundary does not touch the balance at all.
+    fp.seedUser({ id: "u_max", plan: "MAX", createdAt: ANCHOR_15 });
+    await runCreditCycle({ now: MID_CYCLE });
+    await purchaseTopUp("u_max", 250, "stripe-topup-1");
+    expect(await balanceOf("u_max")).toBe(750);
+
+    await runCreditCycle({ now: NEXT_ANCHOR });
+
+    expect(await balanceOf("u_max")).toBe(1250); // 500 + 250 + 500
+    expect(entryTypes()).not.toContain("EXPIRY");
+  });
+
+  it("a run records ONLY grant events, and each names its OPENING cycle", async () => {
     fp.seedUser({ id: "u_pro", plan: "PRO", createdAt: ANCHOR_15 });
     await runCreditCycle({ now: MID_CYCLE });
     await runCreditCycle({ now: NEXT_ANCHOR });
 
     const events = await eventsFor("u_pro");
-    const grants = events.filter((e) => e.kind === "GRANT").map((e) => e.cycleKey).sort();
-    const expiries = events
-      .filter((e) => e.kind === "EXPIRY" && e.creditsApplied > 0)
-      .map((e) => e.cycleKey);
-
-    expect(grants).toEqual(["2026-07-15", "2026-08-15"]);
-    expect(expiries).toEqual(["2026-07-15"]);
+    expect(events.filter((e) => e.kind === "GRANT").map((e) => e.cycleKey).sort()).toEqual([
+      "2026-07-15",
+      "2026-08-15",
+    ]);
+    expect(events.filter((e) => e.kind === "EXPIRY")).toEqual([]);
   });
 
-  it("a DOWNGRADED user's stranded balance still expires (expiry takes no plan)", async () => {
-    // cycle.ts:218-224. A PRO → LITE user still holds a real balance; gating
-    // the sweep on "currently metered" would leave it on the account forever.
-    // The candidate filter's `creditAccount: { isNot: null }` disjunct is what
-    // keeps them in the scan at all after the plan column changes.
+  it("a DOWNGRADED user KEEPS their balance instead of having it swept", async () => {
+    // Until 2026-07-31 a PRO → LITE downgrade had its "stranded" balance
+    // expired at the next boundary. Under rollover the balance is simply theirs:
+    // no new grant (LITE is outside the credit system, Q8), and no sweep.
     fp.seedUser({ id: "u_down", plan: "PRO", createdAt: ANCHOR_15 });
     await runCreditCycle({ now: MID_CYCLE });
     expect(await balanceOf("u_down")).toBe(100);
@@ -203,9 +262,109 @@ describe("EXPIRE FIRST, THEN GRANT — reversing this zeroes every paying creato
     fp.seedUser({ id: "u_down", plan: "LITE", createdAt: ANCHOR_15 });
     const s = await runCreditCycle({ now: NEXT_ANCHOR });
 
-    expect(s.expiredCredits).toBe(100);
     expect(s.notMetered).toBe(1); // no new grant — LITE is outside the system
-    expect(await balanceOf("u_down")).toBe(0);
+    expect(await balanceOf("u_down")).toBe(100); // ...and nothing was taken away
+    expect(entryTypes()).not.toContain("EXPIRY");
+  });
+
+  it("A LAPSE TO FREE AND A LATER RESUBSCRIBE: the banked balance is still there", async () => {
+    // Reachable only BECAUSE credits roll over — under expiry the balance was
+    // gone by the next boundary. A lapsed user is scanned (they hold an
+    // account), resolves to a non-metered plan, and is skipped without a sweep;
+    // on resubscribe the new allotment lands ON TOP of what they banked.
+    fp.seedUser({ id: "u_lapse", plan: "PRO", createdAt: ANCHOR_15 });
+    await runCreditCycle({ now: MID_CYCLE });
+    expect(await balanceOf("u_lapse")).toBe(100);
+
+    // Subscription lapses: effective plan FREE.
+    fp.seedUser({
+      id: "u_lapse",
+      plan: "FREE",
+      createdAt: ANCHOR_15,
+      stripeSubscriptionId: null,
+    });
+    const lapsed = await runCreditCycle({ now: NEXT_ANCHOR });
+    expect(lapsed.notMetered).toBe(1);
+    expect(await balanceOf("u_lapse")).toBe(100); // dormant, not destroyed
+
+    // ...and they come back on PRO.
+    fp.seedUser({ id: "u_lapse", plan: "PRO", createdAt: ANCHOR_15 });
+    await runCreditCycle({ now: THIRD_ANCHOR });
+
+    expect(await balanceOf("u_lapse")).toBe(200);
+  });
+
+  it("NO OVERDRAFT: a rolled-over balance still cannot be spent below zero", async () => {
+    // Rollover changes what the balance IS, never the floor under it.
+    fp.seedUser({ id: "u_pro", plan: "PRO", createdAt: ANCHOR_15 });
+    await runCreditCycle({ now: MID_CYCLE });
+    await runCreditCycle({ now: NEXT_ANCHOR }); // 200 banked
+
+    for (let i = 0; i < 50; i += 1) {
+      await debitCredits({
+        userId: "u_pro",
+        plan: "PRO",
+        action: "EDIT", // 4 credits each → 200 exactly
+        refType: "EDIT_JOB",
+        refId: `j${i}`,
+        idempotencyKey: `e${i}`,
+      });
+    }
+    expect(await balanceOf("u_pro")).toBe(0);
+
+    const refused = await debitCredits({
+      userId: "u_pro",
+      plan: "PRO",
+      action: "EDIT",
+      refType: "EDIT_JOB",
+      refId: "one-too-many",
+      idempotencyKey: "e-over",
+    });
+
+    expect(refused.ok).toBe(false);
+    if (refused.ok) throw new Error("unreachable");
+    expect(refused.reason).toBe("INSUFFICIENT_CREDITS");
+    expect(await balanceOf("u_pro")).toBe(0); // never negative
+  });
+});
+
+describe("LITE IS OUTSIDE THE CREDIT SYSTEM, AND ROLLOVER DID NOT CHANGE THAT (Q8)", () => {
+  it("repeated boundaries never give a LITE user an account, an entry or an event", async () => {
+    // "LITE has 0 credits" and "LITE is outside the credit system" look
+    // identical in a table and behave in opposite ways. Rollover touched neither
+    // — but it removed the sweep that used to be the ONLY other thing that could
+    // have provisioned an account here, so the negative is re-pinned.
+    fp.seedUser({ id: "u_lite", plan: "LITE", createdAt: ANCHOR_15 });
+
+    await runCreditCycle({ now: MID_CYCLE });
+    await runCreditCycle({ now: NEXT_ANCHOR });
+    await runCreditCycle({ now: THIRD_ANCHOR });
+
+    expect(await balanceOf("u_lite")).toBe(null);
+    expect(fp.accounts.size).toBe(0);
+    expect(fp.ledgerEntries.size).toBe(0);
+    expect(fp.cycleEvents.size).toBe(0);
+  });
+
+  it("a LITE user is never credit-CHECKED — no balance is ever consulted for them", async () => {
+    fp.seedUser({ id: "u_lite", plan: "LITE", createdAt: ANCHOR_15 });
+    await runCreditCycle({ now: MID_CYCLE });
+
+    const q = await quoteCredits("u_lite", "LITE", "POST", 1);
+    expect(q.metered).toBe(false);
+    expect(q.affordable).toBe(true); // NEVER an insufficient-credits block
+
+    const res = await debitCredits({
+      userId: "u_lite",
+      plan: "LITE",
+      action: "POST",
+      refType: "SCHEDULED_POST_GROUP",
+      refId: "g1",
+      idempotencyKey: "lite-1",
+    });
+    expect(res.ok).toBe(true);
+    expect(res.metered).toBe(false);
+    expect(fp.accounts.size).toBe(0);
   });
 });
 
@@ -291,19 +450,21 @@ describe("REDELIVERY IS SAFE — the driver run twice over the same state", () =
     expect(fp.cycleEvents.size).toBe(eventsAfterFirst);
   });
 
-  it("re-running AFTER a roll-over does not re-expire the fresh grant", async () => {
-    // The scenario cycle.ts:20-28 names: a late retry of the closing cycle's
-    // expiry must not sweep the balance the new cycle just granted. Here the
-    // whole roll-over is replayed, which is strictly harder.
+  it("re-running AFTER a roll-over neither re-grants nor disturbs the carried balance", async () => {
+    // The rolled-over balance is the thing at risk from a replayed tick now: a
+    // second grant for an already-granted period would be PERMANENT free money
+    // (there is no sweep left to wash it away), and any re-added sweep would
+    // destroy credits the user is entitled to keep.
     fp.seedUser({ id: "u_pro", plan: "PRO", createdAt: ANCHOR_15 });
     await runCreditCycle({ now: MID_CYCLE });
     await runCreditCycle({ now: NEXT_ANCHOR });
-    expect(await balanceOf("u_pro")).toBe(100);
+    expect(await balanceOf("u_pro")).toBe(200);
 
     await runCreditCycle({ now: NEXT_ANCHOR });
     await runCreditCycle({ now: new Date("2026-08-20T03:00:00Z") });
 
-    expect(await balanceOf("u_pro")).toBe(100);
+    expect(await balanceOf("u_pro")).toBe(200);
+    expect(entryTypes()).not.toContain("EXPIRY");
   });
 
   it("a run that redelivers on top of a HAND-MADE grant is still a no-op", async () => {
@@ -441,28 +602,56 @@ describe("PARTIAL FAILURE — one poisoned user must not cost everyone their mon
     spy.mockRestore();
   });
 
-  it("a user is rolled over ATOMICALLY — never expired without being granted", async () => {
-    // Both calls share one transaction, so a grant failure must also unwind the
-    // expiry. The alternative leaves a paying creator at zero until tomorrow.
+  it("A HALF-WRITTEN GRANT IS NEVER APPLIED TWICE BY THE RETRY", async () => {
+    // The grant is two writes — the ledger entry, then the CreditCycleEvent —
+    // and in production they share one transaction, so an event failure unwinds
+    // the credits. ⚠️ THAT ROLLBACK IS NOT WHAT THIS TEST PROVES: the fake
+    // Prisma's `$transaction` runs the callback and does NOT roll back on throw
+    // (see __tests__/fake-prisma.ts), so no unit double here can demonstrate
+    // atomicity. (The test this replaced claimed to; it passed for an arithmetic
+    // coincidence — expire-then-grant landed on the same number either way.)
+    //
+    // What IS provable, and is the property that actually protects the money, is
+    // the END STATE after the retry — identical whether the failed attempt was
+    // rolled back or not, because `postCreditEntryInTx` dedupes on the
+    // deterministic per-(account, cycle) idempotencyKey even when the missing
+    // CreditCycleEvent lets the grant be re-attempted. Under rollover a second
+    // allotment would be PERMANENT free money, so "exactly once" is the claim.
     fp.seedUser({ id: "u_pro", plan: "PRO", createdAt: ANCHOR_15 });
     await runCreditCycle({ now: MID_CYCLE });
     expect(await balanceOf("u_pro")).toBe(100);
 
     vi.spyOn(console, "error").mockImplementation(() => {});
     const realCreate = fp.client.creditCycleEvent.create.bind(fp.client.creditCycleEvent);
-    vi.spyOn(fp.client.creditCycleEvent, "create").mockImplementation((async (args: never) => {
-      const data = (args as { data: { kind: string } }).data;
-      if (data.kind === "GRANT") throw new Error("grant leg failed");
-      return realCreate(args);
-    }) as never);
+    const spy = vi
+      .spyOn(fp.client.creditCycleEvent, "create")
+      .mockImplementationOnce((async () => {
+        throw new Error("grant leg failed after the ledger entry");
+      }) as never)
+      .mockImplementation(realCreate as never);
 
     const s = await runCreditCycle({ now: NEXT_ANCHOR });
 
     expect(s.failed).toBe(1);
-    expect(s.expired).toBe(0);
-    // The expiry rolled back with the grant — the creator keeps last cycle's
-    // credits rather than being left holding nothing.
-    expect(await balanceOf("u_pro")).toBe(100);
+    expect(s.granted).toBe(0);
+    // The attempt left NO durable evidence of a completed grant, so the next
+    // tick is obliged to retry it rather than treat it as done.
+    expect(
+      (await eventsFor("u_pro")).filter((e) => e.kind === "GRANT" && e.cycleKey === "2026-08-15"),
+    ).toEqual([]);
+    spy.mockRestore();
+
+    // The retry completes the grant, and the allotment lands EXACTLY ONCE.
+    const second = await runCreditCycle({ now: NEXT_ANCHOR });
+    expect(second.failed).toBe(0);
+    expect(await balanceOf("u_pro")).toBe(200); // 100 carried + 100, never 300
+    expect(
+      [...fp.ledgerEntries.values()].filter((e) => e.type === "GRANT" && e.cycleKey === "2026-08-15"),
+    ).toHaveLength(1);
+
+    // A third tick changes nothing — steady state.
+    await runCreditCycle({ now: NEXT_ANCHOR });
+    expect(await balanceOf("u_pro")).toBe(200);
   });
 });
 
