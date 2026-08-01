@@ -110,10 +110,10 @@ describe("getCostsPerUser", () => {
     const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
     expect(result.rows).toHaveLength(1);
     expect(result.rows[0].userId).toBe("u-paying");
-    expect(result.rows[0].currentMrrCents).toBe(6900); // PRO list price $69/mo
+    expect(result.rows[0].currentMrrCents).toBe(12900); // PRO list price $129/mo (V2, 2026-07-31)
     expect(result.rows[0].mrrBasis).toBe("subscription");
     expect(result.rows[0].estCostCents).toBe(0);
-    expect(result.rows[0].marginCents).toBe(6900);
+    expect(result.rows[0].marginCents).toBe(12900);
   });
 
   it("S1: a PRO user WITHOUT a real Stripe sub (plan-granted, null sub) shows $0 MRR labeled 'granted', tier still displayed — never phantom revenue", async () => {
@@ -193,7 +193,7 @@ describe("getCostsPerUser", () => {
       },
     ]);
     const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
-    expect(result.rows[0].currentMrrCents).toBe(9900); // MAX list price $99/mo
+    expect(result.rows[0].currentMrrCents).toBe(34900); // MAX list price $349/mo (V2, 2026-07-31)
     expect(result.rows[0].mrrBasis).toBe("subscription");
   });
 
@@ -223,7 +223,7 @@ describe("getCostsPerUser", () => {
 
     mocks.prisma.user.findMany.mockResolvedValueOnce([shared]);
     const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
-    expect(result.rows[0].currentMrrCents).toBe(9900); // counted, just like admin
+    expect(result.rows[0].currentMrrCents).toBe(34900); // counted, just like admin
     expect(result.rows[0].mrrBasis).toBe("subscription");
   });
 

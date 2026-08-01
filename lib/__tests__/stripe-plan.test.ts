@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
  * before asserting the price-id -> plan mapping.
  */
 describe("planForPriceId", () => {
-  let planForPriceId: (id: string) => "PRO" | "MAX" | null;
+  let planForPriceId: (id: string) => "LITE" | "PRO" | "MAX" | null;
 
   const PRO_M = "price_test_pro_monthly";
   const PRO_Y = "price_test_pro_yearly";
@@ -56,7 +56,7 @@ describe("planForPriceId", () => {
  * not something that creeps back with a copy-pasted price constant.
  */
 describe("retired ULTRA price ids map to NOTHING", () => {
-  let planForPriceId: (id: string) => "PRO" | "MAX" | null;
+  let planForPriceId: (id: string) => "LITE" | "PRO" | "MAX" | null;
   const RETIRED_ULTRA_M = "price_test_ultra_monthly";
   const RETIRED_ULTRA_Y = "price_test_ultra_yearly";
 

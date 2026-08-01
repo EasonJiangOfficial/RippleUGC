@@ -589,3 +589,81 @@ every FK-bearing table is real risk for zero user-visible gain. Revisit only if
 the tombstone causes concrete confusion.
 
 Blocked-on-owner: the portfolio waiver (item 3 above).
+
+---
+
+## 2026-07-31 — Pricing decisions (owner, locked)
+
+New section rather than an edit to the Q&A above: the historical Q1–Q17 record
+what was asked and answered on 2026-07-30 and should stay as written. These are
+today's additional owner decisions. **Where they touch an earlier answer, they
+supplement it; nothing above is retracted.**
+
+### P1 — The tiers SOLD are LITE / PRO / MAX, at these prices
+
+| Tier | Monthly | Yearly per-month | Billed yearly |
+|------|---------|------------------|---------------|
+| LITE | $49     | $40.83           | $490          |
+| PRO  | $129    | $107.50          | $1,290        |
+| MAX  | $349    | $290.83          | $3,490        |
+
+Implemented in `lib/pricing-display.ts` (`PRICING`, `MONTHLY_LIST_PRICE`).
+
+### P2 — Annual = 2 months free, as a RULE
+
+Pay for 10 months, get 12. Every yearly figure is DERIVED from the monthly list
+price (`ANNUAL_MONTHS_CHARGED = 10`, `annualise()`); none is hand-written.
+
+This exists because the previous scheme hard-coded three unrelated yearly
+literals and had silently drifted to a DIFFERENT discount per tier — Pro was
+~29% off, Max ~20%. There was no rule to violate, so nothing detected it. A
+test asserts `yearlyTotal === monthly * 10` for all three tiers.
+
+### P3 — FREE is confirmed internal-only
+
+Confirms and hardens Q17's "computed terminal state … NOT a purchasable tier".
+FREE is never sold, never displayed on a pricing surface, and means "no active
+subscription" → no access. Lapsed trials and non-payers land there exactly as
+they do today.
+
+Mechanism: `SOLD_TIERS` / `SoldTier` (lib/pricing-display.ts) enumerate only
+lite/pro/max, and every display record is keyed by `SoldTier`, so putting FREE
+back on a pricing surface is a **compile error** rather than a review catch.
+`PLAN_FEATURES` swapped its `free` column for `lite` for the same reason.
+
+FREE remains a first-class row in `PLAN_LIMITS` — it is what `effectivePlan`
+returns for a lapsed trial and what `lib/team/provision.ts` puts coaching
+accounts on, and `canCreatePost`/`canCreateCampaign` must resolve limits for it.
+Internal-only is not the same as deleted.
+
+### P4 — No migration of existing users
+
+Nobody is auto-charged, nobody is grandfathered onto a special path, nobody is
+moved between tiers. Existing subscribers keep renewing on their current Stripe
+prices; the retired ids go in `STRIPE_PRICE_LEGACY_PRO` / `_MAX` and keep
+resolving to PRO / MAX. `planForPriceId` matches PRO and MAX **before** LITE so
+that introducing a cheaper tier can never capture an id belonging to a higher
+one. Both properties are asserted in
+`lib/__tests__/stripe-legacy-price-ids.test.ts`.
+
+### P5 — Pre-existing dollar / top-up balances do NOT convert to credits
+
+They stay as dollars. **Do not build a conversion.** No conversion stub was
+found in the tree as of this date (searched for dollar→credit conversion helpers
+across `lib/` and `app/`); if one appears later, it should be left unbuilt and
+raised rather than wired up.
+
+### Still OPEN after today
+
+- **LITE's four numeric caps.** The owner gave LITE a PRICE but never its
+  Post-for-Me daily quota. Q8 says only that LITE keeps "the existing plan
+  limits", which points at `PLAN_LIMITS` rather than supplying numbers, so the
+  fail-closed floor stands and `LITE_LIMITS_ARE_PROVISIONAL` is still `true`.
+  ⚠️ **The stakes changed even though the numbers did not:** LITE's marketed
+  capability set is now identical to what FREE used to offer, for $49/mo.
+- **Q17's "PRO and MAX differ by credit volume only".** Not true of the code
+  today — the research agent, AI Video Feedback, Discord/Slack auto-feedback and
+  the portfolio waiver are still MAX-only, and Q17 item 3 explicitly leaves the
+  portfolio waiver OPEN pending an owner answer. Today's pricing change did NOT
+  flatten them; that is a separate, owner-gated unit.
+- **The portfolio waiver** (Q17 item 3) — unchanged, still blocked on owner.

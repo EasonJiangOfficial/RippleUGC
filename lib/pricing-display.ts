@@ -6,13 +6,63 @@
  * sends { tier, interval } and Stripe bills the real amount. Keep these in
  * sync with the Stripe dashboard prices.
  *
- * Confirmed by product (2026-07-02 price raise):
- *   - Pro   monthly  $69
- *   - Pro   yearly   $49/mo  ($588/yr)
- *   - Max   monthly  $99
- *   - Max   yearly   $79/mo  ($948/yr)
+ * ═══ CURRENT DECISION — owner, 2026-07-31 (Ripple V2 tier restructure) ══════
+ * The tiers SOLD are LITE / PRO / MAX. There is no $0 tier on sale.
+ *
+ *   | Tier | Monthly | Yearly per-month | Billed yearly |
+ *   | LITE | $49     | $40.83           | $490          |
+ *   | PRO  | $129    | $107.50          | $1,290        |
+ *   | MAX  | $349    | $290.83          | $3,490        |
+ *
+ * FREE is NOT on this list and must never be added to it. It survives only as
+ * an INTERNAL, COMPUTED terminal state ("no active subscription" → no access)
+ * that `effectivePlan` returns for a lapsed trial, a Stripe lapse, or a
+ * provisioned coaching account. Spec Q17 states it verbatim: FREE is "NOT a
+ * purchasable tier". {@link SOLD_TIERS} is the enumeration every display
+ * surface must iterate; a test asserts "free" never appears in it.
+ *
+ * ═══ THE ANNUAL DISCOUNT IS A RULE, NOT THREE LITERALS ══════════════════════
+ * Annual = **2 months free**: you pay for {@link ANNUAL_MONTHS_CHARGED} months
+ * and get {@link MONTHS_PER_YEAR}. Every yearly figure is DERIVED from the
+ * monthly list price by {@link annualise}, so the discount is identical on all
+ * three tiers by construction.
+ *
+ * This replaces the 2026-07-02 scheme, where the three yearly prices were
+ * hand-written literals ($69→$49/mo, $99→$79/mo) and had silently drifted to
+ * DIFFERENT discounts per tier — Pro was ~29% off, Max only ~20%. Nothing
+ * detected it because there was no rule to violate. Do not reintroduce a
+ * hand-written `yearlyMonthly` or `yearlyTotal`; change the monthly price (or
+ * the rule) and let the arithmetic follow.
  */
 import { PLAN_LIMITS } from "./plan-features";
+
+/**
+ * The tiers that are actually SOLD. `free` is deliberately absent — see the
+ * module header. Order is ascending, and it is the display order on every
+ * pricing surface.
+ */
+export const SOLD_TIERS = ["lite", "pro", "max"] as const;
+
+/** A tier a customer can buy. Never includes `free`. */
+export type SoldTier = (typeof SOLD_TIERS)[number];
+
+/** Months in a year. Named so the annual rule reads as arithmetic, not magic. */
+export const MONTHS_PER_YEAR = 12;
+
+/**
+ * Months actually billed on an annual plan. `12 - 10 = 2` months free — THE
+ * rule. Change this one number to change the annual discount on every tier at
+ * once; that is the entire point of it being a constant.
+ */
+export const ANNUAL_MONTHS_CHARGED = 10;
+
+/** Months a yearly subscriber gets for free (2). Derived, never typed twice. */
+export const ANNUAL_MONTHS_FREE = MONTHS_PER_YEAR - ANNUAL_MONTHS_CHARGED;
+
+/** The annual discount as a whole percent (17) — for "Save 17%" style copy. */
+export const ANNUAL_DISCOUNT_PERCENT = Math.round(
+  (ANNUAL_MONTHS_FREE / MONTHS_PER_YEAR) * 100,
+);
 
 export interface TierDisplayPrice {
   monthly: number;
@@ -22,10 +72,46 @@ export interface TierDisplayPrice {
   yearlyTotal: number;
 }
 
-export const PRICING: Record<"pro" | "max", TierDisplayPrice> = {
-  pro: { monthly: 69, yearlyMonthly: 49, yearlyTotal: 588 },
-  max: { monthly: 99, yearlyMonthly: 79, yearlyTotal: 948 },
+/**
+ * Monthly list price per sold tier — the ONLY hand-entered prices in this file.
+ * Everything annual is derived from these by {@link annualise}.
+ */
+export const MONTHLY_LIST_PRICE: Readonly<Record<SoldTier, number>> =
+  Object.freeze({
+    lite: 49,
+    pro: 129,
+    max: 349,
+  });
+
+/**
+ * Apply the 2-months-free rule to a monthly price.
+ *
+ * `yearlyTotal` is exact (monthly × 10). `yearlyMonthly` is that total spread
+ * over 12 months and rounded to CENTS — $1,290/12 = $107.50 divides evenly,
+ * $490/12 = $40.8333… does not. The rounding is display-only; Stripe charges
+ * `yearlyTotal` once, so a rounded per-month figure can never mis-bill anyone.
+ */
+function annualise(monthly: number): TierDisplayPrice {
+  const yearlyTotal = monthly * ANNUAL_MONTHS_CHARGED;
+  const yearlyMonthly = Math.round((yearlyTotal / MONTHS_PER_YEAR) * 100) / 100;
+  return { monthly, yearlyMonthly, yearlyTotal };
+}
+
+export const PRICING: Record<SoldTier, TierDisplayPrice> = {
+  lite: annualise(MONTHLY_LIST_PRICE.lite),
+  pro: annualise(MONTHLY_LIST_PRICE.pro),
+  max: annualise(MONTHLY_LIST_PRICE.max),
 };
+
+/**
+ * Render a price for display: `"129"` for a whole-dollar amount, `"107.50"`
+ * when there are cents. Without this, `${PRICING.pro.yearlyMonthly}` renders
+ * `107.5` — a one-decimal price is the classic "looks like a bug" pricing typo.
+ * Callers supply their own `$`.
+ */
+export function formatPrice(amount: number): string {
+  return Number.isInteger(amount) ? String(amount) : amount.toFixed(2);
+}
 
 /**
  * `monthlyRevenueForSubscription` MOVED to lib/pricing-revenue.ts (PR #898 N6).
@@ -57,10 +143,15 @@ export function vidsForPrice(monthlyPrice: number): number {
  *   ~$40 (a realistic entry UGC rate).
  *
  * Base volume = (campaigns/brands on the plan) × 3 videos/brand/day, capped
- * at the plan's daily post limit (CANONICAL PLAN_LIMITS: Free 1/3, Pro 3/10,
- * Max 10/30). Yields roughly $500 (Free) / $1,500 (Pro) / $5,000 (Max) per
- * month. All figures are rough, conservative "up to" estimates — payPerVideo
- * kept deliberately low so the headline isn't over-promising.
+ * at the plan's daily post limit (CANONICAL PLAN_LIMITS: Free/Lite 1 campaign
+ * & 3 posts, Pro 3/10, Max 10/40). Yields roughly $500 (Lite) / $1,500 (Pro) /
+ * $5,000 (Max) per month. All figures are rough, conservative "up to"
+ * estimates — payPerVideo kept deliberately low so the headline isn't
+ * over-promising.
+ *
+ * `free` is still accepted as an INPUT (it is a real internal plan a lapsed
+ * trial resolves to, and admin/reporting surfaces may compute against it) —
+ * but it is never DISPLAYED as a purchasable option. See {@link SOLD_TIERS}.
  */
 export const EARNINGS_ASSUMPTIONS = {
   videosPerBrandPerDay: 3,
@@ -83,7 +174,7 @@ export interface PlanEarnings {
   monthlyEarnings: number;
 }
 
-export function computePlanEarnings(plan: "free" | "pro" | "max"): PlanEarnings {
+export function computePlanEarnings(plan: "free" | SoldTier): PlanEarnings {
   const limits = PLAN_LIMITS[plan];
   const a = EARNINGS_ASSUMPTIONS;
   const brands = limits.campaigns;
@@ -116,21 +207,24 @@ function campaignLabel(count: number): string {
   return count === 1 ? "1 campaign" : `${count} campaigns`;
 }
 
-/** Short taglines shown under plan names on decide + landing surfaces. */
-export const PLAN_CARD_TAGLINES: Record<"free" | "pro" | "max", string> = {
-  free: "Essentials only — no inspiration or research agent.",
+/**
+ * Short taglines shown under plan names on decide + landing surfaces.
+ *
+ * Keyed by {@link SoldTier}, so `free` is not merely omitted — it is a TYPE
+ * ERROR to add. That is the mechanism that keeps the "no $0 tier on sale"
+ * decision from eroding one surface at a time.
+ */
+export const PLAN_CARD_TAGLINES: Record<SoldTier, string> = {
+  lite: "Auto-posting essentials. No credits, no inspiration tools.",
   pro: "For creators scaling real output.",
   max: "Maximum reach & the AI research agent.",
 };
 
 /** Three bullet highlights per tier — derived from PLAN_LIMITS. */
-export const PLAN_CARD_HIGHLIGHTS: Record<
-  "free" | "pro" | "max",
-  readonly string[]
-> = {
-  free: [
-    campaignLabel(PLAN_LIMITS.free.campaigns),
-    `${PLAN_LIMITS.free.postsPerDay} posts / day`,
+export const PLAN_CARD_HIGHLIGHTS: Record<SoldTier, readonly string[]> = {
+  lite: [
+    campaignLabel(PLAN_LIMITS.lite.campaigns),
+    `${PLAN_LIMITS.lite.postsPerDay} posts / day`,
     "Manual upload only",
   ],
   pro: [
@@ -145,16 +239,28 @@ export const PLAN_CARD_HIGHLIGHTS: Record<
   ],
 };
 
-/** Full included-feature lists for landing pricing cards. */
-export const PLAN_LANDING_INCLUDED: Record<
-  "free" | "pro" | "max",
-  readonly string[]
-> = {
-  free: [
-    `${PLAN_LIMITS.free.postsPerDay} video uploads per day`,
-    campaignLabel(PLAN_LIMITS.free.campaigns),
-    `${PLAN_LIMITS.free.refreshesPerDay} view refresh per day`,
-    "Manual upload only",
+/**
+ * Full included-feature lists for landing pricing cards.
+ *
+ * ⚠️ LITE's bullets are generated from `PLAN_LIMITS.lite`, which is still the
+ * PROVISIONAL fail-closed floor (see `LITE_LIMITS_ARE_PROVISIONAL` in
+ * lib/plan-features.ts). They are correct with respect to what the code
+ * enforces today — which is the only property this file can guarantee — but
+ * the underlying caps are not an owner decision. When the owner sets LITE's
+ * real caps, these bullets follow automatically; do not hand-write them.
+ *
+ * LITE deliberately does NOT list view refreshes (its cap is 0) or any
+ * Pro-gated feature: spec Q8 keeps LITE on the old Post-for-Me quota path and
+ * OUTSIDE `PRO_TIER_PLANS`, so Drive batch import and the inspiration scraper
+ * are genuinely unavailable to it. They appear in
+ * {@link PLAN_LANDING_NOT_INCLUDED_LITE} instead.
+ */
+export const PLAN_LANDING_INCLUDED: Record<SoldTier, readonly string[]> = {
+  lite: [
+    `${PLAN_LIMITS.lite.postsPerDay} video uploads per day`,
+    campaignLabel(PLAN_LIMITS.lite.campaigns),
+    "Schedule & auto-post to Instagram, TikTok, YouTube & Facebook",
+    "Manual video upload",
   ],
   pro: [
     `${PLAN_LIMITS.pro.postsPerDay} posts per day`,
@@ -173,8 +279,17 @@ export const PLAN_LANDING_INCLUDED: Record<
   ],
 };
 
-/** Features explicitly absent on the Free tier (landing card footer). */
-export const PLAN_LANDING_NOT_INCLUDED_FREE = [
+/**
+ * Features explicitly absent on LITE (landing card footer).
+ *
+ * Renamed from `PLAN_LANDING_NOT_INCLUDED_FREE`: the card it renders is now
+ * the LITE card, because the Free card was removed from the pricing surfaces
+ * entirely. "Daily view refreshes" is new to the list and is not a regression —
+ * `PLAN_LIMITS.lite.refreshesPerDay` is 0 and both refresh entry points enforce
+ * that, so omitting it was the dishonest option.
+ */
+export const PLAN_LANDING_NOT_INCLUDED_LITE = [
+  "Daily view refreshes",
   "Google Drive batch import",
   "Video inspiration scraper",
   "Research agent",

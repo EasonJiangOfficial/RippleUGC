@@ -8,19 +8,43 @@ import { Spinner } from "@/components/ui/Spinner";
 import { Toggle } from "@/components/ui/Toggle";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
-import { PRICING, UGC_VIDEO_RATE, vidsForPrice } from "@/lib/pricing-display";
-import { Check, X, Crown, Rocket, Timer } from "lucide-react";
+import {
+  PRICING,
+  UGC_VIDEO_RATE,
+  vidsForPrice,
+  formatPrice,
+  ANNUAL_MONTHS_FREE,
+  PLAN_CARD_TAGLINES,
+  PLAN_CARD_HIGHLIGHTS,
+  type SoldTier,
+} from "@/lib/pricing-display";
+import { Check, X, Crown, Rocket, Sparkles, Timer } from "lucide-react";
 
 type Interval = "monthly" | "yearly";
-type Action = "free" | "pro" | "max" | null;
+type Action = SoldTier | "free" | null;
 
 /**
  * Forced pricing decision page (post-trial).
  *
  * Trial users are on MAX during the trial. When it ends they must choose:
- * Keep Max (checkout), Downgrade to Pro (checkout), or Downgrade to Free.
+ * Keep Max (checkout), step down to Pro or Lite (checkout), or DECLINE.
  * The card is never charged until they pick a paid tier. TrialGate routes
  * expired-trial users here and blocks the rest of the app until they decide.
+ *
+ * ═══ THE ZERO-PRICE CARD IS GONE (owner, 2026-07-31) ═══════════════════════
+ * This page used to render the unpaid tier as a full pricing card with a zero
+ * price and a "forever" qualifier. That tier is no longer a product — it is the
+ * internal terminal state for "no active subscription" (spec Q17) — so the
+ * three CARDS are now the three SOLD tiers (Lite / Pro / Max), matching
+ * `SOLD_TIERS`. A guard test asserts the old literals appear nowhere in this
+ * file, comments included, which is why this note avoids quoting them.
+ *
+ * Declining is still possible and still hits `/api/pricing/decision/free`; it
+ * is a plain-text link under the cards rather than a card, because a card is a
+ * sales surface, and a zero-price card would re-advertise the tier we stopped
+ * selling.
+ * Removing the exit entirely was not an option — it would trap a user who does
+ * not want to pay behind a gate that blocks the whole app.
  */
 export default function PricingDecidePage() {
   const router = useRouter();
@@ -73,16 +97,16 @@ export default function PricingDecidePage() {
         router.replace("/dashboard");
         return;
       }
-      setError(data?.error || "Could not switch to Free. Please try again.");
+      setError(data?.error || "Could not save your choice. Please try again.");
     } catch {
-      setError("Could not switch to Free. Please try again.");
+      setError("Could not save your choice. Please try again.");
     } finally {
       setAction(null);
     }
   }, [router]);
 
   const choosePaid = useCallback(
-    async (tier: "pro" | "max") => {
+    async (tier: SoldTier) => {
       setError(null);
       setAction(tier);
       try {
@@ -119,20 +143,21 @@ export default function PricingDecidePage() {
     );
   }
 
-  // Order: Free (left) · Pro (middle) · Max (right).
+  // Order: Lite (left) · Pro (middle) · Max (right) — ascending, matching
+  // SOLD_TIERS. Every card is a real checkout; the decline path is the link
+  // rendered under the grid, not a card.
   const cards = [
     {
-      key: "free" as const,
-      label: "Free",
-      price: null,
-      accent: "text-themed-dim",
+      key: "lite" as const,
+      label: "Lite",
+      price: PRICING.lite,
+      accent: "text-themed-muted",
       accentBorder: "border-themed",
-      btn: "border border-themed hover:bg-[var(--surface-hover)] !text-themed !bg-transparent",
+      btn: "bg-blue-600 hover:bg-blue-500",
       badge: "",
-      icon: null,
-      cta: "Downgrade to Free",
-      onClick: chooseFree,
-      tierCol: "free" as const,
+      icon: Sparkles,
+      cta: "Continue with Lite",
+      onClick: () => choosePaid("lite"),
       highlighted: false,
     },
     {
@@ -144,9 +169,8 @@ export default function PricingDecidePage() {
       btn: "bg-blue-600 hover:bg-blue-500",
       badge: "",
       icon: Crown,
-      cta: "Downgrade to Pro",
+      cta: "Continue with Pro",
       onClick: () => choosePaid("pro"),
-      tierCol: "pro" as const,
       highlighted: false,
     },
     {
@@ -160,21 +184,16 @@ export default function PricingDecidePage() {
       icon: Rocket,
       cta: "Keep Max",
       onClick: () => choosePaid("max"),
-      tierCol: "max" as const,
       highlighted: true,
     },
-  ];
+  ] satisfies ReadonlyArray<{ key: SoldTier; [k: string]: unknown }>;
 
-  const CARD_TAGLINE: Record<"free" | "pro" | "max", string> = {
-    free: "Essentials only: no inspiration or research agent.",
-    pro: "For creators scaling real output.",
-    max: "Maximum reach & the AI research agent.",
-  };
-  const CARD_HIGHLIGHTS: Record<"free" | "pro" | "max", string[]> = {
-    free: ["1 campaign", "3 posts / day", "Manual upload only"],
-    pro: ["3 campaigns", "10 posts / day", "Video inspiration scraper"],
-    max: ["AI Video Feedback", "40 posts / day", "Free portfolio website"],
-  };
+  // Taglines/highlights come from lib/pricing-display so this page, the landing
+  // cards and the in-app pricing page can never describe the same tier three
+  // different ways — they used to be hand-copied here and had already drifted
+  // (Max's highlights listed a portfolio website the landing page did not).
+  const CARD_TAGLINE = PLAN_CARD_TAGLINES;
+  const CARD_HIGHLIGHTS = PLAN_CARD_HIGHLIGHTS;
 
   return (
     <div className="min-h-screen w-full flex flex-col items-center px-4 py-14">
@@ -196,9 +215,9 @@ export default function PricingDecidePage() {
             Choose your <span className="font-display italic font-normal text-shimmer">plan</span>
           </h1>
           <p className="mt-3 text-base text-themed-muted max-w-md mx-auto leading-relaxed">
-            You&apos;ve been on Max during your trial. Keep it, step down to Pro,
-            or continue on Free.{" "}
-            <span className="text-themed font-medium">No charge until you pick a paid plan.</span>
+            You&apos;ve been on Max during your trial. Keep it, or step down to
+            Pro or Lite.{" "}
+            <span className="text-themed font-medium">No charge until you pick a plan.</span>
           </p>
         </motion.div>
 
@@ -227,7 +246,7 @@ export default function PricingDecidePage() {
           <span className={`text-sm font-medium transition-colors ${interval === "yearly" ? "text-themed" : "text-themed-dim"}`}>
             Yearly
             <span className="ml-2 text-xs text-emerald-500 font-bold bg-emerald-500/10 px-2 py-0.5 rounded-full">
-              Save up to 29%
+              {ANNUAL_MONTHS_FREE} months free
             </span>
           </span>
         </div>
@@ -264,76 +283,48 @@ export default function PricingDecidePage() {
                   ].join(" ")}
                 >
                   {/* Plan name */}
-                  <h3
-                    className={`text-2xl font-bold leading-none ${
-                      c.key === "free" ? "text-themed" : c.accent
-                    }`}
-                  >
+                  <h3 className={`text-2xl font-bold leading-none ${c.accent}`}>
                     {c.label}
                   </h3>
                   <p className="text-sm text-themed-dim mt-2 mb-6">
-                    {CARD_TAGLINE[c.tierCol]}
+                    {CARD_TAGLINE[c.key]}
                   </p>
 
                   {/* Price — framed in UGC videos, math below */}
-                  {c.price ? (
-                    <>
-                      <div className="flex items-baseline">
-                        <span className="text-5xl xl:text-6xl font-extrabold text-themed leading-none tracking-tight">
-                          {vidsForPrice(interval === "yearly" ? c.price.yearlyMonthly : c.price.monthly)}
-                        </span>
-                        <span className="ml-2 text-lg font-bold text-themed">
-                          UGC videos<span className="text-sm font-medium text-themed-dim"> /mo</span>
-                        </span>
-                      </div>
-                      <p className="text-sm text-themed-dim mt-2">
-                        ${interval === "yearly" ? c.price.yearlyMonthly : c.price.monthly}/mo — the price of{" "}
-                        {vidsForPrice(interval === "yearly" ? c.price.yearlyMonthly : c.price.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
-                      </p>
-                      {interval === "yearly" ? (
-                        <p className="text-sm text-emerald-500 mt-1">
-                          ${c.price.yearlyTotal}/year billed annually
-                        </p>
-                      ) : (
-                        <p className="text-sm text-themed-dim mt-1">
-                          Billed monthly. Cancel anytime.
-                        </p>
-                      )}
-                    </>
+                  <div className="flex items-baseline">
+                    <span className="text-5xl xl:text-6xl font-extrabold text-themed leading-none tracking-tight">
+                      {vidsForPrice(interval === "yearly" ? c.price.yearlyMonthly : c.price.monthly)}
+                    </span>
+                    <span className="ml-2 text-lg font-bold text-themed">
+                      UGC videos<span className="text-sm font-medium text-themed-dim"> /mo</span>
+                    </span>
+                  </div>
+                  <p className="text-sm text-themed-dim mt-2">
+                    ${formatPrice(interval === "yearly" ? c.price.yearlyMonthly : c.price.monthly)}/mo — the price of{" "}
+                    {vidsForPrice(interval === "yearly" ? c.price.yearlyMonthly : c.price.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
+                  </p>
+                  {interval === "yearly" ? (
+                    <p className="text-sm text-emerald-500 mt-1">
+                      ${c.price.yearlyTotal.toLocaleString("en-US")}/year billed annually
+                    </p>
                   ) : (
-                    <>
-                      <div className="flex items-baseline">
-                        <span className="text-6xl lg:text-5xl xl:text-6xl font-extrabold text-themed leading-none tracking-tight">
-                          $0
-                        </span>
-                        <span className="text-themed-muted text-sm ml-2">/forever</span>
-                      </div>
-                      <p className="text-sm text-themed-dim mt-2">
-                        Free forever after your trial.
-                      </p>
-                    </>
+                    <p className="text-sm text-themed-dim mt-1">
+                      Billed monthly. Cancel anytime.
+                    </p>
                   )}
 
                   {/* Earnings — same potential-income badge as landing */}
-                  {c.key !== "free" ? (
-                    <PlanEarningsBadge
-                      plan={c.key}
-                      variant="themed"
-                      className="mt-3"
-                    />
-                  ) : (
-                    <div className="mt-3 h-5" />
-                  )}
+                  <PlanEarningsBadge
+                    plan={c.key}
+                    variant="themed"
+                    className="mt-3"
+                  />
 
                   {/* Highlight features (full comparison in the table below) */}
                   <ul className="flex flex-col gap-3 text-sm text-themed-muted mt-8 mb-8">
-                    {CARD_HIGHLIGHTS[c.tierCol].map((item) => (
+                    {CARD_HIGHLIGHTS[c.key].map((item) => (
                       <li key={item} className="flex items-center gap-2.5">
-                        <Check
-                          className={`w-4 h-4 shrink-0 ${
-                            c.key === "free" ? "text-themed-dim" : c.accent
-                          }`}
-                        />
+                        <Check className={`w-4 h-4 shrink-0 ${c.accent}`} />
                         {item}
                       </li>
                     ))}
@@ -353,7 +344,7 @@ export default function PricingDecidePage() {
                     {action === c.key ? (
                       <>
                         <Spinner size="sm" />
-                        {c.key === "free" ? "Switching..." : "Redirecting..."}
+                        Redirecting...
                       </>
                     ) : (
                       <>
@@ -367,6 +358,33 @@ export default function PricingDecidePage() {
             );
           })}
 
+        </div>
+
+        {/* ── Decline ─────────────────────────────────────────────────
+            The exit for "I don't want a paid plan". Deliberately a text
+            link, not a fourth card: a card is a sales surface, and FREE is
+            no longer sold (owner, 2026-07-31). It must still EXIST, though —
+            TrialGate blocks the whole app until a decision is recorded, so
+            removing it would trap a non-paying user with no way out. */}
+        <div className="text-center mb-8">
+          <button
+            onClick={chooseFree}
+            disabled={action !== null}
+            className="inline-flex items-center justify-center gap-2 text-sm text-themed-dim hover:text-themed-muted underline underline-offset-4 disabled:opacity-60 transition-colors"
+          >
+            {action === "free" ? (
+              <>
+                <Spinner size="sm" />
+                Saving your choice...
+              </>
+            ) : (
+              "No thanks — I don't want a plan right now"
+            )}
+          </button>
+          <p className="text-xs text-themed-dim mt-2">
+            Your account stays, but scheduling and posting are paused until you
+            pick a plan.
+          </p>
         </div>
 
         {/* ── Feature comparison table ────────────────────────────── */}
@@ -385,10 +403,13 @@ export default function PricingDecidePage() {
                 </span>
               </div>
 
-              {/* Free column header */}
+              {/* Lite column header */}
               <div className="px-3 py-4 border-b border-themed text-center">
                 <div className="flex flex-col items-center gap-1.5">
-                  <span className="text-xs font-bold text-themed-muted">Free</span>
+                  <span className="inline-flex items-center gap-1 text-xs font-bold text-themed-muted">
+                    <Sparkles className="w-3 h-3" />
+                    Lite
+                  </span>
                   <div className="w-8 h-0.5 rounded-full bg-[var(--glass-border)]" />
                 </div>
               </div>
@@ -490,7 +511,7 @@ function FeatureRow({
       >
         {feature.name}
       </div>
-      <Cell value={feature.free} tone="" last={last} odd={odd} />
+      <Cell value={feature.lite} tone="" last={last} odd={odd} />
       <Cell value={feature.pro} tone="blue" last={last} odd={odd} />
       <Cell value={feature.max} tone="blue" last={last} odd={odd} />
     </>

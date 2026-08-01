@@ -30,16 +30,22 @@ describe("admin revenue MRR calculation", () => {
     vi.resetModules();
   });
 
+  // Prices updated 2026-07-31 for the V2 restructure (Pro $129/mo, $107.50/mo
+  // billed yearly; Max $349/mo, $290.83/mo yearly). A yearly subscription is
+  // normalised to its per-month figure, which is why the yearly price ids map
+  // to `yearlyMonthly` and not to the annual total.
   it("uses Stripe price IDs for monthly-equivalent subscription revenue", () => {
-    expect(monthlyRevenueForSubscription({ plan: "PRO", stripePriceId: PRO_M })).toBe(69);
-    expect(monthlyRevenueForSubscription({ plan: "PRO", stripePriceId: PRO_Y })).toBe(49);
-    expect(monthlyRevenueForSubscription({ plan: "MAX", stripePriceId: MAX_M })).toBe(99);
-    expect(monthlyRevenueForSubscription({ plan: "MAX", stripePriceId: MAX_Y })).toBe(79);
+    expect(monthlyRevenueForSubscription({ plan: "PRO", stripePriceId: PRO_M })).toBe(129);
+    expect(monthlyRevenueForSubscription({ plan: "PRO", stripePriceId: PRO_Y })).toBe(107.5);
+    expect(monthlyRevenueForSubscription({ plan: "MAX", stripePriceId: MAX_M })).toBe(349);
+    expect(monthlyRevenueForSubscription({ plan: "MAX", stripePriceId: MAX_Y })).toBe(290.83);
   });
 
   it("falls back to the user's current paid tier when legacy rows lack a price ID", () => {
-    expect(monthlyRevenueForSubscription({ plan: "PRO", stripePriceId: null })).toBe(69);
-    expect(monthlyRevenueForSubscription({ plan: "MAX", stripePriceId: null })).toBe(99);
+    expect(monthlyRevenueForSubscription({ plan: "PRO", stripePriceId: null })).toBe(129);
+    expect(monthlyRevenueForSubscription({ plan: "MAX", stripePriceId: null })).toBe(349);
+    expect(monthlyRevenueForSubscription({ plan: "LITE", stripePriceId: null })).toBe(49);
+    // FREE is an internal no-subscription state — it can never book revenue.
     expect(monthlyRevenueForSubscription({ plan: "FREE", stripePriceId: null })).toBe(0);
   });
 });

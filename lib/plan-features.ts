@@ -12,8 +12,16 @@
  *   - the post-trial decision page (app/pricing/decide)
  *   - the competitor comparison table (components/CompetitorComparisonTable.tsx)
  *   - docs/maps/plan-gating.md
- * i.e. Free 3 posts/1 campaign, Pro 10/3, Max 40/10. We deliver exactly what we
+ * i.e. Lite 3 posts/1 campaign, Pro 10/3, Max 40/10. We deliver exactly what we
  * promise — never silently over- or under-deliver vs. the pricing page.
+ *
+ * ⚠️ THE SOLD TIERS ARE LITE / PRO / MAX (owner, 2026-07-31). FREE keeps a row
+ * in `PLAN_LIMITS` because it is a real INTERNAL state — spec Q17: a "computed
+ * terminal state (lapsed trial / coaching / Stripe lapse), NOT a purchasable
+ * tier" — and `canCreatePost`/`canCreateCampaign` must still resolve limits for
+ * it. It is deliberately absent from `PLAN_FEATURES` and from every record in
+ * lib/pricing-display.ts, which are the MARKETED surfaces. Do not re-add it
+ * there; `SoldTier` exists to make that a compile error.
  */
 
 // Aliased to the ONE canonical union (lib/plan-tiers.ts) — this used to be a
@@ -22,11 +30,19 @@
 export type { PlanTier } from "@/lib/plan-tiers";
 export type Plan = import("@/lib/plan-tiers").PlanTier;
 
+/**
+ * One row of the MARKETED comparison table.
+ *
+ * The `free` column was REMOVED on 2026-07-31 and replaced by `lite`. FREE is
+ * no longer sold (see the module header), so a Free column advertised a tier
+ * nobody can buy; LITE is the entry tier that took its slot on the pricing
+ * surfaces. Every key here is a {@link import("./pricing-display").SoldTier}.
+ */
 export interface PlanFeature {
   feature: string;
   /** Back-compat alias for existing pricing surfaces. */
   name: string;
-  free: string | boolean;
+  lite: string | boolean;
   pro: string | boolean;
   max: string | boolean;
 }
@@ -53,6 +69,17 @@ export const PLAN_LIMITS = {
   /**
    * ⚠️⚠️ THE NUMBERS BELOW ARE PROVISIONAL AND NEED AN OWNER DECISION. ⚠️⚠️
    * See {@link LITE_LIMITS_ARE_PROVISIONAL} directly below this table.
+   *
+   * ⚠️ 2026-07-31 — THE STAKES WENT UP AND THE NUMBERS DID NOT CHANGE. LITE now
+   * has an owner-set PRICE ($49/mo, $490/yr — lib/pricing-display.ts) and is on
+   * sale as the entry tier. The owner gave PRICES only; they still have not
+   * given LITE's caps, and spec Q8 says only that LITE "keeps posting via
+   * Post-for-Me under the EXISTING plan limits" — i.e. it points at this table
+   * rather than supplying values. So these remain the fail-closed floor, now
+   * attached to a paying customer. Concretely: LITE's marketed feature list is
+   * identical to what FREE used to offer, for $49/mo. That is a PRODUCT
+   * question, not a code question, and it is escalated rather than papered
+   * over — do not "fix" it by raising these numbers without an owner number.
    *
    * LITE is Ripple V2's entry tier (spec Q5: "LITE / PRO / MAX"). The owner
    * specified LITE's CREDIT allotment — 0, and more importantly that LITE is
@@ -128,73 +155,87 @@ export const PLAN_LIMITS = {
 export const LITE_LIMITS_ARE_PROVISIONAL = true;
 
 /**
- * LITE is deliberately ABSENT from `PLAN_FEATURES` below.
+ * LITE REPLACED FREE in `PLAN_FEATURES` below (2026-07-31).
  *
  * `PLAN_FEATURES` is the MARKETED comparison table rendered on the landing
- * pricing cards, the post-trial decide page, and the competitor table. Adding a
- * LITE column would publish a tier whose price does not exist (there is no LITE
- * Stripe price id in lib/stripe.ts) and whose limits are the provisional floor
- * above. The tier ships to the pricing surfaces when the owner sets its price
- * and caps — not before. `lib/pricing-display.ts` likewise enumerates only
- * free/pro/max, so no pricing surface changes as a result of this unit.
+ * pricing cards, the post-trial decide page, and the in-app pricing page. It
+ * shows exactly the tiers on sale, so the columns are now LITE / PRO / MAX.
+ *
+ * ⚠️ EVERY `lite:` VALUE BELOW IS `false` OR THE FLOOR, AND THAT IS DELIBERATE.
+ * Spec Q8 keeps LITE on the old Post-for-Me quota path and OUTSIDE the credit
+ * system; `PRO_TIER_PLANS` (lib/plan-entitlement.ts) does NOT contain LITE, so
+ * `requireProUser()` denies it Drive batch import, the inspiration scraper and
+ * every other Pro-gated route. Marking any of these `true` for LITE would
+ * advertise a feature the server refuses. If LITE is meant to have them, the
+ * fix is to add LITE to `PRO_TIER_PLANS` — an entitlement decision — and only
+ * then flip the column.
+ *
+ * ⚠️ PRO vs MAX: spec Q17 says the two are "differentiated by credit volume
+ * only, not by feature access". That is stated about the ULTRA entitlements
+ * being implemented in BOTH, and it is NOT yet true of the rows below — the
+ * research agent, AI Video Feedback, Discord/Slack feedback and the portfolio
+ * waiver are still MAX-only, and Q17 item 3 explicitly leaves the portfolio
+ * waiver OPEN pending an owner answer. This table reflects what the code
+ * enforces TODAY. Flattening it is a separate, owner-gated unit; do not do it
+ * as a side effect of a pricing change.
  */
 
 export const PLAN_FEATURES: readonly PlanFeature[] = [
   {
     feature: "Schedule & auto-post to Instagram, TikTok, YouTube & Facebook",
     name: "Schedule & auto-post to Instagram, TikTok, YouTube & Facebook",
-    free: true,
+    lite: true,
     pro: true,
     max: true,
   },
   {
     feature: "Campaigns",
     name: "Campaigns",
-    free: `${PLAN_LIMITS.free.campaigns} campaign`,
+    lite: `${PLAN_LIMITS.lite.campaigns} campaign`,
     pro: `${PLAN_LIMITS.pro.campaigns} campaigns`,
     max: `${PLAN_LIMITS.max.campaigns} campaigns`,
   },
   {
     feature: "Posts per day",
     name: "Posts per day",
-    free: `${PLAN_LIMITS.free.postsPerDay} / day`,
+    lite: `${PLAN_LIMITS.lite.postsPerDay} / day`,
     pro: `${PLAN_LIMITS.pro.postsPerDay} / day`,
     max: `${PLAN_LIMITS.max.postsPerDay} / day`,
   },
   {
-    // Refresh is a paid feature — free is enforced at 0 (see PLAN_LIMITS.free
+    // Refresh is a paid feature — lite is enforced at 0 (see PLAN_LIMITS.lite
     // above), so it renders as ✗ rather than a misleading "0 / day".
     feature: "Daily view refreshes",
     name: "Daily view refreshes",
-    free: false,
+    lite: false,
     pro: `${PLAN_LIMITS.pro.refreshesPerDay} / day`,
     max: `${PLAN_LIMITS.max.refreshesPerDay} / day`,
   },
   {
     feature: "Google Drive batch auto-import",
     name: "Google Drive batch auto-import",
-    free: false,
+    lite: false,
     pro: true,
     max: true,
   },
   {
     feature: "Video inspiration scraper",
     name: "Video inspiration scraper",
-    free: false,
+    lite: false,
     pro: true,
     max: true,
   },
   {
     feature: "Research agent",
     name: "Research agent",
-    free: false,
+    lite: false,
     pro: false,
     max: true,
   },
   {
     feature: "AI Video Feedback (brain-response scoring)",
     name: "AI Video Feedback (brain-response scoring)",
-    free: false,
+    lite: false,
     pro: false,
     max: true,
   },
@@ -203,16 +244,16 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     // self-serve Pro (landing/pricing surfaces hide it for Pro).
     feature: "Auto-feedback via Discord & Slack",
     name: "Auto-feedback via Discord & Slack",
-    free: false,
+    lite: false,
     pro: false,
     max: true,
   },
   {
-    // Portfolio Maker is a standalone $50 one-time product for Free/Pro, but
+    // Portfolio Maker is a standalone $50 one-time product for Lite/Pro, but
     // it's included free for Max (and Admin) — see lib/portfolio/entitlement.ts.
     feature: "Creator portfolio website",
     name: "Creator portfolio website",
-    free: "$50 one-time",
+    lite: "$50 one-time",
     pro: "$50 one-time",
     max: "Included free",
   },

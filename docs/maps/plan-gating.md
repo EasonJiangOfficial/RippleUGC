@@ -1,4 +1,18 @@
-# Feature Plan Gating — Free vs Lite vs Pro vs Max vs Ultra vs Admin
+# Feature Plan Gating — Lite vs Pro vs Max (+ the Free / Ultra / Admin non-products)
+
+> **Tiers SOLD (owner, 2026-07-31): LITE / PRO / MAX. There is no $0 tier on
+> sale.** FREE still appears throughout this document because it is a real
+> INTERNAL state — spec Q17: a "computed terminal state (lapsed trial /
+> coaching / Stripe lapse), **NOT a purchasable tier**" — and every limit lookup
+> must still resolve for it. It must never appear on a pricing surface.
+> `SOLD_TIERS` / `SoldTier` (lib/pricing-display.ts) make that a compile error.
+> ADMIN is operator-granted and ULTRA is a DB tombstone; neither is sold either.
+>
+> Prices: **Lite $49/mo ($490/yr) · Pro $129/mo ($1,290/yr) · Max $349/mo
+> ($3,490/yr)**. Annual is **2 months free** (pay 10, get 12) — a RULE, applied
+> uniformly by `annualise()` in lib/pricing-display.ts, not three literals.
+> No existing user is migrated or re-billed; retired Stripe price ids keep
+> resolving to their original tier via `STRIPE_PRICE_LEGACY_*`.
 
 **Source of truth for limits: `lib/plan-features.ts` (`PLAN_LIMITS`, lower-case
 keys) — this is CANONICAL.** `lib/plan.ts` RE-EXPORTS those exact numbers under
@@ -24,7 +38,7 @@ Verified line-by-line against `lib/plan-features.ts` on 2026-07-30. The previous
 version of this table was wrong in four places (FREE refreshes, no ULTRA column,
 ULTRA warmups, the refresh bypass) — all four are corrected here.
 
-| Capability | FREE | LITE ⚠️ | PRO ($29/mo) | MAX ($49/mo, $39/mo yearly) | ULTRA | ADMIN |
+| Capability | FREE (internal) | LITE ⚠️ ($49/mo) | PRO ($129/mo) | MAX ($349/mo) | ULTRA | ADMIN |
 |---|---|---|---|---|---|---|
 | Campaigns | 1 | 1 | 3 | 10 | 25 | unlimited |
 | Posts / day¹ | 3 | 3 | 10 | 40 | 100 | unlimited |
@@ -41,11 +55,23 @@ ULTRA warmups, the refresh bypass) — all four are corrected here.
 | Credit-metered (Hyper Credits) | ❌ | **❌**⁴ | ✅ 100/mo | ✅ 500/mo | ❌⁵ | ❌ |
 | Scheduled posts auto-publish? | auto | **auto**⁶ | handoff | handoff | handoff | auto |
 
-⚠️ **LITE's four numeric caps are PROVISIONAL** — a fail-closed floor, not an
-owner decision. See `LITE_LIMITS_ARE_PROVISIONAL` in `lib/plan-features.ts`.
+⚠️ **LITE's four numeric caps are STILL PROVISIONAL** — a fail-closed floor, not
+an owner decision. See `LITE_LIMITS_ARE_PROVISIONAL` in `lib/plan-features.ts`.
+The owner set LITE's **price** on 2026-07-31 but not its **caps**, and spec Q8
+only says LITE "keeps posting via Post-for-Me under the existing plan limits" —
+i.e. it points at this table rather than supplying numbers.
+**Consequence, and it is a live product question:** LITE's marketed capability
+row below is identical to FREE's, and it now costs $49/mo. Raising it is an
+owner decision, not a cleanup.
+
 Also: **`LITE` is not yet in the production database's `Plan` enum** (verified
-read-only against `pg_enum`, 2026-07-30) — it exists only on the unmerged V2
-branch, so nothing can be assigned to it until that migration lands.
+read-only against `pg_enum`, 2026-07-30) — it exists in `schema.prisma` and in
+`prisma/migrations/20260730000000_hyper_credits/migration.sql`
+(`ALTER TYPE "Plan" ADD VALUE IF NOT EXISTS 'LITE' BEFORE 'PRO'`) on the
+unmerged V2 branch only. **Nothing can be assigned to LITE until that migration
+deploys** — including a Stripe webhook resolving a LITE price id, which would
+throw at the database. Ship the migration before creating the LITE prices in
+Stripe.
 
 ² ULTRA's `warmupsPerDay` is **0 on purpose**, not "unlimited": the automated
 warmup bot is DISABLED for ULTRA because a human VA warms manually
@@ -113,20 +139,40 @@ campaigns than the new cap allows. Resolution (see `lib/campaign-archive.ts`):
 - Trial end does NOT auto-downgrade or charge. `User.trialDecisionMade`
   tracks resolution.
 - Expired-trial users (`needsTrialDecision()` in `lib/trial-gate.ts`) are
-  force-redirected by `TrialGate` to **`/pricing/decide`**, which offers:
+  force-redirected by `TrialGate` to **`/pricing/decide`**, which offers THREE
+  cards (the three sold tiers) plus a text DECLINE link:
   - **Keep Max** → `POST /api/pricing/decision/max` → Stripe checkout (Max).
-  - **Downgrade to Pro** → `POST /api/pricing/decision/pro` → Stripe checkout (Pro).
-  - **Downgrade to Free** → `POST /api/pricing/decision/free` → `plan=FREE`,
-    `trialDecisionMade=true`, auto-warmup disabled.
-- The webhook + `syncPlanFromStripe()` set `plan` to PRO **or** MAX based on the
-  subscription's price id via `planForPriceId()` (lib/stripe.ts).
+  - **Continue with Pro** → `POST /api/pricing/decision/pro` → checkout (Pro).
+  - **Continue with Lite** → `POST /api/pricing/decision/lite` → checkout (Lite).
+  - **Decline** ("No thanks — I don't want a plan right now") →
+    `POST /api/pricing/decision/free` → `plan=FREE`, `trialDecisionMade=true`,
+    auto-warmup disabled, any Stripe sub cancelled.
+    ⚠️ The `/free` route is **not** a product any more, it is the DECLINE path.
+    It stays because FREE is the internal no-subscription state and because
+    `TrialGate` blocks the entire app until a decision is recorded — deleting it
+    would trap a user who does not want to pay. It must never be re-pointed at
+    LITE ("auto-enrol the decliner"): the owner's decision is that nobody is
+    auto-charged.
+- The webhook + `syncPlanFromStripe()` set `plan` to LITE, PRO **or** MAX based
+  on the subscription's price id via `planForPriceId()` (lib/stripe.ts), which
+  returns `SellablePlan | null`. **PRO and MAX are matched BEFORE LITE** so a
+  duplicated/mis-pasted price id resolves to the higher tier rather than
+  silently demoting a paying subscriber.
 
 ## How to Gate
 - **PRO+MAX (paid):** API `requireProUser()`, page `redirectIfNotPro()`.
-  Tier set: `PRO_TIER_PLANS` = PRO, MAX, ULTRA, ADMIN. **LITE and FREE are NOT
-  in it** — LITE is denied every Pro feature.
+  Tier set: `PRO_TIER_PLANS` = **PRO, MAX, ADMIN** (ULTRA was removed with the
+  tier — the doc previously still listed it). **LITE and FREE are NOT in it** —
+  LITE is denied every Pro feature.
+  ⚠️ **This is why every Pro-gated row is `lite: false` in `PLAN_FEATURES`.**
+  LITE is a PAID tier that `requireProUser()` refuses, which is unusual and
+  deliberate (spec Q8 keeps LITE on the old Post-for-Me quota path). If LITE is
+  ever meant to get Drive batch import or the inspiration scraper, the change is
+  **add LITE to `PRO_TIER_PLANS`** — an entitlement decision — and only then
+  flip the marketing columns. Flipping the columns alone advertises routes the
+  server 403s.
 - **MAX-only:** API `requireMaxUser()`, page `redirectIfNotMax()`.
-  Tier set: MAX, ULTRA, ADMIN.
+  Tier set: `MAX_TIER_PLANS` = **MAX, ADMIN**.
 - **Limit-based:** read `PLAN_LIMITS[plan]` and use `lib/plan.ts` helpers.
 - ⚠️ **Never hand-roll the tier list.** Use `isProTierPlan` / `isMaxTierPlan`.
   Two client components still hand-roll it and therefore classify LITE by

@@ -6,16 +6,18 @@ import {
   computePlanEarnings,
   formatUSD,
   EARNINGS_ASSUMPTIONS,
+  type SoldTier,
 } from "@/lib/pricing-display";
 
 interface PlanEarningsBadgeProps {
-  plan: "pro" | "max";
+  plan: SoldTier;
   /** "light" for the marketing landing page, "themed" for in-app surfaces. */
   variant?: "themed" | "light";
   className?: string;
 }
 
-const PLAN_LABEL: Record<"pro" | "max", string> = {
+const PLAN_LABEL: Record<SoldTier, string> = {
+  lite: "Ripple Lite",
   pro: "Creator Pro",
   max: "Ripple Max",
 };

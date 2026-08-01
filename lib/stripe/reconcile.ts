@@ -48,7 +48,7 @@ export interface ReconciliationReport {
 export function expectedPlanFromStatus(
   status: Stripe.Subscription.Status,
   priceId?: string | null,
-): "PRO" | "MAX" | "FREE" | null {
+): "LITE" | "PRO" | "MAX" | "FREE" | null {
   switch (status) {
     case "active":
     case "trialing":

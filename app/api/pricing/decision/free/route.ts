@@ -1,11 +1,33 @@
 /**
  * POST /api/pricing/decision/free
  *
- * Trial-end pricing decision — "Downgrade to Free".
+ * Trial-end pricing decision — **DECLINE**. "I don't want a paid plan."
  *
- * Sets the user's plan to FREE and marks the trial decision as made, which
- * clears the /pricing/decide gate. Disables Pro-only side effects (auto
- * warmup) the same way a Stripe downgrade does.
+ * ═══ WHY THIS ROUTE STILL EXISTS AFTER FREE STOPPED BEING SOLD ═════════════
+ * As of 2026-07-31 the tiers on SALE are Lite / Pro / Max and there is no $0
+ * tier on the pricing surfaces. That did NOT make this route dead, and deleting
+ * it would have been the wrong move: FREE is still a real, load-bearing
+ * INTERNAL state — spec Q17 calls it a "computed terminal state (lapsed trial /
+ * coaching / Stripe lapse), NOT a purchasable tier" — and a user whose trial
+ * ended must be able to say "no thanks" without being trapped behind the
+ * `/pricing/decide` gate forever.
+ *
+ * So the route's BEHAVIOUR is unchanged (it writes plan=FREE, records the
+ * decision, cancels any Stripe sub, disables auto-warmup) and only its MEANING
+ * moved: it is no longer "downgrade me to the Free product", it is "record that
+ * I declined". FREE means no active subscription, which means no access —
+ * exactly what a lapsed trial already resolved to before today. This is the
+ * same terminal state a non-payer reaches on their own; there is no new path
+ * and no migration of anybody.
+ *
+ * ⚠️ DO NOT re-point this at LITE as an "auto-enrol the decliner" convenience.
+ * That would charge a card the owner's decision says is never charged
+ * ("nobody is auto-charged"). Selling Lite is /api/pricing/decision/lite, and
+ * it goes through Stripe Checkout with the user's explicit consent.
+ *
+ * The client copy that calls this is a plain-text decline link on
+ * /pricing/decide, deliberately NOT a fourth pricing card — a card would put a
+ * $0 option back on a surface that must not display one.
  *
  * Only callable by a user who is actually due a trial decision — this is not
  * a general "downgrade" endpoint and must not strip Pro from a paying user.

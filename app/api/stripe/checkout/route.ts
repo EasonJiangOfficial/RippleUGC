@@ -1,7 +1,12 @@
 /**
  * POST /api/stripe/checkout
- * Body: { tier: "PRO" | "MAX", interval: "monthly" | "yearly" }
+ * Body: { tier: "LITE" | "PRO" | "MAX", interval: "monthly" | "yearly" }
  * Creates a Stripe Checkout session and returns the URL.
+ *
+ * LITE joined the enum on 2026-07-31 with the V2 tier restructure. The default
+ * stays "PRO" — it is the historical default for callers that omit `tier`, and
+ * defaulting to the CHEAPEST tier instead would silently under-bill any such
+ * caller.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -16,7 +21,7 @@ import { applyReferralDiscountToCheckoutSessionParams } from "@/lib/referral/che
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
 const schema = z.object({
-  tier: z.enum(["PRO", "MAX"]).default("PRO"),
+  tier: z.enum(["LITE", "PRO", "MAX"]).default("PRO"),
   interval: z.enum(["monthly", "yearly"]),
 });
 
@@ -72,14 +77,30 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Already subscribed" }, { status: 409 });
   }
 
-  // MAX → PRO is a downgrade. Checkout only handles new subs / upgrades; a
-  // downgrade via checkout would re-bill the wrong price. Block it ONLY for a
-  // real paying MAX subscriber (route them to billing). A trial or admin user
-  // who is effectively-MAX but has NO real Stripe subscription must still be
-  // able to buy PRO — keying off `user.plan` alone would wrongly block them.
+  // Stepping DOWN a tier is a downgrade. Checkout only handles new subs /
+  // upgrades; a downgrade via checkout would re-bill the wrong price. Block it
+  // ONLY for a real paying subscriber (route them to billing). A trial or admin
+  // user who is effectively-MAX but has NO real Stripe subscription must still
+  // be able to buy a lower tier — keying off `user.plan` alone would wrongly
+  // block them.
+  //
+  // This was `user.plan === "MAX" && tier === "PRO"`, which was exhaustive when
+  // PRO and MAX were the only sellable tiers. With LITE it no longer is:
+  // MAX→LITE and PRO→LITE are downgrades too, and the old condition would have
+  // let a paying MAX subscriber check out a second, cheaper subscription
+  // alongside their existing one. Expressed as a rank comparison so adding a
+  // fourth tier cannot reopen the same hole.
+  const SELF_SERVE_TIER_RANK: Record<"LITE" | "PRO" | "MAX", number> = {
+    LITE: 1,
+    PRO: 2,
+    MAX: 3,
+  };
+  const currentRank =
+    user.plan === "LITE" || user.plan === "PRO" || user.plan === "MAX"
+      ? SELF_SERVE_TIER_RANK[user.plan]
+      : 0;
   if (
-    user.plan === "MAX" &&
-    parsed.data.tier === "PRO" &&
+    currentRank > SELF_SERVE_TIER_RANK[parsed.data.tier] &&
     isRealStripeSubscriptionId(user.stripeSubscriptionId)
   ) {
     return NextResponse.json(

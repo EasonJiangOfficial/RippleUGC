@@ -61,22 +61,31 @@ describe("computePlanEarnings", () => {
 });
 
 /**
- * Locks the 2026-07 price raise + the UGC-video framing used on every
- * pricing surface ("Max = 4 UGC videos/mo at $25 each"). Early-bird
- * anchors are gone — prices are what they are.
+ * Locks the CURRENT prices + the UGC-video framing used on every pricing
+ * surface ("Max = 14 UGC videos/mo at $25 each").
+ *
+ * Updated 2026-07-31 for the V2 restructure (Lite $49 / Pro $129 / Max $349,
+ * annual = 2 months free). The previous expectations pinned the 2026-07-02
+ * raise ($69/$99) and are what caught this change — which is the point. The
+ * DERIVATION of the yearly figures is asserted separately, in
+ * lib/__tests__/pricing-v2-tiers.test.ts; these are the literal values, kept so
+ * a price move can never land silently on the marketing surfaces.
  */
 describe("UGC-video price framing", () => {
-  it("locks the raised prices", () => {
-    expect(PRICING.pro).toEqual({ monthly: 69, yearlyMonthly: 49, yearlyTotal: 588 });
-    expect(PRICING.max).toEqual({ monthly: 99, yearlyMonthly: 79, yearlyTotal: 948 });
+  it("locks the current prices", () => {
+    expect(PRICING.lite).toEqual({ monthly: 49, yearlyMonthly: 40.83, yearlyTotal: 490 });
+    expect(PRICING.pro).toEqual({ monthly: 129, yearlyMonthly: 107.5, yearlyTotal: 1290 });
+    expect(PRICING.max).toEqual({ monthly: 349, yearlyMonthly: 290.83, yearlyTotal: 3490 });
   });
 
   it("rounds monthly prices to whole UGC videos at $25", () => {
     expect(UGC_VIDEO_RATE).toBe(25);
-    expect(vidsForPrice(PRICING.pro.monthly)).toBe(3); // $69 ≈ 3 vids
-    expect(vidsForPrice(PRICING.pro.yearlyMonthly)).toBe(2); // $49 ≈ 2 vids
-    expect(vidsForPrice(PRICING.max.monthly)).toBe(4); // $99 ≈ 4 vids
-    expect(vidsForPrice(PRICING.max.yearlyMonthly)).toBe(3); // $79 ≈ 3 vids
+    expect(vidsForPrice(PRICING.lite.monthly)).toBe(2); // $49  ≈ 2 vids
+    expect(vidsForPrice(PRICING.lite.yearlyMonthly)).toBe(2); // $40.83 ≈ 2 vids
+    expect(vidsForPrice(PRICING.pro.monthly)).toBe(5); // $129 ≈ 5 vids
+    expect(vidsForPrice(PRICING.pro.yearlyMonthly)).toBe(4); // $107.50 ≈ 4 vids
+    expect(vidsForPrice(PRICING.max.monthly)).toBe(14); // $349 ≈ 14 vids
+    expect(vidsForPrice(PRICING.max.yearlyMonthly)).toBe(12); // $290.83 ≈ 12 vids
     expect(vidsForPrice(1)).toBe(1); // never advertises zero videos
   });
 });

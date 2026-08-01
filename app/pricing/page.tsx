@@ -8,14 +8,22 @@ import { Toggle } from "@/components/ui/Toggle";
 import { Check, Crown, Sparkles, ChevronLeft, X, Rocket } from "lucide-react";
 import Link from "next/link";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
-import { PRICING, UGC_VIDEO_RATE, vidsForPrice } from "@/lib/pricing-display";
+import {
+  PRICING,
+  UGC_VIDEO_RATE,
+  vidsForPrice,
+  formatPrice,
+  ANNUAL_MONTHS_FREE,
+  type SoldTier,
+} from "@/lib/pricing-display";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 
 type Interval = "monthly" | "yearly";
-type Tier = "PRO" | "MAX";
+/** Upper-case tier ids, as `/api/stripe/checkout` expects them. */
+type Tier = "LITE" | "PRO" | "MAX";
 
 /** Render the value for a tier as a feature-row line, or null to omit. */
-function tierValue(f: PlanFeature, tier: "free" | "pro" | "max"): string | null {
+function tierValue(f: PlanFeature, tier: SoldTier): string | null {
   const v = f[tier];
   if (v === false) return null;
   if (v === true) return f.name;
@@ -52,7 +60,7 @@ export default function PricingPage() {
 
   const cards: Array<{
     tier: Tier;
-    key: "pro" | "max";
+    key: SoldTier;
     label: string;
     badge: string;
     badgeIcon: typeof Sparkles;
@@ -60,6 +68,16 @@ export default function PricingPage() {
     btn: string; // tailwind bg
     highlighted: boolean;
   }> = [
+    {
+      tier: "LITE",
+      key: "lite",
+      label: "Ripple Lite",
+      badge: "Entry",
+      badgeIcon: Sparkles,
+      accent: "text-themed-muted",
+      btn: "bg-blue-600 hover:bg-blue-500",
+      highlighted: false,
+    },
     {
       tier: "PRO",
       key: "pro",
@@ -130,13 +148,13 @@ export default function PricingPage() {
           >
             Yearly
             <span className="ml-1.5 text-xs text-emerald-500 font-semibold">
-              Save up to 29%
+              {ANNUAL_MONTHS_FREE} months free
             </span>
           </span>
         </div>
 
-        {/* Tier cards — Pro + Max side by side */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 max-w-3xl mx-auto">
+        {/* Tier cards — Lite + Pro + Max */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
           {cards.map((c) => {
             const price = PRICING[c.key];
             const BadgeIcon = c.badgeIcon;
@@ -172,12 +190,12 @@ export default function PricingPage() {
                     </span>
                   </div>
                   <p className="text-sm text-themed-dim mt-1">
-                    ${interval === "yearly" ? price.yearlyMonthly : price.monthly}/mo — the price of{" "}
+                    ${formatPrice(interval === "yearly" ? price.yearlyMonthly : price.monthly)}/mo — the price of{" "}
                     {vidsForPrice(interval === "yearly" ? price.yearlyMonthly : price.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
                   </p>
                   {interval === "yearly" ? (
                     <p className="text-sm text-emerald-500 mt-1">
-                      ${price.yearlyTotal}/year billed annually
+                      ${price.yearlyTotal.toLocaleString("en-US")}/year billed annually
                     </p>
                   ) : (
                     <p className="text-sm text-themed-dim mt-1">Billed monthly</p>
@@ -236,14 +254,15 @@ export default function PricingPage() {
           })}
         </div>
 
-        {/* Free fallback note */}
+        {/* No-subscription note.
+            This used to describe the Free PLAN and list what it included. FREE
+            is no longer a plan — it is the internal state for "no active
+            subscription" (spec Q17), and it grants no access. Describing it as
+            a tier with features would advertise something we do not sell and
+            do not deliver. */}
         <p className="text-center text-xs text-themed-dim mt-6 max-w-lg mx-auto">
-          No subscription after your trial? You drop to the Free plan:{" "}
-          {PLAN_FEATURES.filter((f) => f.free !== false)
-            .slice(1, 4)
-            .map((f) => (typeof f.free === "string" ? f.free : f.name))
-            .join(" · ")}
-          . No inspiration page or research agent.
+          No subscription after your trial? Your account and data are kept, but
+          scheduling and posting are paused until you pick a plan.
         </p>
       </div>
     </div>

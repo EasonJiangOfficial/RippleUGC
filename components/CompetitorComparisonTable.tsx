@@ -8,18 +8,30 @@ const competitors = [
   {
     name: "RippleUGC",
     highlight: true,
-    // Keep pricing in sync with PRICING (lib/pricing-display.ts: Pro $29/mo,
-    // Max $49/mo). Monthly rates, to match the competitor columns' basis. The
-    // ✓ feature rows are all real Ripple capabilities — do not overclaim.
-    startingPrice: "$29/mo",
-    freePlan: true,
+    // Pricing comes from PRICING (lib/pricing-display.ts). MONTHLY rates, to
+    // match the competitor columns' basis: Lite $49 / Pro $129 / Max $349.
+    // "Starting price" is therefore Lite's monthly.
+    //
+    // ⚠️ These were "$29/mo" and the comment claimed "Pro $29/mo, Max $49/mo" —
+    // both stale by two price changes (the real prices were $69/$99 before
+    // today). A hand-copied number in a marketing table is exactly what goes
+    // stale; if this drifts again, derive it from PRICING rather than retyping.
+    //
+    // `freePlan` is now FALSE. It was `true`, which was defensible when a $0
+    // tier existed; it does not (owner, 2026-07-31 — FREE is an internal
+    // no-subscription state, not a product). Claiming a free plan we do not
+    // sell, in a table whose whole purpose is an honest comparison against
+    // competitors that DO have one (Buffer), is the one row here we cannot get
+    // wrong. The trial is real and stays in the detail line.
+    startingPrice: "$49/mo",
+    freePlan: false,
     freePlanDetail: "7-day free trial, no card",
     ugcVideoFirst: true,
     accountWarmup: true,
     creatorPayments: true,
     brandDeals: true,
     managedService: true,
-    teamSeats: "From $29/mo",
+    teamSeats: "From $49/mo",
   },
   {
     name: "Repurpose.io",

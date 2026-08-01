@@ -44,16 +44,27 @@ describe("PLAN_LIMITS — backend and marketed modules agree", () => {
     expect(BACKEND.MAX).toBe(MARKETED.max);
   });
 
-  it("matches the values MARKETED on the pricing surfaces (Free 3/1, Pro 10/3, Max 30/10)", () => {
+  it("matches the values MARKETED on the pricing surfaces (Lite 3/1, Pro 10/3, Max 40/10)", () => {
     // These literals are duplicated intentionally: if a future edit changes a
     // marketed limit, this assertion forces the pricing cards / decide page /
     // competitor table to be updated in lockstep (they're reviewed together).
-    expect(MARKETED.free.postsPerDay).toBe(3);
-    expect(MARKETED.free.campaigns).toBe(1);
+    //
+    // LITE is now a SOLD tier ($49/mo, owner 2026-07-31) and its row is what the
+    // landing "Lite" card prints, so its caps are marketed numbers like any
+    // other — they are pinned here for the first time. They remain the
+    // PROVISIONAL fail-closed floor (LITE_LIMITS_ARE_PROVISIONAL); pinning them
+    // is not endorsement, it is making a change to them impossible to land
+    // without also touching the pricing surfaces.
+    expect(MARKETED.lite.postsPerDay).toBe(3);
+    expect(MARKETED.lite.campaigns).toBe(1);
+    expect(MARKETED.lite.refreshesPerDay).toBe(0);
     expect(MARKETED.pro.postsPerDay).toBe(10);
     expect(MARKETED.pro.campaigns).toBe(3);
     expect(MARKETED.max.postsPerDay).toBe(40);
     expect(MARKETED.max.campaigns).toBe(10);
+    // FREE is no longer marketed, but is still enforced (lapsed trials).
+    expect(MARKETED.free.postsPerDay).toBe(3);
+    expect(MARKETED.free.campaigns).toBe(1);
   });
 
   it("ADMIN is unlimited on the backend", () => {

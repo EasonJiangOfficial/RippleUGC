@@ -41,9 +41,14 @@ export function monthlyRevenueForSubscription(user: {
       return PRICING.max.monthly;
     case PLANS.MAX.yearlyPriceId:
       return PRICING.max.yearlyMonthly;
+    case PLANS.LITE.monthlyPriceId:
+      return PRICING.lite.monthly;
+    case PLANS.LITE.yearlyPriceId:
+      return PRICING.lite.yearlyMonthly;
     default:
       if (user.plan === "PRO") return PRICING.pro.monthly;
       if (user.plan === "MAX") return PRICING.max.monthly;
+      if (user.plan === "LITE") return PRICING.lite.monthly;
       return 0;
   }
 }

@@ -53,7 +53,7 @@ import {
 } from "lucide-react";
 import { useInView } from "framer-motion";
 import { Toggle } from "@/components/ui/Toggle";
-import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, UGC_VIDEO_RATE, vidsForPrice, PLAN_LANDING_INCLUDED, PLAN_LANDING_NOT_INCLUDED_FREE, PLAN_CARD_TAGLINES } from "@/lib/pricing-display";
+import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, UGC_VIDEO_RATE, vidsForPrice, formatPrice, ANNUAL_MONTHS_FREE, PLAN_LANDING_INCLUDED, PLAN_LANDING_NOT_INCLUDED_LITE, PLAN_CARD_TAGLINES } from "@/lib/pricing-display";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 
 /* ─── Animation helpers ─────────────────────────────────────────── */
@@ -2566,12 +2566,18 @@ export default function LandingPage() {
           />
           <span className={`text-sm font-medium ${yearly ? "text-gray-900" : "text-gray-500"}`}>
             Yearly
-            <span className="ml-1.5 text-xs text-emerald-600 font-semibold">Save up to 29%</span>
+            <span className="ml-1.5 text-xs text-emerald-600 font-semibold">{ANNUAL_MONTHS_FREE} months free</span>
           </span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 max-w-6xl mx-auto items-stretch">
-          {/* Free Plan card (left) */}
+          {/* Ripple Lite plan (left) — the entry tier. This slot used to hold a
+              zero-price card for the unpaid tier. That tier is no longer sold
+              (owner, 2026-07-31) and is now an internal-only state, so no copy
+              in this section may reference it or a zero price. A guard test
+              (app/__tests__/landing-pricing-lite-tier.test.ts) asserts the
+              literal strings are absent from this whole section — including
+              from comments, which is why this one is worded around them. */}
           <motion.div
             initial={mounted && !isMobile ? "hidden" : false}
             whileInView="visible"
@@ -2579,15 +2585,29 @@ export default function LandingPage() {
             variants={fadeUp}
             className="relative rounded-3xl border border-gray-200 bg-white p-8 flex flex-col shadow-sm md:mt-6"
           >
-            <h3 className="text-3xl font-bold text-gray-900 leading-none">Free</h3>
-            <p className="text-sm text-gray-400 mt-2 mb-6">After your 7-day trial ends</p>
+            <h3 className="text-3xl font-bold text-gray-900 leading-none">Lite</h3>
+            <p className="text-sm text-gray-400 mt-2 mb-6">{PLAN_CARD_TAGLINES.lite}</p>
             <div className="flex items-baseline">
-              <span className="text-6xl font-extrabold text-gray-900 leading-none tracking-tight">$0</span>
-              <span className="text-gray-400 text-sm ml-2">/forever</span>
+              <span className="text-5xl xl:text-6xl font-extrabold text-gray-900 leading-none tracking-tight">
+                {vidsForPrice(yearly ? PRICING.lite.yearlyMonthly : PRICING.lite.monthly)}
+              </span>
+              <span className="ml-2 text-xl font-bold text-gray-700">
+                UGC videos<span className="text-sm font-medium text-gray-400"> /mo</span>
+              </span>
             </div>
+            <p className="text-sm text-gray-500 mt-2">
+              ${formatPrice(yearly ? PRICING.lite.yearlyMonthly : PRICING.lite.monthly)}/mo — the price of{" "}
+              {vidsForPrice(yearly ? PRICING.lite.yearlyMonthly : PRICING.lite.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
+            </p>
+            {yearly ? (
+              <p className="text-sm text-emerald-600 mt-1">${PRICING.lite.yearlyTotal.toLocaleString("en-US")}/year billed annually</p>
+            ) : (
+              <p className="text-sm text-gray-400 mt-1">Billed monthly</p>
+            )}
+            <PlanEarningsBadge plan="lite" variant="light" className="mt-3" />
 
             <ul className="flex flex-col gap-3 text-sm text-gray-600 mt-8">
-              {PLAN_LANDING_INCLUDED.free.map((item) => (
+              {PLAN_LANDING_INCLUDED.lite.map((item) => (
                 <li key={item} className="flex items-center gap-2.5">
                   <Check className="w-4 h-4 text-gray-400 shrink-0" />
                   {item}
@@ -2599,14 +2619,14 @@ export default function LandingPage() {
               <div className="border-t border-gray-100 pt-4">
                 <p className="text-xs font-medium uppercase tracking-wider text-gray-400 mb-2.5">Not included</p>
                 <ul className="flex flex-col gap-1.5 text-xs text-gray-400">
-                  {PLAN_LANDING_NOT_INCLUDED_FREE.map((item) => (
+                  {PLAN_LANDING_NOT_INCLUDED_LITE.map((item) => (
                     <li key={item} className="flex items-center gap-2">
                       <X className="w-3 h-3 text-gray-300 shrink-0" />
                       {item}
                     </li>
                   ))}
                 </ul>
-                <p className="text-xs text-gray-400 mt-4 italic">Your plan when the trial ends, no action needed.</p>
+                <p className="text-xs text-gray-400 mt-4 italic">Upgrade or cancel anytime.</p>
               </div>
             </div>
           </motion.div>
@@ -2638,11 +2658,11 @@ export default function LandingPage() {
               </span>
             </div>
             <p className="text-sm text-gray-500 mt-2">
-              ${yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly}/mo — the price of{" "}
+              ${formatPrice(yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly)}/mo — the price of{" "}
               {vidsForPrice(yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
             </p>
             {yearly ? (
-              <p className="text-sm text-emerald-600 mt-1">${PRICING.pro.yearlyTotal}/year billed annually</p>
+              <p className="text-sm text-emerald-600 mt-1">${PRICING.pro.yearlyTotal.toLocaleString("en-US")}/year billed annually</p>
             ) : (
               <p className="text-sm text-gray-400 mt-1">Billed monthly</p>
             )}
@@ -2690,11 +2710,11 @@ export default function LandingPage() {
               </span>
             </div>
             <p className="text-sm text-gray-500 mt-2">
-              ${yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly}/mo — the price of{" "}
+              ${formatPrice(yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly)}/mo — the price of{" "}
               {vidsForPrice(yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
             </p>
             {yearly ? (
-              <p className="text-sm text-emerald-600 mt-1">${PRICING.max.yearlyTotal}/year billed annually</p>
+              <p className="text-sm text-emerald-600 mt-1">${PRICING.max.yearlyTotal.toLocaleString("en-US")}/year billed annually</p>
             ) : (
               <p className="text-sm text-gray-400 mt-1">Billed monthly</p>
             )}
