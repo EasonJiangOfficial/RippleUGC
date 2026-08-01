@@ -176,6 +176,23 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
           if (!profile || profile.onboardingCompleted) return;
           // Re-check: the invite may have started resolving after the fetch began.
           if (isResolvingPendingInvite()) return;
+          // Admins are never forced through onboarding. An operator granting
+          // themselves (or a teammate) admin is doing support/QA, not signing
+          // up — bouncing them into the brand setup wizard on every page load
+          // makes the account unusable for the thing it was granted for.
+          //
+          // BOTH fields are checked because they are INDEPENDENT: `adminRole`
+          // is the permission (the /admin panel), `plan: "ADMIN"` is the
+          // billing tier, and either is set without the other in practice.
+          // Same pair, same reason, as lib/portfolio/entitlement.ts#
+          // isFreePortfolioPlan. Checking only one silently half-works, which
+          // is exactly the confusion this gate already caused.
+          //
+          // Deliberately does NOT write onboardingCompleted: the flag should
+          // keep telling the truth about whether they actually onboarded, so
+          // revoking admin restores normal behaviour rather than leaving a
+          // permanently-skipped account behind.
+          if (profile.adminRole === "ADMIN" || profile.plan === "ADMIN") return;
           if (profile.role === "BRAND") {
             router.push("/onboarding/brand");
             return;

@@ -275,4 +275,86 @@ describe("AppLayout — onboarding-completion bounce", () => {
       expect.anything(),
     );
   });
+
+  /**
+   * Admins are never forced through onboarding.
+   *
+   * `adminRole` (the /admin permission) and `plan: "ADMIN"` (the billing tier)
+   * are INDEPENDENT columns — either is set without the other in practice — so
+   * both must open the gate. Checking one silently half-works, and "I made the
+   * user an admin but it still bounces me" is exactly the confusion that
+   * prompted this.
+   *
+   * The BRAND cases are the ones that matter: a creator is auto-completed and
+   * landed on Auto Poster anyway, so only a brand can actually be trapped in a
+   * wizard on every page load.
+   */
+  describe("admins bypass onboarding", () => {
+    const brandSession = {
+      data: { user: { id: "b1", role: "BRAND" } },
+      status: "authenticated" as const,
+    };
+
+    it("does NOT redirect a BRAND with adminRole=ADMIN, even with onboardingCompleted=false", async () => {
+      currentPathname.value = "/brand/dashboard";
+      useSession.mockReturnValue(brandSession);
+      (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+        jsonRes({ onboardingCompleted: false, role: "BRAND", adminRole: "ADMIN" }),
+      );
+
+      render(<AppLayout>content</AppLayout>);
+
+      await waitFor(() => expect(global.fetch).toHaveBeenCalledWith("/api/user/profile"));
+      expect(push).not.toHaveBeenCalledWith("/onboarding/brand");
+    });
+
+    it("does NOT redirect a BRAND on plan=ADMIN — the billing tier alone is enough", async () => {
+      currentPathname.value = "/brand/dashboard";
+      useSession.mockReturnValue(brandSession);
+      (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+        jsonRes({ onboardingCompleted: false, role: "BRAND", plan: "ADMIN" }),
+      );
+
+      render(<AppLayout>content</AppLayout>);
+
+      await waitFor(() => expect(global.fetch).toHaveBeenCalledWith("/api/user/profile"));
+      expect(push).not.toHaveBeenCalledWith("/onboarding/brand");
+    });
+
+    it("does NOT silently mark onboarding complete — revoking admin must restore the gate", async () => {
+      // The bypass is a READ-TIME decision, never a write. If it stamped the
+      // flag, demoting an admin would leave a permanently-skipped account whose
+      // onboardingCompleted lies about what actually happened.
+      currentPathname.value = "/brand/dashboard";
+      useSession.mockReturnValue(brandSession);
+      (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+        jsonRes({ onboardingCompleted: false, role: "BRAND", adminRole: "ADMIN" }),
+      );
+
+      render(<AppLayout>content</AppLayout>);
+
+      await waitFor(() => expect(global.fetch).toHaveBeenCalledWith("/api/user/profile"));
+      expect(global.fetch).not.toHaveBeenCalledWith(
+        "/api/user/onboarding-complete",
+        expect.anything(),
+      );
+    });
+
+    it("a NON-admin brand is still redirected — proves the assertions above are not vacuous", async () => {
+      currentPathname.value = "/brand/dashboard";
+      useSession.mockReturnValue(brandSession);
+      (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+        jsonRes({
+          onboardingCompleted: false,
+          role: "BRAND",
+          adminRole: "USER",
+          plan: "PRO",
+        }),
+      );
+
+      render(<AppLayout>content</AppLayout>);
+
+      await waitFor(() => expect(push).toHaveBeenCalledWith("/onboarding/brand"));
+    });
+  });
 });
