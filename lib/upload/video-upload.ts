@@ -13,8 +13,10 @@
  *  1. PARALLEL MULTIPART for large files. One PUT over a long-RTT path is
  *     limited by the bandwidth-delay product, not the user's line speed —
  *     commonly a few MB/s no matter how fast the connection is. Splitting the
- *     file and sending `MAX_CONCURRENT_PARTS` slices at once gives each stream
- *     its own congestion window and multiplies throughput accordingly. Small
+ *     file and sending several slices at once gives each stream its own
+ *     congestion window and multiplies throughput accordingly. How many run at
+ *     once is decided by the document-wide `partBudget`, not per upload —
+ *     see `lib/upload/part-budget.ts`. Small
  *     files stay on the existing single presigned PUT; see
  *     `MULTIPART_THRESHOLD_BYTES` for why the cutover sits where it does.
  *
