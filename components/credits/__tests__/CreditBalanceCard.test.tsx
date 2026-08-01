@@ -109,9 +109,31 @@ describe("a metered creator's balance", () => {
     expect(screen.getAllByText(/1 credit\b/).length).toBeGreaterThan(0);
   });
 
-  it("says credits do NOT roll over (owner spec Q2, no rollover)", () => {
+  /**
+   * REVERSED 2026-07-31 (owner: "make it rollover, including if they buy
+   * additional credits — I change my mind"). Credits no longer expire at cycle
+   * end.
+   *
+   * The previous version of this test was `getByText(/roll over/i)` — which
+   * matches "unused credits DON'T roll over" and "unused credits roll over"
+   * equally well. It asserted a substring, not a meaning, so it passed happily
+   * while the card told users the exact opposite of what the billing engine
+   * does. That is worse than no test: it looked like coverage.
+   *
+   * So this asserts the CLAIM, and separately asserts the absence of the old
+   * contradicting language, which is the half that actually catches a
+   * regression.
+   */
+  it("tells the creator credits DO roll over — and never claims a reset", () => {
     render(<CreditBalanceCard balance={METERED} />);
-    expect(screen.getByText(/roll over/i)).toBeTruthy();
+
+    expect(screen.getByText(/unused credits roll over/i)).toBeTruthy();
+
+    // The reversal, stated negatively. If someone re-adds expiry to the engine
+    // and updates this copy back, these are what go red.
+    expect(screen.queryByText(/do(n't| not) roll over/i)).toBeNull();
+    expect(screen.queryByText(/balance resets/i)).toBeNull();
+    expect(screen.queryByText(/expire/i)).toBeNull();
   });
 
   it("offers no top-up when the balance is healthy — an always-on upsell is noise", () => {

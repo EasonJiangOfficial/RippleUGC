@@ -252,7 +252,12 @@ export default function PricingDecidePage() {
         </div>
 
         {/* ── Tier cards (Free / Pro / Max) ──────────────────────────── */}
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 mb-6 items-start">
+        {/* items-STRETCH, not items-start: the cards' taglines wrap to
+            different heights (Lite's is two lines), and with `items-start` each
+            card sized to its own content, so the `mt-auto` CTA buttons landed
+            at three different vertical positions. Stretching equalises the row
+            height and lets mt-auto do its job. */}
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 mb-6 items-stretch">
           {cards.map((c, i) => {
             const Icon = c.icon;
             return (
