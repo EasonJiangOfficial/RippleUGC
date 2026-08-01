@@ -58,9 +58,33 @@ export function CreatorOnboardingRoadmapCard({
   const { roadmap, loading } = useCreatorOnboardingRoadmap();
 
   if (loading || !roadmap) return null;
-  if (!roadmap.focusMode && compact && !alwaysShow) return null;
 
   const complete = roadmap.done >= roadmap.total;
+
+  // Self-hide ONLY when the checklist is actually finished.
+  //
+  // This used to read `!roadmap.focusMode && compact && !alwaysShow`, which
+  // hid the card while steps were still outstanding. Two reasons that was
+  // wrong, and the second is what made it a real bug:
+  //
+  //  1. `focusMode` is not a completion signal. It clears at the PLAN step
+  //     (`focusMode: !planDone` in onboarding-roadmap-shared.ts) because that
+  //     is where the plan-gated nav tabs unlock — owner directive 2026-07-17.
+  //     It says nothing about the two steps that come after it.
+  //  2. The only caller derives both flags from ONE variable:
+  //     CreatorWorkspaceHub renders `compact={!focusMode}`. So `!focusMode`
+  //     and `compact` were the same fact written twice — they flipped together,
+  //     and the card could never render again once focus mode cleared.
+  //
+  // Reported symptom: a creator connected Google Drive and the roadmap
+  // vanished. The Drive step links to /posts/create; rendering the planner
+  // auto-POSTs /api/posts/ensure-daily; those placeholder rows are written
+  // `status: "SCHEDULED"` (PostStatus has no DRAFT member), which completes
+  // the "Open your planner" step, clears focusMode, and hid the entire card
+  // with "Connect your accounts" and "Publish your first video" still to do.
+  //
+  // `compact` now means what its name says: render denser, not disappear.
+  if (complete && !alwaysShow) return null;
 
   return (
     <div className="rounded-2xl surface-card p-5">
