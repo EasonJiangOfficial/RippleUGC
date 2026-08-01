@@ -296,6 +296,10 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/community/campaign-options/route.ts": "exempt: community leader/session surface (not view-as acting-user lane)", // GET does not call resolveActingUserId (requireCommunityLeader) -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/community/courses/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/community/courses/lessons/[id]/finish/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/community/courses/lessons/[id]/multipart/abort/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/community/courses/lessons/[id]/multipart/complete/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/community/courses/lessons/[id]/multipart/create/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/community/courses/lessons/[id]/multipart/sign/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/community/courses/lessons/[id]/play/route.ts": "exempt: community leader/session surface (not view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/community/courses/lessons/[id]/progress/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/community/courses/lessons/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie

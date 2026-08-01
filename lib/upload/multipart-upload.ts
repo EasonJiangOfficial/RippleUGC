@@ -1,0 +1,374 @@
+/**
+ * The client-side multipart upload ENGINE, with no idea what it is uploading.
+ *
+ * This is the concurrency, per-part retry, honest progress, URL refresh and
+ * real-cancel machinery that `lib/upload/video-upload.ts` originally carried
+ * inline for videos. It was lifted out unchanged in behaviour when course
+ * lessons needed the same thing: a lesson attachment is not a `Video`, has no
+ * `Video` row, and must not touch a creator's daily video quota — but it wants
+ * every one of these properties. Copying the loop would have been the single
+ * most dangerous thing to duplicate in this feature, so there is exactly one
+ * copy and callers supply a `MultipartSession` describing where the bytes go.
+ *
+ * WHAT A CALLER MUST GUARANTEE, and why:
+ *
+ *  - `partSize` is the size the SERVER used when it signed. The engine derives
+ *    its byte ranges from `planParts(file.size, partSize)` — the same shared
+ *    planner the signing route calls — rather than from ranges handed back over
+ *    the wire. Both sides therefore compute boundaries from one function, and a
+ *    one-byte disagreement (which would fail every part with
+ *    `SignatureDoesNotMatch`) is unrepresentable rather than merely tested for.
+ *  - `abort()` MUST reach an endpoint that calls S3's `AbortMultipartUpload`.
+ *    Parts pushed to an incomplete upload are stored and BILLED indefinitely
+ *    and never show up in an object listing, so a cancel path without it turns
+ *    every abandoned upload into permanent invisible cost. The engine calls it
+ *    on cancel AND on unrecoverable error.
+ *
+ * Cancellation surfaces as `UploadCancelledError`, which callers MUST treat as
+ * a user action rather than a failure — a cancel that raises an error toast is
+ * a bug.
+ *
+ * The network primitives are injectable (`UploadDeps`) purely so retry,
+ * aggregation, ETag, refresh and abort behaviour can be unit-tested without a
+ * browser or a live S3.
+ */
+import {
+  MAX_CONCURRENT_PARTS,
+  MAX_PART_ATTEMPTS,
+  SIGN_BATCH_PARTS,
+  aggregateProgress,
+  planParts,
+} from "@/lib/upload/part-plan";
+
+/** Thrown when the user cancels. NOT an error condition — never toast it. */
+export class UploadCancelledError extends Error {
+  readonly cancelled = true;
+  constructor(message = "Upload cancelled") {
+    super(message);
+    this.name = "UploadCancelledError";
+  }
+}
+
+export function isUploadCancelled(err: unknown): boolean {
+  return err instanceof UploadCancelledError || (err as { cancelled?: boolean })?.cancelled === true;
+}
+
+/** The subset of `File` this module needs — keeps unit tests free of the DOM. */
+export type UploadableFile = {
+  name: string;
+  type: string;
+  size: number;
+  slice: (start: number, end: number) => Blob;
+};
+
+export type PutResult = { status: number; etag: string | null };
+
+export type PutWithProgress = (args: {
+  url: string;
+  body: Blob;
+  contentType?: string;
+  /** Called with the CUMULATIVE bytes sent so far for this request. */
+  onProgress?: (loadedBytes: number) => void;
+  signal?: AbortSignal;
+}) => Promise<PutResult>;
+
+export type UploadDeps = {
+  fetch: typeof fetch;
+  put: PutWithProgress;
+};
+
+export type UploadOptions = {
+  /** Receives an honest 0-100 of bytes transferred. */
+  onProgress?: (percent: number) => void;
+  signal?: AbortSignal;
+};
+
+/** One part's presigned PUT. The byte range is NOT carried — see the docblock. */
+export type SignedPartUrl = { partNumber: number; url: string };
+
+/** One finished part, as the complete endpoint needs it. */
+export type UploadedPart = { partNumber: number; etag: string | null };
+
+/**
+ * Everything the engine needs to drive one already-created multipart upload.
+ *
+ * `signParts` is what makes an arbitrarily large upload work. Presigned part
+ * URLs expire (1 hour), and a multi-gigabyte transfer on a normal connection
+ * runs far longer than that, so signing every part at create time would hand
+ * back a long list of URLs whose tail is dead before it is reached — a failure
+ * that surfaces as a mid-transfer 403 looking like an auth bug. When
+ * `signParts` is present the engine
+ * mints URLs in batches as it advances, and RE-mints a part's URL after a
+ * failed attempt — which is exactly what recovers an expired one. When it is
+ * absent (small, bounded uploads like the 500 MB video cap) `signedParts` is
+ * expected to already contain every part and the engine never asks for more.
+ */
+export type MultipartSession = {
+  /** The part size the server signed with. */
+  partSize: number;
+  /** Part URLs already minted by the create call — all of them, or a first batch. */
+  signedParts: readonly SignedPartUrl[];
+  /** Mint `count` more URLs starting at `fromPartNumber`. Omit if create signed everything. */
+  signParts?: (fromPartNumber: number, count: number) => Promise<readonly SignedPartUrl[]>;
+  /** Assemble the object. Must reject on failure; the engine aborts and rethrows. */
+  complete: (parts: readonly UploadedPart[], signal?: AbortSignal) => Promise<void>;
+  /** Discard the upload server-side. Must never be given the caller's signal. */
+  abort: () => Promise<void>;
+};
+
+/**
+ * PUT a blob with upload progress, using XHR.
+ *
+ * `fetch` still cannot report request-body progress in any shipping browser, so
+ * XHR is the only option here. `Content-Length` is deliberately never set by
+ * hand — browsers forbid it and set it themselves from the blob, which is
+ * exactly the value the presigned URL's signature binds.
+ */
+export const xhrPut: PutWithProgress = ({ url, body, contentType, onProgress, signal }) =>
+  new Promise<PutResult>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new UploadCancelledError());
+      return;
+    }
+    const xhr = new XMLHttpRequest();
+    const onAbort = () => xhr.abort();
+    signal?.addEventListener("abort", onAbort);
+    const cleanup = () => signal?.removeEventListener("abort", onAbort);
+
+    xhr.upload.addEventListener("progress", (e) => {
+      if (e.lengthComputable) onProgress?.(e.loaded);
+    });
+    xhr.addEventListener("load", () => {
+      cleanup();
+      if (xhr.status >= 200 && xhr.status < 300) {
+        // May be null cross-origin unless the bucket CORS config exposes ETag;
+        // the complete route falls back to S3's own ListParts in that case.
+        resolve({ status: xhr.status, etag: xhr.getResponseHeader("ETag") });
+      } else {
+        reject(new Error(`Upload failed (${xhr.status})`));
+      }
+    });
+    xhr.addEventListener("error", () => {
+      cleanup();
+      reject(new Error("Upload failed"));
+    });
+    xhr.addEventListener("abort", () => {
+      cleanup();
+      reject(new UploadCancelledError());
+    });
+    xhr.open("PUT", url);
+    if (contentType) xhr.setRequestHeader("Content-Type", contentType);
+    xhr.send(body);
+  });
+
+export function resolveDeps(deps?: Partial<UploadDeps>): UploadDeps {
+  return {
+    fetch: deps?.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args)),
+    put: deps?.put ?? xhrPut,
+  };
+}
+
+export async function readError(res: Response, fallback: string): Promise<string> {
+  const data = (await res.json().catch(() => ({}))) as { error?: unknown };
+  return typeof data.error === "string" ? data.error : fallback;
+}
+
+/**
+ * The first part number of the aligned signing batch containing `partNumber`.
+ *
+ * Alignment (rather than "the next 50 from wherever I am") is what lets several
+ * concurrent workers that all need unsigned parts collapse onto ONE signing
+ * request instead of racing out N overlapping ones.
+ */
+function batchStartFor(partNumber: number): number {
+  return partNumber - ((partNumber - 1) % SIGN_BATCH_PARTS);
+}
+
+/**
+ * Run one multipart upload to completion.
+ *
+ * Resolves when the object is assembled; rejects with `UploadCancelledError` if
+ * the caller's signal fired, or with the underlying error otherwise. In BOTH
+ * failure cases the upload has been aborted server-side before the rejection
+ * escapes.
+ */
+export async function runMultipartUpload(
+  file: UploadableFile,
+  session: MultipartSession,
+  { onProgress, signal }: UploadOptions,
+  deps: UploadDeps,
+): Promise<void> {
+  /** Abort is MANDATORY on both cancel and unrecoverable error — the parts
+   *  already uploaded are billed by S3 until the upload is aborted. Wrapped so
+   *  a failing abort can never mask the original error. */
+  const abort = async () => {
+    try {
+      await session.abort();
+    } catch {
+      /* best-effort */
+    }
+  };
+
+  // The upload already EXISTS by the time the engine is handed a session, so a
+  // signal that fired during create must still be cleaned up — returning early
+  // without aborting would strand a created upload holding no parts but a live
+  // uploadId.
+  if (signal?.aborted) {
+    await abort();
+    throw new UploadCancelledError();
+  }
+
+  // Derived from the SHARED planner using the server's own part size, never
+  // from ranges sent over the wire. See the module docblock.
+  const plan = planParts(file.size, session.partSize);
+
+  const signedByPart = new Map<number, string>();
+  for (const p of session.signedParts) signedByPart.set(p.partNumber, p.url);
+
+  const inFlightBatches = new Map<number, Promise<void>>();
+
+  /**
+   * The URL for a part, minting a batch if we do not hold one.
+   *
+   * Deleting a part's URL after a failed attempt (below) and coming back here
+   * is the entire expiry story: a part whose presigned URL aged out fails with
+   * a 403, the retry drops the stale URL, and this signs a fresh one.
+   */
+  const signedUrlFor = async (partNumber: number): Promise<string> => {
+    const cached = signedByPart.get(partNumber);
+    if (cached) return cached;
+
+    const sign = session.signParts;
+    if (!sign) {
+      throw new Error(`Upload part ${partNumber} has no signed URL`);
+    }
+
+    const from = batchStartFor(partNumber);
+    let job = inFlightBatches.get(from);
+    if (!job) {
+      const count = Math.min(SIGN_BATCH_PARTS, plan.length - from + 1);
+      job = sign(from, count)
+        .then((batch) => {
+          for (const p of batch) signedByPart.set(p.partNumber, p.url);
+        })
+        .finally(() => {
+          // Cleared either way so a transient signing failure can be retried by
+          // the per-part retry loop rather than poisoning the batch forever.
+          inFlightBatches.delete(from);
+        });
+      inFlightBatches.set(from, job);
+    }
+    await job;
+
+    const url = signedByPart.get(partNumber);
+    if (!url) {
+      throw new Error(`Server did not return a signed URL for part ${partNumber}`);
+    }
+    return url;
+  };
+
+  const loadedByPart = new Map<number, number>();
+  const etagByPart = new Map<number, string | null>();
+  const emit = () => onProgress?.(aggregateProgress(loadedByPart, file.size));
+
+  let cursor = 0;
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      if (signal?.aborted) throw new UploadCancelledError();
+      const index = cursor++;
+      if (index >= plan.length) return;
+      const part = plan[index];
+      const body = file.slice(part.start, part.end);
+
+      let lastError: unknown = null;
+      for (let attempt = 1; attempt <= MAX_PART_ATTEMPTS; attempt++) {
+        try {
+          const url = await signedUrlFor(part.partNumber);
+          const result = await deps.put({
+            url,
+            body,
+            // Not set for parts: S3 stamps the assembled object with the type
+            // given at CreateMultipartUpload, and the part signature binds only
+            // content-length.
+            onProgress: (loaded) => {
+              loadedByPart.set(part.partNumber, loaded);
+              emit();
+            },
+            signal,
+          });
+          loadedByPart.set(part.partNumber, part.length);
+          etagByPart.set(part.partNumber, result.etag);
+          emit();
+          lastError = null;
+          break;
+        } catch (err) {
+          if (isUploadCancelled(err)) throw err;
+          lastError = err;
+          // The URL may be why this failed (an expired presign answers 403), so
+          // discard it and let the next attempt mint a fresh one. Only when the
+          // session can re-sign — otherwise the create-time URL is all there is.
+          if (session.signParts) signedByPart.delete(part.partNumber);
+          // A retry re-sends this part from byte zero, so its counter has to go
+          // back to zero too — otherwise the aggregate would count the failed
+          // attempt's bytes and the bar would run ahead of reality.
+          loadedByPart.set(part.partNumber, 0);
+          emit();
+        }
+      }
+      if (lastError) throw lastError;
+    }
+  };
+
+  try {
+    await Promise.all(
+      Array.from({ length: Math.min(MAX_CONCURRENT_PARTS, plan.length) }, () => worker()),
+    );
+  } catch (err) {
+    await abort();
+    throw err;
+  }
+
+  if (signal?.aborted) {
+    await abort();
+    throw new UploadCancelledError();
+  }
+
+  // Ascending part order — S3 rejects an out-of-order part list, and these
+  // finished in whatever order the concurrent workers happened to complete.
+  const completedParts = [...etagByPart.entries()]
+    .map(([partNumber, etag]) => ({ partNumber, etag }))
+    .sort((a, b) => a.partNumber - b.partNumber);
+
+  // The signal is passed so a cancel lands DURING finalization too. Without it
+  // the check above was the last cancellation point, leaving a window where
+  // clicking X still produced a finished object.
+  try {
+    await session.complete(completedParts, signal);
+  } catch (err) {
+    // Two cases arrive here and both need cleanup. A rejected request may be an
+    // abort (the completion could ALREADY have been applied server-side before
+    // the connection dropped), and a non-ok response means the object was not
+    // assembled but the parts still bill. The complete route aborts on its own
+    // failures, but a network error never reaches that path — abort from here
+    // too. Abort is idempotent, so doing it twice is harmless.
+    await abort();
+    if (signal?.aborted || (err as { name?: string })?.name === "AbortError") {
+      throw new UploadCancelledError();
+    }
+    throw err;
+  }
+
+  // Completion won the race against the cancel. The object now EXISTS, so the
+  // cleanup verb is no longer `AbortMultipartUpload` — that returns
+  // `NoSuchUpload` on a finished upload and frees nothing. The abort endpoint
+  // handles this by falling back to deleting the object; calling it here is
+  // what triggers that path. Skipping it would leave a full object billing
+  // indefinitely with nothing pointing at it, and the bucket's
+  // incomplete-upload lifecycle rule would never reap it.
+  if (signal?.aborted) {
+    await abort();
+    throw new UploadCancelledError();
+  }
+
+  onProgress?.(100);
+}

@@ -12,7 +12,9 @@ import {
   MAX_CONCURRENT_PARTS,
   MAX_PART_ATTEMPTS,
   MULTIPART_THRESHOLD_BYTES,
+  PART_COUNT_TARGET,
   S3_MAX_PARTS,
+  S3_MAX_PART_SIZE,
   S3_MIN_PART_SIZE,
   TARGET_PART_SIZE_BYTES,
   aggregateProgress,
@@ -20,8 +22,10 @@ import {
   planParts,
   shouldUseMultipart,
 } from "@/lib/upload/part-plan";
+import { MAX_LESSON_VIDEO_BYTES } from "@/lib/community/lesson-upload-limits";
 
 const MiB = 1024 * 1024;
+const GiB = 1024 * MiB;
 
 describe("multipart threshold selection", () => {
   it("keeps small files on the existing single PUT", () => {
@@ -54,7 +58,7 @@ describe("multipart threshold selection", () => {
 });
 
 describe("choosePartSize", () => {
-  it("uses the 16 MiB target for anything within the 500 MB upload cap", () => {
+  it("uses the 16 MiB target for anything within the 500 MB video cap", () => {
     expect(choosePartSize(20 * MiB)).toBe(16 * MiB);
     expect(choosePartSize(222 * MiB)).toBe(16 * MiB);
     expect(choosePartSize(500 * 1024 * 1024)).toBe(16 * MiB);
@@ -66,17 +70,106 @@ describe("choosePartSize", () => {
     expect(parts.length).toBeLessThanOrEqual(S3_MAX_PARTS);
   });
 
-  it("doubles the part size rather than minting an illegal plan if the cap ever rises", () => {
-    // Beyond 10,000 x 16 MiB the target would exceed S3's part limit.
-    const huge = S3_MAX_PARTS * 16 * MiB + 1;
+  it("holds the target flat right up to where the part count starts to bind", () => {
+    // Below PART_COUNT_TARGET x TARGET the even split is smaller than the
+    // target, so the target wins and NOTHING about the existing video path
+    // changes. That boundary is 2,000 x 16 MiB = 31.25 GiB.
+    const boundary = PART_COUNT_TARGET * TARGET_PART_SIZE_BYTES;
+    expect(boundary).toBe(31.25 * GiB);
+    expect(choosePartSize(boundary)).toBe(TARGET_PART_SIZE_BYTES);
+    expect(choosePartSize(boundary + 1)).toBeGreaterThan(TARGET_PART_SIZE_BYTES);
+  });
+
+  it("scales the part size with the file so the part COUNT stays bounded", () => {
+    // The whole point: a fixed part size either caps the file (16 MiB x 10,000
+    // = 160 GiB) or wastes round-trips on small ones. These three sizes span
+    // the lesson cap and must all land on a legal, sensibly-sized plan.
+    for (const size of [20 * MiB, 5 * GiB, 100 * GiB]) {
+      const partSize = choosePartSize(size);
+      const parts = planParts(size, partSize);
+
+      // Legal by S3's rules, which is what SignatureDoesNotMatch-proofing rests on.
+      expect(parts.length).toBeLessThanOrEqual(S3_MAX_PARTS);
+      expect(partSize).toBeGreaterThanOrEqual(S3_MIN_PART_SIZE);
+      expect(partSize).toBeLessThanOrEqual(S3_MAX_PART_SIZE);
+      // Every part but the last is exactly partSize and so clears the 5 MiB floor.
+      for (const p of parts.slice(0, -1)) {
+        expect(p.length).toBe(partSize);
+        expect(p.length).toBeGreaterThanOrEqual(S3_MIN_PART_SIZE);
+      }
+      // Never wildly more parts than we aim for.
+      expect(parts.length).toBeLessThanOrEqual(PART_COUNT_TARGET);
+      // Whole MiB, so the number is legible on both sides of the wire.
+      expect(partSize % (1024 * 1024)).toBe(0);
+    }
+  });
+
+  it("plans the 5 GB lesson cap as a modest number of target-sized parts", () => {
+    // At the cap the part COUNT is not the binding constraint, so the plan is
+    // simply the 16 MiB target — 320 parts, nowhere near S3's 10,000.
+    const parts = planParts(MAX_LESSON_VIDEO_BYTES);
+    expect(choosePartSize(MAX_LESSON_VIDEO_BYTES)).toBe(TARGET_PART_SIZE_BYTES);
+    expect(parts.length).toBe(320);
+    expect(parts.length * 30).toBeLessThanOrEqual(S3_MAX_PARTS);
+    expect(parts.reduce((sum, p) => sum + p.length, 0)).toBe(MAX_LESSON_VIDEO_BYTES);
+  });
+
+  it("stays correct well ABOVE the current cap — the cap is a cost guard that moves", () => {
+    // The planner must not be tuned to whatever MAX_LESSON_VIDEO_BYTES happens
+    // to be today. Raising the cap must need no change here.
+    for (const size of [10 * GiB, 100 * GiB, 1024 * GiB]) {
+      const partSize = choosePartSize(size);
+      const parts = planParts(size, partSize);
+      expect(parts.length).toBeLessThanOrEqual(S3_MAX_PARTS);
+      expect(parts.length).toBeLessThanOrEqual(PART_COUNT_TARGET);
+      expect(partSize).toBeGreaterThanOrEqual(S3_MIN_PART_SIZE);
+      expect(partSize).toBeLessThanOrEqual(S3_MAX_PART_SIZE);
+      expect(parts.reduce((sum, p) => sum + p.length, 0)).toBe(size);
+    }
+  });
+
+  it("still yields a legal plan far beyond any cap we would ever set", () => {
+    // 10 TiB is ~100x the lesson cap and unreachable through any route; the
+    // planner must stay TOTAL rather than correct-by-coincidence.
+    const huge = 10 * 1024 * GiB;
     const size = choosePartSize(huge);
-    expect(size).toBe(32 * MiB);
     expect(Math.ceil(huge / size)).toBeLessThanOrEqual(S3_MAX_PARTS);
+    expect(size).toBeLessThanOrEqual(S3_MAX_PART_SIZE);
   });
 
   it("rejects a nonsense size instead of returning a plan nobody can upload", () => {
     expect(() => choosePartSize(0)).toThrow(/positive/i);
     expect(() => choosePartSize(-5)).toThrow(/positive/i);
+  });
+
+  it("refuses a size no legal part plan can cover rather than returning one S3 rejects", () => {
+    // Past 10,000 x 5 GiB there is no legal plan at all.
+    expect(() => choosePartSize(S3_MAX_PARTS * S3_MAX_PART_SIZE * 2)).toThrow(/cannot be split/i);
+  });
+});
+
+describe("client/server part-plan agreement", () => {
+  /**
+   * The signing route calls `choosePartSize` then `planParts(size, partSize)`;
+   * the browser calls `planParts(size, partSizeFromTheResponse)`. This asserts
+   * the two derivations are byte-identical across the whole supported range —
+   * a one-byte drift fails EVERY part with SignatureDoesNotMatch, so it is the
+   * single most important property in this module.
+   */
+  it("derives identical byte ranges on both sides across the supported range", () => {
+    for (const size of [17 * MiB, 500 * 1024 * 1024, 5 * GiB, 32 * GiB, 100 * GiB]) {
+      const serverPartSize = choosePartSize(size);
+      const serverPlan = planParts(size, serverPartSize);
+      // The browser is told the part size and re-plans from it.
+      const clientPlan = planParts(size, serverPartSize);
+      expect(clientPlan).toEqual(serverPlan);
+      // And the ranges tile the file exactly, with no gap or overlap.
+      expect(serverPlan[0].start).toBe(0);
+      expect(serverPlan[serverPlan.length - 1].end).toBe(size);
+      for (let i = 1; i < serverPlan.length; i++) {
+        expect(serverPlan[i].start).toBe(serverPlan[i - 1].end);
+      }
+    }
   });
 });
 
