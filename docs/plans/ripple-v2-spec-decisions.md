@@ -28,16 +28,53 @@ Open sub-questions (ask later, do not assume):
 
 ## Q2 — Replenishment and expiry
 
+> ⛔ **REVERSED 2026-07-31. Read the reversal below before the original.**
+
+### Original decision (2026-07-30) — NO LONGER TRUE
+
 > "Monthly allotment + top-ups, unused expire"
 
 - Each plan grants N credits per billing cycle.
 - Top-ups purchasable at any time.
-- **Unused credits expire at cycle end.** No rollover.
+- ~~**Unused credits expire at cycle end.** No rollover.~~
 
-Design consequence: credits do NOT need dated buckets or oldest-first consumption. A
-single balance per cycle is sufficient. This is the cheap option — but note it locks out
-rollover later without a schema change, and it invites end-of-cycle dumping (a burst of
-posting right before reset). Worth a cap or a smoothing rule if that shows up.
+### REVERSAL — credits ROLL OVER (2026-07-31)
+
+Owner, verbatim:
+
+> "the creator should get a certain amount of credits per month, make it rollover,
+> including if they buy additional credits, I change my mind"
+
+- **Nothing expires at a cycle boundary.** The driver GRANTS and sweeps nothing.
+- The monthly allowance is added **on top** of whatever remains.
+- **Purchased credits (`TOPUP`) roll over too** — explicitly included by the owner.
+- Implemented in `e9414e2a`. `expireCycleCredits` was deliberately KEPT but removed
+  from the automatic boundary path: the `CreditCycleEvent` idempotency guard matters
+  MORE under rollover (a double-grant is now permanent, compounding free money rather
+  than something the next expiry washes away), and zeroing a balance is still a real
+  support action for fraud/closure. A test named "THE REVERSAL SENTINEL" fails if any
+  expiry is wired back into a boundary run.
+- User-facing copy corrected in `8af76811` — the balance card had been telling creators
+  the exact opposite of what the engine does.
+
+**Consequences the original design did not have, now live:**
+
+1. **Unbounded liability.** A MAX creator banking 500/mo for a year holds 6,000 credits
+   spendable in one burst, each one a real cost. No cap is implemented — owner asked for
+   rollover, full stop. A cap would slot into `rollUserCycle` AFTER the grant as a
+   compensating `ADJUSTMENT` under its own `CreditCycleEvent` kind (never by shrinking
+   the grant — `lifetimeGrantedCredits` would lie — and never by writing `balanceCredits`
+   directly, which kills reconciliation).
+2. **A banked balance survives lapse and resubscribe.** Cancel holding 100, return a year
+   later, they are still there and spendable at that day's COGS. Unreachable under expiry.
+   While lapsed they are dormant, not spendable (`debitCredits` short-circuits on a
+   non-metered plan) — and there is no UI saying so.
+3. The original "no dated buckets needed" note still holds *today*, because nothing
+   expires so consumption order never matters. It stops holding the moment a cap or an
+   inactivity expiry is added — both need to answer *which* credits die first, which is
+   the dated-bucket schema change the original decision was trying to avoid.
+
+End-of-cycle dumping is no longer a concern: there is no reset to dump before.
 
 ## Q3 — Debit timing
 
