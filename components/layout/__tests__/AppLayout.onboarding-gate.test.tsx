@@ -308,17 +308,35 @@ describe("AppLayout — onboarding-completion bounce", () => {
       expect(push).not.toHaveBeenCalledWith("/onboarding/brand");
     });
 
-    it("does NOT redirect a BRAND on plan=ADMIN — the billing tier alone is enough", async () => {
+    /**
+     * INVERTED after a stop-gate review. The first version of this test
+     * asserted plan="ADMIN" alone opened the gate. That was wrong.
+     *
+     * plan="ADMIN" is the "admin-override sentinel" (lib/trial-gate.ts:46) — a
+     * COMP. It is how an operator hands a partner, friend or test user a free
+     * unlimited account, and it confers no admin powers whatsoever: admin
+     * access is granted by adminRole (app/api/admin/route.ts:5), and the two
+     * are independent fields on the admin PATCH.
+     *
+     * So a comped brand is an ORDINARY USER who still needs to be onboarded.
+     * Letting the comp skip setup would leave them in a half-configured
+     * account, which is the opposite of the favour the comp was meant to be.
+     */
+    it("DOES redirect a comped brand (plan=ADMIN, adminRole=USER) — a comp is not a role", async () => {
       currentPathname.value = "/brand/dashboard";
       useSession.mockReturnValue(brandSession);
       (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
-        jsonRes({ onboardingCompleted: false, role: "BRAND", plan: "ADMIN" }),
+        jsonRes({
+          onboardingCompleted: false,
+          role: "BRAND",
+          plan: "ADMIN",
+          adminRole: "USER",
+        }),
       );
 
       render(<AppLayout>content</AppLayout>);
 
-      await waitFor(() => expect(global.fetch).toHaveBeenCalledWith("/api/user/profile"));
-      expect(push).not.toHaveBeenCalledWith("/onboarding/brand");
+      await waitFor(() => expect(push).toHaveBeenCalledWith("/onboarding/brand"));
     });
 
     it("does NOT silently mark onboarding complete — revoking admin must restore the gate", async () => {
