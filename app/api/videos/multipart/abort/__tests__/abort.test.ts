@@ -30,6 +30,22 @@ vi.mock("@/lib/storage", () => ({
   deleteStorageObject: (...args: unknown[]) => deleteStorageObjectMock(...args),
   objectExists: (...args: unknown[]) => objectExistsMock(...args),
   listMultipartParts: (...args: unknown[]) => listMultipartPartsMock(...args),
+  // The real predicate, not a stub: it moved into `lib/storage` so the lesson
+  // abort route could share it, and the completed-upload race below turns on
+  // classifying `NoSuchUpload` correctly. A mock that got this wrong would
+  // make these tests pass while the route leaked billable objects.
+  isNoSuchUploadError: (err: unknown) => {
+    const e = err as {
+      name?: string;
+      Code?: string;
+      $metadata?: { httpStatusCode?: number };
+    } | null;
+    return (
+      e?.name === "NoSuchUpload" ||
+      e?.Code === "NoSuchUpload" ||
+      e?.$metadata?.httpStatusCode === 404
+    );
+  },
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {

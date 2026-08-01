@@ -1,11 +1,19 @@
 /**
  * Task #131 — POST /api/community/courses/lessons/[id]/upload-url never had
  * a server-side size cap. This adds optional `sizeBytes` bound to per-kind
- * caps (500 MB video / 25 MB PDF, both marked UNCONFIRMED in source — need
- * an owner decision) and binds it into the S3 signature when supplied.
+ * caps and binds it into the S3 signature when supplied.
+ *
+ * The caps now live in `lib/community/lesson-upload-limits` and are SHARED with
+ * the multipart routes, so this file asserts against those constants rather
+ * than against literals — the point of the shared module is that a cap cannot
+ * change on one upload path and not the other.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+import {
+  MAX_LESSON_PDF_BYTES,
+  MAX_LESSON_VIDEO_BYTES,
+} from "@/lib/community/lesson-upload-limits";
 
 const requireOrgLeaderMock = vi.fn();
 const findOwnedLessonMock = vi.fn();
@@ -40,7 +48,7 @@ beforeEach(() => {
 });
 
 describe("POST .../upload-url binds sizeBytes into the signature", () => {
-  it("binds sizeBytes for a video within the 500 MB cap", async () => {
+  it("binds sizeBytes for a video within the cap", async () => {
     const res = await POST(
       req({ contentType: "video/mp4", sizeBytes: 100_000_000 }),
       ctx(),
@@ -50,9 +58,21 @@ describe("POST .../upload-url binds sizeBytes into the signature", () => {
     expect(contentLength).toBe(100_000_000);
   });
 
-  it("rejects a video over the 500 MB cap before signing", async () => {
+  it("no longer rejects a video at the old 500 MB limit", async () => {
+    // The cap moved to MAX_LESSON_VIDEO_BYTES so lessons can carry real course
+    // recordings. Sizes past this route's practical range go to multipart, but
+    // the CAP is a property of the lesson, not of the transport, so it is the
+    // same number on both paths.
     const res = await POST(
       req({ contentType: "video/mp4", sizeBytes: 501 * 1024 * 1024 }),
+      ctx(),
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it("rejects a video over the shared video cap before signing", async () => {
+    const res = await POST(
+      req({ contentType: "video/mp4", sizeBytes: MAX_LESSON_VIDEO_BYTES + 1 }),
       ctx(),
     );
     expect(res.status).toBe(413);
@@ -60,8 +80,9 @@ describe("POST .../upload-url binds sizeBytes into the signature", () => {
   });
 
   it("rejects a PDF over the 25 MB cap before signing (video cap would have allowed it)", async () => {
+    expect(MAX_LESSON_PDF_BYTES).toBe(25 * 1024 * 1024);
     const res = await POST(
-      req({ contentType: "application/pdf", sizeBytes: 26 * 1024 * 1024 }),
+      req({ contentType: "application/pdf", sizeBytes: MAX_LESSON_PDF_BYTES + 1 }),
       ctx(),
     );
     expect(res.status).toBe(413);

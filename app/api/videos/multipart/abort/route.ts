@@ -25,6 +25,7 @@ import { requireSession } from "@/lib/session";
 import {
   abortMultipartUpload,
   deleteStorageObject,
+  isNoSuchUploadError,
   listMultipartParts,
   objectExists,
 } from "@/lib/storage";
@@ -35,28 +36,6 @@ const schema = z.object({
   videoId: z.string().min(1),
   uploadId: z.string().min(1),
 });
-
-/**
- * True when S3 says the multipart upload no longer exists — it either already
- * completed (the race this route has to survive) or was already aborted.
- *
- * Matched on `name`/`Code` rather than the message: the AWS SDK v3 surfaces
- * this as a `NoSuchUpload` service exception, and the human-readable message
- * is not part of the contract. `$metadata.httpStatusCode === 404` is the
- * belt-and-braces arm for a transport that loses the code.
- */
-function isNoSuchUploadError(err: unknown): boolean {
-  const e = err as {
-    name?: string;
-    Code?: string;
-    $metadata?: { httpStatusCode?: number };
-  } | null;
-  return (
-    e?.name === "NoSuchUpload" ||
-    e?.Code === "NoSuchUpload" ||
-    e?.$metadata?.httpStatusCode === 404
-  );
-}
 
 async function postHandler(req: NextRequest) {
   const { userId, error } = await requireSession();

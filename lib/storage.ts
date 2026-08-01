@@ -340,6 +340,33 @@ export async function completeMultipartUpload(
  * for aborts that never arrive at all — a closed laptop lid, a crashed tab, a
  * lost network. Code can only abort when code still runs.
  */
+/**
+ * True when S3 says a multipart upload no longer exists — it either already
+ * completed (the race every abort path has to survive) or was already aborted.
+ *
+ * Matched on `name`/`Code` rather than the message: the AWS SDK v3 surfaces
+ * this as a `NoSuchUpload` service exception, and the human-readable message is
+ * not part of the contract. `$metadata.httpStatusCode === 404` is the
+ * belt-and-braces arm for a transport that loses the code.
+ *
+ * Lives here, next to the abort verb, because EVERY abort route needs it and a
+ * second private copy would be free to drift. Getting this predicate wrong in
+ * one place means either a spurious 500 on a benign double-cancel, or — far
+ * worse — a completed object that is never cleaned up and bills forever.
+ */
+export function isNoSuchUploadError(err: unknown): boolean {
+  const e = err as {
+    name?: string;
+    Code?: string;
+    $metadata?: { httpStatusCode?: number };
+  } | null;
+  return (
+    e?.name === "NoSuchUpload" ||
+    e?.Code === "NoSuchUpload" ||
+    e?.$metadata?.httpStatusCode === 404
+  );
+}
+
 export async function abortMultipartUpload(
   path: string,
   uploadId: string,

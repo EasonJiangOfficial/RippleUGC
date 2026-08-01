@@ -2,21 +2,33 @@
 
 /**
  * Community leader Course builder. Create courses → modules → lessons,
- * publish, and fill each lesson's independent content slots (signed Supabase
- * upload for video/PDF, inline textarea for text). Editorial/flat styling.
+ * publish, and fill each lesson's independent content slots (signed S3 upload
+ * for video/PDF, inline textarea for text). Editorial/flat styling.
  * Backed by /api/community/courses/*.
+ *
+ * Video/PDF uploads go through `lib/upload/lesson-upload`, which picks a single
+ * presigned PUT or concurrent S3 multipart by size — so a lesson can carry a
+ * file far past the 5 GB ceiling one PUT is capped at, with real progress and a
+ * real cancel. (Storage has been S3, not Supabase, for a long time; this
+ * docblock said otherwise.)
  *
  * MULTI-FORMAT (owner 2026-07-24): a lesson is no longer ONE of video/PDF/
  * text — it may carry any combination of the three. `contentType` is gone;
  * presence is derived server-side and projected as hasVideo/hasPdf/hasText.
  */
 import { useCallback, useEffect, useState } from "react";
-import { GraduationCap, Plus, Trash2, Upload, Loader2, Eye, EyeOff, Pencil } from "lucide-react";
+import { GraduationCap, Plus, Trash2, Loader2, Eye, EyeOff, Pencil } from "lucide-react";
 import {
   OrgResourcePicker,
   useOrgResourceCatalog,
   type OrgResourceOpt,
 } from "@/components/org/OrgResourcePicker";
+import {
+  LessonAttachmentSlot,
+  type UploadProgress,
+} from "@/components/community/LessonAttachmentSlot";
+import { uploadLessonFile } from "@/lib/upload/lesson-upload";
+import { isUploadCancelled } from "@/lib/upload/multipart-upload";
 
 interface Resource {
   label: string;
@@ -358,8 +370,11 @@ function LessonRow({
   onChange: () => void;
   resourceCatalog: OrgResourceOpt[];
 }) {
-  const [uploadingVideo, setUploadingVideo] = useState(false);
-  const [uploadingPdf, setUploadingPdf] = useState(false);
+  // An in-flight upload, or null. Carries the live percentage AND the
+  // controller that cancels it — a multi-GB upload with no feedback and no way
+  // out is unusable, and both facts belong to the same moment.
+  const [videoUpload, setVideoUpload] = useState<UploadProgress>(null);
+  const [pdfUpload, setPdfUpload] = useState<UploadProgress>(null);
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(lesson.title);
   const [desc, setDesc] = useState(lesson.description ?? "");
@@ -415,27 +430,26 @@ function LessonRow({
     setError(null);
   }
 
-  // Upload a video or PDF: signed PUT to Supabase, then PATCH the matching
-  // path. The two slots are fully independent — uploading one never touches
-  // the other, and neither sends the retired `contentType` discriminator.
+  // Upload a video or PDF to S3, then PATCH the matching path onto the lesson.
+  // The two slots are fully independent — uploading one never touches the
+  // other, and neither sends the retired `contentType` discriminator.
+  //
+  // `uploadLessonFile` picks the transport by size: a small file takes the
+  // single presigned PUT this always used, while anything larger goes through
+  // concurrent S3 multipart. That is what lets a lesson carry a file far past
+  // the 5 GB ceiling a single PUT is capped at, and it is also where the
+  // progress and cancel below come from — the old plain `fetch` PUT could
+  // report neither.
   async function uploadFile(file: File, kind: "video" | "pdf") {
-    const setUploading = kind === "video" ? setUploadingVideo : setUploadingPdf;
-    setUploading(true);
+    const setUpload = kind === "video" ? setVideoUpload : setPdfUpload;
+    const controller = new AbortController();
+    setUpload({ pct: 0, controller });
     setError(null);
     try {
-      const ext = file.name.split(".").pop()?.toLowerCase();
-      const fallbackType = kind === "pdf" ? "application/pdf" : "video/mp4";
-      const { uploadUrl, path } = await api(
-        `/api/community/courses/lessons/${lesson.id}/upload-url`,
-        "POST",
-        { contentType: file.type || fallbackType, ext, sizeBytes: file.size },
-      );
-      const put = await fetch(uploadUrl, {
-        method: "PUT",
-        body: file,
-        headers: { "Content-Type": file.type || fallbackType },
+      const { path } = await uploadLessonFile(lesson.id, file, kind, {
+        signal: controller.signal,
+        onProgress: (pct) => setUpload((s) => (s ? { ...s, pct } : s)),
       });
-      if (!put.ok) throw new Error("Upload failed");
       if (kind === "video") {
         const durationSec = await readDuration(file).catch(() => null);
         await api(`/api/community/courses/lessons/${lesson.id}`, "PATCH", {
@@ -447,9 +461,14 @@ function LessonRow({
       }
       onChange();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Upload failed");
+      // A cancel is the user getting what they asked for, not a failure. The
+      // uploader has already aborted the multipart upload server-side by the
+      // time this lands, so there is nothing to report and nothing to clean up.
+      if (!isUploadCancelled(e)) {
+        setError(e instanceof Error ? e.message : "Upload failed");
+      }
     } finally {
-      setUploading(false);
+      setUpload(null);
     }
   }
 
@@ -585,67 +604,27 @@ function LessonRow({
           its own (never a mutually-exclusive switch). ALWAYS visible, even
           while editing title/description/text (see note above). */}
       <div className="flex flex-wrap items-center gap-2">
-        <div className="inline-flex items-center gap-1.5 rounded-lg surface-card px-2 py-1 text-[11px]">
-          <span className="font-medium text-themed-muted">{lesson.hasVideo ? "Video ✓" : "No video"}</span>
-          <label className="inline-flex cursor-pointer items-center gap-1 text-themed-muted hover:text-themed">
-            {uploadingVideo ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Upload className="h-3.5 w-3.5" />
-            )}
-            {lesson.hasVideo ? "Replace" : "Upload"}
-            <input
-              type="file"
-              accept="video/*"
-              className="hidden"
-              disabled={uploadingVideo}
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void uploadFile(f, "video");
-              }}
-            />
-          </label>
-          {lesson.hasVideo && (
-            <button
-              onClick={() => void removeVideo()}
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center -my-2 rounded text-red-400/70 hover:text-red-400 focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]/40"
-              aria-label="Remove video"
-            >
-              <Trash2 className="h-3 w-3" />
-            </button>
-          )}
-        </div>
+        <LessonAttachmentSlot
+          kind="video"
+          label="Video"
+          noun="video"
+          accept="video/*"
+          filled={lesson.hasVideo}
+          upload={videoUpload}
+          onPick={(f) => void uploadFile(f, "video")}
+          onRemove={() => void removeVideo()}
+        />
 
-        <div className="inline-flex items-center gap-1.5 rounded-lg surface-card px-2 py-1 text-[11px]">
-          <span className="font-medium text-themed-muted">{lesson.hasPdf ? "PDF ✓" : "No PDF"}</span>
-          <label className="inline-flex cursor-pointer items-center gap-1 text-themed-muted hover:text-themed">
-            {uploadingPdf ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Upload className="h-3.5 w-3.5" />
-            )}
-            {lesson.hasPdf ? "Replace" : "Upload"}
-            <input
-              type="file"
-              accept="application/pdf"
-              className="hidden"
-              disabled={uploadingPdf}
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void uploadFile(f, "pdf");
-              }}
-            />
-          </label>
-          {lesson.hasPdf && (
-            <button
-              onClick={() => void removePdf()}
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center -my-2 rounded text-red-400/70 hover:text-red-400 focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]/40"
-              aria-label="Remove PDF"
-            >
-              <Trash2 className="h-3 w-3" />
-            </button>
-          )}
-        </div>
+        <LessonAttachmentSlot
+          kind="pdf"
+          label="PDF"
+          noun="PDF"
+          accept="application/pdf"
+          filled={lesson.hasPdf}
+          upload={pdfUpload}
+          onPick={(f) => void uploadFile(f, "pdf")}
+          onRemove={() => void removePdf()}
+        />
 
         <div className="inline-flex items-center gap-1.5 rounded-lg surface-card px-2 py-1 text-[11px]">
           <span className="font-medium text-themed-muted">{lesson.hasText ? "Text ✓" : "No text"}</span>
