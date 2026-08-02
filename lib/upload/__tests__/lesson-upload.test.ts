@@ -497,3 +497,54 @@ describe("failure handling", () => {
     expect(body.parts.every((p) => p.etag === null)).toBe(true);
   });
 });
+
+describe("finalization is visible — the 'stuck at 100%' report", () => {
+  /**
+   * Byte progress reaches 100 when the last part leaves the browser, but the
+   * upload is NOT done: CompleteMultipartUpload still assembles every part
+   * server-side, which on a multi-GB file takes real time. With only
+   * `onProgress`, a caller can show nothing but "100%" through that window, so
+   * a slow finalize and a dead one look identical — exactly how a 2 GB upload
+   * was reported as stuck.
+   *
+   * `onFinalizing` must fire AFTER the last byte and BEFORE complete resolves.
+   */
+  it("fires onFinalizing after the last part and before complete finishes", async () => {
+    const size = 40 * MiB;
+    const f = makeFetch({ size });
+    const order: string[] = [];
+
+    const fetchSpy = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).endsWith("/multipart/complete")) order.push("complete");
+      return (f.fetch as unknown as typeof fetch)(url, init);
+    }) as unknown as typeof fetch;
+
+    await uploadLessonFile(LESSON, fakeFile(size), "video", {
+      onFinalizing: () => order.push("finalizing"),
+    }, { fetch: fetchSpy, put: okPut() });
+
+    expect(order).toEqual(["finalizing", "complete"]);
+  });
+
+  it("does not fire onFinalizing when the upload is cancelled before the last part", async () => {
+    const size = 40 * MiB;
+    const controller = new AbortController();
+    const f = makeFetch({ size });
+    const onFinalizing = vi.fn();
+
+    await expect(
+      uploadLessonFile(LESSON, fakeFile(size), "video", {
+        signal: controller.signal,
+        onFinalizing,
+      }, {
+        fetch: f.fetch,
+        put: async () => {
+          controller.abort();
+          throw new UploadCancelledError();
+        },
+      }),
+    ).rejects.toSatisfy(isUploadCancelled);
+
+    expect(onFinalizing).not.toHaveBeenCalled();
+  });
+});

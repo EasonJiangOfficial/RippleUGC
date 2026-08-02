@@ -21,7 +21,20 @@ import { Trash2, Upload, X } from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /** An in-flight attachment upload: how far along, and how to stop it. */
-export type UploadProgress = { pct: number; controller: AbortController } | null;
+export type UploadProgress = {
+  pct: number;
+  controller: AbortController;
+  /**
+   * Every byte is sent and the server is assembling the parts.
+   *
+   * Byte progress reaches 100% when the last part leaves the browser, but
+   * `CompleteMultipartUpload` still has to stitch a multi-GB file together.
+   * Without this the pill sits at "100%" through that window, so a slow
+   * finalize is indistinguishable from a dead one — which is how a 2 GB upload
+   * got reported as "stuck at 100%".
+   */
+  finalizing?: boolean;
+} | null;
 
 export interface LessonAttachmentSlotProps {
   kind: "video" | "pdf";
@@ -71,7 +84,7 @@ export function LessonAttachmentSlot({
         <span
           role="progressbar"
           aria-label={`${label} upload progress`}
-          aria-valuenow={upload.pct}
+          aria-valuenow={upload.finalizing ? 100 : upload.pct}
           aria-valuemin={0}
           aria-valuemax={100}
           className="h-1.5 w-20 overflow-hidden rounded-full bg-black/10 dark:bg-white/15"
@@ -81,7 +94,12 @@ export function LessonAttachmentSlot({
             style={{ width: `${upload.pct}%` }}
           />
         </span>
-        <span className="w-8 text-right tabular-nums text-themed-muted">{upload.pct}%</span>
+        {/* Once finalizing, the percentage is a lie by omission — it has been
+            100 for a while and will not move again. Say what is actually
+            happening instead. */}
+        <span className="text-right tabular-nums text-themed-muted">
+          {upload.finalizing ? "Finishing up…" : `${upload.pct}%`}
+        </span>
         <button
           onClick={() => upload.controller.abort()}
           className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center -my-2 rounded text-themed-muted hover:text-themed focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]/40"

@@ -28,6 +28,13 @@
  * a user action rather than a failure — a cancel that raises an error toast is
  * a bug.
  *
+ * CONCURRENCY IS NOT THIS ENGINE'S TO SPEND ALONE. The number of parts moving
+ * at once is rationed by the shared, document-wide `partBudget` rather than by
+ * this loop, because several uploads can be in flight at once and they all
+ * contend for the same ~6-per-origin socket pool. See
+ * `lib/upload/part-budget.ts` for what went wrong when each upload took the
+ * cap for itself.
+ *
  * The network primitives are injectable (`UploadDeps`) purely so retry,
  * aggregation, ETag, refresh and abort behaviour can be unit-tested without a
  * browser or a live S3.
@@ -39,6 +46,7 @@ import {
   aggregateProgress,
   planParts,
 } from "@/lib/upload/part-plan";
+import { PartBudget, partBudget, type PartSlot } from "@/lib/upload/part-budget";
 
 /** Thrown when the user cancels. NOT an error condition — never toast it. */
 export class UploadCancelledError extends Error {
@@ -75,11 +83,29 @@ export type PutWithProgress = (args: {
 export type UploadDeps = {
   fetch: typeof fetch;
   put: PutWithProgress;
+  /**
+   * The shared ceiling on simultaneous part PUTs, across EVERY upload running
+   * in this document. Defaults to the module-level singleton — which is the
+   * whole point, since the resource it rations (sockets to one origin) is
+   * per-document. Injectable only so a test can watch an isolated budget.
+   */
+  budget: PartBudget;
 };
 
 export type UploadOptions = {
   /** Receives an honest 0-100 of bytes transferred. */
   onProgress?: (percent: number) => void;
+  /**
+   * Fires once, after the LAST BYTE is sent but BEFORE the upload is finished.
+   *
+   * Byte progress hits 100% the moment the final part leaves the browser, but
+   * the upload is not done: `CompleteMultipartUpload` still has to assemble
+   * every part server-side, which on a multi-GB file is not instant. Without
+   * this signal a caller can only show "100%", so a working-but-slow finalize
+   * and a dead one look identical — which is exactly how a 2 GB upload was
+   * reported as "stuck at 100%".
+   */
+  onFinalizing?: () => void;
   signal?: AbortSignal;
 };
 
@@ -165,6 +191,7 @@ export function resolveDeps(deps?: Partial<UploadDeps>): UploadDeps {
   return {
     fetch: deps?.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args)),
     put: deps?.put ?? xhrPut,
+    budget: deps?.budget ?? partBudget,
   };
 }
 
@@ -195,7 +222,7 @@ function batchStartFor(partNumber: number): number {
 export async function runMultipartUpload(
   file: UploadableFile,
   session: MultipartSession,
-  { onProgress, signal }: UploadOptions,
+  { onProgress, onFinalizing, signal }: UploadOptions,
   deps: UploadDeps,
 ): Promise<void> {
   /** Abort is MANDATORY on both cancel and unrecoverable error — the parts
@@ -271,6 +298,11 @@ export async function runMultipartUpload(
   const etagByPart = new Map<number, string | null>();
   const emit = () => onProgress?.(aggregateProgress(loadedByPart, file.size));
 
+  // This upload's share of the process-wide part budget. Every PUT below runs
+  // inside a slot won from it, so N concurrent uploads share one ceiling
+  // instead of each claiming a full one — see `lib/upload/part-budget.ts`.
+  const lane = deps.budget.openLane();
+
   let cursor = 0;
   const worker = async (): Promise<void> => {
     for (;;) {
@@ -282,8 +314,21 @@ export async function runMultipartUpload(
 
       let lastError: unknown = null;
       for (let attempt = 1; attempt <= MAX_PART_ATTEMPTS; attempt++) {
+        // Declared out here so `finally` can release it on EVERY exit from the
+        // attempt — success, failure, retry, or cancel. A slot leaked once
+        // would permanently shrink the budget for every later upload in the tab.
+        let slot: PartSlot | null = null;
         try {
+          // Signing hits OUR origin, not S3's, so it deliberately happens
+          // BEFORE the slot is taken: a worker must not sit on a socket budget
+          // it cannot use while waiting on our API. It also keeps concurrent
+          // workers collapsing onto one aligned signing batch.
           const url = await signedUrlFor(part.partNumber);
+          slot = await lane.acquire(signal);
+          // `acquire` resolves null rather than rejecting when the signal fires
+          // while queued: the waiter is already out of the queue holding
+          // nothing, so the abort is not delayed and no slot is stranded.
+          if (!slot) throw new UploadCancelledError();
           const result = await deps.put({
             url,
             body,
@@ -313,12 +358,18 @@ export async function runMultipartUpload(
           // attempt's bytes and the bar would run ahead of reality.
           loadedByPart.set(part.partNumber, 0);
           emit();
+        } finally {
+          slot?.release();
         }
       }
       if (lastError) throw lastError;
     }
   };
 
+  // Worker COUNT is still capped at the budget: a worker beyond that could
+  // never hold a slot even alone, so it would only add a parked promise. The
+  // real gate on how many of these actually transfer at once is `lane.acquire`,
+  // which is why running four uploads no longer means 20 simultaneous PUTs.
   try {
     await Promise.all(
       Array.from({ length: Math.min(MAX_CONCURRENT_PARTS, plan.length) }, () => worker()),
@@ -332,6 +383,10 @@ export async function runMultipartUpload(
     await abort();
     throw new UploadCancelledError();
   }
+
+  // Every byte is sent; what remains is server-side assembly. Tell the caller
+  // so it can stop showing a bar that has nothing left to fill.
+  onFinalizing?.();
 
   // Ascending part order — S3 rejects an out-of-order part list, and these
   // finished in whatever order the concurrent workers happened to complete.
