@@ -333,6 +333,21 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
         ).not.toBeInTheDocument(),
       { timeout: TEST_CAP_MS + 1_000 },
     );
+
+    // …and it must SAY SO. Clearing the spinner in silence (the original
+    // behaviour) put the page back exactly as it was before the click, with no
+    // account and no explanation — the literal "I pressed connect and nothing
+    // happened" report. The copy must be honest about uncertainty: at the cap
+    // we cannot tell an abandoned connect from a successful one whose opener
+    // COOP severed, so it must NOT assert failure.
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        expect.stringContaining("didn't hear back from Instagram"),
+      ),
+    );
+    const capMessage = toastError.mock.calls.at(-1)![0] as string;
+    expect(capMessage).toContain("refresh this page");
+    expect(capMessage.toLowerCase()).not.toContain("failed");
   });
 
   it("renders the account BEFORE posts finish syncing, then re-fetches until the count lands", async () => {

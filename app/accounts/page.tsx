@@ -28,9 +28,11 @@ import {
   CONNECT_SPINNER_CAP_MS,
   CONNECT_STABLE_COUNT_TARGET,
   CONNECT_STABLE_ZERO_TARGET,
+  connectTimeoutMessage,
   feedPollProgressPct,
   nextStableCount,
   nextStableZeroCount,
+  reportConnectTimeout,
   shouldStopFeedPoll,
 } from "@/lib/oauth-connect-helpers";
 
@@ -574,11 +576,18 @@ export function AccountsContent() {
 
     // Watchdog 2: hard cap on the spinner. If polling hasn't started by
     // CONNECT_SPINNER_CAP_MS, clear loading state so the user is never
-    // trapped in an infinite spinner.
+    // trapped in an infinite spinner — and SAY SO. Clearing the spinner in
+    // silence (the old behaviour) left the page looking exactly like it did
+    // before the click, which is the literal "I pressed connect and nothing
+    // happened" report. The copy is deliberately non-committal: at 90s we
+    // cannot tell an abandoned connect from a successful one whose opener was
+    // severed by COOP, so it must not claim the connection failed.
     const cap = window.setTimeout(() => {
       if (!pollingActiveRef.current) {
         setConnectingPlatform(null);
         oauthPendingRef.current = false;
+        reportConnectTimeout(platform);
+        toast.error(connectTimeoutMessage(platform));
       }
     }, CONNECT_SPINNER_CAP_MS);
     connectTimersRef.current.timeouts.push(cap);

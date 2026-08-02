@@ -18,6 +18,7 @@ import { addSeconds } from "date-fns";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
 import { requireSession } from "@/lib/session";
+import { consumeConnectStart } from "@/lib/oauth-connect-start";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
 import { popupCloseOrRedirect, sessionExpiredResponse } from "@/lib/oauth-callback";
 import { logOAuthFailure, branchForReason } from "@/lib/oauth-telemetry";
@@ -260,6 +261,12 @@ async function igCallbackHandler(req: NextRequest): Promise<NextResponse> {
       { returnBase: readWizardReturnCookie(req) ?? undefined },
     );
   }
+
+  // A callback ARRIVED — that alone, regardless of outcome, means the start
+  // was not abandoned. One call site instead of one per terminal branch; a
+  // marker left behind is read by the user's NEXT start as `start_no_callback`
+  // (see lib/oauth-connect-start).
+  await consumeConnectStart(userId!, "INSTAGRAM");
 
   // Defense in depth: only reviewers should land here. USER/ADMIN are
   // routed to /api/oauth/post-for-me/callback at OAuth-start time, but

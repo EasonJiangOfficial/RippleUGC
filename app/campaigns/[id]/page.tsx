@@ -50,9 +50,11 @@ import {
   CONNECT_SPINNER_CAP_MS,
   CONNECT_STABLE_COUNT_TARGET,
   CONNECT_STABLE_ZERO_TARGET,
+  connectTimeoutMessage,
   feedPollProgressPct,
   nextStableCount,
   nextStableZeroCount,
+  reportConnectTimeout,
   shouldStopFeedPoll,
 } from "@/lib/oauth-connect-helpers";
 import {
@@ -814,11 +816,19 @@ export default function CampaignDetailPage() {
     }
 
     // Watchdog 2: hard cap on the spinner so a stuck flow doesn't trap
-    // the user. If polling hasn't started by 90s, clear loading state.
+    // the user. If polling hasn't started by 90s, clear loading state — and
+    // SAY SO. This branch used to be silent, so the panel simply reverted to
+    // "Connect" with no account and no explanation. The copy is deliberately
+    // non-committal: at 90s an abandoned connect and a successful one whose
+    // opener was severed by COOP are indistinguishable from here, so it must
+    // not claim failure. "Refresh" resolves both — the mount-time
+    // sync-from-pfm re-fetch surfaces an account that did connect.
     const cap = window.setTimeout(() => {
       if (!pollingActiveRef.current) {
         setConnectingPlatform(null);
         oauthPendingRef.current = false;
+        reportConnectTimeout(platform);
+        toast.error(connectTimeoutMessage(platform));
       }
     }, CONNECT_SPINNER_CAP_MS);
     connectTimersRef.current.timeouts.push(cap);
