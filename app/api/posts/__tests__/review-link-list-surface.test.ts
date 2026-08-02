@@ -20,6 +20,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+import { plannerLegs } from "@/__tests__/helpers/planner-legs";
 
 const mocks = vi.hoisted(() => ({
   resolveActingUserId: vi.fn(),
@@ -64,6 +65,17 @@ vi.mock("@/lib/review-link/auto-mint", () => ({
 }));
 
 import { GET } from "@/app/api/posts/route";
+
+/**
+ * GET /api/posts issues TWO phase legs (active rows first, terminal rows with
+ * the leftover budget) since 2026-08-02, so a flat `mockResolvedValue` would
+ * hand the same fixture to both legs and every row would appear twice.
+ * `plannerLegs` splits the fixture across the legs the way Postgres would.
+ */
+function setPlannerRows<T>(rows: T[]) {
+  mocks.prisma.scheduledPost.findMany.mockImplementation(plannerLegs(rows));
+}
+
 
 const MEMBER = "member-M";
 const ORG_A = "brand-A";
@@ -131,7 +143,7 @@ beforeEach(() => {
   mocks.prisma.campaign.findMany.mockResolvedValue([
     { id: "campA", userId: MEMBER, brandId: ORG_A, masterCampaignId: null },
   ]);
-  mocks.prisma.scheduledPost.findMany.mockResolvedValue([row()]);
+  setPlannerRows([row()]);
   mocks.prisma.user.findUnique.mockResolvedValue({ reviewLinksDisabled: false });
 });
 
@@ -153,7 +165,7 @@ describe("GET /api/posts — every row with a video carries its link", () => {
 
   it("emits null for a videoless row — nothing to review, nothing to render", async () => {
     asSelf();
-    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+    setPlannerRows([
       row({ videoId: null, video: null, reviewPublicId: null }),
     ]);
 
@@ -169,7 +181,7 @@ describe("GET /api/posts — every row with a video carries its link", () => {
 
   it("emits null for a per-post kill switch, without hiding the row", async () => {
     asSelf();
-    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+    setPlannerRows([
       row({ autoFeedbackOverride: false }),
     ]);
 
@@ -190,7 +202,7 @@ describe("GET /api/posts — every row with a video carries its link", () => {
 
   it("does not read the kill switch when no row has a video", async () => {
     asSelf();
-    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+    setPlannerRows([
       row({ videoId: null, video: null, reviewPublicId: null }),
     ]);
 
@@ -200,7 +212,7 @@ describe("GET /api/posts — every row with a video carries its link", () => {
 
   it("reads the kill switch ONCE for a whole page of rows, not once per row", async () => {
     asSelf();
-    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+    setPlannerRows([
       row({ id: "p1" }),
       row({ id: "p2" }),
       row({ id: "p3" }),

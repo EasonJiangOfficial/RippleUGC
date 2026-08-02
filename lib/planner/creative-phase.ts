@@ -52,6 +52,22 @@ export const ACTIVE_PHASES: ReadonlySet<CreativePhase> = new Set<CreativePhase>(
   "ERROR",
 ]);
 
+/**
+ * The complement of {@link ACTIVE_PHASES}: phases whose work is DONE and which
+ * therefore lose the row-budget fight in `GET /api/posts` (see that route's
+ * two-leg query). DERIVED, never hand-listed, so the two lists cannot drift
+ * apart into a gap that silently swallows rows.
+ *
+ * The route splits on `{ notIn: TERMINAL_PHASES }` / `{ in: TERMINAL_PHASES }`,
+ * which partitions EVERY value: a new phase added to `CREATIVE_PHASES` and
+ * forgotten in `ACTIVE_PHASES` shows up in the terminal (sacrificial) leg
+ * rather than falling out of both, and a legacy value that is in neither list
+ * lands in the active leg — the fail-safe direction, matching
+ * `coerceCreativePhase`'s "never silently drop posts" rule.
+ */
+export const TERMINAL_PHASES: ReadonlyArray<CreativePhase> =
+  CREATIVE_PHASES.filter((phase) => !ACTIVE_PHASES.has(phase));
+
 // ─── Pill styling ───────────────────────────────────────────────────────────
 
 export interface PhasePillStyle {

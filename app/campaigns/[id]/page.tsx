@@ -273,7 +273,15 @@ interface Campaign {
    *  stale/cached payloads → treated as no requirement. */
   requiredPlatforms?: string[];
   connectedAccounts: ConnectedAccount[];
+  /** PAGINATED slice (server `take: 20`) — never count stats off this. */
   scheduledPosts: Post[];
+  /**
+   * Whole-campaign count of really-scheduled posts, from the server's one
+   * shared predicate. Optional so a stale/cached payload from before
+   * 2026-08-02 falls back to the old client-side derivation instead of
+   * rendering 0.
+   */
+  scheduledPostCount?: number;
   _count: { scheduledPosts: number; connectedAccounts: number };
 }
 
@@ -1756,7 +1764,12 @@ export default function CampaignDetailPage() {
 
   // Published = unique videos across all connected platforms (deduplicated via thumbnail matching)
   const publishedCount = campaignVideos.length;
-  const scheduledCount = posts.filter((p) => p.status === "SCHEDULED").length;
+  // `posts` is the server's `take: 20` slice, so deriving the STAT TILE from it
+  // capped the tile at 20 — production 2026-08-02 showed "20" on campaigns with
+  // 67 and 70 actually scheduled. Stats count the whole campaign; only the list
+  // below is paginated. Falls back to the old derivation for a cached payload
+  // that predates `scheduledPostCount`.
+  const scheduledCount = campaign.scheduledPostCount ?? posts.filter((p) => p.status === "SCHEDULED").length;
   const failedCount = posts.filter((p) => p.status === "FAILED").length;
 
   const instagramAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "instagram");

@@ -30,6 +30,9 @@ const mocks = vi.hoisted(() => ({
   resolveActingUserId: vi.fn(),
   prisma: {
     campaign: { findFirst: vi.fn(), findUnique: vi.fn() },
+    // Whole-campaign "Scheduled" stat count (the tile no longer derives it
+    // from the paginated scheduledPosts slice). Resolves 0 by default.
+    scheduledPost: { count: vi.fn().mockResolvedValue(0) },
   },
 }));
 
