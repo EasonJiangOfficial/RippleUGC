@@ -1899,7 +1899,10 @@ export function PostPlannerTable({
       {/* One toolbar line: view switch · search · group · sort · count. */}
       <div className="flex flex-wrap items-center gap-2 sm:gap-3">
         {toolbarLeading}
-        <div className="relative min-w-0 flex-1 sm:max-w-xs">
+        {/* Full-width on its own line below sm. As a flex-1 sibling it lost
+            the width race against the view switch and the two selects and
+            collapsed to zero — an invisible search box, not a narrow one. */}
+        <div className="relative order-last w-full min-w-0 sm:order-none sm:w-auto sm:flex-1 sm:max-w-xs">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-themed-dim" />
           <input
             type="text"
@@ -1910,15 +1913,15 @@ export function PostPlannerTable({
             className="w-full pl-9 pr-3 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-600/40 transition-all"
           />
         </div>
-        <div className="flex items-center gap-1.5 sm:ml-auto">
-          <Layers className="w-4 h-4 text-themed-dim" aria-hidden />
+        <div className="flex min-w-0 items-center gap-1.5 sm:ml-auto">
+          <Layers className="w-4 h-4 shrink-0 text-themed-dim" aria-hidden />
           <select
             value={groupMode}
             onChange={(e) =>
               handleGroupModeChange(e.target.value as PlannerGroupMode)
             }
             aria-label="Group posts"
-            className="rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-blue-600/40 transition-all"
+            className="min-w-0 max-w-[9.5rem] rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-blue-600/40 transition-all"
           >
             {PLANNER_GROUP_MODES.map((m) => (
               <option key={m} value={m}>
@@ -1927,15 +1930,15 @@ export function PostPlannerTable({
             ))}
           </select>
         </div>
-        <div className="flex items-center gap-1.5">
-          <ArrowDownUp className="w-4 h-4 text-themed-dim" aria-hidden />
+        <div className="flex min-w-0 items-center gap-1.5">
+          <ArrowDownUp className="w-4 h-4 shrink-0 text-themed-dim" aria-hidden />
           <select
             value={sortMode}
             onChange={(e) =>
               handleSortModeChange(e.target.value as PlannerSortMode)
             }
             aria-label="Sort posts"
-            className="rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-blue-600/40 transition-all"
+            className="min-w-0 max-w-[9.5rem] rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-blue-600/40 transition-all"
           >
             {PLANNER_SORT_MODES.map((m) => (
               <option key={m} value={m}>
@@ -2419,7 +2422,7 @@ function BrandTable({
               {/* Column headers — match the per-row block grid so labels
                   line up over their cells. The 44px first column aligns
                   with the thumbnail tile inside each block-card. */}
-              <div className="grid grid-cols-[44px_minmax(0,3fr)_minmax(90px,1fr)_minmax(120px,150px)] gap-3 px-3 py-1 text-[10px] uppercase tracking-wider text-themed-dim">
+              <div className="hidden sm:grid grid-cols-[44px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] gap-3 px-3 py-1 text-[10px] uppercase tracking-wider text-themed-dim">
                 <div />
                 <div className="flex items-center gap-1">
                   <TypeIcon className="w-3 h-3" />
@@ -2671,7 +2674,7 @@ function Row({
       data-testid="planner-row"
       onClick={onClick}
       {...rowDragProps}
-      className={`group relative grid grid-cols-[44px_minmax(0,3fr)_minmax(90px,1fr)_minmax(120px,150px)] gap-3 px-3 py-3 text-xs items-center rounded-xl transition-all ${
+      className={`group relative grid grid-cols-[44px_minmax(0,1fr)_auto] gap-x-3 gap-y-2 sm:grid-cols-[44px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] sm:gap-3 px-3 py-3 text-xs items-center rounded-xl transition-all ${
         isPlaceholder
           ? "border border-dashed border-themed/60 bg-transparent hover:bg-black/[0.02] dark:hover:bg-white/[0.04] opacity-70 hover:opacity-100 cursor-pointer"
           : `border border-themed bg-white dark:bg-white/[0.04] hover:shadow-md hover:bg-black/[0.02] dark:hover:bg-white/[0.07] hover:border-themed ${dragEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`
@@ -2714,7 +2717,7 @@ function Row({
           <X className="w-3.5 h-3.5" />
         </button>
       )}
-      <div className="w-11 h-11 rounded-lg overflow-hidden bg-black/5 dark:bg-white/10 flex items-center justify-center shrink-0">
+      <div className="row-span-2 sm:row-span-1 w-11 h-11 rounded-lg overflow-hidden bg-black/5 dark:bg-white/10 flex items-center justify-center shrink-0">
         {post.video?.id ? (
           // Uses the stored JPEG when present; otherwise lazily captures the
           // first frame from the video stream and caches it server-side.
@@ -2729,7 +2732,7 @@ function Row({
         )}
       </div>
 
-      <div role="cell" className="min-w-0">
+      <div role="cell" className="col-span-2 sm:col-span-1 min-w-0">
         <button
           type="button"
           onClick={(e) => {
@@ -2830,6 +2833,7 @@ function Row({
       </div>
 
       <div
+        className="col-start-2 sm:col-start-3 min-w-0"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
@@ -2872,7 +2876,7 @@ function Row({
         ) : null}
       </div>
 
-      <div className="text-themed-muted tabular-nums underline decoration-themed/40 underline-offset-2">
+      <div className="col-start-3 sm:col-start-4 whitespace-nowrap text-right sm:text-left text-themed-muted tabular-nums underline decoration-themed/40 underline-offset-2">
         {formatScheduled(post.scheduledAt)}
       </div>
     </div>

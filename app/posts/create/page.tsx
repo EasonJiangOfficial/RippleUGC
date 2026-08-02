@@ -264,10 +264,6 @@ function AutoPosterPageInner() {
         </div>
       </div>
 
-      {/* Roadmap + to-dos/weekly-goals hub. Fully self-gating (focus mode,
-          org/creator hide prefs) — it renders nothing once onboarding is done. */}
-      <CreatorWorkspaceHub />
-
       {/* ─── Two tabs. Only two. ─────────────────────────────────────────── */}
       <div className="sticky top-0 z-10 -mx-2 px-2 py-2 backdrop-blur-md bg-[var(--background)]/70 border-b border-themed">
         <div
@@ -342,7 +338,17 @@ function AutoPosterPageInner() {
       ) : plannerView === "calendar" ? (
         <div className="space-y-4">
           <PlannerViewToggle value={plannerView} onChange={setPlannerView} />
-          <PostCalendar />
+          {/* PostCalendar's month grid + its footer legend are wider than a
+              390px viewport, and unwrapped they made the PAGE BODY scroll
+              sideways — the legend rendered outside the card, past the edge of
+              the screen. Contain the overflow in its own box instead: the
+              calendar scrolls, the page does not. The component itself is
+              untouched (it is shared with other surfaces). */}
+          <div className="-mx-2 overflow-x-auto px-2">
+            <div className="min-w-[22rem]">
+              <PostCalendar />
+            </div>
+          </div>
         </div>
       ) : (
         <div data-tutorial="post-planner">
@@ -362,6 +368,21 @@ function AutoPosterPageInner() {
           />
         </div>
       )}
+
+      {/* Roadmap + to-dos/weekly-goals hub — BELOW the Planner, and ONLY on
+          the Planner tab.
+          It used to sit between the header and the tabs. Seen rendered, that
+          was the old problem wearing new clothes: for a fully-onboarded
+          creator the hub is ~600px of to-do and progress-log chrome, so the
+          Post/Plan choice — the primary action this redesign exists to
+          surface — started below the fold on desktop AND mobile. §1's third
+          mechanism was "the primary action is missing… the user must scroll";
+          shipping a version where you scroll past a to-do list to reach it
+          would have re-created that with extra steps.
+          It stays on the Planner tab (still fully self-gating: focus mode and
+          the org/creator hide prefs are its own), because that is the working
+          surface where a to-do list belongs. */}
+      {activeTab === "planner" && <CreatorWorkspaceHub />}
 
       {/* Row slide-out — everything that left the table (platforms, reference,
           per-platform settings) is adjustable in here. */}

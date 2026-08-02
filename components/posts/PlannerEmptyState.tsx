@@ -173,8 +173,13 @@ export function TrendingInspirationStrip() {
         Need an idea? Here&apos;s what&apos;s moving right now.
       </p>
 
+      {/* Width-capped ON PURPOSE. A 9:16 tile in a full-width 4-up grid is
+          ~550px tall at 1440px, which turns a "need an idea?" nudge into the
+          largest thing on the page — the opposite of a strip, and the opposite
+          of what an empty state should weigh. Capping the GRID (not the page)
+          keeps the tiles ~200px tall at every breakpoint. */}
       {items.length > 0 && (
-        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="mx-auto mt-5 grid max-w-xl grid-cols-2 gap-3 sm:grid-cols-4">
           {items.map((item) => {
             // Routes through the SELF-HEALING proxy so an expired IG/TikTok CDN
             // URL is recovered rather than rendering a blank tile. Null when

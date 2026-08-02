@@ -188,10 +188,21 @@ export interface AccountsContentProps {
    * and destroy the host page's tab/modal state. The HOST decides.
    */
   readonly returnPath?: string;
+  /**
+   * Suppress this component's own `<h1>Connected Accounts</h1>` + subtitle.
+   *
+   * As a ROUTE it needed a page heading. As a modal body it does not: the
+   * modal's own "Your accounts" title already says what this is, and rendering
+   * both stacks two headings and two descriptions of the same thing — the
+   * exact redundancy this redesign exists to remove. The connect buttons that
+   * shared that header row stay put.
+   */
+  readonly hideHeading?: boolean;
 }
 
 export function AccountsContent({
   returnPath = ACCOUNTS_SURFACE_PATH,
+  hideHeading = false,
 }: AccountsContentProps = {}) {
   const searchParams = useSearchParams();
   const [accounts, setAccounts] = useState<ConnectedAccount[]>([]);
@@ -890,15 +901,21 @@ export function AccountsContent({
 
   return (
     <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-themed">
-            Connected Accounts
-          </h1>
-          <p className="mt-2 text-themed-muted">
-            Manage your connected social channels and schedule posts.
-          </p>
-        </div>
+      <div
+        className={`flex flex-col gap-4 sm:flex-row sm:items-center ${
+          hideHeading ? "sm:justify-start" : "sm:justify-between"
+        }`}
+      >
+        {!hideHeading && (
+          <div>
+            <h1 className="text-2xl font-bold text-themed">
+              Connected Accounts
+            </h1>
+            <p className="mt-2 text-themed-muted">
+              Manage your connected social channels and schedule posts.
+            </p>
+          </div>
+        )}
         <div className="flex flex-wrap gap-3">
           {/* (hidden: auto-warmup feature disabled in UI — "Link Accounts to
               Auto Warmup" CTA + its Pro-gate toast removed. The

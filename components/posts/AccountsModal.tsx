@@ -67,7 +67,7 @@ export function AccountsModal({
       <div className="max-h-[75vh] overflow-y-auto pr-1">
         {unlocked ? (
           <div className="space-y-6">
-            <AccountsContent returnPath={ACCOUNTS_SURFACE_PATH} />
+            <AccountsContent returnPath={ACCOUNTS_SURFACE_PATH} hideHeading />
 
             {/* ── Posting source ─────────────────────────────────────────
                 Collapsed by default. It is an ops feature, and the point of

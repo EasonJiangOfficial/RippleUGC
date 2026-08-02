@@ -1010,17 +1010,24 @@ function PlatformsStep({
               ? "Create a campaign first, then connect an account to it."
               : campaignId
                 ? "No live accounts on this campaign yet."
-                : "Pick a campaign to see its accounts."}
+                : "Pick a campaign above to see its accounts."}
           </p>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            className="mt-3"
-            onClick={onConnectAccounts}
-          >
-            Connect an account
-          </Button>
+          {/* Offer "Connect an account" ONLY when connecting one is actually
+              the fix. When the list is empty merely because no campaign is
+              selected yet, the creator may well have three live accounts —
+              telling them to connect another is a false affordance, and
+              removing those is half of what this redesign is for (§2.1). */}
+          {(campaigns.length === 0 || campaignId) && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="mt-3"
+              onClick={onConnectAccounts}
+            >
+              Connect an account
+            </Button>
+          )}
         </div>
       ) : (
         <div className="space-y-2">
