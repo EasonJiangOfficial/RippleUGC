@@ -51,6 +51,7 @@ import {
 } from "@/lib/community/session-scope";
 import { Prisma } from "@prisma/client";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import { reallyScheduledWhere } from "@/lib/posts/really-scheduled-where";
 import { toNum, toNumOrNull } from "@/lib/money";
 import {
   calcSnapshotDashboardEarnings,
@@ -292,8 +293,11 @@ export async function GET(_req: NextRequest) {
       },
     }),
 
+    // Dashboard "Scheduled" tile. Same shared "really scheduled" definition
+    // the planner badge and the campaign cards use — one rule, one place
+    // (lib/posts/really-scheduled-where.ts).
     prisma.scheduledPost.count({
-      where: { userId: userId!, status: "SCHEDULED", ...scopedScheduledWhere },
+      where: reallyScheduledWhere({ userId: userId!, ...scopedScheduledWhere }),
     }),
 
     prisma.scheduledPost.count({
@@ -409,7 +413,9 @@ export async function GET(_req: NextRequest) {
         },
         _count: {
           select: {
-            scheduledPosts: { where: { status: "SCHEDULED" } },
+            // Dashboard campaign cards — same shared predicate as the
+            // campaigns-list card so the two screens can't disagree.
+            scheduledPosts: { where: reallyScheduledWhere() },
           },
         },
       },

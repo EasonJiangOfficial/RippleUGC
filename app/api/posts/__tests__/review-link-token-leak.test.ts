@@ -24,6 +24,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+import { plannerLegs } from "@/__tests__/helpers/planner-legs";
 
 const mocks = vi.hoisted(() => ({
   resolveActingUserId: vi.fn(),
@@ -70,6 +71,17 @@ vi.mock("@/lib/review-link/auto-mint", () => ({
 
 import { GET } from "@/app/api/posts/route";
 
+/**
+ * GET /api/posts issues TWO phase legs (active rows first, terminal rows with
+ * the leftover budget) since 2026-08-02, so a flat `mockResolvedValue` would
+ * hand the same fixture to both legs and every row would appear twice.
+ * `plannerLegs` splits the fixture across the legs the way Postgres would.
+ */
+function setPlannerRows<T>(rows: T[]) {
+  mocks.prisma.scheduledPost.findMany.mockImplementation(plannerLegs(rows));
+}
+
+
 const MEMBER = "member-M";
 const ORG_A = "brand-A";
 const LIVE_TOKEN = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
@@ -109,7 +121,7 @@ beforeEach(() => {
   mocks.prisma.campaign.findMany.mockResolvedValue([
     { id: "campA", userId: MEMBER, brandId: ORG_A, masterCampaignId: null },
   ]);
-  mocks.prisma.scheduledPost.findMany.mockResolvedValue([rowWithLiveLink()]);
+  setPlannerRows([rowWithLiveLink()]);
   mocks.prisma.user.findUnique.mockResolvedValue({ reviewLinksDisabled: false });
 });
 

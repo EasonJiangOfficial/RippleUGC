@@ -27,6 +27,7 @@ import {
 } from "@/lib/pay-validation";
 import { syncDriveCustomTimesForCampaigns } from "@/lib/drive/custom-times";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
+import { reallyScheduledWhere } from "@/lib/posts/really-scheduled-where";
 import {
   buildReviewLinkSurface,
   REVIEW_LINK_RAW_COLUMNS,
@@ -265,6 +266,22 @@ export async function GET(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
+  /**
+   * The "Scheduled" stat tile used to be computed CLIENT-side as
+   * `posts.filter(p => p.status === "SCHEDULED").length` over the `take: 20`
+   * slice above — so the tile could never report more than 20, and on
+   * production 2026-08-02 it read 20 for campaigns whose real scheduled count
+   * was 67 and 70. A stat tile must count the WHOLE campaign; only the LIST is
+   * paginated. Counted server-side through the one shared "really scheduled"
+   * predicate (`lib/posts/really-scheduled-where.ts`) so this number cannot
+   * drift from the planner's own Incomplete badge, or from the campaigns-list
+   * card. Runs after the tenant guard above, so it can't be used to probe a
+   * campaign the session may not read.
+   */
+  const scheduledPostCount = await prisma.scheduledPost.count({
+    where: reallyScheduledWhere({ campaignId: campaign.id }),
+  });
+
   // Use public proxy URLs for video thumbnails (bucket is public, no signed URLs needed)
   const postsWithThumbnails = campaign.scheduledPosts.map((post) => {
     const thumbnailUrl = post.video?.thumbnailPath
@@ -374,6 +391,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
     cpmRate: toNumOrNull(campaign.cpmRate),
     ...(isOrgOwnedRow ? { budgetCap: toNumOrNull(rawBudgetCap) } : {}),
     scheduledPosts: postsWithThumbnails,
+    // Whole-campaign count for the "Scheduled" stat tile — NOT derivable from
+    // the paginated `scheduledPosts` slice above (see the count's docblock).
+    scheduledPostCount,
     connectedAccounts: campaign.connectedAccounts.map((a) => {
       // Strip the raw needsReauthAt / cookieLinkedAt / cookieExpiresAt timestamps
       // before sending to the client — they ONLY drive the computed tokenExpired
