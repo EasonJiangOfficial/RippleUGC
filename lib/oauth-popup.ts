@@ -36,6 +36,7 @@ import {
   OAUTH_TRANSPORT_PARAM,
   type OAuthTransport,
 } from "@/lib/oauth-transport";
+import { sendOAuthBeacon } from "@/lib/oauth-telemetry";
 
 const POPUP_WIDTH = 500;
 const POPUP_HEIGHT = 700;
@@ -58,6 +59,19 @@ function withTransport(url: string, transport: OAuthTransport): string {
  * cancelled connect clears its spinner near-instantly, without busy-waiting.
  */
 const POPUP_CLOSED_POLL_MS = 500;
+
+/**
+ * Recover the platform slug from an OAuth-start URL (`/api/oauth/<slug>[…]`).
+ *
+ * Pure + bounded on purpose: the telemetry sink allow-lists the BRANCH but
+ * only length-caps the platform, so this is the choke point that guarantees no
+ * free text ever reaches a log line. Anything that isn't a plain slug — and any
+ * URL that isn't an OAuth-start URL at all — yields `null` rather than a guess.
+ */
+export function oauthPlatformFromStartUrl(url: string): string | null {
+  const m = /\/api\/oauth\/([a-z0-9-]{1,32})(?![a-z0-9-])/i.exec(url);
+  return m ? m[1]!.toLowerCase() : null;
+}
 
 /**
  * Outcome of launching the OAuth flow. Callers branch on `mode` so the
@@ -215,20 +229,43 @@ export function startOAuthFlow(
  *   - `{mode:"redirect", blockedFallback:true}` → desktop popup was blocked and
  *     we navigated same-tab as the fallback; the page is unloading. Callers
  *     branch on `mode === "redirect"` and return early either way.
+ *
+ * OBSERVABILITY: the blocked-popup branch fires a `popup_blocked_fallback`
+ * beacon. That branch has existed in the telemetry allow-list since it was
+ * introduced but NOTHING ever emitted it, so in production this population was
+ * indistinguishable from an ordinary mobile redirect — two transports with
+ * genuinely different failure modes collapsed into one unlabelled bucket. The
+ * beacon goes out BEFORE the navigation because the page is about to unload
+ * (hence `sendBeacon`, not `fetch`), and it can never block or throw.
+ *
+ * The MOBILE redirect path deliberately does NOT beacon: choosing a full-page
+ * redirect on a phone is the intended design, not a degraded fallback, and
+ * conflating them would re-create exactly the ambiguity this fixes.
  */
 export function launchOAuthWithPopupFallback(
   url: string,
   opts: {
     readonly forceRedirect?: boolean;
     readonly navigate?: (url: string) => void;
+    /** Injectable beacon transport — tests assert the payload without
+     * stubbing `navigator.sendBeacon` (jsdom has no implementation). */
+    readonly beacon?: (url: string, body: string) => void;
   } = {},
 ): OAuthLaunchResult & { readonly blockedFallback?: boolean } {
   const first = startOAuthFlow(url, opts);
   if (first.mode === "redirect") return first;
   if (first.window) return first;
-  // Desktop popup blocked (window.open → null). Fall back to the same-tab
-  // redirect flow, preserving the campaignId already embedded in `url`.
-  startOAuthFlow(url, { ...opts, forceRedirect: true });
+  // Desktop popup blocked (window.open → null). Report it, then fall back to
+  // the same-tab redirect flow, preserving the campaignId embedded in `url`.
+  sendOAuthBeacon(
+    {
+      branch: "popup_blocked_fallback",
+      platform: oauthPlatformFromStartUrl(url),
+      transport: "redirect",
+    },
+    opts.beacon,
+  );
+  startOAuthFlow(url, { forceRedirect: true, navigate: opts.navigate });
   return { mode: "redirect", blockedFallback: true };
 }
 

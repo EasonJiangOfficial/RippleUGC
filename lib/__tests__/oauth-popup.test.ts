@@ -28,6 +28,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   launchOAuthWithPopupFallback,
+  oauthPlatformFromStartUrl,
   shouldUseRedirectFlow,
   startOAuthFlow,
   watchPopupClosed,
@@ -240,6 +241,114 @@ describe("launchOAuthWithPopupFallback", () => {
     expect((result as { blockedFallback?: boolean }).blockedFallback).toBeUndefined();
     expect(openSpy).not.toHaveBeenCalled();
     expect(navigate).toHaveBeenCalledWith(`${url}&transport=redirect`);
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * popup_blocked_fallback telemetry.
+ *
+ * The branch was declared in OAUTH_FAILURE_BRANCHES and accepted by the sink,
+ * but NOTHING in the app ever emitted it — so in production a blocked-popup
+ * same-tab redirect was indistinguishable from an ordinary mobile redirect.
+ * These tests pin that the beacon fires on EXACTLY that branch, with the right
+ * payload, and on no other path. The mobile-redirect exclusion is deliberate,
+ * not an oversight: it is the designed transport, not a degradation.
+ * ------------------------------------------------------------------ */
+describe("launchOAuthWithPopupFallback — popup_blocked_fallback beacon", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("beacons {popup_blocked_fallback, instagram, redirect} exactly once when the popup is BLOCKED", () => {
+    const beacon = vi.fn();
+    const navigate = vi.fn();
+    vi.spyOn(window, "open").mockReturnValue(null);
+
+    launchOAuthWithPopupFallback("/api/oauth/instagram?campaignId=c1", {
+      navigate,
+      beacon,
+    });
+
+    expect(beacon).toHaveBeenCalledTimes(1);
+    const [endpoint, body] = beacon.mock.calls[0] as [string, string];
+    expect(endpoint).toBe("/api/telemetry/oauth");
+    expect(JSON.parse(body)).toEqual({
+      branch: "popup_blocked_fallback",
+      platform: "instagram",
+      transport: "redirect",
+    });
+  });
+
+  it("does NOT beacon on the live-popup happy path", () => {
+    const beacon = vi.fn();
+    vi.spyOn(window, "open").mockReturnValue({} as Window);
+
+    launchOAuthWithPopupFallback("/api/oauth/tiktok", {
+      navigate: vi.fn(),
+      beacon,
+    });
+
+    expect(beacon).not.toHaveBeenCalled();
+  });
+
+  it("does NOT beacon on the mobile forceRedirect path (intended transport, not a fallback)", () => {
+    const beacon = vi.fn();
+    const openSpy = vi.spyOn(window, "open");
+
+    launchOAuthWithPopupFallback("/api/oauth/youtube", {
+      forceRedirect: true,
+      navigate: vi.fn(),
+      beacon,
+    });
+
+    expect(beacon).not.toHaveBeenCalled();
+    expect(openSpy).not.toHaveBeenCalled();
+  });
+
+  it("still redirects when the beacon transport throws — telemetry can never block a connect", () => {
+    const navigate = vi.fn();
+    vi.spyOn(window, "open").mockReturnValue(null);
+
+    const result = launchOAuthWithPopupFallback("/api/oauth/instagram", {
+      navigate,
+      beacon: () => {
+        throw new Error("beacon blocked by extension");
+      },
+    });
+
+    expect(navigate).toHaveBeenCalledWith("/api/oauth/instagram?transport=redirect");
+    expect(result).toEqual({ mode: "redirect", blockedFallback: true });
+  });
+
+  it("does not throw when no beacon is injected and the environment has no sendBeacon (jsdom)", () => {
+    const navigate = vi.fn();
+    vi.spyOn(window, "open").mockReturnValue(null);
+
+    expect(() =>
+      launchOAuthWithPopupFallback("/api/oauth/facebook", { navigate }),
+    ).not.toThrow();
+    expect(navigate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("oauthPlatformFromStartUrl", () => {
+  it.each([
+    ["/api/oauth/instagram", "instagram"],
+    ["/api/oauth/tiktok?campaignId=c1", "tiktok"],
+    ["/api/oauth/google-drive?campaignId=c1", "google-drive"],
+    ["https://app.example.com/api/oauth/youtube?transport=popup", "youtube"],
+    ["/api/oauth/INSTAGRAM", "instagram"],
+  ])("maps %s → %s", (url, expected) => {
+    expect(oauthPlatformFromStartUrl(url)).toBe(expected);
+  });
+
+  it.each([
+    "/api/campaigns/abc",
+    "/api/oauth/",
+    // Over the 32-char slug cap — rejected rather than truncated into a log.
+    `/api/oauth/${"a".repeat(33)}`,
+  ])("returns null for %s (never free text)", (url) => {
+    expect(oauthPlatformFromStartUrl(url)).toBeNull();
   });
 });
 
