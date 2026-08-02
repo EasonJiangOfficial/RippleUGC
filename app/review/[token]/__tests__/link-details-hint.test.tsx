@@ -84,3 +84,90 @@ describe("LinkDetailsHint", () => {
     expect(trigger()).toBeInTheDocument();
   });
 });
+
+/**
+ * Radix Popover moves focus into its content on open and restores it to the
+ * trigger on close. Correct for a deliberate open; WRONG for hover — this page
+ * has a feedback textarea inches from the icon, so a mouse merely passing over
+ * it while someone typed would yank the caret out of their sentence.
+ */
+describe("LinkDetailsHint — hovering must not disturb focus", () => {
+  function WithNeighbour() {
+    return (
+      <div>
+        <textarea aria-label="Feedback for the creator" />
+        <LinkDetailsHint text={TEXT} />
+      </div>
+    );
+  }
+
+  it("leaves the caret in the textarea across a hover in AND out", async () => {
+    const user = userEvent.setup();
+    render(<WithNeighbour />);
+
+    const box = screen.getByRole("textbox", { name: /feedback/i });
+    await user.click(box);
+    await user.keyboard("half a sentence");
+    expect(box).toHaveFocus();
+
+    await user.hover(trigger());
+    await waitFor(() => expect(screen.getByText(TEXT)).toBeInTheDocument());
+    expect(box).toHaveFocus(); // open must not pull focus in
+
+    await user.unhover(trigger());
+    await waitFor(() => expect(shown()).not.toBeInTheDocument());
+    expect(box).toHaveFocus(); // close must not push focus to the trigger
+
+    expect(box).toHaveValue("half a sentence");
+  });
+
+  it("still returns focus to the trigger after a KEYBOARD open/close", async () => {
+    const user = userEvent.setup();
+    render(<LinkDetailsHint text={TEXT} />);
+
+    await user.tab();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getByText(TEXT)).toBeInTheDocument());
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(shown()).not.toBeInTheDocument());
+
+    // Suppressing focus management for hover must not suppress it for
+    // keyboard, or Escape would strand focus on the document body.
+    expect(trigger()).toHaveFocus();
+  });
+});
+
+/**
+ * With hover-to-open, the popover is already open when a mouse user clicks —
+ * and clicking an info icon is the obvious thing to do. Radix's trigger toggles
+ * on click, so that click used to CLOSE the hint, unrecoverably until the
+ * pointer moved away and back.
+ */
+describe("LinkDetailsHint — a mouse click must not toggle it shut", () => {
+  it("stays open when the hovered icon is clicked", async () => {
+    const user = userEvent.setup();
+    render(<LinkDetailsHint text={TEXT} />);
+
+    await user.hover(trigger());
+    await waitFor(() => expect(screen.getByText(TEXT)).toBeInTheDocument());
+
+    await user.click(trigger());
+
+    // Give a toggle the chance to land before asserting it did not.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByText(TEXT)).toBeInTheDocument();
+  });
+
+  it("still closes when the pointer finally leaves", async () => {
+    const user = userEvent.setup();
+    render(<LinkDetailsHint text={TEXT} />);
+
+    await user.hover(trigger());
+    await waitFor(() => expect(screen.getByText(TEXT)).toBeInTheDocument());
+    await user.click(trigger());
+
+    await user.unhover(trigger());
+    await waitFor(() => expect(shown()).not.toBeInTheDocument());
+  });
+});
