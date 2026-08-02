@@ -91,7 +91,11 @@ export async function GET(req: NextRequest) {
     providerName === "POST_FOR_ME" &&
     searchParams.get(PFM_CONFIRM_PARAM) !== "1"
   ) {
-    return pfmAccountChoiceInterstitial(req, "TIKTOK");
+    // `campaignId` here is the OWNERSHIP-VALIDATED value, never the raw param.
+    return pfmAccountChoiceInterstitial(req, "TIKTOK", {
+      transport,
+      campaignId,
+    });
   }
 
   // Past the interstitial gate ⇒ a REAL connect start (see instagram/route.ts).

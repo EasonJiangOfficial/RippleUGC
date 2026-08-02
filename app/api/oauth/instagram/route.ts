@@ -103,7 +103,11 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     providerName === "POST_FOR_ME" &&
     searchParams.get(PFM_CONFIRM_PARAM) !== "1"
   ) {
-    return pfmAccountChoiceInterstitial(req, "INSTAGRAM");
+    // `campaignId` here is the OWNERSHIP-VALIDATED value, never the raw param.
+    return pfmAccountChoiceInterstitial(req, "INSTAGRAM", {
+      transport,
+      campaignId,
+    });
   }
 
   // Past the interstitial gate ⇒ this is a REAL connect start (merely VIEWING

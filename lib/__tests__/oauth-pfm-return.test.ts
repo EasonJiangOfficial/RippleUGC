@@ -177,6 +177,87 @@ describe("pfmAccountChoiceInterstitial", () => {
   );
 });
 
+/* ------------------------------------------------------------------ *
+ * Transport-aware copy.
+ *
+ * The interstitial used to say "close this popup" and "this opens in a new
+ * window or tab" UNCONDITIONALLY. On the same-tab path (mobile, or desktop
+ * with popups blocked) that instructs the user to close a popup that does not
+ * exist and promises a window that will never open — two of the biggest
+ * connect populations reading the other one's instructions.
+ *
+ * The transport MUST come from the query, not the oauth_transport cookie: this
+ * function returns before the start route sets that cookie, so a cookie read
+ * would silently be "popup" forever. The tests below therefore drive it purely
+ * off `?transport=`.
+ * ------------------------------------------------------------------ */
+describe("pfmAccountChoiceInterstitial — transport-aware copy", () => {
+  function body(url: string, opts?: { transport?: "popup" | "redirect" }) {
+    return pfmAccountChoiceInterstitial(
+      new NextRequest(url),
+      "INSTAGRAM",
+      opts,
+    ).text();
+  }
+
+  it("an UNSTAMPED URL keeps the popup copy byte-for-byte (back-compatible default)", async () => {
+    const html = await body("https://app.example.com/api/oauth/instagram");
+    expect(html).toContain("close this popup");
+    expect(html).toContain("new window or tab");
+  });
+
+  it("transport=popup renders the popup copy explicitly", async () => {
+    const html = await body(
+      "https://app.example.com/api/oauth/instagram?campaignId=c1&transport=popup",
+    );
+    expect(html).toContain("close this popup");
+    expect(html).toContain("new window or tab");
+    expect(html).toContain("come back to this page");
+  });
+
+  it("transport=redirect renders SAME-TAB copy and never mentions a popup or a new window", async () => {
+    const html = await body(
+      "https://app.example.com/api/oauth/instagram?campaignId=c1&transport=redirect",
+    );
+    expect(html).toContain("switch accounts in this tab");
+    expect(html).toContain("This continues in this tab");
+    expect(html).toContain("land back on RippleUGC");
+    // The two strings that were flat-out wrong on this path.
+    expect(html).not.toContain("close this popup");
+    expect(html).not.toContain("new window or tab");
+  });
+
+  it.each(["TIKTOK", "YOUTUBE"] as const)(
+    "%s branches on transport too (not an Instagram-only fix)",
+    async (platform) => {
+      const html = await pfmAccountChoiceInterstitial(
+        new NextRequest(
+          `https://app.example.com/api/oauth/${platform.toLowerCase()}?transport=redirect`,
+        ),
+        platform,
+      ).text();
+      expect(html).not.toContain("close this popup");
+      expect(html).toContain("This continues in this tab");
+    },
+  );
+
+  it("an EXPLICIT opts.transport wins over the query param", async () => {
+    const html = await body(
+      "https://app.example.com/api/oauth/instagram?transport=popup",
+      { transport: "redirect" },
+    );
+    expect(html).toContain("This continues in this tab");
+    expect(html).not.toContain("close this popup");
+  });
+
+  it("a garbage transport value falls back to the safe popup copy", async () => {
+    const html = await body(
+      "https://app.example.com/api/oauth/instagram?transport=carrier-pigeon",
+    );
+    expect(html).toContain("close this popup");
+  });
+});
+
 describe("parsePfmCallbackParams", () => {
   it("parses accountIds from query params", () => {
     const req = new NextRequest(

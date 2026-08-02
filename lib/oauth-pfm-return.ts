@@ -18,6 +18,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 import type { Platform } from "@prisma/client";
 import { resolvePfmInstagramConnectionType } from "@/lib/providers/pfm-instagram-connection";
+import {
+  OAUTH_TRANSPORT_PARAM,
+  normalizeTransport,
+  type OAuthTransport,
+} from "@/lib/oauth-transport";
 
 const COOKIE = "pfm_return";
 const MAX_AGE_SECONDS = 900; // 15 min — ample for an OAuth round-trip
@@ -171,10 +176,54 @@ export function readPfmReturnCookie(req: NextRequest): PfmReturn | null {
   return null;
 }
 
-/** Interstitial shown before PFM OAuth — warns about browser session account bleed. */
+/** HTML-encode — safe inside `href="…"` and as text. Lifted verbatim from
+ * lib/oauth-webview.ts so both interstitials escape identically. EVERY
+ * interpolated value in the HTML below must go through this. */
+function esc(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+/**
+ * Interstitial shown before PFM OAuth — warns about browser session account
+ * bleed.
+ *
+ * TRANSPORT-AWARE. The copy used to say "close this popup" and "this opens in
+ * a new window or tab" UNCONDITIONALLY, which is simply wrong on the same-tab
+ * path (mobile, and desktop with popups blocked) — it instructs the user to
+ * close a popup that does not exist, and promises a window that will never
+ * open. Two of the largest connect populations were being given instructions
+ * for the other one's flow.
+ *
+ * The transport is read from the QUERY, NOT `readOAuthTransportCookie`: this
+ * function returns ~20 lines BEFORE the start route calls
+ * `setOAuthTransportCookie`, so at interstitial time the cookie does not exist
+ * and the cookie reader would silently return the "popup" default forever. The
+ * launcher stamps `?transport=` on both branches (lib/oauth-popup.ts), and the
+ * blocked-popup fallback re-stamps `transport=redirect` on its second
+ * navigation, so the param is correct on the same-tab path too.
+ *
+ * `opts` is OPTIONAL so no call site breaks silently — but every call site
+ * passes it explicitly, because an optional arg means tsc will NOT flag a
+ * route someone forgot, and a forgotten route keeps the wrong copy in silence.
+ * Default stays "popup", so an unstamped legacy hit renders today's copy
+ * byte-for-byte.
+ */
 export function pfmAccountChoiceInterstitial(
   req: NextRequest,
   platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE",
+  opts: {
+    readonly transport?: OAuthTransport;
+    /**
+     * The OWNERSHIP-VALIDATED campaign id, never the raw `?campaignId=` param
+     * off `req.url` — it is interpolated into the recovery URL below.
+     */
+    readonly campaignId?: string | null;
+  } = {},
 ): NextResponse {
   const label = PFM_PLATFORM_LABELS[platform];
   const continueUrl = new URL(req.url);
@@ -183,6 +232,21 @@ export function pfmAccountChoiceInterstitial(
     "&",
     "&amp;",
   );
+
+  const transport =
+    opts.transport ??
+    normalizeTransport(continueUrl.searchParams.get(OAUTH_TRANSPORT_PARAM));
+  const isPopup = transport === "popup";
+
+  // "Not the account you want?" — the switch instruction, per transport.
+  const switchAdvice = isPopup
+    ? `close this popup, switch accounts or use a private window, then start Connect again`
+    : `switch accounts in this tab or use a private window first, then start Connect again`;
+
+  // Where the user ends up after authorizing, per transport.
+  const returnNote = isPopup
+    ? `This opens in a new window or tab to log in. Once you're done there, come back to this page (or RippleUGC) to continue.`
+    : `This continues in this tab. Once ${esc(label)} is done you'll land back on RippleUGC automatically — you don't need to close anything.`;
 
   // INSTAGRAM-only: Meta's account picker silently shows nothing for
   // ineligible accounts, with no error explaining why — this callout
@@ -254,9 +318,9 @@ export function pfmAccountChoiceInterstitial(
   <body>
     <main>
       <h1>Confirm the ${label} account first</h1>
-      <p>Post for Me may use the ${label} account already signed in to this browser. If that is not the account you want to connect, close this popup, switch accounts or use a private window, then start Connect again.</p>
+      <p>Post for Me may use the ${label} account already signed in to this browser. If that is not the account you want to connect, ${switchAdvice}.</p>
       <p>Already connected this ${label} account? It lives under <strong>Accounts</strong> — reconnecting shows no new login screen. To add a <em>different</em> ${label} account, sign in as that account or use a private window first.</p>${instagramRequirements}
-      <p class="note">This opens in a new window or tab to log in. Once you're done there, come back to this page (or RippleUGC) to continue.</p>
+      <p class="note">${returnNote}</p>
       <a href="${href}">Continue to ${label}</a>
     </main>
   </body>

@@ -101,7 +101,11 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     providerName === "POST_FOR_ME" &&
     searchParams.get(PFM_CONFIRM_PARAM) !== "1"
   ) {
-    return pfmAccountChoiceInterstitial(req, "YOUTUBE");
+    // `campaignId` here is the OWNERSHIP-VALIDATED value, never the raw param.
+    return pfmAccountChoiceInterstitial(req, "YOUTUBE", {
+      transport,
+      campaignId,
+    });
   }
 
   // Past the interstitial gate ⇒ a REAL connect start (see instagram/route.ts).
