@@ -14,6 +14,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+import { plannerLegs } from "@/__tests__/helpers/planner-legs";
 
 const findManyMock = vi.fn();
 const trendingFormatFindManyMock = vi.fn();
@@ -51,6 +52,16 @@ vi.mock("@/lib/prisma", () => ({
 
 import { GET } from "@/app/api/posts/route";
 
+/**
+ * GET /api/posts issues TWO phase legs (active rows first, terminal rows with
+ * the leftover budget) since 2026-08-02, so a flat `mockResolvedValue` would
+ * hand the same fixture to both legs and every row would appear twice.
+ */
+function setPlannerRows<T>(rows: T[]) {
+  findManyMock.mockImplementation(plannerLegs(rows));
+}
+
+
 function req(): NextRequest {
   return new NextRequest("http://localhost/api/posts");
 }
@@ -62,7 +73,7 @@ beforeEach(() => {
 
 describe("GET /api/posts — format-context join", () => {
   it("attaches trendingFormat for a row with trendingFormatId, and null for a row without", async () => {
-    findManyMock.mockResolvedValue([
+    setPlannerRows([
       {
         id: "post-with-format",
         trendingFormatId: "fmt-1",
@@ -104,7 +115,7 @@ describe("GET /api/posts — format-context join", () => {
   });
 
   it("resolves trendingFormat: null (not a crash) when the stamped format no longer exists", async () => {
-    findManyMock.mockResolvedValue([
+    setPlannerRows([
       { id: "post-orphan-format", trendingFormatId: "fmt-deleted", video: null, targets: [] },
     ]);
     trendingFormatFindManyMock.mockResolvedValue([]); // deleted/unpublished — findMany returns nothing
@@ -116,7 +127,7 @@ describe("GET /api/posts — format-context join", () => {
   });
 
   it("issues ZERO trendingFormat queries when no row in the page carries a format", async () => {
-    findManyMock.mockResolvedValue([
+    setPlannerRows([
       { id: "p1", trendingFormatId: null, video: null, targets: [] },
       { id: "p2", trendingFormatId: null, video: null, targets: [] },
     ]);
@@ -129,7 +140,7 @@ describe("GET /api/posts — format-context join", () => {
   });
 
   it("dedupes distinct format ids into ONE query even when many rows share a format (no N+1)", async () => {
-    findManyMock.mockResolvedValue([
+    setPlannerRows([
       { id: "p1", trendingFormatId: "fmt-shared", video: null, targets: [] },
       { id: "p2", trendingFormatId: "fmt-shared", video: null, targets: [] },
       { id: "p3", trendingFormatId: "fmt-shared", video: null, targets: [] },
