@@ -178,3 +178,97 @@ describe("buildDateSections", () => {
     expect(input.map((p) => p.id)).toEqual(before);
   });
 });
+
+/* ------------------------------------------------------------------ *
+ * preserveOrder — the caller's order is the USER's order.
+ *
+ * Sectioning is by date; ORDER WITHIN a section belongs to whoever chose it.
+ * The flat view (the default for every user) hands this function a list it has
+ * already ordered by the chosen sort mode — and, in custom mode, by the
+ * drag-and-drop `sortOrder`. Re-sorting each bucket by `scheduledAt` threw
+ * both away, which is why the "Sort posts" control and drag-to-reorder were
+ * BOTH inert in the shipped default view.
+ * ------------------------------------------------------------------ */
+describe("buildDateSections — preserveOrder", () => {
+  it("keeps the caller's order inside a section instead of re-sorting by date", () => {
+    // Deliberately NOT chronological: this is what a "Most recent" sort or a
+    // drag-to-reorder hands in.
+    const input = [
+      post({ id: "late", scheduledAt: hours(40) }),
+      post({ id: "soon", scheduledAt: hours(1) }),
+      post({ id: "mid", scheduledAt: hours(20) }),
+    ];
+    const sections = buildDateSections(input, NOW, { preserveOrder: true });
+    expect(sections[0].key).toBe("upNext");
+    expect(sections[0].posts.map((p) => p.id)).toEqual(["late", "soon", "mid"]);
+  });
+
+  it("still routes rows to sections BY DATE — order is preserved, bucketing is not overridden", () => {
+    const sections = buildDateSections(
+      [
+        post({ id: "later1", scheduledAt: hours(24 * 30) }),
+        post({ id: "next1", scheduledAt: hours(2) }),
+        post({ id: "week1", scheduledAt: hours(72) }),
+        post({ id: "next2", scheduledAt: hours(1) }),
+      ],
+      NOW,
+      { preserveOrder: true },
+    );
+    expect(sections.map((s) => s.key)).toEqual(["upNext", "thisWeek", "later"]);
+    // Within Up next the CALLER's relative order survives (next1 before next2)
+    // even though next2 is sooner.
+    expect(sections[0].posts.map((p) => p.id)).toEqual(["next1", "next2"]);
+    expect(sections[1].posts.map((p) => p.id)).toEqual(["week1"]);
+    expect(sections[2].posts.map((p) => p.id)).toEqual(["later1"]);
+  });
+
+  it("preserves order in Posted too — it does not force newest-first", () => {
+    const sections = buildDateSections(
+      [
+        post({ id: "old", creativePhase: "POSTED", scheduledAt: hours(-100) }),
+        post({ id: "new", creativePhase: "POSTED", scheduledAt: hours(-1) }),
+      ],
+      NOW,
+      { preserveOrder: true },
+    );
+    expect(sections[0].key).toBe("posted");
+    expect(sections[0].posts.map((p) => p.id)).toEqual(["old", "new"]);
+  });
+
+  it("still reports counts, labels and the collapsed Posted default", () => {
+    const sections = buildDateSections(
+      [
+        post({ id: "a", scheduledAt: hours(2) }),
+        post({ id: "b", scheduledAt: hours(1) }),
+        post({ id: "p", creativePhase: "POSTED", scheduledAt: hours(-5) }),
+      ],
+      NOW,
+      { preserveOrder: true },
+    );
+    expect(sections[0].totalPosts).toBe(2);
+    expect(sections[0].label).toBe(PLANNER_DATE_SECTION_LABELS.upNext);
+    expect(sections[0].defaultCollapsed).toBe(false);
+    const posted = sections.find((s) => s.key === "posted")!;
+    expect(posted.defaultCollapsed).toBe(true);
+  });
+
+  it("defaults to the date sort when the option is absent (existing callers unchanged)", () => {
+    const input = [
+      post({ id: "late", scheduledAt: hours(40) }),
+      post({ id: "soon", scheduledAt: hours(1) }),
+    ];
+    expect(
+      buildDateSections(input, NOW).map((s) => s.posts.map((p) => p.id)),
+    ).toEqual([["soon", "late"]]);
+  });
+
+  it("does not mutate the input array under preserveOrder either", () => {
+    const input = [
+      post({ id: "b", scheduledAt: hours(9) }),
+      post({ id: "a", scheduledAt: hours(1) }),
+    ];
+    const before = input.map((p) => p.id);
+    buildDateSections(input, NOW, { preserveOrder: true });
+    expect(input.map((p) => p.id)).toEqual(before);
+  });
+});

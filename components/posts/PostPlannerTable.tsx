@@ -660,16 +660,35 @@ export function PostPlannerTable({
    * by WHEN instead of by phase → brand: Up next / This week / Later / Posted.
    * Built off `sorted` so search, the sort mode and every optimistic merge
    * apply identically in both modes — the only difference is the headings.
+   *
+   * Two things make that claim TRUE, and neither used to hold:
+   *
+   *  1. The sort mode is applied to the FLAT list, not inherited from
+   *     `sorted`. `sorted` orders rows within each (phase, brand) group, so
+   *     flattening it would cluster a section by phase — nesting, in the one
+   *     view whose whole premise is "no nesting at all".
+   *  2. `preserveOrder` then stops `buildDateSections` re-sorting every bucket
+   *     by `scheduledAt`. It used to, and since flat is the DEFAULT view for
+   *     every user, that silently discarded both the sort mode (picking
+   *     "Custom order" — or even "Most recent", the default — changed nothing)
+   *     and the drag-and-drop `sortOrder` (a drop PATCHed and applied
+   *     optimistically, then re-rendered in its old chronological slot, so the
+   *     PRD's "drag-to-reorder ALWAYS on" was visually inert).
+   *
+   * Which SECTION a row lands in is still purely a function of its date; only
+   * the order INSIDE a section follows the user.
    */
   const dateSections: PlannerDateSection[] = useMemo(() => {
     const flat: PlannerPost[] = [];
-    for (const phaseGroup of sorted) {
+    for (const phaseGroup of filtered) {
       for (const brand of phaseGroup.brandGroups) flat.push(...brand.posts);
     }
-    return buildDateSections(flat);
+    return buildDateSections(sortPostsForMode(flat, sortMode), Date.now(), {
+      preserveOrder: true,
+    });
     // `today` re-runs this at local midnight so "Up next" doesn't go stale on
     // a tab left open overnight.
-  }, [sorted, today]);
+  }, [filtered, sortMode, today]);
 
   /**
    * Campaign accent colour for a flat row. In phase mode the colour rides on

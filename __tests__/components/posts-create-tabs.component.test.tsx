@@ -125,6 +125,17 @@ const CAMPAIGNS = [
   },
 ];
 
+/**
+ * `/api/accounts` is USER-scoped and is what the first-run gate reads.
+ *
+ * It is deliberately NOT the campaign relation: an account connected through
+ * the accounts modal carries no campaignId, so `campaigns[].connectedAccounts`
+ * can never see it — see the "connecting through the modal" case below.
+ */
+const ACCOUNTS = [
+  { id: "acc-1", platform: "TIKTOK", username: "acme", campaignId: null },
+];
+
 const fetchMock = vi.fn((url: RequestInfo | URL) => {
   const u = String(url);
   if (u.includes("/api/user/plan")) {
@@ -135,6 +146,9 @@ const fetchMock = vi.fn((url: RequestInfo | URL) => {
   }
   if (u.includes("/api/campaigns")) {
     return Promise.resolve({ ok: true, json: () => Promise.resolve(CAMPAIGNS) });
+  }
+  if (u.includes("/api/accounts")) {
+    return Promise.resolve({ ok: true, json: () => Promise.resolve(ACCOUNTS) });
   }
   if (u.includes("/api/posts")) {
     return Promise.resolve({ ok: true, json: () => Promise.resolve([{ id: "p1" }]) });
@@ -305,6 +319,9 @@ describe("Auto Poster · situational empty states", () => {
       if (u.includes("/api/campaigns")) {
         return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
       }
+      if (u.includes("/api/accounts")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+      }
       if (u.includes("/api/posts")) {
         return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
       }
@@ -323,6 +340,9 @@ describe("Auto Poster · situational empty states", () => {
       if (u.includes("/api/campaigns")) {
         return Promise.resolve({ ok: true, json: () => Promise.resolve(CAMPAIGNS) });
       }
+      if (u.includes("/api/accounts")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(ACCOUNTS) });
+      }
       if (u.includes("/api/posts")) {
         return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
       }
@@ -334,6 +354,102 @@ describe("Auto Poster · situational empty states", () => {
       expect(screen.getByTestId("trending-strip")).toBeTruthy(),
     );
     expect(screen.queryByTestId("planner-table")).toBeNull();
+  });
+
+  /* ---------------------------------------------------------------- *
+   * The checklist must be SATISFIABLE by the path it itself proposes.
+   *
+   * Its step-2 CTA opens the accounts modal, and the account-level connect
+   * deliberately writes NO campaignId (lib/oauth-pfm-pending-attach.ts). When
+   * the gate read `campaigns[].connectedAccounts` — a Prisma relation scoped
+   * by campaignId — that account satisfied nothing: step 2 stayed unticked,
+   * and because the checklist replaces BOTH tab bodies, a creator who did
+   * exactly what they were told was locked out of the entire Auto Poster.
+   * ---------------------------------------------------------------- */
+  it("counts an account with NO campaignId — the modal's connect writes none", async () => {
+    fetchMock.mockImplementation((url: RequestInfo | URL) => {
+      const u = String(url);
+      if (u.includes("/api/campaigns")) {
+        // A campaign exists, but nothing is attached to it — exactly what the
+        // account-level connect produces.
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve([{ ...CAMPAIGNS[0], connectedAccounts: [] }]),
+        });
+      }
+      if (u.includes("/api/accounts")) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve([
+              { id: "acc-9", platform: "INSTAGRAM", username: "x", campaignId: null },
+            ]),
+        });
+      }
+      if (u.includes("/api/posts")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([{ id: "p1" }]) });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+    await renderPage();
+    // The checklist releases and the composer is reachable.
+    await waitFor(() =>
+      expect(screen.getByTestId("new-video-composer")).toBeTruthy(),
+    );
+    expect(screen.queryByTestId("first-run-checklist")).toBeNull();
+  });
+
+  it("keeps the Planner reachable when the setup fetches FAIL — a 500 is not a new creator", async () => {
+    fetchMock.mockImplementation((url: RequestInfo | URL) => {
+      const u = String(url);
+      if (u.includes("/api/campaigns") || u.includes("/api/accounts")) {
+        return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve(null) });
+      }
+      if (u.includes("/api/posts")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([{ id: "p1" }]) });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+    mockSearch = "tab=planner";
+    await renderPage();
+    // The scheduled work is still on screen — it must never look deleted.
+    await waitFor(() => expect(screen.getByTestId("planner-table")).toBeTruthy());
+    // …and the onboarding story is NOT told to a creator we simply failed to
+    // read. Instead: an honest error with a way out.
+    expect(screen.queryByTestId("first-run-checklist")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain(
+      "couldn't load your campaigns and accounts",
+    );
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+
+  it("Retry re-fetches, and a recovered load resolves to the real state", async () => {
+    let fail = true;
+    fetchMock.mockImplementation((url: RequestInfo | URL) => {
+      const u = String(url);
+      if (u.includes("/api/campaigns")) {
+        return fail
+          ? Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve(null) })
+          : Promise.resolve({ ok: true, json: () => Promise.resolve(CAMPAIGNS) });
+      }
+      if (u.includes("/api/accounts")) {
+        return fail
+          ? Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve(null) })
+          : Promise.resolve({ ok: true, json: () => Promise.resolve(ACCOUNTS) });
+      }
+      if (u.includes("/api/posts")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([{ id: "p1" }]) });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+    await renderPage();
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByTestId("new-video-composer")).toBeTruthy();
   });
 });
 

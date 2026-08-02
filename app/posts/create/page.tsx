@@ -154,6 +154,10 @@ function AutoPosterPageInner() {
   // ─── Campaigns ────────────────────────────────────────────────────────────
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [campaignsLoaded, setCampaignsLoaded] = useState(false);
+  // A FAILED fetch is not the same as "no campaigns". Without this flag the
+  // catch below left `campaigns` at `[]`, which reads downstream as a
+  // brand-new creator — see `setupUnknown`.
+  const [campaignsFailed, setCampaignsFailed] = useState(false);
   const fetchCampaigns = useCallback(() => {
     fetch("/api/campaigns")
       .then((res) => {
@@ -165,13 +169,59 @@ function AutoPosterPageInner() {
         // you can't post videos "for" a community, so they must never appear
         // in any campaign picker on this page.
         setCampaigns(data.filter((c) => c.brand?.orgType !== COMMUNITY_ORG_TYPE));
+        setCampaignsFailed(false);
       })
-      .catch(() => {})
+      .catch(() => setCampaignsFailed(true))
       .finally(() => setCampaignsLoaded(true));
   }, []);
   useEffect(() => {
     fetchCampaigns();
   }, [fetchCampaigns]);
+
+  // ─── Connected accounts — USER-scoped, deliberately not campaign-scoped ───
+  //
+  // `hasAccount` used to be `campaigns.some(c => c.connectedAccounts.length)`,
+  // and `/api/campaigns` returns `connectedAccounts` as a Prisma RELATION on
+  // Campaign — only rows whose `campaignId` matches. But the first-run
+  // checklist's own step-2 CTA opens the accounts modal, and the ACCOUNT-LEVEL
+  // connect deliberately writes NO campaignId (lib/oauth-pfm-pending-attach.ts
+  // is explicit that it "must never write a campaignId"). So the exact path the
+  // checklist tells a new creator to take produced an account that satisfied
+  // nothing: step 2 stayed unticked, `showFirstRun` stayed true, and the
+  // checklist kept replacing BOTH the composer and the Planner table — the
+  // whole Auto Poster, locked, with the only escape a per-account campaign
+  // <select> buried in the modal that nothing points at.
+  //
+  // `/api/accounts` is the user-scoped source of truth ("does this creator have
+  // a connected account at all"), which is precisely the question step 2 asks.
+  // Attaching an account to a campaign is a LATER step, and the composer's
+  // destination picker already handles it honestly ("No live accounts on this
+  // campaign yet." + a Connect button) instead of blanking the page.
+  const [accountCount, setAccountCount] = useState(0);
+  const [accountsLoaded, setAccountsLoaded] = useState(false);
+  const [accountsFailed, setAccountsFailed] = useState(false);
+  const fetchAccountCount = useCallback(() => {
+    fetch("/api/accounts")
+      .then((res) => {
+        if (!res.ok) throw new Error(`Accounts API error: ${res.status}`);
+        return res.json();
+      })
+      .then((data: unknown) => {
+        setAccountCount(Array.isArray(data) ? data.length : 0);
+        setAccountsFailed(false);
+      })
+      .catch(() => setAccountsFailed(true))
+      .finally(() => setAccountsLoaded(true));
+  }, []);
+  useEffect(() => {
+    fetchAccountCount();
+  }, [fetchAccountCount]);
+
+  /** Re-read everything the first-run gate depends on. */
+  const refreshSetupState = useCallback(() => {
+    fetchCampaigns();
+    fetchAccountCount();
+  }, [fetchCampaigns, fetchAccountCount]);
 
   // ─── Planner slide-out (D8 — a row click opens this, not a page) ──────────
   const [slideoutOpen, setSlideoutOpen] = useState(false);
@@ -188,7 +238,7 @@ function AutoPosterPageInner() {
   }, []);
 
   // ─── Empty-state situation (§4: SITUATIONAL, not one generic card) ────────
-  const hasAccount = campaigns.some((c) => c.connectedAccounts.length > 0);
+  const hasAccount = accountCount > 0;
   const hasCampaign = campaigns.length > 0;
   const [plannerIsEmpty, setPlannerIsEmpty] = useState(false);
   useEffect(() => {
@@ -200,8 +250,16 @@ function AutoPosterPageInner() {
       .catch(() => {});
   }, [plannerKey]);
 
-  const showFirstRun = campaignsLoaded && !hasAccount;
-  const showTrendingStrip = campaignsLoaded && hasAccount && plannerIsEmpty;
+  const setupLoaded = campaignsLoaded && accountsLoaded;
+  // We asked, and we did not get an answer. That is NOT evidence of a
+  // brand-new creator, and it must never be rendered as one: on a 500 or a
+  // dropped connection the old gate showed "Let's get your first video posting
+  // automatically" on BOTH tabs to someone with three campaigns and 140
+  // scheduled posts — their work looked deleted, with no error and no retry.
+  // Unknown ⇒ show the real surfaces plus a retry, never the onboarding story.
+  const setupUnknown = campaignsFailed || accountsFailed;
+  const showFirstRun = setupLoaded && !setupUnknown && !hasAccount;
+  const showTrendingStrip = setupLoaded && hasAccount && plannerIsEmpty;
 
   // ─── Render ───────────────────────────────────────────────────────────────
 
@@ -297,6 +355,29 @@ function AutoPosterPageInner() {
           })}
         </div>
       </div>
+
+      {/* Setup state couldn't be read. Say so, offer a retry, and let the real
+          surfaces below render anyway — the Planner fetches its own posts and
+          is unaffected by this failure. */}
+      {setupUnknown && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3"
+        >
+          <p className="text-sm text-themed">
+            We couldn&apos;t load your campaigns and accounts. Your scheduled
+            posts are safe — this is just the setup check.
+          </p>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={refreshSetupState}
+          >
+            Retry
+          </Button>
+        </div>
+      )}
 
       {activeTab === "new" ? (
         showFirstRun ? (
@@ -461,11 +542,14 @@ function AutoPosterPageInner() {
               scroll: false,
             });
           }
-          fetchCampaigns();
+          // Re-read ACCOUNTS too, not just campaigns: an account connected in
+          // this modal carries no campaignId, so a campaigns-only refetch
+          // could never observe it and the first-run gate never released.
+          refreshSetupState();
         }}
         roadmapSteps={roadmap?.steps ?? []}
         nextStep={roadmap?.nextStep ?? null}
-        onAccountsChanged={fetchCampaigns}
+        onAccountsChanged={refreshSetupState}
       />
     </div>
   );

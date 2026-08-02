@@ -91,16 +91,40 @@ export function sectionKeyForPost(
   return "later";
 }
 
+export interface BuildDateSectionsOptions {
+  /**
+   * Keep the INCOMING order of `posts` within each section instead of
+   * re-sorting by `scheduledAt`.
+   *
+   * WHICH SECTION a post lands in is always a function of its date — that is
+   * what these sections mean. But the order WITHIN a section is the user's to
+   * choose, and this flag is how the caller says "I already ordered these."
+   *
+   * Why it exists: the flat view is the DEFAULT planner shape, and it fed this
+   * function a list that `PostPlannerTable` had already ordered by the chosen
+   * sort mode (and, in custom mode, by the drag-and-drop `sortOrder`). Re-
+   * sorting every bucket by `scheduledAt` here threw both away, so in the view
+   * every user actually sees, the "Sort posts" control did nothing and a
+   * drag-to-reorder PATCHed a new `sortOrder` the render path never read — the
+   * row snapped back to its chronological slot. Both controls were inert.
+   */
+  readonly preserveOrder?: boolean;
+}
+
 /**
  * Group a flat post list into date sections, soonest first inside each.
  *
  * Empty sections are omitted — except `posted`, which is omitted only when
  * there is genuinely nothing posted (its collapsed header IS the affordance,
  * so rendering it at zero would be a dead control).
+ *
+ * Pass `preserveOrder` when the caller has already applied a user-chosen
+ * order; see `BuildDateSectionsOptions`.
  */
 export function buildDateSections(
   posts: ReadonlyArray<PlannerPost>,
   now: number = Date.now(),
+  options: BuildDateSectionsOptions = {},
 ): PlannerDateSection[] {
   const buckets = new Map<PlannerDateSectionKey, PlannerPost[]>();
   for (const key of SECTION_ORDER) buckets.set(key, []);
@@ -113,6 +137,18 @@ export function buildDateSections(
   for (const key of SECTION_ORDER) {
     const bucket = buckets.get(key)!;
     if (bucket.length === 0) continue;
+    // The caller already ordered these (sort mode / drag-and-drop) — bucketing
+    // by date must not silently override a choice the user made.
+    if (options.preserveOrder) {
+      out.push({
+        key,
+        label: PLANNER_DATE_SECTION_LABELS[key],
+        posts: bucket,
+        totalPosts: bucket.length,
+        defaultCollapsed: key === "posted",
+      });
+      continue;
+    }
     // Posted reads newest-first (what did I just ship?); everything else is
     // soonest-first (what do I do next?). Ties break on id so a poll can't
     // shuffle rows under the cursor.
