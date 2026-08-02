@@ -2,7 +2,8 @@
 
 /**
  * ⚠️ UNMOUNTED (UI cleanup batch 2) — the Tools page (/tools) is now a thin
- * redirect to /posts/create?tab=accounts, so nothing renders this hub anymore.
+ * redirect to the Auto Poster's accounts modal, so nothing renders this hub
+ * anymore. It still COMPILES, though, so it is kept in step with its imports.
  *
  * The Portfolio and AI Video Feedback tab wiring below is COMMENTED OUT, not
  * deleted: both features are temporarily disabled in the UI and will come
@@ -11,15 +12,18 @@
  * /posts/create). Re-enabling = uncomment the marked blocks here and restore
  * the disabled pages/nav entries.
  *
- * Accounts management moved to the Auto Poster's Accounts tab
- * (app/posts/create/page.tsx), which mounts AccountsContent directly.
+ * Accounts management moved AGAIN in the Auto Poster redesign: it is no
+ * longer a tab either, but a modal on the Auto Poster
+ * (components/posts/AccountsModal.tsx). This hub still imports the shared
+ * AccountsContent body from its new home in components/accounts/.
  */
 import { useCallback, useMemo } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Share2, Lock } from "lucide-react";
 // import { Globe, Brain } from "lucide-react"; // (disabled: Portfolio / AI Video Feedback tabs)
 import Link from "next/link";
-import { AccountsContent } from "@/app/accounts/page";
+import { AccountsContent } from "@/components/accounts/AccountsContent";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 // import { PortfolioContent } from "@/app/dashboard/portfolio/page"; // (disabled: Portfolio tab)
 // import { VideoFeedback } from "@/components/sapient/VideoFeedback"; // (disabled: AI Video Feedback tab)
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
@@ -28,7 +32,7 @@ import { isNavUnlocked } from "@/lib/creator/onboarding-roadmap-shared";
 type ToolTab = "accounts" | "portfolio" | "feedback";
 
 const TAB_UNLOCK_HREF: Record<ToolTab, string> = {
-  accounts: "/accounts",
+  accounts: ACCOUNTS_SURFACE_PATH,
   portfolio: "/dashboard/portfolio",
   feedback: "/video-feedback",
 };

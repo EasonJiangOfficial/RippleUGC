@@ -21,15 +21,21 @@ import type { CreatorOnboardingStep, CreatorOnboardingStepId } from "@/lib/creat
  *    highlight the Campaigns tab in that same sticky tab row.
  *
  * "accounts" ("Connect your accounts") is intentionally NOT included: its
- * href (/accounts) renders FOUR separate platform-connect buttons
+ * destination renders FOUR separate platform-connect buttons
  * (Instagram/TikTok/YouTube/Facebook) with no single "the" button to
  * highlight, so it keeps navigating with its plain step.href, unspotlit.
  */
 const SPOTLIGHT_TARGETS: Partial<
   Record<CreatorOnboardingStepId, { href: string; targetId: string }>
 > = {
+  // The posting source moved INSIDE the accounts modal (Auto Poster redesign,
+  // §8.4 — it is no longer a permanent header button), so this now flashes the
+  // "Your accounts" button that opens it. Still a real, visible target.
   drive: { href: "/posts/create", targetId: "connect-posting-source" },
-  campaign: { href: "/posts/create?tab=campaigns", targetId: "campaign-tab" },
+  // "campaign" no longer has a spotlight target: the Campaigns TAB was cut
+  // (§4 — two tabs only) and /campaigns is its own route again, so there is no
+  // control on the destination to flash. The step navigates with its plain
+  // step.href, exactly as "accounts" already did.
 };
 
 /** The href to navigate to for a checklist step's Start/Continue CTA. */

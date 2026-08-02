@@ -31,8 +31,10 @@ test.describe('Mobile Responsiveness', () => {
   test('create post form is usable on mobile', async ({ page }) => {
     await navigateTo(page, '/posts/create');
 
-    // Page heading visible (renamed to "Post Planner")
-    await expect(page.getByText('Post Planner').first()).toBeVisible({ timeout: 10_000 });
+    // Page heading visible. The name is "Auto Poster" (D4 — no rename).
+    await expect(
+      page.getByRole('heading', { name: 'Auto Poster' }),
+    ).toBeVisible({ timeout: 10_000 });
 
     // Scroll to the manual upload form
     await page.getByText('Manual Upload').scrollIntoViewIfNeeded();

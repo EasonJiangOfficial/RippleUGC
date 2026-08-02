@@ -79,7 +79,7 @@ let searchParamsString = "";
 // does this too (it's stable across re-renders unless the URL actually
 // changes). Without this, `new URLSearchParams(...)` on every call
 // manufactures a fresh object reference every render; the page's
-// `useEffect(..., [searchParams])` (app/accounts/page.tsx) then sees a
+// `useEffect(..., [searchParams])` (components/accounts/AccountsContent.tsx) then sees a
 // "changed" dependency on EVERY render and re-fires unconditionally —
 // fetchAccounts() -> setAccounts() -> re-render -> new reference -> re-fire,
 // forever. Real timers + `waitFor` mask this (a test only needs its
@@ -159,7 +159,10 @@ vi.mock("@/lib/oauth-connect-helpers", async () => {
 // test-body waitFor timeout (must outlast the cap so we observe it fire).
 const TEST_CAP_MS = 400;
 
-import AccountsPage from "@/app/accounts/page";
+// The default export was dropped when this became a modal body rather
+// than a route (Auto Poster redesign, D5). Alias the NAMED export so the
+// rest of the file — which renders `<AccountsPage />` — is unchanged.
+import { AccountsContent as AccountsPage } from "@/components/accounts/AccountsContent";
 
 interface AccountFixture {
   id: string;

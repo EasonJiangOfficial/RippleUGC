@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { ShieldAlert } from "lucide-react";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import {
   postNeedsAccountReconnect,
   postHasNeverGrantedPagePermissionFailure,
@@ -112,7 +113,7 @@ export function AccountReconnectBanner({ logs }: { logs: readonly PostLogLike[] 
           }
           action={
             <Link
-              href="/accounts"
+              href={ACCOUNTS_SURFACE_PATH}
               className="mt-2 inline-flex text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
             >
               Go to Accounts →

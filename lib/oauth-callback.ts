@@ -4,6 +4,7 @@ import {
   readOAuthTransportCookie,
 } from "@/lib/oauth-transport";
 import { logOAuthFailure } from "@/lib/oauth-telemetry";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 /**
  * Origin the browser is actually on, taken from the REQUEST rather than the
@@ -25,7 +26,7 @@ function requestOrigin(req: NextRequest): string {
 /**
  * Reduce an absolute (or already-relative) URL to its path+query+fragment so it
  * can be re-resolved against the REQUEST origin for a same-host 302. A
- * malformed value degrades to a safe `/accounts`.
+ * malformed value degrades to the safe accounts surface.
  */
 function pathAndQueryOf(url: string): string {
   try {
@@ -40,7 +41,7 @@ function pathAndQueryOf(url: string): string {
     // collapses to the safe default.
     const safeRelative =
       url.startsWith("/") && !url.startsWith("//") && !url.startsWith("/\\");
-    return safeRelative ? url : "/accounts";
+    return safeRelative ? url : ACCOUNTS_SURFACE_PATH;
   }
 }
 
@@ -334,7 +335,7 @@ export function popupCloseOrRedirect(
  * `startPath` is the original OAuth-start path (e.g.
  * `/api/oauth/instagram?campaignId=<id>&transport=redirect`). `returnBase`
  * lets a wizard connect land its visible error back in the wizard; defaults to
- * `/accounts`. Deletes pfm_return, wizard_return AND oauth_transport on exit.
+ * the accounts surface. Deletes pfm_return, wizard_return AND oauth_transport on exit.
  */
 export function sessionExpiredResponse(
   req: NextRequest,
@@ -365,7 +366,7 @@ export function sessionExpiredResponse(
   }
 
   logOAuthFailure({ branch: "session_absent", platform, transport });
-  const base = opts.returnBase ?? "/accounts";
+  const base = opts.returnBase ?? ACCOUNTS_SURFACE_PATH;
   const sep = base.includes("?") ? "&" : "?";
   // popupCloseOrRedirect re-reads the transport cookie; transport is popup/absent
   // here, so it renders the HTML bridge (toast the opener, or opener-null self-

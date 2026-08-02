@@ -4,7 +4,7 @@
  * (`app/campaigns/[id]/page.tsx`) — the "second Token Expired surface" PR
  * #1113 didn't reach.
  *
- * PR #1113 taught app/accounts/page.tsx to distinguish a POST_FOR_ME account
+ * PR #1113 taught components/accounts/AccountsContent.tsx to distinguish a POST_FOR_ME account
  * (PFM auto-refreshes the token; a flagged row is a dead refresh token /
  * revoked permission / invalidated session, NOT a real token expiry — label
  * "Needs Reconnect") from a direct-provider account (a real
@@ -191,7 +191,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("CampaignDetailPage — expired-account badge agrees with app/accounts/page.tsx", () => {
+describe("CampaignDetailPage — expired-account badge agrees with components/accounts/AccountsContent.tsx", () => {
   it('shows "Needs Reconnect" (not "Token Expired") for a flagged POST_FOR_ME account', async () => {
     mockFetchWithCampaign(
       campaignFixture({

@@ -42,6 +42,7 @@ import {
   WEBVIEW_ACK_PARAM,
 } from "@/lib/oauth-webview";
 import { logOAuthFailure } from "@/lib/oauth-telemetry";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const { session, userId, error } = await requireSession();
@@ -104,7 +105,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       userId: userId!,
       platform: "INSTAGRAM",
       campaignId,
-      returnUrl: campaignId ? `/campaigns/${campaignId}` : "/accounts",
+      returnUrl: campaignId ? `/campaigns/${campaignId}` : ACCOUNTS_SURFACE_PATH,
     });
     console.log(
       `[oauth/instagram] routing to provider=${providerName} user=${userId}`,

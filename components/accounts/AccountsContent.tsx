@@ -1,5 +1,31 @@
 "use client";
 
+/**
+ * AccountsContent — connect / reconnect / disconnect for the creator's social
+ * accounts.
+ *
+ * This was `app/accounts/page.tsx` until the Auto Poster redesign
+ * (docs/plans/auto-poster-redesign-prd.md §6 D5/D6). The owner deleted the
+ * standalone `/accounts` ROUTE — "delete the whole surface, that page is
+ * unnecessary" — and this body now renders inside a modal on the Auto Poster.
+ * The file MOVED verbatim rather than being rewritten; the only changes are
+ * the two that a route→modal demotion forces:
+ *
+ *   1. `returnPath` — the post-OAuth `history.replaceState` target is now
+ *      caller-supplied. It used to be a literal `"/accounts"`, which as a
+ *      modal would rewrite the host page's URL to a dead route and blow away
+ *      its tab/modal state.
+ *   2. The `export default` route wrapper is gone. Only the two NAMED exports
+ *      (`AccountsContent`, `shouldShowReconnectButton`) remain.
+ *
+ * Gating note: losing `app/accounts/layout.tsx`'s
+ * `redirectIfCreatorNavLocked("/accounts")` does NOT expose data. The real
+ * authorization boundary is `requireSession()` in `app/api/accounts/route.ts`;
+ * the nav lock is onboarding SEQUENCING only, and it transfers to the host's
+ * client-side `isNavUnlocked(ACCOUNTS_SURFACE_PATH, …)` check — see
+ * `components/posts/AccountsModal.tsx`.
+ */
+
 import { useCallback, useEffect, useLayoutEffect, useState, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -17,6 +43,7 @@ import { safeJson } from "@/lib/safe-json";
 // import { Toggle } from "@/components/ui/Toggle";
 
 import { launchOAuthWithPopupFallback } from "@/lib/oauth-popup";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import { reconnectBadgeLabel } from "@/lib/posts/needs-reauth";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
@@ -150,7 +177,22 @@ export function shouldShowReconnectButton(
   return account.tokenExpired;
 }
 
-export function AccountsContent() {
+export interface AccountsContentProps {
+  /**
+   * Where to rewrite the URL to once the OAuth `?success=`/`?error=` params
+   * have been consumed into toasts.
+   *
+   * This used to be a hard-coded `"/accounts"`, which was correct while this
+   * was a standalone route. It no longer is: the body renders inside a modal
+   * on the Auto Poster, so rewriting to a dead route would both 404 on reload
+   * and destroy the host page's tab/modal state. The HOST decides.
+   */
+  readonly returnPath?: string;
+}
+
+export function AccountsContent({
+  returnPath = ACCOUNTS_SURFACE_PATH,
+}: AccountsContentProps = {}) {
   const searchParams = useSearchParams();
   const [accounts, setAccounts] = useState<ConnectedAccount[]>([]);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
@@ -327,9 +369,9 @@ export function AccountsContent() {
     }
 
     if (error || success) {
-      window.history.replaceState({}, "", "/accounts");
+      window.history.replaceState({}, "", returnPath);
     }
-  }, [searchParams]);
+  }, [searchParams, returnPath]);
 
   // Listen for OAuth popup completion (success AND failure).
   //
@@ -537,8 +579,9 @@ export function AccountsContent() {
     // null), which launchOAuthWithPopupFallback converts into the same same-tab
     // redirect: the page is doing a full-page redirect to the OAuth route and
     // is about to unmount. There is no opener to watch and no spinner to cap —
-    // the user lands back on /accounts?success=<platform> after the callback,
-    // where the mount effect reads the query param + re-fetches.
+    // the user lands back on the accounts surface (`?accounts=1&success=…`,
+    // see lib/accounts-surface.ts) after the callback, where the mount effect
+    // reads the query param + re-fetches.
     if (launch.mode === "redirect") return;
 
     const popup = launch.window;
@@ -1303,8 +1346,4 @@ export function AccountsContent() {
           both already commented out with no live trigger. */}
     </div>
   );
-}
-
-export default function AccountsPage() {
-  return <AccountsContent />;
 }

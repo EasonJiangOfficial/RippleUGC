@@ -1,0 +1,136 @@
+/**
+ * Flat, date-driven planner sections — the DEFAULT planner shape.
+ *
+ * ```
+ * UP NEXT
+ * ⠿ ▸ GRWM hook test        Not started    Today 6:00pm
+ * THIS WEEK
+ * ⠿ ▸ storytime draft       Not started    Thu 12:00pm
+ * ▸ POSTED (139)                                 ▾ expand
+ * ```
+ *
+ * Why this exists alongside `sections.ts`'s `buildSections`:
+ *
+ *   - `buildSections` renders one section PER CREATIVE PHASE and hands back
+ *     `PhaseGroup`s (phase → brand → posts). That is the `phase` grouping
+ *     mode, and it is unchanged.
+ *   - This builds sections by WHEN, over a flat post list, with no nesting at
+ *     all. It is a sibling rather than a parameter on `buildSections` so that
+ *     function's `PhaseGroup` contract — and every assertion already written
+ *     against it — stays untouched.
+ *
+ * Status is conveyed BY SECTION rather than by a column (§8.3), and `POSTED`
+ * is collapsed behind a count so the working list is ~15 rows instead of 147
+ * (§9 Q31). Nothing is ever dropped: a post too far out for "this week" lands
+ * in `LATER`, because a planner that silently hides rows reads as data loss.
+ *
+ * Pure and DOM-free.
+ */
+
+import { coerceCreativePhase } from "./creative-phase";
+import type { PlannerPost } from "./grouping";
+
+export type PlannerDateSectionKey = "upNext" | "thisWeek" | "later" | "posted";
+
+export interface PlannerDateSection {
+  readonly key: PlannerDateSectionKey;
+  readonly label: string;
+  readonly posts: ReadonlyArray<PlannerPost>;
+  readonly totalPosts: number;
+  /**
+   * Collapsed on first paint. True only for `posted` — the 139-row archive
+   * the owner wants "collapsed behind a count".
+   */
+  readonly defaultCollapsed: boolean;
+}
+
+const SECTION_ORDER: ReadonlyArray<PlannerDateSectionKey> = [
+  "upNext",
+  "thisWeek",
+  "later",
+  "posted",
+];
+
+export const PLANNER_DATE_SECTION_LABELS: Record<
+  PlannerDateSectionKey,
+  string
+> = {
+  upNext: "Up next",
+  thisWeek: "This week",
+  later: "Later",
+  posted: "Posted",
+};
+
+/** "Up next" is anything already due or landing within this window. */
+const UP_NEXT_WINDOW_MS = 48 * 60 * 60 * 1000;
+/** "This week" reaches a further seven days past the Up-next window. */
+const THIS_WEEK_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * A post counts as posted when the creative phase says so, or when the
+ * publishing pipeline already published it. Both are checked because the two
+ * are independent: a row can be PUBLISHED while its phase lags behind, and a
+ * creator can mark a row POSTED manually.
+ */
+function isPosted(post: PlannerPost): boolean {
+  if (coerceCreativePhase(post.creativePhase) === "POSTED") return true;
+  return post.status === "PUBLISHED" || post.status === "PARTIALLY_PUBLISHED";
+}
+
+export function sectionKeyForPost(
+  post: PlannerPost,
+  now: number,
+): PlannerDateSectionKey {
+  if (isPosted(post)) return "posted";
+  const at = Date.parse(post.scheduledAt);
+  // An unparseable/absent date can't be placed on a timeline, and burying it
+  // in "Later" is how a broken row goes unnoticed. Surface it at the top.
+  if (Number.isNaN(at)) return "upNext";
+  if (at <= now + UP_NEXT_WINDOW_MS) return "upNext";
+  if (at <= now + UP_NEXT_WINDOW_MS + THIS_WEEK_WINDOW_MS) return "thisWeek";
+  return "later";
+}
+
+/**
+ * Group a flat post list into date sections, soonest first inside each.
+ *
+ * Empty sections are omitted — except `posted`, which is omitted only when
+ * there is genuinely nothing posted (its collapsed header IS the affordance,
+ * so rendering it at zero would be a dead control).
+ */
+export function buildDateSections(
+  posts: ReadonlyArray<PlannerPost>,
+  now: number = Date.now(),
+): PlannerDateSection[] {
+  const buckets = new Map<PlannerDateSectionKey, PlannerPost[]>();
+  for (const key of SECTION_ORDER) buckets.set(key, []);
+
+  for (const post of posts) {
+    buckets.get(sectionKeyForPost(post, now))!.push(post);
+  }
+
+  const out: PlannerDateSection[] = [];
+  for (const key of SECTION_ORDER) {
+    const bucket = buckets.get(key)!;
+    if (bucket.length === 0) continue;
+    // Posted reads newest-first (what did I just ship?); everything else is
+    // soonest-first (what do I do next?). Ties break on id so a poll can't
+    // shuffle rows under the cursor.
+    const sorted = [...bucket].sort((a, b) => {
+      const ta = Date.parse(a.scheduledAt);
+      const tb = Date.parse(b.scheduledAt);
+      const va = Number.isNaN(ta) ? (key === "posted" ? -Infinity : -Infinity) : ta;
+      const vb = Number.isNaN(tb) ? (key === "posted" ? -Infinity : -Infinity) : tb;
+      if (va !== vb) return key === "posted" ? vb - va : va - vb;
+      return a.id.localeCompare(b.id);
+    });
+    out.push({
+      key,
+      label: PLANNER_DATE_SECTION_LABELS[key],
+      posts: sorted,
+      totalPosts: sorted.length,
+      defaultCollapsed: key === "posted",
+    });
+  }
+  return out;
+}

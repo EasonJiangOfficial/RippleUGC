@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 const mockRedirect = vi.fn((url: string) => {
   throw new Error(`NEXT_REDIRECT:${url}`);
@@ -123,7 +124,8 @@ describe("redirectIfCreatorNavLocked", () => {
   });
 
   it.each([
-    ["/accounts", "campaign"],
+    // Keyed on the accounts MODAL path — the /accounts route is gone (D5).
+    [ACCOUNTS_SURFACE_PATH, "campaign"],
     ["/finances", "accounts"],
     ["/inspiration", "plan"],
     ["/tools", "plan"],

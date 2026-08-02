@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ShieldAlert, X } from "lucide-react";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 interface AccountSummary {
   id: string;
@@ -107,7 +108,7 @@ export function ExpiredTokenBanner() {
         <p className="mt-0.5 text-themed-muted">
           Posting will fail until you reconnect.{" "}
           <Link
-            href="/accounts"
+            href={ACCOUNTS_SURFACE_PATH}
             className="underline underline-offset-2 hover:text-themed"
           >
             Reconnect now →

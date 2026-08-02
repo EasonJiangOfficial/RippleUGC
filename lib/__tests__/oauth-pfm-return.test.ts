@@ -10,6 +10,10 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 import {
+  ACCOUNTS_SURFACE_PATH,
+  ACCOUNTS_SURFACE_PATHNAME,
+} from "@/lib/accounts-surface";
+import {
   PFM_CONFIRM_PARAM,
   parsePfmCallbackParams,
   safePfmReturnUrl,
@@ -210,9 +214,9 @@ describe("safePfmReturnUrl", () => {
   });
 
   it("rejects open-redirect shaped values", () => {
-    expect(safePfmReturnUrl("@evil.com/path")).toBe("/accounts");
-    expect(safePfmReturnUrl("//evil.com")).toBe("/accounts");
-    expect(safePfmReturnUrl("https://evil.com")).toBe("/accounts");
+    expect(safePfmReturnUrl("@evil.com/path")).toBe(ACCOUNTS_SURFACE_PATH);
+    expect(safePfmReturnUrl("//evil.com")).toBe(ACCOUNTS_SURFACE_PATH);
+    expect(safePfmReturnUrl("https://evil.com")).toBe(ACCOUNTS_SURFACE_PATH);
   });
 });
 
@@ -224,7 +228,18 @@ describe("safeWizardReturnUrl — strict allow-list (open-redirect fence)", () =
   });
 
   it("allows the bare /accounts path", () => {
-    expect(safeWizardReturnUrl("/accounts")).toBe("/accounts");
+    // ⚠️ The allow-list matches the PATHNAME after the query is stripped, so
+    // BOTH the bare pathname and the full ACCOUNTS_SURFACE_PATH (which
+    // carries ?accounts=1) must round-trip. If only the bare form were
+    // allow-listed, every OAuth route would silently fall back to its
+    // default and a wizard connect would land on the wrong page — with the
+    // type-checker and the rest of this suite still green.
+    expect(safeWizardReturnUrl(ACCOUNTS_SURFACE_PATHNAME)).toBe(
+      ACCOUNTS_SURFACE_PATHNAME,
+    );
+    expect(safeWizardReturnUrl(ACCOUNTS_SURFACE_PATH)).toBe(
+      ACCOUNTS_SURFACE_PATH,
+    );
   });
 
   it("rejects an OFF-allow-list in-app path (returns null, not the value)", () => {
@@ -329,7 +344,7 @@ describe("parsePfmCallbackParams — cookie returnUrl becomes returnUrlBase", ()
       "https://app.example.com/api/oauth/post-for-me/callback?platform=INSTAGRAM",
     );
     const parsed = parsePfmCallbackParams(req, ["INSTAGRAM"]);
-    expect(parsed.returnUrlBase).toBe("/accounts");
+    expect(parsed.returnUrlBase).toBe(ACCOUNTS_SURFACE_PATH);
   });
 });
 
@@ -356,7 +371,7 @@ describe("wizard_return cookie (direct providers, P2-1)", () => {
     expect(roundTripWizard("/campaigns/join?master=m1")).toBe(
       "/campaigns/join?master=m1",
     );
-    expect(roundTripWizard("/accounts")).toBe("/accounts");
+    expect(roundTripWizard(ACCOUNTS_SURFACE_PATH)).toBe(ACCOUNTS_SURFACE_PATH);
   });
 
   it("does NOT set the cookie for an off-allow-list or open-redirect value", () => {
