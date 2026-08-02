@@ -754,6 +754,30 @@ const SURFACES: Surface[] = [
     settleMs: 500,
   },
 
+  // ── Referrals moved from the sidebar nav into the account dropdown ──────
+  // (owner: "move the referrals item from the nav bar into this modal"). The
+  // dropdown only exists once opened, so both captures drive the real
+  // profile button rather than screenshotting the closed menu — a closed
+  // shot proves nothing about where the item landed.
+  {
+    slug: "sidebar-referrals-menu-unlocked",
+    path: "/review/harness/sidebar-referrals-menu?locked=0",
+    settleMs: 300,
+    action: async (page) => {
+      await page.getByRole("button", { name: "User menu" }).click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    slug: "sidebar-referrals-menu-locked",
+    path: "/review/harness/sidebar-referrals-menu?locked=1",
+    settleMs: 300,
+    action: async (page) => {
+      await page.getByRole("button", { name: "User menu" }).click();
+      await page.waitForTimeout(300);
+    },
+  },
+
   // ── Grok PR #1156-#1160 review fixes ─────────────────────────────────────
   // Defect 1: BrandTopVideos silently blanked its grid on an unrelated
   // parent re-render (fresh `[]` literal misread as a new payload by the
