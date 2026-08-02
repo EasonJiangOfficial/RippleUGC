@@ -121,6 +121,44 @@ describe("LinkDetailsHint — hovering must not disturb focus", () => {
     expect(box).toHaveValue("half a sentence");
   });
 
+  /**
+   * MIXED INPUT. A keyboard/tap open puts focus INSIDE the content. If a stray
+   * mouse then wandered across the icon and away, the hover-close suppressed
+   * focus restoration and the content unmounted out from under the focused
+   * element — dropping focus onto document.body, where nothing responds to the
+   * keyboard and there is no way back without a mouse.
+   */
+  it("does not strand focus when a KEYBOARD-opened hint is closed by the mouse leaving", async () => {
+    const user = userEvent.setup();
+    render(<LinkDetailsHint text={TEXT} />);
+
+    await user.tab();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getByText(TEXT)).toBeInTheDocument());
+
+    // A mouse wanders over the already-open trigger, then away.
+    await user.hover(trigger());
+    await user.unhover(trigger());
+    await waitFor(() => expect(shown()).not.toBeInTheDocument());
+
+    expect(document.body).not.toHaveFocus();
+    expect(trigger()).toHaveFocus();
+  });
+
+  it("does not strand focus when a TAP-opened hint is closed by the mouse leaving", async () => {
+    const user = userEvent.setup();
+    render(<LinkDetailsHint text={TEXT} />);
+
+    await user.pointer({ keys: "[TouchA]", target: trigger() });
+    await waitFor(() => expect(screen.getByText(TEXT)).toBeInTheDocument());
+
+    await user.hover(trigger());
+    await user.unhover(trigger());
+    await waitFor(() => expect(shown()).not.toBeInTheDocument());
+
+    expect(document.body).not.toHaveFocus();
+  });
+
   it("still returns focus to the trigger after a KEYBOARD open/close", async () => {
     const user = userEvent.setup();
     render(<LinkDetailsHint text={TEXT} />);

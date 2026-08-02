@@ -94,6 +94,16 @@ export function LinkDetailsHint({ text }: { text: string }) {
             // back shut — dead again, and invisible on a desktop browser.
             if (e.pointerType !== "mouse") return;
             lastPointerType.current = "mouse";
+
+            // MIXED INPUT: only claim `openedByHover` when this hover is what
+            // actually OPENS the popover. Claiming it while already open
+            // stranded focus on document.body — a keyboard/tap open puts focus
+            // INSIDE the content, so if a stray mouse then wandered across the
+            // icon and away, the close suppressed focus restoration and the
+            // content unmounted out from under the focused element with
+            // nowhere to send focus back to.
+            if (open) return;
+
             openedByHover.current = true;
             setOpen(true);
           }}
