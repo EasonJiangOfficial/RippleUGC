@@ -27,6 +27,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
+  isPopupDefinitelyOpen,
   launchOAuthWithPopupFallback,
   oauthPlatformFromStartUrl,
   shouldUseRedirectFlow,
@@ -394,6 +395,54 @@ describe("startOAuthFlow — transport stamping", () => {
     expect(openSpy.mock.calls[0]?.[0]).toBe("/api/oauth/tiktok?transport=popup");
     // …and the same-tab fallback carried transport=redirect.
     expect(navigate).toHaveBeenCalledWith("/api/oauth/tiktok?transport=redirect");
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * isPopupDefinitelyOpen — the 90s spinner cap's discriminator.
+ *
+ * Strict on purpose, and asymmetric: only a readable handle reporting
+ * `closed === false` counts as open. Everything unknown falls through to
+ * false. See the docblock on the helper for why each direction is required.
+ * ------------------------------------------------------------------ */
+describe("isPopupDefinitelyOpen", () => {
+  it("is TRUE only for a readable handle reporting closed === false", () => {
+    // The slow-consent case: the user is still on the PFM interstitial / Meta
+    // login / reCAPTCHA / 2FA. The cap must NOT fire here — that would show a
+    // red error for a connect that is about to succeed, and would count a live
+    // popup in `connect_timeout`, poisoning the abandonment metric.
+    expect(isPopupDefinitelyOpen({ closed: false } as unknown as Window)).toBe(
+      true,
+    );
+  });
+
+  it("is FALSE for a closed popup", () => {
+    expect(isPopupDefinitelyOpen({ closed: true } as unknown as Window)).toBe(
+      false,
+    );
+  });
+
+  it("is FALSE for a null handle", () => {
+    expect(isPopupDefinitelyOpen(null)).toBe(false);
+  });
+
+  it("is FALSE for a COOP-SEVERED handle whose .closed access throws", () => {
+    // Deliberately opposite to `watchPopupClosed`, which treats an unreadable
+    // handle as "not closed". Here "unknown" MUST resolve to false: a severed
+    // handle that never emits an OAuth signal would otherwise pin the spinner
+    // open indefinitely, defeating the backstop the cap exists to be.
+    const severed = {
+      get closed(): boolean {
+        throw new Error("COOP-severed handle");
+      },
+    } as unknown as Window;
+    expect(isPopupDefinitelyOpen(severed)).toBe(false);
+  });
+
+  it("is FALSE for a handle with no readable `closed` property", () => {
+    // Strict `=== false`, so a handle that has lost the property is "unknown",
+    // not "open".
+    expect(isPopupDefinitelyOpen({} as unknown as Window)).toBe(false);
   });
 });
 

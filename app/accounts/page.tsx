@@ -16,7 +16,10 @@ import { safeJson } from "@/lib/safe-json";
 // (hidden: auto-warmup feature disabled in UI — Auto Warmup toggle row removed)
 // import { Toggle } from "@/components/ui/Toggle";
 
-import { launchOAuthWithPopupFallback } from "@/lib/oauth-popup";
+import {
+  isPopupDefinitelyOpen,
+  launchOAuthWithPopupFallback,
+} from "@/lib/oauth-popup";
 import { reconnectBadgeLabel } from "@/lib/posts/needs-reauth";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
@@ -582,7 +585,19 @@ export function AccountsContent() {
     // happened" report. The copy is deliberately non-committal: at 90s we
     // cannot tell an abandoned connect from a successful one whose opener was
     // severed by COOP, so it must not claim the connection failed.
+    //
+    // ...but ONLY when the attempt is not visibly still in flight. The popup
+    // handle we already hold is the discriminator: a user 90s into the PFM
+    // interstitial + Meta login + reCAPTCHA + 2FA is mid-consent, not
+    // abandoned, and firing here would show a red error for a connect that is
+    // about to succeed AND count a live popup in the `connect_timeout` metric.
+    // Leaving `oauthPendingRef` set is load-bearing: watchdog 1 above needs it
+    // to force the poll when the popup finally closes, so the account appears
+    // without a manual refresh. Strict check (mirrors JoinStepConnect's
+    // R5-NEW-1): a severed/throwing/null handle is NOT "provably open" and
+    // falls through to clear, so the cap still backstops a COOP-severed popup.
     const cap = window.setTimeout(() => {
+      if (isPopupDefinitelyOpen(popup)) return;
       if (!pollingActiveRef.current) {
         setConnectingPlatform(null);
         oauthPendingRef.current = false;

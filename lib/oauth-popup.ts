@@ -270,6 +270,41 @@ export function launchOAuthWithPopupFallback(
 }
 
 /**
+ * Is this popup handle PROVABLY still open?
+ *
+ * Deliberately strict, and the asymmetry is the whole point. `true` is
+ * returned only for a readable handle that reports `closed === false`;
+ * a `null` handle, or one whose `.closed` access THROWS (COOP-severed),
+ * returns `false`.
+ *
+ * WHY — the 90s spinner cap must not punish a slow user:
+ * The connect surfaces arm a hard cap that clears the spinner (and now fires
+ * a user-visible toast + a `connect_timeout` beacon) when no OAuth signal has
+ * arrived. But "no signal yet" is NOT the same as "abandoned": the PFM
+ * interstitial + Meta login + reCAPTCHA + 2FA routinely runs past 90s with the
+ * popup sitting open and the user mid-consent. Firing the cap there shows a red
+ * error for a connect that is about to succeed, and — worse — poisons the
+ * `connect_timeout` metric with still-live popups, so it can no longer size the
+ * abandonment population it exists to size. Consulting the popup handle the
+ * caller already holds distinguishes the two.
+ *
+ * The strictness runs the other way for a good reason too: treating an
+ * UNREADABLE handle as "open" would let a COOP-severed popup with no signal
+ * pin the spinner open indefinitely, defeating the backstop the cap exists to
+ * be. Unknown ⇒ fall through and clear. (`watchPopupClosed` makes the opposite
+ * call for the opposite reason: it treats unreadable as "not closed" so a
+ * transient access error can't spuriously *reset* a live flow, and the cap
+ * remains the ultimate backstop behind it.)
+ */
+export function isPopupDefinitelyOpen(popup: Window | null): boolean {
+  try {
+    return popup !== null && popup.closed === false;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Watch an OAuth popup for the user closing it, and fire `onClose` exactly
  * once when it does. Returns a disposer that stops watching (idempotent).
  *

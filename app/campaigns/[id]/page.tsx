@@ -34,7 +34,10 @@ import { PayStructureForm } from "@/components/campaigns/PayStructureForm";
 
 import { FacebookIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
-import { launchOAuthWithPopupFallback } from "@/lib/oauth-popup";
+import {
+  isPopupDefinitelyOpen,
+  launchOAuthWithPopupFallback,
+} from "@/lib/oauth-popup";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { BoundElsewhereCard } from "@/components/accounts/BoundElsewhereCard";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
@@ -823,7 +826,18 @@ export default function CampaignDetailPage() {
     // opener was severed by COOP are indistinguishable from here, so it must
     // not claim failure. "Refresh" resolves both — the mount-time
     // sync-from-pfm re-fetch surfaces an account that did connect.
+    //
+    // ...but ONLY when the attempt is not visibly still in flight. A user 90s
+    // into the PFM interstitial + Meta login + reCAPTCHA + 2FA is mid-consent,
+    // not abandoned; firing here would show a red error for a connect that is
+    // about to succeed AND count a live popup in the `connect_timeout` metric.
+    // Leaving `oauthPendingRef` set is load-bearing: watchdog 1 above needs it
+    // to force the poll when the popup finally closes. Strict check (mirrors
+    // JoinStepConnect's R5-NEW-1): a severed/throwing/null handle is NOT
+    // "provably open" and falls through to clear, so the cap still backstops a
+    // COOP-severed popup.
     const cap = window.setTimeout(() => {
+      if (isPopupDefinitelyOpen(popup)) return;
       if (!pollingActiveRef.current) {
         setConnectingPlatform(null);
         oauthPendingRef.current = false;
