@@ -258,6 +258,93 @@ describe("pfmAccountChoiceInterstitial — transport-aware copy", () => {
   });
 });
 
+/* ------------------------------------------------------------------ *
+ * The multi-account dead-end needs an ACTION, not just prose.
+ *
+ * The "if Instagram tells you to switch" block described two workarounds and
+ * then offered exactly one control — Continue, straight back into the dead end
+ * it had just described. These tests pin the two escape hatches, and pin the
+ * one thing that would quietly re-break it: the copyable URL must be the
+ * IN-APP surface, never the OAuth-start URL (requireSession returns a bare
+ * JSON 401 there, so pasting it into a private window — the exact workaround
+ * the copy recommends — would dead-end again).
+ * ------------------------------------------------------------------ */
+describe("pfmAccountChoiceInterstitial — recovery actions", () => {
+  const ORIGINAL_ENV = process.env;
+
+  beforeEach(() => {
+    process.env = { ...ORIGINAL_ENV, NEXTAUTH_URL: "https://app.example.com" };
+    delete process.env.POST_FOR_ME_INSTAGRAM_CONNECTION_TYPE;
+  });
+
+  afterEach(() => {
+    process.env = ORIGINAL_ENV;
+  });
+
+  function igBody(opts?: { campaignId?: string | null }) {
+    return pfmAccountChoiceInterstitial(
+      new NextRequest("https://app.example.com/api/oauth/instagram"),
+      "INSTAGRAM",
+      opts,
+    ).text();
+  }
+
+  it("offers a logout link that opens safely in a new tab", async () => {
+    const html = await igBody();
+    expect(html).toContain("https://www.instagram.com/accounts/logout/");
+    // target=_blank without rel=noopener hands the opened tab a window.opener
+    // reference back to this page.
+    expect(html).toContain('rel="noopener noreferrer"');
+    expect(html).toContain('target="_blank"');
+  });
+
+  it("offers the CAMPAIGN surface as the copyable URL when a campaignId is passed", async () => {
+    const html = await igBody({ campaignId: "camp_7" });
+    expect(html).toContain("https://app.example.com/campaigns/camp_7");
+    expect(html).toContain("private window");
+  });
+
+  it("falls back to /accounts when there is no campaign", async () => {
+    const html = await igBody({ campaignId: null });
+    expect(html).toContain("https://app.example.com/accounts");
+  });
+
+  it("NEVER offers the OAuth-start URL to paste (it 401s with raw JSON in a fresh window)", async () => {
+    const html = await igBody({ campaignId: "camp_7" });
+    // The copyable <code> block must not carry an /api/oauth/ address.
+    const code = /<code>([\s\S]*?)<\/code>/.exec(html)?.[1] ?? "";
+    expect(code).not.toContain("/api/oauth/");
+    expect(code).toContain("/campaigns/camp_7");
+  });
+
+  it("escapes a hostile campaignId instead of injecting markup", async () => {
+    const html = await igBody({ campaignId: '"><script>alert(1)</script>' });
+    expect(html).not.toContain("<script>alert(1)</script>");
+    expect(html).not.toContain('"><script');
+  });
+
+  it.each(["TIKTOK", "YOUTUBE"] as const)(
+    "%s gets NO Instagram recovery block",
+    async (platform) => {
+      const html = await pfmAccountChoiceInterstitial(
+        new NextRequest(
+          `https://app.example.com/api/oauth/${platform.toLowerCase()}`,
+        ),
+        platform,
+        { campaignId: "camp_7" },
+      ).text();
+      expect(html).not.toContain("instagram.com/accounts/logout");
+      expect(html).not.toContain("If Instagram tells you to switch");
+      expect(html).not.toContain("<code>");
+    },
+  );
+
+  it("renders a dark-mode block (the PFM interstitial had none)", async () => {
+    const html = await igBody();
+    expect(html).toContain("prefers-color-scheme: dark");
+  });
+});
+
 describe("parsePfmCallbackParams", () => {
   it("parses accountIds from query params", () => {
     const req = new NextRequest(
