@@ -18,6 +18,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 import type { Platform } from "@prisma/client";
 import { resolvePfmInstagramConnectionType } from "@/lib/providers/pfm-instagram-connection";
+import {
+  OAUTH_TRANSPORT_PARAM,
+  normalizeTransport,
+  type OAuthTransport,
+} from "@/lib/oauth-transport";
 
 const COOKIE = "pfm_return";
 const MAX_AGE_SECONDS = 900; // 15 min — ample for an OAuth round-trip
@@ -171,10 +176,54 @@ export function readPfmReturnCookie(req: NextRequest): PfmReturn | null {
   return null;
 }
 
-/** Interstitial shown before PFM OAuth — warns about browser session account bleed. */
+/** HTML-encode — safe inside `href="…"` and as text. Lifted verbatim from
+ * lib/oauth-webview.ts so both interstitials escape identically. EVERY
+ * interpolated value in the HTML below must go through this. */
+function esc(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+/**
+ * Interstitial shown before PFM OAuth — warns about browser session account
+ * bleed.
+ *
+ * TRANSPORT-AWARE. The copy used to say "close this popup" and "this opens in
+ * a new window or tab" UNCONDITIONALLY, which is simply wrong on the same-tab
+ * path (mobile, and desktop with popups blocked) — it instructs the user to
+ * close a popup that does not exist, and promises a window that will never
+ * open. Two of the largest connect populations were being given instructions
+ * for the other one's flow.
+ *
+ * The transport is read from the QUERY, NOT `readOAuthTransportCookie`: this
+ * function returns ~20 lines BEFORE the start route calls
+ * `setOAuthTransportCookie`, so at interstitial time the cookie does not exist
+ * and the cookie reader would silently return the "popup" default forever. The
+ * launcher stamps `?transport=` on both branches (lib/oauth-popup.ts), and the
+ * blocked-popup fallback re-stamps `transport=redirect` on its second
+ * navigation, so the param is correct on the same-tab path too.
+ *
+ * `opts` is OPTIONAL so no call site breaks silently — but every call site
+ * passes it explicitly, because an optional arg means tsc will NOT flag a
+ * route someone forgot, and a forgotten route keeps the wrong copy in silence.
+ * Default stays "popup", so an unstamped legacy hit renders today's copy
+ * byte-for-byte.
+ */
 export function pfmAccountChoiceInterstitial(
   req: NextRequest,
   platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE",
+  opts: {
+    readonly transport?: OAuthTransport;
+    /**
+     * The OWNERSHIP-VALIDATED campaign id, never the raw `?campaignId=` param
+     * off `req.url` — it is interpolated into the recovery URL below.
+     */
+    readonly campaignId?: string | null;
+  } = {},
 ): NextResponse {
   const label = PFM_PLATFORM_LABELS[platform];
   const continueUrl = new URL(req.url);
@@ -183,6 +232,21 @@ export function pfmAccountChoiceInterstitial(
     "&",
     "&amp;",
   );
+
+  const transport =
+    opts.transport ??
+    normalizeTransport(continueUrl.searchParams.get(OAUTH_TRANSPORT_PARAM));
+  const isPopup = transport === "popup";
+
+  // "Not the account you want?" — the switch instruction, per transport.
+  const switchAdvice = isPopup
+    ? `close this popup, switch accounts or use a private window, then start Connect again`
+    : `switch accounts in this tab or use a private window first, then start Connect again`;
+
+  // Where the user ends up after authorizing, per transport.
+  const returnNote = isPopup
+    ? `This opens in a new window or tab to log in. Once you're done there, come back to this page (or RippleUGC) to continue.`
+    : `This continues in this tab. Once ${esc(label)} is done you'll land back on RippleUGC automatically — you don't need to close anything.`;
 
   // INSTAGRAM-only: Meta's account picker silently shows nothing for
   // ineligible accounts, with no error explaining why — this callout
@@ -200,8 +264,35 @@ export function pfmAccountChoiceInterstitial(
   // Personal Instagram logins hit Meta's "switch account" dead-end even when
   // that login IS the UGC account. We cannot bypass Meta/PFM; document the
   // two workarounds next to the Business/Creator requirement.
+  //
+  // Until now this block was PROSE ONLY — it described "use a private window"
+  // and "switch accounts" and then offered exactly one control: Continue,
+  // straight back into the dead-end the paragraph had just described. The two
+  // actions below make it recoverable.
+  //
+  // THE COPYABLE URL IS THE IN-APP SURFACE, NOT THE OAUTH-START URL. That is
+  // the whole point and it is easy to get wrong: a private window has no
+  // Ripple session, and requireSession() makes /api/oauth/instagram return a
+  // bare `{"error":"Unauthorized"}` 401. Handing the user the start URL would
+  // replace one dead end with a rawer one. The in-app path redirects to login
+  // and lands them back on the surface with a working Connect button.
+  //
+  // No clipboard JS: this interstitial has no CSP nonce plumbing, so an inline
+  // script is exactly the class of thing that gets silently blocked. The
+  // `user-select:all` <code> from lib/oauth-webview.ts selects on one click
+  // and needs no JavaScript at all.
+  const origin =
+    process.env.NEXTAUTH_URL?.replace(/\/+$/, "") || continueUrl.origin;
+  const recoveryUrl = opts.campaignId
+    ? `${origin}/campaigns/${encodeURIComponent(opts.campaignId)}`
+    : `${origin}/accounts`;
+
   const instagramPersonalSwitchNote = `
-        <p><strong>If Instagram tells you to switch:</strong> a Personal account already logged in in this browser cannot continue, even if it is the UGC account you want. Either convert that logged-in account to <strong>Creator</strong>, then use the <strong>3 dots</strong> menu to switch accounts and continue; or log into your UGC Instagram account in this browser first, then switch it to Creator or Business when Instagram prompts you.</p>`;
+        <p><strong>If Instagram tells you to switch:</strong> a Personal account already logged in in this browser cannot continue, even if it is the UGC account you want. Either convert that logged-in account to <strong>Creator</strong>, then use the <strong>3 dots</strong> menu to switch accounts and continue; or log into your UGC Instagram account in this browser first, then switch it to Creator or Business when Instagram prompts you.</p>
+        <a class="secondary" href="https://www.instagram.com/accounts/logout/" target="_blank" rel="noopener noreferrer">Log out of Instagram</a>
+        <p class="hint">Opens in a new tab — log out, come back here, press Continue.</p>
+        <p class="hint">Or paste this into a private window and connect there:</p>
+        <code>${esc(recoveryUrl)}</code>`;
 
   const instagramRequirements =
     platform === "INSTAGRAM"
@@ -242,22 +333,36 @@ export function pfmAccountChoiceInterstitial(
       main { max-width: 420px; margin: 0 auto; }
       h1 { font-size: 20px; line-height: 1.25; margin: 0 0 12px; }
       p { font-size: 14px; line-height: 1.5; color: #4b5563; margin: 0 0 16px; }
-      a { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 16px; border-radius: 8px; background: #111827; color: #fff; text-decoration: none; font-size: 14px; font-weight: 600; }
+      a.primary { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 16px; border-radius: 8px; background: #111827; color: #fff; text-decoration: none; font-size: 14px; font-weight: 600; }
+      a.secondary { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 14px; border-radius: 8px; background: transparent; border: 1px solid #d1d5db; color: #111827; text-decoration: none; font-size: 13px; font-weight: 600; margin: 0 0 8px; }
+      code { display: block; word-break: break-all; user-select: all; -webkit-user-select: all; font-size: 12px; background: #e5e7eb; color: #111827; padding: 10px; border-radius: 8px; margin: 0; }
       .callout { background: #f3f4f6; border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px 16px; margin: 0 0 16px; }
       .callout h2 { font-size: 14px; line-height: 1.25; margin: 0 0 6px; color: #111827; }
       .callout p { font-size: 13px; margin: 0 0 8px; }
       .callout ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.5; color: #4b5563; }
       .callout li { margin: 0 0 2px; }
+      .hint { font-size: 13px; line-height: 1.45; color: #6b7280; margin: 0 0 6px; }
       .note { font-size: 13px; color: #6b7280; }
+      @media (prefers-color-scheme: dark) {
+        body { background: #0b0b0c; color: #f4f4f5; }
+        p { color: #a1a1aa; }
+        a.primary { background: #f4f4f5; color: #0b0b0c; }
+        a.secondary { border-color: #3f3f46; color: #f4f4f5; }
+        code { background: #27272a; color: #f4f4f5; }
+        .callout { background: #18181b; border-color: #27272a; }
+        .callout h2 { color: #f4f4f5; }
+        .callout ul { color: #a1a1aa; }
+        .hint, .note { color: #a1a1aa; }
+      }
     </style>
   </head>
   <body>
     <main>
       <h1>Confirm the ${label} account first</h1>
-      <p>Post for Me may use the ${label} account already signed in to this browser. If that is not the account you want to connect, close this popup, switch accounts or use a private window, then start Connect again.</p>
+      <p>Post for Me may use the ${label} account already signed in to this browser. If that is not the account you want to connect, ${switchAdvice}.</p>
       <p>Already connected this ${label} account? It lives under <strong>Accounts</strong> — reconnecting shows no new login screen. To add a <em>different</em> ${label} account, sign in as that account or use a private window first.</p>${instagramRequirements}
-      <p class="note">This opens in a new window or tab to log in. Once you're done there, come back to this page (or RippleUGC) to continue.</p>
-      <a href="${href}">Continue to ${label}</a>
+      <p class="note">${returnNote}</p>
+      <a class="primary" href="${href}">Continue to ${label}</a>
     </main>
   </body>
 </html>`,

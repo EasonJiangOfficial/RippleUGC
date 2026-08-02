@@ -69,6 +69,16 @@ vi.mock("@/lib/oauth-popup", () => ({
     }
     return { mode: "popup" as const, window: win };
   },
+  // Real semantics, not a stub: the 90s spinner cap consults this to tell a
+  // still-open popup (user mid-consent) from an abandoned/severed one. Stubbing
+  // it either way would make the cap tests vacuous.
+  isPopupDefinitelyOpen: (popup: Window | null) => {
+    try {
+      return popup !== null && popup.closed === false;
+    } catch {
+      return false;
+    }
+  },
 }));
 
 // Mutable so a test can simulate landing on /accounts?success=<platform>
@@ -139,12 +149,18 @@ vi.mock("@/components/engagement/BatchLinkCookiesModal", () => ({
 // NOTE: vi.mock is hoisted above all top-level consts, so the timing
 // literals must be inlined inside the factory (referencing an outer const
 // would throw "cannot access before initialization").
+// Spy on the `connect_timeout` beacon so the cap's METRIC — not just its
+// toast — is assertable. Hoisted so the mock factory below can close over it.
+const reportConnectTimeoutSpy = vi.hoisted(() => vi.fn());
+
 vi.mock("@/lib/oauth-connect-helpers", async () => {
   const actual = await vi.importActual<
     typeof import("@/lib/oauth-connect-helpers")
   >("@/lib/oauth-connect-helpers");
   return {
     ...actual,
+    reportConnectTimeout: (...args: unknown[]) =>
+      reportConnectTimeoutSpy(...args),
     CONNECT_POLL_INTERVAL_MS: 15,
     CONNECT_POPUP_CLOSED_GRACE_MS: 5,
     CONNECT_SPINNER_CAP_MS: 400,
@@ -310,7 +326,16 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
   it("ALWAYS clears the connecting spinner via the hard cap if no signal ever arrives", async () => {
     const accountsRef = { current: [] as AccountFixture[] };
     installFetch(accountsRef);
-    openOAuthPopupMock.mockReturnValue({ closed: false }); // popup stays open forever
+    // A COOP-SEVERED handle: reading `.closed` throws, so the opener cannot
+    // prove the popup is still open. This is the population the cap exists for
+    // — no OAuth signal will ever arrive and nothing else can clear the
+    // spinner — so the cap must fall through and fire. (An OPEN popup is a
+    // different case entirely; see the test below.)
+    openOAuthPopupMock.mockReturnValue({
+      get closed(): boolean {
+        throw new Error("COOP-severed handle");
+      },
+    });
 
     render(<AccountsPage />);
     await waitFor(() =>
@@ -324,7 +349,7 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
       screen.getByText(/Connecting Instagram account/i),
     ).toBeInTheDocument();
 
-    // No oauth signal, popup never closes → only the hard cap can save us.
+    // No oauth signal, handle unreadable → only the hard cap can save us.
     // It must clear the spinner — no infinite spinner.
     await waitFor(
       () =>
@@ -333,6 +358,59 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
         ).not.toBeInTheDocument(),
       { timeout: TEST_CAP_MS + 1_000 },
     );
+
+    // …and it must SAY SO. Clearing the spinner in silence (the original
+    // behaviour) put the page back exactly as it was before the click, with no
+    // account and no explanation — the literal "I pressed connect and nothing
+    // happened" report. The copy must be honest about uncertainty: at the cap
+    // we cannot tell an abandoned connect from a successful one whose opener
+    // COOP severed, so it must NOT assert failure.
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        expect.stringContaining("didn't hear back from Instagram"),
+      ),
+    );
+    const capMessage = toastError.mock.calls.at(-1)![0] as string;
+    expect(capMessage).toContain("refresh this page");
+    expect(capMessage.toLowerCase()).not.toContain("failed");
+
+    // …and it must be COUNTABLE — this is the population the metric exists for.
+    expect(reportConnectTimeoutSpy).toHaveBeenCalledWith("instagram");
+  });
+
+  it("does NOT fire the cap while the popup is provably still open — a slow consent is not an abandoned connect", async () => {
+    const accountsRef = { current: [] as AccountFixture[] };
+    installFetch(accountsRef);
+    // Popup readable and OPEN: the user is still on the PFM interstitial /
+    // Meta login / reCAPTCHA / 2FA. This routinely runs past the 90s cap and
+    // is precisely the slow path the connect telemetry exists to observe.
+    openOAuthPopupMock.mockReturnValue({ closed: false });
+
+    render(<AccountsPage />);
+    await waitFor(() =>
+      expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByText("Connect Instagram"));
+    fireEvent.click(screen.getByText(/I understand/i));
+    expect(
+      screen.getByText(/Connecting Instagram account/i),
+    ).toBeInTheDocument();
+
+    // Sit well past the cap with the popup still open.
+    await new Promise((r) => setTimeout(r, TEST_CAP_MS + 250));
+
+    // The spinner must SURVIVE: the attempt is visibly in flight, and the user
+    // is about to finish. Clearing it here would put the page back exactly as
+    // it was before the click while the consent screen is still up.
+    expect(
+      screen.getByText(/Connecting Instagram account/i),
+    ).toBeInTheDocument();
+    // No red error for a connect that has not failed...
+    expect(toastError).not.toHaveBeenCalled();
+    // ...and no `connect_timeout` beacon. Counting live popups would poison
+    // the very metric that exists to size the abandonment population.
+    expect(reportConnectTimeoutSpy).not.toHaveBeenCalled();
   });
 
   it("renders the account BEFORE posts finish syncing, then re-fetches until the count lands", async () => {
