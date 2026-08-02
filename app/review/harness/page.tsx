@@ -205,6 +205,14 @@ export default function HarnessIndex() {
       label: "Sidebar `resources` entry — hidden via hiddenNavItems",
     },
     {
+      href: "/review/harness/sidebar-referrals-menu?locked=0",
+      label: "Referrals moved into the account dropdown — unlocked",
+    },
+    {
+      href: "/review/harness/sidebar-referrals-menu?locked=1",
+      label: "Referrals in the account dropdown — onboarding-locked",
+    },
+    {
       href: "/review/harness/connect-warmup-warning-modal?case=instagram-connect",
       label:
         "ConnectWarmupWarningModal — Instagram connect (blocker fix: scrollable Modal + collapsed Personal-account disclosure)",
