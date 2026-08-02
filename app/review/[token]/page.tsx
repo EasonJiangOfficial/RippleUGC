@@ -25,19 +25,13 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
-  Eye,
   MessageSquare,
   Ban,
   Send,
   VideoOff,
 } from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/shadcn/tooltip";
+import { LinkDetailsHint } from "./link-details-hint";
 import type {
   PublicReviewResponse,
   PublicReviewView,
@@ -113,40 +107,6 @@ function BrandContactCorner() {
     >
       Contact for Brands
     </Link>
-  );
-}
-
-/**
- * The link-details hint — replaces the old permanent footer sentence
- * ("Anyone with this link can respond. It expires Aug 8, 2026.") with a
- * subtle eye icon. Hovering (or focusing, via keyboard) reveals the same
- * information the sentence used to state outright.
- *
- * Built on the existing Radix-backed Tooltip (`components/shadcn/tooltip.tsx`,
- * already used by `components/layout/Sidebar.tsx`) rather than a hover-only
- * hand-rolled popover: Radix opens the content on keyboard focus as well as
- * pointer hover, and wires `aria-describedby` from the trigger to the
- * content automatically, so the information is not hover-only — it's also
- * reachable by keyboard and exposed to assistive tech.
- */
-function LinkDetailsHint({ text }: { text: string }) {
-  return (
-    <TooltipProvider delayDuration={200}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            aria-label="Link details"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-slate-400 transition-colors hover:text-slate-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-400 dark:text-slate-500 dark:hover:text-slate-300"
-          >
-            <Eye className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent side="top" className="max-w-[260px] text-center">
-          {text}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
   );
 }
 
