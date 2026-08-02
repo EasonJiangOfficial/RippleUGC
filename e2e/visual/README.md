@@ -82,8 +82,9 @@ images) for every `(surface, viewport, theme)` combination:
   title, disabled, all-selected), `member-org-resources` (course lesson +
   roadmap step attachments — all four kinds, a signing-failure row, and a
   214-char title), `leader-attach-resources` (the picker inside the real
-  course/roadmap builder rows), and `sidebar-resources-nav` (community/brand
-  nav, visible/hidden).
+  course/roadmap builder rows), `sidebar-resources-nav` (community/brand
+  nav, visible/hidden), and `sidebar-referrals-menu` (Referrals moved from the
+  sidebar nav into the account dropdown — unlocked / onboarding-locked).
 - Viewports: 1440×900 (desktop), 390×900 (mobile).
 - Themes: light, dark (seeded via `localStorage.setItem("theme", ...)` through
   `context.addInitScript`, same mechanism `lib/theme-context.tsx` reads).
