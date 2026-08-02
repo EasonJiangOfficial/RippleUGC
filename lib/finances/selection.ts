@@ -82,6 +82,46 @@ export function deselectAll(
   return next;
 }
 
+/**
+ * The next selection after the user clicks the header / master checkbox.
+ *
+ * ── WHY THIS IS A FUNCTION AND NOT AN `if` IN THE JSX ──────────────────────
+ * The finances master checkbox shipped with a bug that made it impossible to
+ * clear a selection on any account with more than `maxSelection` visible rows.
+ * The handler branched on the DOM's `ev.target.checked`, which is bound to
+ * `getMasterCheckboxState(...) === "all"` — and "all" is UNREACHABLE once
+ * `visibleIds.length > maxSelection`, because selecting caps at `maxSelection`
+ * and therefore lands on "some". "some" renders the box unchecked (plus
+ * `indeterminate`), so the browser flipped it unchecked → checked on EVERY
+ * click, the handler took the select branch every time, and the box appeared
+ * permanently stuck. The user-visible symptom was "clicking it a second time
+ * doesn't deselect."
+ *
+ * The decision therefore has to be driven by the tri-state, never by the DOM
+ * checkbox, and it lives here so a unit test can pin it.
+ *
+ * Semantics (the Gmail convention): nothing selected → select; anything
+ * selected, partial OR full → clear. That guarantees the control is always
+ * toggleable regardless of how the cap interacts with the visible count.
+ *
+ * `maxSelection` clamps BOTH the visible slice and the merged total —
+ * `selectAll` deliberately preserves out-of-view selections, so a merge can
+ * exceed the cap even when the slice didn't.
+ */
+export function nextSelectionForMasterToggle(
+  state: FinancesCheckboxState,
+  current: ReadonlySet<string>,
+  visibleIds: readonly string[],
+  maxSelection: number,
+): Set<string> {
+  if (state !== "none") return deselectAll(current, visibleIds);
+
+  const merged = selectAll(current, visibleIds.slice(0, maxSelection));
+  return merged.size > maxSelection
+    ? new Set(Array.from(merged).slice(0, maxSelection))
+    : merged;
+}
+
 /** Drop every selection. */
 export function clearSelection(): Set<string> {
   return new Set();
