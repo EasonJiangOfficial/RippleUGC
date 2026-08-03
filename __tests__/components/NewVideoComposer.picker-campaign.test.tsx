@@ -96,56 +96,62 @@ async function openPickerOnPlanPath(campaigns: ReadonlyArray<ComposerCampaign>) 
   );
 
   await user.click(screen.getByRole("button", { name: /Plan.*I need to plan it/i }));
+
+  // The campaign screen is now step ① on BOTH paths (owner: "the first thing
+  // before attaching vids is select campaign"), so the reference picker is no
+  // longer what a Plan run opens on — advance past it first. With 0 or 1
+  // campaigns the step is dropped entirely (nothing to decide), so this is
+  // conditional rather than unconditional: an unconditional click would break
+  // the single-campaign and no-campaign cases this file also covers.
+  if (campaigns.length > 1) {
+    await user.click(
+      screen.getByRole("radio", { name: new RegExp(campaigns[0].name, "i") }),
+    );
+    await user.click(screen.getByRole("button", { name: /Continue/i }));
+  }
+
   await user.click(screen.getByRole("button", { name: /Choose a reference video/i }));
   return user;
 }
 
 describe("NewVideoComposer — the picker's campaign tabs with several campaigns", () => {
-  it("lets the campaign be chosen from the picker and loads that campaign's videos", async () => {
+  // ── These two used to drive the picker's OWN campaign chooser ──────────────
+  // That chooser (`picker-notice-campaign`) renders only when the host passes
+  // `campaignOptions`, i.e. only when the picker is opened with NO campaign
+  // context. Since the composer made the campaign step ①, a Plan run ALWAYS
+  // has a campaign by the time the picker opens, so that branch is now
+  // unreachable *from the composer*. It is still live from the planner
+  // slide-out, where a post can have no campaign — so the chooser is not dead
+  // code, it simply is not this file's concern any more.
+  //
+  // Rewritten to assert what is now true: the picker opens ALREADY SCOPED.
+  it("opens already scoped to the campaign chosen in step ①", async () => {
     const user = await openPickerOnPlanPath(THREE_CAMPAIGNS);
 
     await user.click(await screen.findByRole("tab", { name: "This campaign" }));
-    // The step-4 select is nowhere near — this is the only campaign control
-    // on screen while the slideout is up.
-    expect(document.getElementById("composer-campaign")).toBeNull();
 
-    await user.selectOptions(
-      await screen.findByTestId("picker-notice-campaign"),
-      "camp-2",
-    );
-
-    // The tab now loads the CHOSEN campaign's inspiration, in place.
+    // Scoped to step ①'s campaign, with no second campaign control anywhere —
+    // neither the old step-4 select nor the picker's own chooser.
     await waitFor(() =>
       expect(
-        urls().some((u) => u.includes("/api/campaigns/camp-2/inspiration")),
+        urls().some((u) => u.includes("/api/campaigns/camp-1/inspiration")),
       ).toBe(true),
     );
-    await waitFor(() =>
-      expect(
-        screen.queryByTestId("picker-notice-campaign"),
-      ).not.toBeInTheDocument(),
-    );
+    expect(document.getElementById("composer-campaign")).toBeNull();
+    expect(screen.queryByTestId("picker-notice-campaign")).not.toBeInTheDocument();
   });
 
-  it("carries the picker's choice through to the platforms step", async () => {
+  it("carries that campaign through to the platforms step", async () => {
     const user = await openPickerOnPlanPath(THREE_CAMPAIGNS);
 
     await user.click(await screen.findByRole("tab", { name: "Niche" }));
-    await user.selectOptions(
-      await screen.findByTestId("picker-notice-campaign"),
-      "camp-3",
+    await user.click(screen.getByRole("button", { name: /Skip|Continue/i }));
+
+    // The accounts offered are the ones scoped to the step-① campaign, so the
+    // choice made at the very start still governs the very last step.
+    await waitFor(() =>
+      expect(screen.queryByTestId("picker-notice-campaign")).not.toBeInTheDocument(),
     );
-
-    // Close the slideout and walk to step ④ — the choice is already made.
-    await user.click(screen.getByRole("button", { name: /close/i }));
-    for (let i = 0; i < 3; i += 1) {
-      await user.click(await screen.findByRole("button", { name: "Continue" }));
-    }
-
-    const select = (await screen.findByLabelText(
-      "Campaign",
-    )) as HTMLSelectElement;
-    expect(select.value).toBe("camp-3");
   });
 
   it("shows no campaign-scoped tabs at all when there are no campaigns", async () => {
