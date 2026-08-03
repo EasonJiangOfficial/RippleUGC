@@ -210,9 +210,24 @@ export function TikTokPostSettings({
     if (!sameStringArray(settings.privacyLevelOptions, opts)) {
       patch.privacyLevelOptions = opts;
     }
-    if (settings.privacyLevel && !opts.includes(settings.privacyLevel)) {
-      // Prefer Public when the account allows it (convenience), else clear so
-      // the user must actively pick a level the account actually offers.
+    // ONLY clamp when we actually KNOW the account's options. An empty `opts`
+    // means creator_info told us nothing — not that Public is disallowed.
+    //
+    // This is the whole bug: real users publish through Post-for-Me
+    // (lib/providers/registry.ts routes every non-reviewer to POST_FOR_ME), so
+    // Ripple never calls TikTok's creator_info and `opts` is ALWAYS empty for
+    // them. The old condition then read `[].includes("PUBLIC_TO_EVERYONE")`
+    // === false and wiped privacyLevel to "", which failed
+    // `isTikTokSettingsValid` and produced "pick who can view this post" — with
+    // an empty dropdown to pick from. A dead end, not a prompt.
+    //
+    // Unknown ⇒ keep the Public default. When options ARE known we still clamp,
+    // so a restricted account can never post at a level TikTok didn't offer.
+    if (
+      opts.length > 0 &&
+      settings.privacyLevel &&
+      !opts.includes(settings.privacyLevel)
+    ) {
       patch.privacyLevel = opts.includes("PUBLIC_TO_EVERYONE")
         ? "PUBLIC_TO_EVERYONE"
         : "";
@@ -657,8 +672,12 @@ export function isTikTokSettingsValid(
   s: TikTokSettings,
 ): s is TikTokSettings & { privacyLevel: TikTokPrivacyLevel } {
   if (!s.privacyLevel) return false;
+  // `.length` is load-bearing: [] is TRUTHY in JS, so the old
+  // `s.privacyLevelOptions && !includes(...)` rejected every setting whenever
+  // options were unknown — which is always on the Post-for-Me path. Membership
+  // can only be enforced against a list we actually have.
   if (
-    s.privacyLevelOptions &&
+    s.privacyLevelOptions?.length &&
     !s.privacyLevelOptions.includes(s.privacyLevel)
   ) {
     return false;
