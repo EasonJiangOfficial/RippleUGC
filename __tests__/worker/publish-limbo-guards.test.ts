@@ -24,18 +24,39 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const src = readFileSync(join(process.cwd(), "worker", "index.ts"), "utf8");
-
 /**
  * Strip line and block comments so the long explanatory prose above each fix
  * (which necessarily quotes the OLD, broken code) can neither satisfy nor trip
  * an assertion.
  */
-const code = src
-  .replace(/\/\*[\s\S]*?\*\//g, "")
-  .split("\n")
-  .map((l) => l.replace(/\/\/.*$/, ""))
-  .join("\n");
+const stripComments = (src: string): string =>
+  src
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .split("\n")
+    .map((l) => l.replace(/\/\/.*$/, ""))
+    .join("\n");
+
+const code = stripComments(
+  readFileSync(join(process.cwd(), "worker", "index.ts"), "utf8"),
+);
+
+/**
+ * The recovery recompute NO LONGER lives in worker/index.ts — it was extracted
+ * to lib/posts/recompute-status.ts so `DELETE /api/accounts/[id]` and the
+ * dedupe merge can call it when a ConnectedAccount cascade deletes PostTargets
+ * out from under a post (bug C4: 156 rows stranded at PARTIALLY_PUBLISHED).
+ * The C8 wiring facts asserted below did not change, only which file holds
+ * them, so the assertions follow the code instead of being deleted.
+ */
+const recomputeCode = stripComments(
+  readFileSync(
+    join(process.cwd(), "lib", "posts", "recompute-status.ts"),
+    "utf8",
+  ),
+);
+
+const countOf = (haystack: string, needle: RegExp): number =>
+  (haystack.match(needle) ?? []).length;
 
 /**
  * `expect(code).not.toContain(...)` on a 5,000-line file prints the whole file
@@ -74,8 +95,13 @@ describe("C13 — the Instagram remux and the corruption pre-check must use the 
 
 describe("C8 — the post's final status comes from the shared ladder, not a second inline copy", () => {
   it("both the publish job and the recovery recompute call derivePublishStatus", () => {
-    const calls = code.match(/derivePublishStatus\(/g) ?? [];
-    expect(calls.length).toBeGreaterThanOrEqual(2);
+    // One call per site, now in two files. Asserted per-file rather than as a
+    // total of 2, so a regression that re-inlines a private ladder in ONE of
+    // them cannot be masked by two calls in the other.
+    expect(countOf(code, /derivePublishStatus\(/g)).toBeGreaterThanOrEqual(1);
+    expect(
+      countOf(recomputeCode, /derivePublishStatus\(/g),
+    ).toBeGreaterThanOrEqual(1);
   });
 
   it("no inline `publishedTargets > 0 ? … : unresolvedTargets > 0` ladder survives", () => {
@@ -83,11 +109,33 @@ describe("C8 — the post's final status comes from the shared ladder, not a sec
     // check, which made the PUBLISHING arm unreachable once any target was live.
     expect(absent(/publishedTargets\s*>\s*0\s*\n?\s*\?/)).toBe(true);
     expect(absent(/notLiveTargets/)).toBe(true);
+    // Same shape, checked in the file the recompute moved to — the extraction
+    // must not have carried a copy of the old ladder along with it.
+    expect(/published\s*>\s*0\s*\n?\s*\?/.test(recomputeCode)).toBe(false);
+    expect(/notLive/.test(recomputeCode)).toBe(false);
   });
 
   it("the settlement effects run through the shared helper from BOTH the publish job and the recompute", () => {
-    const calls = code.match(/runPublishOutcomeEffects\(/g) ?? [];
-    expect(calls.length).toBeGreaterThanOrEqual(2);
+    expect(countOf(code, /runPublishOutcomeEffects\(/g)).toBeGreaterThanOrEqual(
+      1,
+    );
+    expect(
+      countOf(recomputeCode, /runPublishOutcomeEffects\(/g),
+    ).toBeGreaterThanOrEqual(1);
+  });
+
+  it("the extracted recompute still runs the settlement effects BY DEFAULT", () => {
+    // The worker calls `recomputeScheduledPostStatusAfterRecovery(postId)` with
+    // no options, so an opt-in default would silently drop every recovery
+    // email/notification C8 added — the regression the move could most easily
+    // introduce, and one no behavioural test of the transactional callers
+    // (which deliberately opt OUT) would catch.
+    expect(recomputeCode).toMatch(
+      /runOutcomeEffects\s*=\s*options\.runOutcomeEffects\s*\?\?\s*true/,
+    );
+    expect(code).toMatch(
+      /recomputeScheduledPostStatusAfterRecovery\(postId\)\s*\.catch/,
+    );
   });
 
   it("the worker no longer sends the post-publish emails/notifications itself", () => {
