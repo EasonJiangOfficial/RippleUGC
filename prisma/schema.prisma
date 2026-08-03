@@ -5526,6 +5526,18 @@ model CourseModule {
   @@index([courseId])
 }
 
+// Server-side transcode state for a lesson's video. NULL on every row that
+// predates the transcoder and on any lesson that has never carried a video —
+// "we have never considered this asset", which is a genuinely different fact
+// from SKIPPED ("we looked and there was nothing worth doing").
+enum LessonTranscodeStatus {
+  PENDING // enqueued, not started
+  RUNNING // a worker has claimed it
+  READY // videoRenditionPath is populated and is what students get
+  FAILED // terminal — students keep getting the ORIGINAL, forever
+  SKIPPED // the source was already web-sane; the original IS the rendition
+}
+
 model Lesson {
   id          String  @id @default(cuid())
   moduleId    String
@@ -5535,6 +5547,14 @@ model Lesson {
   // Any combination may be populated — they are NOT mutually exclusive.
   videoPath   String?
   pdfPath     String?
+  // Web-sane rendition of `videoPath` (1080p / 30fps / H.264 / AAC / faststart),
+  // produced by the lesson-transcode worker. NEVER replaces `videoPath` — the
+  // original is kept so the rendition can always be rebuilt, and so playback has
+  // something to fall back to. Cleared (and its object deleted) whenever
+  // `videoPath` changes, so it can never point at a rendition of a DIFFERENT
+  // video. See lib/community/lesson-transcode.ts.
+  videoRenditionPath   String?
+  videoTranscodeStatus LessonTranscodeStatus?
   // Written-lesson body (markdown/plain). May coexist with a video and/or PDF.
   textContent String?  @db.Text
   durationSec Int?

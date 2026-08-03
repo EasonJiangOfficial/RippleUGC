@@ -205,3 +205,108 @@ describe("GET .../lessons/[id]/play · ?asset selects between coexisting formats
     expect(mockCreateSignedDownloadUrl).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * Server-side transcoding (2026-08-02). Lesson videos used to be served RAW —
+ * the owner's own lessons were 2.55 GB, 3600x2026 @ 120fps, and EVERY student
+ * paid that in egress on every view. A worker now produces a web rendition
+ * (1080p/30fps/H.264/AAC/+faststart) and this route serves it.
+ *
+ * The fallback is the part that must never regress: a lesson whose transcode is
+ * in flight, was skipped, failed, or predates the feature has no rendition and
+ * MUST still play from its original. A lesson that plays nothing is worse than
+ * one that plays a big file.
+ */
+describe("GET .../lessons/[id]/play · serves the transcoded rendition, falls back to the original", () => {
+  function reqWith(asset?: string) {
+    const url = new URL(
+      `http://localhost/api/community/courses/lessons/${LESSON_ID}/play`,
+    );
+    if (asset) url.searchParams.set("asset", asset);
+    return new NextRequest(url);
+  }
+
+  function lessonWith(videoRenditionPath: string | null | undefined) {
+    return {
+      videoPath: "community-courses/b/lesson-x/uuid.mp4",
+      videoRenditionPath,
+      pdfPath: "community-courses/b/lesson-x/uuid.pdf",
+      textContent: null,
+      durationSec: 600,
+      module: { course: { brandId: "community-b", published: true } },
+    };
+  }
+
+  beforeEach(() => {
+    mockRequireCommunityMember.mockResolvedValue({
+      memberId: "member-m",
+      joinedAt: new Date(),
+      error: null,
+    });
+    mockCreateSignedDownloadUrl.mockResolvedValue("https://signed.example/x");
+  });
+
+  it("signs the RENDITION, not the 2.55 GB original, once one exists", async () => {
+    mockGetLessonForPlayback.mockResolvedValue(
+      lessonWith("community-courses/b/lesson-x/uuid.web.mp4"),
+    );
+    const res = await GET(reqWith("video"), ctx());
+    expect(res.status).toBe(200);
+    expect(mockCreateSignedDownloadUrl).toHaveBeenCalledWith(
+      "community-courses/b/lesson-x/uuid.web.mp4",
+    );
+    expect(mockCreateSignedDownloadUrl).not.toHaveBeenCalledWith(
+      "community-courses/b/lesson-x/uuid.mp4",
+    );
+  });
+
+  it("keeps the response SHAPE unchanged so every existing client is untouched", async () => {
+    mockGetLessonForPlayback.mockResolvedValue(
+      lessonWith("community-courses/b/lesson-x/uuid.web.mp4"),
+    );
+    const res = await GET(reqWith("video"), ctx());
+    expect(await res.json()).toEqual({
+      url: "https://signed.example/x",
+      asset: "video",
+    });
+  });
+
+  it("serves the ORIGINAL while the transcode is still in flight", async () => {
+    mockGetLessonForPlayback.mockResolvedValue(lessonWith(null));
+    const res = await GET(reqWith("video"), ctx());
+    expect(res.status).toBe(200);
+    expect(mockCreateSignedDownloadUrl).toHaveBeenCalledWith(
+      "community-courses/b/lesson-x/uuid.mp4",
+    );
+  });
+
+  it("serves the ORIGINAL for a lesson that predates the transcoder (column absent)", async () => {
+    mockGetLessonForPlayback.mockResolvedValue(lessonWith(undefined));
+    const res = await GET(reqWith("video"), ctx());
+    expect(res.status).toBe(200);
+    expect(mockCreateSignedDownloadUrl).toHaveBeenCalledWith(
+      "community-courses/b/lesson-x/uuid.mp4",
+    );
+  });
+
+  it("a rendition never leaks into the PDF slot", async () => {
+    mockGetLessonForPlayback.mockResolvedValue(
+      lessonWith("community-courses/b/lesson-x/uuid.web.mp4"),
+    );
+    const res = await GET(reqWith("pdf"), ctx());
+    expect(res.status).toBe(200);
+    expect(mockCreateSignedDownloadUrl).toHaveBeenCalledWith(
+      "community-courses/b/lesson-x/uuid.pdf",
+    );
+  });
+
+  it("still 404s a video-less lesson — a rendition cannot conjure an asset", async () => {
+    mockGetLessonForPlayback.mockResolvedValue({
+      ...lessonWith(null),
+      videoPath: null,
+    });
+    const res = await GET(reqWith("video"), ctx());
+    expect(res.status).toBe(404);
+    expect(mockCreateSignedDownloadUrl).not.toHaveBeenCalled();
+  });
+});
