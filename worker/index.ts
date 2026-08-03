@@ -33,8 +33,10 @@ import { retryPublishTarget } from "@/lib/posts/retry-publish";
 import { isBatchEligible } from "@/lib/posting/batch-eligibility";
 import { publishBatchForPost } from "@/lib/posting/batch-publish";
 import {
+  findStuckPublishingTargetsWithProviderId,
   recoverStuckPublishingTarget,
   recoverStuckPublishingTargetsWithoutProviderId,
+  recoverScheduledTargetsUnderSettledParent,
 } from "@/lib/posting/publish-recovery";
 // Review-link auto-mint. A PURE lib module (prisma + sibling review-link files
 // only) — the same shape as `lib/drive/slot-fill.ts`, which this worker already
@@ -127,18 +129,17 @@ import {
 import { assertCompleteVideoDownload } from "@/lib/posting/video-download-integrity";
 import { type TikTokPrivacyLevel } from "@/lib/posting/tiktok";
 import { refreshExpiringTokens, refreshAccountToken } from "@/lib/token-refresh";
-import {
-  notifyPostPublished,
-  notifyPostFailed,
-  notifyWarmupReminder,
-} from "@/lib/notification-service";
+// notifyPostPublished / notifyPostFailed / sendPostSuccessEmail are no longer
+// imported here: the post-publish email + in-app notification moved to
+// lib/posts/publish-outcome-effects.ts so the recovery recompute can send the
+// SAME ones (bug C8). `sendFailureEmail` stays — the corrupt-source bail-out
+// below fails a post without ever reaching the status ladder.
+import { notifyWarmupReminder } from "@/lib/notification-service";
 import {
   sendFailureEmail,
-  sendPostSuccessEmail,
   sendWarmupReminderEmail,
   sendTokenExpiryEmail,
   sendTrialExpiryEmail,
-  type TargetSummary,
 } from "@/lib/notifications";
 import type {
   PublishJobData,
@@ -180,7 +181,11 @@ import {
   buildTokenExpiryWhereClause,
   groupExpiringAccountsByEmail,
 } from "@/lib/posts/token-expiry-scan";
-import { summarizePublishOutcome } from "@/lib/posts/publish-summary";
+import {
+  summarizePublishOutcome,
+  derivePublishStatus,
+} from "@/lib/posts/publish-summary";
+import { runPublishOutcomeEffects } from "@/lib/posts/publish-outcome-effects";
 import { creativePhaseForPublishOutcome } from "@/lib/planner/publish-creative-phase";
 import { recoverCapDeferredTargets } from "@/lib/posts/cap-retry-sweep";
 // Shared Redis connection (architecture P2-1). getWorkerConnection() sets
@@ -816,9 +821,20 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         await log("WARN", `Could not add video file extension (${msg}) — proceeding with original key`);
       }
     }
+    // NB: both branches below MUST use `publishStoragePath`, never
+    // `videoCheck.storagePath` (bug C13). The extension-fix block above copies
+    // the object to a new key, points Video.storagePath at it, and DELETES the
+    // original — so `videoCheck.storagePath` is a key that no longer exists the
+    // moment that block fires. `extensionForVideoMime` falls back to `.mp4`
+    // even for an unknown/null mime, so the block reassigns whenever the key
+    // has no extension at all. Passing the dead key made the download 404;
+    // that throw is not a VideoDecodeError, so it landed in the generic catch
+    // and logged "Transcoding failed … — proceeding with original" while
+    // silently skipping the Instagram remux (and, on the non-IG branch, the
+    // corruption pre-check entirely).
     if (hasInstagramTarget) {
       try {
-        const result = await ensureInstagramCompatible(videoCheck.storagePath);
+        const result = await ensureInstagramCompatible(publishStoragePath);
         publishStoragePath = result.storagePath;
         if (result.action !== "skipped") {
           await log(
@@ -841,7 +857,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
       // No Instagram transcode to implicitly probe the file, so validate it
       // ourselves — otherwise a corrupt source sails straight to TikTok/YouTube.
       try {
-        await assertDecodableVideo(videoCheck.storagePath);
+        await assertDecodableVideo(publishStoragePath);
       } catch (err) {
         if (err instanceof VideoDecodeError) {
           await failCorruptVideo(err.message);
@@ -1370,21 +1386,20 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
       }
     }
 
-    // 4. Update overall post status (scenarios P1-2).
-    //   - some targets live + at least one not-live → PARTIALLY_PUBLISHED (the
-    //     user retries only the failed target, never re-posts the live one)
-    //   - no targets live, at least one failed OR stuck PUBLISHING → FAILED
-    //     (a target still PUBLISHING never confirmed — surface it, don't hide
-    //     it behind a CANCELLED label so the user is alerted to retry)
-    //   - no targets live, none failed/stuck, all cancelled → CANCELLED (e.g.
-    //     all accounts disconnected, or the campaign was deleted mid-flight —
-    //     nothing went live, so PUBLISHED would be a lie)
-    //   - every target live → PUBLISHED
+    // 4. Update overall post status (scenarios P1-2). The ladder itself lives
+    // in lib/posts/publish-summary.ts's `derivePublishStatus` so this path and
+    // `recomputeScheduledPostStatusAfterRecovery` below can never disagree —
+    // read that function's docblock for the ordering rule and why the
+    // in-flight check comes FIRST (bug C8: the PUBLISHING arm, whose whole job
+    // is to suppress the premature failure email, was unreachable the moment
+    // any single target went live, so a 3-target PFM batch that published 2 and
+    // deferred the 3rd emailed the creator "your post had an issue").
     //
     // Derived from a fresh DB count of the persisted PostTarget rows — NOT the
     // per-run local counters — so a target cancelled by a prior partial run
     // (or any other path) is reflected correctly and a run that touched no
-    // targets can never be mislabelled PUBLISHED.
+    // targets can never be mislabelled PUBLISHED. `total` comes from the same
+    // groupBy for the same reason (see derivePublishStatus).
     const targetStatusCounts = await prisma.postTarget.groupBy({
       by: ["status"],
       where: { scheduledPostId },
@@ -1392,39 +1407,24 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     });
     const countOf = (s: string): number =>
       targetStatusCounts.find((g) => g.status === s)?._count._all ?? 0;
+    const totalTargets = targetStatusCounts.reduce(
+      (acc, g) => acc + g._count._all,
+      0,
+    );
     const publishedTargets = countOf("PUBLISHED");
     const failedTargets = countOf("FAILED");
     const cancelledTargets = countOf("CANCELLED");
-    // Targets still PUBLISHING never confirmed an outcome — treat them as
-    // unresolved failures so they can't be masked by a CANCELLED label.
+    // Targets still PUBLISHING/SCHEDULED never confirmed an outcome — the post
+    // has NOT finished, whatever its live siblings did.
     const unresolvedTargets = countOf("PUBLISHING") + countOf("SCHEDULED");
-    // PUBLISHING-stuck rows count as "not live" — they didn't confirm.
-    const notLiveTargets = post.targets.length - publishedTargets;
 
-    const finalStatus:
-      | "PUBLISHED"
-      | "PARTIALLY_PUBLISHED"
-      | "PUBLISHING"
-      | "FAILED"
-      | "CANCELLED" =
-      publishedTargets > 0
-        ? notLiveTargets > 0
-          ? "PARTIALLY_PUBLISHED"
-          : "PUBLISHED"
-        : unresolvedTargets > 0
-          ? // No live targets YET, but one or more are still in-flight (left
-            // PUBLISHING by the poll-safety path, or SCHEDULED). Show PUBLISHING,
-            // NOT FAILED — recoverStuckPublishingTargets() settles them against
-            // PFM and recomputes. Critically this suppresses the premature
-            // failure email/notification on a post that is actually going live
-            // (the "posted but shown FAILED" complaint).
-            "PUBLISHING"
-          : failedTargets > 0
-            ? "FAILED"
-            : cancelledTargets > 0
-              ? "CANCELLED"
-              : // Defensive fallback — no targets in any known bucket.
-                "FAILED";
+    const finalStatus = derivePublishStatus({
+      total: totalTargets,
+      published: publishedTargets,
+      failed: failedTargets,
+      cancelled: cancelledTargets,
+      stillProcessing: unresolvedTargets,
+    });
     await prisma.scheduledPost.update({
       where: { id: scheduledPostId },
       data: {
@@ -1451,7 +1451,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     // actually finished. `unresolvedTargets` (PUBLISHING/SCHEDULED) surfaces as
     // "still processing".
     const summary = summarizePublishOutcome(finalStatus, {
-      total: post.targets.length,
+      total: totalTargets,
       published: publishedTargets,
       failed: failedTargets,
       cancelled: cancelledTargets,
@@ -1459,133 +1459,19 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     });
     await log(summary.level, summary.message);
 
-    // Auto-link PlatformPosts from this multi-target publish. A partial
-    // publish still links the targets that did go live (scenarios P1-2).
-    // Scoped to THIS post (scenarios P1-10) so we don't re-scan the user's
-    // entire published history on every publish.
-    if (
-      (finalStatus === "PUBLISHED" || finalStatus === "PARTIALLY_PUBLISHED") &&
-      // Gate on the FRESH DB count, not the per-run local `publishedCount` —
-      // recovery/adoption can make the DB truth differ from this run's tally.
-      publishedTargets >= 2
-    ) {
-      await linkFromScheduledPosts(post.userId, scheduledPostId).catch((e) =>
-        console.error("[worker] Failed to auto-link published posts:", e)
-      );
-
-      // For PFM accounts the PlatformPost rows are only created when the PFM
-      // feed sync pulls them — which has NOT run at publish time, so the
-      // linkFromScheduledPosts call above silently links nothing for PFM
-      // targets (cross-feature P1-7). Enqueue a match job: the match worker
-      // syncs feeds first, so the posts get unified once the feed surfaces
-      // them instead of waiting for the next daily cron.
-      const hasPfmTarget = post.targets.some(
-        (t) => t.connectedAccount.provider === "POST_FOR_ME",
-      );
-      if (hasPfmTarget) {
-        try {
-          const { matchQueue, matchJobId } = await import("@/lib/queue");
-          await matchQueue.add(
-            "match-after-publish",
-            { userId: post.userId },
-            { jobId: matchJobId(post.userId) },
-          );
-        } catch (e) {
-          console.error("[worker] Failed to enqueue post-publish match job:", e);
-        }
-      }
-    }
-
-    // 5. Send post-publish email (success or failure) gated on the user's
-    //    per-channel opt-outs. The breakdown is built from a FRESH PostTarget
-    //    read (with connectedAccount included for platform + username) so the
-    //    email reflects the final committed state — including targets that
-    //    finalised via the prior-run `continue` branch above.
-    if (post.user.email) {
-      try {
-        const finalTargets = await prisma.postTarget.findMany({
-          where: { scheduledPostId },
-          include: { connectedAccount: { select: { platform: true, username: true } } },
-        });
-        const targetSummaries: TargetSummary[] = finalTargets
-          // Defensive: only the four supported platforms get a deep-link —
-          // anything else (PFM provider-only rows, future platforms) is
-          // skipped so we don't ship an unknown @username/platform to Resend.
-          .filter((t) =>
-            ["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"].includes(
-              t.connectedAccount.platform,
-            ),
-          )
-          .map((t) => ({
-            platform: t.connectedAccount.platform as TargetSummary["platform"],
-            username: t.connectedAccount.username,
-            status: t.status as TargetSummary["status"],
-            platformPostId: t.platformPostId,
-            // targetId powers the one-click "Retry this post" link in the
-            // failure email (lib/notifications.ts buildRetryLink).
-            targetId: t.id,
-          }));
-        const firstName = post.user.name?.split(" ")[0] ?? null;
-
-        // Post-mortem #12: both senders below resolve on outbox enqueue,
-        // NOT on actual provider delivery. The email-outbox worker drains
-        // PENDING rows every 60 s with the Resend → SES fallback chain
-        // (ambiguous results stay UNKNOWN — see lib/email/outbox.ts). The
-        // messageKey collapses publish-worker retries so re-running this
-        // post never double-sends.
-
-        // Failure path — PARTIALLY_PUBLISHED also counts as "had an issue".
-        if (
-          (finalStatus === "FAILED" || finalStatus === "PARTIALLY_PUBLISHED") &&
-          post.user.emailOnPostFailure
-        ) {
-          await sendFailureEmail(post.user.email, scheduledPostId, targetSummaries, {
-            firstName,
-            userId: post.userId,
-          }).catch((e) =>
-            console.error("[worker] Failed to enqueue failure email:", e),
-          );
-        }
-
-        // Success path — every target live, user opted in.
-        if (finalStatus === "PUBLISHED" && post.user.emailOnPostSuccess) {
-          await sendPostSuccessEmail(
-            post.user.email,
-            scheduledPostId,
-            targetSummaries,
-            { firstName, userId: post.userId },
-          ).catch((e) =>
-            console.error("[worker] Failed to send success email:", e),
-          );
-        }
-
-        // In-app Notification Center entries — independent of the email opt-ins
-        // above, so the bell + sound/OS alert always reflect published vs failed.
-        if (finalStatus === "PUBLISHED") {
-          await notifyPostPublished({
-            userId: post.userId,
-            postId: scheduledPostId,
-          }).catch((e) =>
-            console.error("[worker] published notification failed:", e),
-          );
-        } else if (
-          finalStatus === "FAILED" ||
-          finalStatus === "PARTIALLY_PUBLISHED"
-        ) {
-          await notifyPostFailed({
-            userId: post.userId,
-            postId: scheduledPostId,
-            partial: finalStatus === "PARTIALLY_PUBLISHED",
-          }).catch((e) =>
-            console.error("[worker] failure notification failed:", e),
-          );
-        }
-      } catch (e) {
-        // A bug in the breakdown query must not poison the publish job — log
-        // and move on. The post is already committed at this point.
-        console.error("[worker] Failed to build/send post-publish email:", e);
-      }
-    }
+    // 5. Post-settlement effects: cross-platform auto-link + the post-publish
+    //    email/in-app notification, gated on the user's per-channel opt-outs.
+    //    Both now live in lib/posts/publish-outcome-effects.ts because THIS is
+    //    no longer necessarily the tick that settles the post: with the
+    //    in-flight check hoisted to the top of `derivePublishStatus` (bug C8),
+    //    a post whose last target is deferred to the reconciliation cron ends
+    //    this job at PUBLISHING and settles later inside
+    //    `recomputeScheduledPostStatusAfterRecovery`, which calls the SAME
+    //    helper. A PUBLISHING finalStatus is a deliberate no-op there — no
+    //    link, no email — which is exactly the premature "your post failed"
+    //    email this fixes. The helper is idempotent (outbox messageKey +
+    //    Notification.dedupeKey) and never throws.
+    await runPublishOutcomeEffects(scheduledPostId, finalStatus);
 
     // ULTRA: notify the assigned VA to warm accounts after publish.
     try {
@@ -1662,9 +1548,10 @@ if (worker) {
 async function recomputeScheduledPostStatusAfterRecovery(
   scheduledPostId: string,
 ): Promise<void> {
-  // Mirrors the worker's end-of-publish status logic so a stuck-target
-  // recovery moves the parent post out of PARTIALLY_PUBLISHED / FAILED
-  // once every target has settled.
+  // Shares `derivePublishStatus` with the worker's end-of-publish block so a
+  // stuck-target recovery moves the parent post out of PARTIALLY_PUBLISHED /
+  // FAILED / PUBLISHING once every target has settled, using EXACTLY the same
+  // ladder (bug C8 was the two copies disagreeing).
   const counts = await prisma.postTarget.groupBy({
     by: ["status"],
     where: { scheduledPostId },
@@ -1672,24 +1559,14 @@ async function recomputeScheduledPostStatusAfterRecovery(
   });
   const countOf = (s: string): number =>
     counts.find((g) => g.status === s)?._count._all ?? 0;
-  const total = counts.reduce((a, g) => a + g._count._all, 0);
-  const published = countOf("PUBLISHED");
-  const failed = countOf("FAILED");
-  const cancelled = countOf("CANCELLED");
-  const unresolved = countOf("PUBLISHING") + countOf("SCHEDULED");
-  if (unresolved > 0) return; // still in flight elsewhere — leave it
-
-  const notLive = total - published;
-  const finalStatus: "PUBLISHED" | "PARTIALLY_PUBLISHED" | "FAILED" | "CANCELLED" =
-    published > 0
-      ? notLive > 0
-        ? "PARTIALLY_PUBLISHED"
-        : "PUBLISHED"
-      : failed > 0
-        ? "FAILED"
-        : cancelled > 0
-          ? "CANCELLED"
-          : "FAILED";
+  const finalStatus = derivePublishStatus({
+    total: counts.reduce((a, g) => a + g._count._all, 0),
+    published: countOf("PUBLISHED"),
+    failed: countOf("FAILED"),
+    cancelled: countOf("CANCELLED"),
+    stillProcessing: countOf("PUBLISHING") + countOf("SCHEDULED"),
+  });
+  if (finalStatus === "PUBLISHING") return; // still in flight elsewhere — leave it
 
   await prisma.scheduledPost.update({
     where: { id: scheduledPostId },
@@ -1706,6 +1583,16 @@ async function recomputeScheduledPostStatusAfterRecovery(
       ? { creativePhase: creativePhaseForPublishOutcome(finalStatus)! }
       : {}),
   });
+
+  // THIS is the tick that settled the post, so this is where its settlement
+  // effects belong (bug C8's second half): the publish job deliberately ran
+  // none of them while a target was still in flight. Without this a post that
+  // finished publishing via recovery got no success email and no notification
+  // — and, worse, a post whose LAST target the sweep resolved to FAILED was
+  // never reported failed to the creator at all, because the publish job had
+  // correctly exited at PUBLISHING. Idempotent (outbox messageKey +
+  // Notification.dedupeKey) and never throws.
+  await runPublishOutcomeEffects(scheduledPostId, finalStatus);
 }
 
 // recoverStuckPublishingTargetsWithoutProviderId moved to
@@ -1713,30 +1600,13 @@ async function recomputeScheduledPostStatusAfterRecovery(
 // same testability rationale. Imported above.
 
 async function recoverStuckPublishingTargets(): Promise<void> {
-  // Only resolve rows that have been PUBLISHING for >3min — anything
-  // fresher is likely an actively-polling worker. The post's updatedAt
-  // moves every time we transition target status, so it's the best
-  // proxy for "this row has been quiet a while" without adding a new
-  // column.
-  const cutoff = new Date(Date.now() - 3 * 60 * 1000);
-  const stuck = await prisma.postTarget.findMany({
-    where: {
-      status: "PUBLISHING",
-      providerPostId: { not: null },
-      scheduledPost: {
-        updatedAt: { lt: cutoff, gt: new Date(Date.now() - 24 * 60 * 60 * 1000) },
-      },
-    },
-    select: {
-      id: true,
-      providerPostId: true,
-      scheduledPostId: true,
-      connectedAccount: {
-        select: { id: true, platform: true, username: true, providerAccountId: true },
-      },
-    },
-    take: 50,
-  });
+  // Only resolve rows that have been quiet for >STUCK_TARGET_QUIET_MS —
+  // anything fresher is likely an actively-polling worker. The scan itself
+  // lives in lib/posting/publish-recovery.ts so its WHERE clause is testable;
+  // read STUCK_TARGET_QUIET_MS's docblock there for why the old
+  // `scheduledPost: { updatedAt: { lt: cutoff, gt: now-24h } }` filter made
+  // this sweep unable to see 100% of the rows it exists to recover (bug C2).
+  const stuck = await findStuckPublishingTargetsWithProviderId();
 
   // NB: do NOT early-return when this set is empty — the null-providerPostId
   // recovery below runs independently and must still execute.
@@ -1753,6 +1623,7 @@ async function recoverStuckPublishingTargets(): Promise<void> {
         scheduledPostId: t.scheduledPostId,
         platform: t.connectedAccount.platform,
         username: t.connectedAccount.username ?? "(unknown)",
+        publishingSince: t.updatedAt,
       });
       if (outcome === "published" || outcome === "failed") {
         touchedPosts.add(t.scheduledPostId);
@@ -1766,6 +1637,17 @@ async function recoverStuckPublishingTargets(): Promise<void> {
   // posts so their parent status is recomputed below.
   const nullProviderTouched = await recoverStuckPublishingTargetsWithoutProviderId();
   for (const postId of nullProviderTouched) {
+    touchedPosts.add(postId);
+  }
+
+  // And the third limbo state (bug C7): targets left at SCHEDULED under a post
+  // that has already settled. No other sweep looks for these — both sweeps
+  // above filter status='PUBLISHING', and recoverOverdueScheduledPosts requires
+  // the PARENT to be SCHEDULED — so they sat untouched for 27 days in
+  // production with nothing surfaced to the creator.
+  const strandedScheduledTouched =
+    await recoverScheduledTargetsUnderSettledParent();
+  for (const postId of strandedScheduledTouched) {
     touchedPosts.add(postId);
   }
 
