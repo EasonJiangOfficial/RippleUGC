@@ -6,6 +6,11 @@
  *
  * Ownership: the lesson's module's course must belong to the acting community.
  *
+ * TRANSCODING (2026-08-02): attaching a NEW `videoPath` here is what enqueues a
+ * server-side transcode to a web-sane rendition, and what invalidates the
+ * previous video's rendition (row column + S3 object). This route is the single
+ * convergence point of both upload paths, so it is the only hook needed.
+ *
  * MULTI-FORMAT (owner 2026-07-24): the three content columns are INDEPENDENT —
  * a lesson may carry a video and a PDF and text at once. `contentType` is gone
  * from this schema entirely: it is deprecated, and zod strips unknown keys, so a
@@ -27,6 +32,11 @@ import {
 } from "@/lib/org/resources";
 import { deleteStorageObject } from "@/lib/storage";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import {
+  lessonRenditionPath,
+  shouldEnqueueLessonTranscode,
+} from "@/lib/community/lesson-transcode";
+import { enqueueLessonTranscode } from "@/lib/queue";
 
 const patchSchema = z
   .object({
@@ -153,6 +163,14 @@ async function patchHandler(
     owned.videoPath !== parsed.data.videoPath
   ) {
     staleStoragePaths.push(owned.videoPath);
+    // The old video's WEB RENDITION is garbage for exactly the same reason, and
+    // it is named DERIVABLY (`lessonRenditionPath`) rather than read off the
+    // row on purpose: a transcode job that lands between this handler's read of
+    // `owned` and its write would leave a rendition the row-read never saw, and
+    // that object would then bill forever with nothing referencing it. Deriving
+    // the key from the OLD video path catches it either way. A delete of a
+    // rendition that was never produced is a no-op 204 from S3.
+    staleStoragePaths.push(lessonRenditionPath(owned.videoPath));
   }
   if (
     parsed.data.pdfPath !== undefined &&
@@ -162,11 +180,44 @@ async function patchHandler(
     staleStoragePaths.push(owned.pdfPath);
   }
 
+  // ─── Lesson video transcoding ──────────────────────────────────────────────
+  // THIS is the hook, and it is here rather than in the upload routes because
+  // this PATCH is the single point BOTH upload paths converge on: the single
+  // presigned PUT and the multipart create/sign/complete flow each end with the
+  // browser PATCHing the finished key onto the lesson. `.../multipart/complete`
+  // deliberately does not write `videoPath` (see its docblock), so hooking
+  // there would enqueue a job for a video the lesson does not yet have — and
+  // would miss the small-file path entirely.
+  //
+  // A video is only "new" when the path actually changed; re-saving a lesson
+  // with the same video must not re-transcode it (idempotency layer one).
+  const attachesNewVideo = shouldEnqueueLessonTranscode({
+    nextVideoPath: parsed.data.videoPath,
+    currentVideoPath: owned.videoPath,
+  });
+  // Whenever the video slot is touched at all, the OLD rendition stops being a
+  // valid answer for this lesson. Clearing the column in the SAME transaction as
+  // the video swap is what guarantees a student can never be handed the
+  // previous video's footage: playback keys off this column alone.
+  const videoSlotTouched =
+    parsed.data.videoPath !== undefined &&
+    parsed.data.videoPath !== owned.videoPath;
+
   const { orgResourceIds: _orgResourceIds, ...scalarParsed } = parsed.data;
   const data = {
     ...scalarParsed,
     ...(textContent === undefined ? {} : { textContent }),
     resources: scalarParsed.resources === null ? undefined : scalarParsed.resources,
+    ...(videoSlotTouched
+      ? {
+          videoRenditionPath: null,
+          // PENDING for a new video, back to NULL ("never considered") when the
+          // video is being REMOVED — a lesson with no video has no transcode.
+          videoTranscodeStatus: attachesNewVideo
+            ? ("PENDING" as const)
+            : null,
+        }
+      : {}),
   };
 
   // Everything from here on WRITES. Fold the scalar lesson update and the
@@ -228,6 +279,23 @@ async function patchHandler(
   // row pointing at bytes that are gone.
   for (const path of staleStoragePaths) {
     await deleteStorageObject(path).catch(() => {});
+  }
+
+  // COMMITTED, so the row now says PENDING and points at the new video — only
+  // now is it meaningful to ask a worker to transcode it. Enqueuing BEFORE the
+  // commit could hand the worker a lesson whose `videoPath` still holds the old
+  // key, and its conditional adopt would (correctly) discard the result.
+  //
+  // Fire-and-forget and bounded: `enqueueLessonTranscode` never throws and
+  // never waits more than a second, because a Redis outage must not fail a
+  // leader's lesson save. The cost of a dropped enqueue is that the row sits at
+  // PENDING and the lesson serves its original — i.e. exactly today's
+  // behaviour — and scripts/enqueue-lesson-transcodes.ts re-enqueues it.
+  if (attachesNewVideo && parsed.data.videoPath) {
+    await enqueueLessonTranscode({
+      lessonId: id,
+      videoPath: parsed.data.videoPath,
+    });
   }
 
   // Fresh read, post-commit (reads don't need to be inside the write
@@ -298,7 +366,16 @@ async function deleteHandler(
   // checkable instead; see recomputeStepsForAllMembers.)
   await recomputeStepsForAllMembers(affectedStepIds, new Date(), [id]);
 
-  if (owned.videoPath) await deleteStorageObject(owned.videoPath).catch(() => {});
+  if (owned.videoPath) {
+    await deleteStorageObject(owned.videoPath).catch(() => {});
+    // …and its web rendition. Derived from the source key rather than read off
+    // the row for the same reason as the PATCH path above: an in-flight
+    // transcode that lands between the read and this delete would otherwise
+    // leave an object nothing references and nothing ever reaps.
+    await deleteStorageObject(lessonRenditionPath(owned.videoPath)).catch(
+      () => {},
+    );
+  }
   if (owned.pdfPath) await deleteStorageObject(owned.pdfPath).catch(() => {});
   await prisma.lesson.delete({ where: { id } });
 
