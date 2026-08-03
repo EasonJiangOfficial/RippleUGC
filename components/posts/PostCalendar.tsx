@@ -37,6 +37,7 @@ import {
 } from "date-fns";
 
 import { derivePostTitle } from "@/lib/planner/post-title";
+import { displayStatusLabel } from "@/lib/posts/targetless-status";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -129,16 +130,34 @@ function getStatusBadgeVariant(status: string) {
 
 /**
  * Owner 2026-08-03 (raised twice): "there shouldn't be this incomplete
- * thing... on the rows". Task #129's "Incomplete" pill used to render here
- * for a targetless SCHEDULED row; it does not anymore. The predicate itself
- * (lib/posts/targetless-status.ts) is untouched and still backs the
- * server-side alert sweep (lib/posts/recover-scheduled.ts) — only this
- * row-level visual marker is gone. See components/posts/PostPlannerTable.tsx
- * for the matching removal on the list view. NOTE: today nothing on the
- * planner surface shows this state to the creator anymore.
+ * thing... on the rows". Task #129's red "Incomplete" pill used to render
+ * here for a targetless SCHEDULED row; it does not anymore.
+ *
+ * But dropping the pill alone let this badge fall back to printing
+ * `post.status` — "SCHEDULED" — on exactly the rows where that word is false
+ * (the publish worker requires `targets.length > 0`, so the post can never
+ * go out). That is the false promise task #129 was created to remove, and
+ * re-introducing it is not what "remove the pill" asked for.
+ *
+ * So the pill is gone and so is the lie: the ORDINARY badge, same variant and
+ * same weight, with no icon and no alert colour, simply reads the honest
+ * label. Nothing is added to the row.
+ *
+ * The list view (components/posts/PostPlannerTable.tsx) needs no equivalent —
+ * it renders creative PHASE, not status, so it never made the claim.
  */
 function StatusBadge({ post }: { post: CalendarPost }) {
-  return <Badge variant={getStatusBadgeVariant(post.status)}>{post.status}</Badge>;
+  const label = displayStatusLabel({
+    status: post.status,
+    videoId: post.video?.id ?? null,
+    targetCount: post.targets.length,
+    campaignId: post.campaignId ?? null,
+    creativePhase: post.creativePhase ?? "NOT_STARTED",
+    ultraScriptDroppedAt: post.ultraScriptDroppedAt ?? null,
+    referenceVideoId: post.referenceVideoId ?? null,
+    script: post.script ?? null,
+  });
+  return <Badge variant={getStatusBadgeVariant(post.status)}>{label}</Badge>;
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────

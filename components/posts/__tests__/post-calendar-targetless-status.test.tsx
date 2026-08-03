@@ -75,13 +75,20 @@ beforeEach(() => {
 });
 
 describe("PostCalendar — Incomplete pill removed from rows (owner 2026-08-03)", () => {
-  it("shows the plain SCHEDULED badge for a finished video with zero targets — never the Incomplete pill", async () => {
+  it("drops the pill for a finished video with zero targets — but does NOT then claim SCHEDULED", async () => {
+    // The pill is gone, as asked. What must NOT come back with it is the
+    // false promise underneath: this post has a video and no targets, so the
+    // publish worker's `targets.length > 0` precondition means it can never
+    // go out. Printing the raw status here would re-introduce exactly the
+    // lie task #129 was created to remove — so the ordinary badge (same
+    // variant, no icon, no alert colour) reads the honest label instead.
     stubFetchWithPosts([
       makePost({ video: { id: "v1", filename: "clip.mp4" } }),
     ]);
     await openTodayPanel();
     expect(screen.queryByText(TARGETLESS_INCOMPLETE_LABEL)).toBeNull();
-    expect(screen.getByText("SCHEDULED")).toBeInTheDocument();
+    expect(screen.queryByText("SCHEDULED")).toBeNull();
+    expect(screen.getByText("NOT SCHEDULED")).toBeInTheDocument();
   });
 
   it("also shows the plain SCHEDULED badge for a genuinely mid-pipeline row (videoless + a live campaign)", async () => {
