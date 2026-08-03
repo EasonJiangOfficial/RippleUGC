@@ -112,6 +112,7 @@ import {
 import {
   buildCustomOrderSeed,
   buildFlatCustomOrderSeed,
+  buildFlatDropRebalancePlan,
   computeSortOrder,
   rebalanceSortOrders,
   type SortOrderRow,
@@ -1201,6 +1202,87 @@ export function PostPlannerTable({
   );
 
   /**
+   * The FLAT-view counterpart to `rebalanceSection`.
+   *
+   * `rebalanceSection` re-stamps ONE (phase, campaign) section with
+   * `(n-i)*REBALANCE_STEP`. That is per-section arithmetic, so every section
+   * gets the SAME rank set — harmless when sections render independently
+   * (grouped), wrong in the flat view, which sorts one list GLOBALLY by
+   * `sortOrder DESC`. Running it after a flat drop re-introduced exactly the
+   * cross-campaign ties `buildFlatCustomOrderSeed` exists to prevent: the list
+   * re-scrambled a beat after the drop landed.
+   *
+   * So a flat rebalance is derived over the WHOLE list, not one section — the
+   * arithmetic lives in `buildFlatDropRebalancePlan` (pure, unit-tested). This
+   * wrapper only supplies the live rows from `postsRef` (already carrying the
+   * drop's optimistic sortOrder), applies the plan optimistically, and POSTs it.
+   *
+   * Persistence stays per-section because that is the endpoint's shape; a
+   * globally descending run is still descending inside every section, so each
+   * call remains valid and its same-section invariant holds.
+   */
+  const rebalanceFlatGlobally = useCallback(
+    async (draggedId: string, overId: string): Promise<void> => {
+      // Same row filter as `sectionRowsFor`, so each per-section batch covers
+      // exactly the rows the server expects (the endpoint 409s a partial one).
+      const live = postsRef.current
+        .filter((p) => !isPlaceholderRow(p.id) && typeof p.sortOrder === "number")
+        .map((p) => ({
+          id: p.id,
+          phase: coerceCreativePhase(p.creativePhase),
+          campaignId: p.campaignId ?? null,
+          scheduledAt: p.scheduledAt,
+          sortOrder: p.sortOrder as number,
+        }));
+      const { byId, sections } = buildFlatDropRebalancePlan(
+        live,
+        draggedId,
+        overId,
+      );
+      if (byId.size === 0) return;
+
+      // Guard every re-stamped id against the poll race (mirrors
+      // patchSortOrder / seedCustomOrderFromDisplayed): a /api/posts poll
+      // resolving mid-write would otherwise snap the whole list back.
+      for (const id of byId.keys()) pendingSortOrderRef.current.add(id);
+      fetchSeq.current += 1;
+      updatePosts((prev) =>
+        prev.map((p) => (byId.has(p.id) ? { ...p, sortOrder: byId.get(p.id) } : p)),
+      );
+
+      try {
+        const results = await Promise.all(
+          sections.map((s) =>
+            fetch("/api/posts/rebalance-sort-order", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                phase: s.phase,
+                campaignId: s.campaignId,
+                sortOrders: s.rows,
+              }),
+            }).catch(() => null),
+          ),
+        );
+        if (results.some((r) => r && !r.ok)) {
+          // eslint-disable-next-line no-console
+          console.warn("[planner-dnd] flat global rebalance partially failed");
+          // Same handling as rebalanceSection: a 409 means our row set no
+          // longer matches the server's, so re-sync rather than diverge.
+          if (results.some((r) => r?.status === 409)) {
+            toast.info("Synced with latest order");
+            fetchData();
+          }
+        }
+      } finally {
+        for (const id of byId.keys()) pendingSortOrderRef.current.delete(id);
+        fetchSeq.current += 1;
+      }
+    },
+    [updatePosts, toast, fetchData],
+  );
+
+  /**
    * Seed the manual ("custom") sortOrder from the order the user is CURRENTLY
    * looking at, so flipping a date sort → custom produces NO visual jump.
    *
@@ -1522,6 +1604,14 @@ export function PostPlannerTable({
       }
 
       if (needsRebalance) {
+        // FLAT view: a per-section re-stamp would hand this section the same
+        // `(n-i)*STEP` ranks every other section already has, and the globally
+        // sorted list would tie and interleave — undoing the drop the user just
+        // made. Re-derive across the whole list instead.
+        if (groupModeRef.current === "none") {
+          await rebalanceFlatGlobally(draggedId, overId);
+          return;
+        }
         // Codex pass-2 P1.A: when computeSortOrder returns a duplicate
         // (gap≤1 or MIN/MAX clamp), sorting the rebalance snapshot by
         // sortOrder becomes ambiguous and stable sort can preserve the
@@ -1549,6 +1639,7 @@ export function PostPlannerTable({
       sectionRowsFor,
       patchSortOrder,
       rebalanceSection,
+      rebalanceFlatGlobally,
       fetchData,
       toast,
       updatePosts,
