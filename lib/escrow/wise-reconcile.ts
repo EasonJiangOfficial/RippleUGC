@@ -167,6 +167,23 @@ export async function reconcileEscrowWiseAmbiguousPayouts(): Promise<WiseReconci
     payCycle: { escrowReservation: { isNot: null } },
   };
 
+  // ── WHY THE orderBy IS LOAD-BEARING, NOT COSMETIC ────────────────────────
+  // The candidate set is SELF-REPLENISHING: the loop below leaves a row that
+  // maps to neither CONFIRMED nor FAILED exactly as it found it (`stillPending`
+  // — it stays SENT), and lib/payout/wise-batch.ts documents that a state like
+  // `incoming_payment_waiting` maps back to a non-terminal SENT INDEFINITELY.
+  // So the pool of unresolvable rows is real and it grows. With `take: 100` and
+  // NO ordering key, Postgres is free to hand back the SAME 100 unresolvable
+  // rows on every tick forever, and a genuinely-delivered payout ranked #101
+  // never reaches `resolveConfirmed` — the ONLY writer of the deferred
+  // `escrow-payout:<paymentId>` PAYOUT ledger entry. Real cash leaves the Wise
+  // balance while the reservation is never consumed.
+  //
+  // Oldest-sent-first is the ordering that matches WHY a row is in the set.
+  // `sentAt` is nullable (legacy/partially-written rows), and those are the
+  // MOST stranded, so they sort FIRST rather than being pushed behind every
+  // dated row by Postgres's default NULLS LAST. `id` breaks ties so the scan is
+  // a total order and successive ticks advance deterministically.
   const candidates = await prisma.payment.findMany({
     where: { ...ESCROW_WISE_SENT, OR: ID_PRESENT },
     select: {
@@ -177,6 +194,7 @@ export async function reconcileEscrowWiseAmbiguousPayouts(): Promise<WiseReconci
       providerPayoutId: true,
       transaction: { select: { providerPayoutId: true } },
     },
+    orderBy: [{ sentAt: { sort: "asc", nulls: "first" } }, { id: "asc" }],
     take: MAX_PER_RUN,
   });
 
@@ -192,6 +210,10 @@ export async function reconcileEscrowWiseAmbiguousPayouts(): Promise<WiseReconci
       OR: [{ transaction: { is: null } }, { transaction: { providerPayoutId: null } }],
     },
     select: { id: true, payCycleId: true },
+    // Same reason as the candidate scan: a capped read with no ordering key
+    // reports a non-deterministic slice, so the alert below could name a
+    // different 20 payments every tick while never mentioning the oldest.
+    orderBy: [{ sentAt: { sort: "asc", nulls: "first" } }, { id: "asc" }],
     take: MAX_PER_RUN,
   });
 
@@ -254,6 +276,38 @@ export async function reconcileEscrowWiseAmbiguousPayouts(): Promise<WiseReconci
           payCycleId: p.payCycleId,
           customerTransactionId: escrowWiseCustomerTransactionId(p.id),
         })),
+      },
+    });
+  }
+
+  // SATURATION = the starvation signal. Ordering guarantees the oldest rows are
+  // polled first, but it cannot create budget: if every one of MAX_PER_RUN
+  // candidates came back non-terminal, the run resolved NOTHING and there may be
+  // resolvable rows beyond the cap that this job structurally cannot reach. That
+  // is the condition under which a delivered payout's PAYOUT ledger entry is
+  // being delayed indefinitely, and it is invisible from the result counters
+  // alone. One alert per run (this job runs on the worker loop).
+  if (stillPending >= MAX_PER_RUN) {
+    await recordAlert({
+      severity: "WARN",
+      source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+      code: ALERT_CODES.ESCROW_PAYOUT_HELD,
+      message:
+        `The escrow Wise AMBIGUOUS reconciler spent its ENTIRE ${MAX_PER_RUN}-row budget on ` +
+        `payments that are still non-terminal at Wise, so it resolved none this run. Rows are ` +
+        `polled oldest-sent-first, but any resolvable payment ranked beyond the cap cannot be ` +
+        `reached until this backlog drains — and a payout Wise has already delivered stays SENT ` +
+        `with NO PAYOUT ledger entry, leaving its escrow reservation unconsumed. Check whether ` +
+        `these transfers are genuinely stuck at Wise (e.g. incoming_payment_waiting) before ` +
+        `raising the per-run cap.`,
+      entityType: "payCycle",
+      entityId: candidates[0]?.payCycleId ?? candidates[0]?.id ?? "unknown",
+      context: {
+        maxPerRun: MAX_PER_RUN,
+        scanned: candidates.length,
+        stillPending,
+        confirmed,
+        failed,
       },
     });
   }

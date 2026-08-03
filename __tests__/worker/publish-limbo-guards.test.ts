@@ -82,6 +82,15 @@ describe("C13 — the Instagram remux and the corruption pre-check must use the 
     expect(code).toContain("assertDecodableVideo(publishStoragePath)");
     expect(absent("assertDecodableVideo(videoCheck.storagePath)")).toBe(true);
   });
+
+  // Sanity: the two assertions above must not be satisfiable by deleting the
+  // extension-fix block wholesale. That block is the ONE place that must keep
+  // using the original key (it deletes it), and dropping it would "fix" C13 by
+  // reintroducing the extensionless-key bug the block exists to solve.
+  it("the extension-fix block still rekeys the object and deletes the ORIGINAL", () => {
+    expect(code).toMatch(/deleteStorageObject\(publishStoragePath\)/);
+    expect(code).toMatch(/publishStoragePath = fixedPath/);
+  });
 });
 
 describe("C8 — the post's final status comes from the shared ladder, not a second inline copy", () => {

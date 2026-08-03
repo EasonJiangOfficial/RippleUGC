@@ -423,21 +423,39 @@ describe("aggregateMemberEarnings · all-posts, current campaign rate", () => {
     expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
   });
 
-  it("pulls ALL posts on the accounts — currently-connected, not earnings-excluded — with NO snapshot filter", async () => {
+  it("pulls ALL posts on the accounts — currently-connected — with NO snapshot filter and NO exclusion pre-filter", async () => {
     mocks.prisma.campaign.findMany.mockResolvedValue([
       earnCampaign({ userId: "A", accountIds: ["a1"], pay: 10 }),
     ]);
     mocks.prisma.platformPost.findMany.mockResolvedValue([]);
     await aggregateMemberEarnings(["A"]);
-    const where = mocks.prisma.platformPost.findMany.mock.calls[0][0].where;
+    const call = mocks.prisma.platformPost.findMany.mock.calls[0][0];
+    const where = call.where;
     expect(where.connectedAccountId.in).toEqual(["a1"]);
     expect(where.connectedAccount.disconnectedAt).toBeNull();
-    expect(where.excludeFromEarnings).toBe(false);
+    // C5 — exclusion is composed at the GROUP level inside
+    // calcSnapshotDashboardEarnings, exactly like /api/finances and the pay
+    // cycle. Pre-filtering it here let a PARTIALLY flagged cross-platform group
+    // pay full price on this surface while the ledger paid $0.
+    expect(where.excludeFromEarnings).toBeUndefined();
+    expect(where.markedIrrelevantAt).toBeUndefined();
+    expect(call.select.excludeFromEarnings).toBe(true);
+    expect(call.select.markedIrrelevantAt).toBe(true);
     // VIDEO-only filter mirrors the creator dashboard so a non-video row never
     // accrues pay (Codex overcount fix) — the two totals reconcile.
     expect(where.mediaType).toEqual({ in: ["VIDEO", "REELS", "REEL"] });
     // The OLD snapshot-only gate must be GONE — that was the undercount bug.
     expect(where.paymentPerVideoSnapshot).toBeUndefined();
+  });
+
+  it("C5: an excluded post still contributes $0 now that the query no longer drops it", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      earnCampaign({ userId: "A", accountIds: ["a1"], pay: 10 }),
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      { ...earnPost({ accountId: "a1", views: 5000 }), excludeFromEarnings: true },
+    ]);
+    expect((await aggregateMemberEarnings(["A"])).get("A") ?? 0).toBe(0);
   });
 
   it("applies an explicit postedAt window to the earnings PlatformPost query", async () => {
