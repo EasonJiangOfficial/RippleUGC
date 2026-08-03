@@ -41,6 +41,28 @@ import {
 /** Human label for the "can't publish" pill. */
 export const TARGETLESS_INCOMPLETE_LABEL = "Incomplete" as const;
 
+/**
+ * What the ordinary status badge should READ for a targetless row.
+ *
+ * The owner removed the "Incomplete" pill from the planner rows (twice asked,
+ * 2026-08-03) because it was visual noise. Removing it, though, let the badge
+ * fall back to printing `post.status` — i.e. "SCHEDULED" — on exactly the rows
+ * where that word is false, which is the thing task #129 existed to stop.
+ *
+ * So the pill is gone and the lie is too: same neutral badge, same weight, no
+ * icon and no alert colour — only an accurate word. "Removing the pill" and
+ * "claiming a post will publish when it cannot" were never the same request.
+ */
+export const TARGETLESS_STATUS_LABEL = "NOT SCHEDULED" as const;
+
+/**
+ * The status text a row should display: the honest label for a targetless
+ * SCHEDULED row, the raw status for everything else.
+ */
+export function displayStatusLabel(post: TargetlessStatusPost): string {
+  return isTargetlessIncomplete(post) ? TARGETLESS_STATUS_LABEL : post.status;
+}
+
 /** The subset of ScheduledPost fields the predicate + copy need. */
 export interface TargetlessStatusPost extends ActiveProductionMarkerFields {
   status: string;

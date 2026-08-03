@@ -8,12 +8,6 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Badge } from "@/components/ui/Badge";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
-import {
-  isTargetlessIncomplete,
-  targetlessIncompleteReason,
-  targetlessIncompletePillClasses,
-  TARGETLESS_INCOMPLETE_LABEL,
-} from "@/lib/posts/targetless-status";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ChevronLeft,
@@ -28,7 +22,6 @@ import {
   Calendar as CalendarIcon,
   LayoutGrid,
   List,
-  AlertTriangle,
 } from "lucide-react";
 import {
   addDays,
@@ -44,6 +37,7 @@ import {
 } from "date-fns";
 
 import { derivePostTitle } from "@/lib/planner/post-title";
+import { displayStatusLabel } from "@/lib/posts/targetless-status";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -135,17 +129,25 @@ function getStatusBadgeVariant(status: string) {
 }
 
 /**
- * Task #129 — ONE place both calendar list views render a post's status
- * badge, so a targetless SCHEDULED row (which can never publish — the
- * worker's `targets.length > 0` precondition) reads as an actionable
- * "Incomplete" pill instead of a false "SCHEDULED" promise, everywhere in
- * this component. Unless it's genuinely mid-pipeline (videoless + an
- * active-production marker) per lib/posts/targetless-status.ts's shared
- * predicate — the same one lib/posts/recover-scheduled.ts's alert sweep
- * uses.
+ * Owner 2026-08-03 (raised twice): "there shouldn't be this incomplete
+ * thing... on the rows". Task #129's red "Incomplete" pill used to render
+ * here for a targetless SCHEDULED row; it does not anymore.
+ *
+ * But dropping the pill alone let this badge fall back to printing
+ * `post.status` — "SCHEDULED" — on exactly the rows where that word is false
+ * (the publish worker requires `targets.length > 0`, so the post can never
+ * go out). That is the false promise task #129 was created to remove, and
+ * re-introducing it is not what "remove the pill" asked for.
+ *
+ * So the pill is gone and so is the lie: the ORDINARY badge, same variant and
+ * same weight, with no icon and no alert colour, simply reads the honest
+ * label. Nothing is added to the row.
+ *
+ * The list view (components/posts/PostPlannerTable.tsx) needs no equivalent —
+ * it renders creative PHASE, not status, so it never made the claim.
  */
 function StatusBadge({ post }: { post: CalendarPost }) {
-  const incomplete = isTargetlessIncomplete({
+  const label = displayStatusLabel({
     status: post.status,
     videoId: post.video?.id ?? null,
     targetCount: post.targets.length,
@@ -155,27 +157,7 @@ function StatusBadge({ post }: { post: CalendarPost }) {
     referenceVideoId: post.referenceVideoId ?? null,
     script: post.script ?? null,
   });
-  if (incomplete) {
-    return (
-      <span
-        className={targetlessIncompletePillClasses("md")}
-        title={targetlessIncompleteReason({
-          status: post.status,
-          videoId: post.video?.id ?? null,
-          targetCount: post.targets.length,
-          campaignId: post.campaignId ?? null,
-          creativePhase: post.creativePhase ?? "NOT_STARTED",
-          ultraScriptDroppedAt: post.ultraScriptDroppedAt ?? null,
-          referenceVideoId: post.referenceVideoId ?? null,
-          script: post.script ?? null,
-        })}
-      >
-        <AlertTriangle className="w-3 h-3" aria-hidden="true" />
-        {TARGETLESS_INCOMPLETE_LABEL}
-      </span>
-    );
-  }
-  return <Badge variant={getStatusBadgeVariant(post.status)}>{post.status}</Badge>;
+  return <Badge variant={getStatusBadgeVariant(post.status)}>{label}</Badge>;
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────

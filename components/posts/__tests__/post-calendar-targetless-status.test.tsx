@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 /**
- * PostCalendar — task #129: a targetless SCHEDULED row must not read
- * "SCHEDULED" in the month view's "selected day" detail panel (the one
- * surface in this component that renders the raw status text as a Badge).
- * It must read as an actionable "Incomplete" pill instead, unless the row is
- * genuinely mid-pipeline per lib/posts/targetless-status.ts's shared
- * predicate (the same one lib/posts/recover-scheduled.ts's alert sweep
- * uses).
+ * PostCalendar — owner 2026-08-03 (raised twice): "there shouldn't be this
+ * incomplete thing... on the rows". Task #129 originally made a targetless
+ * SCHEDULED row read as an "Incomplete" pill instead of "SCHEDULED" in the
+ * month view's "selected day" detail panel. That row-level marker is now
+ * REMOVED per the owner's explicit ask — this pins that every row in that
+ * panel always shows the plain status badge, never the pill, regardless of
+ * whether the row is genuinely broken or mid-pipeline. The predicate itself
+ * (lib/posts/targetless-status.ts) is untouched and still backs the
+ * server-side alert sweep (lib/posts/recover-scheduled.ts).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
@@ -72,24 +74,31 @@ beforeEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("PostCalendar — targetless-incomplete display", () => {
-  it("does NOT show the raw SCHEDULED text for a finished video with zero targets", async () => {
+describe("PostCalendar — Incomplete pill removed from rows (owner 2026-08-03)", () => {
+  it("drops the pill for a finished video with zero targets — but does NOT then claim SCHEDULED", async () => {
+    // The pill is gone, as asked. What must NOT come back with it is the
+    // false promise underneath: this post has a video and no targets, so the
+    // publish worker's `targets.length > 0` precondition means it can never
+    // go out. Printing the raw status here would re-introduce exactly the
+    // lie task #129 was created to remove — so the ordinary badge (same
+    // variant, no icon, no alert colour) reads the honest label instead.
     stubFetchWithPosts([
       makePost({ video: { id: "v1", filename: "clip.mp4" } }),
     ]);
     await openTodayPanel();
+    expect(screen.queryByText(TARGETLESS_INCOMPLETE_LABEL)).toBeNull();
     expect(screen.queryByText("SCHEDULED")).toBeNull();
-    expect(screen.getByText(TARGETLESS_INCOMPLETE_LABEL)).toBeInTheDocument();
+    expect(screen.getByText("NOT SCHEDULED")).toBeInTheDocument();
   });
 
-  it("does NOT mislabel a genuinely mid-pipeline row (videoless + a live campaign)", async () => {
+  it("also shows the plain SCHEDULED badge for a genuinely mid-pipeline row (videoless + a live campaign)", async () => {
     stubFetchWithPosts([makePost({ campaignId: "camp-1" })]);
     await openTodayPanel();
     expect(screen.queryByText(TARGETLESS_INCOMPLETE_LABEL)).toBeNull();
     expect(screen.getByText("SCHEDULED")).toBeInTheDocument();
   });
 
-  it("flips back to the normal SCHEDULED badge once a target is attached", async () => {
+  it("shows the normal SCHEDULED badge once a target is attached", async () => {
     stubFetchWithPosts([
       makePost({
         video: { id: "v1", filename: "clip.mp4" },
