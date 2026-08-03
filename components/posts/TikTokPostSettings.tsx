@@ -677,26 +677,28 @@ export function isTikTokSettingsValid(
 ): s is TikTokSettings & { privacyLevel: TikTokPrivacyLevel } {
   if (!s.privacyLevel) return false;
 
-  // THREE distinct states, and collapsing any two of them is a bug:
+  // Capability must be KNOWN and must contain the level. Anything else blocks.
   //
-  //   undefined -> creator_info never answered. Always true on the
-  //                Post-for-Me path (lib/providers/registry.ts routes every
-  //                non-reviewer to POST_FOR_ME, so Ripple never calls
-  //                creator_info). UNKNOWN capability — the Public default
-  //                stands, because TikTok is not our client here and PFM
-  //                resolves privacy itself.
-  //   []        -> creator_info ANSWERED and this account offers no privacy
-  //                level at all. That is a real restriction, not silence.
-  //                Publishing would be rejected, so BLOCK.
-  //   [...]     -> enforce membership.
+  //   undefined -> creator_info is still in flight, or it FAILED. Not a
+  //                licence to publish: we cannot validate what we never
+  //                learned. (An earlier version of this fix read undefined as
+  //                "Post-for-Me, therefore safe". That premise was wrong —
+  //                app/api/accounts/[id]/tiktok-creator-info/route.ts:67
+  //                ALREADY answers PFM accounts with a synthetic
+  //                ["PUBLIC_TO_EVERYONE","SELF_ONLY"], so a PFM account has
+  //                real options and validates normally. undefined therefore
+  //                only ever means loading-or-broken.)
+  //   []        -> answered, and this account offers nothing. Blocked.
+  //   [...]     -> must contain the chosen level.
   //
-  // The first version of this fix used `?.length`, which is falsy for BOTH
-  // undefined and [] — that treated a genuinely restricted account as safe to
-  // publish. Distinguish on presence first, emptiness second.
-  if (s.privacyLevelOptions !== undefined) {
-    if (s.privacyLevelOptions.length === 0) return false;
-    if (!s.privacyLevelOptions.includes(s.privacyLevel)) return false;
-  }
+  // The ACTUAL bug this PR fixes is upstream of here: DEFAULT_TIKTOK_SETTINGS
+  // seeded `privacyLevelOptions: []`, so a failed fetch left a default that
+  // ASSERTED "no privacy level exists" and invalidated a perfectly good Public
+  // default — surfacing as "pick who can view this post" over an empty
+  // dropdown. A default must not assert a fact it has not observed.
+  if (!s.privacyLevelOptions?.length) return false;
+  if (!s.privacyLevelOptions.includes(s.privacyLevel)) return false;
+
   if (s.isBrandedContent && s.privacyLevel === "SELF_ONLY") return false;
   if (s.disclosureEnabled && !s.isBrandOrganic && !s.isBrandedContent) {
     return false;

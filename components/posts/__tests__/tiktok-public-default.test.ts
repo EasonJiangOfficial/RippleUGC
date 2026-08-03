@@ -1,21 +1,20 @@
 /**
- * Regression tests for the TikTok privacy default surviving an UNKNOWN account.
+ * Regression tests for the TikTok privacy default.
  *
- * THE BUG: a creator on the Post-for-Me path was told "pick who can view this
- * post under Advanced settings" — with an EMPTY dropdown to pick from. A dead
- * end, not a prompt.
+ * THE REAL BUG: `DEFAULT_TIKTOK_SETTINGS` seeded `privacyLevelOptions: []`.
+ * That is a default ASSERTING a fact it never observed — "this account offers
+ * no privacy level". So when the creator_info fetch failed (unauthenticated or
+ * legacy account), the seeded [] invalidated a perfectly good Public default
+ * and the creator was told "pick who can view this post under Advanced
+ * settings" over an EMPTY dropdown. A dead end, not a prompt.
  *
- * Two clauses conspired, and both keyed on `privacyLevelOptions` being empty:
- *
- *   1. the load-time clamp read `[].includes("PUBLIC_TO_EVERYONE") === false`
- *      and wiped the Public default to ""
- *   2. `isTikTokSettingsValid` read `[] && ![].includes(x)` — and `[]` is
- *      TRUTHY in JS — so it rejected every setting outright
- *
- * `opts` is empty for every real user: `lib/providers/registry.ts` routes every
- * non-reviewer to POST_FOR_ME, so Ripple never calls TikTok's `creator_info`.
- * Empty means UNKNOWN, not "Public is disallowed" — the two must not be
- * conflated.
+ * WHAT THIS IS *NOT*: it is not "Post-for-Me never resolves options".
+ * `app/api/accounts/[id]/tiktok-creator-info/route.ts:67` answers PFM accounts
+ * with a synthetic ["PUBLIC_TO_EVERYONE","SELF_ONLY"], so a PFM account has
+ * real options and validates normally with the Public default. An earlier
+ * version of this fix assumed otherwise and made `undefined` bypass validation
+ * — which let an in-flight or FAILED fetch through as publishable. `undefined`
+ * means loading-or-broken, and it must block.
  */
 import { describe, it, expect } from "vitest";
 import {
@@ -29,47 +28,39 @@ const base = (over: Partial<TikTokSettings> = {}): TikTokSettings => ({
   ...over,
 });
 
-describe("the TikTok default is Public", () => {
+describe("the default is Public, and asserts nothing it has not observed", () => {
   it("ships PUBLIC_TO_EVERYONE", () => {
     expect(DEFAULT_TIKTOK_SETTINGS.privacyLevel).toBe("PUBLIC_TO_EVERYONE");
   });
 
-  it("is VALID when creator_info has not answered — the reported dead end", () => {
-    // The exact shape a Post-for-Me account produces: options UNDEFINED,
-    // because Ripple never calls creator_info on that path.
-    const s = base();
-    delete (s as { privacyLevelOptions?: string[] }).privacyLevelOptions;
-    expect(s.privacyLevelOptions).toBeUndefined();
-    expect(isTikTokSettingsValid(s)).toBe(true);
-  });
-
-  it("ships that unknown state by DEFAULT, rather than seeding []", () => {
-    // Seeding [] would be indistinguishable from "asked, offers nothing".
+  it("does NOT seed privacyLevelOptions — that was the bug", () => {
+    // Seeding [] made a default claim the account offers nothing, which
+    // invalidated Public the moment the fetch failed.
     expect(DEFAULT_TIKTOK_SETTINGS.privacyLevelOptions).toBeUndefined();
   });
-});
 
-describe("an answered-but-EMPTY option list still blocks", () => {
-  it("rejects when creator_info returned no privacy levels at all", () => {
-    // The regression an earlier version of this fix introduced: `?.length` is
-    // falsy for BOTH undefined and [], so a genuinely restricted account was
-    // treated as safe to publish. Presence and emptiness are different facts.
-    expect(isTikTokSettingsValid(base({ privacyLevelOptions: [] }))).toBe(false);
-  });
-});
-
-describe("membership is still enforced when options ARE known", () => {
-  it("accepts a level the account offers", () => {
+  it("passes once creator_info answers — including the PFM synthetic payload", () => {
+    // Exactly what tiktok-creator-info/route.ts:67 returns for a PFM account.
     expect(
       isTikTokSettingsValid(
         base({ privacyLevelOptions: ["PUBLIC_TO_EVERYONE", "SELF_ONLY"] }),
       ),
     ).toBe(true);
   });
+});
 
-  it("REJECTS a level the account does not offer", () => {
-    // The guard the fix must not weaken: a restricted account can never post
-    // at a level TikTok didn't return.
+describe("unknown capability BLOCKS — we cannot validate what we never learned", () => {
+  it("blocks while creator_info is in flight or has failed (undefined)", () => {
+    const s = base();
+    delete (s as { privacyLevelOptions?: string[] }).privacyLevelOptions;
+    expect(isTikTokSettingsValid(s)).toBe(false);
+  });
+
+  it("blocks when creator_info answered with no levels at all ([])", () => {
+    expect(isTikTokSettingsValid(base({ privacyLevelOptions: [] }))).toBe(false);
+  });
+
+  it("blocks a level the account does not offer", () => {
     expect(
       isTikTokSettingsValid(
         base({
@@ -83,7 +74,11 @@ describe("membership is still enforced when options ARE known", () => {
 
 describe("the other compliance rules are untouched", () => {
   it("still rejects an empty privacy level", () => {
-    expect(isTikTokSettingsValid(base({ privacyLevel: "" }))).toBe(false);
+    expect(
+      isTikTokSettingsValid(
+        base({ privacyLevel: "", privacyLevelOptions: ["PUBLIC_TO_EVERYONE"] }),
+      ),
+    ).toBe(false);
   });
 
   it("still rejects branded content on SELF_ONLY", () => {
