@@ -96,13 +96,19 @@ export function AccountsModal({
 
   // Bring the section into view once it is actually in the DOM. The modal body
   // scrolls, and the posting source sits below the full accounts list.
+  //
+  // Runs for ANY expansion, not just `initialSection === "posting-source"`.
+  // While collapsed the row is pinned to the bottom of the scroll area (see
+  // the sticky classes below), so expanding it grows the form downward, off
+  // screen — the user clicks and appears to get nothing. Scrolling to it is
+  // what makes the pinned row a working entry point rather than a teaser.
   useEffect(() => {
-    if (!open || !sourceOpen || initialSection !== "posting-source") return;
+    if (!open || !sourceOpen) return;
     const id = requestAnimationFrame(() => {
       sourceRef.current?.scrollIntoView({ block: "nearest" });
     });
     return () => cancelAnimationFrame(id);
-  }, [open, sourceOpen, initialSection]);
+  }, [open, sourceOpen]);
 
   return (
     <Modal isOpen={open} onClose={onClose} title="Your accounts" size="4xl">
@@ -114,11 +120,31 @@ export function AccountsModal({
             {/* ── Posting source ─────────────────────────────────────────
                 Collapsed by default. It is an ops feature, and the point of
                 the redesign is that ops features stop sharing the first
-                screen a brand-new creator ever sees (§8.2). */}
+                screen a brand-new creator ever sees (§8.2).
+
+                PINNED while collapsed. Since #1255 deleted the "Edit Drive"
+                header button, this row is the ONLY way to reach Drive
+                auto-posting — and it renders after the whole accounts list
+                inside a `max-h-[75vh]` scroll box, so with a handful of
+                accounts connected it fell below the fold and the feature was
+                effectively unreachable for anyone who did not think to
+                scroll. `sticky bottom-0` keeps the one-line collapsed row
+                against the bottom edge, which satisfies both constraints at
+                once: still not on the first screen (§8.2), but never absent
+                from it either.
+
+                Sticky ONLY while collapsed. Expanded, the form is taller than
+                the viewport, and a sticky box taller than its scroll
+                container fights the scroll instead of pinning — so once the
+                user opens it, it returns to normal flow and the effect above
+                scrolls it into view. An opaque surface background is required:
+                account cards scroll underneath it. */}
             <div
               ref={sourceRef}
               data-testid="posting-source-section"
-              className="rounded-2xl border border-themed"
+              className={`rounded-2xl border border-themed ${
+                sourceOpen ? "" : "sticky bottom-0 z-10 bg-[var(--surface)]"
+              }`}
             >
               <button
                 type="button"
