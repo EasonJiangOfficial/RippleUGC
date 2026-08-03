@@ -26,6 +26,11 @@
  */
 import { prisma } from "@/lib/prisma";
 import type { Platform } from "@prisma/client";
+import {
+  recomputeScheduledPostStatusAfterRecovery,
+  emitRecomputedPostStatus,
+  type RecomputeOutcome,
+} from "@/lib/posts/recompute-status";
 
 export interface DedupeResult {
   canonicalId: string;
@@ -47,7 +52,10 @@ export async function dedupeConnectedAccounts(
   canonicalId: string,
   username: string,
 ): Promise<DedupeResult> {
-  return prisma.$transaction(
+  // Filled inside the transaction, emitted after it commits — a rolled-back
+  // merge must not announce a status the DB never took.
+  const recomputedPosts: RecomputeOutcome[] = [];
+  const result = await prisma.$transaction(
     async (tx) => {
     const stale = await tx.connectedAccount.findMany({
       where: {
@@ -75,6 +83,11 @@ export async function dedupeConnectedAccounts(
       select: { id: true, scheduledPostId: true },
     });
     let postTargetsRePointed = 0;
+    // Posts whose target SET shrank here (the collision branch below deletes a
+    // duplicate target outright). Their parent status was derived from the old
+    // set and has to be re-settled — same defect class as the ConnectedAccount
+    // delete cascade, see lib/posts/recompute-status.ts.
+    const shrunkPostIds = new Set<string>();
     for (const t of targets) {
       const collision = await tx.postTarget.findUnique({
         where: {
@@ -87,6 +100,7 @@ export async function dedupeConnectedAccounts(
       });
       if (collision) {
         await tx.postTarget.delete({ where: { id: t.id } });
+        shrunkPostIds.add(t.scheduledPostId);
       } else {
         await tx.postTarget.update({
           where: { id: t.id },
@@ -94,6 +108,16 @@ export async function dedupeConnectedAccounts(
         });
         postTargetsRePointed += 1;
       }
+    }
+
+    // Re-settle every post that lost a target above. On `tx` so it commits
+    // with the merge; events are emitted by the caller after commit.
+    for (const spId of shrunkPostIds) {
+      const outcome = await recomputeScheduledPostStatusAfterRecovery(spId, {
+        db: tx,
+        emitEvent: false,
+      }).catch(() => null);
+      if (outcome) recomputedPosts.push(outcome);
     }
 
     // ── Re-point EngagementSession (no relevant unique constraint) ──
@@ -148,4 +172,7 @@ export async function dedupeConnectedAccounts(
   // history per account can need more — give it room.
   { maxWait: 5_000, timeout: 60_000 },
 );
+
+  for (const outcome of recomputedPosts) emitRecomputedPostStatus(outcome);
+  return result;
 }

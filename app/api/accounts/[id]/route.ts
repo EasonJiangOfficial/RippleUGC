@@ -8,6 +8,11 @@ import { prisma } from "@/lib/prisma";
 import { z } from "zod";
 import { removeCreatorFromBrandInspiration } from "@/lib/brand-inspiration";
 import { triggerMatchIfCampaignCrossPlatform } from "@/lib/matching/trigger";
+import {
+  recomputeScheduledPostStatusAfterRecovery,
+  emitRecomputedPostStatus,
+  type RecomputeOutcome,
+} from "@/lib/posts/recompute-status";
 
 const patchSchema = z.object({
   campaignId: z.string().optional(),
@@ -169,6 +174,7 @@ export async function DELETE(
   // Hard delete: cascade removes PostTarget, PlatformPost, AccountSnapshot,
   // and UnifiedVideoLink (via PlatformPost). After that we clean up any
   // UnifiedVideo / ScheduledPost rows left with zero children.
+  const recomputed: RecomputeOutcome[] = [];
   await prisma.$transaction(async (tx) => {
     const links = await tx.unifiedVideoLink.findMany({
       where: { platformPost: { connectedAccountId: id } },
@@ -202,6 +208,22 @@ export async function DELETE(
       }
     }
 
+    // ── The parent post must be re-settled, not just garbage-collected ──
+    //
+    // `remaining === 0` (delete the shell) used to be the ONLY case handled
+    // here. When targets SURVIVED, ScheduledPost.status / creativePhase were
+    // left describing the target set as it was BEFORE the cascade — and
+    // nothing downstream can ever fix that: the worker's recovery only settles
+    // targets FROM PUBLISHING and `retryPublishTarget` only recomputes when a
+    // retry publishes a target, but the row either would have acted on has
+    // just been deleted. Production 2026-08-02: 156 ScheduledPosts pinned at
+    // PARTIALLY_PUBLISHED (creativePhase ERROR) with EVERY surviving target
+    // PUBLISHED, unrepairable through the UI (PATCH 409s — PARTIALLY_PUBLISHED
+    // is not editable; DELETE 409s on the live-parent guard).
+    //
+    // Runs on `tx` so the recompute commits atomically with the cascade that
+    // caused it; the realtime events are emitted AFTER commit (below) so a
+    // rolled-back transaction never announces a status that does not exist.
     for (const spId of scheduledPostIds) {
       const remaining = await tx.postTarget.count({
         where: { scheduledPostId: spId },
@@ -210,9 +232,18 @@ export async function DELETE(
         await tx.scheduledPost
           .delete({ where: { id: spId } })
           .catch(() => {});
+      } else {
+        const outcome = await recomputeScheduledPostStatusAfterRecovery(spId, {
+          db: tx,
+          emitEvent: false,
+        }).catch(() => null);
+        if (outcome) recomputed.push(outcome);
       }
     }
   });
+
+  // Post-commit: announce the statuses the cascade actually settled.
+  for (const outcome of recomputed) emitRecomputedPostStatus(outcome);
 
   // Strip this account from inspiration sources of every brand the creator
   // is a member of. Fire-and-forget.

@@ -183,6 +183,8 @@ import {
 import { summarizePublishOutcome } from "@/lib/posts/publish-summary";
 import { creativePhaseForPublishOutcome } from "@/lib/planner/publish-creative-phase";
 import { recoverCapDeferredTargets } from "@/lib/posts/cap-retry-sweep";
+import { recomputeScheduledPostStatusAfterRecovery } from "@/lib/posts/recompute-status";
+import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 // Shared Redis connection (architecture P2-1). getWorkerConnection() sets
 // `maxRetriesPerRequest: null`, which BullMQ Workers require — it was missing
 // from this file's old local copy.
@@ -1659,54 +1661,14 @@ if (worker) {
 // logic is unit-testable without importing this file's module-level BullMQ
 // Worker/cron side effects. Imported above.
 
-async function recomputeScheduledPostStatusAfterRecovery(
-  scheduledPostId: string,
-): Promise<void> {
-  // Mirrors the worker's end-of-publish status logic so a stuck-target
-  // recovery moves the parent post out of PARTIALLY_PUBLISHED / FAILED
-  // once every target has settled.
-  const counts = await prisma.postTarget.groupBy({
-    by: ["status"],
-    where: { scheduledPostId },
-    _count: { _all: true },
-  });
-  const countOf = (s: string): number =>
-    counts.find((g) => g.status === s)?._count._all ?? 0;
-  const total = counts.reduce((a, g) => a + g._count._all, 0);
-  const published = countOf("PUBLISHED");
-  const failed = countOf("FAILED");
-  const cancelled = countOf("CANCELLED");
-  const unresolved = countOf("PUBLISHING") + countOf("SCHEDULED");
-  if (unresolved > 0) return; // still in flight elsewhere — leave it
-
-  const notLive = total - published;
-  const finalStatus: "PUBLISHED" | "PARTIALLY_PUBLISHED" | "FAILED" | "CANCELLED" =
-    published > 0
-      ? notLive > 0
-        ? "PARTIALLY_PUBLISHED"
-        : "PUBLISHED"
-      : failed > 0
-        ? "FAILED"
-        : cancelled > 0
-          ? "CANCELLED"
-          : "FAILED";
-
-  await prisma.scheduledPost.update({
-    where: { id: scheduledPostId },
-    data: {
-      status: finalStatus,
-      ...(creativePhaseForPublishOutcome(finalStatus)
-        ? { creativePhase: creativePhaseForPublishOutcome(finalStatus)! }
-        : {}),
-    },
-  });
-  publishPostEvent(scheduledPostId, {
-    status: finalStatus,
-    ...(creativePhaseForPublishOutcome(finalStatus)
-      ? { creativePhase: creativePhaseForPublishOutcome(finalStatus)! }
-      : {}),
-  });
-}
+// recomputeScheduledPostStatusAfterRecovery moved to
+// lib/posts/recompute-status.ts (imported above). It was private to this file,
+// which meant the ONLY way a ScheduledPost could be re-settled against its
+// current targets was the stuck-PUBLISHING cron. Deleting a ConnectedAccount
+// cascade-deletes PostTargets and left 156 production posts pinned at
+// PARTIALLY_PUBLISHED with every surviving target PUBLISHED — see that
+// module's docblock. Behaviour here is unchanged: the default options emit the
+// realtime event inline exactly as this copy did.
 
 // recoverStuckPublishingTargetsWithoutProviderId moved to
 // lib/posting/publish-recovery.ts alongside recoverStuckPublishingTarget —
@@ -4569,8 +4531,11 @@ async function processDriveWatchFolder(
     return;
   }
 
-  // 3. Process each new video
-  for (const file of files) {
+  // 3. Process each new video.
+  // `fileIndex` only exists to give each imported row a DISTINCT sortOrder
+  // (see the create below) — a poll that delivers five files should not stack
+  // five rows on one value.
+  for (const [fileIndex, file] of files.entries()) {
     try {
       // Check upload limits
       const limitCheck = await canUploadVideo(folder.userId);
@@ -4889,6 +4854,17 @@ async function processDriveWatchFolder(
                 hashtags: folder.campaign.defaultHashtags,
                 scheduledAt: scheduleTime,
                 status,
+                // Explicit sortOrder so a Drive import never inherits the
+                // `@default(0)` "needs backfill" sentinel. sortOrder is the
+                // planner's PRIMARY key (`sortOrder DESC`), so a 0 row sorts
+                // below every row any other writer created at Date.now() scale
+                // — a freshly delivered video landed at the very bottom of its
+                // column, under work from months ago. Production 2026-08-02:
+                // 815 rows at the sentinel, 767 of them Drive-imported, 224 in
+                // the last 7 days. `+ fileIndex` keeps a multi-file poll's rows
+                // distinct instead of piling them on one value. Matches
+                // lib/posts/ensure-daily-rows.ts and app/api/posts/route.ts.
+                sortOrder: INITIAL_TOP_SORT_ORDER + fileIndex,
               },
             });
             await tx.postTarget.createMany({
