@@ -33,8 +33,14 @@ import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { Badge } from "@/components/ui/Badge";
 import { motion } from "framer-motion";
-import { Instagram, Trash2, ShieldAlert, RefreshCw, FolderOpen, Link2, Pencil } from "lucide-react";
-import { FacebookIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
+import { Instagram, Trash2, ShieldAlert, RefreshCw, FolderOpen, Link2, Pencil, ChevronDown } from "lucide-react";
+import { FacebookIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/shadcn/dropdown-menu";
 import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesModal";
 import { format } from "date-fns";
 import { useToast } from "@/lib/toast-context";
@@ -199,15 +205,25 @@ export interface AccountsContentProps {
    * As a ROUTE it needed a page heading. As a modal body it does not: the
    * modal's own "Your accounts" title already says what this is, and rendering
    * both stacks two headings and two descriptions of the same thing — the
-   * exact redundancy this redesign exists to remove. The connect buttons that
-   * shared that header row stay put.
+   * exact redundancy this redesign exists to remove. The connect dropdown that
+   * shared that header row stays put.
    */
   readonly hideHeading?: boolean;
+  /**
+   * Rendered immediately after the "Connect account" dropdown, in the same
+   * flex row — the host's slot for whatever needs to sit beside it (the
+   * modal passes its Google Drive toggle button here, per the owner's "one
+   * dropdown + one Drive button, side by side" request). Kept as a plain
+   * slot rather than importing Drive concerns into this file: this component
+   * has no reason to know Drive exists.
+   */
+  readonly headerAccessory?: React.ReactNode;
 }
 
 export function AccountsContent({
   returnPath = ACCOUNTS_SURFACE_PATH,
   hideHeading = false,
+  headerAccessory,
 }: AccountsContentProps = {}) {
   const searchParams = useSearchParams();
   const [accounts, setAccounts] = useState<ConnectedAccount[]>([]);
@@ -963,40 +979,67 @@ export function AccountsContent({
             Link Accounts to Auto Warmup
           </Button>
           */}
-          <button
-            data-tutorial="connect-instagram"
-            className="inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-gradient-to-tr from-purple-600 via-pink-500 to-orange-400 hover:from-purple-700 hover:via-pink-600 hover:to-orange-500 text-white shadow-md shadow-pink-500/25 hover:shadow-lg hover:shadow-pink-500/30 transition-all duration-200"
-            onClick={() => startConnect("instagram")}
-          >
-            <Instagram className="mr-2 h-4 w-4" />
-            Connect Instagram
-          </button>
-          <button
-            data-tutorial="connect-tiktok"
-            className="inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-tiktok text-white dark:text-black opacity-95 hover:opacity-100 shadow-md shadow-black/25 hover:shadow-lg hover:shadow-black/30 transition-all duration-200"
-            onClick={() => startConnect("tiktok")}
-          >
-            <svg className="mr-2 h-4 w-4 fill-current" viewBox="0 0 448 512" xmlns="http://www.w3.org/2000/svg">
-               <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z"/>
-            </svg>
-            Connect TikTok
-          </button>
-          <button
-            data-tutorial="connect-youtube"
-            className="inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-[var(--chart-youtube)] text-white opacity-95 hover:opacity-100 shadow-md shadow-black/15 hover:shadow-lg hover:shadow-black/20 transition-all duration-200"
-            onClick={() => startConnect("youtube")}
-          >
-            <YouTubeIcon className="mr-2 h-4 w-4" />
-            Connect YouTube
-          </button>
-          <button
-            data-tutorial="connect-facebook"
-            className="inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-[var(--chart-facebook)] text-white opacity-95 hover:opacity-100 shadow-md shadow-black/15 hover:shadow-lg hover:shadow-black/20 transition-all duration-200"
-            onClick={() => startConnect("facebook")}
-          >
-            <FacebookIcon className="mr-2 h-4 w-4" />
-            Connect Facebook
-          </button>
+          {/* One dropdown replaces the four per-platform buttons (owner,
+              2026-08-03: "instead of having each button be like a different
+              platform, have one dropdown ... connects and then have another
+              button beside that for the Google Drive"). Each item still runs
+              exactly the platform's pre-existing connect path — `startConnect`
+              is the SAME gated entry point every button called before, so the
+              warmed-up-account warning still fires for every platform, every
+              time (useConnectWithWarning has no per-platform opt-out). */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                data-testid="connect-account-trigger"
+                className="group/connect inline-flex items-center gap-2 rounded-xl border border-themed px-4 py-2 text-sm font-medium text-themed transition-colors hover:bg-black/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40 data-[state=open]:bg-black/10 dark:hover:bg-white/5 dark:data-[state=open]:bg-white/10"
+              >
+                Connect account
+                <ChevronDown
+                  className="h-4 w-4 text-themed-dim transition-transform group-data-[state=open]/connect:rotate-180"
+                  aria-hidden
+                />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="start"
+              className="w-48 surface-card border-themed text-themed"
+            >
+              <DropdownMenuItem
+                data-tutorial="connect-instagram"
+                className="gap-2"
+                onSelect={() => startConnect("instagram")}
+              >
+                <Instagram className="h-4 w-4 text-instagram" />
+                Instagram
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                data-tutorial="connect-tiktok"
+                className="gap-2"
+                onSelect={() => startConnect("tiktok")}
+              >
+                <TikTokIcon className="h-4 w-4" />
+                TikTok
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                data-tutorial="connect-youtube"
+                className="gap-2"
+                onSelect={() => startConnect("youtube")}
+              >
+                <YouTubeIcon className="h-4 w-4" />
+                YouTube
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                data-tutorial="connect-facebook"
+                className="gap-2"
+                onSelect={() => startConnect("facebook")}
+              >
+                <FacebookIcon className="h-4 w-4" />
+                Facebook
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {headerAccessory}
         </div>
       </div>
 
