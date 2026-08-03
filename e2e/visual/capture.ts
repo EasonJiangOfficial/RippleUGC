@@ -306,7 +306,10 @@ const SURFACES: Surface[] = [
     },
   },
   {
-    // The accounts modal (D5/D6), opened from the header button.
+    // The accounts modal (D5/D6), opened from the header button. Top row is
+    // now the "Connect account" dropdown trigger + the "Google Drive" button,
+    // side by side (owner, 2026-08-03: collapsed four per-platform buttons +
+    // the old "Posting source" row into these two controls).
     slug: "auto-poster-accounts-modal",
     path: "/review/harness/auto-poster",
     settleMs: 700,
@@ -316,14 +319,28 @@ const SURFACES: Surface[] = [
     },
   },
   {
-    // …and its collapsed Posting source section, expanded.
+    // …the "Connect account" dropdown, open — proves all four platforms are
+    // offered from one control, each with its own icon.
+    slug: "auto-poster-accounts-modal-connect-menu",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Your accounts/ }).click();
+      await page.waitForTimeout(500);
+      await page.getByTestId("connect-account-trigger").click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // …and the Google Drive settings, revealed by its own top-of-modal button
+    // (replaces the old pinned "Posting source" row — see #1256 history).
     slug: "auto-poster-accounts-modal-source",
     path: "/review/harness/auto-poster",
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Your accounts/ }).click();
       await page.waitForTimeout(500);
-      await page.getByRole("button", { name: /Posting source/ }).click();
+      await page.getByTestId("drive-source-button").click();
       await page.waitForTimeout(500);
     },
   },

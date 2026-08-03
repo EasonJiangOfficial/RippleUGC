@@ -130,7 +130,12 @@ vi.mock("@/components/campaigns/CampaignsPageContent", () => ({
   ),
 }));
 vi.mock("@/components/accounts/AccountsContent", () => ({
-  AccountsContent: () => <div data-testid="accounts-content" />,
+  // Forwards `headerAccessory` like the real component does — the modal's
+  // Google Drive button is rendered THROUGH this slot, so a stub that drops
+  // it hides the one Drive entry point from these tests.
+  AccountsContent: ({ headerAccessory }: { headerAccessory?: React.ReactNode }) => (
+    <div data-testid="accounts-content">{headerAccessory}</div>
+  ),
 }));
 vi.mock("@/components/posts/DriveAutoPostSettings", () => ({
   DriveAutoPostSettings: () => <div data-testid="drive-settings" />,
@@ -352,7 +357,10 @@ describe("Auto Poster · header consolidation (D13, 2026-08-03)", () => {
     fireEvent.click(screen.getByRole("button", { name: /your accounts/i }));
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(screen.queryByTestId("drive-settings")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /posting source/i }));
+    // Owner 2026-08-03: the collapsible "Posting source" row was replaced by a
+    // plain "Google Drive" button sitting beside the connect dropdown — the row
+    // "looked out of place". Same one-click reveal, different affordance.
+    fireEvent.click(screen.getByRole("button", { name: /google drive/i }));
     expect(screen.getByTestId("drive-settings")).toBeTruthy();
   });
 });
@@ -446,7 +454,10 @@ describe("Auto Poster · accounts modal (D5/D6 — /accounts is deleted)", () =>
     fireEvent.click(screen.getByRole("button", { name: /your accounts/i }));
     // Collapsed by default — an ops feature must not greet a new creator.
     expect(screen.queryByTestId("drive-settings")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /posting source/i }));
+    // Owner 2026-08-03: the collapsible "Posting source" row was replaced by a
+    // plain "Google Drive" button sitting beside the connect dropdown — the row
+    // "looked out of place". Same one-click reveal, different affordance.
+    fireEvent.click(screen.getByRole("button", { name: /google drive/i }));
     expect(screen.getByTestId("drive-settings")).toBeTruthy();
   });
 

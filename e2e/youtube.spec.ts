@@ -69,19 +69,25 @@ test.describe("YouTube — accounts page", () => {
     await page.waitForURL("**/dashboard", { timeout: 15_000 });
   });
 
-  test("accounts page shows Connect YouTube button", async ({ page }) => {
+  test("accounts page shows Connect YouTube option", async ({ page }) => {
     await navigateTo(page, "/posts/create?accounts=1");
 
-    // The button carries data-tutorial="connect-youtube"
-    const connectBtn = page.locator('[data-tutorial="connect-youtube"]');
-    await expect(connectBtn).toBeVisible({ timeout: 10_000 });
-    await expect(connectBtn).toContainText(/Connect YouTube/i);
+    // Connect flows now live behind the single "Connect account" dropdown.
+    const trigger = page.getByTestId("connect-account-trigger");
+    await expect(trigger).toBeVisible({ timeout: 10_000 });
+    await trigger.click();
+
+    // The menu item carries data-tutorial="connect-youtube"
+    const youtubeItem = page.locator('[data-tutorial="connect-youtube"]');
+    await expect(youtubeItem).toBeVisible();
+    await expect(youtubeItem).toContainText(/YouTube/i);
   });
 
-  test("Connect YouTube button initiates redirect toward Google OAuth", async ({
+  test("Connect YouTube menu item initiates redirect toward Google OAuth", async ({
     page,
   }) => {
     await navigateTo(page, "/posts/create?accounts=1");
+    await page.getByTestId("connect-account-trigger").click();
 
     // Intercept the navigation that the OAuth initiation route triggers.
     // The route redirects to accounts.google.com — we capture it before
@@ -120,6 +126,7 @@ test.describe("YouTube — accounts page", () => {
     page,
   }) => {
     await navigateTo(page, "/posts/create?accounts=1");
+    await page.getByTestId("connect-account-trigger").click();
 
     let googleAuthUrl: URL | null = null;
 

@@ -123,18 +123,20 @@ vi.mock("@/lib/toast-context", () => ({
 }));
 
 // framer-motion: render plain elements so animations don't interfere.
+// A single stable component reused across renders — a `Proxy` `get` trap
+// that manufactures a NEW component on every access hands React a different
+// type each render, forcing a remount of everything below it (detaches any
+// element reference a test is mid-interaction with, e.g. a captured modal
+// button). See AccountsContent.connect-dropdown.test.tsx's mock docblock for
+// the traced repro.
 vi.mock("framer-motion", async () => {
   const ReactMod = await import("react");
+  const Stub = ReactMod.forwardRef(
+    ({ children }: Record<string, unknown>, ref: unknown) =>
+      ReactMod.createElement("div", { ref }, children as React.ReactNode),
+  );
   return {
-    motion: new Proxy(
-      {},
-      {
-        get:
-          () =>
-          ({ children }: Record<string, unknown>) =>
-            ReactMod.createElement("div", {}, children as React.ReactNode),
-      },
-    ),
+    motion: new Proxy({}, { get: () => Stub }),
     AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
   };
 });
@@ -179,6 +181,25 @@ const TEST_CAP_MS = 400;
 // than a route (Auto Poster redesign, D5). Alias the NAMED export so the
 // rest of the file — which renders `<AccountsPage />` — is unchanged.
 import { AccountsContent as AccountsPage } from "@/components/accounts/AccountsContent";
+
+/**
+ * Opens the "Connect account" dropdown and selects Instagram — the direct
+ * replacement for this file's old `screen.getByText("Connect Instagram")`
+ * button (collapsed into the dropdown per the owner's 2026-08-03 request).
+ *
+ * Uses `fireEvent.keyDown(trigger, { key: "Enter" })` rather than a
+ * pointer-based open: Radix's `DropdownMenuTrigger` opens on `onPointerDown`
+ * / `onKeyDown`, NOT `onClick` — a plain `fireEvent.click` never opens it.
+ * Keyboard-driven open is also the one interaction path that stays
+ * `act()`-synchronous under this file's fake-timer test, where a `userEvent`
+ * pointer sequence would need its own timer-advance wiring.
+ */
+function openConnectMenuAndSelectInstagram() {
+  const trigger = screen.getByTestId("connect-account-trigger");
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  fireEvent.click(screen.getByRole("menuitem", { name: /Instagram/i }));
+}
 
 interface AccountFixture {
   id: string;
@@ -304,6 +325,27 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
     vi.restoreAllMocks();
   });
 
+  /**
+   * Start a connect for `platform`.
+   *
+   * The four per-platform buttons ("Connect Instagram" and friends) were
+   * collapsed into ONE "Connect account" dropdown, so a connect is now two
+   * steps: open the menu, then pick the platform. Every assertion in this file
+   * is about what happens AFTER `startConnect` — the spinner lifecycle, the
+   * polling, the abort wiring, the mapped failure copy — none of which changed.
+   * Only the way the flow is entered did, so that is all this helper absorbs.
+   *
+   * Opened by KEYBOARD, not click: Radix's DropdownMenuTrigger opens on
+   * `pointerdown`, and jsdom does not implement PointerEvent, so a plain
+   * `fireEvent.click` on the trigger never opens the menu. Enter is a real
+   * user path and Radix handles it.
+   */
+  async function startConnectVia(platform: RegExp | string) {
+    const trigger = await screen.findByTestId("connect-account-trigger");
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: platform }));
+  }
+
   it("shows the connecting spinner IMMEDIATELY on click (before any signal)", async () => {
     const accountsRef = { current: [] as AccountFixture[] };
     installFetch(accountsRef);
@@ -311,11 +353,7 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
     openOAuthPopupMock.mockReturnValue({ closed: false });
 
     render(<AccountsPage />);
-    await waitFor(() =>
-      expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
-    );
-
-    fireEvent.click(screen.getByText("Connect Instagram"));
+    await startConnectVia(/instagram/i);
     // A warmed-up-account warning modal now interposes before OAuth — confirm it.
     fireEvent.click(screen.getByText(/I understand/i));
 
@@ -341,11 +379,7 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
     });
 
     render(<AccountsPage />);
-    await waitFor(() =>
-      expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
-    );
-
-    fireEvent.click(screen.getByText("Connect Instagram"));
+    await startConnectVia(/instagram/i);
     // A warmed-up-account warning modal now interposes before OAuth — confirm it.
     fireEvent.click(screen.getByText(/I understand/i));
     expect(
@@ -390,11 +424,7 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
     openOAuthPopupMock.mockReturnValue({ closed: false });
 
     render(<AccountsPage />);
-    await waitFor(() =>
-      expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
-    );
-
-    fireEvent.click(screen.getByText("Connect Instagram"));
+    await startConnectVia(/instagram/i);
     fireEvent.click(screen.getByText(/I understand/i));
     expect(
       screen.getByText(/Connecting Instagram account/i),
@@ -422,11 +452,7 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
     openOAuthPopupMock.mockReturnValue({ closed: false });
 
     render(<AccountsPage />);
-    await waitFor(() =>
-      expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
-    );
-
-    fireEvent.click(screen.getByText("Connect Instagram"));
+    await startConnectVia(/instagram/i);
     // A warmed-up-account warning modal now interposes before OAuth — confirm it.
     fireEvent.click(screen.getByText(/I understand/i));
     expect(
@@ -492,11 +518,7 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
     forceRedirectMobile = true;
 
     render(<AccountsPage />);
-    await waitFor(() =>
-      expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
-    );
-
-    fireEvent.click(screen.getByText("Connect Instagram"));
+    await startConnectVia(/instagram/i);
     // The warmup-warning modal interposes before OAuth — confirm to proceed.
     fireEvent.click(screen.getByText(/I understand/i));
 
@@ -549,10 +571,17 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
       });
-      const connectBtn = screen.getByText("Connect Instagram");
-
+      // Inlined rather than using `startConnectVia`: this test runs on FAKE
+      // timers, and that helper's `findBy*` queries poll on real timers, so
+      // they never resolve here. Synchronous `getBy*` is correct under fake
+      // timers — the menu renders in the same act() flush that opens it.
       await act(async () => {
-        fireEvent.click(connectBtn);
+        fireEvent.keyDown(screen.getByTestId("connect-account-trigger"), {
+          key: "Enter",
+        });
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("menuitem", { name: /instagram/i }));
       });
       await act(async () => {
         fireEvent.click(screen.getByText(/I understand/i));
@@ -626,7 +655,7 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
 
     const { unmount } = render(<AccountsPage />);
     await waitFor(() =>
-      expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
+      expect(screen.getByTestId("connect-account-trigger")).toBeInTheDocument(),
     );
 
     // Isolate the exact-match "/api/accounts" GETs the mount effect makes
@@ -763,7 +792,7 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
 
       render(<AccountsPage />);
       await waitFor(() =>
-        expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
+        expect(screen.getByTestId("connect-account-trigger")).toBeInTheDocument(),
       );
 
       fireEvent(
@@ -798,7 +827,7 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
 
       render(<AccountsPage />);
       await waitFor(() =>
-        expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
+        expect(screen.getByTestId("connect-account-trigger")).toBeInTheDocument(),
       );
 
       fireEvent(
