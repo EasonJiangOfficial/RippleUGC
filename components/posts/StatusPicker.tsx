@@ -280,8 +280,16 @@ export function StatusPicker({
         aria-haspopup="menu"
         aria-expanded={isOpen}
         aria-controls={isOpen ? menuId : undefined}
+        // Without this the accessible name is just the pill text ("Filming"),
+        // which announces as a state, not as something you can change. The
+        // pill's whole problem was that it looked (and read) inert.
+        aria-label={`Change creative phase — currently ${currentPill.label}`}
         disabled={disabled}
-        className="inline-flex items-center text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 rounded-md"
+        // `group/phase` is the hook the trigger CHILD uses to render its hover
+        // affordance (ring + chevron) — see PostPlannerTable's phase pill.
+        // Named group so it can't collide with the row's own `group`.
+        data-phase-trigger={disabled ? "disabled" : "enabled"}
+        className="group/phase inline-flex items-center text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 rounded-md cursor-pointer disabled:cursor-default"
       >
         {children}
       </button>
