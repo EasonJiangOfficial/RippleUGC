@@ -210,4 +210,42 @@ if (typeof window !== 'undefined') {
   HTMLCanvasElement.prototype.getContext = vi.fn(
     () => null,
   ) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+
+  // jsdom cannot navigate. An un-prevented anchor activation therefore
+  // schedules a navigation on a TIMER, and jsdom throws
+  // "Not implemented: navigation (except hash changes)" when that timer fires
+  // — which is typically after the test that clicked has finished, and often
+  // after the whole FILE has finished. The error then surfaces unattributed in
+  // whichever suite happens to be running next, so it reads as a random
+  // failure in innocent code. That is a cross-file flake, and it is exactly
+  // the kind the merge gate must not have: a red run nobody can localise.
+  //
+  // Two test files already carried a local copy of this guard
+  // (planner-review-link-ui, sidebar-onboarding-lock) with the mechanism
+  // written out — the fix belongs here, once, for every file that renders a
+  // link, rather than in each one that happens to notice.
+  //
+  // Scoped deliberately:
+  //  - CAPTURE phase + preventDefault ONLY. Propagation is untouched, so a
+  //    component's own click handler and any stopPropagation under test still
+  //    run and are still observable.
+  //  - Anchors with a real href only. A blanket preventDefault would also
+  //    suppress checkbox/radio toggling and label activation, silently
+  //    breaking tests that assert on them.
+  //  - Pure hash links are left alone: jsdom implements those, and a test may
+  //    legitimately depend on the hash changing.
+  //
+  // Nothing is lost by this: no test can assert a real navigation happened,
+  // because jsdom never performs one.
+  document.addEventListener(
+    'click',
+    (e) => {
+      const anchor = (e.target as Element | null)?.closest?.('a[href]');
+      if (!anchor) return;
+      const href = anchor.getAttribute('href');
+      if (!href || href.startsWith('#')) return;
+      e.preventDefault();
+    },
+    true,
+  );
 }
