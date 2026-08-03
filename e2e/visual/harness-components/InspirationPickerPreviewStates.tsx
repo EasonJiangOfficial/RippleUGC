@@ -133,11 +133,15 @@ export function InspirationPickerPreviewStates({
     return null;
   });
 
+  // Whatever the notice's chooser picks — the harness stands in for the
+  // composer, which owns `campaignId` and re-renders the panel with it.
+  const [pickedCampaign, setPickedCampaign] = useState<string | null>(null);
+
   // `campaign` overrides the legacy rule; omitted, a campaign id appears only
   // for the campaign-preview cases, exactly as before.
   const campaignId =
     activeCase.campaign === "none"
-      ? null
+      ? pickedCampaign
       : activeCase.campaign === "with" || activeCase.tab === "campaign"
         ? "harness-campaign"
         : null;
@@ -153,6 +157,12 @@ export function InspirationPickerPreviewStates({
       campaignId={campaignId}
       // The composer's campaign-scoped surface: four tabs even with no id.
       campaignScoped={activeCase.scoped ?? false}
+      // …and, like the composer, the ability to TAKE the campaign choice from
+      // inside the notice. Local state so the capture can click through it.
+      campaignOptions={activeCase.campaigns}
+      onCampaignChange={
+        activeCase.campaigns ? (id) => setPickedCampaign(id) : undefined
+      }
       onUseTranscript={() => {}}
     />
   );

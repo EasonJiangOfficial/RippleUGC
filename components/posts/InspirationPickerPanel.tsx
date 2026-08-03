@@ -29,7 +29,10 @@
  *         the niche server-side via `resolveCampaignNicheId`).
  *   * Neither tab ever renders blank. "No campaign picked yet", "this campaign
  *     has no niche", and "nothing in <niche> yet" are three DIFFERENT true
- *     statements and each is said out loud, with a way onwards.
+ *     statements and each is said out loud, with a way onwards. The first of
+ *     the three carries an inline campaign chooser when the opener supplies
+ *     `campaignOptions` + `onCampaignChange`, so the way onwards is a click
+ *     here rather than a trip to a control several steps away.
  *   * "All" is newest-first but round-robined across creators server-side, so
  *     one prolific creator can't own the first page; "Trending" is ranked by
  *     engagement velocity, not recency. Both live in
@@ -77,7 +80,7 @@ import {
   Eye,
   Heart,
   Plus,
-
+  ChevronDown,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import {
@@ -173,6 +176,25 @@ export interface InspirationPickerPanelProps {
    */
   readonly campaignScoped?: boolean;
   /**
+   * The campaigns the opener can switch this post between, and the callback to
+   * do it. Supplied together or not at all.
+   *
+   * They exist so the "No campaign picked yet" notice is an ACTION rather than
+   * an instruction. On the composer the campaign lives at the platforms step,
+   * three steps AFTER the reference step the picker opens from — so telling the
+   * user to "choose this post's campaign" points at a control that is both
+   * ahead of them and hidden behind this slideout, and the only way to obey it
+   * is close → Continue ×3 → pick → Back ×3 → reopen. With the chooser inline,
+   * the campaign is picked where it is needed and the tab fills in place. The
+   * chosen id is owned by the OPENER (it is the same value its own campaign
+   * control writes), so picking here and picking there are one decision.
+   */
+  readonly campaignOptions?: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+  }>;
+  readonly onCampaignChange?: (campaignId: string) => void;
+  /**
    * Called when the user picks "Use transcript" on an inspiration video. The
    * planner slideout uses it to fill the Script field. Omit to hide the action.
    */
@@ -245,9 +267,18 @@ export function InspirationPickerPanel({
   onPendingChange,
   campaignId,
   campaignScoped,
+  campaignOptions,
+  onCampaignChange,
   onUseTranscript,
 }: InspirationPickerPanelProps) {
   const toast = useToast();
+
+  // The notice can only be an action when there is both something to choose
+  // FROM and somewhere to write the choice TO.
+  const campaignChooser =
+    onCampaignChange && campaignOptions && campaignOptions.length > 0
+      ? { options: campaignOptions, onChange: onCampaignChange }
+      : null;
 
   // Campaign-scoped tabs appear when the SURFACE is campaign-scoped, even if
   // no campaign is chosen yet — they then say so rather than vanishing.
@@ -981,17 +1012,29 @@ export function InspirationPickerPanel({
           ) : (
             // Campaign-scoped surface, no campaign chosen yet. Say that — a
             // blank grid here reads as "your campaign has nothing", which is a
-            // different and untrue statement.
+            // different and untrue statement — and, when the opener can take
+            // the choice, ask for it HERE instead of naming a control the user
+            // has not reached yet.
             <PickerNotice
               title="No campaign picked yet"
-              body="Choose this post's campaign and this tab fills with the videos its inspiration accounts have posted."
+              body={
+                campaignChooser
+                  ? "Pick it here and this tab fills with the videos its inspiration accounts have posted."
+                  : "Choose this post's campaign and this tab fills with the videos its inspiration accounts have posted."
+              }
+              chooser={campaignChooser}
               onBrowseAll={() => setTab("all")}
             />
           )
         ) : tab === "niche" && !campaignId ? (
           <PickerNotice
             title="No campaign picked yet"
-            body="A campaign's niche is what scopes this tab. Choose one and every library video in that niche shows up here."
+            body={
+              campaignChooser
+                ? "A campaign's niche is what scopes this tab. Pick one here and every library video in that niche shows up."
+                : "A campaign's niche is what scopes this tab. Choose one and every library video in that niche shows up here."
+            }
+            chooser={campaignChooser}
             onBrowseAll={() => setTab("all")}
           />
         ) : tab === "niche" && nicheResolved && !niche ? (
@@ -1141,10 +1184,22 @@ export function InspirationPickerPanel({
 function PickerNotice({
   title,
   body,
+  chooser,
   onBrowseAll,
 }: {
   readonly title: string;
   readonly body: string;
+  /**
+   * Optional inline campaign chooser. Present only for the "No campaign picked
+   * yet" pair, and only when the opener both HAS campaigns to offer and can
+   * accept the choice — see `campaignOptions` on the panel's props. Without it
+   * the notice keeps its original instructional copy, because there is then
+   * genuinely nothing to pick here.
+   */
+  readonly chooser?: {
+    readonly options: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+    readonly onChange: (campaignId: string) => void;
+  } | null;
   readonly onBrowseAll: () => void;
 }) {
   return (
@@ -1156,6 +1211,38 @@ function PickerNotice({
       <p className="mx-auto mt-1.5 max-w-xs text-xs leading-relaxed text-themed-dim">
         {body}
       </p>
+      {chooser && (
+        <div className="mx-auto mt-4 max-w-xs text-left">
+          <label
+            htmlFor="picker-notice-campaign"
+            className="block text-xs font-medium text-themed-muted"
+          >
+            Campaign
+          </label>
+          <div className="relative mt-1.5">
+            <select
+              id="picker-notice-campaign"
+              data-testid="picker-notice-campaign"
+              value=""
+              onChange={(e) => {
+                if (e.target.value) chooser.onChange(e.target.value);
+              }}
+              className="w-full appearance-none rounded-xl border border-themed bg-black/5 py-2.5 pl-3 pr-9 text-sm text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:bg-white/5"
+            >
+              <option value="">Select a campaign…</option>
+              {chooser.options.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-themed-dim"
+              aria-hidden
+            />
+          </div>
+        </div>
+      )}
       <div className="mt-4">
         <Button type="button" variant="secondary" onClick={onBrowseAll}>
           Browse the whole library

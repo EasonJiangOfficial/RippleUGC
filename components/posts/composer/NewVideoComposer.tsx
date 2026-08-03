@@ -722,7 +722,27 @@ export function NewVideoComposer({
           // its steps. So the picker keeps its campaign + niche tabs even
           // before that step is reached, and says "no campaign picked yet"
           // rather than hiding two tabs the user is about to want.
-          campaignScoped
+          //
+          // With NO campaigns at all there is nothing to scope by and nothing
+          // the user can do about it from here, so the two tabs would be a
+          // permanent apology — show the plain catalogue instead.
+          campaignScoped={campaigns.length > 0}
+          // The campaign lives at the PLATFORMS step, three steps after the
+          // reference step this picker opens from (PLAN_STEPS,
+          // lib/planner/composer-steps.ts) — and while the slideout is open
+          // that control is not even on screen. Handing the picker the list
+          // plus the setter lets the campaign be chosen where it is needed;
+          // it writes the SAME `campaignId` the platforms step reads, so the
+          // choice is already made when the user gets there. Without this the
+          // two campaign tabs are unreachable for anyone with 2+ campaigns
+          // (with exactly one, the auto-select above has already chosen).
+          campaignOptions={campaigns}
+          onCampaignChange={(id) => {
+            setCampaignId(id);
+            // Accounts belong to a campaign — the same reset the platforms
+            // step does, so a switch can never leave a foreign account picked.
+            setAccountIds([]);
+          }}
           onPicked={(update) => {
             setReference({ snapshot: update.snapshot });
             // The server auto-fills the draft's caption from the reference

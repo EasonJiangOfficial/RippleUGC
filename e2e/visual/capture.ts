@@ -1198,6 +1198,22 @@ const SURFACES: Surface[] = [
     },
   },
   {
+    // …and the notice's chooser actually USED. Without this the two captures
+    // above would only prove a dead-end renders nicely; the point of the
+    // chooser is that the tab fills in place, without leaving the picker.
+    slug: "picker-campaign-chosen-from-notice",
+    path: "/review/harness/inspiration-picker-preview?case=no-campaign",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByRole("tab", { name: "This campaign" }).click();
+      await page.waitForTimeout(300);
+      await page
+        .getByTestId("picker-notice-campaign")
+        .selectOption("camp-2");
+      await page.waitForTimeout(600);
+    },
+  },
+  {
     // /editor/queue — the surface that had NO capture at all, which is why the
     // `text-[var(--accent)]` contrast defect survived here. The populated case
     // is the one the contrast review is read from: it puts the rugc-code badge,
