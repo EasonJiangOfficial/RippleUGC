@@ -29,9 +29,10 @@ export default function PlannerTargetlessStatusHarness() {
             reason, never a bare SCHEDULED promise. Row 2 is videoless and
             targetless too, but carries a live campaign (exactly
             lib/posts/ensure-daily-rows.ts&apos;s daily planner-grid slot
-            shape) — it must NOT be mislabeled Incomplete; it shows the normal
-            &ldquo;Attach video&rdquo; affordance instead. Row 3 has a target
-            attached and renders with no marker at all.
+            shape) — it must NOT be mislabeled Incomplete; it carries no marker
+            at all. (Its attach affordance moved into the slide-out on
+            2026-08-02 — see the <code>planner-attach-video</code> harness.)
+            Row 3 has a target attached and renders with no marker at all.
           </p>
         </div>
         <PlannerTargetlessStatusRows />

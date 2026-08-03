@@ -41,6 +41,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   ChevronRight,
+  ChevronDown,
   Type as TypeIcon,
   CalendarDays,
   Plus,
@@ -53,7 +54,7 @@ import {
   HardDriveDownload,
   Clapperboard,
   Sparkles,
-  ArrowDownUp,
+  SlidersHorizontal,
   AlertTriangle,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
@@ -66,6 +67,15 @@ import {
   writePlannerSortMode,
 } from "@/lib/planner/post-sort";
 import { Card } from "@/components/shadcn/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/shadcn/dropdown-menu";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useToast } from "@/lib/toast-context";
 import { StatusPicker } from "@/components/posts/StatusPicker";
@@ -135,6 +145,10 @@ import {
   writePlannerGroupMode,
   type PlannerGroupMode,
 } from "@/lib/planner/group-mode";
+import {
+  plannerViewControlLabel,
+  summarizePlannerView,
+} from "@/lib/planner/view-control";
 import { derivePostTitle } from "@/lib/planner/post-title";
 import {
   buildOptimisticDraft,
@@ -150,9 +164,7 @@ import {
 import { deleteActionFor } from "@/lib/planner/delete-decision";
 import { safeJson } from "@/lib/safe-json";
 import {
-  ATTACH_VIDEO_LABEL,
   FILLED_FROM_DRIVE_LABEL,
-  isAwaitingVideo,
   isFilledFromDrive,
 } from "@/lib/planner/drive-fill";
 import {
@@ -2021,7 +2033,7 @@ export function PostPlannerTable({
       }}
     >
     <div className="space-y-4">
-      {/* One toolbar line: view switch · search · group · sort · count. */}
+      {/* One toolbar line: view switch · search · [group & sort ▾] · count. */}
       <div className="flex flex-wrap items-center gap-2 sm:gap-3">
         {toolbarLeading}
         {/* Full-width on its own line below sm. As a flex-1 sibling it lost
@@ -2038,39 +2050,77 @@ export function PostPlannerTable({
             className="w-full pl-9 pr-3 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-600/40 transition-all"
           />
         </div>
-        <div className="flex min-w-0 items-center gap-1.5 sm:ml-auto">
-          <Layers className="w-4 h-4 shrink-0 text-themed-dim" aria-hidden />
-          <select
-            value={groupMode}
-            onChange={(e) =>
-              handleGroupModeChange(e.target.value as PlannerGroupMode)
-            }
-            aria-label="Group posts"
-            className="min-w-0 max-w-[9.5rem] rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-blue-600/40 transition-all"
-          >
-            {PLANNER_GROUP_MODES.map((m) => (
-              <option key={m} value={m}>
-                {PLANNER_GROUP_LABELS[m]}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="flex min-w-0 items-center gap-1.5">
-          <ArrowDownUp className="w-4 h-4 shrink-0 text-themed-dim" aria-hidden />
-          <select
-            value={sortMode}
-            onChange={(e) =>
-              handleSortModeChange(e.target.value as PlannerSortMode)
-            }
-            aria-label="Sort posts"
-            className="min-w-0 max-w-[9.5rem] rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-blue-600/40 transition-all"
-          >
-            {PLANNER_SORT_MODES.map((m) => (
-              <option key={m} value={m}>
-                {PLANNER_SORT_LABELS[m]}
-              </option>
-            ))}
-          </select>
+        {/* ── Group & sort: ONE compact custom menu, not two native selects ──
+            Owner 2026-08-02: *"combine these two things and make it compact,
+            have a custom selector menu component instead of the native
+            dropdowns"*. Radix dropdown-menu (components/shadcn/dropdown-menu)
+            rather than a hand-rolled popover — it brings the roles, the
+            roving-focus keyboard model, Escape/outside-click and portalling
+            for free, and it is already a dependency.
+
+            BEHAVIOUR IS UNCHANGED: the two axes are still two independent
+            radio groups writing through the SAME `handleGroupModeChange` /
+            `handleSortModeChange` callbacks, so both localStorage keys
+            (`planner:groupMode`, `planner:sortMode`) and the
+            `groupMode === "none"` flat discriminator the drag-order code
+            branches on behave exactly as before. */}
+        <div className="flex min-w-0 items-center sm:ml-auto">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={plannerViewControlLabel(groupMode, sortMode)}
+                data-testid="planner-view-control"
+                className="group/view inline-flex min-w-0 items-center gap-1.5 rounded-xl border border-themed bg-black/5 px-2.5 py-2 text-sm text-themed transition-colors hover:bg-black/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40 data-[state=open]:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10 dark:data-[state=open]:bg-white/10"
+              >
+                <SlidersHorizontal
+                  className="h-4 w-4 shrink-0 text-themed-dim"
+                  aria-hidden
+                />
+                <span className="truncate tabular-nums">
+                  {summarizePlannerView(groupMode, sortMode)}
+                </span>
+                <ChevronDown
+                  className="h-3.5 w-3.5 shrink-0 text-themed-dim transition-transform group-data-[state=open]/view:rotate-180"
+                  aria-hidden
+                />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="w-52 surface-card border-themed text-themed"
+            >
+              <DropdownMenuLabel className="text-[11px] font-semibold uppercase tracking-wider text-themed-dim">
+                Group
+              </DropdownMenuLabel>
+              <DropdownMenuRadioGroup
+                value={groupMode}
+                onValueChange={(v) =>
+                  handleGroupModeChange(v as PlannerGroupMode)
+                }
+              >
+                {PLANNER_GROUP_MODES.map((m) => (
+                  <DropdownMenuRadioItem key={m} value={m}>
+                    {PLANNER_GROUP_LABELS[m]}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+              <DropdownMenuSeparator className="bg-black/10 dark:bg-white/10" />
+              <DropdownMenuLabel className="text-[11px] font-semibold uppercase tracking-wider text-themed-dim">
+                Sort
+              </DropdownMenuLabel>
+              <DropdownMenuRadioGroup
+                value={sortMode}
+                onValueChange={(v) => handleSortModeChange(v as PlannerSortMode)}
+              >
+                {PLANNER_SORT_MODES.map((m) => (
+                  <DropdownMenuRadioItem key={m} value={m}>
+                    {PLANNER_SORT_LABELS[m]}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
         <div className="text-xs text-themed-dim whitespace-nowrap">
           {totalVisiblePosts} posts
@@ -2741,10 +2791,12 @@ function Row({
 }: RowRenderProps) {
   const phase: CreativePhase = coerceCreativePhase(post.creativePhase);
   const phasePill = PHASE_PILL_STYLES[phase];
+  // A pill that cannot be changed must not advertise that it can — the hover
+  // ring and the chevron are suppressed for both locked cases.
+  const phaseLocked = isPending || isPlaceholder;
   const thumb = post.video?.thumbnailUrl ?? null;
   // "Drive fills your plan" row states. Placeholders are synthetic (not
   // ScheduledPost rows) so they never show the chip/marker.
-  const awaitingVideo = !isPlaceholder && isAwaitingVideo(post);
   const filledFromDrive = !isPlaceholder && isFilledFromDrive(post);
   const ultraScriptDropped = !isPlaceholder && isUltraScriptDropped(post);
   // Task #129 — "the planner presents a targetless draft as SCHEDULED". A
@@ -2878,24 +2930,15 @@ function Row({
         >
           {isPlaceholder ? "Click to fill slot" : rowTitle(post)}
         </button>
-        {/* Manual attach for an awaiting row — opens the existing slideout
-            upload flow for this post (no new uploader). */}
-        {awaitingVideo && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onClick();
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") e.stopPropagation();
-            }}
-            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-blue-600 dark:text-blue-400 hover:underline focus:outline-none focus-visible:underline"
-          >
-            <Plus className="w-3 h-3" aria-hidden="true" />
-            {ATTACH_VIDEO_LABEL}
-          </button>
-        )}
+        {/* Owner 2026-08-02: "attach video shouldn't be on the row". The row
+            is already a single click-target that opens the slide-out (D8), and
+            the slide-out now carries the attach affordance itself (the
+            "No video attached yet" card in PlannerSlideout.renderExistingPost
+            plus the blank-draft upload form) — so a second, competing link
+            under the title was noise, not a second path. Do NOT re-add it here
+            without ALSO checking the slide-out still offers attach: those two
+            were the only attach entry points a videoless SCHEDULED row ever
+            had. */}
         {/* Provenance marker: this row's video came from the Drive ingest
             filling a planned slot. */}
         {filledFromDrive && (
@@ -2977,14 +3020,30 @@ function Row({
         <StatusPicker
           current={phase}
           onSelect={onPhaseChange}
-          disabled={isPending || isPlaceholder}
+          disabled={phaseLocked}
         >
+          {/* Owner 2026-08-02: "if I hover over the certain phase there should
+              be an effect indicating it can change". The pill is a real button
+              (StatusPicker's trigger) with aria-haspopup/aria-expanded and a
+              focus-visible ring, so this affordance is NOT hover-only: the
+              chevron reveals on `group-focus-visible/phase` too, which is what
+              keyboard users get. The chevron's box is always in layout (only
+              its opacity animates) so hovering never reflows the row. */}
           <span
-            className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-medium ${phasePill.className} ${
-              isPending || isPlaceholder ? "opacity-60" : ""
+            data-testid="phase-pill"
+            className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-[10px] font-medium ring-1 ring-inset ring-transparent transition-[box-shadow,background-color] ${phasePill.className} ${
+              phaseLocked
+                ? "opacity-60"
+                : "group-hover/phase:ring-current/50 group-focus-visible/phase:ring-current/50"
             }`}
           >
             {phasePill.label}
+            {!phaseLocked && (
+              <ChevronDown
+                aria-hidden="true"
+                className="-mr-0.5 h-2.5 w-2.5 opacity-0 transition-opacity group-hover/phase:opacity-70 group-focus-visible/phase:opacity-70"
+              />
+            )}
           </span>
         </StatusPicker>
         {!isPlaceholder ? (
