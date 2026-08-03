@@ -1,15 +1,14 @@
 // @vitest-environment jsdom
 /**
- * PostPlannerTable — task #129: a targetless SCHEDULED row must not silently
- * pretend it can publish. The planner grid never showed the raw `status`
- * text at all (only the creativePhase pill + a bare "-" in the platforms
- * column for zero targets), so a targetless draft that will NEVER reach the
- * publish path (worker/index.ts's `targets.length > 0` precondition; see
- * lib/posts/recover-scheduled.ts) gave the creator no visible reason and no
- * obvious fix. This proves the grid now surfaces an actionable "Incomplete"
- * marker for a genuinely broken row, while a legitimately mid-pipeline row
- * (videoless + an active-production marker — lib/posts/ensure-daily-rows.ts's
- * daily planner-grid slot) is NOT mislabeled.
+ * PostPlannerTable — owner 2026-08-03 (raised twice): "there shouldn't be
+ * this incomplete thing... on the rows". Task #129 originally added an
+ * "Incomplete" pill here for a targetless SCHEDULED row (one that can never
+ * reach the publish path — worker/index.ts's `targets.length > 0`
+ * precondition; see lib/posts/recover-scheduled.ts). That row-level marker
+ * is now REMOVED per the owner's explicit ask. This pins that removal: no
+ * row — broken, mid-pipeline, or healthy — ever renders the marker again.
+ * The underlying predicate (lib/posts/targetless-status.ts) is untouched and
+ * still backs the server-side alert sweep; only the visual marker is gone.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
@@ -128,26 +127,23 @@ async function renderTable() {
   });
 }
 
-describe("targetless row display (task #129)", () => {
-  it("marks a targetless, video-bearing row as Incomplete with a visible reason", async () => {
+describe("targetless row display — Incomplete pill removed from rows (owner 2026-08-03)", () => {
+  it("never renders an Incomplete marker on the broken (targetless, video-bearing) row", async () => {
     await renderTable();
-    const markers = screen.getAllByTestId("targetless-incomplete-marker");
-    expect(markers).toHaveLength(1);
-    expect(markers[0].textContent).toContain(TARGETLESS_INCOMPLETE_LABEL);
-    expect(markers[0].getAttribute("title")?.toLowerCase()).toContain("account");
+    expect(screen.queryAllByTestId("targetless-incomplete-marker")).toHaveLength(0);
+    expect(screen.queryByText(TARGETLESS_INCOMPLETE_LABEL)).toBeNull();
   });
 
-  it("does NOT mark a genuinely mid-pipeline row (videoless + live campaign) as Incomplete", async () => {
-    await renderTable();
-    const markers = screen.getAllByTestId("targetless-incomplete-marker");
-    // Only the one broken row above should be marked, never the mid-pipeline one.
-    expect(markers).toHaveLength(1);
-  });
-
-  it("shows no Incomplete marker at all once a target is attached", async () => {
+  it("never renders it on a genuinely mid-pipeline row (videoless + live campaign) either", async () => {
     await renderTable();
     const rows = screen.getAllByTestId("planner-row");
-    // The healthy row (p-healthy, has a target) renders with no marker.
+    // No row at all — broken or mid-pipeline — carries the marker anymore.
+    expect(rows.every((r) => r.querySelector('[data-testid="targetless-incomplete-marker"]') === null)).toBe(true);
+  });
+
+  it("shows no Incomplete marker on the healthy row either", async () => {
+    await renderTable();
+    const rows = screen.getAllByTestId("planner-row");
     const healthyRow = rows.find((r) => r.textContent?.includes("Ready to go"));
     expect(healthyRow).toBeTruthy();
     expect(
