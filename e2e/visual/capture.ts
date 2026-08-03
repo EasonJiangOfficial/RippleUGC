@@ -1220,6 +1220,79 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(200);
     },
   },
+  // ── The Niche tab + the campaign-scoped empty states (owner ask 2026-08-01:
+  // "there should be a sort by campaign tab ... also a niche tab") ──────────
+  //
+  // All four drive the REAL tab row rather than being handed a pre-selected
+  // tab: the tab set widening to FOUR is the thing at risk at 390px, and it is
+  // only real if the row that wraps is the one a click produces.
+  {
+    slug: "picker-niche-grid",
+    path: "/review/harness/inspiration-picker-preview?case=niche-grid",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByRole("tab", { name: "Niche" }).click();
+      await page.waitForTimeout(500);
+    },
+  },
+  {
+    // Niche resolved, library empty for it — must NOT read "no inspiration
+    // videos yet" (false: the library is full, this niche isn't).
+    slug: "picker-niche-empty",
+    path: "/review/harness/inspiration-picker-preview?case=niche-empty",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByRole("tab", { name: "Niche" }).click();
+      await page.waitForTimeout(500);
+    },
+  },
+  {
+    // The campaign carries no niche at all.
+    slug: "picker-niche-none",
+    path: "/review/harness/inspiration-picker-preview?case=niche-none",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByRole("tab", { name: "Niche" }).click();
+      await page.waitForTimeout(500);
+    },
+  },
+  {
+    // The composer before its campaign step: four tabs, no campaign id. Opens
+    // on "All" (never on a tab that can only apologise) — the click is what
+    // shows the notice.
+    slug: "picker-no-campaign-tab",
+    path: "/review/harness/inspiration-picker-preview?case=no-campaign",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByRole("tab", { name: "This campaign" }).click();
+      await page.waitForTimeout(400);
+    },
+  },
+  {
+    slug: "picker-no-campaign-niche",
+    path: "/review/harness/inspiration-picker-preview?case=no-campaign",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByRole("tab", { name: "Niche" }).click();
+      await page.waitForTimeout(400);
+    },
+  },
+  {
+    // …and the notice's chooser actually USED. Without this the two captures
+    // above would only prove a dead-end renders nicely; the point of the
+    // chooser is that the tab fills in place, without leaving the picker.
+    slug: "picker-campaign-chosen-from-notice",
+    path: "/review/harness/inspiration-picker-preview?case=no-campaign",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByRole("tab", { name: "This campaign" }).click();
+      await page.waitForTimeout(300);
+      await page
+        .getByTestId("picker-notice-campaign")
+        .selectOption("camp-2");
+      await page.waitForTimeout(600);
+    },
+  },
   {
     // /editor/queue — the surface that had NO capture at all, which is why the
     // `text-[var(--accent)]` contrast defect survived here. The populated case

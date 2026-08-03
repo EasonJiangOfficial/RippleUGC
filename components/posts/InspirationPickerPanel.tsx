@@ -13,10 +13,26 @@
  *   * PATCH /api/posts/[id]/reference-video — Pro-gated, links / unlinks.
  *
  * UX:
- *   * Tabs: All | Trending (+ "This campaign" when the post belongs to a
- *     campaign). Switching a tab resets the accumulated list and the cursor
- *     (start fresh). A one-line hint under the tab row says what the ACTIVE
- *     tab is showing — see TAB_HINTS.
+ *   * Tabs: All | Trending, preceded by the two campaign-scoped tabs —
+ *     "This campaign" and "Niche" — whenever the surface that opened the
+ *     picker is campaign-scoped (`campaignScoped`, or a non-null
+ *     `campaignId`). Switching a tab resets the accumulated list and the
+ *     cursor (start fresh). A one-line hint under the tab row says what the
+ *     ACTIVE tab is showing — see TAB_HINTS.
+ *   * The two campaign-scoped tabs answer two different questions and neither
+ *     is a subset of the other:
+ *       - "This campaign" — videos scraped from the inspiration ACCOUNTS this
+ *         campaign tracks (GET /api/campaigns/[id]/inspiration).
+ *       - "Niche"         — everything in the LIBRARY that shares this
+ *         campaign's niche, tracked or not
+ *         (GET /api/campaigns/[id]/inspiration/niche-videos, which resolves
+ *         the niche server-side via `resolveCampaignNicheId`).
+ *   * Neither tab ever renders blank. "No campaign picked yet", "this campaign
+ *     has no niche", and "nothing in <niche> yet" are three DIFFERENT true
+ *     statements and each is said out loud, with a way onwards. The first of
+ *     the three carries an inline campaign chooser when the opener supplies
+ *     `campaignOptions` + `onCampaignChange`, so the way onwards is a click
+ *     here rather than a trip to a control several steps away.
  *   * "All" is newest-first but round-robined across creators server-side, so
  *     one prolific creator can't own the first page; "Trending" is ranked by
  *     engagement velocity, not recency. Both live in
@@ -64,7 +80,7 @@ import {
   Eye,
   Heart,
   Plus,
-
+  ChevronDown,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import {
@@ -137,12 +153,47 @@ export interface InspirationPickerPanelProps {
    */
   readonly onPendingChange?: (postId: string, pending: boolean) => void;
   /**
-   * The post's campaign id. When set, a "This campaign" tab is shown FIRST —
-   * it browses the campaign's own scraped inspiration videos and lets the user
-   * attach one as a reference (via the from-url route) OR use its transcript.
-   * Null/undefined ⇒ no campaign tab (zero change for campaign-less posts).
+   * The post's campaign id. When set, the "This campaign" and "Niche" tabs are
+   * shown FIRST — the first browses the campaign's own scraped inspiration
+   * videos, the second every library video sharing the campaign's niche. Both
+   * let the user attach one as a reference OR use its transcript.
+   *
+   * This is THREADED FROM THE COMPOSER, never re-derived here by guessing at
+   * the post: the composer owns the campaign choice and knows it before the
+   * picker can open.
    */
   readonly campaignId?: string | null;
+  /**
+   * Declares that the surface that opened the picker is CAMPAIGN-SCOPED — the
+   * new-video composer, where a campaign is chosen as part of the flow.
+   *
+   * It exists because `campaignId` alone cannot distinguish the two reasons it
+   * is null: "this post has no campaign and never will" (a planner row) from
+   * "the composer has not got to the campaign yet". The first must keep
+   * showing exactly two tabs; the second must show all four and say what is
+   * missing. Guessing that apart from `null` vs `undefined` would work today
+   * and break silently the first time a caller wrote `?? undefined`.
+   */
+  readonly campaignScoped?: boolean;
+  /**
+   * The campaigns the opener can switch this post between, and the callback to
+   * do it. Supplied together or not at all.
+   *
+   * They exist so the "No campaign picked yet" notice is an ACTION rather than
+   * an instruction. On the composer the campaign lives at the platforms step,
+   * three steps AFTER the reference step the picker opens from — so telling the
+   * user to "choose this post's campaign" points at a control that is both
+   * ahead of them and hidden behind this slideout, and the only way to obey it
+   * is close → Continue ×3 → pick → Back ×3 → reopen. With the chooser inline,
+   * the campaign is picked where it is needed and the tab fills in place. The
+   * chosen id is owned by the OPENER (it is the same value its own campaign
+   * control writes), so picking here and picking there are one decision.
+   */
+  readonly campaignOptions?: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+  }>;
+  readonly onCampaignChange?: (campaignId: string) => void;
   /**
    * Called when the user picks "Use transcript" on an inspiration video. The
    * planner slideout uses it to fill the Script field. Omit to hide the action.
@@ -157,8 +208,16 @@ export interface InspirationPickerPanelProps {
  * "remove creator accounts tab it's not intuitive".
  */
 type CatalogueTab = "all" | "trend";
-/** Catalogue tabs PLUS the campaign-only "campaign" tab. */
-type PickerTab = CatalogueTab | "campaign";
+/** Catalogue tabs PLUS the two campaign-scoped tabs. */
+type PickerTab = CatalogueTab | "campaign" | "niche";
+/**
+ * Tabs whose rows arrive as catalogue `ReferenceVideoCard`s and therefore share
+ * ONE grid, one search box, one keyboard model, one preview and one attach
+ * path. "niche" is here and "campaign" is not because the campaign tab's rows
+ * are `CampaignVideoCard`s off a different endpoint with a different attach
+ * route — see the module doc.
+ */
+type GridTab = CatalogueTab | "niche";
 
 const TABS: ReadonlyArray<{ id: CatalogueTab; label: string }> = [
   { id: "all", label: "All" },
@@ -167,15 +226,30 @@ const TABS: ReadonlyArray<{ id: CatalogueTab; label: string }> = [
   { id: "trend", label: "Trending" },
 ];
 
+/** The campaign-scoped tabs, in front of the catalogue ones. */
+const CAMPAIGN_TABS: ReadonlyArray<{ id: PickerTab; label: string }> = [
+  { id: "campaign", label: "This campaign" },
+  { id: "niche", label: "Niche" },
+];
+
 /**
  * One short line under the tab row saying what the ACTIVE tab is showing.
+ * The niche line is the generic one — once the niche resolves, `nicheHint`
+ * names it instead.
  */
 const TAB_HINTS: Record<PickerTab, string> = {
   campaign: "Videos scraped from the inspiration accounts added to this campaign.",
+  niche:
+    "Everything in the library that shares this campaign's niche — not only the accounts it tracks.",
   all: "Everything in the inspiration library, newest first and spread across creators.",
   trend:
     "The fastest-moving videos right now — ranked by views per hour, same as Trending Now on the Inspiration page.",
 };
+
+/** The hint once the campaign's niche is known — says WHICH niche, by name. */
+export function nicheHint(nicheName: string): string {
+  return `Everything in the library tagged “${nicheName}” — this campaign's niche, not only the accounts it tracks.`;
+}
 
 const PAGE_SIZE = 24;
 const COLUMN_COUNT = 2;
@@ -192,23 +266,32 @@ export function InspirationPickerPanel({
   onPicked,
   onPendingChange,
   campaignId,
+  campaignScoped,
+  campaignOptions,
+  onCampaignChange,
   onUseTranscript,
 }: InspirationPickerPanelProps) {
   const toast = useToast();
 
-  const hasCampaignTab = Boolean(campaignId);
-  // Full tab set — "This campaign" first when a campaign is in scope.
+  // The notice can only be an action when there is both something to choose
+  // FROM and somewhere to write the choice TO.
+  const campaignChooser =
+    onCampaignChange && campaignOptions && campaignOptions.length > 0
+      ? { options: campaignOptions, onChange: onCampaignChange }
+      : null;
+
+  // Campaign-scoped tabs appear when the SURFACE is campaign-scoped, even if
+  // no campaign is chosen yet — they then say so rather than vanishing.
+  const hasCampaignTabs = Boolean(campaignScoped || campaignId);
   const tabs: ReadonlyArray<{ id: PickerTab; label: string }> = useMemo(
-    () =>
-      hasCampaignTab
-        ? [{ id: "campaign", label: "This campaign" }, ...TABS]
-        : TABS,
-    [hasCampaignTab],
+    () => (hasCampaignTabs ? [...CAMPAIGN_TABS, ...TABS] : TABS),
+    [hasCampaignTabs],
   );
 
-  // Tab + search. Default to the campaign tab when present (that's the post's
-  // own inspiration — the most relevant starting point).
-  const [tab, setTab] = useState<PickerTab>(hasCampaignTab ? "campaign" : "all");
+  // Tab + search. Default to the campaign tab only when there IS a campaign
+  // (that's the post's own inspiration — the most relevant starting point).
+  // Opening onto a tab that can only apologise would be worse than "All".
+  const [tab, setTab] = useState<PickerTab>(campaignId ? "campaign" : "all");
   const [query, setQuery] = useState("");
 
   // Listing state — accumulated across pages.
@@ -230,6 +313,16 @@ export function InspirationPickerPanel({
 
   // Keyboard focus index inside the filtered grid.
   const [focusIndex, setFocusIndex] = useState(0);
+
+  // ─── Niche tab state ─────────────────────────────────────────────────────
+  //
+  // The niche is resolved SERVER-side from the campaign (own niche, else the
+  // master's — `resolveCampaignNicheId`), so the client never guesses it. Two
+  // pieces of state because "not asked yet" and "asked, there is no niche" are
+  // different things to say: `nicheResolved` gates the apology so it can't
+  // flash before the first response lands.
+  const [niche, setNiche] = useState<{ id: string; name: string } | null>(null);
+  const [nicheResolved, setNicheResolved] = useState(false);
 
   // When set, the panel shows an inline preview of this card (playback +
   // transcript + attach) instead of the grid — this is the "click a video →
@@ -461,20 +554,31 @@ export function InspirationPickerPanel({
 
   const fetchPage = useCallback(
     async (
-      nextTab: ReferenceVideoTabFilter,
+      nextTab: GridTab,
       nextCursor: string | null,
       replaceList: boolean,
     ) => {
+      // The niche tab has nothing to ask for without a campaign — it renders
+      // its own "pick a campaign" block instead. Bail BEFORE touching the
+      // loading flag so no spinner flashes on a request that never happens.
+      if (nextTab === "niche" && !campaignId) return;
       const mySeq = ++fetchSeq.current;
       setLoading(true);
       setLoadError(null);
       try {
-        const params = new URLSearchParams({
-          type: nextTab,
-          limit: String(PAGE_SIZE),
-        });
+        const params = new URLSearchParams({ limit: String(PAGE_SIZE) });
         if (nextCursor) params.set("cursor", nextCursor);
-        const res = await fetch(`/api/inspiration/videos?${params.toString()}`);
+        let url: string;
+        if (nextTab === "niche") {
+          // The campaign owns the niche resolution — see the route's doc.
+          url = `/api/campaigns/${campaignId}/inspiration/niche-videos?${params.toString()}`;
+        } else {
+          // `nextTab` is narrowed to a catalogue filter here; the cast is the
+          // compiler's, not a widening — GridTab minus "niche" IS the wire type.
+          params.set("type", nextTab satisfies ReferenceVideoTabFilter);
+          url = `/api/inspiration/videos?${params.toString()}`;
+        }
+        const res = await fetch(url);
         if (mySeq !== fetchSeq.current) return; // stale
         if (!res.ok) {
           let msg = "Failed to load inspiration videos.";
@@ -492,10 +596,18 @@ export function InspirationPickerPanel({
           setHasMore(false);
           return;
         }
-        const page = (await res.json()) as InspirationVideoPage;
+        const page = (await res.json()) as InspirationVideoPage & {
+          /** Niche tab only. `null` ⇒ this campaign has no niche. */
+          niche?: { id: string; name: string } | null;
+        };
         if (mySeq !== fetchSeq.current) return; // stale
+        if (nextTab === "niche") {
+          setNiche(page.niche ?? null);
+          setNicheResolved(true);
+        }
+        const pageItems = page.items ?? [];
         setItems((prev) =>
-          replaceList ? page.items : mergeInspirationPages(prev, page.items),
+          replaceList ? pageItems : mergeInspirationPages(prev, pageItems),
         );
         setCursor(page.nextCursor);
         setHasMore(Boolean(page.nextCursor));
@@ -510,7 +622,7 @@ export function InspirationPickerPanel({
         if (mySeq === fetchSeq.current) setLoading(false);
       }
     },
-    [],
+    [campaignId],
   );
 
   // ─── Initial load + tab switch reset ────────────────────────────────────
@@ -523,6 +635,8 @@ export function InspirationPickerPanel({
     setPreviewCampaignCard(null);
     if (tab === "campaign") {
       setCampaignVisible(CAMPAIGN_PAGE_SIZE);
+      // `fetchCampaign` no-ops without a campaign; the tab renders the
+      // "pick a campaign" block in that case.
       void fetchCampaign(true);
       return;
     }
@@ -530,9 +644,20 @@ export function InspirationPickerPanel({
     setCursor(null);
     setHasMore(true);
     setFocusIndex(0);
-    // `tab` is narrowed to a catalogue filter here (campaign returned above).
+    if (tab === "niche") {
+      // Re-resolve on every entry — the campaign (and so the niche) can have
+      // changed since the last visit.
+      setNiche(null);
+      setNicheResolved(false);
+      if (!campaignId) {
+        // Nothing to page through, so the sentinel must not keep asking.
+        setHasMore(false);
+        return;
+      }
+    }
+    // `tab` is narrowed to a grid tab here (campaign returned above).
     fetchPage(tab, null, true);
-  }, [open, tab, fetchPage, fetchCampaign]);
+  }, [open, tab, campaignId, fetchPage, fetchCampaign]);
 
   // ─── Infinite scroll via IntersectionObserver ────────────────────────────
 
@@ -828,9 +953,10 @@ export function InspirationPickerPanel({
           <div
             role="tablist"
             aria-label="Source filter"
-            // flex-wrap: three tabs ("This campaign" / All / Trending) can
-            // still exceed the slideout width on narrow viewports —
-            // wrapping beats horizontal overflow.
+            // flex-wrap is the guard, not the current state: MEASURED at 390px,
+            // all four tabs ("This campaign" / Niche / All / Trending) still
+            // fit on one row. It stays so a longer label later wraps instead of
+            // overflowing the slideout horizontally.
             className="inline-flex flex-wrap items-center gap-1 p-1 surface-secondary rounded-lg w-fit max-w-full"
           >
             {tabs.map((t) => {
@@ -857,30 +983,68 @@ export function InspirationPickerPanel({
             className="text-[11px] leading-snug text-themed-dim"
             data-testid="picker-tab-hint"
           >
-            {TAB_HINTS[tab]}
+            {tab === "niche" && niche ? nicheHint(niche.name) : TAB_HINTS[tab]}
           </p>
         </div>
 
         {tab === "campaign" ? (
-          <CampaignTabContent
-            cards={campaignCards}
-            loading={campaignLoading}
-            error={campaignError}
-            visible={campaignVisible}
-            scraping={anyScraping}
-            submittingKey={submittingKey}
-            onShowMore={() =>
-              setCampaignVisible((v) => v + CAMPAIGN_PAGE_SIZE)
+          campaignId ? (
+            <CampaignTabContent
+              cards={campaignCards}
+              loading={campaignLoading}
+              error={campaignError}
+              visible={campaignVisible}
+              scraping={anyScraping}
+              submittingKey={submittingKey}
+              onShowMore={() =>
+                setCampaignVisible((v) => v + CAMPAIGN_PAGE_SIZE)
+              }
+              onRetry={() => void fetchCampaign(true)}
+              onPreview={(c) => setPreviewCampaignCard(c)}
+              username={newUsername}
+              onUsernameChange={setNewUsername}
+              platform={newPlatform}
+              onPlatformChange={setNewPlatform}
+              adding={addingSource}
+              addError={addSourceError}
+              onAddSource={handleAddSource}
+            />
+          ) : (
+            // Campaign-scoped surface, no campaign chosen yet. Say that — a
+            // blank grid here reads as "your campaign has nothing", which is a
+            // different and untrue statement — and, when the opener can take
+            // the choice, ask for it HERE instead of naming a control the user
+            // has not reached yet.
+            <PickerNotice
+              title="No campaign picked yet"
+              body={
+                campaignChooser
+                  ? "Pick it here and this tab fills with the videos its inspiration accounts have posted."
+                  : "Choose this post's campaign and this tab fills with the videos its inspiration accounts have posted."
+              }
+              chooser={campaignChooser}
+              onBrowseAll={() => setTab("all")}
+            />
+          )
+        ) : tab === "niche" && !campaignId ? (
+          <PickerNotice
+            title="No campaign picked yet"
+            body={
+              campaignChooser
+                ? "A campaign's niche is what scopes this tab. Pick one here and every library video in that niche shows up."
+                : "A campaign's niche is what scopes this tab. Choose one and every library video in that niche shows up here."
             }
-            onRetry={() => void fetchCampaign(true)}
-            onPreview={(c) => setPreviewCampaignCard(c)}
-            username={newUsername}
-            onUsernameChange={setNewUsername}
-            platform={newPlatform}
-            onPlatformChange={setNewPlatform}
-            adding={addingSource}
-            addError={addSourceError}
-            onAddSource={handleAddSource}
+            chooser={campaignChooser}
+            onBrowseAll={() => setTab("all")}
+          />
+        ) : tab === "niche" && nicheResolved && !niche ? (
+          // The campaign exists but carries no niche (its own, its master's, or
+          // its brand's same-name master — all three resolved server-side).
+          // Nothing the picker can fix, so it says who can and moves on.
+          <PickerNotice
+            title="This campaign has no niche yet"
+            body="A niche is set on the campaign itself. Once it has one, every video tagged to that niche lands here."
+            onBrowseAll={() => setTab("all")}
           />
         ) : (
           <>
@@ -937,12 +1101,16 @@ export function InspirationPickerPanel({
           ))}
         </div>
 
-        {/* Empty state */}
+        {/* Empty state. The niche tab gets its OWN sentence: "no inspiration
+         *  videos yet" would be false there — the library is full, it just has
+         *  nothing in THIS niche. */}
         {!loading && !loadError && filtered.length === 0 && (
           <div className="text-center text-sm text-themed-dim py-6">
             {query.trim()
               ? "No matches. Try a different search."
-              : "No inspiration videos yet."}
+              : tab === "niche" && niche
+                ? `Nothing in the “${niche.name}” niche has been added to the library yet.`
+                : "No inspiration videos yet."}
           </div>
         )}
 
@@ -996,6 +1164,91 @@ export function InspirationPickerPanel({
       </div>
       )}
     </SlideoutPanel>
+  );
+}
+
+// ─── Honest empty states ────────────────────────────────────────────────────
+//
+// The three ways a campaign-scoped tab can have nothing to show are three
+// DIFFERENT facts, and each one gets its own sentence:
+//
+//   1. no campaign chosen yet          → the composer hasn't got there
+//   2. campaign chosen, but no niche   → nobody has set one on the campaign
+//   3. niche set, but nothing in it    → the library genuinely has no rows
+//
+// (3) is a one-line message inside the grid; (1) and (2) replace the grid
+// entirely, because a search box and a paste-a-link field over an empty grid
+// implies the filter is the problem when it isn't. All three offer the same
+// escape hatch — the full library is one click away and always has rows.
+
+function PickerNotice({
+  title,
+  body,
+  chooser,
+  onBrowseAll,
+}: {
+  readonly title: string;
+  readonly body: string;
+  /**
+   * Optional inline campaign chooser. Present only for the "No campaign picked
+   * yet" pair, and only when the opener both HAS campaigns to offer and can
+   * accept the choice — see `campaignOptions` on the panel's props. Without it
+   * the notice keeps its original instructional copy, because there is then
+   * genuinely nothing to pick here.
+   */
+  readonly chooser?: {
+    readonly options: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+    readonly onChange: (campaignId: string) => void;
+  } | null;
+  readonly onBrowseAll: () => void;
+}) {
+  return (
+    <div
+      data-testid="picker-notice"
+      className="rounded-xl border border-dashed border-themed px-4 py-10 text-center"
+    >
+      <p className="text-sm font-medium text-themed">{title}</p>
+      <p className="mx-auto mt-1.5 max-w-xs text-xs leading-relaxed text-themed-dim">
+        {body}
+      </p>
+      {chooser && (
+        <div className="mx-auto mt-4 max-w-xs text-left">
+          <label
+            htmlFor="picker-notice-campaign"
+            className="block text-xs font-medium text-themed-muted"
+          >
+            Campaign
+          </label>
+          <div className="relative mt-1.5">
+            <select
+              id="picker-notice-campaign"
+              data-testid="picker-notice-campaign"
+              value=""
+              onChange={(e) => {
+                if (e.target.value) chooser.onChange(e.target.value);
+              }}
+              className="w-full appearance-none rounded-xl border border-themed bg-black/5 py-2.5 pl-3 pr-9 text-sm text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:bg-white/5"
+            >
+              <option value="">Select a campaign…</option>
+              {chooser.options.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-themed-dim"
+              aria-hidden
+            />
+          </div>
+        </div>
+      )}
+      <div className="mt-4">
+        <Button type="button" variant="secondary" onClick={onBrowseAll}>
+          Browse the whole library
+        </Button>
+      </div>
+    </div>
   );
 }
 

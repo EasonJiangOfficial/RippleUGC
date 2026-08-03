@@ -175,12 +175,40 @@ export const HARNESS_CAMPAIGN_INSIGHTS = {
     "We tried the same hook three times with different openers. The one that won opened on the product already in frame. Here is the exact structure we used.",
 };
 
+/**
+ * The Niche tab's page, as GET /api/campaigns/[id]/inspiration/niche-videos
+ * serves it: the same catalogue cards plus the resolved niche.
+ */
+export const HARNESS_NICHE_PAGE = {
+  niche: { id: "niche-harness", name: "Fitness & wellness" },
+  items: HARNESS_PICKER_CARDS,
+  nextCursor: null,
+};
+
+/** Niche resolved, but the library has no rows tagged to it yet. */
+export const HARNESS_NICHE_PAGE_EMPTY = {
+  niche: { id: "niche-harness", name: "Fitness & wellness" },
+  items: [],
+  nextCursor: null,
+};
+
+/** The campaign carries no niche at all — a first-class answer, not an error. */
+export const HARNESS_NICHE_PAGE_NONE = {
+  niche: null,
+  items: [],
+  nextCursor: null,
+};
+
 export type HarnessPickerCaseId =
   | "catalogue-preparing"
   | "catalogue-failed"
   | "catalogue-grid"
   | "campaign-preparing"
-  | "campaign-failed";
+  | "campaign-failed"
+  | "niche-grid"
+  | "niche-empty"
+  | "niche-none"
+  | "no-campaign";
 
 export interface HarnessPickerCase {
   readonly id: HarnessPickerCaseId;
@@ -188,6 +216,24 @@ export interface HarnessPickerCase {
   readonly tab: "catalogue" | "campaign" | null;
   /** The probe answer InlineVideoPlayer receives. */
   readonly probe: Record<string, unknown>;
+  /**
+   * Force the `campaignId` prop. Omitted ⇒ the legacy rule (a campaign id only
+   * for the campaign-preview cases), so the pre-existing captures are
+   * unchanged. `"none"` is the composer-before-the-campaign-step case: a
+   * campaign-SCOPED surface with no campaign yet.
+   */
+  readonly campaign?: "with" | "none";
+  /** Pass `campaignScoped` — four tabs even when there is no campaign id. */
+  readonly scoped?: boolean;
+  /**
+   * The campaigns the opener offers inside the "No campaign picked yet" notice.
+   * Present ⇒ the notice renders its inline chooser, which is what the composer
+   * does: its own campaign `<select>` is three steps further on and hidden
+   * behind this slideout, so the choice has to be takeable here.
+   */
+  readonly campaigns?: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+  /** Which niche-videos payload the stub answers with. Default `"rows"`. */
+  readonly niche?: "rows" | "empty" | "null";
 }
 
 export const HARNESS_PICKER_CASES: readonly HarnessPickerCase[] = [
@@ -218,6 +264,46 @@ export const HARNESS_PICKER_CASES: readonly HarnessPickerCase[] = [
     id: "campaign-failed",
     tab: "campaign",
     probe: { state: "unavailable", reason: "tiktok-mirror-failed" },
+  },
+  // ── The Niche tab. Every one of these opens on "This campaign" (that is the
+  // default when a campaign id is present); the capture clicks "Niche".
+  {
+    id: "niche-grid",
+    tab: null,
+    campaign: "with",
+    niche: "rows",
+    probe: { state: "preparing", reason: "tiktok-mirror-pending" },
+  },
+  {
+    id: "niche-empty",
+    tab: null,
+    campaign: "with",
+    niche: "empty",
+    probe: { state: "preparing", reason: "tiktok-mirror-pending" },
+  },
+  {
+    id: "niche-none",
+    tab: null,
+    campaign: "with",
+    niche: "null",
+    probe: { state: "preparing", reason: "tiktok-mirror-pending" },
+  },
+  // The composer before its campaign step: four tabs, no campaign id. Opens on
+  // "All"; the capture clicks "This campaign" and "Niche" for the two notices.
+  // THREE campaigns, because that is the case the composer's single-campaign
+  // auto-select hides — with one, a campaign is already chosen and the notice
+  // never appears at all.
+  {
+    id: "no-campaign",
+    tab: null,
+    campaign: "none",
+    scoped: true,
+    campaigns: [
+      { id: "camp-1", name: "Summer drops" },
+      { id: "camp-2", name: "Gym reels" },
+      { id: "camp-3", name: "Recipe shorts" },
+    ],
+    probe: { state: "preparing", reason: "tiktok-mirror-pending" },
   },
 ];
 
