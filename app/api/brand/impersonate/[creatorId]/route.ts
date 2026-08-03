@@ -9,9 +9,12 @@
  * the authorization gate.
  *
  * Authorization (org-type agnostic, NO COMMUNITY requirement):
- *  1. Caller must be an authorized member of a brand org — `requireBrandSession`
+ *  1. Caller must be an authorized member of a brand org — `requireBrandManager`
  *     resolves the OWNER (role=BRAND, brandId===userId) OR a BrandTeamMember
- *     (manager) and returns the `brandId` they control. A non-brand user → 403.
+ *     whose TRUE role is OWNER/MANAGER, and returns the `brandId` they control.
+ *     A non-brand user → 403; a staff-only EDITOR/HEAD_EDITOR/VA seat → 403
+ *     (C1: "view as" hands the actor the creator's whole app, so it must never
+ *     be reachable from a collapsed `teamRole`).
  *  2. The target creator MUST be a CURRENT member of THAT brand — enforced
  *     inside `startImpersonation`, which checks BrandMembership(brandId=brandId,
  *     creatorId) and 404s if absent. Because the brandId comes from the session's
@@ -28,7 +31,7 @@
  */
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { requireBrandSession } from "@/lib/brand-auth";
+import { requireBrandManager } from "@/lib/brand-auth";
 import { startImpersonation } from "@/lib/community";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
@@ -43,10 +46,10 @@ async function postHandler(_req: NextRequest, { params }: Params) {
   const guarded = await guardAdminImpersonation();
   if (guarded) return guarded;
 
-  const brand = await requireBrandSession();
+  const brand = await requireBrandManager();
   if (brand.error) return brand.error;
 
-  // Brand-ONLY: requireBrandSession admits any role=BRAND user — but a COMMUNITY
+  // Brand-ONLY: requireBrandManager admits any role=BRAND user — but a COMMUNITY
   // org is ALSO role=BRAND (orgType="COMMUNITY"). A community must use its own
   // /api/community/impersonate route (guarded by requireCommunityLeader), never
   // this brand path. Assert the resolved org is a real BRAND (Codex).

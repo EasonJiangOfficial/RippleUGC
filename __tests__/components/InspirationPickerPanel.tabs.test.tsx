@@ -5,6 +5,8 @@
  * Verifies:
  *   - the catalogue tabs read All / Trending — "Creator accounts" is gone
  *     (owner ruling 2026-07-27);
+ *   - the campaign-scoped set is "This campaign", "Niche", All, Trending, in
+ *     that order (owner ask 2026-08-01);
  *   - a one-line hint under the tab row describes the ACTIVE tab and swaps
  *     when the tab does;
  *   - switching tabs still drives the listing request's `type` param.
@@ -99,6 +101,23 @@ describe("InspirationPickerPanel — tab labels", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Trend" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Creators" })).not.toBeInTheDocument();
+  });
+
+  it("orders the campaign-scoped set This campaign / Niche / All / Trending", async () => {
+    render(
+      withToast(
+        <InspirationPickerPanel
+          postId="post-1"
+          open
+          campaignId="camp-1"
+          onClose={() => {}}
+          onPicked={() => {}}
+        />,
+      ),
+    );
+
+    const labels = (await screen.findAllByRole("tab")).map((t) => t.textContent);
+    expect(labels).toEqual(["This campaign", "Niche", "All", "Trending"]);
   });
 
   it("keeps the wire values unchanged when a tab is selected", async () => {

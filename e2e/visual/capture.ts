@@ -64,7 +64,267 @@ interface Surface {
   reducedMotion?: boolean;
 }
 
+/** A tiny valid file for the composer's upload step. VP8/webm, because local
+ *  Chromium ships no H.264 decoder — though nothing here decodes it, the rule
+ *  is worth honouring so this fixture stays reusable. */
+const TINY_WEBM = Buffer.from(
+  "GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYECGFOAZwEAAAAAAAHFTbuMU6uEFlSua1OsggEuTbuMU6uEHFO7a1OsggI+7AEAAAAAAACkAAAAAAAAAA==",
+  "base64",
+);
+
 const SURFACES: Surface[] = [
+  // ═══ Auto Poster redesign (docs/plans/auto-poster-redesign-prd.md §4) ═══
+  // The REAL page (app/posts/create/page.tsx) behind stubbed transport. Every
+  // state §4's Delivery section requires, driven through the real controls
+  // rather than fed as separate fixtures — clicking "Plan" and then Continue
+  // is what proves the step machine advances; a fixture would only prove a
+  // screen renders.
+  {
+    slug: "auto-poster-new-video",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+  },
+  {
+    // Step ① on BOTH paths since 2026-08-02 — the campaign (owner: "the first
+    // thing before attaching vids is select campaign"). Blocked until
+    // answered, which is the state worth having evidence of.
+    slug: "auto-poster-composer-campaign",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // …and the same step ANSWERED, so the selected state is on record too.
+    slug: "auto-poster-composer-campaign-picked",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole("radio", { name: /Glow Skincare/ }).click();
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    // Post path, step ② — the uploader, now reached THROUGH the campaign.
+    slug: "auto-poster-composer-post-video",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole("radio", { name: /Glow Skincare/ }).click();
+      await page.getByRole("button", { name: "Continue" }).click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // Caption AND hashtags on ONE screen (owner: "combine caption and hashtags
+    // in the same phase"), with the campaign's defaults already seeded — the
+    // dependency that makes the campaign-first ordering worth it.
+    slug: "auto-poster-composer-caption",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole("radio", { name: /Glow Skincare/ }).click();
+      for (let i = 0; i < 2; i++) {
+        await page.getByRole("button", { name: "Continue" }).click();
+        await page.waitForTimeout(250);
+      }
+      await page.getByLabel("Caption").fill(
+        "GRWM but the hook is the first three seconds",
+      );
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    // ONE campaign → the campaign step is DROPPED, not shown with a single
+    // option. Post therefore opens on the uploader and the flow is 4 dots.
+    slug: "auto-poster-composer-one-campaign",
+    path: "/review/harness/auto-poster?world=oneCampaign",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // NO campaigns → also dropped (an empty first step is a dead end), and the
+    // platforms step is where that creator is told what to do instead.
+    slug: "auto-poster-composer-no-campaign-platforms",
+    path: "/review/harness/auto-poster?world=noCampaigns",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.waitForTimeout(250);
+      for (let i = 0; i < 2; i++) {
+        await page.getByRole("button", { name: "Continue" }).click();
+        await page.waitForTimeout(250);
+      }
+    },
+  },
+  {
+    // Post path, MID-FLOW — a real file through the real uploader, then two
+    // real Continues, landing on the platforms step with its account picker
+    // and the Advanced settings expander.
+    slug: "auto-poster-composer-post-platforms",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.waitForTimeout(250);
+      // The campaign is step ① now, so the ACCOUNT LIST on this screen is
+      // already scoped by the time it renders — there is no picker left here.
+      await page.getByRole("radio", { name: /Glow Skincare/ }).click();
+      await page.getByRole("button", { name: "Continue" }).click();
+      await page.waitForTimeout(250);
+      await page.setInputFiles('input[type="file"]', {
+        name: "grwm-hook-test.webm",
+        mimeType: "video/webm",
+        buffer: TINY_WEBM,
+      });
+      await page.waitForTimeout(600);
+      for (let i = 0; i < 2; i++) {
+        await page.getByRole("button", { name: "Continue" }).click();
+        await page.waitForTimeout(250);
+      }
+      await page.getByRole("button", { name: /@sunnyhaul/ }).click();
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    // …and the SAME step with "Advanced settings" open. TikTok's settings are
+    // load-bearing rather than optional (the server refuses a TikTok target
+    // without them), so the expander has to be reachable and legible.
+    slug: "auto-poster-composer-post-advanced",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole("radio", { name: /Glow Skincare/ }).click();
+      await page.getByRole("button", { name: "Continue" }).click();
+      await page.waitForTimeout(250);
+      await page.setInputFiles('input[type="file"]', {
+        name: "grwm-hook-test.webm",
+        mimeType: "video/webm",
+        buffer: TINY_WEBM,
+      });
+      await page.waitForTimeout(600);
+      for (let i = 0; i < 2; i++) {
+        await page.getByRole("button", { name: "Continue" }).click();
+        await page.waitForTimeout(250);
+      }
+      await page.getByRole("button", { name: /@sunnyhaul/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole("button", { name: /Advanced settings/ }).click();
+      await page.waitForTimeout(500);
+    },
+  },
+  {
+    // Plan path, step ② — the reference step, which is ALWAYS SHOWN and never
+    // blocks (D3). Both halves are visible here: the picker CTA and the
+    // "Not sure yet? Skip this" line.
+    slug: "auto-poster-composer-plan-reference",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole("radio", { name: /Glow Skincare/ }).click();
+      await page.getByRole("button", { name: "Continue" }).click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // Plan path, MID-FLOW — skipping the reference and walking to schedule,
+    // which proves the optional step really is optional.
+    slug: "auto-poster-composer-plan-schedule",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.waitForTimeout(250);
+      // Two campaigns in the fixture, so step ① starts unanswered and blocks —
+      // the real behaviour, and worth driving rather than fixturing around.
+      await page.getByRole("radio", { name: /Glow Skincare/ }).click();
+      await page.waitForTimeout(150);
+      for (let i = 0; i < 3; i++) {
+        await page.getByRole("button", { name: "Continue" }).click();
+        await page.waitForTimeout(200);
+      }
+      // Platforms blocks until an account is picked — pick one, then continue.
+      await page.getByRole("button", { name: /@sunnyhaul/ }).click();
+      await page.waitForTimeout(150);
+      await page.getByRole("button", { name: "Continue" }).click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    slug: "auto-poster-planner-list",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+  },
+  {
+    slug: "auto-poster-planner-calendar",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+    action: async (page) => {
+      await page.getByRole("button", { name: "Calendar" }).click();
+      await page.waitForTimeout(500);
+    },
+  },
+  {
+    // The row slide-out (D8) — everything cut from the table is adjustable in
+    // here, so this is the evidence that Platforms/Reference did not vanish.
+    slug: "auto-poster-row-slideout",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+    action: async (page) => {
+      await page.getByTestId("planner-row").first().click();
+      await page.waitForTimeout(900);
+    },
+  },
+  {
+    // The accounts modal (D5/D6), opened from the header button.
+    slug: "auto-poster-accounts-modal",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Your accounts/ }).click();
+      await page.waitForTimeout(600);
+    },
+  },
+  {
+    // …and its collapsed Posting source section, expanded.
+    slug: "auto-poster-accounts-modal-source",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Your accounts/ }).click();
+      await page.waitForTimeout(500);
+      await page.getByRole("button", { name: /Posting source/ }).click();
+      await page.waitForTimeout(500);
+    },
+  },
+  {
+    // Empty state 1 — nothing connected.
+    slug: "auto-poster-first-run",
+    path: "/review/harness/auto-poster?world=firstRun",
+    settleMs: 900,
+  },
+  {
+    // Empty state 2 — set up, but the queue is empty.
+    slug: "auto-poster-empty-queue",
+    path: "/review/harness/auto-poster?world=emptyQueue&tab=planner",
+    settleMs: 900,
+  },
+
   {
     slug: "creator-identity-cards",
     path: "/review/harness/creator-identity-cards",
@@ -960,6 +1220,79 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(200);
     },
   },
+  // ── The Niche tab + the campaign-scoped empty states (owner ask 2026-08-01:
+  // "there should be a sort by campaign tab ... also a niche tab") ──────────
+  //
+  // All four drive the REAL tab row rather than being handed a pre-selected
+  // tab: the tab set widening to FOUR is the thing at risk at 390px, and it is
+  // only real if the row that wraps is the one a click produces.
+  {
+    slug: "picker-niche-grid",
+    path: "/review/harness/inspiration-picker-preview?case=niche-grid",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByRole("tab", { name: "Niche" }).click();
+      await page.waitForTimeout(500);
+    },
+  },
+  {
+    // Niche resolved, library empty for it — must NOT read "no inspiration
+    // videos yet" (false: the library is full, this niche isn't).
+    slug: "picker-niche-empty",
+    path: "/review/harness/inspiration-picker-preview?case=niche-empty",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByRole("tab", { name: "Niche" }).click();
+      await page.waitForTimeout(500);
+    },
+  },
+  {
+    // The campaign carries no niche at all.
+    slug: "picker-niche-none",
+    path: "/review/harness/inspiration-picker-preview?case=niche-none",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByRole("tab", { name: "Niche" }).click();
+      await page.waitForTimeout(500);
+    },
+  },
+  {
+    // The composer before its campaign step: four tabs, no campaign id. Opens
+    // on "All" (never on a tab that can only apologise) — the click is what
+    // shows the notice.
+    slug: "picker-no-campaign-tab",
+    path: "/review/harness/inspiration-picker-preview?case=no-campaign",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByRole("tab", { name: "This campaign" }).click();
+      await page.waitForTimeout(400);
+    },
+  },
+  {
+    slug: "picker-no-campaign-niche",
+    path: "/review/harness/inspiration-picker-preview?case=no-campaign",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByRole("tab", { name: "Niche" }).click();
+      await page.waitForTimeout(400);
+    },
+  },
+  {
+    // …and the notice's chooser actually USED. Without this the two captures
+    // above would only prove a dead-end renders nicely; the point of the
+    // chooser is that the tab fills in place, without leaving the picker.
+    slug: "picker-campaign-chosen-from-notice",
+    path: "/review/harness/inspiration-picker-preview?case=no-campaign",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByRole("tab", { name: "This campaign" }).click();
+      await page.waitForTimeout(300);
+      await page
+        .getByTestId("picker-notice-campaign")
+        .selectOption("camp-2");
+      await page.waitForTimeout(600);
+    },
+  },
   {
     // /editor/queue — the surface that had NO capture at all, which is why the
     // `text-[var(--accent)]` contrast defect survived here. The populated case
@@ -982,6 +1315,85 @@ const SURFACES: Surface[] = [
     slug: "editor-queue-error",
     path: "/review/harness/editor-queue?case=error",
     settleMs: 300,
+  },
+
+  // ═══ Planner tab, 2026-08-02 (rows + toolbar) ═══════════════════════════
+  // All three of the owner's changes land on ONE surface (the real
+  // PostPlannerTable), so the base capture carries all three at once: no
+  // "+ Attach video" link under any row title, the phase pill's resting
+  // state, and the single compact "Group & sort" trigger where two native
+  // selects used to sit.
+  {
+    slug: "planner-rows-and-toolbar",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 400,
+  },
+  {
+    // The combined menu OPEN — the only frame that proves both axes are still
+    // reachable, and the only one that shows the checked radio state.
+    slug: "planner-view-control-open",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByTestId("planner-view-control").click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // HOVER on the phase pill. Driven through the real pointer rather than a
+    // forced class, because the whole point is that `:hover` produces a
+    // visible change — a fixture with the styles baked in would prove nothing.
+    // Desktop only: there is no hover on a touch viewport, which is precisely
+    // why the same affordance is also captured on FOCUS below.
+    slug: "planner-phase-pill-hover",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 400,
+    viewports: ["desktop"],
+    action: async (page) => {
+      await page.getByTestId("phase-pill").first().hover();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // The KEYBOARD half of the same affordance. Tab to the pill and the ring +
+    // chevron must appear exactly as they do on hover — this is the frame that
+    // would have caught the review-page eye-icon bug (hover-only reveal) twice
+    // over.
+    slug: "planner-phase-pill-focus",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 400,
+    action: async (page) => {
+      await page.evaluate(() => {
+        const pill = document.querySelector('[data-testid="phase-pill"]');
+        (pill?.closest("button") as HTMLButtonElement | null)?.focus();
+      });
+      // focus-visible needs a keyboard modality signal, not a scripted focus.
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // The slide-out state the row link used to be the ONLY way into: a
+    // SCHEDULED post with targets and no video. Without the card added in this
+    // change this frame has no attach control at all.
+    slug: "planner-slideout-attach-video",
+    path: "/review/harness/planner-attach-video",
+    settleMs: 700,
+  },
+  {
+    // …and the panel it opens (the same upload/Drive panel the replace flow
+    // uses), driven through the real button.
+    slug: "planner-slideout-attach-video-panel",
+    path: "/review/harness/planner-attach-video",
+    settleMs: 700,
+    action: async (page) => {
+      await page
+        .getByTestId("attach-video-empty-state")
+        .getByRole("button", { name: /Attach video/i })
+        .click();
+      await page.waitForTimeout(400);
+    },
   },
 ];
 
@@ -1075,6 +1487,26 @@ async function main() {
       window.localStorage.setItem("theme", "light");
     });
 
+    // ── NEVER let a harness run write to the database ────────────────────────
+    // `.env.local` points at the PRODUCTION database (see the repo CLAUDE.md),
+    // and `next dev` here uses it. The client-error reporter is the one route
+    // a harness page can reach WITHOUT anybody intending it: a render crash in
+    // any harnessed component POSTs to /api/client-errors, which upserts a
+    // SystemAlert row. Intercept it at the network layer rather than in a page
+    // stub, because the reporter can fire before any stub is installed (and
+    // may use sendBeacon, which never sees a patched `window.fetch`).
+    //
+    // Blocking it also makes a crash LOUDER, not quieter: the 204 is logged
+    // below so a run that crashed cannot be mistaken for a clean one.
+    for (const ctx of Object.values(contexts)) {
+      await ctx.route("**/api/client-errors", async (route) => {
+        console.warn(
+          "  ⚠ a harnessed page reported a CLIENT ERROR — the capture below is not clean",
+        );
+        await route.fulfill({ status: 204, body: "" });
+      });
+    }
+
     for (const surface of SELECTED_SURFACES) {
       for (const viewport of VIEWPORTS) {
         if (surface.viewports && !surface.viewports.includes(viewport.name)) {
@@ -1082,6 +1514,17 @@ async function main() {
         }
         for (const theme of THEMES) {
           const page = await contexts[theme].newPage();
+          // Surface page errors in the run log. A screenshot of an error
+          // boundary is still a screenshot, and it is worth exactly nothing as
+          // evidence unless the reason is visible in the transcript too.
+          page.on("pageerror", (err) =>
+            console.error(`  ✗ [pageerror] ${surface.slug}: ${err.message}`),
+          );
+          page.on("console", (msg) => {
+            if (msg.type() === "error") {
+              console.error(`  ✗ [console] ${surface.slug}: ${msg.text()}`);
+            }
+          });
           await page.setViewportSize({
             width: viewport.width,
             height: viewport.height,

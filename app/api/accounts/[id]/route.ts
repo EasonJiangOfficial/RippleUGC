@@ -224,6 +224,14 @@ export async function DELETE(
     // Runs on `tx` so the recompute commits atomically with the cascade that
     // caused it; the realtime events are emitted AFTER commit (below) so a
     // rolled-back transaction never announces a status that does not exist.
+    //
+    // `runOutcomeEffects: false` for two reasons. Mechanically, that helper
+    // uses the SHARED prisma client, so calling it from inside this open
+    // transaction would read uncommitted rows and could email about a
+    // settlement that then rolls back. On the merits, this is a data repair,
+    // not a publish: the surviving targets went live long ago, and one account
+    // delete can settle many posts at once — a "your post published" email for
+    // each would be noise about an action the user just took by hand.
     for (const spId of scheduledPostIds) {
       const remaining = await tx.postTarget.count({
         where: { scheduledPostId: spId },
@@ -236,6 +244,7 @@ export async function DELETE(
         const outcome = await recomputeScheduledPostStatusAfterRecovery(spId, {
           db: tx,
           emitEvent: false,
+          runOutcomeEffects: false,
         }).catch(() => null);
         if (outcome) recomputed.push(outcome);
       }

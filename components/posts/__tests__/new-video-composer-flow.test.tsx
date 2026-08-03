@@ -1,0 +1,479 @@
+// @vitest-environment jsdom
+/**
+ * NewVideoComposer — the step ORDER as rendered, not just as computed.
+ *
+ * `__tests__/lib/planner/composer-steps.test.ts` pins the pure machine. This
+ * file pins the two things only the component can be wrong about, both from
+ * the owner's 2026-08-02 requests:
+ *
+ *   1. *"the first thing before attaching vids is select campaign"* — the
+ *      campaign screen renders BEFORE the uploader (Post) and before the
+ *      reference picker (Plan), it blocks until answered, and it is absent
+ *      when there is nothing to decide (1 campaign, or none) so neither case
+ *      becomes friction or a dead end.
+ *   2. *"combine caption and hashtags in the same phase"* — ONE screen with
+ *      both fields and ONE Continue, which lands on the platforms step.
+ *
+ * Plus the dependency that made the reorder worth doing at all: the campaign's
+ * default hashtags still seed the box, and still never overwrite typed text.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+vi.mock("framer-motion", () => {
+  const React = require("react");
+  const cache = new Map<string, unknown>();
+  const passthrough = (tag: string) => {
+    if (!cache.has(tag)) {
+      cache.set(
+        tag,
+        React.forwardRef((props: Record<string, unknown>, ref: unknown) => {
+          const {
+            initial,
+            animate,
+            exit,
+            transition,
+            whileTap,
+            whileHover,
+            variants,
+            layout,
+            layoutId,
+            ...rest
+          } = props;
+          return React.createElement(tag, { ...rest, ref });
+        }),
+      );
+    }
+    return cache.get(tag);
+  };
+  return {
+    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+    LayoutGroup: ({ children }: { children: React.ReactNode }) => children,
+    motion: new Proxy({}, { get: (_t, tag: string) => passthrough(tag) }),
+  };
+});
+
+vi.mock("@/components/ImpersonationBanner", () => ({
+  useImpersonation: () => ({ readOnly: false }),
+}));
+
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => ({
+    success: vi.fn(),
+    error: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+    dismiss: vi.fn(),
+  }),
+}));
+
+const uploadVideoFile = vi.fn(async () => ({ videoId: "vid-1" }));
+vi.mock("@/lib/upload/video-upload", () => ({
+  uploadVideoFile: (...args: unknown[]) =>
+    (uploadVideoFile as unknown as (...a: unknown[]) => unknown)(...args),
+  isUploadCancelled: () => false,
+}));
+
+// Heavy children the step order does not depend on.
+vi.mock("@/components/posts/InspirationPickerPanel", () => ({
+  InspirationPickerPanel: () => null,
+}));
+vi.mock("@/components/ui/DateTimePicker", () => ({
+  DateTimePicker: () => <div data-testid="datetime-picker" />,
+}));
+vi.mock("@/components/posts/TikTokPostSettings", () => ({
+  TikTokPostSettings: () => <div data-testid="tiktok-settings" />,
+  DEFAULT_TIKTOK_SETTINGS: { privacyLevel: "" },
+  isTikTokSettingsValid: () => true,
+}));
+vi.mock("@/components/posts/YouTubePostSettings", () => ({
+  YouTubePostSettings: () => <div data-testid="youtube-settings" />,
+  DEFAULT_YOUTUBE_SETTINGS: { title: "" },
+}));
+vi.mock("@/components/posts/InstagramPostSettings", () => ({
+  InstagramPostSettings: () => <div data-testid="instagram-settings" />,
+  DEFAULT_INSTAGRAM_SETTINGS: {},
+}));
+
+import {
+  NewVideoComposer,
+  type ComposerCampaign,
+} from "@/components/posts/composer/NewVideoComposer";
+
+const GLOW: ComposerCampaign = {
+  id: "camp-glow",
+  name: "Glow Skincare",
+  defaultHashtags: "#glowskincare #grwm",
+  connectedAccounts: [
+    {
+      id: "acc-tiktok",
+      platform: "TIKTOK",
+      username: "sunnyhaul",
+      tokenExpiresAt: null,
+    },
+  ],
+};
+
+/** Deliberately has NO default hashtags — that is what proves the re-seed. */
+const NORTH: ComposerCampaign = {
+  id: "camp-north",
+  name: "Northbound Coffee",
+  defaultHashtags: null,
+  connectedAccounts: [
+    {
+      id: "acc-ig",
+      platform: "INSTAGRAM",
+      username: "north.bound",
+      tokenExpiresAt: null,
+    },
+  ],
+};
+
+const TWO = [GLOW, NORTH];
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ id: "draft-1" }),
+      text: async () => JSON.stringify({ id: "draft-1" }),
+    })),
+  );
+});
+
+function renderComposer(campaigns: ReadonlyArray<ComposerCampaign>) {
+  return render(
+    <NewVideoComposer
+      campaigns={campaigns}
+      onCreated={vi.fn()}
+      onConnectAccounts={vi.fn()}
+    />,
+  );
+}
+
+const stepHeading = () =>
+  screen.getByRole("heading", { level: 2 }).textContent?.trim();
+
+const continueButton = () =>
+  screen.getByRole("button", { name: /Continue|Schedule it/ });
+
+async function choosePath(user: ReturnType<typeof userEvent.setup>, path: "Post" | "Plan") {
+  await user.click(screen.getByRole("button", { name: new RegExp(`^${path}`) }));
+}
+
+describe("the campaign is the FIRST step on both paths", () => {
+  it("Post opens on the campaign screen, not the uploader", async () => {
+    const user = userEvent.setup();
+    renderComposer(TWO);
+    await choosePath(user, "Post");
+
+    expect(stepHeading()).toBe("Which campaign is this for?");
+    // The thing it must come BEFORE.
+    expect(screen.queryByText("Choose a video file")).toBeNull();
+    // Both campaigns are offered, with what each one scopes.
+    expect(screen.getByRole("radio", { name: /Glow Skincare/ })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: /Northbound Coffee/ })).toBeTruthy();
+  });
+
+  it("Plan opens on the campaign screen, not the reference picker", async () => {
+    const user = userEvent.setup();
+    renderComposer(TWO);
+    await choosePath(user, "Plan");
+
+    expect(stepHeading()).toBe("Which campaign is this for?");
+    expect(screen.queryByText("Choose a reference video")).toBeNull();
+  });
+
+  it("blocks until a campaign is chosen, and says why", async () => {
+    const user = userEvent.setup();
+    renderComposer(TWO);
+    await choosePath(user, "Plan");
+
+    expect(continueButton().hasAttribute("disabled")).toBe(true);
+    expect(screen.getByText("Pick a campaign to continue.")).toBeTruthy();
+
+    await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
+    expect(continueButton().hasAttribute("disabled")).toBe(false);
+
+    await user.click(continueButton());
+    expect(stepHeading()).toBe("Start from a reference");
+  });
+
+  it("the Post path reaches the uploader only AFTER the campaign", async () => {
+    const user = userEvent.setup();
+    renderComposer(TWO);
+    await choosePath(user, "Post");
+    await user.click(screen.getByRole("radio", { name: /Northbound Coffee/ }));
+    await user.click(continueButton());
+
+    expect(stepHeading()).toBe("Add your video");
+    expect(screen.getByText("Choose a video file")).toBeTruthy();
+  });
+
+  it("Back from the campaign step returns to the Post/Plan fork", async () => {
+    const user = userEvent.setup();
+    renderComposer(TWO);
+    await choosePath(user, "Plan");
+    await user.click(screen.getByRole("button", { name: /Back/ }));
+    expect(
+      screen.getByRole("heading", { name: "What are you making?" }),
+    ).toBeTruthy();
+  });
+});
+
+describe("neither the one-campaign nor the no-campaign creator is trapped", () => {
+  it("ONE campaign: no campaign screen at all, and it is auto-applied", async () => {
+    const user = userEvent.setup();
+    renderComposer([GLOW]);
+    await choosePath(user, "Plan");
+
+    // Straight to the real first decision — a step with a single option is
+    // friction, not a decision.
+    expect(stepHeading()).toBe("Start from a reference");
+    expect(screen.queryByRole("radiogroup", { name: "Campaign" })).toBeNull();
+    expect(screen.getByText("1/4")).toBeTruthy();
+
+    // …and the flow is still SCOPED: the campaign's defaults seeded.
+    await user.click(continueButton());
+    expect(
+      (screen.getByLabelText("Hashtags") as HTMLInputElement).value,
+    ).toBe("#glowskincare #grwm");
+  });
+
+  it("NO campaigns: no empty first step, and the platforms step says what to do", async () => {
+    const user = userEvent.setup();
+    renderComposer([]);
+    await choosePath(user, "Plan");
+
+    expect(stepHeading()).toBe("Start from a reference");
+    expect(screen.queryByRole("radiogroup", { name: "Campaign" })).toBeNull();
+    // Blocked by nothing at all here — a first step with no options would be
+    // a dead end, so there isn't one.
+    expect(continueButton().hasAttribute("disabled")).toBe(false);
+
+    await user.click(continueButton()); // → caption
+    await user.click(continueButton()); // → platforms
+    expect(stepHeading()).toBe("Where should it post?");
+    expect(
+      screen.getByText("Create a campaign first, then connect an account to it."),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Connect an account" })).toBeTruthy();
+  });
+
+  it("a campaigns refetch that removes the step we are ON snaps back instead of submitting", async () => {
+    // `campaigns` comes from a fetch. If it shrinks to one while the creator
+    // stands on the campaign step, that step leaves the flow — and an orphaned
+    // step has no next step, which would turn Continue into "Schedule it".
+    const user = userEvent.setup();
+    const { rerender } = renderComposer(TWO);
+    await choosePath(user, "Post");
+    expect(stepHeading()).toBe("Which campaign is this for?");
+
+    rerender(
+      <NewVideoComposer
+        campaigns={[GLOW]}
+        onCreated={vi.fn()}
+        onConnectAccounts={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(stepHeading()).toBe("Add your video"));
+    expect(screen.queryByRole("button", { name: "Schedule it" })).toBeNull();
+  });
+});
+
+describe("caption and hashtags are ONE step", () => {
+  it("puts both fields on one screen behind one Continue, landing on platforms", async () => {
+    const user = userEvent.setup();
+    renderComposer(TWO);
+    await choosePath(user, "Plan");
+    await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
+    await user.click(continueButton()); // → reference
+    await user.click(continueButton()); // → caption + hashtags
+
+    expect(stepHeading()).toBe("What does this post say?");
+    expect(screen.getByLabelText("Caption")).toBeTruthy();
+    expect(screen.getByLabelText("Hashtags")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Continue" })).toHaveLength(1);
+
+    // ONE Continue — there is no "Add hashtags" screen in between any more.
+    await user.click(continueButton());
+    expect(stepHeading()).toBe("Where should it post?");
+  });
+
+  it("the whole Plan flow is five screens, and hashtags is not one of them", async () => {
+    const user = userEvent.setup();
+    renderComposer(TWO);
+    await choosePath(user, "Plan");
+    const seen: string[] = [];
+    await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
+    for (let i = 0; i < 4; i++) {
+      seen.push(stepHeading()!);
+      if (i === 3) {
+        // platforms blocks until an account is picked
+        await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
+      }
+      await user.click(continueButton());
+    }
+    seen.push(stepHeading()!);
+    expect(seen).toEqual([
+      "Which campaign is this for?",
+      "Start from a reference",
+      "What does this post say?",
+      "Where should it post?",
+      "When should it go out?",
+    ]);
+    expect(seen).not.toContain("Add hashtags");
+  });
+});
+
+describe("the platforms step keeps the accounts and loses the campaign control", () => {
+  it("lists the chosen campaign's accounts and offers no campaign picker", async () => {
+    const user = userEvent.setup();
+    renderComposer(TWO);
+    await choosePath(user, "Plan");
+    await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
+    await user.click(continueButton()); // → reference
+    await user.click(continueButton()); // → caption
+    await user.click(continueButton()); // → platforms
+
+    expect(stepHeading()).toBe("Where should it post?");
+    expect(screen.getByRole("button", { name: /@sunnyhaul/ })).toBeTruthy();
+    // The control that used to live here.
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "Campaign" })).toBeNull();
+    expect(screen.queryByLabelText("Campaign")).toBeNull();
+  });
+
+  it("scopes the account list to the campaign picked in step ①", async () => {
+    const user = userEvent.setup();
+    renderComposer(TWO);
+    await choosePath(user, "Plan");
+    await user.click(screen.getByRole("radio", { name: /Northbound Coffee/ }));
+    await user.click(continueButton());
+    await user.click(continueButton());
+    await user.click(continueButton());
+
+    expect(screen.getByRole("button", { name: /@north\.bound/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /@sunnyhaul/ })).toBeNull();
+  });
+});
+
+describe("campaign default hashtags still seed, and still never overwrite typing", () => {
+  async function toCaptionStep(
+    user: ReturnType<typeof userEvent.setup>,
+    campaignName: RegExp,
+  ) {
+    await choosePath(user, "Plan");
+    await user.click(screen.getByRole("radio", { name: campaignName }));
+    await user.click(continueButton()); // → reference
+    await user.click(continueButton()); // → caption
+  }
+
+  it("seeds from the campaign chosen in step ①", async () => {
+    const user = userEvent.setup();
+    renderComposer(TWO);
+    await toCaptionStep(user, /Glow Skincare/);
+    expect(
+      (screen.getByLabelText("Hashtags") as HTMLInputElement).value,
+    ).toBe("#glowskincare #grwm");
+  });
+
+  it("NEVER overwrites hashtags the user typed, even when the campaign changes", async () => {
+    const user = userEvent.setup();
+    renderComposer(TWO);
+    await toCaptionStep(user, /Glow Skincare/);
+
+    const box = screen.getByLabelText("Hashtags") as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "#mine #only" } });
+
+    // Back to step ① and switch campaigns — the seeding effect re-runs.
+    await user.click(screen.getByRole("button", { name: /Back/ })); // → reference
+    await user.click(screen.getByRole("button", { name: /Back/ })); // → campaign
+    await user.click(screen.getByRole("radio", { name: /Northbound Coffee/ }));
+    await user.click(continueButton());
+    await user.click(continueButton());
+
+    expect(
+      (screen.getByLabelText("Hashtags") as HTMLInputElement).value,
+    ).toBe("#mine #only");
+  });
+
+  it("seeds the NEXT post of the session too, after a successful schedule", async () => {
+    // `campaignId` deliberately survives the reset, so the seeding effect
+    // cannot re-fire (its only dep is the campaign, which did not change).
+    // Blanking the box on reset is what used to make post #2 publish with no
+    // hashtags at all.
+    const user = userEvent.setup();
+    renderComposer(TWO);
+    await choosePath(user, "Plan");
+    await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
+    await user.click(continueButton()); // → reference
+    await user.click(continueButton()); // → caption
+    await user.click(continueButton()); // → platforms
+    await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
+    await user.click(continueButton()); // → schedule
+    await user.click(screen.getByRole("button", { name: "Schedule it" }));
+
+    // Back at the fork — one full pass done.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "What are you making?" }),
+      ).toBeTruthy(),
+    );
+
+    await choosePath(user, "Plan");
+    await user.click(continueButton()); // campaign is remembered → reference
+    await user.click(continueButton()); // → caption
+    expect(
+      (screen.getByLabelText("Hashtags") as HTMLInputElement).value,
+    ).toBe("#glowskincare #grwm");
+  });
+
+  it("re-seeds an UNTOUCHED box when the campaign changes — including down to empty", async () => {
+    const user = userEvent.setup();
+    renderComposer(TWO);
+    await toCaptionStep(user, /Glow Skincare/);
+    expect(
+      (screen.getByLabelText("Hashtags") as HTMLInputElement).value,
+    ).toBe("#glowskincare #grwm");
+
+    await user.click(screen.getByRole("button", { name: /Back/ }));
+    await user.click(screen.getByRole("button", { name: /Back/ }));
+    // Northbound has no defaults — leaving Glow's tags behind would silently
+    // publish the wrong campaign's hashtags.
+    await user.click(screen.getByRole("radio", { name: /Northbound Coffee/ }));
+    await user.click(continueButton());
+    await user.click(continueButton());
+
+    expect((screen.getByLabelText("Hashtags") as HTMLInputElement).value).toBe("");
+  });
+});
+
+describe("the draft row is minted with a campaign now that one is always chosen first", () => {
+  it("POSTs /api/posts/draft carrying the campaignId", async () => {
+    const user = userEvent.setup();
+    renderComposer(TWO);
+    await choosePath(user, "Post");
+    await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
+    await user.click(continueButton()); // → video
+
+    const input = document.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement;
+    const file = new File(["x"], "grwm.webm", { type: "video/webm" });
+    fireEvent.change(input, { target: { files: [file] } });
+
+    await waitFor(() => {
+      const calls = (globalThis.fetch as unknown as { mock: { calls: unknown[][] } })
+        .mock.calls;
+      const draft = calls.find((c) => String(c[0]).includes("/api/posts/draft"));
+      expect(draft).toBeTruthy();
+      expect(String((draft![1] as RequestInit).body)).toContain("camp-glow");
+    });
+  });
+});

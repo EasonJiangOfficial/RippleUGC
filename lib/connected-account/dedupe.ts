@@ -112,10 +112,15 @@ export async function dedupeConnectedAccounts(
 
     // Re-settle every post that lost a target above. On `tx` so it commits
     // with the merge; events are emitted by the caller after commit.
+    // `runOutcomeEffects: false` — that helper uses the SHARED prisma client,
+    // so from inside this transaction it would read uncommitted rows and could
+    // email about a merge that then rolls back. A dedupe merge is also not a
+    // publish: nothing went live here, a duplicate row was collapsed.
     for (const spId of shrunkPostIds) {
       const outcome = await recomputeScheduledPostStatusAfterRecovery(spId, {
         db: tx,
         emitEvent: false,
+        runOutcomeEffects: false,
       }).catch(() => null);
       if (outcome) recomputedPosts.push(outcome);
     }

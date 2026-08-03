@@ -261,6 +261,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/campaigns/[id]/inspiration/[sourceId]/retry/route.ts": "mutation-only (middleware-blocked)", // POST-only re-enqueue of an errored source; no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/campaigns/[id]/inspiration/[sourceId]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/campaigns/[id]/inspiration/[sourceId]/scrape/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/campaigns/[id]/inspiration/niche-videos/route.ts": "no-account-data", // library TrendVideo/PublicCreatorVideo rows in the campaign's niche; no connected-account identity. Same tenant guard as the sibling inspiration GET (ownership + sessionControlsCampaign).
   "app/api/campaigns/[id]/inspiration/route.ts": "no-account-data", // inspiration sources on the campaign; no connected-account identity
   "app/api/campaigns/[id]/inspiration/scrape-all/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/campaigns/[id]/leaderboard/route.ts": "scoped-by-relation", // single-campaign guard (sessionControlsCampaign) + participant existence check

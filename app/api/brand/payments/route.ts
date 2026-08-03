@@ -5,7 +5,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
-import { requireBrandSession } from "@/lib/brand-auth";
+import { requireBrandManager } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
 import { blockIfCommunityOrg } from "@/lib/community";
@@ -50,10 +50,12 @@ const createPaymentSchema = z.object({
 // ─── GET ─────────────────────────────────────────────────────────────────────
 
 export async function GET(_req: NextRequest) {
-  // READ: any team member (owner OR manager) of the brand may list payments.
+  // READ: a TRUE owner or manager of the brand may list payments (C1 —
+  // requireBrandManager re-reads the acting user's BrandTeamMember.role, so a
+  // staff-only EDITOR/HEAD_EDITOR/VA seat can never read the money ledger).
   // The query is scoped to the resolved brandId — NOT the caller's userId
   // (a team member's own id would match zero Payment rows).
-  const brand = await requireBrandSession();
+  const brand = await requireBrandManager();
   if (brand.error) return brand.error;
 
   const payments = await prisma.payment.findMany({
@@ -111,10 +113,10 @@ export async function GET(_req: NextRequest) {
 // ─── POST ────────────────────────────────────────────────────────────────────
 
 export async function POST(req: NextRequest) {
-  // MUTATE: owner OR manager may record a payment (platform convention for
-  // brand mutations — mirrors the requireBrandSession routes like
-  // posts/[id]/match). All writes are keyed on the resolved brandId.
-  const brand = await requireBrandSession();
+  // MUTATE: a TRUE owner or manager may record a payment (C1 — see the GET
+  // above; this creates a money row). All writes are keyed on the resolved
+  // brandId.
+  const brand = await requireBrandManager();
   if (brand.error) return brand.error;
   const brandId = brand.brandId;
 

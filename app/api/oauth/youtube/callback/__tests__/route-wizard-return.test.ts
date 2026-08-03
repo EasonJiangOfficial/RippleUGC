@@ -99,6 +99,7 @@ vi.stubEnv("GOOGLE_CLIENT_SECRET", "test-secret");
 import { GET } from "@/app/api/oauth/youtube/callback/route";
 import { findConflictingClaim } from "@/lib/connected-account/claim-guard";
 import { recordFingerprintAndEnforce } from "@/lib/connected-account/trial-fingerprint";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 const WIZARD_COOKIE = "/campaigns/join?master=abc";
 
@@ -169,7 +170,7 @@ describe("GET /api/oauth/youtube/callback — wizard-return matrix (NEW-2)", () 
     const body = await res.text();
     expect(body).toContain("/campaigns/join?master=abc");
     expect(body).toContain("error=provider_mismatch");
-    expect(body).not.toContain("/accounts?error");
+    expect(body).not.toContain(`${ACCOUNTS_SURFACE_PATH}&error`);
   });
 
   it("invalid-state returns to the WIZARD WITH the error param", async () => {
@@ -247,7 +248,7 @@ describe("GET /api/oauth/youtube/callback — wizard-return matrix (NEW-2)", () 
     expect(body).toContain("/campaigns/join?master=abc");
     expect(body).toContain("success=youtube");
     expect(body).toContain("notice=trial_recycled");
-    expect(body).not.toContain("/accounts?success");
+    expect(body).not.toContain(`${ACCOUNTS_SURFACE_PATH}&success`);
   });
 
   it("a MALICIOUS wizard_return cookie is REJECTED → failure lands on /accounts", async () => {
@@ -259,7 +260,7 @@ describe("GET /api/oauth/youtube/callback — wizard-return matrix (NEW-2)", () 
       ),
     );
     const body = await res.text();
-    expect(body).toContain("/accounts?error=youtube_denied");
+    expect(body).toContain(`${ACCOUNTS_SURFACE_PATH}&error=youtube_denied`);
     expect(body).not.toContain("evil.com");
   });
 });

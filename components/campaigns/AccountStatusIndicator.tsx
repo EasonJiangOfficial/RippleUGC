@@ -24,7 +24,7 @@ interface AccountStatusIndicatorProps {
  * component the page renders instead of a copy that could drift.
  *
  * The label itself comes from `reconnectBadgeLabel` (lib/posts/needs-reauth.ts)
- * — the SAME helper app/accounts/page.tsx uses — so the two surfaces can never
+ * — the SAME helper components/accounts/AccountsContent.tsx uses — so the two surfaces can never
  * disagree about the same account again (the bug this component fixes: PR
  * #1113 taught the accounts page to say "Needs Reconnect" for a flagged
  * POST_FOR_ME account vs "Token Expired" for a real direct-provider expiry,

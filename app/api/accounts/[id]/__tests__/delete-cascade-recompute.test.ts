@@ -24,6 +24,7 @@ import { NextRequest } from "next/server";
 const mocks = vi.hoisted(() => ({
   requireSession: vi.fn(),
   publishPostEvent: vi.fn(),
+  runPublishOutcomeEffects: vi.fn(),
   prisma: {
     connectedAccount: { findFirst: vi.fn(), delete: vi.fn() },
     unifiedVideoLink: { findMany: vi.fn(), count: vi.fn() },
@@ -41,6 +42,13 @@ vi.mock("@/lib/session", () => ({
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/redis-pubsub", () => ({
   publishPostEvent: (...a: unknown[]) => mocks.publishPostEvent(...a),
+}));
+// The creator-facing settlement effects (auto-link + email + notification) that
+// the WORKER's recompute runs. This route deliberately opts out — see the
+// `runOutcomeEffects: false` assertion at the bottom of this file.
+vi.mock("@/lib/posts/publish-outcome-effects", () => ({
+  runPublishOutcomeEffects: (...a: unknown[]) =>
+    mocks.runPublishOutcomeEffects(...a),
 }));
 vi.mock("@/lib/brand-inspiration", () => ({
   removeCreatorFromBrandInspiration: vi.fn().mockResolvedValue(undefined),
@@ -170,5 +178,24 @@ describe("DELETE /api/accounts/[id] — post status after the target cascade", (
 
     expect(tx().scheduledPost.update).not.toHaveBeenCalled();
     expect(mocks.publishPostEvent).not.toHaveBeenCalled();
+  });
+
+  it("does NOT run the creator-facing settlement effects from inside the transaction", async () => {
+    // `runPublishOutcomeEffects` is the recompute's DEFAULT-ON tail (bug C8)
+    // and it talks to the SHARED prisma client — from inside this open
+    // transaction it would read uncommitted rows and could email about a
+    // settlement that still rolls back. It is also the wrong message: the
+    // surviving targets went live long ago and one account delete can settle
+    // many posts, so "your post published successfully" x N would be noise
+    // about an action the user just performed by hand.
+    survivingTargets = {
+      [POST_SURVIVING]: [{ status: "PUBLISHED" }, { status: "PUBLISHED" }],
+      [POST_EMPTIED]: [],
+    };
+
+    await DELETE(new NextRequest(`http://localhost/api/accounts/${ACCOUNT}`, { method: "DELETE" }), params());
+
+    expect(tx().scheduledPost.update).toHaveBeenCalled();
+    expect(mocks.runPublishOutcomeEffects).not.toHaveBeenCalled();
   });
 });

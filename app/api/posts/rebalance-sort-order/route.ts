@@ -19,6 +19,24 @@
  *   - The write is wrapped in a single transaction so partial failure
  *     can't leave the section half-rebalanced.
  *
+ * ── Why the batch floor is 1, not 2 ──────────────────────────────────────
+ * The floor used to be 2, on the reasoning that "you can't compress a
+ * one-row section". That is true of the GROUPED planner, where sections
+ * render independently and only within-section order is ever compared — a
+ * lone row has no sibling to be ordered against, so its rank is unobservable.
+ *
+ * It is false of the FLAT (default) planner view, which sorts one list
+ * GLOBALLY by `sortOrder DESC` (lib/planner/post-sort.ts). There a row that
+ * happens to be alone in its (phase, campaign) is still compared against
+ * every other row on screen, so it needs a persisted rank exactly like any
+ * other. Rejecting its batch left the new rank in client state only, and the
+ * next /api/posts poll (15s) snapped the row back to its stale server
+ * `sortOrder` — it visibly jumped to an arbitrary slot.
+ *
+ * Nothing else relaxes: ownership, the same-section invariant, the
+ * cover-the-whole-section check, duplicate rejection and the rate limit all
+ * apply to a 1-row batch identically.
+ *
  * Response: `{ success: true, count }` on 200.
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -40,9 +58,10 @@ const bodySchema = z.object({
         sortOrder: z.number().int().min(1).max(2_000_000_000),
       }),
     )
-    // Single-item or empty rebalances are nonsense — the math collapses
-    // a section, so it must have at least 2 rows to compress.
-    .min(2)
+    // A single-row batch IS meaningful — see the "why 1, not 2" note in the
+    // module docblock. Empty batches are still rejected: there is nothing to
+    // write, and an empty `VALUES ()` list would not be valid SQL.
+    .min(1)
     .max(500),
 });
 

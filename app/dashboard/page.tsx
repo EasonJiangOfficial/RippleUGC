@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { Card } from "@/components/shadcn/card";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Confetti } from "@/components/ui/Confetti";
@@ -278,7 +279,7 @@ function InstagramInsightsWidget() {
           <p className="text-xs text-themed-dim text-center">
             Connect an Instagram Business account to see reach, engagement, and follower stats here.
           </p>
-          <Link href="/accounts">
+          <Link href={ACCOUNTS_SURFACE_PATH}>
             <Button variant="primary" size="sm">
               Connect Instagram
             </Button>

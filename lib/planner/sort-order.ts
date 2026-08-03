@@ -29,6 +29,8 @@
  *     rebalance after the optimistic move lands.
  */
 
+import { sortPostsForMode } from "./post-sort";
+
 /** Default gap between siblings on a fresh rebalance. */
 export const REBALANCE_STEP = 10_000;
 
@@ -213,6 +215,134 @@ export interface CustomOrderSeed<P extends string> {
 }
 
 /**
+ * Turn ONE globally-ordered run of rows into globally-monotonic sortOrders,
+ * bucketed by (phase, campaignId) for persistence.
+ *
+ * This is the shared primitive behind BOTH flat-view writes — the drag-start
+ * seed (`buildFlatCustomOrderSeed`) and the post-drop rebalance. The flat view
+ * sorts GLOBALLY by `sortOrder DESC`, so any re-stamp has to be a single
+ * descending run across the whole list; per-section arithmetic
+ * (`(n-i)*REBALANCE_STEP` applied to each section separately, as
+ * `buildCustomOrderSeed` and a plain `rebalanceSortOrders(sectionRows)` do)
+ * hands two sections IDENTICAL rank sets, which tie and interleave.
+ *
+ * Persistence still happens per (phase, campaign) because that is the shape
+ * `/api/posts/rebalance-sort-order` accepts. That stays valid because a
+ * globally descending sequence is ALSO descending within every subset of
+ * itself — each bucket receives its rows in the right relative order, only the
+ * absolute numbers differ from what a per-section stamp would produce.
+ *
+ * EVERY bucket is returned, including one-row buckets: in a flat list a lone
+ * row in its campaign is still globally comparable, so it needs a persisted
+ * rank like any other. (The endpoint accepts a single-row batch for exactly
+ * this reason — see its `sortOrders` schema.)
+ *
+ * Pure. `ordered` must already be in the on-screen order, top row first.
+ */
+export function buildGlobalRebalancePlan<P extends string>(
+  ordered: ReadonlyArray<{
+    readonly id: string;
+    readonly phase: P;
+    readonly campaignId: string | null;
+  }>,
+): CustomOrderSeed<P> {
+  if (ordered.length === 0) return { byId: new Map(), sections: [] };
+
+  // ONE descending run over the whole list, so `sortOrder DESC` reproduces
+  // exactly what is on screen.
+  const reseeded = rebalanceSortOrders(
+    ordered.map((o) => ({ id: o.id, sortOrder: 0 })),
+  );
+  const byId = new Map<string, number>();
+  for (const r of reseeded) byId.set(r.id, r.sortOrder);
+
+  // Re-bucket into (phase, campaign) sections for persistence, preserving the
+  // global ranks. Still descending inside each bucket — see docblock.
+  const buckets = new Map<string, SeededSection<P>>();
+  for (const o of ordered) {
+    // "\u0000" as the delimiter, written as an ESCAPE not a raw byte: a raw
+    // NUL makes grep skip the file and git call it binary (guarded by
+    // lib/__tests__/no-nul-bytes-in-source.test.ts). It cannot occur inside a
+    // phase name or a cuid, so `phase + campaignId` can never collide.
+    const key = `${o.phase}\u0000${o.campaignId ?? ""}`;
+    let section = buckets.get(key);
+    if (!section) {
+      section = { phase: o.phase, campaignId: o.campaignId, rows: [] };
+      buckets.set(key, section);
+    }
+    section.rows.push({ id: o.id, sortOrder: byId.get(o.id)! });
+  }
+
+  return { byId, sections: Array.from(buckets.values()) };
+}
+
+/** One live planner row as the FLAT view sees it. */
+export interface FlatLiveRow<P extends string> {
+  readonly id: string;
+  readonly phase: P;
+  readonly campaignId: string | null;
+  /** Used only as the display tiebreak, exactly as `sortPostsForMode` does. */
+  readonly scheduledAt?: string | null;
+  readonly sortOrder: number;
+}
+
+/**
+ * The FLAT-view drop rebalance: what to write after a drop whose midpoint math
+ * came back `needsRebalance`.
+ *
+ * The grouped path re-stamps ONE section with `(n-i)*REBALANCE_STEP`
+ * ({@link rebalanceSortOrders}). Doing that in the flat view re-introduces the
+ * cross-section rank collisions that {@link buildFlatCustomOrderSeed} exists to
+ * prevent — two sections get the same numbers, the global `sortOrder DESC` sort
+ * ties, and the list re-scrambles a beat after the drop landed. So the flat
+ * rebalance is derived across the WHOLE list.
+ *
+ * `live` is every real row currently in client state (the dragged row already
+ * carrying its optimistic post-drop `sortOrder`). The order is taken from
+ * `sortPostsForMode(live, "custom")` — literally what renders the flat list —
+ * with the dragged row lifted out and re-inserted immediately ABOVE `overId`.
+ * That is INTENT order rather than sortOrder order on purpose: a `gap<=1` drop
+ * can produce a DUPLICATE rank whose sorted position is ambiguous, and a stable
+ * sort would then preserve the pre-drop order and re-code the wrong sequence
+ * (Codex pass-2 P1.A, applied globally instead of per-section).
+ *
+ * Returns `{ byId, sections }` like the seeds do: `byId` for the optimistic
+ * local write, `sections` for the per-(phase, campaign) POSTs.
+ *
+ * Pure. Returns an empty plan when `draggedId` is not in `live`.
+ */
+export function buildFlatDropRebalancePlan<P extends string>(
+  live: ReadonlyArray<FlatLiveRow<P>>,
+  draggedId: string,
+  overId: string,
+): CustomOrderSeed<P> {
+  const dragged = live.find((r) => r.id === draggedId);
+  if (!dragged) return { byId: new Map(), sections: [] };
+
+  const displayedOrder = sortPostsForMode(live, "custom");
+  const withoutDragged = displayedOrder.filter((r) => r.id !== draggedId);
+  const overIndex = withoutDragged.findIndex((r) => r.id === overId);
+  // overId missing (raced out of the list) → treat the drop as "to the top",
+  // matching the neighbour math's own head fallback rather than dropping the
+  // rebalance entirely.
+  const insertAt = overIndex < 0 ? 0 : overIndex;
+
+  const intentOrdered = [
+    ...withoutDragged.slice(0, insertAt),
+    dragged,
+    ...withoutDragged.slice(insertAt),
+  ];
+
+  return buildGlobalRebalancePlan(
+    intentOrdered.map((r) => ({
+      id: r.id,
+      phase: r.phase,
+      campaignId: r.campaignId,
+    })),
+  );
+}
+
+/**
  * Seed the manual ("custom") sortOrder from the order the user is CURRENTLY
  * looking at, so flipping a date sort → custom produces NO visual jump.
  *
@@ -229,6 +359,69 @@ export interface CustomOrderSeed<P extends string> {
  * @param displayed sections in the EXACT order they are shown on screen
  * @param isPlaceholder predicate marking synthetic backlog/placeholder rows
  */
+/**
+ * The FLAT-view seed. Same job as `buildCustomOrderSeed`, different arithmetic,
+ * and the difference is load-bearing.
+ *
+ * ── WHY THIS EXISTS ────────────────────────────────────────────────────────
+ * `buildCustomOrderSeed` re-stamps each (phase, campaign) section INDEPENDENTLY,
+ * so two sections both get `(n-i)*10000` and their ranks COLLIDE. That is
+ * correct in the grouped view, where sections are rendered separately and only
+ * within-section order is ever compared. It is wrong in the flat view, which
+ * sorts GLOBALLY by `sortOrder DESC` (`post-sort.ts`): the colliding ranks tie
+ * and interleave, so merely GRABBING a row — before any drop — visibly
+ * scrambled the list:
+ *
+ *   displayed:      B3 B2 B1 A3 A2 A1
+ *   per-section:    A3=30000 A2=20000 A1=10000  B3=30000 B2=20000 B1=10000
+ *   global sort →   A3 B3 A2 B2 A1 B1        ← not what was on screen
+ *
+ * One global descending run fixes it, and — this is why persistence still
+ * works — a globally descending sequence is ALSO descending within every
+ * subset of itself. So each (phase, campaign) section still receives rows in
+ * the correct relative order and can be persisted exactly as before; only the
+ * absolute numbers differ.
+ *
+ * Sections of one row ARE persisted here, unlike the grouped seed. They used to
+ * be filtered out because `/api/posts/rebalance-sort-order` rejected batches of
+ * fewer than 2 ids — reasoning that holds for the grouped model and fails for
+ * the flat one. A lone row in its campaign is globally comparable in a flat
+ * list, so a rank that lives only in client `byId` is erased by the next
+ * /api/posts poll (15s) and the row visibly jumps to an arbitrary slot. The
+ * endpoint now accepts a single-row batch; see {@link buildGlobalRebalancePlan}.
+ */
+export function buildFlatCustomOrderSeed<P extends string>(
+  displayed: ReadonlyArray<{
+    readonly phase: P;
+    readonly brandGroups: ReadonlyArray<{
+      readonly posts: ReadonlyArray<{
+        readonly id: string;
+        readonly campaignId?: string | null;
+      }>;
+    }>;
+  }>,
+  isPlaceholder: (id: string) => boolean,
+): CustomOrderSeed<P> {
+  // 1. Collect every real row in DISPLAY order, remembering its section.
+  const ordered: { id: string; phase: P; campaignId: string | null }[] = [];
+  for (const phaseGroup of displayed) {
+    for (const brand of phaseGroup.brandGroups) {
+      for (const post of brand.posts) {
+        if (isPlaceholder(post.id)) continue;
+        ordered.push({
+          id: post.id,
+          phase: phaseGroup.phase,
+          campaignId: post.campaignId ?? null,
+        });
+      }
+    }
+  }
+  // 2. ONE descending run over the whole list plus per-(phase, campaign)
+  //    buckets, so `sortOrder DESC` reproduces exactly what is on screen and
+  //    EVERY row — including a lone row in its campaign — is persisted.
+  return buildGlobalRebalancePlan(ordered);
+}
+
 export function buildCustomOrderSeed<P extends string>(
   displayed: ReadonlyArray<{
     readonly phase: P;

@@ -26,7 +26,7 @@ const mocks = vi.hoisted(() => ({
   guard: vi.fn(),
   requireSession: vi.fn(),
   requireCommunityLeader: vi.fn(),
-  requireBrandSession: vi.fn(),
+  requireBrandManager: vi.fn(),
   requireBrandOwner: vi.fn(),
   startImpersonation: vi.fn(),
   prisma: { user: { findUnique: vi.fn(), delete: vi.fn() } },
@@ -72,7 +72,7 @@ vi.mock("@/lib/community", () => ({
   startImpersonation: (...args: unknown[]) => mocks.startImpersonation(...args),
 }));
 vi.mock("@/lib/brand-auth", () => ({
-  requireBrandSession: () => mocks.requireBrandSession(),
+  requireBrandManager: () => mocks.requireBrandManager(),
   requireBrandOwner: () => mocks.requireBrandOwner(),
 }));
 
@@ -197,7 +197,7 @@ describe("guardrails · blocked while impersonating (guard → 403)", () => {
       ctx("c-1"),
     );
     await expectGuard403(res);
-    expect(mocks.requireBrandSession).not.toHaveBeenCalled();
+    expect(mocks.requireBrandManager).not.toHaveBeenCalled();
     expect(mocks.startImpersonation).not.toHaveBeenCalled();
   });
 });
@@ -288,7 +288,7 @@ describe("guardrails · normal users proceed (guard → null)", () => {
 
   it("brand View-as proceeds to its brand-session guard", async () => {
     const forbidden = NextResponse.json({ error: "brand only" }, { status: 403 });
-    mocks.requireBrandSession.mockResolvedValue({
+    mocks.requireBrandManager.mockResolvedValue({
       userId: null,
       brandId: null,
       teamRole: null,
@@ -298,6 +298,6 @@ describe("guardrails · normal users proceed (guard → null)", () => {
       jsonReq("/api/brand/impersonate/c-1", "POST"),
       ctx("c-1"),
     );
-    expect(res).toBe(forbidden); // past the guard, into requireBrandSession
+    expect(res).toBe(forbidden); // past the guard, into requireBrandManager
   });
 });

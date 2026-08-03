@@ -458,12 +458,53 @@ export async function listInspirationVideos(
   return listRecent(limit, decoded, filter);
 }
 
-// ─── Recent mode (tabs: all / public_creator) ────────────────────────────────
+/**
+ * The picker's "Niche" tab — the same newest-first, creator-diversified
+ * listing "All" serves, narrowed to ONE niche.
+ *
+ * "In this niche" is NOT a new definition. It is the pair of columns the
+ * codebase already treats as a video's niche, and the exact pair
+ * `loadNicheViralPoolVideos` (lib/ultra/script-drop.ts) reads when it builds a
+ * niche-scoped viral pool for script drops:
+ *
+ *   * `TrendVideo.nicheId`               — the niche-wide discovered corpus is
+ *                                          ingested per-niche, so the column
+ *                                          is on the row itself.
+ *   * `PublicCreator.popularNicheId`     — creator-scoped rows inherit their
+ *                                          creator's niche.
+ *
+ * READ-ONLY, deliberately. Nothing on this path writes `popularNicheId`, so a
+ * niche a human set by hand (`hasManuallySetNiche`,
+ * lib/inspiration/niche-provenance.ts) cannot be clobbered by browsing.
+ *
+ * A separate entry point rather than a `nicheId` option on
+ * `listInspirationVideos` so the "All" and "Trending" tabs keep calling a
+ * function whose behaviour is literally unchanged — the niche scope can never
+ * leak into them by a defaulted argument.
+ */
+export async function listNicheInspirationVideos(options: {
+  readonly nicheId: string;
+  readonly cursor?: string | null;
+  readonly limit?: number;
+}): Promise<InspirationVideoListPage> {
+  return listRecent(
+    clampLimit(options.limit),
+    decodeCursor(options.cursor),
+    "all",
+    options.nicheId,
+  );
+}
+
+// ─── Recent mode (tabs: all / public_creator / niche) ────────────────────────
 
 async function listRecent(
   limit: number,
   decoded: DecodedCursor | null,
   filter: "all" | "public_creator",
+  /** Non-null ⇒ scope both source tables to one niche (see
+   *  `listNicheInspirationVideos`). Null ⇒ the unscoped listing, byte-identical
+   *  to what "All" has always returned. */
+  nicheId: string | null = null,
 ): Promise<InspirationVideoListPage> {
   const windowSize = diversityWindowSize(limit);
   // A trending cursor pasted into a recent request is meaningless — start over
@@ -514,10 +555,19 @@ async function listRecent(
   // (b) read off its first row as the next boundary.
   const overFetch = windowSize + 1;
 
+  // Niche scope. Empty objects when unscoped, so the spread below produces the
+  // EXACT where clause the unscoped listing has always sent.
+  const trendNicheWhere = nicheId ? { nicheId } : {};
+  const pcvNicheWhere = nicheId ? { creator: { popularNicheId: nicheId } } : {};
+
   const [trendRows, pcvRows] = await Promise.all([
     wantTrend
       ? prisma.trendVideo.findMany({
-          where: { ...buildWhere("TREND_VIDEO"), ...ALIVE_THUMBNAIL_WHERE },
+          where: {
+            ...buildWhere("TREND_VIDEO"),
+            ...ALIVE_THUMBNAIL_WHERE,
+            ...trendNicheWhere,
+          },
           orderBy: [{ createdAt: "desc" }, { id: "desc" }],
           take: overFetch,
           select: TREND_SELECT,
@@ -528,6 +578,7 @@ async function listRecent(
           where: {
             ...buildWhere("PUBLIC_CREATOR_VIDEO"),
             ...ALIVE_THUMBNAIL_WHERE,
+            ...pcvNicheWhere,
           },
           orderBy: [{ createdAt: "desc" }, { id: "desc" }],
           take: overFetch,

@@ -70,7 +70,7 @@ test.describe("YouTube — accounts page", () => {
   });
 
   test("accounts page shows Connect YouTube button", async ({ page }) => {
-    await navigateTo(page, "/accounts");
+    await navigateTo(page, "/posts/create?accounts=1");
 
     // The button carries data-tutorial="connect-youtube"
     const connectBtn = page.locator('[data-tutorial="connect-youtube"]');
@@ -81,7 +81,7 @@ test.describe("YouTube — accounts page", () => {
   test("Connect YouTube button initiates redirect toward Google OAuth", async ({
     page,
   }) => {
-    await navigateTo(page, "/accounts");
+    await navigateTo(page, "/posts/create?accounts=1");
 
     // Intercept the navigation that the OAuth initiation route triggers.
     // The route redirects to accounts.google.com — we capture it before
@@ -119,7 +119,7 @@ test.describe("YouTube — accounts page", () => {
   test("OAuth initiation URL contains required YouTube scopes", async ({
     page,
   }) => {
-    await navigateTo(page, "/accounts");
+    await navigateTo(page, "/posts/create?accounts=1");
 
     let googleAuthUrl: URL | null = null;
 
@@ -168,7 +168,7 @@ test.describe("YouTube — callback route CSRF guard", () => {
     await page.waitForURL("**/dashboard", { timeout: 15_000 });
   });
 
-  test("callback with invalid state redirects to /accounts?error=invalid_state", async ({
+  test("callback with invalid state redirects to the accounts modal with ?error=invalid_state", async ({
     page,
   }) => {
     // Stub external Google endpoints so the route doesn't fail on network
@@ -182,9 +182,10 @@ test.describe("YouTube — callback route CSRF guard", () => {
 
     // The popupCloseOrRedirect helper either redirects the page or renders
     // an HTML snippet that sets localStorage and redirects.  Either way we
-    // end up at /accounts?error=invalid_state (or an intermediate popup page).
+    // end up at the accounts modal with ?error=invalid_state (or an
+    // intermediate popup page).
     await page.waitForURL(
-      /\/accounts\?error=invalid_state|\/api\/oauth\/youtube\/callback/,
+      /accounts=1&error=invalid_state|\/api\/oauth\/youtube\/callback/,
       { timeout: 10_000 },
     );
 
@@ -197,7 +198,7 @@ test.describe("YouTube — callback route CSRF guard", () => {
     expect(hasError).toBe(true);
   });
 
-  test("callback with error param redirects to /accounts?error=youtube_denied", async ({
+  test("callback with error param redirects to the accounts modal with ?error=youtube_denied", async ({
     page,
   }) => {
     // Google denied — no code, error=access_denied
@@ -209,7 +210,7 @@ test.describe("YouTube — callback route CSRF guard", () => {
     // The nonce check fires first and returns invalid_state (before even
     // inspecting the error param) — both error values are acceptable here.
     await page.waitForURL(
-      /\/accounts\?error=(invalid_state|youtube_denied)|\/api\/oauth\/youtube\/callback/,
+      /accounts=1&error=(invalid_state|youtube_denied)|\/api\/oauth\/youtube\/callback/,
       { timeout: 10_000 },
     );
 
@@ -292,7 +293,7 @@ test.describe("YouTube — post creation target selection", () => {
     // when at least one account is connected.  With no YouTube account
     // seeded we verify the page itself renders the planner without error.
     await expect(
-      page.getByText("Post Planner").first(),
+      page.getByRole("heading", { name: "Auto Poster" }),
     ).toBeVisible({ timeout: 10_000 });
   });
 

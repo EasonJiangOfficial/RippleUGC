@@ -1,0 +1,236 @@
+/**
+ * Fixtures for the Auto Poster visual harness.
+ *
+ * Plain objects shaped like the real API responses — never a live query. Two
+ * worlds are modelled, because the redesign's empty states are SITUATIONAL and
+ * a screenshot of one proves nothing about the other:
+ *
+ *   - `POPULATED` — a set-up creator with campaigns, live accounts and a
+ *     planner spread across every date section including a big Posted archive.
+ *   - `FIRST_RUN` — nothing connected at all.
+ *   - `EMPTY_QUEUE` — set up, but zero posts.
+ */
+
+export interface HarnessWorld {
+  readonly campaigns: unknown[];
+  readonly posts: unknown[];
+  readonly plan: unknown;
+  readonly trending: unknown[];
+  /**
+   * `/api/accounts` (USER-scoped), when it must differ from the accounts
+   * reachable through `campaigns[].connectedAccounts`.
+   *
+   * Only the no-campaign world needs this, and it needs it structurally: the
+   * page's first-run gate reads THIS list, so a creator who connected an
+   * account through the accounts modal (which writes no campaignId) has an
+   * account and no campaign — the exact situation the composer's campaign
+   * step has to survive without becoming a dead end.
+   */
+  readonly accounts?: unknown[];
+}
+
+const NOW = Date.now();
+const hours = (n: number) => new Date(NOW + n * 3_600_000).toISOString();
+
+const ACCOUNTS = [
+  {
+    id: "acc-tiktok",
+    platform: "TIKTOK",
+    username: "sunnyhaul",
+    tokenExpiresAt: null,
+    provider: "POST_FOR_ME",
+  },
+  {
+    id: "acc-ig",
+    platform: "INSTAGRAM",
+    username: "sunny.haul",
+    tokenExpiresAt: null,
+    provider: "POST_FOR_ME",
+  },
+  {
+    id: "acc-yt",
+    platform: "YOUTUBE",
+    username: "SunnyHaul",
+    tokenExpiresAt: null,
+    provider: "YOUTUBE_DIRECT",
+  },
+];
+
+const CAMPAIGNS = [
+  {
+    id: "camp-glow",
+    name: "Glow Skincare",
+    color: "#8b5cf6",
+    dailyVideos: 2,
+    defaultHashtags: "#glowskincare #grwm",
+    connectedAccounts: ACCOUNTS,
+    requiredPlatforms: ["TIKTOK"],
+    brandId: "brand-glow",
+    brand: { id: "brand-glow", brandName: "Glow", orgType: "BRAND" },
+  },
+  {
+    id: "camp-north",
+    name: "Northbound Coffee",
+    color: "#0ea5e9",
+    dailyVideos: 1,
+    defaultHashtags: "#northbound",
+    connectedAccounts: [ACCOUNTS[0]],
+    requiredPlatforms: [],
+    brandId: "brand-north",
+    brand: { id: "brand-north", brandName: "Northbound", orgType: "BRAND" },
+  },
+];
+
+function post(
+  id: string,
+  over: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    id,
+    status: "SCHEDULED",
+    creativePhase: "NOT_STARTED",
+    editorState: "NOT_STARTED",
+    description: null,
+    scheduledAt: hours(6),
+    campaignId: "camp-glow",
+    video: null,
+    targets: [],
+    sortOrder: 1000,
+    reviewLink: null,
+    ...over,
+  };
+}
+
+const POSTS = [
+  post("p-1", {
+    description: "GRWM hook test — the 3-second cut",
+    scheduledAt: hours(5),
+    creativePhase: "NOT_STARTED",
+    sortOrder: 5000,
+    targets: [{ viewCount: null, connectedAccount: { platform: "TIKTOK" } }],
+  }),
+  post("p-2", {
+    description: "unboxing v2",
+    scheduledAt: hours(26),
+    creativePhase: "FILMING",
+    sortOrder: 4000,
+    video: { id: "v-2", filename: "unboxing-v2.mp4", thumbnailUrl: null },
+    targets: [
+      { viewCount: null, connectedAccount: { platform: "TIKTOK" } },
+      { viewCount: null, connectedAccount: { platform: "INSTAGRAM" } },
+    ],
+  }),
+  // No caption, no reference — this row exists to prove "(untitled)" is gone:
+  // it must render its FILENAME.
+  post("p-3", {
+    description: "",
+    scheduledAt: hours(30),
+    creativePhase: "EDITING",
+    sortOrder: 3000,
+    campaignId: "camp-north",
+    video: { id: "v-3", filename: "cold-brew_pour-shot.mp4", thumbnailUrl: null },
+  }),
+  post("p-4", {
+    description: "storytime draft",
+    scheduledAt: hours(74),
+    creativePhase: "NOT_STARTED",
+    sortOrder: 2000,
+  }),
+  post("p-5", {
+    description: "second latte pour",
+    scheduledAt: hours(120),
+    creativePhase: "FEEDBACK",
+    campaignId: "camp-north",
+    sortOrder: 1500,
+  }),
+  post("p-6", {
+    description: "december planning teaser",
+    scheduledAt: hours(24 * 40),
+    sortOrder: 1200,
+  }),
+  ...Array.from({ length: 12 }, (_, i) =>
+    post(`p-posted-${i}`, {
+      description: `published clip ${i + 1}`,
+      status: "PUBLISHED",
+      creativePhase: "POSTED",
+      scheduledAt: hours(-24 * (i + 1)),
+      sortOrder: 900 - i,
+      video: { id: `v-posted-${i}`, filename: `clip-${i}.mp4`, thumbnailUrl: null },
+      targets: [{ viewCount: 12_400, connectedAccount: { platform: "TIKTOK" } }],
+    }),
+  ),
+];
+
+const PLAN_UNLIMITED = {
+  isPro: true,
+  isUltra: false,
+  trial: { isTrialing: false },
+  uploads: { used: 3, limit: null, unlimited: true },
+};
+
+const TRENDING = [
+  { id: "t-1", caption: "The 3-second hook", creatorHandle: "hooklab", thumbnailUrl: null, source: "TREND" },
+  { id: "t-2", caption: "POV skincare", creatorHandle: "skinpov", thumbnailUrl: null, source: "TREND" },
+  { id: "t-3", caption: "Coffee ASMR", creatorHandle: "brewasmr", thumbnailUrl: null, source: "PUBLIC_CREATOR" },
+  { id: "t-4", caption: "Get ready with me", creatorHandle: "grwmdaily", thumbnailUrl: null, source: "TREND" },
+];
+
+export const POPULATED: HarnessWorld = {
+  campaigns: CAMPAIGNS,
+  posts: POSTS,
+  plan: PLAN_UNLIMITED,
+  trending: TRENDING,
+};
+
+/** No campaigns, therefore no accounts → the first-run checklist. */
+export const FIRST_RUN: HarnessWorld = {
+  campaigns: [],
+  posts: [],
+  plan: PLAN_UNLIMITED,
+  trending: TRENDING,
+};
+
+/** Set up, but nothing planned → the trending-inspiration strip. */
+export const EMPTY_QUEUE: HarnessWorld = {
+  campaigns: CAMPAIGNS,
+  posts: [],
+  plan: PLAN_UNLIMITED,
+  trending: TRENDING,
+};
+
+/**
+ * Exactly ONE campaign → the composer must NOT ask which one (owner,
+ * 2026-08-02: a mandatory first step offering a single option is friction).
+ * The campaign step is dropped and auto-applied instead, so this world is the
+ * evidence that the shortened flow still renders correctly — 4 dots, not 5.
+ */
+export const ONE_CAMPAIGN: HarnessWorld = {
+  campaigns: [CAMPAIGNS[0]],
+  posts: POSTS,
+  plan: PLAN_UNLIMITED,
+  trending: TRENDING,
+};
+
+/**
+ * An account but NO campaign — reachable in production, because connecting
+ * through the accounts modal writes no campaignId. A mandatory first step with
+ * nothing in it would be a dead end, so the step is dropped here too and the
+ * platforms step is what explains the fix.
+ */
+export const NO_CAMPAIGNS: HarnessWorld = {
+  campaigns: [],
+  posts: POSTS,
+  plan: PLAN_UNLIMITED,
+  trending: TRENDING,
+  accounts: [ACCOUNTS[0]],
+};
+
+export const HARNESS_WORLDS = {
+  populated: POPULATED,
+  firstRun: FIRST_RUN,
+  emptyQueue: EMPTY_QUEUE,
+  oneCampaign: ONE_CAMPAIGN,
+  noCampaigns: NO_CAMPAIGNS,
+} as const;
+
+export type HarnessWorldName = keyof typeof HARNESS_WORLDS;

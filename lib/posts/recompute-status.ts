@@ -21,22 +21,40 @@
  * (PARTIALLY_PUBLISHED is not editable) and DELETE 409s on the live-parent
  * guard. They are permanently stranded.
  *
- * So the recompute has to run at the moment the targets disappear. Extracted
- * here verbatim (same status ladder, same event payload) with two additions
- * the new callers need:
+ * So the recompute has to run at the moment the targets disappear.
+ *
+ * ── WHAT THE MOVE DID **NOT** CHANGE (bug C8) ────────────────────────────
+ *
+ * The body below is the worker's: `derivePublishStatus` decides the status (the
+ * SAME ladder the publish job uses — C8 was two copies of it disagreeing), the
+ * same realtime payload is published, and `runPublishOutcomeEffects` still runs
+ * at the end, because for a post whose last target was deferred to the
+ * reconciliation cron THIS is the tick that settles it and therefore the tick
+ * that owes the creator an email. Both are on by DEFAULT so the worker's plain
+ * `recompute…(postId)` call behaves exactly as its inline copy did.
+ *
+ * Two options exist purely for the new transactional callers:
  *   - `db`: run inside the caller's `$transaction` so the recompute commits
  *     atomically with the cascade that caused it.
- *   - `emitEvent: false` + a returned outcome, so a transactional caller can
- *     publish the realtime event AFTER the transaction commits instead of
- *     announcing a status that may still roll back.
+ *   - `emitEvent: false` / `runOutcomeEffects: false` + a returned outcome,
+ *     so a transactional caller neither announces a status that may still roll
+ *     back nor emails from inside an open transaction. Those callers emit the
+ *     returned outcome after commit via {@link emitRecomputedPostStatus}.
  *
- * No worker-specific dependencies: Prisma, `creativePhaseForPublishOutcome`
- * and `publishPostEvent` are all plain libs.
+ * `runOutcomeEffects: false` is also the RIGHT answer for the cascade paths on
+ * the merits: settling a months-old post because the user deleted an Instagram
+ * account is a data repair, not a publish, and one account delete can settle
+ * many posts — "your post published successfully" for each would be noise.
+ *
+ * No worker-specific dependencies: Prisma and the four lib helpers are all
+ * plain libs (the worker imports lib; lib never imports worker).
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { creativePhaseForPublishOutcome } from "@/lib/planner/publish-creative-phase";
 import { publishPostEvent } from "@/lib/redis-pubsub";
+import { derivePublishStatus } from "@/lib/posts/publish-summary";
+import { runPublishOutcomeEffects } from "@/lib/posts/publish-outcome-effects";
 import type { CreativePhase } from "@/lib/planner/creative-phase";
 
 /**
@@ -70,17 +88,32 @@ export interface RecomputeOptions {
    * returned outcome after commit.
    */
   emitEvent?: boolean;
+  /**
+   * Run the creator-facing settlement effects (auto-link + email +
+   * notification) via `runPublishOutcomeEffects`. Default `true` — bug C8's
+   * second half, and the worker's behaviour.
+   *
+   * Transactional callers MUST pass `false`: that helper talks to the SHARED
+   * prisma client, so from inside an open `$transaction` it would read rows the
+   * transaction has not committed and could email about a settlement that then
+   * rolls back.
+   */
+  runOutcomeEffects?: boolean;
 }
 
 /**
  * Settle `scheduledPostId` against its current PostTarget rows.
  *
  * Returns `null` — writing nothing — when the post is still in flight
- * (any target PUBLISHING/SCHEDULED) or has no targets at all. The
- * zero-target case is new: the old worker copy would have written FAILED,
- * but a post with no targets is either about to be deleted by the caller
- * (the accounts-delete path) or a shell the overdue sweep owns, and
- * stamping FAILED on it would be inventing an outcome from no evidence.
+ * (`derivePublishStatus` says PUBLISHING because some target is
+ * PUBLISHING/SCHEDULED) or has no targets at all. The zero-target case is the
+ * one deliberate departure from the worker's copy: `derivePublishStatus`'s
+ * defensive fallback would call an empty tally FAILED, but a post with no
+ * targets is either about to be deleted by the caller (the accounts-delete
+ * path does exactly that, one branch up) or a shell the overdue sweep owns,
+ * and stamping FAILED on it would be inventing an outcome from no evidence.
+ * The worker cron cannot reach it — it only recomputes posts a sweep just
+ * settled a target on.
  */
 export async function recomputeScheduledPostStatusAfterRecovery(
   scheduledPostId: string,
@@ -88,10 +121,13 @@ export async function recomputeScheduledPostStatusAfterRecovery(
 ): Promise<RecomputeOutcome | null> {
   const db = options.db ?? prisma;
   const emitEvent = options.emitEvent ?? true;
+  const runOutcomeEffects = options.runOutcomeEffects ?? true;
 
-  // Mirrors the worker's end-of-publish status logic so a stuck-target
-  // recovery — or a cascade that removed a target outright — moves the parent
-  // post out of PARTIALLY_PUBLISHED / FAILED once every target has settled.
+  // Shares `derivePublishStatus` with the worker's end-of-publish block so a
+  // stuck-target recovery — or a cascade that removed a target outright —
+  // moves the parent post out of PARTIALLY_PUBLISHED / FAILED / PUBLISHING
+  // once every target has settled, using EXACTLY the same ladder (bug C8 was
+  // the two copies disagreeing).
   const counts = await db.postTarget.groupBy({
     by: ["status"],
     where: { scheduledPostId },
@@ -101,23 +137,14 @@ export async function recomputeScheduledPostStatusAfterRecovery(
     counts.find((g) => g.status === s)?._count._all ?? 0;
   const total = counts.reduce((a, g) => a + g._count._all, 0);
   if (total === 0) return null; // nothing left to derive an outcome from
-  const published = countOf("PUBLISHED");
-  const failed = countOf("FAILED");
-  const cancelled = countOf("CANCELLED");
-  const unresolved = countOf("PUBLISHING") + countOf("SCHEDULED");
-  if (unresolved > 0) return null; // still in flight elsewhere — leave it
-
-  const notLive = total - published;
-  const finalStatus: RecomputedPostStatus =
-    published > 0
-      ? notLive > 0
-        ? "PARTIALLY_PUBLISHED"
-        : "PUBLISHED"
-      : failed > 0
-        ? "FAILED"
-        : cancelled > 0
-          ? "CANCELLED"
-          : "FAILED";
+  const finalStatus = derivePublishStatus({
+    total,
+    published: countOf("PUBLISHED"),
+    failed: countOf("FAILED"),
+    cancelled: countOf("CANCELLED"),
+    stillProcessing: countOf("PUBLISHING") + countOf("SCHEDULED"),
+  });
+  if (finalStatus === "PUBLISHING") return null; // still in flight elsewhere — leave it
 
   const creativePhase = creativePhaseForPublishOutcome(finalStatus);
 
@@ -136,6 +163,17 @@ export async function recomputeScheduledPostStatusAfterRecovery(
   };
 
   if (emitEvent) emitRecomputedPostStatus(outcome);
+
+  // Bug C8's second half: the publish job deliberately runs none of these while
+  // a target is still in flight, so without this a post that finished
+  // publishing via recovery got no success email and no notification — and,
+  // worse, a post whose LAST target the sweep resolved to FAILED was never
+  // reported failed at all. Idempotent (outbox messageKey +
+  // Notification.dedupeKey) and never throws.
+  if (runOutcomeEffects) {
+    await runPublishOutcomeEffects(scheduledPostId, finalStatus);
+  }
+
   return outcome;
 }
 

@@ -7,8 +7,9 @@ import { InspirationPickerTabsHarness } from "@/e2e/visual/harness-components/In
 
 /**
  * Visual-verification harness — the inspiration-picker's campaign-scoped tab
- * row ("This campaign" / All / Trending). Known risk: tab-row overflow at
- * 390px. See `e2e/visual/README.md`. Gated out of production builds.
+ * row ("This campaign" / Niche / All / Trending). Known risk: tab-row overflow
+ * at 390px, which is why this row is captured there specifically.
+ * See `e2e/visual/README.md`. Gated out of production builds.
  */
 export default function InspirationPickerTabsHarnessPage() {
   if (process.env.NODE_ENV === "production") notFound();

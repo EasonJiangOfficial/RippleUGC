@@ -68,7 +68,10 @@ vi.mock("@/components/engagement/BatchLinkCookiesModal", () => ({
   BatchLinkCookiesModal: () => null,
 }));
 
-import AccountsPage from "@/app/accounts/page";
+// The default export was dropped when this became a modal body rather
+// than a route (Auto Poster redesign, D5). Alias the NAMED export so the
+// rest of the file — which renders `<AccountsPage />` — is unchanged.
+import { AccountsContent as AccountsPage } from "@/components/accounts/AccountsContent";
 
 interface AccountFixture {
   id: string;

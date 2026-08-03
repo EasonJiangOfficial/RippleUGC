@@ -123,7 +123,6 @@ describe("Repo-wide guard — the retired loading idioms never come back", () =>
 
   const SPINNER_RENDER_ALLOWLIST = [
     "app/(dashboard)/referrals/page.tsx",
-    "app/accounts/page.tsx",
     "app/brand/balance/page.tsx",
     "app/brand/creators/[id]/page.tsx",
     "app/brand/payments/page.tsx",
@@ -138,7 +137,6 @@ describe("Repo-wide guard — the retired loading idioms never come back", () =>
     "app/community/warmup-qa/page.tsx",
     "app/editor/[creatorId]/page.tsx",
     "app/enable-creator/page.tsx",
-    "app/posts/create/page.tsx",
     "app/pricing/decide/page.tsx",
     "app/pricing/page.tsx",
     "app/reconcile/page.tsx",
@@ -155,6 +153,14 @@ describe("Repo-wide guard — the retired loading idioms never come back", () =>
     "components/brand/PaymentIntegrationsCard.tsx",
     "components/brand/PaymentsCreatorRoster.tsx",
     "components/brand/RequiredPlatformsCard.tsx",
+    // Auto Poster redesign: the two former page-level consumers MOVED
+    // rather than being retired — app/accounts/page.tsx became
+    // components/accounts/AccountsContent.tsx, and the Drive block that
+    // owned the <Spinner /> in app/posts/create/page.tsx became
+    // components/posts/DriveAutoPostSettings.tsx. The allowlist follows
+    // them so this guard keeps covering exactly the same render sites.
+    "components/accounts/AccountsContent.tsx",
+    "components/posts/DriveAutoPostSettings.tsx",
     "components/campaigns/wizard/JoinStepConnect.tsx",
     "components/charts/CreatorCadenceSection.tsx",
     "components/community/CommunityInviteCard.tsx",

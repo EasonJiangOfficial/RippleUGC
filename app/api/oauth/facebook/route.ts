@@ -40,6 +40,7 @@ import {
 } from "@/lib/oauth-webview";
 import { logOAuthFailure, logOAuthStart } from "@/lib/oauth-telemetry";
 import { recordConnectStart } from "@/lib/oauth-connect-start";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const { userId, error } = await requireSession();
@@ -83,7 +84,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       userId: userId!,
       platform: "FACEBOOK",
       campaignId,
-      returnUrl: campaignId ? `/campaigns/${campaignId}` : "/accounts",
+      returnUrl: campaignId ? `/campaigns/${campaignId}` : ACCOUNTS_SURFACE_PATH,
     });
     console.log(
       `[oauth/facebook] routing to provider=POST_FOR_ME user=${userId}`,
