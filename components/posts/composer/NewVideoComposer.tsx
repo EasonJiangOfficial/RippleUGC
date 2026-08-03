@@ -618,6 +618,17 @@ export function NewVideoComposer({
         <p className="mt-1 text-sm text-themed-muted">
           {COMPOSER_STEP_HINTS[step]}
         </p>
+        {/* Owner 2026-08-03: "there's no step for me to upload the video... I
+            think that's a bug." Resolved as NOT a bug — the Plan flow plans
+            first and films later by design (`reference` only ever appears in
+            PLAN_TAIL, never POST_TAIL) — but the absence read as broken with
+            no copy to say otherwise. This is the one line that makes it read
+            as intentional. */}
+        {step === "reference" && (
+          <p className="mt-1 text-xs text-themed-dim">
+            You&apos;ll upload the video later — this just plans it.
+          </p>
+        )}
 
         <div className="mt-5">
           {step === "campaign" && (

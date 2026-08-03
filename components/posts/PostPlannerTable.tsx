@@ -55,7 +55,6 @@ import {
   Clapperboard,
   Sparkles,
   SlidersHorizontal,
-  AlertTriangle,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import {
@@ -174,12 +173,6 @@ import {
   isUltraScriptDropped,
 } from "@/lib/planner/ultra-script";
 import { formatContextFor } from "@/lib/planner/format-context";
-import {
-  isTargetlessIncomplete,
-  targetlessIncompleteReason,
-  targetlessIncompletePillClasses,
-  TARGETLESS_INCOMPLETE_LABEL,
-} from "@/lib/posts/targetless-status";
 import { VideoThumbnail } from "./VideoThumbnail";
 import { ReviewLinkShare } from "./ReviewLinkShare";
 import type { ReviewLinkSurface } from "@/lib/review-link/types";
@@ -2893,25 +2886,16 @@ function Row({
   // ScheduledPost rows) so they never show the chip/marker.
   const filledFromDrive = !isPlaceholder && isFilledFromDrive(post);
   const ultraScriptDropped = !isPlaceholder && isUltraScriptDropped(post);
-  // Task #129 — "the planner presents a targetless draft as SCHEDULED". A
-  // real (non-placeholder) row with zero publish targets can never reach the
-  // publish path (worker's `targets.length > 0` precondition), so it must
-  // read as an incomplete draft, not a silent SCHEDULED promise. Reuses the
-  // SAME mid-pipeline predicate lib/posts/recover-scheduled.ts's alert sweep
-  // uses, so a row the sweep treats as "awaiting production" (INFO, not
-  // broken) is never mislabeled here either.
-  const targetlessStatusArgs = {
-    status: post.status,
-    videoId: post.video?.id ?? null,
-    targetCount: post.targets?.length ?? 0,
-    campaignId: post.campaignId,
-    ultraScriptDroppedAt: post.ultraScriptDroppedAt ?? null,
-    script: post.script ?? null,
-    referenceVideoId: post.referenceVideoId ?? null,
-    creativePhase: post.creativePhase,
-  };
-  const targetlessIncomplete =
-    !isPlaceholder && isTargetlessIncomplete(targetlessStatusArgs);
+  // Owner 2026-08-03 (raised twice): "there shouldn't be this incomplete
+  // thing... on the rows". Task #129's "Incomplete" pill (a targetless
+  // SCHEDULED row can never publish) used to render here; it does not
+  // anymore. The underlying predicate is untouched — lib/posts/recover-
+  // scheduled.ts's alert sweep still catches the same rows server-side —
+  // this only removes the row-level visual marker. See
+  // lib/posts/targetless-status.ts for the shared predicate and
+  // components/posts/PostCalendar.tsx for the calendar view's matching
+  // removal. NOTE: today nothing on the planner surface shows this state to
+  // the creator anymore; PlannerSlideout does not surface it either.
   // Ultra viral-script P3 — "why this works" format context. Null (renders
   // nothing) for every row with no trendingFormatId, matching today exactly.
   const formatContext = !isPlaceholder ? formatContextFor(post) : null;
@@ -3073,20 +3057,6 @@ function Row({
           >
             <Sparkles className="w-3 h-3" aria-hidden="true" />
             {formatContext.name}
-          </span>
-        )}
-        {/* Task #129 — this row cannot publish (zero targets, not the
-            legitimately-mid-pipeline case), so it must not read as a normal
-            SCHEDULED slot. Reason is in the title AND inline so the fix is
-            obvious without a hover. */}
-        {targetlessIncomplete && (
-          <span
-            className={`${targetlessIncompletePillClasses("sm")} mt-0.5`}
-            title={targetlessIncompleteReason(targetlessStatusArgs)}
-            data-testid="targetless-incomplete-marker"
-          >
-            <AlertTriangle className="w-3 h-3" aria-hidden="true" />
-            {TARGETLESS_INCOMPLETE_LABEL}
           </span>
         )}
         {/* Brand review link — the owner's "link on all Ripple rows with a

@@ -8,12 +8,6 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Badge } from "@/components/ui/Badge";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
-import {
-  isTargetlessIncomplete,
-  targetlessIncompleteReason,
-  targetlessIncompletePillClasses,
-  TARGETLESS_INCOMPLETE_LABEL,
-} from "@/lib/posts/targetless-status";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ChevronLeft,
@@ -28,7 +22,6 @@ import {
   Calendar as CalendarIcon,
   LayoutGrid,
   List,
-  AlertTriangle,
 } from "lucide-react";
 import {
   addDays,
@@ -135,46 +128,16 @@ function getStatusBadgeVariant(status: string) {
 }
 
 /**
- * Task #129 — ONE place both calendar list views render a post's status
- * badge, so a targetless SCHEDULED row (which can never publish — the
- * worker's `targets.length > 0` precondition) reads as an actionable
- * "Incomplete" pill instead of a false "SCHEDULED" promise, everywhere in
- * this component. Unless it's genuinely mid-pipeline (videoless + an
- * active-production marker) per lib/posts/targetless-status.ts's shared
- * predicate — the same one lib/posts/recover-scheduled.ts's alert sweep
- * uses.
+ * Owner 2026-08-03 (raised twice): "there shouldn't be this incomplete
+ * thing... on the rows". Task #129's "Incomplete" pill used to render here
+ * for a targetless SCHEDULED row; it does not anymore. The predicate itself
+ * (lib/posts/targetless-status.ts) is untouched and still backs the
+ * server-side alert sweep (lib/posts/recover-scheduled.ts) — only this
+ * row-level visual marker is gone. See components/posts/PostPlannerTable.tsx
+ * for the matching removal on the list view. NOTE: today nothing on the
+ * planner surface shows this state to the creator anymore.
  */
 function StatusBadge({ post }: { post: CalendarPost }) {
-  const incomplete = isTargetlessIncomplete({
-    status: post.status,
-    videoId: post.video?.id ?? null,
-    targetCount: post.targets.length,
-    campaignId: post.campaignId ?? null,
-    creativePhase: post.creativePhase ?? "NOT_STARTED",
-    ultraScriptDroppedAt: post.ultraScriptDroppedAt ?? null,
-    referenceVideoId: post.referenceVideoId ?? null,
-    script: post.script ?? null,
-  });
-  if (incomplete) {
-    return (
-      <span
-        className={targetlessIncompletePillClasses("md")}
-        title={targetlessIncompleteReason({
-          status: post.status,
-          videoId: post.video?.id ?? null,
-          targetCount: post.targets.length,
-          campaignId: post.campaignId ?? null,
-          creativePhase: post.creativePhase ?? "NOT_STARTED",
-          ultraScriptDroppedAt: post.ultraScriptDroppedAt ?? null,
-          referenceVideoId: post.referenceVideoId ?? null,
-          script: post.script ?? null,
-        })}
-      >
-        <AlertTriangle className="w-3 h-3" aria-hidden="true" />
-        {TARGETLESS_INCOMPLETE_LABEL}
-      </span>
-    );
-  }
   return <Badge variant={getStatusBadgeVariant(post.status)}>{post.status}</Badge>;
 }
 
