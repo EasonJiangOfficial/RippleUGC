@@ -54,28 +54,16 @@ import {
   HardDriveDownload,
   Clapperboard,
   Sparkles,
-  SlidersHorizontal,
   AlertTriangle,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import {
   type PlannerSortMode,
-  PLANNER_SORT_MODES,
-  PLANNER_SORT_LABELS,
   sortPostsForMode,
   readPlannerSortMode,
   writePlannerSortMode,
 } from "@/lib/planner/post-sort";
 import { Card } from "@/components/shadcn/card";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/shadcn/dropdown-menu";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useToast } from "@/lib/toast-context";
 import { StatusPicker } from "@/components/posts/StatusPicker";
@@ -139,16 +127,12 @@ import {
   type PlannerDateSection,
 } from "@/lib/planner/date-sections";
 import {
-  PLANNER_GROUP_LABELS,
-  PLANNER_GROUP_MODES,
   readPlannerGroupMode,
   writePlannerGroupMode,
   type PlannerGroupMode,
 } from "@/lib/planner/group-mode";
-import {
-  plannerViewControlLabel,
-  summarizePlannerView,
-} from "@/lib/planner/view-control";
+import type { PlannerView } from "@/lib/planner/view-control";
+import { PlannerViewMenu } from "@/components/posts/PlannerViewMenu";
 import { derivePostTitle } from "@/lib/planner/post-title";
 import {
   buildOptimisticDraft,
@@ -193,15 +177,18 @@ export interface PostPlannerTableProps {
   ) => void;
   refreshKey?: number;
   /**
-   * Rendered at the START of this table's toolbar row, before search.
+   * Lets the page swap this table for `<PostCalendar />`.
    *
-   * The Auto Poster's `List | Calendar` segmented control lives here rather
-   * than above the table, so the PRD's single toolbar line —
-   * `[ List | Calendar ]  [Group & sort ▾]  [🔍]` — is one row instead of two
-   * stacked bars. The switch itself belongs to the PAGE (it chooses between
-   * this table and `<PostCalendar />`), so it is injected rather than owned.
+   * The `List | Calendar` choice used to be a standalone segmented control
+   * rendered above this table. Owner 2026-08-02: *"combine the views into the
+   * sort button as another section in it"* — it is now a third section on the
+   * SAME `PlannerViewMenu` this table already used for Group + Sort (rendered
+   * with `view="list"` below), so the toolbar is one control instead of two.
+   * Picking "Calendar" there calls this straight through to the page, which
+   * owns the choice between this table and the calendar (this component has
+   * no calendar of its own to switch to).
    */
-  toolbarLeading?: React.ReactNode;
+  onViewChange: (next: PlannerView) => void;
 }
 
 interface ApiCampaign {
@@ -337,7 +324,7 @@ function matchesQuery(
 export function PostPlannerTable({
   onRowClick,
   refreshKey,
-  toolbarLeading,
+  onViewChange,
 }: PostPlannerTableProps) {
   const toast = useToast();
   const [campaigns, setCampaigns] = useState<ApiCampaign[]>([]);
@@ -2112,9 +2099,8 @@ export function PostPlannerTable({
       }}
     >
     <div className="space-y-4">
-      {/* One toolbar line: view switch · search · [group & sort ▾] · count. */}
+      {/* One toolbar line: search · [group & sort & view ▾] · count. */}
       <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-        {toolbarLeading}
         {/* Full-width on its own line below sm. As a flex-1 sibling it lost
             the width race against the view switch and the two selects and
             collapsed to zero — an invisible search box, not a narrow one. */}
@@ -2129,77 +2115,33 @@ export function PostPlannerTable({
             className="w-full pl-9 pr-3 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-600/40 transition-all"
           />
         </div>
-        {/* ── Group & sort: ONE compact custom menu, not two native selects ──
-            Owner 2026-08-02: *"combine these two things and make it compact,
-            have a custom selector menu component instead of the native
-            dropdowns"*. Radix dropdown-menu (components/shadcn/dropdown-menu)
-            rather than a hand-rolled popover — it brings the roles, the
+        {/* ── Group & sort & view: ONE compact custom menu, not two native
+            selects plus a separate segmented control ──
+            Owner 2026-08-02, twice: first "combine these two things and make
+            it compact, have a custom selector menu component instead of the
+            native dropdowns" (Group + Sort), then "combine the views into the
+            sort button as another section in it" (List/Calendar folded in as
+            a third section). `PlannerViewMenu` owns the shared Radix
+            dropdown-menu markup (components/shadcn/dropdown-menu) — roles,
             roving-focus keyboard model, Escape/outside-click and portalling
-            for free, and it is already a dependency.
+            for free — so the page can render the SAME control, reduced, above
+            `<PostCalendar />`.
 
-            BEHAVIOUR IS UNCHANGED: the two axes are still two independent
-            radio groups writing through the SAME `handleGroupModeChange` /
+            BEHAVIOUR IS UNCHANGED for Group/Sort: still two independent radio
+            groups writing through the SAME `handleGroupModeChange` /
             `handleSortModeChange` callbacks, so both localStorage keys
             (`planner:groupMode`, `planner:sortMode`) and the
             `groupMode === "none"` flat discriminator the drag-order code
             branches on behave exactly as before. */}
         <div className="flex min-w-0 items-center sm:ml-auto">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                aria-label={plannerViewControlLabel(groupMode, sortMode)}
-                data-testid="planner-view-control"
-                className="group/view inline-flex min-w-0 items-center gap-1.5 rounded-xl border border-themed bg-black/5 px-2.5 py-2 text-sm text-themed transition-colors hover:bg-black/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40 data-[state=open]:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10 dark:data-[state=open]:bg-white/10"
-              >
-                <SlidersHorizontal
-                  className="h-4 w-4 shrink-0 text-themed-dim"
-                  aria-hidden
-                />
-                <span className="truncate tabular-nums">
-                  {summarizePlannerView(groupMode, sortMode)}
-                </span>
-                <ChevronDown
-                  className="h-3.5 w-3.5 shrink-0 text-themed-dim transition-transform group-data-[state=open]/view:rotate-180"
-                  aria-hidden
-                />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="end"
-              className="w-52 surface-card border-themed text-themed"
-            >
-              <DropdownMenuLabel className="text-[11px] font-semibold uppercase tracking-wider text-themed-dim">
-                Group
-              </DropdownMenuLabel>
-              <DropdownMenuRadioGroup
-                value={groupMode}
-                onValueChange={(v) =>
-                  handleGroupModeChange(v as PlannerGroupMode)
-                }
-              >
-                {PLANNER_GROUP_MODES.map((m) => (
-                  <DropdownMenuRadioItem key={m} value={m}>
-                    {PLANNER_GROUP_LABELS[m]}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-              <DropdownMenuSeparator className="bg-black/10 dark:bg-white/10" />
-              <DropdownMenuLabel className="text-[11px] font-semibold uppercase tracking-wider text-themed-dim">
-                Sort
-              </DropdownMenuLabel>
-              <DropdownMenuRadioGroup
-                value={sortMode}
-                onValueChange={(v) => handleSortModeChange(v as PlannerSortMode)}
-              >
-                {PLANNER_SORT_MODES.map((m) => (
-                  <DropdownMenuRadioItem key={m} value={m}>
-                    {PLANNER_SORT_LABELS[m]}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <PlannerViewMenu
+            view="list"
+            onViewChange={onViewChange}
+            groupMode={groupMode}
+            onGroupModeChange={handleGroupModeChange}
+            sortMode={sortMode}
+            onSortModeChange={handleSortModeChange}
+          />
         </div>
         <div className="text-xs text-themed-dim whitespace-nowrap">
           {totalVisiblePosts} posts

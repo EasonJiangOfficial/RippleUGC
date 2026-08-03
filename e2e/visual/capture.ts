@@ -271,12 +271,27 @@ const SURFACES: Surface[] = [
     settleMs: 900,
   },
   {
+    // D13: List/Calendar is now a "View" section inside the same Group & Sort
+    // menu (`planner-view-control`), not a standalone button — drive the real
+    // menu open, then pick the real radio item.
     slug: "auto-poster-planner-calendar",
     path: "/review/harness/auto-poster?tab=planner",
     settleMs: 900,
     action: async (page) => {
-      await page.getByRole("button", { name: "Calendar" }).click();
+      await page.getByTestId("planner-view-control").click();
+      await page.getByRole("menuitemradio", { name: "Calendar" }).click();
       await page.waitForTimeout(500);
+    },
+  },
+  {
+    // D13 — the combined menu OPEN in List mode, showing all three sections
+    // (Group / Sort / View) so the new View section is visible in one shot.
+    slug: "auto-poster-view-control-menu",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+    action: async (page) => {
+      await page.getByTestId("planner-view-control").click();
+      await page.waitForTimeout(300);
     },
   },
   {
@@ -325,7 +340,7 @@ const SURFACES: Surface[] = [
     settleMs: 900,
   },
 
-  // ═══ Owner reversals, 2026-08-02 (PRD §4-rev D10 / D11 / D12) ═══════════
+  // ═══ Owner reversals + consolidation, 2026-08-02/03 (PRD §4-rev D10-D13) ═══
   {
     // D10 — Campaigns is a tab again, mounting the REAL CampaignsPageContent.
     //
@@ -339,29 +354,6 @@ const SURFACES: Surface[] = [
     action: async (page) => {
       await page.getByRole("tab", { name: "Campaigns" }).click();
       await page.waitForTimeout(1500);
-    },
-  },
-  {
-    // D11 — the Drive button with NO folder configured: "Set up Drive".
-    slug: "auto-poster-drive-entry-setup",
-    path: "/review/harness/auto-poster",
-    settleMs: 900,
-  },
-  {
-    // D11 — …and with one being watched: "Edit Drive · Ripple Uploads". Two
-    // different renders of the same button; neither proves the other.
-    slug: "auto-poster-drive-entry-edit",
-    path: "/review/harness/auto-poster?world=driveWatching",
-    settleMs: 900,
-  },
-  {
-    // D11 — the button lands ON the posting source, already expanded.
-    slug: "auto-poster-drive-entry-opened",
-    path: "/review/harness/auto-poster?world=driveWatching",
-    settleMs: 900,
-    action: async (page) => {
-      await page.getByTestId("drive-entry-point").click();
-      await page.waitForTimeout(700);
     },
   },
   {

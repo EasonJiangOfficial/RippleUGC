@@ -53,11 +53,16 @@ export interface AccountsModalProps {
   /**
    * Which section the modal should land on.
    *
-   * `"posting-source"` opens with the Google Drive watcher already expanded and
-   * scrolled to. That is what the Auto Poster's "Set up / Edit Drive" button
-   * passes: sending a creator who asked for Drive settings to a collapsed row
-   * they then have to find is the discoverability problem the button exists to
-   * fix, one click later.
+   * `"posting-source"` opens with the Google Drive watcher already expanded
+   * and scrolled to — for a caller that already knows the creator is here for
+   * Drive specifically. D13 (2026-08-03) removed the header's own "Set up /
+   * Edit Drive" button that used to request this section, folding Drive setup
+   * into the single "Your accounts" button instead — so no current caller
+   * passes `"posting-source"`, and every path opens on the default below.
+   * Left as a real prop rather than deleted: it is cheap, already tested, and
+   * the discoverability problem it solves (landing pre-expanded instead of
+   * making a creator hunt for a collapsed row) is still a legitimate thing for
+   * a FUTURE caller to ask for — e.g. a direct "set up Drive" deep link.
    *
    * Defaults to `"accounts"` — the modal opened from "Your accounts" or from
    * the `?accounts=1` OAuth return keeps the collapsed posting source (§8.2:

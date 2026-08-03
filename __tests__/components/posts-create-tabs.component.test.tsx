@@ -31,10 +31,11 @@
  *     that fails in production rather than in CI, so it is asserted here as
  *     well as in the OAuth route tests.
  *  5. The subtitle is gone; the heading still says "Auto Poster" (D4).
- *  6. A Google Drive entry point sits in the header (§4-rev D11) whose LABEL
- *     tracks the real state — "Set up Drive" with no folder, "Edit Drive" plus
- *     the folder name with one — and which opens the accounts modal with the
- *     posting-source section already expanded.
+ *  6. D13 (2026-08-03) — the header's Google Drive entry point (§4-rev D11)
+ *     is GONE too: the owner asked to fold it into the "Your accounts"
+ *     button instead of running two adjacent buttons. There is exactly ONE
+ *     button in that header group now, and Drive setup/edit lives inside the
+ *     modal it opens (collapsed "Posting source" row, unchanged).
  *
  * Heavy children are stubbed; the tab switcher, header and modal wiring under
  * test are the REAL page code (framer-motion mocked with the cached per-tag
@@ -42,6 +43,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 vi.mock("framer-motion", () => {
@@ -83,9 +85,28 @@ vi.mock("@/lib/oauth-popup", () => ({
 }));
 
 // Heavy children stubbed with testid markers.
+//
+// D13: the List/Calendar choice folded into PostPlannerTable's OWN
+// Group-&-Sort menu (`PlannerViewMenu`, rendered internally, not injected by
+// the page as `toolbarLeading` any more). This stub exposes the ONE thing the
+// page-level contract still owns — `onViewChange` — via a plain test button,
+// rather than re-rendering the real menu (that wiring is covered end-to-end,
+// unmocked, by components/posts/__tests__/planner-toolbar-view-control.test.tsx).
 vi.mock("@/components/posts/PostPlannerTable", () => ({
-  PostPlannerTable: ({ toolbarLeading }: { toolbarLeading?: React.ReactNode }) => (
-    <div data-testid="planner-table">{toolbarLeading}</div>
+  PostPlannerTable: ({
+    onViewChange,
+  }: {
+    onViewChange: (next: "list" | "calendar") => void;
+  }) => (
+    <div data-testid="planner-table">
+      <button
+        type="button"
+        data-testid="stub-switch-to-calendar"
+        onClick={() => onViewChange("calendar")}
+      >
+        Switch to Calendar (stub)
+      </button>
+    </div>
   ),
 }));
 vi.mock("@/components/posts/PlannerSlideout", () => ({
@@ -282,22 +303,24 @@ describe("Auto Poster · Campaigns tab (§4-rev D10 — owner reversal)", () => 
   });
 });
 
-describe("Auto Poster · Google Drive entry point (§4-rev D11)", () => {
-  it("says 'Set up Drive' when no campaign has a watch folder", async () => {
+describe("Auto Poster · header consolidation (D13, 2026-08-03)", () => {
+  it("renders NO standalone Drive button — the header carries exactly ONE button", async () => {
     await renderPage();
-    await waitFor(() =>
-      expect(
-        screen.getByTestId("drive-entry-point").getAttribute("data-drive-state"),
-      ).toBe("none"),
-    );
-    const button = screen.getByTestId("drive-entry-point");
-    expect(button.textContent).toContain("Set up Drive");
-    expect(button.getAttribute("aria-label")).toBe(
-      "Set up Google Drive auto-posting",
-    );
+    // The button that used to say "Set up Drive" / "Edit Drive · <folder>" is
+    // gone outright — not relabelled, not hidden behind a flag.
+    expect(screen.queryByTestId("drive-entry-point")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /drive/i }),
+    ).not.toBeInTheDocument();
+    // "Your accounts" is the only button left in that header group.
+    expect(
+      screen.getByRole("button", { name: /your accounts/i }),
+    ).toBeTruthy();
   });
 
-  it("says 'Edit Drive' and NAMES the folder once one is being watched", async () => {
+  it("stays gone even once a campaign IS watching a Drive folder", async () => {
+    // Regression guard: the old button's presence was state-derived — prove
+    // the "watching" state doesn't resurrect it under a different label.
     fetchMock.mockImplementation((url: RequestInfo | URL) => {
       const u = String(url);
       if (u.includes("/api/campaigns")) {
@@ -305,10 +328,7 @@ describe("Auto Poster · Google Drive entry point (§4-rev D11)", () => {
           ok: true,
           json: () =>
             Promise.resolve([
-              {
-                ...CAMPAIGNS[0],
-                driveWatchFolder: { isActive: true, folderName: "Ripple Uploads" },
-              },
+              { ...CAMPAIGNS[0], driveWatchFolder: { isActive: true } },
             ]),
         });
       }
@@ -321,55 +341,19 @@ describe("Auto Poster · Google Drive entry point (§4-rev D11)", () => {
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
     });
     await renderPage();
-    await waitFor(() =>
-      expect(
-        screen.getByTestId("drive-entry-point").getAttribute("data-drive-state"),
-      ).toBe("watching"),
-    );
-    const button = screen.getByTestId("drive-entry-point");
-    expect(button.textContent).toContain("Edit Drive");
-    expect(button.textContent).toContain("Ripple Uploads");
-    // The one thing it must never do: tell a creator with a live folder that
-    // they have nothing set up.
-    expect(button.textContent).not.toMatch(/set up/i);
+    expect(screen.queryByTestId("drive-entry-point")).toBeNull();
   });
 
-  it("opens the accounts modal with the posting source ALREADY expanded", async () => {
-    await renderPage();
-    fireEvent.click(screen.getByTestId("drive-entry-point"));
-
-    expect(screen.getByRole("dialog")).toBeTruthy();
-    // The whole point of the button: no second hunt for the collapsed row.
-    expect(screen.getByTestId("drive-settings")).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: /posting source/i }).getAttribute("aria-expanded"),
-    ).toBe("true");
-  });
-
-  it("the 'Your accounts' button still opens with the posting source COLLAPSED", async () => {
-    // §8.2 — an ops feature must not greet someone who did not ask for it.
+  it("opening the accounts modal via the ONE remaining button surfaces the Drive section (collapsed)", async () => {
+    // §8.2 unchanged: an ops feature must not greet someone who did not ask
+    // for it — but it must be THERE, one click away, once the button that
+    // used to skip straight to it is gone.
     await renderPage();
     fireEvent.click(screen.getByRole("button", { name: /your accounts/i }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
     expect(screen.queryByTestId("drive-settings")).toBeNull();
-  });
-
-  it("is hidden during the first run — the checklist owns that screen", async () => {
-    fetchMock.mockImplementation((url: RequestInfo | URL) => {
-      const u = String(url);
-      if (
-        u.includes("/api/campaigns") ||
-        u.includes("/api/accounts") ||
-        u.includes("/api/posts")
-      ) {
-        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
-      }
-      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
-    });
-    await renderPage();
-    await waitFor(() =>
-      expect(screen.getByTestId("first-run-checklist")).toBeTruthy(),
-    );
-    expect(screen.queryByTestId("drive-entry-point")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /posting source/i }));
+    expect(screen.getByTestId("drive-settings")).toBeTruthy();
   });
 });
 
@@ -403,25 +387,47 @@ describe("Auto Poster · composer is inline on the New video tab", () => {
   });
 });
 
-describe("Auto Poster · Planner", () => {
-  it("carries the List ↔ Calendar switch INSIDE the planner, not as a tab", async () => {
+describe("Auto Poster · Planner (D9: Calendar is a view, not a tab)", () => {
+  it("Calendar is NOT in the tab strip", async () => {
     mockSearch = "tab=planner";
     await renderPage();
-    const group = screen.getByRole("group", { name: "Planner view" });
-    expect(group).toBeTruthy();
-    expect(screen.getByRole("button", { name: /calendar/i })).toBeTruthy();
-    // …and Calendar is NOT in the tab strip.
     expect(
       screen.getAllByRole("tab").map((t) => t.textContent?.trim()),
     ).not.toContain("Calendar");
   });
 
   it("switching to Calendar swaps the table for the calendar view", async () => {
+    // D13: the switch itself now lives INSIDE PostPlannerTable's own combined
+    // menu (real component, exercised end-to-end by
+    // planner-toolbar-view-control.test.tsx) — this page-level test only
+    // owns the ternary that swaps children, so the stub exposes the
+    // `onViewChange` callback the page passes down.
     mockSearch = "tab=planner";
     await renderPage();
-    fireEvent.click(screen.getByRole("button", { name: /calendar/i }));
+    fireEvent.click(screen.getByTestId("stub-switch-to-calendar"));
     expect(screen.getByTestId("post-calendar")).toBeTruthy();
     expect(screen.queryByTestId("planner-table")).toBeNull();
+  });
+
+  it("Calendar mode renders a REAL view-control menu (not a segmented control) with a way back to List", async () => {
+    // The old standalone `role="group" aria-label="Planner view"` toggle is
+    // gone. What replaces it above `<PostCalendar />` is the SAME
+    // `PlannerViewMenu` component (unmocked here), reduced to its View
+    // section — proving the page doesn't strand the user in Calendar mode
+    // once PostPlannerTable (which owns the full menu) is unmounted.
+    const user = userEvent.setup();
+    mockSearch = "tab=planner";
+    await renderPage();
+    fireEvent.click(screen.getByTestId("stub-switch-to-calendar"));
+    expect(screen.getByTestId("post-calendar")).toBeTruthy();
+
+    const trigger = screen.getByTestId("planner-view-control");
+    expect(trigger).toHaveAttribute("aria-haspopup", "menu");
+    await user.click(trigger);
+    await user.click(await screen.findByRole("menuitemradio", { name: "List" }));
+
+    expect(screen.getByTestId("planner-table")).toBeTruthy();
+    expect(screen.queryByTestId("post-calendar")).toBeNull();
   });
 });
 

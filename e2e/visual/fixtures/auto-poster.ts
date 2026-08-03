@@ -67,8 +67,9 @@ const CAMPAIGNS = [
     requiredPlatforms: ["TIKTOK"],
     brandId: "brand-glow",
     brand: { id: "brand-glow", brandName: "Glow", orgType: "BRAND" },
-    // No watch folder anywhere in this world → the header's Drive button reads
-    // "Set up Drive". `driveWatching` below is the other half of that pair.
+    // No watch folder anywhere in this world. `driveWatching` below is the
+    // other half of the pair — it flips this to an ACTIVE folder so the
+    // planner's "Awaiting video" chip has both states covered.
     driveWatchFolder: null,
   },
   {
@@ -88,16 +89,16 @@ const CAMPAIGNS = [
 /**
  * The same two campaigns, but one is ACTIVELY watching a Drive folder.
  *
- * The Auto Poster's Drive button is label-derived (lib/drive/entry-point.ts),
- * so a screenshot of the "Set up Drive" state proves nothing about the "Edit
- * Drive · <folder>" state — and getting exactly that wrong (one label that
- * lies in one of its states) is the defect the derivation exists to prevent.
- * Both states therefore get captured.
+ * `folderName` no longer leaves the server on `GET /api/campaigns`
+ * (`app/api/campaigns/route.ts` — the field only ever fed the header Drive
+ * button's label, which D13 deleted). Only `isActive` is real: it drives the
+ * planner's "Awaiting video — fills from Drive" chip, which this world
+ * exists to exercise.
  */
 const CAMPAIGNS_WITH_DRIVE = [
   {
     ...CAMPAIGNS[0],
-    driveWatchFolder: { isActive: true, folderName: "Ripple Uploads" },
+    driveWatchFolder: { isActive: true },
   },
   CAMPAIGNS[1],
 ];
@@ -247,9 +248,9 @@ export const NO_CAMPAIGNS: HarnessWorld = {
 };
 
 /**
- * Set up, planned, AND already watching a Google Drive folder — so the header
- * button reads "Edit Drive · Ripple Uploads" instead of "Set up Drive"
- * (PRD §4-rev D11). Everything else matches `populated`.
+ * Set up, planned, AND already watching a Google Drive folder (PRD §4-rev
+ * D11; the folder-name-in-a-header-button half of D11 was reversed by D13 —
+ * see `CAMPAIGNS_WITH_DRIVE` above). Everything else matches `populated`.
  */
 export const DRIVE_WATCHING: HarnessWorld = {
   campaigns: CAMPAIGNS_WITH_DRIVE,

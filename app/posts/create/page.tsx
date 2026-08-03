@@ -13,17 +13,18 @@
  * What it is now:
  *
  *   ┌────────────┐┌─────────┐┌───────────┐
- *   │ New video  ││ Planner ││ Campaigns │   [ Set up Drive ] [ Your accounts ]
+ *   │ New video  ││ Planner ││ Campaigns │              [ Your accounts ]
  *   └────────────┘└─────────┘└───────────┘
  *
  *   - **New video** (default) — the composer, INLINE. Post or Plan, then one
  *     decision per screen. `components/posts/composer/NewVideoComposer.tsx`.
- *   - **Planner** — the list, with a `List ↔ Calendar` toggle INSIDE it (D9;
- *     Calendar is a view, not a tab) and a row click that opens the existing
- *     slide-out (D8).
+ *   - **Planner** — the list, with the `List ↔ Calendar` choice folded into
+ *     the same Group & Sort menu (D9/D13; Calendar is a view, not a tab) and a
+ *     row click that opens the existing slide-out (D8).
  *   - **Campaigns** — `components/campaigns/CampaignsPageContent`, mounted.
  *
- * ── 2026-08-02 — the owner reversed two of those calls ──────────────────────
+ * ── 2026-08-02 — the owner reversed two calls, then consolidated the header
+ *    and the view switch (D13) ─────────────────────────────────────────────
  *
  *   1. **Campaigns is a TAB again.** Owner, verbatim: *"add campaigns tab
  *      back"*. §4's table said "Removed outright: … the Campaigns tab"; that
@@ -31,20 +32,29 @@
  *      stays legible. `components/campaigns/CampaignsPageContent` is MOUNTED
  *      here — the same component `/campaigns` renders, not a copy — so the
  *      standalone route keeps working and there is exactly one campaigns UI.
- *   2. **Google Drive gets a signpost.** Owner: *"add an option to edit or
- *      setup google drive autoposting"*. The Drive watcher stays where §8.2
- *      put it (inside the accounts modal — it is still an ops feature), but a
- *      header button now points at it and, crucially, SAYS WHICH STATE YOU ARE
- *      IN: "Set up Drive" when no folder is configured, "Edit Drive" plus the
- *      folder name when one is being watched. See `lib/drive/entry-point.ts`.
+ *   2. **Google Drive got a signpost, then LOST it again (D13).** A header
+ *      button briefly pointed at the Drive watcher with a state-derived label
+ *      ("Set up Drive" / "Edit Drive · <folder>"). Owner, 2026-08-03: *"Combine
+ *      these two buttons. Put the Google Drive thing as part of the Connect
+ *      Accounts button... in the modal."* The header button and its label
+ *      derivation (`lib/drive/entry-point.ts`) are DELETED — the Drive watcher
+ *      stays exactly where §8.2 already put it, inside the accounts modal
+ *      (`components/posts/DriveAutoPostSettings.tsx`, behind the "Posting
+ *      source" row), and the ONLY way in is the "Your accounts" button.
+ *   3. **The List/Calendar switch folded into Group & Sort (D13).** Owner:
+ *      *"can you combine the views into the sort button as another section in
+ *      it"*. The standalone segmented control is gone;
+ *      `components/posts/PlannerViewMenu.tsx` now carries Group, Sort AND View
+ *      as three sections of one menu (List mode), or View alone (Calendar
+ *      mode, where Group/Sort don't apply but the control is still the only
+ *      way back to List).
  *
  * Where the rest went, so nothing reads as silently deleted:
  *   - Accounts   → `components/posts/AccountsModal.tsx` (D5/D6). `/accounts`
  *                  the ROUTE is gone; its OAuth return target moved with it —
  *                  see `lib/accounts-surface.ts`.
  *   - Drive      → `components/posts/DriveAutoPostSettings.tsx`, inside that
- *                  modal, now reachable in one click from the header button
- *                  described above.
+ *                  modal, reachable from the single "Your accounts" button.
  *   - Assign Staff → DELETED. Its own source comment said the roster is
  *                  "read-only; editors/VAs are assigned by brand/community
  *                  leaders, not picked here" — a button promising an action
@@ -60,17 +70,11 @@ import { useState, useEffect, useCallback, Suspense } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import {
-  CalendarDays,
-  Folders,
-  HardDrive,
-  ListVideo,
-  Plus,
-  Share2,
-} from "lucide-react";
+import { Folders, ListVideo, Plus, Share2 } from "lucide-react";
 import { PostPlannerTable } from "@/components/posts/PostPlannerTable";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
 import { PostCalendar } from "@/components/posts/PostCalendar";
+import { PlannerViewMenu } from "@/components/posts/PlannerViewMenu";
 import { AccountsModal } from "@/components/posts/AccountsModal";
 import { NewVideoComposer } from "@/components/posts/composer/NewVideoComposer";
 import {
@@ -79,10 +83,10 @@ import {
 } from "@/components/posts/PlannerEmptyState";
 import { CreatorWorkspaceHub } from "@/components/creator/CreatorWorkspaceHub";
 import { CampaignsPageContent } from "@/components/campaigns/CampaignsPageContent";
-import { deriveDriveEntryPoint } from "@/lib/drive/entry-point";
 import { deriveCounterView, type UploadLimit } from "@/lib/planner/upload-counter";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { ACCOUNTS_SURFACE_PARAM } from "@/lib/accounts-surface";
+import type { PlannerView } from "@/lib/planner/view-control";
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
 import { useSpotlightTarget } from "@/lib/spotlight";
 
@@ -107,12 +111,6 @@ interface Campaign {
   connectedAccounts: CampaignAccount[];
   /** Brand-set required platforms. Absent on stale payloads → no requirement. */
   requiredPlatforms?: string[];
-  /**
-   * Google Drive watch folder, if this campaign has one. `GET /api/campaigns`
-   * returns the flag plus the folder's display name — no tokens, no ids.
-   * Drives the header's "Set up Drive" / "Edit Drive · <folder>" label.
-   */
-  driveWatchFolder?: { isActive: boolean; folderName?: string | null } | null;
   brandId?: string | null;
   brand?: {
     id: string;
@@ -130,8 +128,6 @@ interface Campaign {
  * changed. Accounts is still a modal (D5/D6).
  */
 type AutoPosterTab = "new" | "planner" | "campaigns";
-/** Calendar is a VIEW inside Planner, never a tab (D9). */
-type PlannerView = "list" | "calendar";
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
@@ -159,29 +155,18 @@ function AutoPosterPageInner() {
   // ─── Accounts modal ───────────────────────────────────────────────────────
   // `?accounts=1` is the OAuth return target (lib/accounts-surface.ts), so the
   // modal must open from the URL, not only from the button.
+  //
+  // D13: the header's standalone Drive button (and the `"posting-source"`
+  // initial section it used to request) is gone — the accounts modal is now
+  // reachable only through "Your accounts", which always opens on the default
+  // "accounts" section. The collapsed "Posting source" row inside is still
+  // there (AccountsModal.tsx), just one click further than it briefly was.
   const [accountsOpen, setAccountsOpen] = useState(false);
-  // Which section the modal lands on. "posting-source" is set only by the
-  // Drive button below; everything else (header button, OAuth return) keeps
-  // the default so the Drive panel stays collapsed for people who did not ask
-  // for it.
-  const [accountsSection, setAccountsSection] = useState<
-    "accounts" | "posting-source"
-  >("accounts");
   const accountsParam = searchParams.get(ACCOUNTS_SURFACE_PARAM);
   useEffect(() => {
-    if (accountsParam) {
-      setAccountsSection("accounts");
-      setAccountsOpen(true);
-    }
+    if (accountsParam) setAccountsOpen(true);
   }, [accountsParam]);
-  const openAccounts = useCallback(() => {
-    setAccountsSection("accounts");
-    setAccountsOpen(true);
-  }, []);
-  const openDriveSettings = useCallback(() => {
-    setAccountsSection("posting-source");
-    setAccountsOpen(true);
-  }, []);
+  const openAccounts = useCallback(() => setAccountsOpen(true), []);
 
   const { roadmap } = useCreatorOnboardingRoadmap();
 
@@ -336,17 +321,6 @@ function AutoPosterPageInner() {
 
   const showTrendingStrip = setupLoaded && hasAccount && plannerIsEmpty;
 
-  // ─── Google Drive entry point (owner 2026-08-02) ──────────────────────────
-  // The label is derived, never fixed: "Set up Drive" on an account that is
-  // already watching a folder would read as "you have nothing", and "Edit
-  // Drive" on an account with none promises a config that isn't there. While
-  // the campaigns fetch is in flight — or has FAILED — neither is knowable, so
-  // it says neither. See lib/drive/entry-point.ts.
-  const driveEntry = deriveDriveEntryPoint(campaigns, {
-    loaded: campaignsLoaded,
-    failed: campaignsFailed,
-  });
-
   // ─── Render ───────────────────────────────────────────────────────────────
 
   return (
@@ -400,33 +374,11 @@ function AutoPosterPageInner() {
             );
           })()}
 
-          {/* Google Drive auto-posting. Hidden during the first run — the
-              checklist owns that screen and §8.2 is explicit that ops features
-              must not greet a brand-new creator. Everyone else gets a
-              signpost to the watcher, labelled with the state they are in. */}
-          {!showFirstRun && (
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={openDriveSettings}
-              aria-label={driveEntry.ariaLabel}
-              data-testid="drive-entry-point"
-              data-drive-state={driveEntry.state}
-            >
-              <HardDrive className="w-4 h-4 mr-1.5 shrink-0" />
-              <span className="whitespace-nowrap">{driveEntry.label}</span>
-              {driveEntry.detail && (
-                <span
-                  aria-hidden="true"
-                  className="ml-1.5 hidden max-w-[10rem] truncate text-themed-dim sm:inline"
-                >
-                  {driveEntry.detail}
-                </span>
-              )}
-            </Button>
-          )}
-
+          {/* Accounts AND Google Drive auto-posting — ONE button (D13, owner:
+              "combine these two buttons... put the Google Drive thing as part
+              of the Connect Accounts button"). Drive setup/edit lives inside
+              the modal this opens, behind its collapsed "Posting source" row
+              — see components/posts/AccountsModal.tsx. */}
           <Button
             ref={accountsSpotlightRef}
             type="button"
@@ -570,7 +522,15 @@ function AutoPosterPageInner() {
         <TrendingInspirationStrip />
       ) : plannerView === "calendar" ? (
         <div className="space-y-4">
-          <PlannerViewToggle value={plannerView} onChange={setPlannerView} />
+          {/* D13: the standalone List/Calendar segmented control is gone — the
+              same PlannerViewMenu the table uses lives here too, reduced to
+              its View section only (no groupMode/sortMode: neither applies to
+              a month grid). It is the only way back to List, so it must exist
+              here even though PostPlannerTable — which owns the full menu — is
+              unmounted while this branch renders. */}
+          <div className="flex justify-end">
+            <PlannerViewMenu view="calendar" onViewChange={setPlannerView} />
+          </div>
           {/* PostCalendar's month grid + its footer legend are wider than a
               390px viewport, and unwrapped they made the PAGE BODY scroll
               sideways — the legend rendered outside the card, past the edge of
@@ -588,9 +548,7 @@ function AutoPosterPageInner() {
           <PostPlannerTable
             key={plannerKey}
             refreshKey={plannerKey}
-            toolbarLeading={
-              <PlannerViewToggle value={plannerView} onChange={setPlannerView} />
-            }
+            onViewChange={setPlannerView}
             onRowClick={(campaignId, date, postId, slotIndex) => {
               setSlideoutCampaignId(campaignId);
               setSlideoutDate(date);
@@ -682,7 +640,6 @@ function AutoPosterPageInner() {
 
       <AccountsModal
         open={accountsOpen}
-        initialSection={accountsSection}
         onClose={() => {
           setAccountsOpen(false);
           // Drop `?accounts=1` so a refresh doesn't reopen the modal, and so
@@ -704,47 +661,6 @@ function AutoPosterPageInner() {
         nextStep={roadmap?.nextStep ?? null}
         onAccountsChanged={refreshSetupState}
       />
-    </div>
-  );
-}
-
-// ─── List ↔ Calendar (D9: a segmented control, not a tab) ────────────────────
-
-function PlannerViewToggle({
-  value,
-  onChange,
-}: {
-  readonly value: PlannerView;
-  readonly onChange: (next: PlannerView) => void;
-}) {
-  return (
-    <div
-      className="flex items-center gap-0.5 rounded-xl border border-themed surface-secondary p-0.5"
-      role="group"
-      aria-label="Planner view"
-    >
-      {([
-        { key: "list" as const, label: "List", icon: ListVideo },
-        { key: "calendar" as const, label: "Calendar", icon: CalendarDays },
-      ]).map(({ key, label, icon: Icon }) => {
-        const isActive = value === key;
-        return (
-          <button
-            key={key}
-            type="button"
-            onClick={() => onChange(key)}
-            aria-pressed={isActive}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${
-              isActive
-                ? "bg-white text-themed shadow-sm dark:bg-white/10"
-                : "text-themed-muted hover:text-themed"
-            }`}
-          >
-            <Icon className="h-3.5 w-3.5" />
-            {label}
-          </button>
-        );
-      })}
     </div>
   );
 }

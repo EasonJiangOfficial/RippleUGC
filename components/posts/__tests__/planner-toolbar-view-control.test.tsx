@@ -129,8 +129,8 @@ beforeEach(() => {
   global.fetch = fetchMock as unknown as typeof fetch;
 });
 
-async function renderTable() {
-  render(<PostPlannerTable onRowClick={vi.fn()} />);
+async function renderTable(onViewChange: (next: "list" | "calendar") => void = vi.fn()) {
+  render(<PostPlannerTable onRowClick={vi.fn()} onViewChange={onViewChange} />);
   await waitFor(() => {
     expect(screen.getAllByTestId("planner-row").length).toBeGreaterThan(0);
   });
@@ -274,5 +274,82 @@ describe("behaviour is preserved through the new control", () => {
         summarizePlannerView("phase", "earliest"),
       );
     });
+  });
+});
+
+/**
+ * D13 (2026-08-03) — owner: *"can you combine the views into the sort button
+ * as another section in it"*. The standalone List/Calendar segmented control
+ * (`role="group" aria-label="Planner view"`, formerly in app/posts/create)
+ * is gone; the SAME menu tested above now carries a third "View" section.
+ */
+describe("the View section is folded into the SAME menu (D13)", () => {
+  it("has no standalone List/Calendar segmented control anywhere", async () => {
+    await renderTable();
+    expect(screen.queryByRole("group", { name: "Planner view" })).toBeNull();
+  });
+
+  it("offers a View section listing List and Calendar, in the same menu as Group/Sort", async () => {
+    const user = userEvent.setup();
+    await renderTable();
+    await openMenu(user);
+
+    expect(screen.getByText("View")).toBeInTheDocument();
+    expect(
+      screen.getByRole("menuitemradio", { name: "List" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("menuitemradio", { name: "Calendar" }),
+    ).toBeInTheDocument();
+    // Still the SAME menu, not a second one — Group/Sort items coexist.
+    expect(
+      screen.getByRole("menuitemradio", { name: PLANNER_GROUP_LABELS.none }),
+    ).toBeInTheDocument();
+  });
+
+  it('marks "List" as the checked view — this table IS the list view', async () => {
+    const user = userEvent.setup();
+    await renderTable();
+    await openMenu(user);
+    expect(
+      screen.getByRole("menuitemradio", { name: "List" }),
+    ).toHaveAttribute("aria-checked", "true");
+    expect(
+      screen.getByRole("menuitemradio", { name: "Calendar" }),
+    ).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("the trigger's label names the View axis too, alongside Group and Sort", async () => {
+    // Honesty rule already applied to Group/Sort (view-control.test.ts):
+    // hiding an axis this control now ALSO sets would make it invisible until
+    // the menu is opened.
+    await renderTable();
+    expect(screen.getByTestId("planner-view-control")).toHaveTextContent(
+      "Flat · Newest · List",
+    );
+  });
+
+  it('clicking "Calendar" calls onViewChange("calendar") — switching boards is the PAGE\'s job', async () => {
+    // This table has no calendar of its own; picking Calendar here must
+    // bubble straight to the callback the page supplies, unchanged.
+    const onViewChange = vi.fn();
+    const user = userEvent.setup();
+    await renderTable(onViewChange);
+    await openMenu(user);
+
+    await user.click(screen.getByRole("menuitemradio", { name: "Calendar" }));
+    expect(onViewChange).toHaveBeenCalledWith("calendar");
+  });
+
+  it("picking a view does NOT disturb Group/Sort persistence", async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem("planner:groupMode", "phase");
+    window.localStorage.setItem("planner:sortMode", "earliest");
+    await renderTable();
+    await openMenu(user);
+
+    await user.click(screen.getByRole("menuitemradio", { name: "Calendar" }));
+    expect(window.localStorage.getItem("planner:groupMode")).toBe("phase");
+    expect(window.localStorage.getItem("planner:sortMode")).toBe("earliest");
   });
 });
