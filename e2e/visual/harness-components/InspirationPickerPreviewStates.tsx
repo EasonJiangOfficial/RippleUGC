@@ -47,10 +47,20 @@ import {
   HARNESS_PICKER_INSIGHTS,
   HARNESS_CAMPAIGN_SOURCES,
   HARNESS_CAMPAIGN_INSIGHTS,
+  HARNESS_NICHE_PAGE,
+  HARNESS_NICHE_PAGE_EMPTY,
+  HARNESS_NICHE_PAGE_NONE,
   type HarnessPickerCase,
 } from "@/e2e/visual/fixtures/picker-preview";
 
-function installStubFetch(probe: Record<string, unknown>) {
+function nichePage(kind: HarnessPickerCase["niche"]) {
+  if (kind === "empty") return HARNESS_NICHE_PAGE_EMPTY;
+  if (kind === "null") return HARNESS_NICHE_PAGE_NONE;
+  return HARNESS_NICHE_PAGE;
+}
+
+function installStubFetch(activeCase: HarnessPickerCase) {
+  const probe = activeCase.probe;
   window.fetch = (async (input: RequestInfo | URL) => {
     const url = String(
       typeof input === "string" ? input : ((input as Request).url ?? input),
@@ -61,6 +71,17 @@ function installStubFetch(probe: Record<string, unknown>) {
         ok: true,
         status: 200,
         json: async () => ({ items: HARNESS_PICKER_CARDS, nextCursor: null }),
+      } as unknown as Response;
+    }
+
+    // BEFORE the campaign-sources branch: the niche route lives under
+    // /api/campaigns/[id]/inspiration/, so the looser match below would
+    // swallow it and answer with `{ sources }`.
+    if (url.includes("/inspiration/niche-videos")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => nichePage(activeCase.niche),
       } as unknown as Response;
     }
 
@@ -108,9 +129,18 @@ export function InspirationPickerPreviewStates({
   // Runs exactly once, during this parent's first render — before the panel or
   // any of its fetch-driven children mounts.
   useState(() => {
-    if (typeof window !== "undefined") installStubFetch(activeCase.probe);
+    if (typeof window !== "undefined") installStubFetch(activeCase);
     return null;
   });
+
+  // `campaign` overrides the legacy rule; omitted, a campaign id appears only
+  // for the campaign-preview cases, exactly as before.
+  const campaignId =
+    activeCase.campaign === "none"
+      ? null
+      : activeCase.campaign === "with" || activeCase.tab === "campaign"
+        ? "harness-campaign"
+        : null;
 
   return (
     <InspirationPickerPanel
@@ -120,7 +150,9 @@ export function InspirationPickerPreviewStates({
       onPicked={() => {}}
       // A campaign id is what surfaces the "This campaign" tab AND makes it the
       // default, so the campaign cases need no tab click — only a card click.
-      campaignId={activeCase.tab === "campaign" ? "harness-campaign" : null}
+      campaignId={campaignId}
+      // The composer's campaign-scoped surface: four tabs even with no id.
+      campaignScoped={activeCase.scoped ?? false}
       onUseTranscript={() => {}}
     />
   );

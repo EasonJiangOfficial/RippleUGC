@@ -718,6 +718,11 @@ export function NewVideoComposer({
           open={pickerOpen}
           onClose={() => setPickerOpen(false)}
           campaignId={campaignId || null}
+          // This composer IS a campaign flow — a campaign is chosen as one of
+          // its steps. So the picker keeps its campaign + niche tabs even
+          // before that step is reached, and says "no campaign picked yet"
+          // rather than hiding two tabs the user is about to want.
+          campaignScoped
           onPicked={(update) => {
             setReference({ snapshot: update.snapshot });
             // The server auto-fills the draft's caption from the reference
