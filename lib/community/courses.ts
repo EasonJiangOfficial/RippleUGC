@@ -615,6 +615,11 @@ export async function getLessonForPlayback(lessonId: string) {
     where: { id: lessonId },
     select: {
       videoPath: true,
+      // The web rendition (1080p/30fps/H.264/faststart) produced by the
+      // lesson-transcode worker. The play route prefers it and falls back to
+      // `videoPath` — see resolveLessonVideoPlayback in
+      // lib/community/lesson-transcode.ts.
+      videoRenditionPath: true,
       pdfPath: true,
       textContent: true,
       durationSec: true,

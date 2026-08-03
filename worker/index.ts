@@ -353,6 +353,11 @@ if (roles.has("enrich")) require("./inspiration-ask");
 // housekeeping modules:
 if (roles.has("housekeeping")) require("./media-url-backfill");  // post-mortem #2 re-scrape
 if (roles.has("housekeeping")) require("./email-outbox");        // post-mortem #12 outbox drain
+// Course-lesson video transcode. Housekeeping (NOT scrape) on purpose: nothing
+// is waiting on it — the lesson plays from its original the whole time — and
+// the scrape service's mirror pool is user-facing, so x264 must not share its
+// CPU. See worker/lesson-transcode.ts.
+if (roles.has("housekeeping")) require("./lesson-transcode");
 
 // ─── Process-level safety net (pre-launch hardening) ─────────────────────────
 // The crons below are scheduled as fire-and-forget `void safeWithCronLock(...)`.
