@@ -18,6 +18,8 @@
  *      phases after the account row appears.
  */
 
+import { sendOAuthBeacon } from "@/lib/oauth-telemetry";
+
 /** Canonical lowercase keys for every platform the Connect button supports. */
 // All four platforms are PFM-managed for USER + ADMIN: connect goes through
 // PFM's hosted OAuth and the post-connect reconcile + feed-scrape + matching
@@ -167,6 +169,55 @@ export const CONNECT_SPINNER_CAP_MS = 90_000;
  * we don't double-fire (the poll itself is idempotent-guarded regardless).
  */
 export const CONNECT_POPUP_CLOSED_GRACE_MS = 2_000;
+
+/* ------------------------------------------------------------------ *
+ * The spinner cap's USER-FACING outcome.
+ *
+ * Both /accounts and /campaigns/[id] used to clear the spinner at the cap and
+ * say NOTHING — byte-identical silent branches. From the user's side the UI
+ * simply reverted to "Connect" with no account and no explanation, which is
+ * exactly the "I pressed connect and nothing happened" report.
+ *
+ * THE COPY MUST NOT CLAIM FAILURE. At 90s we genuinely cannot distinguish
+ * "the user abandoned at Meta" from "the connect SUCCEEDED but COOP severed
+ * window.opener so the signal never came back" — both look identical from
+ * here. Telling the second group their connection failed would be a lie, and
+ * a worse one than silence. So: state only what we actually know (we didn't
+ * hear back), and give the one action that resolves BOTH cases — refresh,
+ * which re-runs the mount-time sync-from-pfm and surfaces an account that did
+ * in fact connect.
+ * ------------------------------------------------------------------ */
+
+/** Honest, non-committal copy for the spinner cap. See the block above before
+ * changing the wording — "Connection failed" here would be incorrect. */
+export function connectTimeoutMessage(
+  platformRaw: string | null | undefined,
+): string {
+  const key = normalisePlatform(platformRaw);
+  const source = key ? PLATFORM_LABELS[key] : "the account you were connecting";
+  return `We didn't hear back from ${source}. If you finished signing in, refresh this page — the account will appear. Otherwise, try Connect again.`;
+}
+
+/**
+ * Beacon the `connect_timeout` branch so the "opener never learned anything"
+ * population is countable in the same `evt=oauth_failure` grep as every other
+ * branch. Fire-and-forget, never throws; `send` is injectable for tests.
+ */
+export function reportConnectTimeout(
+  platformRaw: string | null | undefined,
+  send?: (url: string, body: string) => void,
+): void {
+  sendOAuthBeacon(
+    {
+      branch: "connect_timeout",
+      platform: normalisePlatform(platformRaw),
+      // The cap only ever arms on the popup path — the redirect path unmounts
+      // the page before a timer could exist.
+      transport: "popup",
+    },
+    send,
+  );
+}
 
 /**
  * Decide whether the feed-scrape poll (phase 2) should stop.

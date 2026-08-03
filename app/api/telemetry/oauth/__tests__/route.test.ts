@@ -47,6 +47,29 @@ describe("telemetry sink — allow-listed branch", () => {
     expect(res.status).toBe(204);
     expect(warn).toHaveBeenCalledTimes(1);
   });
+
+  // connect_timeout is beaconed by the 90s spinner cap on /accounts and
+  // /campaigns/[id]. If the sink ever stopped allow-listing it, the branch
+  // would go silently dead exactly the way popup_blocked_fallback did.
+  it("accepts connect_timeout (the 90s spinner-cap branch)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const res = await POST(
+      beacon({ branch: "connect_timeout", platform: "instagram", transport: "popup" }),
+    );
+    expect(res.status).toBe(204);
+    expect(warn).toHaveBeenCalledTimes(1);
+    const [, json] = warn.mock.calls[0] as [string, string];
+    expect(JSON.parse(json).branch).toBe("connect_timeout");
+  });
+
+  it("accepts start_no_callback (emitted server-side, allow-listed for parity)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const res = await POST(
+      beacon({ branch: "start_no_callback", platform: "instagram" }),
+    );
+    expect(res.status).toBe(204);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("telemetry sink — forged / invalid input is rejected but still 204", () => {

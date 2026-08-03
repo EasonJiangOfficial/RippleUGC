@@ -12,6 +12,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+import { plannerLegs } from "@/__tests__/helpers/planner-legs";
 
 const mocks = vi.hoisted(() => ({
   resolveActingUserId: vi.fn(),
@@ -52,6 +53,17 @@ vi.mock("@/lib/approval/gate", () => ({ postNeedsApproval: vi.fn() }));
 vi.mock("@/lib/messaging", () => ({ notifyApprovalRequest: vi.fn() }));
 
 import { GET } from "@/app/api/posts/route";
+
+/**
+ * GET /api/posts issues TWO phase legs (active rows first, terminal rows with
+ * the leftover budget) since 2026-08-02, so a flat `mockResolvedValue` would
+ * hand the same fixture to both legs and every row would appear twice.
+ * `plannerLegs` splits the fixture across the legs the way Postgres would.
+ */
+function setPlannerRows<T>(rows: T[]) {
+  mocks.prisma.scheduledPost.findMany.mockImplementation(plannerLegs(rows));
+}
+
 
 const MEMBER = "member-M";
 const ORG_A = "brand-A";
@@ -113,7 +125,7 @@ beforeEach(() => {
         (args?.where?.id?.in ?? []).map((id) => TENANT[id]).filter(Boolean),
       ),
   );
-  mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+  setPlannerRows([
     post("postA", "campA"),
     post("postB", "campB"),
     post("postNoCampaign", null),
@@ -196,10 +208,18 @@ describe("GET /api/posts — impersonation tenant scope", () => {
       "acc-good": { brandId: ORG_A, masterCampaignId: null },
       "acc-foreign": { brandId: ORG_B, masterCampaignId: null },
     };
+    // The route fetches in TWO phase legs (2026-08-02). The scope predicate is
+    // a security control, so it has to ride BOTH `include`s — scoping one leg
+    // and forgetting the other leaks a reassigned account's handle for every
+    // row that happens to sit in the unscoped leg. Record what each leg was
+    // handed and assert on all of them below.
+    const legScopes: Array<Parameters<typeof passesAccountScope>[0]> = [];
     mocks.prisma.scheduledPost.findMany.mockImplementation((args: {
+      where?: { creativePhase?: { in?: string[]; notIn?: string[] } };
       include?: { targets?: { where?: { connectedAccount?: Parameters<typeof passesAccountScope>[0] } } };
     }) => {
       const caWhere = args?.include?.targets?.where?.connectedAccount;
+      legScopes.push(caWhere);
       const rawTargets = [
         { id: "tg", connectedAccountId: "acc-good", viewCount: 1, status: "PUBLISHED", platformPostId: "GOOD", connectedAccount: { id: "acc-good", platform: "TIKTOK", username: "good_h" } },
         { id: "tf", connectedAccountId: "acc-foreign", viewCount: 2, status: "PUBLISHED", platformPostId: "FOREIGN", connectedAccount: { id: "acc-foreign", platform: "TIKTOK", username: "foreign_h" } },
@@ -208,7 +228,12 @@ describe("GET /api/posts — impersonation tenant scope", () => {
       const kept = rawTargets.filter((t) =>
         passesAccountScope(caWhere, accountCampaign[t.connectedAccountId]),
       );
-      return Promise.resolve([{ ...post("postA", "campA"), targets: kept }]);
+      // postA is NOT_STARTED, so it belongs to the ACTIVE leg only.
+      return Promise.resolve(
+        args?.where?.creativePhase?.in
+          ? []
+          : [{ ...post("postA", "campA"), targets: kept }],
+      );
     });
 
     const res = await GET(req());
@@ -216,5 +241,13 @@ describe("GET /api/posts — impersonation tenant scope", () => {
     expect(serialized).toContain("good_h");
     expect(serialized).not.toContain("foreign_h");
     expect(serialized).not.toContain("acc-foreign");
+
+    // Every leg the route issued carried the scope predicate — not just the
+    // first one.
+    expect(legScopes.length).toBeGreaterThan(1);
+    for (const scope of legScopes) {
+      expect(scope).toBeTruthy();
+      expect(passesAccountScope(scope, accountCampaign["acc-foreign"])).toBe(false);
+    }
   });
 });

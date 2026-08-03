@@ -35,7 +35,8 @@ import {
   webviewOpenInBrowserInterstitial,
   WEBVIEW_ACK_PARAM,
 } from "@/lib/oauth-webview";
-import { logOAuthFailure } from "@/lib/oauth-telemetry";
+import { logOAuthFailure, logOAuthStart } from "@/lib/oauth-telemetry";
+import { recordConnectStart } from "@/lib/oauth-connect-start";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 export async function GET(req: NextRequest) {
@@ -47,6 +48,12 @@ export async function GET(req: NextRequest) {
   const email = session?.user?.email ?? null;
 
   const { searchParams } = new URL(req.url);
+  // From the QUERY, not the cookie — the cookie is written on the redirect
+  // response below, so it does not exist yet at interstitial time (see
+  // instagram/route.ts).
+  const transport = normalizeTransport(
+    searchParams.get(OAUTH_TRANSPORT_PARAM),
+  );
   const rawCampaignId = searchParams.get("campaignId") || null;
   // IDOR defense-in-depth: never embed an unowned campaignId into OAuth state /
   // the return URL (the callback also re-validates ownership).
@@ -85,8 +92,22 @@ export async function GET(req: NextRequest) {
     providerName === "POST_FOR_ME" &&
     searchParams.get(PFM_CONFIRM_PARAM) !== "1"
   ) {
-    return pfmAccountChoiceInterstitial(req, "TIKTOK");
+    // `campaignId` here is the OWNERSHIP-VALIDATED value, never the raw param.
+    return pfmAccountChoiceInterstitial(req, "TIKTOK", {
+      transport,
+      campaignId,
+    });
   }
+
+  // Past the interstitial gate ⇒ a REAL connect start (see instagram/route.ts).
+  logOAuthStart({
+    platform: "tiktok",
+    transport,
+    provider: providerName,
+    campaignScoped: campaignId !== null,
+    userId,
+  });
+  await recordConnectStart(userId!, "TIKTOK", { transport, campaignId });
 
   try {
     const provider = await getProvider(providerName);
@@ -101,10 +122,7 @@ export async function GET(req: NextRequest) {
     );
     const res = NextResponse.redirect(url);
     // Persist the launcher's transport choice (see instagram/route.ts).
-    setOAuthTransportCookie(
-      res,
-      normalizeTransport(searchParams.get(OAUTH_TRANSPORT_PARAM)),
-    );
+    setOAuthTransportCookie(res, transport);
     // PFM Quickstart ignores per-request redirect overrides, so the
     // callback gets no query params — stash the return destination in a
     // cookie it can read instead.

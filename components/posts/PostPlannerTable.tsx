@@ -116,6 +116,7 @@ import {
   type SortOrderRow,
 } from "@/lib/planner/sort-order";
 import { visiblePostsForView } from "@/lib/planner/view-state";
+import { PLANNER_HIDDEN_HEADER } from "@/lib/planner/window";
 import {
   QUICK_ADD_SLOT,
   buildSections,
@@ -310,6 +311,10 @@ export function PostPlannerTable({
   const toast = useToast();
   const [campaigns, setCampaigns] = useState<ApiCampaign[]>([]);
   const [posts, setPosts] = useState<ApiPost[]>([]);
+  // Rows the server's window could not return (`X-Ripple-Planner-Hidden`).
+  // A silent truncation is what made a capacity limit look like a wrong
+  // scheduled count; the planner says so out loud now.
+  const [hiddenPostCount, setHiddenPostCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [query, setQuery] = useState("");
   // Row sort mode. Init to the SSR-safe default and hydrate from localStorage on
@@ -498,6 +503,11 @@ export function PostPlannerTable({
       const campaignsData = (await campaignsRes.json()) as ApiCampaign[];
       const postsData = (await postsRes.json()) as ApiPost[];
       if (mySeq !== fetchSeq.current) return;
+      // `headers?.` — a Response is guaranteed to have them, a hand-rolled
+      // fetch stub in a component test is not, and a missing header must read
+      // as "nothing hidden" rather than throw inside the poll.
+      const hiddenHeader = Number(postsRes.headers?.get(PLANNER_HIDDEN_HEADER) ?? 0);
+      setHiddenPostCount(Number.isFinite(hiddenHeader) && hiddenHeader > 0 ? hiddenHeader : 0);
       setCampaigns(campaignsData);
       setPosts((prev) => {
         // Codex P1.4 / P1.5: suppress restoring rows that the user has
@@ -1968,6 +1978,14 @@ export function PostPlannerTable({
         </div>
         <div className="text-xs text-themed-dim whitespace-nowrap">
           {totalVisiblePosts} posts
+          {hiddenPostCount > 0 && (
+            <span
+              className="ml-1 text-themed-muted"
+              title="This board is at its display limit. Older finished posts are hidden — everything still in production is shown."
+            >
+              · {hiddenPostCount} older hidden
+            </span>
+          )}
         </div>
       </div>
 

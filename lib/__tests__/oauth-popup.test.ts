@@ -27,7 +27,9 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
+  isPopupDefinitelyOpen,
   launchOAuthWithPopupFallback,
+  oauthPlatformFromStartUrl,
   shouldUseRedirectFlow,
   startOAuthFlow,
   watchPopupClosed,
@@ -244,6 +246,114 @@ describe("launchOAuthWithPopupFallback", () => {
 });
 
 /* ------------------------------------------------------------------ *
+ * popup_blocked_fallback telemetry.
+ *
+ * The branch was declared in OAUTH_FAILURE_BRANCHES and accepted by the sink,
+ * but NOTHING in the app ever emitted it — so in production a blocked-popup
+ * same-tab redirect was indistinguishable from an ordinary mobile redirect.
+ * These tests pin that the beacon fires on EXACTLY that branch, with the right
+ * payload, and on no other path. The mobile-redirect exclusion is deliberate,
+ * not an oversight: it is the designed transport, not a degradation.
+ * ------------------------------------------------------------------ */
+describe("launchOAuthWithPopupFallback — popup_blocked_fallback beacon", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("beacons {popup_blocked_fallback, instagram, redirect} exactly once when the popup is BLOCKED", () => {
+    const beacon = vi.fn();
+    const navigate = vi.fn();
+    vi.spyOn(window, "open").mockReturnValue(null);
+
+    launchOAuthWithPopupFallback("/api/oauth/instagram?campaignId=c1", {
+      navigate,
+      beacon,
+    });
+
+    expect(beacon).toHaveBeenCalledTimes(1);
+    const [endpoint, body] = beacon.mock.calls[0] as [string, string];
+    expect(endpoint).toBe("/api/telemetry/oauth");
+    expect(JSON.parse(body)).toEqual({
+      branch: "popup_blocked_fallback",
+      platform: "instagram",
+      transport: "redirect",
+    });
+  });
+
+  it("does NOT beacon on the live-popup happy path", () => {
+    const beacon = vi.fn();
+    vi.spyOn(window, "open").mockReturnValue({} as Window);
+
+    launchOAuthWithPopupFallback("/api/oauth/tiktok", {
+      navigate: vi.fn(),
+      beacon,
+    });
+
+    expect(beacon).not.toHaveBeenCalled();
+  });
+
+  it("does NOT beacon on the mobile forceRedirect path (intended transport, not a fallback)", () => {
+    const beacon = vi.fn();
+    const openSpy = vi.spyOn(window, "open");
+
+    launchOAuthWithPopupFallback("/api/oauth/youtube", {
+      forceRedirect: true,
+      navigate: vi.fn(),
+      beacon,
+    });
+
+    expect(beacon).not.toHaveBeenCalled();
+    expect(openSpy).not.toHaveBeenCalled();
+  });
+
+  it("still redirects when the beacon transport throws — telemetry can never block a connect", () => {
+    const navigate = vi.fn();
+    vi.spyOn(window, "open").mockReturnValue(null);
+
+    const result = launchOAuthWithPopupFallback("/api/oauth/instagram", {
+      navigate,
+      beacon: () => {
+        throw new Error("beacon blocked by extension");
+      },
+    });
+
+    expect(navigate).toHaveBeenCalledWith("/api/oauth/instagram?transport=redirect");
+    expect(result).toEqual({ mode: "redirect", blockedFallback: true });
+  });
+
+  it("does not throw when no beacon is injected and the environment has no sendBeacon (jsdom)", () => {
+    const navigate = vi.fn();
+    vi.spyOn(window, "open").mockReturnValue(null);
+
+    expect(() =>
+      launchOAuthWithPopupFallback("/api/oauth/facebook", { navigate }),
+    ).not.toThrow();
+    expect(navigate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("oauthPlatformFromStartUrl", () => {
+  it.each([
+    ["/api/oauth/instagram", "instagram"],
+    ["/api/oauth/tiktok?campaignId=c1", "tiktok"],
+    ["/api/oauth/google-drive?campaignId=c1", "google-drive"],
+    ["https://app.example.com/api/oauth/youtube?transport=popup", "youtube"],
+    ["/api/oauth/INSTAGRAM", "instagram"],
+  ])("maps %s → %s", (url, expected) => {
+    expect(oauthPlatformFromStartUrl(url)).toBe(expected);
+  });
+
+  it.each([
+    "/api/campaigns/abc",
+    "/api/oauth/",
+    // Over the 32-char slug cap — rejected rather than truncated into a log.
+    `/api/oauth/${"a".repeat(33)}`,
+  ])("returns null for %s (never free text)", (url) => {
+    expect(oauthPlatformFromStartUrl(url)).toBeNull();
+  });
+});
+
+/* ------------------------------------------------------------------ *
  * Transport stamping (Unit 4) — the launcher is the single choke point that
  * knows the true transport, so it stamps `?transport=` on the OAuth-start URL
  * for the callback. Every caller inherits correct stamping with zero changes.
@@ -285,6 +395,54 @@ describe("startOAuthFlow — transport stamping", () => {
     expect(openSpy.mock.calls[0]?.[0]).toBe("/api/oauth/tiktok?transport=popup");
     // …and the same-tab fallback carried transport=redirect.
     expect(navigate).toHaveBeenCalledWith("/api/oauth/tiktok?transport=redirect");
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * isPopupDefinitelyOpen — the 90s spinner cap's discriminator.
+ *
+ * Strict on purpose, and asymmetric: only a readable handle reporting
+ * `closed === false` counts as open. Everything unknown falls through to
+ * false. See the docblock on the helper for why each direction is required.
+ * ------------------------------------------------------------------ */
+describe("isPopupDefinitelyOpen", () => {
+  it("is TRUE only for a readable handle reporting closed === false", () => {
+    // The slow-consent case: the user is still on the PFM interstitial / Meta
+    // login / reCAPTCHA / 2FA. The cap must NOT fire here — that would show a
+    // red error for a connect that is about to succeed, and would count a live
+    // popup in `connect_timeout`, poisoning the abandonment metric.
+    expect(isPopupDefinitelyOpen({ closed: false } as unknown as Window)).toBe(
+      true,
+    );
+  });
+
+  it("is FALSE for a closed popup", () => {
+    expect(isPopupDefinitelyOpen({ closed: true } as unknown as Window)).toBe(
+      false,
+    );
+  });
+
+  it("is FALSE for a null handle", () => {
+    expect(isPopupDefinitelyOpen(null)).toBe(false);
+  });
+
+  it("is FALSE for a COOP-SEVERED handle whose .closed access throws", () => {
+    // Deliberately opposite to `watchPopupClosed`, which treats an unreadable
+    // handle as "not closed". Here "unknown" MUST resolve to false: a severed
+    // handle that never emits an OAuth signal would otherwise pin the spinner
+    // open indefinitely, defeating the backstop the cap exists to be.
+    const severed = {
+      get closed(): boolean {
+        throw new Error("COOP-severed handle");
+      },
+    } as unknown as Window;
+    expect(isPopupDefinitelyOpen(severed)).toBe(false);
+  });
+
+  it("is FALSE for a handle with no readable `closed` property", () => {
+    // Strict `=== false`, so a handle that has lost the property is "unknown",
+    // not "open".
+    expect(isPopupDefinitelyOpen({} as unknown as Window)).toBe(false);
   });
 });
 

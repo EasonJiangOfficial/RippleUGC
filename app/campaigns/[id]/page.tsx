@@ -34,7 +34,10 @@ import { PayStructureForm } from "@/components/campaigns/PayStructureForm";
 
 import { FacebookIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
-import { launchOAuthWithPopupFallback } from "@/lib/oauth-popup";
+import {
+  isPopupDefinitelyOpen,
+  launchOAuthWithPopupFallback,
+} from "@/lib/oauth-popup";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { BoundElsewhereCard } from "@/components/accounts/BoundElsewhereCard";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
@@ -50,9 +53,11 @@ import {
   CONNECT_SPINNER_CAP_MS,
   CONNECT_STABLE_COUNT_TARGET,
   CONNECT_STABLE_ZERO_TARGET,
+  connectTimeoutMessage,
   feedPollProgressPct,
   nextStableCount,
   nextStableZeroCount,
+  reportConnectTimeout,
   shouldStopFeedPoll,
 } from "@/lib/oauth-connect-helpers";
 import {
@@ -273,7 +278,15 @@ interface Campaign {
    *  stale/cached payloads → treated as no requirement. */
   requiredPlatforms?: string[];
   connectedAccounts: ConnectedAccount[];
+  /** PAGINATED slice (server `take: 20`) — never count stats off this. */
   scheduledPosts: Post[];
+  /**
+   * Whole-campaign count of really-scheduled posts, from the server's one
+   * shared predicate. Optional so a stale/cached payload from before
+   * 2026-08-02 falls back to the old client-side derivation instead of
+   * rendering 0.
+   */
+  scheduledPostCount?: number;
   _count: { scheduledPosts: number; connectedAccounts: number };
 }
 
@@ -814,11 +827,30 @@ export default function CampaignDetailPage() {
     }
 
     // Watchdog 2: hard cap on the spinner so a stuck flow doesn't trap
-    // the user. If polling hasn't started by 90s, clear loading state.
+    // the user. If polling hasn't started by 90s, clear loading state — and
+    // SAY SO. This branch used to be silent, so the panel simply reverted to
+    // "Connect" with no account and no explanation. The copy is deliberately
+    // non-committal: at 90s an abandoned connect and a successful one whose
+    // opener was severed by COOP are indistinguishable from here, so it must
+    // not claim failure. "Refresh" resolves both — the mount-time
+    // sync-from-pfm re-fetch surfaces an account that did connect.
+    //
+    // ...but ONLY when the attempt is not visibly still in flight. A user 90s
+    // into the PFM interstitial + Meta login + reCAPTCHA + 2FA is mid-consent,
+    // not abandoned; firing here would show a red error for a connect that is
+    // about to succeed AND count a live popup in the `connect_timeout` metric.
+    // Leaving `oauthPendingRef` set is load-bearing: watchdog 1 above needs it
+    // to force the poll when the popup finally closes. Strict check (mirrors
+    // JoinStepConnect's R5-NEW-1): a severed/throwing/null handle is NOT
+    // "provably open" and falls through to clear, so the cap still backstops a
+    // COOP-severed popup.
     const cap = window.setTimeout(() => {
+      if (isPopupDefinitelyOpen(popup)) return;
       if (!pollingActiveRef.current) {
         setConnectingPlatform(null);
         oauthPendingRef.current = false;
+        reportConnectTimeout(platform);
+        toast.error(connectTimeoutMessage(platform));
       }
     }, CONNECT_SPINNER_CAP_MS);
     connectTimersRef.current.timeouts.push(cap);
@@ -1756,7 +1788,12 @@ export default function CampaignDetailPage() {
 
   // Published = unique videos across all connected platforms (deduplicated via thumbnail matching)
   const publishedCount = campaignVideos.length;
-  const scheduledCount = posts.filter((p) => p.status === "SCHEDULED").length;
+  // `posts` is the server's `take: 20` slice, so deriving the STAT TILE from it
+  // capped the tile at 20 — production 2026-08-02 showed "20" on campaigns with
+  // 67 and 70 actually scheduled. Stats count the whole campaign; only the list
+  // below is paginated. Falls back to the old derivation for a cached payload
+  // that predates `scheduledPostCount`.
+  const scheduledCount = campaign.scheduledPostCount ?? posts.filter((p) => p.status === "SCHEDULED").length;
   const failedCount = posts.filter((p) => p.status === "FAILED").length;
 
   const instagramAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "instagram");

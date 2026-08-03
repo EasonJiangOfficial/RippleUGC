@@ -5,6 +5,7 @@
 import { NextRequest, after } from "next/server";
 import axios, { isAxiosError } from "axios";
 import { requireSession } from "@/lib/session";
+import { consumeConnectStart } from "@/lib/oauth-connect-start";
 import { prisma } from "@/lib/prisma";
 import { addSeconds } from "date-fns";
 import { encrypt } from "@/lib/encrypt";
@@ -92,6 +93,10 @@ async function tiktokCallbackHandler(req: NextRequest) {
       buildOAuthResumePath("tiktok", resumeCampaignId, readOAuthTransportCookie(req)),
     );
   }
+
+  // A callback ARRIVED — clears the connect-start marker regardless of outcome
+  // (see lib/oauth-connect-start).
+  await consumeConnectStart(userId!, "TIKTOK");
 
   // Defense in depth: only reviewers reach this direct callback.
   // USER and ADMIN are routed to /api/oauth/post-for-me/callback.

@@ -14,6 +14,7 @@ import { toNumOrNull } from "@/lib/money";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { isSponsoredCampaignCard } from "@/lib/campaigns/sponsored-click";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import { reallyScheduledWhere } from "@/lib/posts/really-scheduled-where";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
@@ -97,7 +98,15 @@ export async function GET(req: NextRequest) {
       },
       _count: {
         select: {
-          scheduledPosts: { where: { status: "SCHEDULED" } },
+          // "N scheduled posts" on the campaign card. Routed through the ONE
+          // shared definition of "really scheduled" (PR #1195's
+          // `isTargetlessIncomplete`, mirrored for Prisma in
+          // lib/posts/really-scheduled-where.ts) so the card can never claim a
+          // row the planner is simultaneously drawing an "Incomplete" badge
+          // on. Near-no-op in today's data by design — the point is that the
+          // definition now lives in one place instead of being re-spelled
+          // `status: "SCHEDULED"` at every counting surface.
+          scheduledPosts: { where: reallyScheduledWhere() },
         },
       },
     },
