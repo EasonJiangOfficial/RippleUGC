@@ -13,6 +13,20 @@ import { prisma } from "@/lib/prisma";
 
 type Params = { params: Promise<{ id: string }> };
 
+/**
+ * One day-bucket as Postgres returns it. `day` is already the "YYYY-MM-DD"
+ * key `buildDateBuckets` uses; the sums are `bigint` (Postgres widens
+ * `SUM(int)`), so every consumer must go through `Number()`.
+ */
+interface TimeseriesSqlRow {
+  day: string;
+  views: bigint | number;
+  likes: bigint | number;
+  comments: bigint | number;
+  shares: bigint | number;
+  saved: bigint | number;
+}
+
 type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
 
 interface CampaignStatsResponse {
@@ -164,39 +178,54 @@ export async function GET(req: NextRequest, { params }: Params) {
       },
       orderBy: { createdAt: "asc" },
     }),
-    // For the time-series we need per-row data (can't groupBy on a date
-    // cast cleanly in Prisma), so pull the lightweight rows and bucket
-    // in JS. Capped at 1000 to keep things bounded.
-    prisma.platformPost.findMany({
-      where: {
-        connectedAccount: {
-          campaignId: id,
-          disconnectedAt: null,
-        },
-        postedAt: { gte: since },
-      },
-      select: {
-        postedAt: true,
-        viewCount: true,
-        likeCount: true,
-        commentCount: true,
-        shareCount: true,
-        savedCount: true,
-      },
-      take: 1000,
-    }),
+    // ── WHY THIS IS BUCKETED IN SQL AND NOT PULLED ROW-BY-ROW (2026-08-02) ──
+    //
+    // This used to be `findMany({ …, take: 1000 })` with NO orderBy, bucketed
+    // in JS. Its Promise.all sibling above is an UNCAPPED `aggregate` over the
+    // same accounts, so the moment a campaign crossed 1000 rows in the range
+    // the chart summed an arbitrary 1000-row subset while the KPI tiles beside
+    // it showed the true totals — and because nothing ordered the rows, the
+    // dropped ones were not even an explainable slice: two loads of the same
+    // page could render two different charts. Nothing in the response said so.
+    // Worst production campaign was at 813/1000 for the 90d range and growing.
+    //
+    // Bucketing in SQL removes the cap instead of papering over it: the result
+    // set is now one row per DAY (≤ 90), which is both correct and strictly
+    // cheaper than shipping a thousand rows to bucket them here.
+    //
+    // `postedAt` is `TIMESTAMP(3)` WITHOUT time zone holding UTC (see
+    // prisma/migrations/.../baseline), so `to_char(pp."postedAt",'YYYY-MM-DD')`
+    // reproduces the old `postedAt.toISOString().slice(0,10)` key EXACTLY —
+    // no `AT TIME ZONE` conversion, which would shift buckets by the session
+    // offset. `::timestamp` on the bound ISO string keeps the comparison in
+    // the same (tz-free) domain as the column.
+    prisma.$queryRaw<TimeseriesSqlRow[]>`
+      SELECT to_char(pp."postedAt", 'YYYY-MM-DD')  AS day,
+             COALESCE(SUM(pp."viewCount"), 0)      AS views,
+             COALESCE(SUM(pp."likeCount"), 0)      AS likes,
+             COALESCE(SUM(pp."commentCount"), 0)   AS comments,
+             COALESCE(SUM(pp."shareCount"), 0)     AS shares,
+             COALESCE(SUM(pp."savedCount"), 0)     AS saved
+      FROM "PlatformPost" pp
+      JOIN "ConnectedAccount" ca ON ca."id" = pp."connectedAccountId"
+      WHERE ca."campaignId" = ${id}
+        AND ca."disconnectedAt" IS NULL
+        AND pp."postedAt" >= ${since.toISOString()}::timestamp
+      GROUP BY 1
+    `,
   ]);
 
   const buckets = buildDateBuckets(rangeDays);
   for (const row of timeseriesRows) {
-    const key = row.postedAt.toISOString().slice(0, 10);
-    const bucket = buckets.get(key);
+    const bucket = buckets.get(row.day);
     if (!bucket) continue;
-    bucket.views += row.viewCount;
-    bucket.likes += row.likeCount;
-    bucket.comments += row.commentCount;
-    bucket.shares += row.shareCount;
-    bucket.saved += row.savedCount;
+    // Postgres SUM(int) returns bigint — Prisma hands those back as BigInt,
+    // which JSON.stringify throws on. Normalise at the boundary.
+    bucket.views += Number(row.views);
+    bucket.likes += Number(row.likes);
+    bucket.comments += Number(row.comments);
+    bucket.shares += Number(row.shares);
+    bucket.saved += Number(row.saved);
   }
   const timeseries = Array.from(buckets.entries()).map(([date, m]) => ({
     date,

@@ -11,11 +11,14 @@ import type { HarnessWorldName } from "@/e2e/visual/fixtures/auto-poster";
  * deploy always run with NODE_ENV=production): this route only renders under
  * `next dev`. It ships stubbed fixture data only — never a live query.
  *
- * `?world=populated|firstRun|emptyQueue|oneCampaign|noCampaigns` selects which
- * situation to render; the redesign's empty states are SITUATIONAL, so one
- * screenshot proves nothing about the others. The last two exist for the
- * composer's campaign step, whose whole point is that it is ABSENT when there
- * is nothing to decide.
+ * `?world=populated|firstRun|emptyQueue|oneCampaign|noCampaigns|driveWatching`
+ * selects which situation to render; the redesign's empty states are
+ * SITUATIONAL, so one screenshot proves nothing about the others.
+ * `oneCampaign`/`noCampaigns` exist for the composer's campaign step, whose
+ * whole point is that it is ABSENT when there is nothing to decide.
+ * `driveWatching` exists because the header's Drive button is label-DERIVED
+ * (PRD §4-rev D11) — "Set up Drive" and "Edit Drive · <folder>" are two
+ * different renders and neither proves the other.
  */
 export default async function AutoPosterHarnessPage({
   searchParams,
@@ -29,7 +32,8 @@ export default async function AutoPosterHarnessPage({
     world === "firstRun" ||
     world === "emptyQueue" ||
     world === "oneCampaign" ||
-    world === "noCampaigns"
+    world === "noCampaigns" ||
+    world === "driveWatching"
       ? world
       : "populated";
 

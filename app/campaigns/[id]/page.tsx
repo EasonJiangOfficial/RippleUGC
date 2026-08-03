@@ -23,6 +23,7 @@ import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
 import { CreatorPayoutPrompt } from "@/components/creator/CreatorPayoutPrompt";
 import { RequiredPlatformsNudge } from "@/components/creator/RequiredPlatformsNudge";
 import { parseBrandThemeColors, readableForeground } from "@/lib/brand-theme";
+import { isFinishedCampaignPostStatus } from "@/lib/campaigns/scheduled-post-window";
 import { PayoutInfoCard } from "@/components/creator/PayoutInfoCard";
 import { CampaignIncomeOutlook } from "@/components/creator/CampaignIncomeOutlook";
 import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard";
@@ -278,8 +279,19 @@ interface Campaign {
    *  stale/cached payloads → treated as no requirement. */
   requiredPlatforms?: string[];
   connectedAccounts: ConnectedAccount[];
-  /** PAGINATED slice (server `take: 20`) — never count stats off this. */
+  /**
+   * PAGINATED slice (server cap, `CAMPAIGN_SCHEDULED_POSTS_ROW_CAP`) — never
+   * count stats off this. The server fills it ACTIONABLE-first (oldest/most
+   * overdue first) precisely because this page then drops the finished
+   * statuses below; see lib/campaigns/scheduled-post-window.ts.
+   */
   scheduledPosts: Post[];
+  /**
+   * Actionable rows the server's window could NOT return. Optional so a
+   * stale/cached payload from before 2026-08-02 reads as "nothing hidden"
+   * rather than NaN.
+   */
+  scheduledPostsHidden?: number;
   /**
    * Whole-campaign count of really-scheduled posts, from the server's one
    * shared predicate. Optional so a stale/cached payload from before
@@ -1805,17 +1817,20 @@ export default function CampaignDetailPage() {
   // published content shows in the per-platform sections below; cancelled /
   // rejected are dead. SCHEDULED / PUBLISHING / FAILED (needs retry) stay
   // visible and actionable.
-  const FINISHED_STATUSES: readonly string[] = [
-    "PUBLISHED",
-    "PARTIALLY_PUBLISHED",
-    "CANCELLED",
-    "REJECTED",
-  ];
+  //
+  // The status list used to be a literal HERE and nowhere else, so the server
+  // had no idea which rows this page was about to throw away — it spent its
+  // whole 20-row budget on the most RECENT posts while this filter kept the
+  // most ACTIONABLE ones, and an overdue post (oldest scheduledAt) was the
+  // first row cut. Both sides now read one exported list.
   const filteredPosts = posts.filter((post) => {
-    if (FINISHED_STATUSES.includes(post.status)) return false;
+    if (isFinishedCampaignPostStatus(post.status)) return false;
     if (platformFilter === "ALL") return true;
     return post.targets.some((t) => t.connectedAccount.platform.toLowerCase() === platformFilter);
   });
+  // Actionable rows the server could not fit in its window. Rendered beside the
+  // count badge so a display limit is never mistaken for the total.
+  const hiddenPostCount = Math.max(0, campaign.scheduledPostsHidden ?? 0);
 
   const sortedPosts = [...filteredPosts].sort((a, b) => {
     if (sort === "upcoming") {
@@ -2965,7 +2980,17 @@ export default function CampaignDetailPage() {
         >
           <ChevronDown className={`w-5 h-5 text-themed-dim transition-transform ${postsOpen ? "" : "-rotate-90"}`} />
           <h2 className="text-xl font-bold text-themed flex-1 text-left">Scheduled Posts</h2>
-          <span className="text-xs text-themed-dim">{sortedPosts.length} post{sortedPosts.length !== 1 ? "s" : ""}</span>
+          <span className="text-xs text-themed-dim">
+            {sortedPosts.length} post{sortedPosts.length !== 1 ? "s" : ""}
+            {hiddenPostCount > 0 && (
+              <span
+                className="ml-1 text-themed-muted"
+                title="This list is at its display limit. The oldest, most overdue posts are shown first — the rest are hidden."
+              >
+                · {hiddenPostCount} hidden
+              </span>
+            )}
+          </span>
         </button>
 
         <AnimatePresence initial={false}>

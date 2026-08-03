@@ -162,6 +162,8 @@ import {
   placeholderScheduledAt,
 } from "@/lib/planner/placeholder-rows";
 import { deleteActionFor } from "@/lib/planner/delete-decision";
+import { canRescheduleInline } from "@/lib/planner/inline-reschedule";
+import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { safeJson } from "@/lib/safe-json";
 import {
   FILLED_FROM_DRIVE_LABEL,
@@ -289,6 +291,21 @@ function formatScheduled(iso: string): string {
     return format(d, "MMM d, h:mm a");
   } catch {
     return iso;
+  }
+}
+
+/**
+ * ISO instant → the LOCAL `YYYY-MM-DDTHH:MM` string `DateTimePicker` speaks.
+ * Returns "" for an unparseable value so the picker renders its placeholder
+ * instead of throwing.
+ */
+function toLocalDatetimeValue(iso: string): string {
+  try {
+    const d = parseISO(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return format(d, "yyyy-MM-dd'T'HH:mm");
+  } catch {
+    return "";
   }
 }
 
@@ -1800,6 +1817,68 @@ export function PostPlannerTable({
     [posts, toast, setPendingPhaseSafe],
   );
 
+  /**
+   * Inline reschedule from the DATE cell's hover calendar.
+   *
+   * Same optimistic-then-reconcile shape as `handlePhaseChange`, and for the
+   * same reason: the table polls, so a mutation that isn't reflected locally
+   * flickers back to the old value until the next poll lands. `fetchSeq` is
+   * bumped on both sides of the PATCH so an in-flight poll can't clobber it.
+   */
+  const handleInlineReschedule = useCallback(
+    async (postId: string, nextLocalValue: string) => {
+      if (isPlaceholderRow(postId)) return;
+      const parsed = new Date(nextLocalValue);
+      if (Number.isNaN(parsed.getTime())) return;
+      const nextIso = parsed.toISOString();
+
+      const previous = posts.find((p) => p.id === postId)?.scheduledAt;
+      if (previous === undefined) return;
+      if (previous === nextIso) return;
+
+      setPosts((prev) =>
+        prev.map((p) => (p.id === postId ? { ...p, scheduledAt: nextIso } : p)),
+      );
+      fetchSeq.current += 1;
+
+      try {
+        const res = await fetch(`/api/posts/${postId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ scheduledAt: nextIso }),
+        });
+        if (!res.ok) {
+          let body: unknown = null;
+          try {
+            body = await res.json();
+          } catch {
+            /* ignore */
+          }
+          setPosts((prev) =>
+            prev.map((p) =>
+              p.id === postId ? { ...p, scheduledAt: previous } : p,
+            ),
+          );
+          toast.error(toastMessageForError(body));
+          return;
+        }
+        toast.success("Rescheduled");
+      } catch (err) {
+        setPosts((prev) =>
+          prev.map((p) =>
+            p.id === postId ? { ...p, scheduledAt: previous } : p,
+          ),
+        );
+        toast.error(
+          err instanceof Error ? err.message : "Network error rescheduling",
+        );
+      } finally {
+        fetchSeq.current += 1;
+      }
+    },
+    [posts, toast],
+  );
+
   const handleFootageUpdate = useCallback(
     (postId: string, patch: { creativePhase: string; editorState?: string; footageApprovedAt?: string | null }) => {
       setPosts((prev) =>
@@ -2165,6 +2244,9 @@ export function PostPlannerTable({
                   onClick={() => handleRowClick(post as ApiPost)}
                   isPending={pendingPhase.has(post.id)}
                   onPhaseChange={(next) => handlePhaseChange(post.id, next)}
+                  onScheduleChange={(next) =>
+                    handleInlineReschedule(post.id, next)
+                  }
                   onFootageUpdate={(patch) =>
                     handleFootageUpdate(post.id, patch)
                   }
@@ -2227,6 +2309,7 @@ export function PostPlannerTable({
                     onRowClick={handleRowClick}
                     onNewInBrand={handleNewInBrand}
                     onPhaseChange={handlePhaseChange}
+                    onScheduleChange={handleInlineReschedule}
                     onFootageUpdate={handleFootageUpdate}
                     pendingPhase={pendingPhase}
                     onDeleteRequest={handleRowDeleteRequest}
@@ -2526,6 +2609,8 @@ interface BrandTableProps {
   onRowClick: (post: ApiPost) => void;
   onNewInBrand: (campaignId: string, phase: CreativePhase) => void;
   onPhaseChange: (postId: string, next: CreativePhase) => void;
+  /** Inline reschedule from a row's DATE cell (local `YYYY-MM-DDTHH:MM`). */
+  onScheduleChange: (postId: string, nextLocalValue: string) => void;
   onFootageUpdate: (postId: string, patch: { creativePhase: string; editorState?: string; footageApprovedAt?: string | null }) => void;
   pendingPhase: ReadonlyMap<string, CreativePhase>;
   /** FIX 2 — row-level X icon → request delete (placeholder/dialog/optimistic). */
@@ -2544,6 +2629,7 @@ function BrandTable({
   onRowClick,
   onNewInBrand,
   onPhaseChange,
+  onScheduleChange,
   onFootageUpdate,
   pendingPhase,
   onDeleteRequest,
@@ -2636,6 +2722,7 @@ function BrandTable({
                     onClick={() => onRowClick(post as ApiPost)}
                     isPending={pendingPhase.has(post.id)}
                     onPhaseChange={(next) => onPhaseChange(post.id, next)}
+                    onScheduleChange={(next) => onScheduleChange(post.id, next)}
                     onFootageUpdate={(patch) => onFootageUpdate(post.id, patch)}
                     brandColor={brand.color}
                     isPlaceholder={isPlaceholderRow(post.id)}
@@ -2694,6 +2781,12 @@ interface RowProps {
   readonly onClick: () => void;
   readonly isPending: boolean;
   readonly onPhaseChange: (next: CreativePhase) => void;
+  /**
+   * Inline reschedule from the DATE cell. Receives a `YYYY-MM-DDTHH:MM` LOCAL
+   * value (what `DateTimePicker` emits); the table converts it to an ISO
+   * instant before it reaches the API.
+   */
+  readonly onScheduleChange: (nextLocalValue: string) => void;
   readonly onFootageUpdate: (patch: { creativePhase: string; editorState?: string; footageApprovedAt?: string | null }) => void;
   /** Brand color drives the left edge accent on each block-card row. */
   readonly brandColor: string;
@@ -2780,6 +2873,7 @@ function Row({
   onClick,
   isPending,
   onPhaseChange,
+  onScheduleChange,
   onFootageUpdate,
   brandColor,
   isPlaceholder,
@@ -2833,6 +2927,16 @@ function Row({
       status: post.status,
       creativePhase: post.creativePhase,
     }) !== "hidden";
+
+  // Whether the DATE cell offers the inline calendar. Mirrors the PATCH
+  // route's own `editableStatuses`, so the affordance can never appear on a
+  // row whose reschedule would 409/403 — see lib/planner/inline-reschedule.ts.
+  const canEditSchedule = canRescheduleInline({
+    status: post.status,
+    isPlaceholder,
+    description: post.description,
+  });
+  const scheduledLabel = formatScheduled(post.scheduledAt);
 
   // Block-card row visual — restores the pre-Notion-table per-post block
   // look: rounded card, brand-color left border, more padding, soft border,
@@ -3068,8 +3172,71 @@ function Row({
         ) : null}
       </div>
 
-      <div className="col-start-3 sm:col-start-4 whitespace-nowrap text-right sm:text-left text-themed-muted tabular-nums underline decoration-themed/40 underline-offset-2">
-        {formatScheduled(post.scheduledAt)}
+      {/* ─── DATE — the row's second changeable-in-place cell ───────────────
+          Owner 2026-08-02: "same with the date and time, use the calendar
+          component thats already built and just have it show up when I hover".
+          "Same with" is the phase pill above, which had just been given a
+          hover affordance — so this is the matching treatment for the date,
+          driven by the SAME `components/ui/DateTimePicker` the slide-out and
+          the composer already schedule with. There is no second calendar.
+
+          Hover is NOT the only way in, and that is deliberate: `openOnHover`
+          adds a mouse path on top of the button's existing tap and Enter/Space
+          paths, with `aria-expanded` on the trigger and focus moved into the
+          popover on keyboard activation. A hover-only reveal shipped twice on
+          the review page's eye icon the same day and was dead on touch and
+          keyboard both times.
+
+          The wrapper stops click AND Enter/Space from reaching the row (which
+          opens the slide-out) — same guard the phase cell uses. It also covers
+          the portaled popover, because React events bubble through the
+          component tree, not the DOM tree. */}
+      <div
+        // Addressable on its own. The row spreads dnd-kit's `attributes`, which
+        // include `role="button"` — that OVERRIDES the row's `role="row"`, so
+        // the row computes an accessible name from its contents and therefore
+        // matches `getByRole("button", { name: /Change date and time/ })` too.
+        // Any selector that isn't scoped inside this cell silently grabs the
+        // row instead (and then "hover" hovers 1,336px of empty space).
+        data-testid="planner-date-cell"
+        className="col-start-3 sm:col-start-4 min-w-0 flex justify-end sm:justify-start"
+        // The row spreads dnd-kit's drag listeners on itself, so a press that
+        // starts in this cell would otherwise arm a row drag.
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.stopPropagation();
+          }
+        }}
+      >
+        {canEditSchedule ? (
+          <DateTimePicker
+            value={toLocalDatetimeValue(post.scheduledAt)}
+            onChange={onScheduleChange}
+            openOnHover
+            triggerVariant="bare"
+            triggerAriaLabel={`Change date and time — currently ${scheduledLabel}`}
+            triggerContent={
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <CalendarDays
+                  aria-hidden="true"
+                  className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover/date:opacity-70 group-focus-visible/date:opacity-70"
+                />
+                {scheduledLabel}
+              </span>
+            }
+            className="group/date -mx-1 -my-0.5 inline-flex max-w-full items-center rounded-lg px-1 py-0.5 text-themed-muted tabular-nums underline decoration-themed/40 underline-offset-2 transition-colors cursor-pointer hover:bg-black/[0.05] hover:text-themed hover:decoration-current focus-visible:bg-black/[0.05] focus-visible:text-themed dark:hover:bg-white/[0.07] dark:focus-visible:bg-white/[0.07] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+          />
+        ) : (
+          /* Not reschedulable through PATCH /api/posts/[id] (published,
+             publishing, cancelled, a tutorial row, or a synthetic placeholder).
+             It renders as plain text with no affordance — a calendar that
+             opened and then 409'd would be the "Assign Staff" defect again. */
+          <span className="whitespace-nowrap px-1 text-themed-muted tabular-nums">
+            {scheduledLabel}
+          </span>
+        )}
       </div>
     </div>
   );

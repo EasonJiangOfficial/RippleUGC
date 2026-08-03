@@ -188,6 +188,8 @@ import {
 import { runPublishOutcomeEffects } from "@/lib/posts/publish-outcome-effects";
 import { creativePhaseForPublishOutcome } from "@/lib/planner/publish-creative-phase";
 import { recoverCapDeferredTargets } from "@/lib/posts/cap-retry-sweep";
+import { recomputeScheduledPostStatusAfterRecovery } from "@/lib/posts/recompute-status";
+import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 // Shared Redis connection (architecture P2-1). getWorkerConnection() sets
 // `maxRetriesPerRequest: null`, which BullMQ Workers require — it was missing
 // from this file's old local copy.
@@ -1550,55 +1552,25 @@ if (worker) {
 // logic is unit-testable without importing this file's module-level BullMQ
 // Worker/cron side effects. Imported above.
 
-async function recomputeScheduledPostStatusAfterRecovery(
-  scheduledPostId: string,
-): Promise<void> {
-  // Shares `derivePublishStatus` with the worker's end-of-publish block so a
-  // stuck-target recovery moves the parent post out of PARTIALLY_PUBLISHED /
-  // FAILED / PUBLISHING once every target has settled, using EXACTLY the same
-  // ladder (bug C8 was the two copies disagreeing).
-  const counts = await prisma.postTarget.groupBy({
-    by: ["status"],
-    where: { scheduledPostId },
-    _count: { _all: true },
-  });
-  const countOf = (s: string): number =>
-    counts.find((g) => g.status === s)?._count._all ?? 0;
-  const finalStatus = derivePublishStatus({
-    total: counts.reduce((a, g) => a + g._count._all, 0),
-    published: countOf("PUBLISHED"),
-    failed: countOf("FAILED"),
-    cancelled: countOf("CANCELLED"),
-    stillProcessing: countOf("PUBLISHING") + countOf("SCHEDULED"),
-  });
-  if (finalStatus === "PUBLISHING") return; // still in flight elsewhere — leave it
-
-  await prisma.scheduledPost.update({
-    where: { id: scheduledPostId },
-    data: {
-      status: finalStatus,
-      ...(creativePhaseForPublishOutcome(finalStatus)
-        ? { creativePhase: creativePhaseForPublishOutcome(finalStatus)! }
-        : {}),
-    },
-  });
-  publishPostEvent(scheduledPostId, {
-    status: finalStatus,
-    ...(creativePhaseForPublishOutcome(finalStatus)
-      ? { creativePhase: creativePhaseForPublishOutcome(finalStatus)! }
-      : {}),
-  });
-
-  // THIS is the tick that settled the post, so this is where its settlement
-  // effects belong (bug C8's second half): the publish job deliberately ran
-  // none of them while a target was still in flight. Without this a post that
-  // finished publishing via recovery got no success email and no notification
-  // — and, worse, a post whose LAST target the sweep resolved to FAILED was
-  // never reported failed to the creator at all, because the publish job had
-  // correctly exited at PUBLISHING. Idempotent (outbox messageKey +
-  // Notification.dedupeKey) and never throws.
-  await runPublishOutcomeEffects(scheduledPostId, finalStatus);
-}
+// recomputeScheduledPostStatusAfterRecovery MOVED to
+// lib/posts/recompute-status.ts (imported above) — the body that used to sit
+// here is now that module's, verbatim: same `derivePublishStatus` ladder (bug
+// C8), same event payload, same trailing `runPublishOutcomeEffects` call (C8's
+// second half), all of which stay ON by default so this file's single call site
+// below behaves exactly as the inline copy did.
+//
+// It moved because being private to worker/index.ts meant the ONLY way a
+// ScheduledPost could ever be re-settled against its CURRENT targets was this
+// cron — and a cron that only settles targets FROM PUBLISHING cannot see the
+// other way a target set changes: deleting a ConnectedAccount cascade-deletes
+// its PostTargets (`PostTarget.connectedAccount onDelete: Cascade`), leaving
+// the parent's status describing rows that no longer exist. Production
+// 2026-08-02: 156 posts pinned at PARTIALLY_PUBLISHED with every SURVIVING
+// target PUBLISHED. `DELETE /api/accounts/[id]` and the dedupe merge now call
+// the same function at the moment the targets disappear, on their own `tx`.
+//
+// The wiring assertions that used to read this function's body live in
+// __tests__/worker/publish-limbo-guards.test.ts, which now reads BOTH files.
 
 // recoverStuckPublishingTargetsWithoutProviderId moved to
 // lib/posting/publish-recovery.ts alongside recoverStuckPublishingTarget —
@@ -4456,8 +4428,11 @@ async function processDriveWatchFolder(
     return;
   }
 
-  // 3. Process each new video
-  for (const file of files) {
+  // 3. Process each new video.
+  // `fileIndex` only exists to give each imported row a DISTINCT sortOrder
+  // (see the create below) — a poll that delivers five files should not stack
+  // five rows on one value.
+  for (const [fileIndex, file] of files.entries()) {
     try {
       // Check upload limits
       const limitCheck = await canUploadVideo(folder.userId);
@@ -4776,6 +4751,17 @@ async function processDriveWatchFolder(
                 hashtags: folder.campaign.defaultHashtags,
                 scheduledAt: scheduleTime,
                 status,
+                // Explicit sortOrder so a Drive import never inherits the
+                // `@default(0)` "needs backfill" sentinel. sortOrder is the
+                // planner's PRIMARY key (`sortOrder DESC`), so a 0 row sorts
+                // below every row any other writer created at Date.now() scale
+                // — a freshly delivered video landed at the very bottom of its
+                // column, under work from months ago. Production 2026-08-02:
+                // 815 rows at the sentinel, 767 of them Drive-imported, 224 in
+                // the last 7 days. `+ fileIndex` keeps a multi-file poll's rows
+                // distinct instead of piling them on one value. Matches
+                // lib/posts/ensure-daily-rows.ts and app/api/posts/route.ts.
+                sortOrder: INITIAL_TOP_SORT_ORDER + fileIndex,
               },
             });
             await tx.postTarget.createMany({

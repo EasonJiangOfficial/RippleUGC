@@ -105,6 +105,7 @@ describe("dashboard-earnings calcSnapshotDashboardEarnings — viewAggregationMo
       viewCount,
       postedAt: new Date("2026-07-01"),
       excludeFromEarnings: false,
+      markedIrrelevantAt: null as Date | null,
       manualEarningsOverride: null,
       unifiedVideoLink: uvid ? { unifiedVideoId: uvid } : null,
       paymentPerVideoSnapshot: null,

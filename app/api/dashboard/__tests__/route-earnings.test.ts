@@ -221,6 +221,96 @@ describe("GET /api/dashboard — snapshot earnings survive campaign config chang
   });
 });
 
+// ─── C5: the dashboard and the ledger must share ONE exclusion definition ────
+//
+// The earnings query used to hard-filter `excludeFromEarnings: false,
+// markedIrrelevantAt: null` inside its Prisma `where`. That is a ROW-level
+// filter, and /api/finances + lib/pay-cycle-service compose the same two flags
+// at the GROUP level over the FULL UnifiedVideo group. A partially-flagged
+// cross-platform group therefore lost only its flagged member to the `where`,
+// reached calcSnapshotDashboardEarnings looking clean, and paid full price here
+// while the ledger paid $0 — production carried $40 of exactly this.
+//
+// The filter now lives in ONE place (the group composition), so these tests pin
+// both halves: the `where` must not filter, and the total must match the ledger.
+
+/** One member of a 3-platform UnifiedVideo group at a $20 snapshot. */
+function groupMember(over: {
+  id: string;
+  accountId?: string;
+  viewCount?: number;
+  markedIrrelevantAt?: Date | null;
+  excludeFromEarnings?: boolean;
+}) {
+  return {
+    ...snapshotPost(),
+    id: over.id,
+    connectedAccountId: over.accountId ?? "acc-1",
+    viewCount: over.viewCount ?? 1000,
+    paymentPerVideoSnapshot: new Prisma.Decimal(20),
+    excludeFromEarnings: over.excludeFromEarnings ?? false,
+    markedIrrelevantAt: over.markedIrrelevantAt ?? null,
+    unifiedVideoLink: { unifiedVideoId: "uv-1" },
+  };
+}
+
+describe("GET /api/dashboard — earnings exclusion is composed, never pre-filtered (C5)", () => {
+  it("does NOT filter excludeFromEarnings / markedIrrelevantAt in the earnings query", async () => {
+    await GET(req());
+
+    const where = mocks.prisma.platformPost.findMany.mock.calls[0][0].where;
+    // Filtering here is what forked the two surfaces. Composition happens in
+    // lib/dashboard-earnings.ts, over the whole group.
+    expect(where).not.toHaveProperty("excludeFromEarnings");
+    expect(where).not.toHaveProperty("markedIrrelevantAt");
+  });
+
+  it("SELECTS markedIrrelevantAt, so the composition can see it", async () => {
+    await GET(req());
+
+    const select = mocks.prisma.platformPost.findMany.mock.calls[0][0].select;
+    expect(select.markedIrrelevantAt).toBe(true);
+    expect(select.excludeFromEarnings).toBe(true);
+  });
+
+  it("pays $0 for a group with ONE markedIrrelevantAt member — the ledger's answer", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      groupMember({ id: "pp-1", viewCount: 3000 }),
+      groupMember({ id: "pp-2", viewCount: 2000 }),
+      groupMember({
+        id: "pp-3",
+        viewCount: 1000,
+        markedIrrelevantAt: new Date("2026-06-01T00:00:00Z"),
+      }),
+    ]);
+
+    const body = await (await GET(req())).json();
+    // Pre-fix: the flagged row never reached the calc, the survivors looked
+    // like a clean group, and this was 20 while /api/finances said 0.
+    expect(body.totalEarnings).toBe(0);
+  });
+
+  it("still pays $20 for the same group with NO member flagged", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      groupMember({ id: "pp-1", viewCount: 3000 }),
+      groupMember({ id: "pp-2", viewCount: 2000 }),
+      groupMember({ id: "pp-3", viewCount: 1000 }),
+    ]);
+
+    const body = await (await GET(req())).json();
+    expect(body.totalEarnings).toBe(20);
+  });
+
+  it("an excludeFromEarnings STANDALONE row still contributes $0 without the where-filter", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      { ...snapshotPost(), id: "pp-1", excludeFromEarnings: true, markedIrrelevantAt: null },
+    ]);
+
+    const body = await (await GET(req())).json();
+    expect(body.totalEarnings).toBe(0);
+  });
+});
+
 // ─── Org-root display filter (task #75 D3) ────────────────────────────────────
 // The campaigns LIST query (select WITHOUT paymentPerVideo) feeds the dashboard
 // campaign chips. The org's ROOT program campaign (userId === brandId) is loaded

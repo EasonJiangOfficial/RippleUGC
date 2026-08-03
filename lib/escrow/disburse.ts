@@ -79,7 +79,10 @@ import { recordBrandDebt } from "@/lib/escrow/debt";
 import { ESCROW_TX_OPTIONS } from "@/lib/escrow/tx";
 import { parseWiseEmail, parseWisePayoutCurrency } from "@/lib/payout/wise-eligibility";
 import { recipientFingerprint } from "@/lib/payout/recipient-fingerprint";
-import { computePayoutDestinationDigest } from "@/lib/escrow/cycle-close";
+import {
+  computePayoutDestinationDigest,
+  resolveConnectLaneCreatorIds,
+} from "@/lib/escrow/cycle-close";
 import {
   sendWisePayoutWithCredentials,
   type WiseCredentials,
@@ -1692,34 +1695,15 @@ async function dispatchPayPalLeg(
 // ─── H13 (round 2) — cycle-level destination-digest verification ─────────
 
 /**
- * Resolves which of `creatorIds` are Connect-lane for the digest recompute
- * — SAME priority rule as `partitionByRail` (CreatorPayoutInfo WISE/PAYPAL
- * with a valid email wins; else a READY ConnectedPayoutAccount is
- * Connect-lane) — independent of current Payment status, since the digest
- * must cover EVERY payable creator from close (including already-paid
- * ones), not just the currently-unpaid candidates `partitionByRail` sees.
+ * Which of `creatorIds` are Connect-lane for the digest recompute now comes
+ * from `resolveConnectLaneCreatorIds` in lib/escrow/cycle-close.ts — the SAME
+ * function `closePayCycle` calls when it freezes the digest. This module used
+ * to own a private copy while close derived the lane from
+ * `partitionCreatorsByRail` instead; the two definitions disagreed for a
+ * Connect-onboarded creator with no rail override, which made
+ * `verifyDestinationDigest` fail on every tick forever. See that function's doc
+ * comment for the full trace.
  */
-async function resolveConnectLaneCreatorIds(
-  creatorIds: readonly string[],
-  brandId: string,
-): Promise<Set<string>> {
-  if (creatorIds.length === 0) return new Set();
-  const ids = [...creatorIds];
-  const [payoutInfos, connectedAccounts] = await Promise.all([
-    prisma.creatorPayoutInfo.findMany({ where: { brandId, creatorId: { in: ids } } }),
-    prisma.connectedPayoutAccount.findMany({ where: { userId: { in: ids }, status: "READY" } }),
-  ]);
-  const infoByCreator = new Map(payoutInfos.map((i) => [i.creatorId, i]));
-  const readyConnect = new Set(connectedAccounts.map((a) => a.userId));
-  const connectLane = new Set<string>();
-  for (const creatorId of ids) {
-    const info = infoByCreator.get(creatorId);
-    if (info?.method === "WISE" && parseWiseEmail(info.details)) continue;
-    if (info?.method === "PAYPAL" && parsePaypalEmail(info.details)) continue;
-    if (readyConnect.has(creatorId)) connectLane.add(creatorId);
-  }
-  return connectLane;
-}
 
 /**
  * H13 (round 2) — U3's canonical destination-freeze mechanism (spec §5,
@@ -1761,7 +1745,10 @@ async function verifyDestinationDigest(
     .filter((e) => e.creatorId !== null && e.creatorId !== brandId && toNum(e.totalPay) > 0)
     .map((e) => e.creatorId as string);
 
-  const connectLaneCreatorIds = await resolveConnectLaneCreatorIds(payableCreatorIds, brandId);
+  const connectLaneCreatorIds = await resolveConnectLaneCreatorIds(prisma, {
+    brandId,
+    creatorIds: payableCreatorIds,
+  });
   const recomputed = await computePayoutDestinationDigest(prisma, {
     brandId,
     creatorIds: payableCreatorIds,

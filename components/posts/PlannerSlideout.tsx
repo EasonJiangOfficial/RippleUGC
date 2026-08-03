@@ -881,6 +881,13 @@ export function PlannerSlideout({
   const [tiktokTooLongByAccount, setTiktokTooLongByAccount] = useState<
     Record<string, boolean>
   >({});
+  // Per-account "we could not read this account's TikTok capabilities" map.
+  // Separate from the too-long map because it is a DIFFERENT failure with a
+  // different remedy: trim the video vs reconnect the account. Blocks submit,
+  // because the persisted privacyLevelOptions may be stale — see the
+  // capabilityUnavailable docblock in TikTokPostSettings.
+  const [tiktokCapabilityUnavailable, setTiktokCapabilityUnavailable] =
+    useState<Record<string, boolean>>({});
   const [videoThumbUrl, setVideoThumbUrl] = useState<string | null>(null);
   const [description, setDescription] = useState("");
   const [script, setScript] = useState("");
@@ -2134,6 +2141,15 @@ export function PlannerSlideout({
       if (tiktokTooLongByAccount[id]) {
         return toast.error(
           `TikTok @${acc?.username ?? id}: this video is longer than the account allows. Trim it or deselect this account.`,
+        );
+      }
+      // Capabilities could not be read, so any privacyLevelOptions still on
+      // this post are STALE — they were written by an earlier successful
+      // fetch. Refuse rather than publish against them, and name the real
+      // remedy: this is a reconnect, not a privacy choice.
+      if (tiktokCapabilityUnavailable[id]) {
+        return toast.error(
+          `TikTok @${acc?.username ?? id}: couldn't load this account's settings. Reconnect it, or deselect it for now.`,
         );
       }
     }
@@ -4459,11 +4475,16 @@ export function PlannerSlideout({
                 }))
               }
               videoDurationSec={videoDurationSec}
-              onValidityChange={({ tooLong }) =>
+              onValidityChange={({ tooLong, capabilityUnavailable }) => {
                 setTiktokTooLongByAccount((prev) =>
                   prev[acc.id] === tooLong ? prev : { ...prev, [acc.id]: tooLong },
-                )
-              }
+                );
+                setTiktokCapabilityUnavailable((prev) =>
+                  prev[acc.id] === capabilityUnavailable
+                    ? prev
+                    : { ...prev, [acc.id]: capabilityUnavailable },
+                );
+              }}
             />
           ))}
 

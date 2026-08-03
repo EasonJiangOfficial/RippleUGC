@@ -259,27 +259,100 @@ describe("aggregateHeroKpis · marked-irrelevant", () => {
 // ─────────────────────────── aggregateMemberEarnings ───────────────────────
 
 describe("aggregateMemberEarnings · marked-irrelevant", () => {
-  it("filters flagged posts UNCONDITIONALLY — earnings mirror what brands pay", async () => {
-    // Earnings is a money lane: brand AND community variants both drop the
-    // post (otherwise the rollup shows money the brand will never pay).
-    mockPrisma.campaign.findMany.mockResolvedValue([
-      {
-        userId: "creator-1",
-        paymentPerVideo: 10,
-        basePayMinViews: 0,
-        viewBonuses: [],
-        viewBonusMode: "REPLACE",
-        connectedAccounts: [{ id: "acc-1" }],
-      },
-    ]);
+  function payingCampaign() {
+    return {
+      userId: "creator-1",
+      paymentPerVideo: 10,
+      basePayMinViews: 0,
+      viewBonuses: [],
+      viewBonusMode: "REPLACE",
+      connectedAccounts: [{ id: "acc-1" }],
+    };
+  }
+  function earnRow(over: Record<string, unknown> = {}) {
+    return {
+      id: "pp-1",
+      viewCount: 5000,
+      connectedAccountId: "acc-1",
+      postedAt: new Date("2026-06-01T00:00:00Z"),
+      excludeFromEarnings: false,
+      markedIrrelevantAt: null,
+      manualEarningsOverride: null,
+      unifiedVideoLink: null,
+      paymentPerVideoSnapshot: null,
+      basePayMinViewsSnapshot: 0,
+      viewBonusesSnapshot: null,
+      viewBonusModeSnapshot: "REPLACE",
+      cpmRateSnapshot: null,
+      cpmViewUnitSnapshot: 1000,
+      cpmCapViewsSnapshot: null,
+      cpmTiersSnapshot: null,
+      cpmModeSnapshot: "ADD",
+      cpmMinViewsSnapshot: null,
+      tierEvaluationModeSnapshot: "PER_VIDEO",
+      ...over,
+    };
+  }
+
+  // C5 — the flag is composed in JS at the GROUP level (the file header above
+  // already says "composed in JS with excludeFromEarnings"; the query used to
+  // ALSO pre-filter it, which is what forked this surface from /api/finances
+  // and the pay cycle for a PARTIALLY flagged cross-platform group). The money
+  // outcome is unchanged for every other shape; only the mechanism moved.
+
+  it("does NOT pre-filter the flag in the query — it is composed over the whole group", async () => {
+    mockPrisma.campaign.findMany.mockResolvedValue([payingCampaign()]);
+
     await aggregateMemberEarnings(MEMBERS);
     const noScope = wheres(mockPrisma.platformPost.findMany)[0];
-    expect(noScope.markedIrrelevantAt).toBeNull();
+    expect(noScope.markedIrrelevantAt).toBeUndefined();
+    expect(noScope.excludeFromEarnings).toBeUndefined();
 
     mockPrisma.platformPost.findMany.mockClear();
     await aggregateMemberEarnings(MEMBERS, BRAND);
     const brandScope = wheres(mockPrisma.platformPost.findMany)[0];
-    expect(brandScope.markedIrrelevantAt).toBeNull();
+    expect(brandScope.markedIrrelevantAt).toBeUndefined();
+    expect(brandScope.excludeFromEarnings).toBeUndefined();
+  });
+
+  it("SELECTS the flag, so the composition can see it", async () => {
+    mockPrisma.campaign.findMany.mockResolvedValue([payingCampaign()]);
+    await aggregateMemberEarnings(MEMBERS);
+    const select = mockPrisma.platformPost.findMany.mock.calls[0][0].select;
+    expect(select.markedIrrelevantAt).toBe(true);
+    expect(select.excludeFromEarnings).toBe(true);
+  });
+
+  it("still pays $0 for a flagged post — earnings mirror what brands pay", async () => {
+    // The invariant this test has always been about, now proven on the OUTPUT
+    // rather than on the query shape.
+    mockPrisma.campaign.findMany.mockResolvedValue([payingCampaign()]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      earnRow({ markedIrrelevantAt: new Date("2026-06-02T00:00:00Z") }),
+    ]);
+    const flagged = await aggregateMemberEarnings(MEMBERS);
+    expect(flagged.get("creator-1") ?? 0).toBe(0);
+
+    mockPrisma.platformPost.findMany.mockResolvedValue([earnRow()]);
+    const clean = await aggregateMemberEarnings(MEMBERS);
+    expect(clean.get("creator-1")).toBe(10);
+  });
+
+  it("ONE flagged member zeroes the WHOLE cross-platform group (C5 parity with the ledger)", async () => {
+    mockPrisma.campaign.findMany.mockResolvedValue([payingCampaign()]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      earnRow({ id: "pp-1", viewCount: 5000, unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+      earnRow({
+        id: "pp-2",
+        viewCount: 100,
+        unifiedVideoLink: { unifiedVideoId: "uv-1" },
+        markedIrrelevantAt: new Date("2026-06-02T00:00:00Z"),
+      }),
+    ]);
+    const out = await aggregateMemberEarnings(MEMBERS);
+    // Pre-fix the flagged member never arrived, the survivor looked like a
+    // clean single-platform video, and this was $10 while the ledger paid $0.
+    expect(out.get("creator-1") ?? 0).toBe(0);
   });
 });
 

@@ -159,6 +159,7 @@ function serializePayCycle<
             ...pc.maturitySettlement,
             ...(maturityPaidCentsBySettlement?.get(pc.maturitySettlement.id) ?? {
               paidOutCents: 0,
+              reconcilingCents: 0,
               awaitingPayoutCents: 0,
               failedCents: 0,
             }),
