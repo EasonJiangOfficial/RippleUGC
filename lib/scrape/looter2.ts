@@ -111,9 +111,23 @@ const DEFAULT_RATE_LIMIT_RETRY_MS = 60_000;
 const BREAKER_TRIP_THRESHOLD = 5; // consecutive network failures to trip
 const BREAKER_COOLDOWN_MS = 5 * 60 * 1000; // fast-fail window once tripped
 
-const breakerState: { consecutiveFailures: number; openUntil: number } = {
+const breakerState: {
+  consecutiveFailures: number;
+  openUntil: number;
+  /**
+   * The errno/message of the failure that most recently counted toward the
+   * trip. Kept because it is the ONLY surviving evidence of WHY the breaker
+   * opened: once it latches, every subsequent call fast-fails before it can
+   * produce a diagnostic of its own, so without this the operator-visible
+   * error says "degraded" and nothing else. That is indistinguishable between
+   * a vendor outage, an expired key, and exhausted billing — three problems
+   * with three completely different responses.
+   */
+  lastCause: string | null;
+} = {
   consecutiveFailures: 0,
   openUntil: 0,
+  lastCause: null,
 };
 
 /**
@@ -124,21 +138,27 @@ const breakerState: { consecutiveFailures: number; openUntil: number } = {
  */
 export class Looter2ProviderDegradedError extends Error {
   readonly retryAfterMs: number;
-  constructor(retryAfterMs: number) {
+  /** What tripped the breaker; `null` only if it opened without a recorded cause. */
+  readonly cause: string | null;
+  constructor(retryAfterMs: number, cause: string | null = null) {
     super(
       `Looter2 provider circuit breaker open (degraded); fast-failing for ${Math.ceil(
         retryAfterMs / 1000,
-      )}s`,
+      )}s` + (cause ? ` — last failure: ${cause}` : ""),
     );
     this.name = "Looter2ProviderDegradedError";
     this.retryAfterMs = retryAfterMs;
+    this.cause = cause;
   }
 }
 
 /** Throw if the breaker is currently open (within its cooldown window). */
 function assertBreakerClosed(): void {
   if (breakerState.openUntil > Date.now()) {
-    throw new Looter2ProviderDegradedError(breakerState.openUntil - Date.now());
+    throw new Looter2ProviderDegradedError(
+      breakerState.openUntil - Date.now(),
+      breakerState.lastCause,
+    );
   }
 }
 
@@ -146,6 +166,19 @@ function assertBreakerClosed(): void {
 function recordLooter2Success(): void {
   breakerState.consecutiveFailures = 0;
   breakerState.openUntil = 0;
+  breakerState.lastCause = null;
+}
+
+/**
+ * A short, log-safe description of a network failure — the axios `code`
+ * (ECONNABORTED / ECONNRESET / ENOTFOUND) when there is one, else the message.
+ * Never includes the URL, because looter2 URLs carry the RapidAPI key.
+ */
+function networkFailureCause(err: unknown): string {
+  const axErr = isAxiosError(err) ? err : null;
+  if (axErr?.code) return axErr.code;
+  if (err instanceof Error && err.message) return err.message;
+  return "unknown network failure";
 }
 
 /**
@@ -154,13 +187,15 @@ function recordLooter2Success(): void {
  * it's reachable and responding, so it should NOT trip the "provider is
  * unreachable" guard.
  */
-function recordLooter2NetworkFailure(): void {
+function recordLooter2NetworkFailure(cause: string): void {
   breakerState.consecutiveFailures += 1;
+  breakerState.lastCause = cause;
   if (breakerState.consecutiveFailures >= BREAKER_TRIP_THRESHOLD) {
     breakerState.openUntil = Date.now() + BREAKER_COOLDOWN_MS;
     console.warn(
       `[Looter2 breaker] OPEN — ${breakerState.consecutiveFailures} consecutive ` +
-        `network failures; fast-failing looter2 calls for ${BREAKER_COOLDOWN_MS / 1000}s`,
+        `network failures (last: ${cause}); fast-failing looter2 calls for ` +
+        `${BREAKER_COOLDOWN_MS / 1000}s`,
     );
   }
 }
@@ -295,7 +330,7 @@ function looter2RequestError(
   // HTTP status (including 429) means the provider answered, so it does NOT
   // trip the breaker.
   if (isNetworkFailure(err)) {
-    recordLooter2NetworkFailure();
+    recordLooter2NetworkFailure(networkFailureCause(err));
   }
 
   if (status === 429) {
@@ -908,7 +943,9 @@ export async function fetchLooter2Profile(
     captureRapidApiHeaders(LOOTER2_HOST, res.headers);
     recordLooter2Success();
   } catch (err) {
-    if (isNetworkFailure(err)) recordLooter2NetworkFailure();
+    if (isNetworkFailure(err)) {
+      recordLooter2NetworkFailure(networkFailureCause(err));
+    }
     const axErr = isAxiosError(err) ? err : null;
     const status = axErr?.response?.status;
     const message = truncateForLog(
