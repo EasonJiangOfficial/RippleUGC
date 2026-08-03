@@ -115,9 +115,11 @@ describe("requireBrandSession", () => {
 
     await requireBrandSession();
 
+    // The `role` predicate is the C1 fix (staff-only seats never resolve an org
+    // session) — asserted here so the where-clause shape stays pinned.
     expect(mockFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { userId: "creator-1" },
+        where: { userId: "creator-1", role: { in: ["OWNER", "MANAGER"] } },
         orderBy: [{ invitedAt: "asc" }, { id: "asc" }],
       }),
     );
@@ -206,6 +208,7 @@ describe("requireOrgSession — org-kind scoped resolution", () => {
       expect.objectContaining({
         where: {
           userId: "dual-coach",
+          role: { in: ["OWNER", "MANAGER"] },
           brand: { orgType: "COMMUNITY" },
         },
       }),

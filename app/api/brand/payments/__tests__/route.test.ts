@@ -13,7 +13,7 @@ import { NextRequest } from "next/server";
 import { Prisma } from "@prisma/client";
 
 const mocks = vi.hoisted(() => ({
-  requireBrandSession: vi.fn(),
+  requireBrandManager: vi.fn(),
   blockIfCommunityOrg: vi.fn(),
   prisma: {
     user: { findUnique: vi.fn() },
@@ -24,7 +24,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/brand-auth", () => ({
-  requireBrandSession: () => mocks.requireBrandSession(),
+  requireBrandManager: () => mocks.requireBrandManager(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/community", () => ({
@@ -52,7 +52,7 @@ const VALID_BODY = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.requireBrandSession.mockResolvedValue({
+  mocks.requireBrandManager.mockResolvedValue({
     userId: BRAND_ID,
     brandId: BRAND_ID,
     teamRole: "OWNER",
@@ -119,7 +119,7 @@ describe("POST /api/brand/payments — currency invariance (S3)", () => {
   it("rejects ANY non-USD currency with 400 (EUR / GBP / lowercase usd)", async () => {
     for (const currency of ["EUR", "GBP", "usd"]) {
       vi.clearAllMocks();
-      mocks.requireBrandSession.mockResolvedValue({
+      mocks.requireBrandManager.mockResolvedValue({
         userId: BRAND_ID,
         brandId: BRAND_ID,
         teamRole: "OWNER",
@@ -142,7 +142,7 @@ describe("POST /api/brand/payments — currency invariance (S3)", () => {
     );
 
     vi.clearAllMocks();
-    mocks.requireBrandSession.mockResolvedValue({
+    mocks.requireBrandManager.mockResolvedValue({
       userId: BRAND_ID,
       brandId: BRAND_ID,
       teamRole: "OWNER",
@@ -264,7 +264,7 @@ describe("POST /api/brand/payments — manual payment creation", () => {
 
   it("403s for non-brand users (no org membership)", async () => {
     const { NextResponse } = await import("next/server");
-    mocks.requireBrandSession.mockResolvedValue({
+    mocks.requireBrandManager.mockResolvedValue({
       userId: null,
       brandId: null,
       teamRole: null,
@@ -287,7 +287,7 @@ describe("POST /api/brand/payments — manual payment creation", () => {
   });
 
   it("a team MANAGER may record a payment, keyed on the BRAND's id (not their own userId)", async () => {
-    mocks.requireBrandSession.mockResolvedValue({
+    mocks.requireBrandManager.mockResolvedValue({
       userId: "coach-1",
       brandId: BRAND_ID,
       teamRole: "MANAGER",
@@ -337,7 +337,7 @@ describe("GET /api/brand/payments — note passthrough", () => {
   });
 
   it("a team MANAGER can GET, with the list scoped to the BRAND's id (not their own userId)", async () => {
-    mocks.requireBrandSession.mockResolvedValue({
+    mocks.requireBrandManager.mockResolvedValue({
       userId: "coach-1",
       brandId: BRAND_ID,
       teamRole: "MANAGER",

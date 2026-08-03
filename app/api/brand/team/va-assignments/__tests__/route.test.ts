@@ -49,9 +49,14 @@ function authedManager() {
   mocks.getServerSession.mockResolvedValue({
     user: { id: "mgr-user", role: "CREATOR" },
   });
+  // Discriminate on the SCOPE key, not on `where.role`: requireOrgSession's
+  // membership query now carries `role: { in: ["OWNER","MANAGER"] }` (the C1
+  // staff-seat allowlist), so a truthy `where.role` no longer identifies the
+  // VA-roster query. The roster query is brand-scoped; the session query is
+  // user-scoped.
   mocks.prisma.brandTeamMember.findMany.mockImplementation(
-    (args: { where?: { role?: string } }) => {
-      if (args?.where?.role) return Promise.resolve([]);
+    (args: { where?: { brandId?: string; userId?: string } }) => {
+      if (args?.where?.brandId) return Promise.resolve([]);
       return Promise.resolve([
         { brandId: BRAND_ID, role: "MANAGER", brand: { orgType: "BRAND" } },
       ]);
