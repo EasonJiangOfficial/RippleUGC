@@ -258,7 +258,30 @@ function AutoPosterPageInner() {
   // scheduled posts — their work looked deleted, with no error and no retry.
   // Unknown ⇒ show the real surfaces plus a retry, never the onboarding story.
   const setupUnknown = campaignsFailed || accountsFailed;
-  const showFirstRun = setupLoaded && !setupUnknown && !hasAccount;
+
+  // `plannerIsEmpty` is REQUIRED, not decorative. Keying the onboarding story
+  // on `!hasAccount` ALONE reproduced the very bug the comment above describes,
+  // through the other door: a creator with 140 scheduled posts who loses their
+  // last connected account had their entire Planner replaced by "Let's get your
+  // first video posting automatically" — work looking deleted, no error, no way
+  // back. That is production-reachable and not rare: `instagram-deauth`
+  // (app/api/auth/instagram-deauth/route.ts) stamps `disconnectedAt` whenever a
+  // user revokes Ripple in Instagram's own settings, brand removal does the
+  // same, and so does any delete-then-reconnect.
+  //
+  // Someone with posts is BY DEFINITION not on their first run. They get the
+  // real surfaces plus the reconnect prompt below. `plannerIsEmpty` defaults
+  // false, so an unknown planner also falls to the real surfaces — the
+  // fail-safe direction, since hiding a creator's work is far worse than
+  // showing a checklist one render late.
+  const showFirstRun =
+    setupLoaded && !setupUnknown && !hasAccount && plannerIsEmpty;
+
+  // An established creator with no account still needs telling — their posts
+  // cannot publish — but as a banner ABOVE their work, never instead of it.
+  const showReconnectPrompt =
+    setupLoaded && !setupUnknown && !hasAccount && !plannerIsEmpty;
+
   const showTrendingStrip = setupLoaded && hasAccount && plannerIsEmpty;
 
   // ─── Render ───────────────────────────────────────────────────────────────
@@ -355,6 +378,28 @@ function AutoPosterPageInner() {
           })}
         </div>
       </div>
+
+      {/* No connected account, but this creator HAS posts — so they are not on
+          their first run. Warn them (nothing can publish) without taking their
+          Planner away. See `showReconnectPrompt`. */}
+      {showReconnectPrompt && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3"
+        >
+          <p className="text-sm text-themed">
+            No connected account — your scheduled posts can&apos;t publish until
+            you reconnect one. Your posts are safe.
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => setAccountsOpen(true)}
+          >
+            Connect an account
+          </Button>
+        </div>
+      )}
 
       {/* Setup state couldn't be read. Say so, offer a retry, and let the real
           surfaces below render anyway — the Planner fetches its own posts and

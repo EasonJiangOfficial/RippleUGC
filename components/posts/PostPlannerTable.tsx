@@ -111,6 +111,7 @@ import {
 } from "@/lib/planner/brand-row-limit";
 import {
   buildCustomOrderSeed,
+  buildFlatCustomOrderSeed,
   computeSortOrder,
   rebalanceSortOrders,
   type SortOrderRow,
@@ -1218,10 +1219,14 @@ export function PostPlannerTable({
    */
   const seedCustomOrderFromDisplayed = useCallback(() => {
     // Pure: bucket the on-screen order into per-section descending sortOrders.
-    const { byId, sections: sectionsToPersist } = buildCustomOrderSeed(
-      sorted,
-      isPlaceholderRow,
-    );
+    // FLAT view sorts sortOrder GLOBALLY, so it needs one global descending
+    // run; the grouped view compares only within a section and keeps the
+    // per-section stamp. Using the grouped seed in flat mode made merely
+    // GRABBING a row scramble the list (colliding per-section ranks tie).
+    const { byId, sections: sectionsToPersist } =
+      groupModeRef.current === "none"
+        ? buildFlatCustomOrderSeed(sorted, isPlaceholderRow)
+        : buildCustomOrderSeed(sorted, isPlaceholderRow);
     if (byId.size === 0) return;
 
     // Guard every reseeded id against the poll race (mirrors patchSortOrder):

@@ -404,7 +404,7 @@ describe("Auto Poster · situational empty states", () => {
     fetchMock.mockImplementation((url: RequestInfo | URL) => {
       const u = String(url);
       if (u.includes("/api/campaigns") || u.includes("/api/accounts")) {
-        return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve(null) });
+        return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve(null as unknown as Record<string, unknown>) });
       }
       if (u.includes("/api/posts")) {
         return Promise.resolve({ ok: true, json: () => Promise.resolve([{ id: "p1" }]) });
@@ -424,18 +424,73 @@ describe("Auto Poster · situational empty states", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   });
 
+  it("an ESTABLISHED creator who loses their last account keeps the Planner", async () => {
+    // The regression this pins: `showFirstRun` keyed on `!hasAccount` ALONE, so
+    // a creator with scheduled posts who revoked Ripple in Instagram's settings
+    // (app/api/auth/instagram-deauth stamps disconnectedAt) had their entire
+    // Planner replaced by "Let's get your first video posting automatically" —
+    // the same "my work looks deleted" outcome the setup-failure guard exists
+    // to prevent, entered through the other door.
+    fetchMock.mockImplementation((url: RequestInfo | URL) => {
+      const u = String(url);
+      if (u.includes("/api/accounts")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+      }
+      if (u.includes("/api/campaigns")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(CAMPAIGNS) });
+      }
+      if (u.includes("/api/posts")) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve([{ id: "p1" }, { id: "p2" }]),
+        });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+    mockSearch = "tab=planner";
+    await renderPage();
+
+    await waitFor(() => expect(screen.getByTestId("planner-table")).toBeTruthy());
+    expect(screen.queryByTestId("first-run-checklist")).toBeNull();
+    // …and they ARE told why nothing will publish, above their work.
+    expect(screen.getByRole("alert").textContent).toContain(
+      "can't publish until you reconnect",
+    );
+  });
+
+  it("a GENUINELY new creator — no account AND no posts — still gets the checklist", async () => {
+    // The guard must not over-correct: requiring an empty planner cannot cost
+    // a real first-run user their onboarding.
+    fetchMock.mockImplementation((url: RequestInfo | URL) => {
+      const u = String(url);
+      if (u.includes("/api/accounts") || u.includes("/api/posts")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+      }
+      if (u.includes("/api/campaigns")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+    mockSearch = "tab=planner";
+    await renderPage();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("first-run-checklist")).toBeTruthy(),
+    );
+  });
+
   it("Retry re-fetches, and a recovered load resolves to the real state", async () => {
     let fail = true;
     fetchMock.mockImplementation((url: RequestInfo | URL) => {
       const u = String(url);
       if (u.includes("/api/campaigns")) {
         return fail
-          ? Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve(null) })
+          ? Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve(null as unknown as Record<string, unknown>) })
           : Promise.resolve({ ok: true, json: () => Promise.resolve(CAMPAIGNS) });
       }
       if (u.includes("/api/accounts")) {
         return fail
-          ? Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve(null) })
+          ? Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve(null as unknown as Record<string, unknown>) })
           : Promise.resolve({ ok: true, json: () => Promise.resolve(ACCOUNTS) });
       }
       if (u.includes("/api/posts")) {
