@@ -34,6 +34,7 @@ vi.mock("@/lib/providers/registry", () => ({
 }));
 
 import { GET } from "@/app/api/oauth/facebook/route";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 function makeRequest(query = ""): NextRequest {
   return new NextRequest(
@@ -74,7 +75,7 @@ describe("GET /api/oauth/facebook", () => {
       userId: "user-1",
       platform: "FACEBOOK",
       campaignId: null,
-      returnUrl: "/accounts",
+      returnUrl: ACCOUNTS_SURFACE_PATH,
     });
   });
 

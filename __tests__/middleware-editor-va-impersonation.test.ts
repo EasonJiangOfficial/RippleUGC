@@ -3,12 +3,22 @@
  *
  * An admin's JWT lacks EDITOR/VA team-membership claims, so the coarse
  * middleware gates would eject them off those surfaces while impersonating
- * editor/VA targets. The admin_impersonation cookie must exempt those guards
- * (Edge-safe presence check only — full trust chain runs server-side).
+ * editor/VA targets. The admin_impersonation cookie must exempt those guards.
+ *
+ * The cookie is now VERIFIED (HS256 signature + audience) in middleware, not
+ * merely present — see __tests__/middleware-admin-impersonation-forgery.test.ts
+ * for the escalation this closed. These tests therefore carry a REAL signed
+ * token; a placeholder string would (correctly) exempt nothing.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
 import { NextRequest } from "next/server";
-import { ADMIN_IMPERSONATION_COOKIE } from "@/lib/admin/impersonation-cookie";
+
+process.env.NEXTAUTH_SECRET = "test-secret-for-middleware-actas-tests";
+
+import {
+  ADMIN_IMPERSONATION_COOKIE,
+  signAdminImpersonationToken,
+} from "@/lib/admin/impersonation-cookie";
 
 const mockGetToken = vi.hoisted(() => vi.fn());
 
@@ -17,6 +27,17 @@ vi.mock("next-auth/jwt", () => ({
 }));
 
 import { middleware } from "@/middleware";
+
+/** A genuine admin act-as cookie value (signed with the test NEXTAUTH_SECRET). */
+let SIGNED = "";
+
+beforeAll(async () => {
+  SIGNED = await signAdminImpersonationToken({
+    sessionId: "audit-row-1",
+    adminId: "admin-1",
+    targetUserId: "target-1",
+  });
+});
 
 function reqFor(path: string, cookie?: string): NextRequest {
   const headers = cookie ? { cookie } : undefined;
@@ -35,7 +56,7 @@ describe("middleware — editor/VA admin act-as exemptions", () => {
 
   it("lets an admin through /editor while an admin act-as session is live", async () => {
     const res = await middleware(
-      reqFor("/editor", `${ADMIN_IMPERSONATION_COOKIE}=signed.jwt.token`),
+      reqFor("/editor", `${ADMIN_IMPERSONATION_COOKIE}=${SIGNED}`),
     );
     expect(res.headers.get("location")).toBeNull();
     expect(res.status).toBe(200);
@@ -43,10 +64,7 @@ describe("middleware — editor/VA admin act-as exemptions", () => {
 
   it("lets an admin through /api/editor while an admin act-as session is live", async () => {
     const res = await middleware(
-      reqFor(
-        "/api/editor/planner",
-        `${ADMIN_IMPERSONATION_COOKIE}=signed.jwt.token`,
-      ),
+      reqFor("/api/editor/planner", `${ADMIN_IMPERSONATION_COOKIE}=${SIGNED}`),
     );
     expect(res.headers.get("location")).toBeNull();
     expect(res.status).toBe(200);
@@ -60,7 +78,7 @@ describe("middleware — editor/VA admin act-as exemptions", () => {
 
   it("lets an admin through /va while an admin act-as session is live", async () => {
     const res = await middleware(
-      reqFor("/va", `${ADMIN_IMPERSONATION_COOKIE}=signed.jwt.token`),
+      reqFor("/va", `${ADMIN_IMPERSONATION_COOKIE}=${SIGNED}`),
     );
     expect(res.headers.get("location")).toBeNull();
     expect(res.status).toBe(200);
@@ -68,10 +86,7 @@ describe("middleware — editor/VA admin act-as exemptions", () => {
 
   it("lets an admin through /api/va while an admin act-as session is live", async () => {
     const res = await middleware(
-      reqFor(
-        "/api/va/creators",
-        `${ADMIN_IMPERSONATION_COOKIE}=signed.jwt.token`,
-      ),
+      reqFor("/api/va/creators", `${ADMIN_IMPERSONATION_COOKIE}=${SIGNED}`),
     );
     expect(res.headers.get("location")).toBeNull();
     expect(res.status).toBe(200);

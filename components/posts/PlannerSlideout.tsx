@@ -44,7 +44,11 @@ import {
   Info,
   Sparkles,
 } from "lucide-react";
-import { CAPTION_DRIVE_MATCH_HINT } from "@/lib/planner/drive-fill";
+import {
+  ATTACH_VIDEO_LABEL,
+  CAPTION_DRIVE_MATCH_HINT,
+  MANUAL_FILL_HINT,
+} from "@/lib/planner/drive-fill";
 import { formatContextFor } from "@/lib/planner/format-context";
 import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
 import { useRouter } from "next/navigation";
@@ -1661,6 +1665,10 @@ export function PlannerSlideout({
 
   const handleReplaceFile = async (replaceFile: File) => {
     if (!existingPost) return;
+    // Same transport for both, but a post that had no video is being
+    // ATTACHED to, not replaced — "Video replaced!" on a first attach reads
+    // like something was overwritten.
+    const wasAttach = !existingPost.video;
     setIsReplacing(true);
     setReplaceProgress(0);
     const controller = new AbortController();
@@ -1686,14 +1694,20 @@ export function PlannerSlideout({
       if (!patchRes.ok) throw new Error("Failed to update post");
       setReplaceProgress(100);
 
-      toast.success("Video replaced!");
+      toast.success(wasAttach ? "Video attached!" : "Video replaced!");
       setShowReplace(false);
       const updated = await refetchExistingPost(existingPost.id);
       if (updated) setExistingPost(updated);
     } catch (err) {
       // A cancel is a user action, not a failure — never toast it as an error.
       if (!isUploadCancelled(err)) {
-        toast.error(err instanceof Error ? err.message : "Failed to replace video");
+        toast.error(
+          err instanceof Error
+            ? err.message
+            : wasAttach
+              ? "Failed to attach video"
+              : "Failed to replace video",
+        );
       }
     } finally {
       if (uploadAbortRef.current === controller) uploadAbortRef.current = null;
@@ -1704,6 +1718,7 @@ export function PlannerSlideout({
 
   const handleReplaceDrive = async () => {
     if (!replaceDriveUrl.trim() || !existingPost) return;
+    const wasAttach = !existingPost.video;
     setIsReplacing(true);
     try {
       const driveRes = await fetch("/api/videos/from-drive", {
@@ -1721,7 +1736,9 @@ export function PlannerSlideout({
       });
       if (!patchRes.ok) throw new Error("Failed to update post");
 
-      toast.success("Video replaced from Drive!");
+      toast.success(
+        wasAttach ? "Video attached from Drive!" : "Video replaced from Drive!",
+      );
       setShowReplace(false);
       setReplaceDriveUrl("");
       const updated = await refetchExistingPost(existingPost.id);
@@ -2543,6 +2560,52 @@ export function PlannerSlideout({
           </div>
         )}
 
+        {/* ── No video yet: the ATTACH affordance ─────────────────────────
+            A SCHEDULED post that HAS targets but NO video renders through
+            this branch (isBlankDraftMode is `targets.length === 0`, so the
+            create form's uploader is unreachable for it), and every other
+            video control here was gated on `existingPost.video`:
+              · the "Replace" button lives INSIDE the video-preview card,
+              · `showReplace` was otherwise only ever set by ReviewOutcomePanel,
+                which returns null unless the post was denied/accepted.
+            So this state had NO attach path in the slide-out at all — the row
+            link ("+ Attach video", removed 2026-08-02 at the owner's request)
+            was the only one, and there are real production rows in exactly
+            this state. This card is that path. It reuses the SAME replace
+            panel below (upload or Drive → PATCH videoId), no new uploader. */}
+        {!existingPost.video && canReplaceVideo && (
+          <div
+            data-testid="attach-video-empty-state"
+            // Stacks below sm: at 390px the row layout squeezed the title onto
+            // two lines and the hint onto three while the button shrank —
+            // verified visually, not guessed.
+            className="rounded-xl border border-dashed border-themed p-4 flex flex-col items-start gap-3 sm:flex-row sm:items-center"
+          >
+            <div className="flex items-start gap-3 min-w-0 flex-1 sm:items-center">
+              <div className="w-9 h-9 rounded-lg bg-blue-500/10 flex items-center justify-center shrink-0">
+                <VideoIcon className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-themed">
+                  No video attached yet
+                </p>
+                <p className="text-xs text-themed-dim mt-0.5">
+                  {MANUAL_FILL_HINT}.
+                </p>
+              </div>
+            </div>
+            <Button
+              size="sm"
+              variant={showReplace ? "secondary" : "primary"}
+              onClick={() => setShowReplace((v) => !v)}
+              className="shrink-0 w-full justify-center sm:w-auto"
+            >
+              <UploadCloud className="w-4 h-4 mr-1.5" />
+              {ATTACH_VIDEO_LABEL}
+            </Button>
+          </div>
+        )}
+
         {/* Brand-reviewer share link — directly under the video, because the
             link IS the video's shareable form and that is where someone looks
             for it after attaching one. Renders nothing unless the server said
@@ -2610,7 +2673,7 @@ export function PlannerSlideout({
                   disabled={isReplacing}
                 />
                 <Button size="sm" onClick={handleReplaceDrive} isLoading={isReplacing} disabled={!replaceDriveUrl.trim()}>
-                  Replace
+                  {existingPost.video ? "Replace" : "Attach"}
                 </Button>
               </div>
             )}

@@ -6,10 +6,10 @@ import { reconnectBadgeLabel } from "@/lib/posts/needs-reauth";
 
 /**
  * Visual-verification harness — the campaign detail page's connected-account
- * badge now agrees with app/accounts/page.tsx for the same account state.
+ * badge now agrees with components/accounts/AccountsContent.tsx for the same account state.
  *
  * BEFORE this fix: app/campaigns/[id]/page.tsx showed a generic "Expired"
- * for every flagged account regardless of provider, while app/accounts/page.tsx
+ * for every flagged account regardless of provider, while components/accounts/AccountsContent.tsx
  * (PR #1113) said "Needs Reconnect" for POST_FOR_ME and "Token Expired" for a
  * direct provider — the two surfaces could disagree about the very same
  * account.
@@ -76,7 +76,7 @@ export default function CampaignAccountStatusHarness() {
 
         <div className="hidden sm:grid grid-cols-2 gap-4 text-xs font-semibold text-themed-dim">
           <div>Campaign page (app/campaigns/[id]/page.tsx)</div>
-          <div>Accounts page (app/accounts/page.tsx)</div>
+          <div>Accounts page (components/accounts/AccountsContent.tsx)</div>
         </div>
 
         <div className="space-y-4">

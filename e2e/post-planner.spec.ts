@@ -1,26 +1,46 @@
 import { test, expect } from '@playwright/test';
 import { login, TEST_USER_EMAIL, TEST_USER_PASSWORD, navigateTo } from './helpers';
 
-test.describe('Post Planner (/posts/create)', () => {
+/**
+ * The Auto Poster redesign renamed nothing (D4 — the page is still "Auto
+ * Poster") but reshaped everything around it: TWO tabs, `New video` default,
+ * the planner behind `?tab=planner`, and no subtitle. These specs were already
+ * stale before the redesign (they asserted a "Post Planner" heading that had
+ * been renamed); they are updated here rather than dropped.
+ */
+const PLANNER_URL = '/posts/create?tab=planner';
+
+test.describe('Auto Poster (/posts/create)', () => {
   test.beforeEach(async ({ page }) => {
     await login(page, TEST_USER_EMAIL, TEST_USER_PASSWORD);
     await page.waitForURL('**/dashboard', { timeout: 15_000 });
   });
 
-  test('page header shows "Post Planner"', async ({ page }) => {
+  test('page header shows "Auto Poster" and NO subtitle', async ({ page }) => {
     await navigateTo(page, '/posts/create');
 
     await expect(
-      page.getByRole('heading', { name: 'Post Planner' }),
+      page.getByRole('heading', { name: 'Auto Poster' }),
     ).toBeVisible({ timeout: 10_000 });
 
+    // The subtitle was removed — "auto poster is pretty self-explanatory".
     await expect(
       page.getByText('Plan your content calendar and schedule videos across platforms.'),
-    ).toBeVisible();
+    ).toHaveCount(0);
+  });
+
+  test('opens on the New video tab, with only two tabs', async ({ page }) => {
+    await navigateTo(page, '/posts/create');
+    const tabs = page.getByRole('tab');
+    await expect(tabs).toHaveCount(2);
+    await expect(page.getByRole('tab', { name: 'New video' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
   });
 
   test('planner section renders with day rows or empty state', async ({ page }) => {
-    await navigateTo(page, '/posts/create');
+    await navigateTo(page, PLANNER_URL);
     await page.waitForLoadState('networkidle');
 
     // The PostPlanner component is wrapped in [data-tutorial="post-planner"]
@@ -39,7 +59,7 @@ test.describe('Post Planner (/posts/create)', () => {
   });
 
   test('clicking a planner block opens the slideout panel', async ({ page }) => {
-    await navigateTo(page, '/posts/create');
+    await navigateTo(page, PLANNER_URL);
     await page.waitForLoadState('networkidle');
 
     const plannerContainer = page.locator('[data-tutorial="post-planner"]');
@@ -65,7 +85,7 @@ test.describe('Post Planner (/posts/create)', () => {
   test('slideout panel has script textarea, schedule input, and submit button', async ({
     page,
   }) => {
-    await navigateTo(page, '/posts/create');
+    await navigateTo(page, PLANNER_URL);
     await page.waitForLoadState('networkidle');
 
     const plannerContainer = page.locator('[data-tutorial="post-planner"]');
@@ -96,7 +116,7 @@ test.describe('Post Planner (/posts/create)', () => {
   });
 
   test('slideout closes via the X button', async ({ page }) => {
-    await navigateTo(page, '/posts/create');
+    await navigateTo(page, PLANNER_URL);
     await page.waitForLoadState('networkidle');
 
     const plannerContainer = page.locator('[data-tutorial="post-planner"]');
@@ -126,7 +146,7 @@ test.describe('Post Planner (/posts/create)', () => {
   });
 
   test('slideout closes via backdrop click', async ({ page }) => {
-    await navigateTo(page, '/posts/create');
+    await navigateTo(page, PLANNER_URL);
     await page.waitForLoadState('networkidle');
 
     const plannerContainer = page.locator('[data-tutorial="post-planner"]');
@@ -150,14 +170,14 @@ test.describe('Post Planner (/posts/create)', () => {
   });
 
   test('"Manual Upload" divider is visible', async ({ page }) => {
-    await navigateTo(page, '/posts/create');
+    await navigateTo(page, PLANNER_URL);
     await page.waitForLoadState('networkidle');
 
     await expect(page.getByText('Manual Upload')).toBeVisible({ timeout: 10_000 });
   });
 
   test('"Batch Upload from Drive Folder" button is visible', async ({ page }) => {
-    await navigateTo(page, '/posts/create');
+    await navigateTo(page, PLANNER_URL);
     await page.waitForLoadState('networkidle');
 
     await expect(

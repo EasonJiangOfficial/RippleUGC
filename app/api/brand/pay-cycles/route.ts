@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireBrandSession } from "@/lib/brand-auth";
+import { requireBrandManager } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import {
   calculateLivePayCycleOwedEntries,
@@ -223,10 +223,12 @@ const createSchema = z.object({
 });
 
 export async function GET(req: NextRequest) {
-  // READ: any team member (owner OR manager) of the brand may list pay
-  // cycles. All queries scope on the resolved brandId — NOT the caller's
-  // userId (a team member's own id matches zero PayCycle rows).
-  const brand = await requireBrandSession();
+  // READ: a TRUE owner or manager of the brand may list pay cycles (C1 —
+  // requireBrandManager re-reads the acting user's BrandTeamMember.role, so a
+  // staff-only EDITOR/HEAD_EDITOR/VA seat never sees the payout roster). All
+  // queries scope on the resolved brandId — NOT the caller's userId (a team
+  // member's own id matches zero PayCycle rows).
+  const brand = await requireBrandManager();
   if (brand.error) return brand.error;
   const brandId = brand.brandId;
 
@@ -443,9 +445,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  // MUTATE: owner OR manager may create a pay cycle (platform convention for
-  // brand mutations — mirrors the requireBrandSession routes).
-  const brand = await requireBrandSession();
+  // MUTATE: a TRUE owner or manager may create a pay cycle (C1 — see the GET
+  // above).
+  const brand = await requireBrandManager();
   if (brand.error) return brand.error;
   const brandId = brand.brandId;
 

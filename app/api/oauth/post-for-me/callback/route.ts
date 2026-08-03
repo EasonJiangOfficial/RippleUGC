@@ -26,6 +26,7 @@ import { getPfmLinkedAccount } from "@/lib/oauth-pfm-pending-attach";
 import { consumeConnectStart } from "@/lib/oauth-connect-start";
 import { reconcilePfmAccounts } from "@/lib/providers/pfm-reconcile";
 import type { Platform } from "@prisma/client";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 /** Bound how much of an axios error-response body we ever log — never the
  * whole thing (could be arbitrarily large / carry unrelated data), and never
@@ -69,7 +70,7 @@ export async function GET(req: NextRequest) {
     // (from pfm_return) + the transport it ran under, not a bare restart.
     const startPath = p
       ? buildOAuthResumePath(slug, campaignIdRaw, readOAuthTransportCookie(req))
-      : "/accounts";
+      : ACCOUNTS_SURFACE_PATH;
     return sessionExpiredResponse(req, slug, startPath);
   }
 
