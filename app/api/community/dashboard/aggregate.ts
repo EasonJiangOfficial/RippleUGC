@@ -351,8 +351,8 @@ export async function aggregateMemberEarnings(
         }
       : {};
 
-  // ALL posts on those accounts (currently-connected, not earnings-excluded) —
-  // no snapshot filter. Earnings come from the current campaign rate, same as
+  // ALL posts on those accounts (currently-connected) — no snapshot filter and
+  // no exclusion filter. Earnings come from the current campaign rate, same as
   // the creator's own dashboard, plus per-video manual overrides.
   const posts = await prisma.platformPost.findMany({
     where: {
@@ -363,12 +363,12 @@ export async function aggregateMemberEarnings(
       // dashboard's filter (app/api/dashboard/route.ts) so the leader/brand
       // total reconciles with the creator's own finances (Codex review).
       mediaType: { in: ["VIDEO", "REELS", "REEL"] },
-      excludeFromEarnings: false,
       ...postedAtFilter,
-      // "Mark Irrelevant" drops out of EARNINGS unconditionally (brand AND
-      // community lens): accrued earnings mirror what brands will actually
-      // pay, and a brand never pays a video it disowned.
-      markedIrrelevantAt: null,
+      // NO row-level exclusion filter — composed at the GROUP level inside
+      // calcSnapshotDashboardEarnings, the same way /api/finances and the pay
+      // cycle compose it. Pre-filtering here let a partially-flagged
+      // cross-platform group pay full price while the ledger paid $0; see the
+      // note in app/api/dashboard/route.ts.
     },
     select: {
       id: true,
@@ -376,6 +376,10 @@ export async function aggregateMemberEarnings(
       connectedAccountId: true,
       postedAt: true,
       excludeFromEarnings: true,
+      // "Mark Irrelevant" drops out of EARNINGS unconditionally (brand AND
+      // community lens): accrued earnings mirror what brands will actually
+      // pay, and a brand never pays a video it disowned.
+      markedIrrelevantAt: true,
       paymentPerVideoSnapshot: true,
       basePayMinViewsSnapshot: true,
       viewBonusesSnapshot: true,

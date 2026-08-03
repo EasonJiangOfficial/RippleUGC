@@ -32,8 +32,14 @@ vi.mock("@/lib/payout/recipient-fingerprint", () => ({
 }));
 
 const mockComputeDestinationDigest = vi.hoisted(() => vi.fn());
+// C9 — see the note in disburse.test.ts: the Connect-lane resolver now lives in
+// cycle-close.ts so close and disburse share ONE definition.
+const mockResolveConnectLane = vi.hoisted(() =>
+  vi.fn(async (..._a: unknown[]) => new Set<string>()),
+);
 vi.mock("@/lib/escrow/cycle-close", () => ({
   computePayoutDestinationDigest: (...a: unknown[]) => mockComputeDestinationDigest(...a),
+  resolveConnectLaneCreatorIds: (...a: unknown[]) => mockResolveConnectLane(...a),
 }));
 
 const mockPayCycleEntryFindMany = vi.hoisted(() => vi.fn());

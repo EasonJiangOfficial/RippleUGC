@@ -77,7 +77,12 @@ export async function POST(
     // disbursement split so it can tell "nothing owed" from "owed, unpaid".
     const totals = (await sumMaturityPaidCentsBySettlement([result.settlement.id])).get(
       result.settlement.id,
-    ) ?? { paidOutCents: 0, awaitingPayoutCents: 0, failedCents: 0 };
+    ) ?? {
+      paidOutCents: 0,
+      reconcilingCents: 0,
+      awaitingPayoutCents: 0,
+      failedCents: 0,
+    };
     // Serialize Decimal money columns to plain numbers, same convention as
     // the close route's response.
     return NextResponse.json({

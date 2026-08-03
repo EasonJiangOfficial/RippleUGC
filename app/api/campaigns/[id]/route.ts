@@ -32,6 +32,12 @@ import {
   buildReviewLinkSurface,
   REVIEW_LINK_RAW_COLUMNS,
 } from "@/lib/review-link/surface";
+import {
+  CAMPAIGN_SCHEDULED_POSTS_ROW_CAP,
+  CAMPAIGN_FINISHED_POST_STATUSES,
+  compareCampaignPostWireOrder,
+} from "@/lib/campaigns/scheduled-post-window";
+import type { Prisma, PostStatus } from "@prisma/client";
 
 /**
  * Whether this campaign is BRAND-SPONSORED — its brand-controlled lanes
@@ -214,28 +220,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
           createdAt: true,
         },
       },
-      scheduledPosts: {
-        orderBy: { scheduledAt: "desc" },
-        take: 20,
-        include: {
-          // The post owner's account-wide review-link kill switch. Selected
-          // per post rather than assumed from the acting user: a campaign's
-          // posts are not guaranteed to share one owner, and the gate must
-          // read the actual post owner's setting, never the viewer's.
-          user: { select: { reviewLinksDisabled: true } },
-          video: { select: { id: true, filename: true, storagePath: true, thumbnailPath: true } },
-          targets: {
-            // Reassignment escape (codex F3-r4): admit only targets whose
-            // connectedAccount is STILL owned by the bound org under View-as, read
-            // atomically via the relation predicate. `where: {}` off-impersonation
-            // → byte-identical self-access.
-            where: accountScopeWhere ? { connectedAccount: accountScopeWhere } : {},
-            include: {
-              connectedAccount: { select: { platform: true, username: true } },
-            },
-          },
-        },
-      },
+      // scheduledPosts is NO LONGER loaded as a relation include. It is two
+      // capped legs run AFTER the impersonation guard below — see
+      // `scheduledPostLegs` and lib/campaigns/scheduled-post-window.ts.
       _count: {
         select: {
           scheduledPosts: true,
@@ -282,8 +269,92 @@ export async function GET(_req: NextRequest, { params }: Params) {
     where: reallyScheduledWhere({ campaignId: campaign.id }),
   });
 
+  /**
+   * ── WHY THE POST LIST IS TWO LEGS AND NOT ONE `take: 20` (2026-08-02) ──
+   *
+   * It used to be a relation include: `orderBy: { scheduledAt: "desc" },
+   * take: 20`. The page then dropped every FINISHED status from that slice
+   * (app/campaigns/[id]/page.tsx). So the server picked rows by RECENCY and the
+   * client kept rows by ACTIONABILITY — and `scheduledAt DESC` is exactly
+   * backwards for actionability: an OVERDUE post has the OLDEST scheduledAt and
+   * therefore sorts LAST, i.e. it is the first row the cap discards. Probe over
+   * the old window: 15+ campaigns hid actionable rows, and 2 live campaigns
+   * admitted ZERO actionable rows into the window while 11 and 1 existed —
+   * those pages rendered "No scheduled posts found." on top of overdue work.
+   *
+   * Same class as the planner's 500-row window (94870ef5 / PR #1235), fixed the
+   * same way: leg A spends the budget on ACTIONABLE rows, oldest-first so the
+   * most overdue can never be the row that gets cut; leg B spends whatever is
+   * left on finished rows, newest-first. The legs are merged back into the
+   * route's ORIGINAL wire order (`scheduledAt DESC`, now with an `id` tiebreak)
+   * so a campaign under the cap gets the list it always got.
+   *
+   * `scheduledPostsHidden` then makes the truncation audible: a display limit
+   * must never read as a count. It counts ACTIONABLE rows only — finished rows
+   * the page discards anyway are not "hidden" in any sense the user cares about.
+   *
+   * Runs AFTER the tenant guard for the same reason the count above does.
+   */
+  const scheduledPostInclude = {
+    // The post owner's account-wide review-link kill switch. Selected
+    // per post rather than assumed from the acting user: a campaign's
+    // posts are not guaranteed to share one owner, and the gate must
+    // read the actual post owner's setting, never the viewer's.
+    user: { select: { reviewLinksDisabled: true } },
+    video: { select: { id: true, filename: true, storagePath: true, thumbnailPath: true } },
+    targets: {
+      // Reassignment escape (codex F3-r4): admit only targets whose
+      // connectedAccount is STILL owned by the bound org under View-as, read
+      // atomically via the relation predicate. `where: {}` off-impersonation
+      // → byte-identical self-access. MUST be spread into BOTH legs — scoping
+      // one and not the other leaks a foreign org's target handles.
+      where: accountScopeWhere ? { connectedAccount: accountScopeWhere } : {},
+      include: {
+        connectedAccount: { select: { platform: true, username: true } },
+      },
+    },
+  } satisfies Prisma.ScheduledPostInclude;
+
+  const finishedStatuses = [
+    ...CAMPAIGN_FINISHED_POST_STATUSES,
+  ] as PostStatus[];
+
+  const [actionablePosts, actionableTotal] = await Promise.all([
+    prisma.scheduledPost.findMany({
+      where: { campaignId: campaign.id, status: { notIn: finishedStatuses } },
+      // Oldest first = most overdue first. The cap now falls on the LEAST
+      // urgent actionable row instead of the most urgent one.
+      orderBy: [{ scheduledAt: "asc" }, { id: "asc" }],
+      take: CAMPAIGN_SCHEDULED_POSTS_ROW_CAP,
+      include: scheduledPostInclude,
+    }),
+    prisma.scheduledPost.count({
+      where: { campaignId: campaign.id, status: { notIn: finishedStatuses } },
+    }),
+  ]);
+
+  const finishedBudget =
+    CAMPAIGN_SCHEDULED_POSTS_ROW_CAP - actionablePosts.length;
+  const finishedPosts =
+    finishedBudget > 0
+      ? await prisma.scheduledPost.findMany({
+          where: { campaignId: campaign.id, status: { in: finishedStatuses } },
+          orderBy: [{ scheduledAt: "desc" }, { id: "asc" }],
+          take: finishedBudget,
+          include: scheduledPostInclude,
+        })
+      : [];
+
+  const windowedPosts = [...actionablePosts, ...finishedPosts].sort(
+    compareCampaignPostWireOrder,
+  );
+  const scheduledPostsHidden = Math.max(
+    0,
+    actionableTotal - actionablePosts.length,
+  );
+
   // Use public proxy URLs for video thumbnails (bucket is public, no signed URLs needed)
-  const postsWithThumbnails = campaign.scheduledPosts.map((post) => {
+  const postsWithThumbnails = windowedPosts.map((post) => {
     const thumbnailUrl = post.video?.thumbnailPath
       ? getPublicUrl(post.video.thumbnailPath)
       : null;
@@ -394,6 +465,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
     // Whole-campaign count for the "Scheduled" stat tile — NOT derivable from
     // the paginated `scheduledPosts` slice above (see the count's docblock).
     scheduledPostCount,
+    // ACTIONABLE rows the window could not return (0 when nothing was cut).
+    // The page renders it as "N hidden" beside the list's count badge, so the
+    // display limit can never again be mistaken for the total.
+    scheduledPostsHidden,
     connectedAccounts: campaign.connectedAccounts.map((a) => {
       // Strip the raw needsReauthAt / cookieLinkedAt / cookieExpiresAt timestamps
       // before sending to the client — they ONLY drive the computed tokenExpired
