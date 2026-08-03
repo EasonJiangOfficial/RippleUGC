@@ -12,6 +12,7 @@ import {
   evaluateEscrowCloseGate,
   releasePayCycleReservation,
   computePayoutDestinationDigest,
+  resolveConnectLaneCreatorIds,
 } from "@/lib/escrow/cycle-close";
 import { ReservationNotOpenError } from "@/lib/escrow/errors";
 import { encrypt } from "@/lib/encrypt";
@@ -452,5 +453,103 @@ describe("computePayoutDestinationDigest (round 2, H13)", () => {
     });
     expect(typeof digest).toBe("string");
     expect(digest.length).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * C9 — the digest's Connect lane must come from ONE definition on both sides.
+ * Close used to derive it from `partitionCreatorsByRail` (membership only: the
+ * creator's rail override + auto-payout toggle, which never reads
+ * ConnectedPayoutAccount), while disburse derived it the way the escrow router
+ * actually routes money. This function is that one definition.
+ */
+describe("resolveConnectLaneCreatorIds (C9)", () => {
+  function laneTx(overrides: {
+    connectAccounts?: Array<{ userId: string; status?: string }>;
+    payoutInfos?: Array<{ creatorId: string; method: string; details: string }>;
+  }) {
+    return {
+      connectedPayoutAccount: {
+        findMany: vi.fn(async (args: any) =>
+          (overrides.connectAccounts ?? []).filter(
+            (a) => !args?.where?.status || (a.status ?? "READY") === args.where.status,
+          ),
+        ),
+      },
+      creatorPayoutInfo: {
+        findMany: vi.fn(async () => overrides.payoutInfos ?? []),
+      },
+    } as any;
+  }
+
+  it("puts a READY-Connect creator with NO CreatorPayoutInfo on the Connect lane", async () => {
+    // THE divergent case. `partitionCreatorsByRail` returns this creator in
+    // `unset` (no rail override), so the close-time lane was EMPTY while the
+    // disburse-time lane contained them — a digest mismatch on every tick.
+    const lane = await resolveConnectLaneCreatorIds(
+      laneTx({ connectAccounts: [{ userId: "creator-1" }] }),
+      { brandId: "brand-1", creatorIds: ["creator-1"] },
+    );
+    expect([...lane]).toEqual(["creator-1"]);
+  });
+
+  it("an explicit WISE/PAYPAL destination WINS over a READY Connect account", async () => {
+    const lane = await resolveConnectLaneCreatorIds(
+      laneTx({
+        connectAccounts: [{ userId: "creator-1" }, { userId: "creator-2" }],
+        payoutInfos: [
+          {
+            creatorId: "creator-1",
+            method: "WISE",
+            details: encrypt(JSON.stringify({ wiseEmail: "c1@example.com" })),
+          },
+          {
+            creatorId: "creator-2",
+            method: "PAYPAL",
+            details: encrypt(JSON.stringify({ paypalEmail: "c2@example.com" })),
+          },
+        ],
+      }),
+      { brandId: "brand-1", creatorIds: ["creator-1", "creator-2"] },
+    );
+    expect([...lane]).toEqual([]);
+  });
+
+  it("a WISE record with NO usable email falls back to the Connect lane", async () => {
+    // Matches `partitionByRail`: the method only wins when it names a rail with
+    // a DESTINATION we can actually pay.
+    const lane = await resolveConnectLaneCreatorIds(
+      laneTx({
+        connectAccounts: [{ userId: "creator-1" }],
+        payoutInfos: [
+          {
+            creatorId: "creator-1",
+            method: "WISE",
+            details: encrypt(JSON.stringify({})),
+          },
+        ],
+      }),
+      { brandId: "brand-1", creatorIds: ["creator-1"] },
+    );
+    expect([...lane]).toEqual(["creator-1"]);
+  });
+
+  it("a NON-READY Connect account is not the Connect lane", async () => {
+    const lane = await resolveConnectLaneCreatorIds(
+      laneTx({ connectAccounts: [{ userId: "creator-1", status: "PENDING" }] }),
+      { brandId: "brand-1", creatorIds: ["creator-1"] },
+    );
+    expect([...lane]).toEqual([]);
+  });
+
+  it("reads nothing for an empty creator set", async () => {
+    const tx = laneTx({});
+    const lane = await resolveConnectLaneCreatorIds(tx, {
+      brandId: "brand-1",
+      creatorIds: [],
+    });
+    expect(lane.size).toBe(0);
+    expect(tx.connectedPayoutAccount.findMany).not.toHaveBeenCalled();
+    expect(tx.creatorPayoutInfo.findMany).not.toHaveBeenCalled();
   });
 });

@@ -367,6 +367,7 @@ describe("calcSnapshotDashboardEarnings", () => {
       connectedAccountId: "acct1",
       postedAt: new Date("2026-05-01T00:00:00Z"),
       excludeFromEarnings: false,
+      markedIrrelevantAt: null,
       manualEarningsOverride: null,
       unifiedVideoLink: null,
       paymentPerVideoSnapshot: null,
@@ -503,6 +504,100 @@ describe("calcSnapshotDashboardEarnings", () => {
     const scopes = new Map([["acct1", makeScope("camp1")]]);
     // Only the non-excluded 90k counts → tier (100k) NOT reached → base 10.
     expect(calcSnapshotDashboardEarnings(posts, scopes)).toBe(10);
+  });
+
+  // ── C5: exclusion composes at the GROUP level, exactly like the ledger ────
+  //
+  // /api/finances (route.ts) and lib/pay-cycle-service both compose
+  // `posts.some(p => p.excludeFromEarnings || p.markedIrrelevantAt != null)`
+  // over the FULL UnifiedVideo group. This function used to test only
+  // `excludeFromEarnings`, and its callers pre-filtered BOTH flags out of the
+  // Prisma `where` — so a PARTIALLY flagged group arrived here looking clean
+  // and paid full price on the dashboard while the ledger paid $0. Production
+  // had exactly this: two 3-member groups, one member markedIrrelevantAt,
+  // $20/group snapshot — $40 of dashboard money that no pay cycle would ever
+  // pay.
+
+  it("C5: ONE markedIrrelevantAt member zeroes the WHOLE cross-platform group", () => {
+    const posts = [
+      makeSnapshotPost({
+        id: "p1",
+        viewCount: 30_000,
+        connectedAccountId: "acct1",
+        paymentPerVideoSnapshot: new Prisma.Decimal(20),
+        unifiedVideoLink: { unifiedVideoId: "uv1" },
+      }),
+      makeSnapshotPost({
+        id: "p2",
+        viewCount: 50_000,
+        connectedAccountId: "acct2",
+        paymentPerVideoSnapshot: new Prisma.Decimal(20),
+        unifiedVideoLink: { unifiedVideoId: "uv1" },
+      }),
+      makeSnapshotPost({
+        id: "p3",
+        viewCount: 10_000,
+        connectedAccountId: "acct1",
+        paymentPerVideoSnapshot: new Prisma.Decimal(20),
+        unifiedVideoLink: { unifiedVideoId: "uv1" },
+        // The brand disowned this platform copy. The GROUP pays $0.
+        markedIrrelevantAt: new Date("2026-06-01T00:00:00Z"),
+      }),
+    ];
+    const scopes = new Map([
+      ["acct1", makeScope("camp1")],
+      ["acct2", makeScope("camp1")],
+    ]);
+    // Before the fix this returned 20 (the flag was never consulted) while
+    // /api/finances and the pay cycle returned 0 for the same group.
+    expect(calcSnapshotDashboardEarnings(posts, scopes)).toBe(0);
+  });
+
+  it("C5: markedIrrelevantAt on a STANDALONE row pays $0 and drops out of the bonus aggregate", () => {
+    const snapshot = {
+      paymentPerVideoSnapshot: new Prisma.Decimal(10),
+      viewBonusesSnapshot: [
+        { views: 100_000, bonus: 500 },
+      ] as unknown as Prisma.JsonValue,
+    };
+    const posts = [
+      makeSnapshotPost({ id: "p1", viewCount: 90_000, ...snapshot }),
+      makeSnapshotPost({
+        id: "p2",
+        viewCount: 90_000,
+        markedIrrelevantAt: new Date("2026-06-01T00:00:00Z"),
+        ...snapshot,
+      }),
+    ];
+    const scopes = new Map([["acct1", makeScope("camp1")]]);
+    // Byte-identical to the excludeFromEarnings case above: only the clean 90k
+    // counts, the 100k tier is not reached, base $10. This is what lets the
+    // callers stop pre-filtering — carrying the flagged row costs nothing.
+    expect(calcSnapshotDashboardEarnings(posts, scopes)).toBe(10);
+  });
+
+  it("C5: a clean group still pays in full (the fix does not over-zero)", () => {
+    const posts = [
+      makeSnapshotPost({
+        id: "p1",
+        viewCount: 30_000,
+        connectedAccountId: "acct1",
+        paymentPerVideoSnapshot: new Prisma.Decimal(20),
+        unifiedVideoLink: { unifiedVideoId: "uv1" },
+      }),
+      makeSnapshotPost({
+        id: "p2",
+        viewCount: 50_000,
+        connectedAccountId: "acct2",
+        paymentPerVideoSnapshot: new Prisma.Decimal(20),
+        unifiedVideoLink: { unifiedVideoId: "uv1" },
+      }),
+    ];
+    const scopes = new Map([
+      ["acct1", makeScope("camp1")],
+      ["acct2", makeScope("camp1")],
+    ]);
+    expect(calcSnapshotDashboardEarnings(posts, scopes)).toBe(20);
   });
 
   it("bonuses aggregate PER CAMPAIGN, not across campaigns", () => {

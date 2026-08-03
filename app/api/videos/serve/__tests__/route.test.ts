@@ -154,6 +154,70 @@ describe("GET /api/videos/serve — auth and input guards are unchanged", () => 
     expect(calls).toHaveLength(0);
   });
 
+  // ── C11: the ownership check is a NORMALISED segment compare ──────────────
+  //
+  // `path.startsWith(`${userId}/`)` on the raw string was not an ownership
+  // proof. `encodeObjectPath` (lib/storage-url.ts) runs each segment through
+  // encodeURIComponent, and `.` is UNRESERVED — so `..` survives encoding
+  // untouched — and `fetch` then parses the result with the WHATWG URL parser,
+  // which COLLAPSES dot segments. The traversal therefore defeated the check
+  // INSIDE this process, with no upstream misconfiguration required.
+  //
+  // Each of these asserts BOTH the 403 and that nothing was fetched: a 403 that
+  // still issued the request would have leaked the object to the CDN log.
+
+  it("C11: 403s a `..` traversal out of the caller's own prefix", async () => {
+    const calls = stubFetch({ status: 200 });
+    const victim = "cmqOTHERUSER00000000000000";
+    const res = await GET(req(`${USER}/../${victim}/clip.mp4`));
+
+    expect(res.status).toBe(403);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("C11: the pre-fix payload really did resolve to the victim's object", async () => {
+    // Proof the traversal was not theoretical: the URL the OLD code would have
+    // fetched normalises to the victim's key. If this ever stops holding, the
+    // guard above is testing nothing.
+    const victim = "cmqOTHERUSER00000000000000";
+    const traversal = `${USER}/../${victim}/clip.mp4`;
+    expect(traversal.startsWith(`${USER}/`)).toBe(true); // old check PASSED
+    expect(new URL(`${CDN}/${traversal}`).pathname).toBe(
+      `/${victim}/clip.mp4`, // …and the fetch went somewhere else entirely
+    );
+  });
+
+  it("C11: 403s a deeper traversal that climbs out mid-key", async () => {
+    const calls = stubFetch({ status: 200 });
+    const res = await GET(req(`${USER}/videos/../../victim/clip.mp4`));
+    expect(res.status).toBe(403);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("C11: 403s a `.` segment (same normalisation mismatch, benign direction)", async () => {
+    const calls = stubFetch({ status: 200 });
+    const res = await GET(req(`${USER}/./clip.mp4`));
+    expect(res.status).toBe(403);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("C11: 403s an absolute path, a `//` run and a bare owner segment", async () => {
+    const calls = stubFetch({ status: 200 });
+    expect((await GET(req(`/${USER}/clip.mp4`))).status).toBe(403);
+    expect((await GET(req(`${USER}//clip.mp4`))).status).toBe(403);
+    expect((await GET(req(`${USER}`))).status).toBe(403);
+    expect((await GET(req(`${USER}/`))).status).toBe(403);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("C11: an ordinary nested key under the caller's prefix still serves", async () => {
+    // The guard must not break the normal case it wraps.
+    const calls = stubFetch({ status: 200, body: "ok" });
+    const res = await GET(req(`${USER}/videos/2026/clip.mp4`));
+    expect(res.status).toBe(200);
+    expect(calls).toEqual([`${CDN}/${USER}/videos/2026/clip.mp4`]);
+  });
+
   it("500s when NEITHER MEDIA_CDN_URL NOR S3_BUCKET_NAME is configured", async () => {
     delete process.env.MEDIA_CDN_URL;
     delete process.env.S3_BUCKET_NAME;

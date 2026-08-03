@@ -37,6 +37,7 @@ import {
 import type { PrismaTx } from "@/lib/escrow/tx";
 import { decrypt } from "@/lib/encrypt";
 import { fingerprintDestination } from "@/lib/payout/creator-payout-info-audit";
+import { parseWiseEmail } from "@/lib/payout/wise-eligibility";
 
 /**
  * Round-2 C2 (CRITICAL, era mutual exclusion) — thrown when a cycle's escrow
@@ -501,8 +502,95 @@ export interface PayoutDestinationDigestInput {
   brandId: string;
   creatorIds: readonly string[];
   /** Creators resolved to the Connect lane THIS close — looked up via
-   * ConnectedPayoutAccount.stripeAccountId instead of CreatorPayoutInfo. */
+   * ConnectedPayoutAccount.stripeAccountId instead of CreatorPayoutInfo.
+   * ALWAYS produce this with {@link resolveConnectLaneCreatorIds}; see its
+   * doc comment for why any second definition is a permanent hold. */
   connectLaneCreatorIds: ReadonlySet<string>;
+}
+
+/** Mirrors the inline parser in app/api/brand/payments/[id]/payout/paypal and
+ * lib/escrow/disburse.ts — no shared export exists for it (only Wise's
+ * parseWiseEmail is exported), so it is kept local and structurally identical. */
+function parsePaypalEmail(encryptedDetails: string): string | undefined {
+  try {
+    const parsed = JSON.parse(decrypt(encryptedDetails));
+    if (parsed && typeof parsed === "object") {
+      const email = (parsed as { paypalEmail?: unknown }).paypalEmail;
+      if (typeof email === "string" && email.trim().length > 0) {
+        return email.trim();
+      }
+    }
+  } catch {
+    /* corrupted / undecryptable details -> treat as no email */
+  }
+  return undefined;
+}
+
+/**
+ * THE definition of "this creator is on the Connect lane" for
+ * {@link computePayoutDestinationDigest} — the ONE function BOTH sides of the
+ * freeze/verify pair must call.
+ *
+ * ── WHY THIS IS SHARED RATHER THAN COMPUTED PER CALLER ──────────────────────
+ * The digest is a verify-by-recompute mechanism: `closePayCycle` freezes it
+ * onto `PayCycle.escrowDestinationDigest`, and `disburseEscrowCycle` recomputes
+ * it from current state and refuses to pay on a mismatch. That only works if
+ * the two computations are the SAME computation. They were not.
+ *
+ * Close used to pass `new Set(partition.connect)` from `partitionCreatorsByRail`
+ * (lib/payout/rail-resolution.ts) — a purely MEMBERSHIP-driven decision: the
+ * creator's `rail` override plus their auto-payout toggle, which never consults
+ * `ConnectedPayoutAccount` at all. Disburse resolved the lane the way the escrow
+ * router ACTUALLY routes money (`partitionByRail` in lib/escrow/disburse.ts):
+ * a `CreatorPayoutInfo` naming WISE/PAYPAL with a usable email wins, otherwise a
+ * READY `ConnectedPayoutAccount` puts the creator on Connect.
+ *
+ * For a creator who has onboarded Stripe Connect but has no rail override, the
+ * two disagree, and the digest emits a materially different line per side
+ * (`<id>:CONNECT:sha256(CONNECT:acct)` vs `<id>:NONE:NONE`). The hashes then
+ * cannot match, `verifyDestinationDigest` returns not-ok, and every disburse
+ * tick skips with DESTINATION_DRIFT — deterministically, so forever. It fails
+ * CLOSED (money held plus a CRITICAL alert) rather than toward a wrong payment,
+ * but it is a permanent, self-inflicted hold on the first escrow cycle that has
+ * a Connect-onboarded creator.
+ *
+ * The escrow router's definition is the correct one, because it is the one that
+ * decides where the money actually goes.
+ *
+ * Deliberately independent of current `Payment` status: the digest covers EVERY
+ * payable creator frozen at close, including ones already paid, not just the
+ * unpaid candidates `partitionByRail` happens to see on this tick.
+ *
+ * `db` accepts a transaction client so close can resolve the lane inside its
+ * boundary-locked tx (same DB snapshot as the digest it stamps) and disburse can
+ * pass the plain client.
+ */
+export async function resolveConnectLaneCreatorIds(
+  db: PrismaTx,
+  input: { brandId: string; creatorIds: readonly string[] },
+): Promise<Set<string>> {
+  const ids = [...input.creatorIds];
+  if (ids.length === 0) return new Set();
+  const [payoutInfos, connectedAccounts] = await Promise.all([
+    db.creatorPayoutInfo.findMany({
+      where: { brandId: input.brandId, creatorId: { in: ids } },
+      select: { creatorId: true, method: true, details: true },
+    }),
+    db.connectedPayoutAccount.findMany({
+      where: { userId: { in: ids }, status: "READY" },
+      select: { userId: true },
+    }),
+  ]);
+  const infoByCreator = new Map(payoutInfos.map((i) => [i.creatorId, i]));
+  const readyConnect = new Set(connectedAccounts.map((a) => a.userId));
+  const connectLane = new Set<string>();
+  for (const creatorId of ids) {
+    const info = infoByCreator.get(creatorId);
+    if (info?.method === "WISE" && parseWiseEmail(info.details)) continue;
+    if (info?.method === "PAYPAL" && parsePaypalEmail(info.details)) continue;
+    if (readyConnect.has(creatorId)) connectLane.add(creatorId);
+  }
+  return connectLane;
 }
 
 /**

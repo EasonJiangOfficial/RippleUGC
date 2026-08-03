@@ -818,7 +818,14 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     }
     if (hasInstagramTarget) {
       try {
-        const result = await ensureInstagramCompatible(videoCheck.storagePath);
+        // `publishStoragePath`, NEVER `videoCheck.storagePath`: the
+        // extension-fix block above may have COPIED the object to a new key,
+        // repointed Video.storagePath at it and DELETED the original. Passing
+        // the original here downloads a 404'd key — which is not a
+        // VideoDecodeError, so it lands in the generic catch below and logs
+        // "Transcoding failed … proceeding with original" while silently
+        // skipping the Instagram remux the block exists to perform.
+        const result = await ensureInstagramCompatible(publishStoragePath);
         publishStoragePath = result.storagePath;
         if (result.action !== "skipped") {
           await log(
@@ -840,8 +847,10 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     } else {
       // No Instagram transcode to implicitly probe the file, so validate it
       // ourselves — otherwise a corrupt source sails straight to TikTok/YouTube.
+      // Same reason as the Instagram branch: probe the key we are about to
+      // PUBLISH, not the pre-extension-fix key that may no longer exist.
       try {
-        await assertDecodableVideo(videoCheck.storagePath);
+        await assertDecodableVideo(publishStoragePath);
       } catch (err) {
         if (err instanceof VideoDecodeError) {
           await failCorruptVideo(err.message);

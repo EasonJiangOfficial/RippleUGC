@@ -226,6 +226,12 @@ interface PayCycleData {
      * the other way, printing "$80.00 settled" over rows nobody had dispatched
      * yet (every maturity payment is born PENDING). */
     paidOutCents: number;
+    /** Dispatched, but the PROVIDER never confirmed funding (an AMBIGUOUS Wise/
+     * PayPal outcome, or the emergency stop halting a transfer before funding).
+     * The money may or may not have moved, so it is reported as reconciling and
+     * NEVER folded into "paid out" — it used to be, purely because the row's
+     * status is SENT. */
+    reconcilingCents: number;
     /** Minted and owed but not yet dispatched (PENDING/APPROVED). Real money the
      * brand is committed to — shown as "awaiting payout", never as paid. */
     awaitingPayoutCents: number;
@@ -2234,6 +2240,14 @@ export default function BrandCreatorPaymentsPage() {
                                 <>
                                   {cycle.maturitySettlement.failedCents > 0 ? (
                                     <AlertOctagon className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                                  ) : cycle.maturitySettlement.reconcilingCents > 0 ? (
+                                    /* Not a green check: some of this money was
+                                       dispatched and the provider never
+                                       confirmed it moved. A settled-looking
+                                       tick over an unconfirmed transfer is the
+                                       exact false reassurance this bucket
+                                       exists to remove. */
+                                    <Clock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                                   ) : (
                                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                                   )}
@@ -2249,6 +2263,18 @@ export default function BrandCreatorPaymentsPage() {
                                         .{" "}
                                       </>
                                     )}
+                                    {cycle.maturitySettlement.reconcilingCents > 0 && (
+                                      <>
+                                        <span className="font-medium text-themed-muted">
+                                          {fmtMoneyShort(
+                                            cycle.maturitySettlement.reconcilingCents /
+                                              100,
+                                          )}
+                                        </span>{" "}
+                                        sent but not confirmed by the payment
+                                        provider — reconciling.{" "}
+                                      </>
+                                    )}
                                     {cycle.maturitySettlement.awaitingPayoutCents > 0 && (
                                       <>
                                         <span className="font-medium text-themed-muted">
@@ -2261,6 +2287,7 @@ export default function BrandCreatorPaymentsPage() {
                                       </>
                                     )}
                                     {cycle.maturitySettlement.paidOutCents === 0 &&
+                                      cycle.maturitySettlement.reconcilingCents === 0 &&
                                       cycle.maturitySettlement.awaitingPayoutCents === 0 &&
                                       /* All three zero → the window genuinely owed
                                          nothing. With failures present this line
