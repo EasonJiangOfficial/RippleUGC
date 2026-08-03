@@ -193,8 +193,23 @@ describe("the affordance is not hover-only", () => {
   it("shifts the pill's ring on hover AND focus", async () => {
     await renderTable();
     const cls = screen.getByTestId("phase-pill").className;
-    expect(cls).toContain("group-hover/phase:ring-current/40");
-    expect(cls).toContain("group-focus-visible/phase:ring-current/40");
+    expect(cls).toContain("group-hover/phase:ring-current/50");
+    expect(cls).toContain("group-focus-visible/phase:ring-current/50");
+  });
+
+  it("shifts the trigger's background on hover AND focus", async () => {
+    // The owner asked for "a background/border shift". It lives on the
+    // TRIGGER rather than the pill because the pill already owns a per-phase
+    // `bg-*` class and a second background utility on the same element is a
+    // specificity coin-toss.
+    await renderTable();
+    const cls = phaseTrigger().className;
+    expect(cls).toContain("hover:bg-black/[0.05]");
+    expect(cls).toContain("focus-visible:bg-black/[0.05]");
+    expect(cls).toContain("dark:hover:bg-white/[0.07]");
+    expect(cls).toContain("dark:focus-visible:bg-white/[0.07]");
+    // …and never on a locked pill.
+    expect(cls).toContain("disabled:hover:bg-transparent");
   });
 
   it("gives the trigger a pointer cursor", async () => {
@@ -244,7 +259,7 @@ describe("a pill that cannot change does not pretend it can", () => {
     const pill = screen.getByTestId("phase-pill");
     expect(pill.querySelector("svg")).toBeNull();
     expect(pill.className).toContain("opacity-60");
-    expect(pill.className).not.toContain("group-hover/phase:ring-current/40");
+    expect(pill.className).not.toContain("group-hover/phase:ring-current/50");
 
     patchGate.release?.();
   });

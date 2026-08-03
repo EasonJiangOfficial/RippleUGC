@@ -289,7 +289,12 @@ export function StatusPicker({
         // affordance (ring + chevron) — see PostPlannerTable's phase pill.
         // Named group so it can't collide with the row's own `group`.
         data-phase-trigger={disabled ? "disabled" : "enabled"}
-        className="group/phase inline-flex items-center text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 rounded-md cursor-pointer disabled:cursor-default"
+        // The background shift lives on the TRIGGER, not the pill: the pill
+        // already owns a `bg-*` class per phase, and a second background
+        // utility on the same element is a specificity coin-toss. A padded
+        // trigger with a negative margin gives a hover "well" around the pill
+        // and costs zero layout.
+        className="group/phase inline-flex items-center text-left rounded-lg -mx-1 -my-0.5 px-1 py-0.5 transition-colors cursor-pointer hover:bg-black/[0.05] focus-visible:bg-black/[0.05] dark:hover:bg-white/[0.07] dark:focus-visible:bg-white/[0.07] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 disabled:cursor-default disabled:hover:bg-transparent dark:disabled:hover:bg-transparent"
       >
         {children}
       </button>

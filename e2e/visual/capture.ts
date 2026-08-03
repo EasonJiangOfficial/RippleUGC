@@ -1163,6 +1163,85 @@ const SURFACES: Surface[] = [
     path: "/review/harness/editor-queue?case=error",
     settleMs: 300,
   },
+
+  // ═══ Planner tab, 2026-08-02 (rows + toolbar) ═══════════════════════════
+  // All three of the owner's changes land on ONE surface (the real
+  // PostPlannerTable), so the base capture carries all three at once: no
+  // "+ Attach video" link under any row title, the phase pill's resting
+  // state, and the single compact "Group & sort" trigger where two native
+  // selects used to sit.
+  {
+    slug: "planner-rows-and-toolbar",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 400,
+  },
+  {
+    // The combined menu OPEN — the only frame that proves both axes are still
+    // reachable, and the only one that shows the checked radio state.
+    slug: "planner-view-control-open",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByTestId("planner-view-control").click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // HOVER on the phase pill. Driven through the real pointer rather than a
+    // forced class, because the whole point is that `:hover` produces a
+    // visible change — a fixture with the styles baked in would prove nothing.
+    // Desktop only: there is no hover on a touch viewport, which is precisely
+    // why the same affordance is also captured on FOCUS below.
+    slug: "planner-phase-pill-hover",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 400,
+    viewports: ["desktop"],
+    action: async (page) => {
+      await page.getByTestId("phase-pill").first().hover();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // The KEYBOARD half of the same affordance. Tab to the pill and the ring +
+    // chevron must appear exactly as they do on hover — this is the frame that
+    // would have caught the review-page eye-icon bug (hover-only reveal) twice
+    // over.
+    slug: "planner-phase-pill-focus",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 400,
+    action: async (page) => {
+      await page.evaluate(() => {
+        const pill = document.querySelector('[data-testid="phase-pill"]');
+        (pill?.closest("button") as HTMLButtonElement | null)?.focus();
+      });
+      // focus-visible needs a keyboard modality signal, not a scripted focus.
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // The slide-out state the row link used to be the ONLY way into: a
+    // SCHEDULED post with targets and no video. Without the card added in this
+    // change this frame has no attach control at all.
+    slug: "planner-slideout-attach-video",
+    path: "/review/harness/planner-attach-video",
+    settleMs: 700,
+  },
+  {
+    // …and the panel it opens (the same upload/Drive panel the replace flow
+    // uses), driven through the real button.
+    slug: "planner-slideout-attach-video-panel",
+    path: "/review/harness/planner-attach-video",
+    settleMs: 700,
+    action: async (page) => {
+      await page
+        .getByTestId("attach-video-empty-state")
+        .getByRole("button", { name: /Attach video/i })
+        .click();
+      await page.waitForTimeout(400);
+    },
+  },
 ];
 
 /**

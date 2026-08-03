@@ -2014,7 +2014,7 @@ export function PostPlannerTable({
                   </DropdownMenuRadioItem>
                 ))}
               </DropdownMenuRadioGroup>
-              <DropdownMenuSeparator className="bg-themed/20" />
+              <DropdownMenuSeparator className="bg-black/10 dark:bg-white/10" />
               <DropdownMenuLabel className="text-[11px] font-semibold uppercase tracking-wider text-themed-dim">
                 Sort
               </DropdownMenuLabel>
@@ -2943,7 +2943,7 @@ function Row({
             className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-[10px] font-medium ring-1 ring-inset ring-transparent transition-[box-shadow,background-color] ${phasePill.className} ${
               phaseLocked
                 ? "opacity-60"
-                : "group-hover/phase:ring-current/40 group-focus-visible/phase:ring-current/40"
+                : "group-hover/phase:ring-current/50 group-focus-visible/phase:ring-current/50"
             }`}
           >
             {phasePill.label}

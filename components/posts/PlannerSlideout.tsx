@@ -2576,24 +2576,29 @@ export function PlannerSlideout({
         {!existingPost.video && canReplaceVideo && (
           <div
             data-testid="attach-video-empty-state"
-            className="rounded-xl border border-dashed border-themed p-4 flex items-center gap-3"
+            // Stacks below sm: at 390px the row layout squeezed the title onto
+            // two lines and the hint onto three while the button shrank —
+            // verified visually, not guessed.
+            className="rounded-xl border border-dashed border-themed p-4 flex flex-col items-start gap-3 sm:flex-row sm:items-center"
           >
-            <div className="w-9 h-9 rounded-lg bg-blue-500/10 flex items-center justify-center shrink-0">
-              <VideoIcon className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium text-themed">
-                No video attached yet
-              </p>
-              <p className="text-xs text-themed-dim mt-0.5">
-                {MANUAL_FILL_HINT}.
-              </p>
+            <div className="flex items-start gap-3 min-w-0 flex-1 sm:items-center">
+              <div className="w-9 h-9 rounded-lg bg-blue-500/10 flex items-center justify-center shrink-0">
+                <VideoIcon className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-themed">
+                  No video attached yet
+                </p>
+                <p className="text-xs text-themed-dim mt-0.5">
+                  {MANUAL_FILL_HINT}.
+                </p>
+              </div>
             </div>
             <Button
               size="sm"
               variant={showReplace ? "secondary" : "primary"}
               onClick={() => setShowReplace((v) => !v)}
-              className="shrink-0"
+              className="shrink-0 w-full justify-center sm:w-auto"
             >
               <UploadCloud className="w-4 h-4 mr-1.5" />
               {ATTACH_VIDEO_LABEL}
