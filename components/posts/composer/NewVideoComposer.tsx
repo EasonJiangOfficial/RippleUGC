@@ -25,6 +25,14 @@
  *                                  (§9 Q32), not cut.
  *   - `DateTimePicker`           — the same scheduling control as the slide-out.
  *
+ * ── Step order (owner, 2026-08-02) ─────────────────────────────────────────
+ * The CAMPAIGN is picked first, on both paths, because everything after it is
+ * scoped by it — the selectable accounts, the seeded hashtags, and the
+ * campaign stamped on the draft row below. It is skipped entirely when there
+ * is nothing to decide (0 or 1 campaign); see `lib/planner/composer-steps.ts`.
+ * Caption and hashtags share ONE step for the same reason they sit together in
+ * the row slide-out: they are one thought, and they publish as one blob.
+ *
  * ── The server sequence ────────────────────────────────────────────────────
  * Identical to the one `AddToPlannerSlideout` already proved:
  *
@@ -160,7 +168,7 @@ export function NewVideoComposer({
   const toast = useToast();
 
   const [path, setPath] = useState<ComposerPath | null>(null);
-  const [step, setStep] = useState<ComposerStepId>("video");
+  const [step, setStep] = useState<ComposerStepId>("campaign");
 
   // ─── Collected values ─────────────────────────────────────────────────────
   const [postId, setPostId] = useState<string | null>(null);
@@ -230,22 +238,51 @@ export function NewVideoComposer({
     (a) => a.platform.toUpperCase() === "INSTAGRAM",
   );
 
-  const steps = path ? stepsForPath(path) : [];
-  const state = { videoId, caption, accountIds, scheduledAt };
-  const isLastStep = path !== null && nextStep(path, step) === null;
+  /**
+   * The flow's SHAPE is data-dependent: the campaign step exists only when
+   * choosing one is a real decision. Memoised so the "current step fell out of
+   * the flow" guard below has stable deps.
+   */
+  const flowOptions = useMemo(
+    () => ({ campaignCount: campaigns.length }),
+    [campaigns.length],
+  );
+  const steps = useMemo(
+    () => (path ? stepsForPath(path, flowOptions) : []),
+    [path, flowOptions],
+  );
+  const state = { campaignId, videoId, caption, accountIds, scheduledAt };
+  const isLastStep = path !== null && nextStep(path, step, flowOptions) === null;
 
   // Auto-pick the only campaign there is — a picker with one option is not a
-  // decision, it is a speed bump.
+  // decision, it is a speed bump. This is exactly what lets `stepsForPath`
+  // drop the campaign step for that creator without leaving the flow unscoped.
   useEffect(() => {
     if (!campaignId && campaigns.length === 1) setCampaignId(campaigns[0].id);
   }, [campaigns, campaignId]);
 
+  // `campaigns` arrives from a fetch and can change mid-flow (a refetch, a
+  // campaign created in another tab). If that removes the step we are standing
+  // on, `stepIndex` goes to -1 and `nextStep` returns null — which would make
+  // Continue read "Schedule it" and SUBMIT. Snap back to the first step
+  // instead; it is the only step guaranteed to exist.
+  useEffect(() => {
+    if (!path || steps.length === 0) return;
+    if (!steps.includes(step)) setStep(steps[0]);
+  }, [path, step, steps]);
+
   // Seed hashtags from the campaign's defaults, but never overwrite typing.
+  //
+  // Now that the campaign is step ① and reachable again with Back, SWITCHING
+  // campaigns has to re-seed rather than leave the previous campaign's tags
+  // behind — so an untouched box tracks the current campaign, including down
+  // to empty when the new campaign has no defaults. The touched ref (set
+  // synchronously by the hashtags input's onChange) still makes typed text
+  // untouchable.
   const hashtagsTouchedRef = useRef(false);
   useEffect(() => {
     if (hashtagsTouchedRef.current) return;
-    const defaults = campaign?.defaultHashtags?.trim();
-    if (defaults) setHashtags(defaults);
+    setHashtags(campaign?.defaultHashtags?.trim() ?? "");
   }, [campaign]);
 
   // TikTok settings must EXIST for every selected TikTok account — the server
@@ -309,12 +346,17 @@ export function NewVideoComposer({
 
   const resetAll = useCallback(() => {
     setPath(null);
-    setStep("video");
+    setStep("campaign");
     setPostId(null);
     setVideoId(null);
     setVideoName("");
     setCaption("");
-    setHashtags("");
+    // Re-seed rather than blank: `campaignId` deliberately SURVIVES a reset
+    // (creators post to the same campaign over and over), so the seeding
+    // effect below cannot re-fire — its only dep is `campaign`, which did not
+    // change. Blanking here is what used to make the SECOND post of a session
+    // silently lose the campaign's default hashtags.
+    setHashtags(campaign?.defaultHashtags?.trim() ?? "");
     hashtagsTouchedRef.current = false;
     setAccountIds([]);
     setScheduledAt(localDatetimeIn(60));
@@ -324,7 +366,7 @@ export function NewVideoComposer({
     setTiktokByAccount({});
     setYoutubeByAccount({});
     setInstagramByAccount({});
-  }, []);
+  }, [campaign]);
 
   // ─── Upload ───────────────────────────────────────────────────────────────
 
@@ -485,16 +527,26 @@ export function NewVideoComposer({
       void handleFinish();
       return;
     }
-    const next = nextStep(path, step);
+    const next = nextStep(path, step, flowOptions);
     if (next) setStep(next);
-  }, [handleFinish, isLastStep, path, step]);
+  }, [flowOptions, handleFinish, isLastStep, path, step]);
 
   const goBack = useCallback(() => {
     if (!path) return;
-    const prev = previousStep(path, step);
+    const prev = previousStep(path, step, flowOptions);
     if (prev) setStep(prev);
     else resetAll();
-  }, [path, resetAll, step]);
+  }, [flowOptions, path, resetAll, step]);
+
+  /** Enter a path on ITS first step — which is `campaign` unless it was
+   *  dropped for having nothing to decide. Never hard-code `video`. */
+  const startPath = useCallback(
+    (p: ComposerPath) => {
+      setPath(p);
+      setStep(stepsForPath(p, flowOptions)[0]);
+    },
+    [flowOptions],
+  );
 
   // ─── The fork (step 0) ────────────────────────────────────────────────────
 
@@ -512,19 +564,13 @@ export function NewVideoComposer({
             icon={<UploadCloud className="h-6 w-6" />}
             title="Post"
             subtitle="I have the video"
-            onClick={() => {
-              setPath("post");
-              setStep("video");
-            }}
+            onClick={() => startPath("post")}
           />
           <PathCard
             icon={<Clapperboard className="h-6 w-6" />}
             title="Plan"
             subtitle="I need to plan it"
-            onClick={() => {
-              setPath("plan");
-              setStep("reference");
-            }}
+            onClick={() => startPath("plan")}
           />
         </div>
       </div>
@@ -533,7 +579,7 @@ export function NewVideoComposer({
 
   // ─── One step at a time ───────────────────────────────────────────────────
 
-  const currentIndex = stepIndex(path, step);
+  const currentIndex = stepIndex(path, step, flowOptions);
   const blocked = blockedReason(step, state);
 
   return (
@@ -574,6 +620,20 @@ export function NewVideoComposer({
         </p>
 
         <div className="mt-5">
+          {step === "campaign" && (
+            <CampaignStep
+              campaigns={campaigns}
+              campaignId={campaignId}
+              onCampaignChange={(id) => {
+                setCampaignId(id);
+                // A different campaign means a different account roster —
+                // keeping the old ids would carry a selection the new
+                // campaign may not even own.
+                setAccountIds([]);
+              }}
+            />
+          )}
+
           {step === "video" && (
             <VideoStep
               videoId={videoId}
@@ -598,46 +658,61 @@ export function NewVideoComposer({
             />
           )}
 
+          {/* Caption AND hashtags — one step, one Continue (owner,
+              2026-08-02). They are one thought and they publish as one blob:
+              the hashtags are appended to the description at posting time. */}
           {step === "caption" && (
-            <textarea
-              value={caption}
-              onChange={(e) => setCaption(e.target.value)}
-              rows={6}
-              maxLength={2200}
-              placeholder="Say something about this video…"
-              aria-label="Caption"
-              className="w-full resize-y rounded-xl border border-themed bg-black/5 px-4 py-3 text-sm text-themed placeholder:text-themed-dim transition-all focus:outline-none focus:ring-2 focus:ring-blue-600/40 dark:bg-white/5"
-            />
-          )}
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="composer-caption"
+                  className="block text-xs font-medium text-themed-muted"
+                >
+                  Caption
+                </label>
+                <textarea
+                  id="composer-caption"
+                  value={caption}
+                  onChange={(e) => setCaption(e.target.value)}
+                  rows={6}
+                  maxLength={2200}
+                  placeholder="Say something about this video…"
+                  aria-label="Caption"
+                  className="w-full resize-y rounded-xl border border-themed bg-black/5 px-4 py-3 text-sm text-themed placeholder:text-themed-dim transition-all focus:outline-none focus:ring-2 focus:ring-blue-600/40 dark:bg-white/5"
+                />
+              </div>
 
-          {step === "hashtags" && (
-            <div className="space-y-2">
-              <input
-                type="text"
-                value={hashtags}
-                onChange={(e) => {
-                  hashtagsTouchedRef.current = true;
-                  setHashtags(e.target.value);
-                }}
-                placeholder="#grwm #fyp"
-                aria-label="Hashtags"
-                className="w-full rounded-xl border border-themed bg-black/5 px-4 py-3 text-sm text-themed placeholder:text-themed-dim transition-all focus:outline-none focus:ring-2 focus:ring-blue-600/40 dark:bg-white/5"
-              />
-              <p className="text-xs text-themed-dim">
-                They post after the caption. Leave it blank if you&apos;d rather
-                not use any.
-              </p>
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="composer-hashtags"
+                  className="flex items-center gap-1.5 text-xs font-medium text-themed-muted"
+                >
+                  <Hash className="h-3.5 w-3.5" aria-hidden />
+                  Hashtags
+                </label>
+                <input
+                  id="composer-hashtags"
+                  type="text"
+                  value={hashtags}
+                  onChange={(e) => {
+                    hashtagsTouchedRef.current = true;
+                    setHashtags(e.target.value);
+                  }}
+                  placeholder="#grwm #fyp"
+                  aria-label="Hashtags"
+                  className="w-full rounded-xl border border-themed bg-black/5 px-4 py-3 text-sm text-themed placeholder:text-themed-dim transition-all focus:outline-none focus:ring-2 focus:ring-blue-600/40 dark:bg-white/5"
+                />
+                <p className="text-xs text-themed-dim">
+                  They post after the caption. Leave it blank if you&apos;d
+                  rather not use any.
+                </p>
+              </div>
             </div>
           )}
 
           {step === "platforms" && (
             <PlatformsStep
-              campaigns={campaigns}
-              campaignId={campaignId}
-              onCampaignChange={(id) => {
-                setCampaignId(id);
-                setAccountIds([]);
-              }}
+              hasCampaigns={campaigns.length > 0}
               accounts={availableAccounts}
               accountIds={accountIds}
               onToggleAccount={(id) =>
@@ -917,12 +992,77 @@ function ReferenceStep({
   );
 }
 
-// ─── Step ④ — platforms ─────────────────────────────────────────────────────
+// ─── Step ① — campaign ──────────────────────────────────────────────────────
 
-function PlatformsStep({
+/**
+ * The FIRST decision, on both paths (owner, 2026-08-02).
+ *
+ * Rendered only when there is more than one campaign — `stepsForPath` drops
+ * the whole step otherwise, so this component never has to render a
+ * one-option list or an empty one.
+ *
+ * A radio group rather than the `<select>` this used to be inside the
+ * platforms step: it is now a screen of its own, and the summary line under
+ * each name is what makes the ordering legible — you can see what the choice
+ * is about to scope before you make it.
+ */
+function CampaignStep({
   campaigns,
   campaignId,
   onCampaignChange,
+}: {
+  readonly campaigns: ReadonlyArray<ComposerCampaign>;
+  readonly campaignId: string;
+  readonly onCampaignChange: (id: string) => void;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Campaign"
+      className="max-h-[22rem] space-y-2 overflow-y-auto"
+    >
+      {campaigns.map((c) => {
+        const selected = c.id === campaignId;
+        const live = c.connectedAccounts.filter(
+          (a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date(),
+        ).length;
+        const defaults = c.defaultHashtags?.trim();
+        return (
+          <button
+            key={c.id}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            onClick={() => onCampaignChange(c.id)}
+            className={`flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left transition-all ${
+              selected
+                ? "border-[var(--color-primary)] bg-blue-600/10"
+                : "border-themed bg-black/5 hover:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10"
+            }`}
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium text-themed">
+                {c.name}
+              </span>
+              <span className="block truncate text-xs text-themed-dim">
+                {live === 1 ? "1 account" : `${live} accounts`}
+                {defaults ? ` · ${defaults}` : ""}
+              </span>
+            </span>
+            {selected && (
+              <Check className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// ─── Step ④ — platforms ─────────────────────────────────────────────────────
+
+function PlatformsStep({
+  hasCampaigns,
   accounts,
   accountIds,
   onToggleAccount,
@@ -940,9 +1080,7 @@ function PlatformsStep({
   setYoutubeByAccount,
   setInstagramByAccount,
 }: {
-  readonly campaigns: ReadonlyArray<ComposerCampaign>;
-  readonly campaignId: string;
-  readonly onCampaignChange: (id: string) => void;
+  readonly hasCampaigns: boolean;
   readonly accounts: ReadonlyArray<ComposerAccount>;
   readonly accountIds: ReadonlyArray<string>;
   readonly onToggleAccount: (id: string) => void;
@@ -972,62 +1110,29 @@ function PlatformsStep({
 
   return (
     <div className="space-y-4">
-      {/* A picker with one option is not a decision — only ask when it is. */}
-      {campaigns.length > 1 && (
-        <div className="space-y-1.5">
-          <label
-            htmlFor="composer-campaign"
-            className="block text-xs font-medium text-themed-muted"
-          >
-            Campaign
-          </label>
-          <div className="relative">
-            <select
-              id="composer-campaign"
-              value={campaignId}
-              onChange={(e) => onCampaignChange(e.target.value)}
-              className="w-full appearance-none rounded-xl border border-themed bg-black/5 py-2.5 pl-3 pr-9 text-sm text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:bg-white/5"
-            >
-              <option value="">Select a campaign…</option>
-              {campaigns.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-            <ChevronDown
-              className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-themed-dim"
-              aria-hidden
-            />
-          </div>
-        </div>
-      )}
-
+      {/* The campaign picker used to live here. It is step ① now (owner,
+          2026-08-02) — by the time this screen renders the flow is already
+          scoped, so this step is purely "which accounts". */}
       {accounts.length === 0 ? (
         <div className="rounded-xl border border-dashed border-themed px-4 py-8 text-center">
           <p className="text-sm text-themed-muted">
-            {campaigns.length === 0
-              ? "Create a campaign first, then connect an account to it."
-              : campaignId
-                ? "No live accounts on this campaign yet."
-                : "Pick a campaign above to see its accounts."}
+            {hasCampaigns
+              ? "No live accounts on this campaign yet."
+              : "Create a campaign first, then connect an account to it."}
           </p>
-          {/* Offer "Connect an account" ONLY when connecting one is actually
-              the fix. When the list is empty merely because no campaign is
-              selected yet, the creator may well have three live accounts —
-              telling them to connect another is a false affordance, and
-              removing those is half of what this redesign is for (§2.1). */}
-          {(campaigns.length === 0 || campaignId) && (
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              className="mt-3"
-              onClick={onConnectAccounts}
-            >
-              Connect an account
-            </Button>
-          )}
+          {/* Connecting an account IS the fix in both branches now: the
+              campaign is chosen before this screen exists, so the old
+              "pick a campaign above" case — where offering a connect would
+              have been a false affordance (§2.1) — can no longer occur. */}
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="mt-3"
+            onClick={onConnectAccounts}
+          >
+            Connect an account
+          </Button>
         </div>
       ) : (
         <div className="space-y-2">

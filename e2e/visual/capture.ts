@@ -85,13 +85,87 @@ const SURFACES: Surface[] = [
     settleMs: 700,
   },
   {
-    // Post path, step ① — the uploader.
-    slug: "auto-poster-composer-post-video",
+    // Step ① on BOTH paths since 2026-08-02 — the campaign (owner: "the first
+    // thing before attaching vids is select campaign"). Blocked until
+    // answered, which is the state worth having evidence of.
+    slug: "auto-poster-composer-campaign",
     path: "/review/harness/auto-poster",
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Post I have the video/ }).click();
       await page.waitForTimeout(300);
+    },
+  },
+  {
+    // …and the same step ANSWERED, so the selected state is on record too.
+    slug: "auto-poster-composer-campaign-picked",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole("radio", { name: /Glow Skincare/ }).click();
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    // Post path, step ② — the uploader, now reached THROUGH the campaign.
+    slug: "auto-poster-composer-post-video",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole("radio", { name: /Glow Skincare/ }).click();
+      await page.getByRole("button", { name: "Continue" }).click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // Caption AND hashtags on ONE screen (owner: "combine caption and hashtags
+    // in the same phase"), with the campaign's defaults already seeded — the
+    // dependency that makes the campaign-first ordering worth it.
+    slug: "auto-poster-composer-caption",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole("radio", { name: /Glow Skincare/ }).click();
+      for (let i = 0; i < 2; i++) {
+        await page.getByRole("button", { name: "Continue" }).click();
+        await page.waitForTimeout(250);
+      }
+      await page.getByLabel("Caption").fill(
+        "GRWM but the hook is the first three seconds",
+      );
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    // ONE campaign → the campaign step is DROPPED, not shown with a single
+    // option. Post therefore opens on the uploader and the flow is 4 dots.
+    slug: "auto-poster-composer-one-campaign",
+    path: "/review/harness/auto-poster?world=oneCampaign",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // NO campaigns → also dropped (an empty first step is a dead end), and the
+    // platforms step is where that creator is told what to do instead.
+    slug: "auto-poster-composer-no-campaign-platforms",
+    path: "/review/harness/auto-poster?world=noCampaigns",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.waitForTimeout(250);
+      for (let i = 0; i < 2; i++) {
+        await page.getByRole("button", { name: "Continue" }).click();
+        await page.waitForTimeout(250);
+      }
     },
   },
   {
@@ -103,20 +177,22 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.waitForTimeout(250);
+      // The campaign is step ① now, so the ACCOUNT LIST on this screen is
+      // already scoped by the time it renders — there is no picker left here.
+      await page.getByRole("radio", { name: /Glow Skincare/ }).click();
+      await page.getByRole("button", { name: "Continue" }).click();
+      await page.waitForTimeout(250);
       await page.setInputFiles('input[type="file"]', {
         name: "grwm-hook-test.webm",
         mimeType: "video/webm",
         buffer: TINY_WEBM,
       });
       await page.waitForTimeout(600);
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < 2; i++) {
         await page.getByRole("button", { name: "Continue" }).click();
         await page.waitForTimeout(250);
       }
-      // Pick the campaign so the ACCOUNT LIST renders — that, not the empty
-      // shell, is the state worth having evidence of.
-      await page.selectOption("#composer-campaign", "camp-glow");
-      await page.waitForTimeout(250);
       await page.getByRole("button", { name: /@sunnyhaul/ }).click();
       await page.waitForTimeout(250);
     },
@@ -130,18 +206,20 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole("radio", { name: /Glow Skincare/ }).click();
+      await page.getByRole("button", { name: "Continue" }).click();
+      await page.waitForTimeout(250);
       await page.setInputFiles('input[type="file"]', {
         name: "grwm-hook-test.webm",
         mimeType: "video/webm",
         buffer: TINY_WEBM,
       });
       await page.waitForTimeout(600);
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < 2; i++) {
         await page.getByRole("button", { name: "Continue" }).click();
         await page.waitForTimeout(250);
       }
-      await page.selectOption("#composer-campaign", "camp-glow");
-      await page.waitForTimeout(250);
       await page.getByRole("button", { name: /@sunnyhaul/ }).click();
       await page.waitForTimeout(250);
       await page.getByRole("button", { name: /Advanced settings/ }).click();
@@ -149,7 +227,7 @@ const SURFACES: Surface[] = [
     },
   },
   {
-    // Plan path, step ① — the reference step, which is ALWAYS SHOWN and never
+    // Plan path, step ② — the reference step, which is ALWAYS SHOWN and never
     // blocks (D3). Both halves are visible here: the picker CTA and the
     // "Not sure yet? Skip this" line.
     slug: "auto-poster-composer-plan-reference",
@@ -157,6 +235,9 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole("radio", { name: /Glow Skincare/ }).click();
+      await page.getByRole("button", { name: "Continue" }).click();
       await page.waitForTimeout(300);
     },
   },
@@ -169,15 +250,14 @@ const SURFACES: Surface[] = [
     action: async (page) => {
       await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
       await page.waitForTimeout(250);
+      // Two campaigns in the fixture, so step ① starts unanswered and blocks —
+      // the real behaviour, and worth driving rather than fixturing around.
+      await page.getByRole("radio", { name: /Glow Skincare/ }).click();
+      await page.waitForTimeout(150);
       for (let i = 0; i < 3; i++) {
         await page.getByRole("button", { name: "Continue" }).click();
         await page.waitForTimeout(200);
       }
-      // Two campaigns in the fixture, so the picker starts unselected and no
-      // accounts render until one is chosen — the real behaviour, and worth
-      // driving rather than fixturing around.
-      await page.selectOption("#composer-campaign", "camp-glow");
-      await page.waitForTimeout(200);
       // Platforms blocks until an account is picked — pick one, then continue.
       await page.getByRole("button", { name: /@sunnyhaul/ }).click();
       await page.waitForTimeout(150);
