@@ -95,7 +95,19 @@ interface Props {
   /** Fires when the per-account "too long" verdict changes, so the parent
    *  planner can block its Submit button. CSG Point 1: videos longer than
    *  the creator's max_video_post_duration_sec must not be publishable. */
-  onValidityChange?: (info: { tooLong: boolean }) => void;
+  onValidityChange?: (info: {
+    tooLong: boolean;
+    /** True when the creator_info fetch FAILED, so this account's real
+     *  capabilities are unknown RIGHT NOW.
+     *
+     *  `isTikTokSettingsValid` cannot see this: it is a pure function over the
+     *  PERSISTED settings, and those keep whatever privacyLevelOptions a past
+     *  successful fetch wrote. So a post created while the account was healthy
+     *  still validated after the account broke — publishing on stale
+     *  capability. The freshness of that data is a fact only this component
+     *  holds, so it has to be reported, not inferred downstream. */
+    capabilityUnavailable: boolean;
+  }) => void;
 }
 
 function sameStringArray(a?: readonly string[], b?: readonly string[]): boolean {
@@ -182,8 +194,8 @@ export function TikTokPostSettings({
   // onValidityChange too — React's stale-closure rules mean the callback
   // must be in deps to always run with the latest setter.
   useEffect(() => {
-    onValidityChange?.({ tooLong });
-  }, [tooLong, onValidityChange]);
+    onValidityChange?.({ tooLong, capabilityUnavailable: !!error });
+  }, [tooLong, error, onValidityChange]);
 
   // Sync loaded creator-info constraints into the parent settings. ONE effect
   // builds ONE atomic patch so separate clamps can't ping-pong onChange with
