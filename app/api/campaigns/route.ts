@@ -91,10 +91,15 @@ export async function GET(req: NextRequest) {
       },
       // Drive watch-folder flag ("Drive fills your plan"): the planner's
       // "Awaiting video" chip says the slot fills automatically from Drive
-      // when the campaign has an ACTIVE watch folder. Boolean only — no
-      // tokens or folder config ever leave the server through this route.
+      // when the campaign has an ACTIVE watch folder.
+      //
+      // `folderName` (added 2026-08-02) is the folder's Google Drive DISPLAY
+      // NAME — what the Auto Poster's "Edit Drive · <folder>" button shows so
+      // the label names the thing it edits instead of being generically
+      // truthful. Still no tokens, no folder ids, no schedule config: this
+      // select is the entire surface that leaves the server here.
       driveWatchFolder: {
-        select: { isActive: true },
+        select: { isActive: true, folderName: true },
       },
       _count: {
         select: {

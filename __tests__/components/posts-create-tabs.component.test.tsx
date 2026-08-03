@@ -8,9 +8,19 @@
  * posting source" button. docs/plans/auto-poster-redesign-prd.md §4 replaced
  * all of that, so the assertions moved with it:
  *
- *  1. TWO tabs — `New video` (default) and `Planner`. Campaigns and Accounts
- *     are objects, not views of these posts, and Calendar is a view INSIDE
- *     Planner (D9), so none of the three is a tab any more.
+ *  1. THREE tabs — `New video` (default), `Planner`, `Campaigns`.
+ *
+ *     This case has now been updated TWICE, and both revisions are the point:
+ *     it first asserted FOUR tabs (Plan | Calendar | Campaigns | Accounts),
+ *     then TWO (§4, "Only two"), and now three. The owner reversed the
+ *     Campaigns removal on 2026-08-02 ("add campaigns tab back") — see §4-rev
+ *     D10 in the PRD, where the original row is struck through rather than
+ *     deleted. What did NOT change: Accounts is still a modal (D5/D6) and
+ *     Calendar is still a view inside Planner (D9), and the cases below still
+ *     pin both.
+ *
+ *     The Campaigns tab MOUNTS `CampaignsPageContent` — the same component
+ *     `/campaigns` renders — so there is one campaigns UI, not two.
  *  2. The composer is INLINE on the New video tab and opens on the Post/Plan
  *     fork — "not behind a button, not a modal" (§4).
  *  3. "Assign Staff" is GONE. Its own source comment admitted the roster is
@@ -21,6 +31,10 @@
  *     that fails in production rather than in CI, so it is asserted here as
  *     well as in the OAuth route tests.
  *  5. The subtitle is gone; the heading still says "Auto Poster" (D4).
+ *  6. A Google Drive entry point sits in the header (§4-rev D11) whose LABEL
+ *     tracks the real state — "Set up Drive" with no folder, "Edit Drive" plus
+ *     the folder name with one — and which opens the accounts modal with the
+ *     posting-source section already expanded.
  *
  * Heavy children are stubbed; the tab switcher, header and modal wiring under
  * test are the REAL page code (framer-motion mocked with the cached per-tag
@@ -82,6 +96,17 @@ vi.mock("@/components/posts/PostCalendar", () => ({
 }));
 vi.mock("@/components/creator/CreatorWorkspaceHub", () => ({
   CreatorWorkspaceHub: () => null,
+}));
+// The REAL campaigns surface is mounted by the tab (not a copy). Stubbed here
+// like every other heavy child; `data-hide-heading` records the prop the page
+// passes, which is what keeps the page from rendering two <h1>s.
+vi.mock("@/components/campaigns/CampaignsPageContent", () => ({
+  CampaignsPageContent: ({ hideHeading }: { hideHeading?: boolean }) => (
+    <div
+      data-testid="campaigns-content"
+      data-hide-heading={String(Boolean(hideHeading))}
+    />
+  ),
 }));
 vi.mock("@/components/accounts/AccountsContent", () => ({
   AccountsContent: () => <div data-testid="accounts-content" />,
@@ -173,22 +198,24 @@ async function renderPage() {
 }
 
 describe("Auto Poster · tab switcher", () => {
-  it("renders exactly TWO tabs (New video | Planner) with New video active by default", async () => {
+  it("renders THREE tabs (New video | Planner | Campaigns) with New video active by default", async () => {
     await renderPage();
     const tabs = screen.getAllByRole("tab");
     expect(tabs.map((t) => t.textContent?.trim())).toEqual([
       "New video",
       "Planner",
+      "Campaigns",
     ]);
     expect(
       screen.getByRole("tab", { name: "New video" }).getAttribute("aria-selected"),
     ).toBe("true");
   });
 
-  it("no longer offers Campaigns, Accounts or Calendar as tabs", async () => {
+  it("still does NOT offer Accounts or Calendar as tabs — only Campaigns came back", async () => {
     await renderPage();
     const tabLabels = screen.getAllByRole("tab").map((t) => t.textContent?.trim());
-    expect(tabLabels).not.toContain("Campaigns");
+    expect(tabLabels).toContain("Campaigns");
+    // D5/D6: Accounts is a modal. D9: Calendar is a view inside Planner.
     expect(tabLabels).not.toContain("Accounts");
     expect(tabLabels).not.toContain("Calendar");
   });
@@ -218,6 +245,131 @@ describe("Auto Poster · tab switcher", () => {
     expect(replaceSpy).toHaveBeenCalledWith("/posts/create?tab=planner", {
       scroll: false,
     });
+  });
+});
+
+describe("Auto Poster · Campaigns tab (§4-rev D10 — owner reversal)", () => {
+  it("clicking Campaigns mounts the EXISTING CampaignsPageContent", async () => {
+    await renderPage();
+    expect(screen.queryByTestId("campaigns-content")).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Campaigns" }));
+    expect(replaceSpy).toHaveBeenCalledWith("/posts/create?tab=campaigns", {
+      scroll: false,
+    });
+  });
+
+  it("?tab=campaigns selects the tab and renders the campaigns surface", async () => {
+    mockSearch = "tab=campaigns";
+    await renderPage();
+    expect(
+      screen.getByRole("tab", { name: "Campaigns" }).getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(screen.getByTestId("campaigns-content")).toBeTruthy();
+    // The other two tab bodies are not also on screen.
+    expect(screen.queryByTestId("new-video-composer")).toBeNull();
+    expect(screen.queryByTestId("planner-table")).toBeNull();
+  });
+
+  it("mounts it with hideHeading so the page does not render two <h1>s", async () => {
+    mockSearch = "tab=campaigns";
+    await renderPage();
+    expect(
+      screen.getByTestId("campaigns-content").getAttribute("data-hide-heading"),
+    ).toBe("true");
+    // The page's own title is the only heading at level 1.
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  });
+});
+
+describe("Auto Poster · Google Drive entry point (§4-rev D11)", () => {
+  it("says 'Set up Drive' when no campaign has a watch folder", async () => {
+    await renderPage();
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("drive-entry-point").getAttribute("data-drive-state"),
+      ).toBe("none"),
+    );
+    const button = screen.getByTestId("drive-entry-point");
+    expect(button.textContent).toContain("Set up Drive");
+    expect(button.getAttribute("aria-label")).toBe(
+      "Set up Google Drive auto-posting",
+    );
+  });
+
+  it("says 'Edit Drive' and NAMES the folder once one is being watched", async () => {
+    fetchMock.mockImplementation((url: RequestInfo | URL) => {
+      const u = String(url);
+      if (u.includes("/api/campaigns")) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve([
+              {
+                ...CAMPAIGNS[0],
+                driveWatchFolder: { isActive: true, folderName: "Ripple Uploads" },
+              },
+            ]),
+        });
+      }
+      if (u.includes("/api/accounts")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(ACCOUNTS) });
+      }
+      if (u.includes("/api/posts")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([{ id: "p1" }]) });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+    await renderPage();
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("drive-entry-point").getAttribute("data-drive-state"),
+      ).toBe("watching"),
+    );
+    const button = screen.getByTestId("drive-entry-point");
+    expect(button.textContent).toContain("Edit Drive");
+    expect(button.textContent).toContain("Ripple Uploads");
+    // The one thing it must never do: tell a creator with a live folder that
+    // they have nothing set up.
+    expect(button.textContent).not.toMatch(/set up/i);
+  });
+
+  it("opens the accounts modal with the posting source ALREADY expanded", async () => {
+    await renderPage();
+    fireEvent.click(screen.getByTestId("drive-entry-point"));
+
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    // The whole point of the button: no second hunt for the collapsed row.
+    expect(screen.getByTestId("drive-settings")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /posting source/i }).getAttribute("aria-expanded"),
+    ).toBe("true");
+  });
+
+  it("the 'Your accounts' button still opens with the posting source COLLAPSED", async () => {
+    // §8.2 — an ops feature must not greet someone who did not ask for it.
+    await renderPage();
+    fireEvent.click(screen.getByRole("button", { name: /your accounts/i }));
+    expect(screen.queryByTestId("drive-settings")).toBeNull();
+  });
+
+  it("is hidden during the first run — the checklist owns that screen", async () => {
+    fetchMock.mockImplementation((url: RequestInfo | URL) => {
+      const u = String(url);
+      if (
+        u.includes("/api/campaigns") ||
+        u.includes("/api/accounts") ||
+        u.includes("/api/posts")
+      ) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+    await renderPage();
+    await waitFor(() =>
+      expect(screen.getByTestId("first-run-checklist")).toBeTruthy(),
+    );
+    expect(screen.queryByTestId("drive-entry-point")).toBeNull();
   });
 });
 

@@ -29,7 +29,7 @@
  * the roadmap loads so a lock never flashes on a legitimate user.
  */
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ChevronDown, HardDrive, Lock } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
@@ -50,6 +50,20 @@ export interface AccountsModalProps {
   readonly nextStep?: { readonly title: string; readonly href: string } | null;
   /** Bubbled up so the host can refresh anything account-derived. */
   readonly onAccountsChanged?: () => void;
+  /**
+   * Which section the modal should land on.
+   *
+   * `"posting-source"` opens with the Google Drive watcher already expanded and
+   * scrolled to. That is what the Auto Poster's "Set up / Edit Drive" button
+   * passes: sending a creator who asked for Drive settings to a collapsed row
+   * they then have to find is the discoverability problem the button exists to
+   * fix, one click later.
+   *
+   * Defaults to `"accounts"` — the modal opened from "Your accounts" or from
+   * the `?accounts=1` OAuth return keeps the collapsed posting source (§8.2:
+   * an ops feature must not greet a new creator).
+   */
+  readonly initialSection?: "accounts" | "posting-source";
 }
 
 export function AccountsModal({
@@ -58,9 +72,32 @@ export function AccountsModal({
   roadmapSteps,
   nextStep,
   onAccountsChanged,
+  initialSection = "accounts",
 }: AccountsModalProps) {
   const [sourceOpen, setSourceOpen] = useState(false);
+  const sourceRef = useRef<HTMLDivElement | null>(null);
   const unlocked = isNavUnlocked(ACCOUNTS_SURFACE_PATH, [...roadmapSteps]);
+
+  // Re-apply on every OPEN, not just on mount: this modal stays mounted with
+  // `open={false}`, so `useState`'s initial value would only ever be honoured
+  // once and the second visit would inherit whatever the first left behind.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (open && !wasOpen.current) {
+      setSourceOpen(initialSection === "posting-source");
+    }
+    wasOpen.current = open;
+  }, [open, initialSection]);
+
+  // Bring the section into view once it is actually in the DOM. The modal body
+  // scrolls, and the posting source sits below the full accounts list.
+  useEffect(() => {
+    if (!open || !sourceOpen || initialSection !== "posting-source") return;
+    const id = requestAnimationFrame(() => {
+      sourceRef.current?.scrollIntoView({ block: "nearest" });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [open, sourceOpen, initialSection]);
 
   return (
     <Modal isOpen={open} onClose={onClose} title="Your accounts" size="4xl">
@@ -73,7 +110,11 @@ export function AccountsModal({
                 Collapsed by default. It is an ops feature, and the point of
                 the redesign is that ops features stop sharing the first
                 screen a brand-new creator ever sees (§8.2). */}
-            <div className="rounded-2xl border border-themed">
+            <div
+              ref={sourceRef}
+              data-testid="posting-source-section"
+              className="rounded-2xl border border-themed"
+            >
               <button
                 type="button"
                 onClick={() => setSourceOpen((v) => !v)}

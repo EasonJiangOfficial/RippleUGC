@@ -375,7 +375,23 @@ function joinPaySummary(j: JoinableCampaign): string {
   return "No base pay set";
 }
 
-export function CampaignsPageContent() {
+export interface CampaignsPageContentProps {
+  /**
+   * Drop the "Campaigns" title + subtitle block, keeping the action buttons.
+   *
+   * Set by the Auto Poster, which mounts this component as its third tab and
+   * already renders an `<h1>Auto Poster</h1>` — two `<h1>`s on one page is a
+   * real screen-reader problem, and a second page title inside a tab panel
+   * reads as a nested page. Same shape as `AccountsContent`'s `hideHeading`,
+   * for the same reason. `/campaigns` (the standalone route) passes nothing and
+   * is byte-identical to before.
+   */
+  readonly hideHeading?: boolean;
+}
+
+export function CampaignsPageContent({
+  hideHeading = false,
+}: CampaignsPageContentProps = {}) {
   const router = useRouter();
   const toast = useToast();
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
@@ -550,15 +566,21 @@ export function CampaignsPageContent() {
   return (
     <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-themed">
-            Campaigns
-          </h1>
-          <p className="mt-2 text-themed-muted">
-            Track your posts and manage your campaigns.
-          </p>
-        </div>
+      <div
+        className={`flex flex-col sm:flex-row sm:items-center gap-4 ${
+          hideHeading ? "sm:justify-end" : "sm:justify-between"
+        }`}
+      >
+        {!hideHeading && (
+          <div>
+            <h1 className="text-2xl font-bold text-themed">
+              Campaigns
+            </h1>
+            <p className="mt-2 text-themed-muted">
+              Track your posts and manage your campaigns.
+            </p>
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2 sm:justify-end">
           <Button variant="secondary" onClick={() => setShowJoinBrand(true)}>
             <Link2 className="w-4 h-4 mr-2 shrink-0" />

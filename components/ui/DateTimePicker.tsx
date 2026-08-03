@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useRef, useEffect, useCallback, useId, useMemo } from "react";
 import { createPortal } from "react-dom";
 import {
   Calendar,
@@ -65,9 +65,48 @@ interface DateTimePickerProps {
    * is enabled (so pre-post warmup has time to run), 0 otherwise.
    */
   readonly minLeadMinutes?: number;
+  /**
+   * Opt-in: a MOUSE hover over the trigger opens the popover (owner request on
+   * the planner row — "just have it show up when I hover").
+   *
+   * Hover is an ADDITION, never the only way in. The trigger is a real
+   * `<button>`, so tap and Enter/Space open it on touch and keyboard exactly as
+   * they do without this flag; the hover path is gated on
+   * `pointerType === "mouse"` precisely so a tap can't open-then-immediately-
+   * close by firing a synthetic `pointerenter` right before its `click`.
+   *
+   * Closing is deliberately conservative: a click/Enter PINS the popover open,
+   * and even an unpinned one refuses to close while focus is inside it, so
+   * moving the mouse away mid-edit can never yank the calendar out from under
+   * a keyboard user.
+   */
+  readonly openOnHover?: boolean;
+  /**
+   * Replaces the default trigger body (calendar icon + formatted value). Use
+   * when the host has its own idea of how the value should read — e.g. the
+   * planner row, which shows "Aug 5, 9:00 AM" in a 130px column and cannot
+   * afford the picker's longer "Aug 5, 2026 at 9:00 AM".
+   */
+  readonly triggerContent?: React.ReactNode;
+  /**
+   * Accessible name for the trigger. Without it the name is just the date,
+   * which announces as a value rather than as something you can change.
+   */
+  readonly triggerAriaLabel?: string;
+  /**
+   * `"input"` (default) keeps the bordered field look. `"bare"` drops ALL
+   * built-in trigger styling and uses `className` alone — for hosts that want
+   * the value to read as plain text until it is hovered or focused.
+   */
+  readonly triggerVariant?: "input" | "bare";
 }
 
 type View = "calendar" | "time";
+
+/** Hover-open feel: slow enough not to fire while scanning a list of rows. */
+const HOVER_OPEN_DELAY_MS = 140;
+/** Grace period to cross the gap between trigger and portaled popover. */
+const HOVER_CLOSE_DELAY_MS = 220;
 
 /* ─── Helpers ────────────────────────────────────────────────────────────────── */
 
@@ -109,6 +148,10 @@ export function DateTimePicker({
   dateOnly = false,
   allowPast = false,
   minLeadMinutes = DEFAULT_MIN_LEAD_MINUTES,
+  openOnHover = false,
+  triggerContent,
+  triggerAriaLabel,
+  triggerVariant = "input",
 }: DateTimePickerProps) {
   const minLeadMs = Math.max(0, minLeadMinutes) * 60 * 1000;
   // Follow the app's live theme unless the caller passed an explicit override.
@@ -145,6 +188,105 @@ export function DateTimePicker({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const [popoverPos, setPopoverPos] = useState({ top: 0, left: 0, width: 0 });
+  const popoverId = `datetime-popover-${useId()}`;
+
+  /* ── Open/close (hover mode is opt-in; everything else is unchanged) ─────── */
+
+  /**
+   * True once the user has COMMITTED to the popover with a click / Enter /
+   * Space. A pinned popover ignores mouse-out entirely — otherwise drifting the
+   * cursor while typing a time would close the thing mid-edit.
+   */
+  const pinnedRef = useRef(false);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Set when the popover was opened by keyboard, so focus follows it in. */
+  const focusOnOpenRef = useRef(false);
+
+  const clearHoverTimer = useCallback(() => {
+    if (hoverTimer.current !== null) {
+      clearTimeout(hoverTimer.current);
+      hoverTimer.current = null;
+    }
+  }, []);
+
+  /** Single close path — always drops the pin, so the next hover behaves. */
+  const closePicker = useCallback(() => {
+    clearHoverTimer();
+    pinnedRef.current = false;
+    setIsOpen(false);
+  }, [clearHoverTimer]);
+
+  useEffect(() => () => clearHoverTimer(), [clearHoverTimer]);
+
+  const scheduleHoverOpen = useCallback(() => {
+    clearHoverTimer();
+    hoverTimer.current = setTimeout(() => setIsOpen(true), HOVER_OPEN_DELAY_MS);
+  }, [clearHoverTimer]);
+
+  const scheduleHoverClose = useCallback(() => {
+    clearHoverTimer();
+    hoverTimer.current = setTimeout(() => {
+      if (pinnedRef.current) return;
+      // Never steal an in-progress edit: if the user has tabbed into the hour
+      // field (or onto the trigger), the mouse leaving is not a dismissal.
+      const active =
+        typeof document !== "undefined" ? document.activeElement : null;
+      if (
+        active &&
+        (popoverRef.current?.contains(active) ||
+          triggerRef.current?.contains(active))
+      ) {
+        return;
+      }
+      setIsOpen(false);
+    }, HOVER_CLOSE_DELAY_MS);
+  }, [clearHoverTimer]);
+
+  const handleTriggerClick = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      clearHoverTimer();
+      if (!openOnHover) {
+        setIsOpen((prev) => !prev);
+        return;
+      }
+      // `detail === 0` is a keyboard-activated click (Enter / Space on a
+      // button). Those get focus moved into the popover, because the portal
+      // renders at the end of <body> — without this, Tab from the trigger would
+      // walk past the calendar into the rest of the page.
+      const viaKeyboard = e.detail === 0;
+      if (pinnedRef.current) {
+        pinnedRef.current = false;
+        setIsOpen(false);
+        return;
+      }
+      pinnedRef.current = true;
+      focusOnOpenRef.current = viaKeyboard;
+      setIsOpen(true);
+    },
+    [clearHoverTimer, openOnHover],
+  );
+
+  // Focus into the popover when it was opened from the keyboard.
+  useEffect(() => {
+    if (!isOpen || !focusOnOpenRef.current) return;
+    focusOnOpenRef.current = false;
+    const id = requestAnimationFrame(() => popoverRef.current?.focus());
+    return () => cancelAnimationFrame(id);
+  }, [isOpen]);
+
+  // Escape closes and hands focus back to the trigger. (Previously the picker
+  // had no key handling at all — every caller gains this.)
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      closePicker();
+      triggerRef.current?.focus();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [isOpen, closePicker]);
 
   // Sync time editing state when value changes externally
   useEffect(() => {
@@ -173,9 +315,23 @@ export function DateTimePicker({
     // hundreds of pixels apart.
     const triggerWidth = Math.max(rect.width, 320);
     const cappedWidth = Math.min(triggerWidth, 380);
+
+    // Clamp to the viewport. `left: rect.left` alone is fine for a trigger in a
+    // wide form, but not for one in a narrow, RIGHT-ALIGNED table column — the
+    // planner's date cell sits ~1215px into a 1440px viewport, so an unclamped
+    // popover ran 94px off-screen and took the Time tab, the Fri/Sat columns
+    // and half the quick picks with it. Mirrors StatusPicker.computePosition.
+    const GUTTER = 8;
+    const viewportW = typeof window === "undefined" ? 1024 : window.innerWidth;
+    let left = rect.left;
+    if (left + cappedWidth + GUTTER > viewportW) {
+      left = Math.max(GUTTER, viewportW - cappedWidth - GUTTER);
+    }
+    if (left < GUTTER) left = GUTTER;
+
     setPopoverPos({
       top: showAbove ? rect.top - popoverHeight - 4 : rect.bottom + 4,
-      left: rect.left,
+      left,
       width: cappedWidth,
     });
   }, []);
@@ -204,13 +360,13 @@ export function DateTimePicker({
         popoverRef.current &&
         !popoverRef.current.contains(target)
       ) {
-        setIsOpen(false);
+        closePicker();
       }
     };
 
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, [isOpen]);
+  }, [isOpen, closePicker]);
 
   // Reset view to calendar when opening (not when value changes)
   const prevOpen = useRef(false);
@@ -250,12 +406,12 @@ export function DateTimePicker({
       );
       emitValue(newDate);
       if (dateOnly) {
-        setIsOpen(false);
+        closePicker();
       } else {
         setView("time");
       }
     },
-    [selectedDate, editHour, editMinute, editPeriod, emitValue, dateOnly]
+    [selectedDate, editHour, editMinute, editPeriod, emitValue, dateOnly, closePicker]
   );
 
   const handlePrevMonth = useCallback(() => {
@@ -373,8 +529,8 @@ export function DateTimePicker({
     setEditHour(h);
     setEditMinute(m);
     applyTime(h, m, editPeriod);
-    setIsOpen(false);
-  }, [rawHour, rawMinute, editHour, editMinute, editPeriod, applyTime, allowPast, selectedDate, toast]);
+    closePicker();
+  }, [rawHour, rawMinute, editHour, editMinute, editPeriod, applyTime, allowPast, selectedDate, toast, closePicker, minLeadMs, minLeadMinutes]);
 
   /* ── Quick picks ──────────────────────────────────────────────────────────── */
 
@@ -403,9 +559,9 @@ export function DateTimePicker({
         return;
       }
       emitValue(date);
-      setIsOpen(false);
+      closePicker();
     },
-    [emitValue, allowPast, toast, minLeadMs, minLeadMinutes]
+    [emitValue, allowPast, toast, minLeadMs, minLeadMinutes, closePicker]
   );
 
   /* ── Calendar grid ────────────────────────────────────────────────────────── */
@@ -429,11 +585,46 @@ export function DateTimePicker({
         <AnimatePresence>
           <motion.div
             ref={popoverRef}
+            id={popoverId}
+            role="dialog"
+            aria-label={dateOnly ? "Choose a date" : "Choose a date and time"}
+            // Focusable so a keyboard-opened popover can receive focus; the
+            // portal renders at the end of <body>, so without this Tab would
+            // skip straight past the calendar.
+            tabIndex={-1}
+            // The popover is portaled OUT of the trigger's DOM subtree, so
+            // hover continuity has to be re-established here or the cursor
+            // would "leave" the trigger the moment it entered the calendar.
+            onPointerEnter={
+              openOnHover
+                ? (e) => {
+                    if (e.pointerType === "mouse") clearHoverTimer();
+                  }
+                : undefined
+            }
+            // Touching anything in the calendar is a commitment — from here on
+            // the popover stays until it is explicitly dismissed, so a stray
+            // mouse-out between "pick a day" and "set the time" can't close it.
+            onPointerDown={
+              openOnHover
+                ? () => {
+                    pinnedRef.current = true;
+                    clearHoverTimer();
+                  }
+                : undefined
+            }
+            onPointerLeave={
+              openOnHover
+                ? (e) => {
+                    if (e.pointerType === "mouse") scheduleHoverClose();
+                  }
+                : undefined
+            }
             initial={{ opacity: 0, y: -4, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4, scale: 0.98 }}
             transition={{ duration: 0.15 }}
-            className="fixed z-[9999]"
+            className="fixed z-[9999] focus:outline-none"
             style={{
               top: popoverPos.top,
               left: popoverPos.left,
@@ -763,25 +954,53 @@ export function DateTimePicker({
         ref={triggerRef}
         type="button"
         disabled={disabled}
-        onClick={() => setIsOpen((prev) => !prev)}
+        onClick={handleTriggerClick}
+        // Hover-open is gated on a MOUSE pointer. On touch, `pointerenter`
+        // fires immediately before `click`; without the guard a tap would open
+        // the popover and the click would toggle it straight back shut.
+        onPointerEnter={
+          openOnHover
+            ? (e) => {
+                if (disabled) return;
+                if (e.pointerType === "mouse") scheduleHoverOpen();
+              }
+            : undefined
+        }
+        onPointerLeave={
+          openOnHover
+            ? (e) => {
+                if (e.pointerType === "mouse") scheduleHoverClose();
+              }
+            : undefined
+        }
+        aria-haspopup="dialog"
+        aria-expanded={isOpen}
+        aria-controls={isOpen ? popoverId : undefined}
+        aria-label={triggerAriaLabel}
         className={cn(
-          "flex items-center gap-2 text-left transition-all rounded-xl border",
-          isLight
-            ? "bg-white border-gray-200 hover:border-gray-300 shadow-sm"
-            : "glass-input",
-          isSmall
-            ? "h-9 px-2 text-xs"
-            : "h-12 px-4 text-sm",
+          triggerVariant === "bare"
+            ? "text-left transition-all"
+            : [
+                "flex items-center gap-2 text-left transition-all rounded-xl border",
+                isLight
+                  ? "bg-white border-gray-200 hover:border-gray-300 shadow-sm"
+                  : "glass-input",
+                isSmall ? "h-9 px-2 text-xs" : "h-12 px-4 text-sm",
+                !displayText && (isLight ? "text-gray-400" : "text-white/30"),
+                displayText && (isLight ? "text-gray-800" : "text-white"),
+              ],
           disabled && "opacity-50 cursor-not-allowed",
-          !displayText && (isLight ? "text-gray-400" : "text-white/30"),
-          displayText && (isLight ? "text-gray-800" : "text-white"),
           className
         )}
       >
-        <Calendar className={cn("shrink-0", isLight ? "text-gray-400" : "text-white/40", isSmall ? "w-3 h-3" : "w-4 h-4")} />
-        <span className="flex-1 truncate">
-          {displayText || placeholder}
-        </span>
+        {triggerContent ?? (
+          <>
+            <Calendar className={cn("shrink-0", isLight ? "text-gray-400" : "text-white/40", isSmall ? "w-3 h-3" : "w-4 h-4")} />
+            <span className="flex-1 truncate">
+              {displayText || placeholder}
+            </span>
+          </>
+        )}
       </button>
 
       {popoverContent}

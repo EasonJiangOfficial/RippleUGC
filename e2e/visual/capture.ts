@@ -325,6 +325,84 @@ const SURFACES: Surface[] = [
     settleMs: 900,
   },
 
+  // ═══ Owner reversals, 2026-08-02 (PRD §4-rev D10 / D11 / D12) ═══════════
+  {
+    // D10 — Campaigns is a tab again, mounting the REAL CampaignsPageContent.
+    //
+    // Reached by CLICKING the tab rather than deep-linking `?tab=campaigns`:
+    // that proves the tab strip actually switches panels, and it sidesteps a
+    // flake where `networkidle` intermittently never settles on a cold
+    // deep-link into the recharts-carrying campaigns bundle.
+    slug: "auto-poster-campaigns-tab",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("tab", { name: "Campaigns" }).click();
+      await page.waitForTimeout(1500);
+    },
+  },
+  {
+    // D11 — the Drive button with NO folder configured: "Set up Drive".
+    slug: "auto-poster-drive-entry-setup",
+    path: "/review/harness/auto-poster",
+    settleMs: 900,
+  },
+  {
+    // D11 — …and with one being watched: "Edit Drive · Ripple Uploads". Two
+    // different renders of the same button; neither proves the other.
+    slug: "auto-poster-drive-entry-edit",
+    path: "/review/harness/auto-poster?world=driveWatching",
+    settleMs: 900,
+  },
+  {
+    // D11 — the button lands ON the posting source, already expanded.
+    slug: "auto-poster-drive-entry-opened",
+    path: "/review/harness/auto-poster?world=driveWatching",
+    settleMs: 900,
+    action: async (page) => {
+      await page.getByTestId("drive-entry-point").click();
+      await page.waitForTimeout(700);
+    },
+  },
+  {
+    // D12 — the date cell's calendar, opened BY HOVER (the owner's request).
+    // Driving the real pointer is the point: a fixture cannot prove that
+    // hovering opens anything.
+    slug: "auto-poster-date-hover-calendar",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+    action: async (page) => {
+      // Scoped INSIDE the date cell on purpose: the row itself carries
+      // dnd-kit's `role="button"` (its `attributes` override `role="row"`), so
+      // an unscoped role query resolves to the whole 1,336px row and "hover"
+      // lands on empty space — which is exactly how the first capture of this
+      // surface produced a screenshot with no calendar in it.
+      await page
+        .getByTestId("planner-date-cell")
+        .first()
+        .getByRole("button")
+        .hover();
+      await page.waitForTimeout(700);
+    },
+  },
+  {
+    // D12 — …and opened from the KEYBOARD, which is the half that a
+    // hover-only implementation silently loses. Focus must land inside the
+    // popover, so this screenshot is also the focus-ring evidence.
+    slug: "auto-poster-date-keyboard-calendar",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+    action: async (page) => {
+      const trigger = page
+        .getByTestId("planner-date-cell")
+        .first()
+        .getByRole("button");
+      await trigger.focus();
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(700);
+    },
+  },
+
   {
     slug: "creator-identity-cards",
     path: "/review/harness/creator-identity-cards",
