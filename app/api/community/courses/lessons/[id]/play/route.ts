@@ -6,6 +6,11 @@
  * course be published, then returns a short-lived signed Supabase URL. The raw
  * storage path is never exposed.
  *
+ * VIDEO is served from the transcoded web rendition when one exists and from the
+ * ORIGINAL otherwise — in flight, skipped, failed, or a pre-transcoder lesson.
+ * The fallback is unconditional by design; see the comment at the resolution
+ * site below.
+ *
  * `asset` became necessary on 2026-07-24: a lesson may now hold a video AND a
  * PDF at the same time, so "the lesson's asset" is no longer a single thing.
  * Omitting it keeps the historical behaviour — prefer the video, fall back to
@@ -16,6 +21,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireCommunityMember } from "@/lib/community/member-access";
 import { getLessonForPlayback } from "@/lib/community/courses";
 import { createSignedDownloadUrl } from "@/lib/storage";
+import { resolveLessonVideoPlayback } from "@/lib/community/lesson-transcode";
 
 export async function GET(
   req: NextRequest,
@@ -62,7 +68,23 @@ export async function GET(
         : lesson.videoPath
           ? "video"
           : "pdf";
-  const path = asset === "pdf" ? lesson.pdfPath : lesson.videoPath;
+  // VIDEO: prefer the transcoded web rendition, fall back to the original.
+  //
+  // This is the whole student-facing half of lesson transcoding, and the
+  // fallback is the load-bearing part. A lesson whose transcode is still in
+  // flight, was skipped, failed, or predates the feature entirely has NO
+  // rendition — and every one of those cases serves the original, exactly as
+  // before. There is deliberately no "processing" state: a lesson that plays
+  // nothing is worse than one that plays a big file, and the leader may have
+  // uploaded it minutes before class. See resolveLessonVideoPlayback in
+  // lib/community/lesson-transcode.ts for the full rationale.
+  //
+  // The response SHAPE is unchanged. A `rendition: true` flag was considered
+  // and dropped as redundant surface — the signed URL already carries the
+  // object key, so which one was served is observable without a new field, and
+  // every existing client keeps working untouched.
+  const path =
+    asset === "pdf" ? lesson.pdfPath : resolveLessonVideoPlayback(lesson).path;
   if (!path) {
     return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
   }

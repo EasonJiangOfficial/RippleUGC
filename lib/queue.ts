@@ -1,4 +1,5 @@
 import { Queue } from "bullmq";
+import { createHash } from "crypto";
 import { MIRROR_FAILURE_COOLDOWN_MS } from "@/lib/inspiration/video-mirror";
 import type { AskRetrievalContext } from "@/lib/inspiration/ask";
 import type { ReferenceVideoType } from "@prisma/client";
@@ -1126,6 +1127,139 @@ export const emailOutboxQueue = new Queue("email-outbox", {
 export interface EmailOutboxJobData {
   /** Override the default batch size in the worker (50). */
   batchSize?: number;
+}
+
+// ─── Lesson video transcode queue ───────────────────────────────────────────
+// A course lesson's uploaded video is re-encoded to a web-sane rendition
+// (1080p / 30fps / H.264 CRF 23 / AAC 128k / +faststart) on the Railway worker
+// and the rendition is served to students, while the original is KEPT. Enqueued
+// by the lesson PATCH route the moment a new `videoPath` is attached — which is
+// the single point BOTH upload paths (the single presigned PUT and the
+// multipart complete flow) converge on, so one hook covers both.
+//
+// Runs on the worker because it is a multi-GB download plus a CPU-bound ffmpeg
+// run: it cannot fit in a Vercel function under any timeout, and it must not
+// share a heap with the Next app. See lib/community/lesson-transcode.ts for the
+// decision core and the design rationale.
+
+export const lessonTranscodeQueue = new Queue("lesson-transcode", {
+  connection: getRedisConnection(),
+  defaultJobOptions: {
+    // TWO attempts, and the second one is for infrastructure only. The job
+    // itself classifies its failures: a media verdict (undecodable source, no
+    // video stream) is TERMINAL — the handler records FAILED and RETURNS rather
+    // than throwing, so it never reaches attempt 2. What retries is a
+    // download/upload/tool blip, which a minute of backoff genuinely fixes.
+    //
+    // More than two would be actively harmful. An attempt here can be an hour
+    // of x264 on a 5 GB source; retrying a deterministic encode failure three
+    // more times spends hours of a shared worker's CPU to arrive at the same
+    // answer, while a lesson that will not transcode is ALREADY playing fine
+    // from its original.
+    attempts: 2,
+    backoff: { type: "fixed", delay: 60_000 },
+    removeOnComplete: { count: 100 },
+    removeOnFail: { count: 200 },
+  },
+});
+
+export interface LessonTranscodeJobData {
+  /** The Lesson row to transcode for. */
+  readonly lessonId: string;
+  /**
+   * The EXACT source object key this job was enqueued for.
+   *
+   * Carried in the payload rather than re-read from the row, and that is
+   * load-bearing: the worker adopts its rendition with a CONDITIONAL update
+   * (`where: { id, videoPath: sourcePath }`). If the leader replaced the video
+   * while this job was encoding, the condition matches zero rows and the
+   * rendition is discarded instead of being attached to a lesson it does not
+   * belong to. Without the payload carrying the source, the job could not tell
+   * "the video I encoded" from "the video that is there now" — and a student
+   * would be served the wrong lesson's footage.
+   */
+  readonly videoPath: string;
+}
+
+/**
+ * Deterministic job id — idempotency layer two.
+ *
+ * Keyed on (lesson, SOURCE OBJECT), because that pair is precisely what "the
+ * same asset" means. BullMQ treats `add()` with an existing job id as a no-op
+ * (see the long note on `videoMirrorJobId` above for the shipped Lua), so:
+ *
+ *   - a leader who saves the same lesson five times enqueues ONE transcode;
+ *   - a NEW upload mints a new uuid key, hence a new id, hence a new job —
+ *     re-uploading is never wedged by the previous file's job;
+ *   - a job that exhausted its attempts is RETAINED by `removeOnFail`, so
+ *     re-attaching THE SAME failed video is a silent no-op. That is the
+ *     desired behaviour here and the opposite of the video-mirror case: there
+ *     the retained key wedged a retry users actively wanted, whereas a lesson
+ *     video that ffmpeg could not encode is already playing from its original
+ *     and re-running an hour of CPU to fail identically helps nobody. The
+ *     escape hatch is a real re-upload (new key), not a time bucket — which is
+ *     why this id deliberately has NO bucket.
+ *
+ * The source key is HASHED rather than embedded: keys contain `/` and a
+ * server-minted uuid, and bullmq 5.58.7+ rejects ids containing a colon
+ * outright. A 16-hex-char sha1 prefix is collision-free at any plausible scale
+ * and contains no separator that any layer could misparse.
+ */
+export function lessonTranscodeJobId(
+  lessonId: string,
+  videoPath: string,
+): string {
+  const digest = createHash("sha1").update(videoPath).digest("hex").slice(0, 16);
+  return `lesson-transcode-${lessonId}-${digest}`;
+}
+
+/**
+ * Fire-and-forget enqueue. NEVER throws, and never blocks the leader's save for
+ * more than {@link VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS}.
+ *
+ * Same contract and same reasoning as `enqueueVideoMirror`: the producer Redis
+ * connection leaves ioredis's offline queue enabled, so during an outage
+ * `add()` does not reject — it stays pending across reconnects. Awaiting that
+ * unbounded would hang a lesson PATCH for as long as Redis is down, turning an
+ * optimisation into an outage. A `false` return costs the lesson nothing: it
+ * keeps `videoTranscodeStatus = PENDING` and plays from its original, and the
+ * backfill script re-enqueues stuck PENDING rows.
+ */
+export async function enqueueLessonTranscode(
+  data: LessonTranscodeJobData,
+): Promise<boolean> {
+  try {
+    const accepted = lessonTranscodeQueue
+      .add("lesson-transcode", data, {
+        jobId: lessonTranscodeJobId(data.lessonId, data.videoPath),
+      })
+      .then(() => true)
+      .catch((err: unknown) => {
+        console.warn(
+          `[lesson-transcode] enqueue failed for lesson ${data.lessonId}:`,
+          err instanceof Error ? err.message : String(err),
+        );
+        return false;
+      });
+
+    const timedOut = new Promise<boolean>((resolve) => {
+      const timer = setTimeout(
+        () => resolve(false),
+        VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS,
+      );
+      if (typeof timer === "object" && typeof timer.unref === "function") {
+        timer.unref();
+      }
+    });
+
+    return await Promise.race([accepted, timedOut]);
+  } catch (err) {
+    console.warn(
+      `[lesson-transcode] enqueue failed for lesson ${data.lessonId}:`,
+      err instanceof Error ? err.message : String(err),
+    );
+    return false;
+  }
 }
 
 // ─── Drive watch queue ──────────────────────────────────────────────────────
