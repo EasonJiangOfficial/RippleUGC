@@ -82,6 +82,22 @@ function installStubFetch(world: HarnessWorldName) {
     );
     const pathOnly = url.split("?")[0];
 
+    // ─── Campaigns TAB (PRD §4-rev D10) ──────────────────────────────────
+    // `CampaignsPageContent` fires four more campaign/post endpoints than the
+    // page itself does. These MUST be matched before the generic
+    // `/api/campaigns` branch below, which would otherwise answer
+    // `?archived=1` with the LIVE campaign list — every campaign would render
+    // twice, once as "deactivated", and the screenshot would be of a bug in
+    // the harness rather than of the tab.
+    if (url.includes("archived=1")) return jsonResponse([]);
+    if (pathOnly === "/api/campaigns/limit") {
+      return jsonResponse({ limit: null, used: (w.campaigns as unknown[]).length });
+    }
+    if (pathOnly === "/api/campaigns/joinable") {
+      return jsonResponse({ campaigns: [] });
+    }
+    if (pathOnly === "/api/posts/graph-data") return jsonResponse([]);
+
     if (url.includes("/api/campaigns")) return jsonResponse(w.campaigns);
     if (url.includes("/api/posts/draft")) return jsonResponse({ id: "draft-1" });
     if (url.includes("/api/videos/presign")) {

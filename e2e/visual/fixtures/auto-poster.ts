@@ -67,6 +67,9 @@ const CAMPAIGNS = [
     requiredPlatforms: ["TIKTOK"],
     brandId: "brand-glow",
     brand: { id: "brand-glow", brandName: "Glow", orgType: "BRAND" },
+    // No watch folder anywhere in this world → the header's Drive button reads
+    // "Set up Drive". `driveWatching` below is the other half of that pair.
+    driveWatchFolder: null,
   },
   {
     id: "camp-north",
@@ -78,7 +81,25 @@ const CAMPAIGNS = [
     requiredPlatforms: [],
     brandId: "brand-north",
     brand: { id: "brand-north", brandName: "Northbound", orgType: "BRAND" },
+    driveWatchFolder: null,
   },
+];
+
+/**
+ * The same two campaigns, but one is ACTIVELY watching a Drive folder.
+ *
+ * The Auto Poster's Drive button is label-derived (lib/drive/entry-point.ts),
+ * so a screenshot of the "Set up Drive" state proves nothing about the "Edit
+ * Drive · <folder>" state — and getting exactly that wrong (one label that
+ * lies in one of its states) is the defect the derivation exists to prevent.
+ * Both states therefore get captured.
+ */
+const CAMPAIGNS_WITH_DRIVE = [
+  {
+    ...CAMPAIGNS[0],
+    driveWatchFolder: { isActive: true, folderName: "Ripple Uploads" },
+  },
+  CAMPAIGNS[1],
 ];
 
 function post(
@@ -225,12 +246,25 @@ export const NO_CAMPAIGNS: HarnessWorld = {
   accounts: [ACCOUNTS[0]],
 };
 
+/**
+ * Set up, planned, AND already watching a Google Drive folder — so the header
+ * button reads "Edit Drive · Ripple Uploads" instead of "Set up Drive"
+ * (PRD §4-rev D11). Everything else matches `populated`.
+ */
+export const DRIVE_WATCHING: HarnessWorld = {
+  campaigns: CAMPAIGNS_WITH_DRIVE,
+  posts: POSTS,
+  plan: PLAN_UNLIMITED,
+  trending: TRENDING,
+};
+
 export const HARNESS_WORLDS = {
   populated: POPULATED,
   firstRun: FIRST_RUN,
   emptyQueue: EMPTY_QUEUE,
   oneCampaign: ONE_CAMPAIGN,
   noCampaigns: NO_CAMPAIGNS,
+  driveWatching: DRIVE_WATCHING,
 } as const;
 
 export type HarnessWorldName = keyof typeof HARNESS_WORLDS;
