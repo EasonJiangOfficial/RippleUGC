@@ -61,7 +61,11 @@ export const DEFAULT_TIKTOK_SETTINGS: TikTokSettings = {
   // offered (restricted account) or no options came back at all, so the wire
   // value is never a privacy level TikTok didn't return.
   privacyLevel: "PUBLIC_TO_EVERYONE",
-  privacyLevelOptions: [],
+  // DELIBERATELY absent, not []. `undefined` means "creator_info has not
+  // answered" — the only honest starting state. `[]` is reserved for "it
+  // answered and this account offers NOTHING", which must block publishing.
+  // Seeding [] here conflated the two and made a restricted account look
+  // publishable.
   allowComment: true,
   allowDuet: true,
   allowStitch: true,
@@ -672,15 +676,26 @@ export function isTikTokSettingsValid(
   s: TikTokSettings,
 ): s is TikTokSettings & { privacyLevel: TikTokPrivacyLevel } {
   if (!s.privacyLevel) return false;
-  // `.length` is load-bearing: [] is TRUTHY in JS, so the old
-  // `s.privacyLevelOptions && !includes(...)` rejected every setting whenever
-  // options were unknown — which is always on the Post-for-Me path. Membership
-  // can only be enforced against a list we actually have.
-  if (
-    s.privacyLevelOptions?.length &&
-    !s.privacyLevelOptions.includes(s.privacyLevel)
-  ) {
-    return false;
+
+  // THREE distinct states, and collapsing any two of them is a bug:
+  //
+  //   undefined -> creator_info never answered. Always true on the
+  //                Post-for-Me path (lib/providers/registry.ts routes every
+  //                non-reviewer to POST_FOR_ME, so Ripple never calls
+  //                creator_info). UNKNOWN capability — the Public default
+  //                stands, because TikTok is not our client here and PFM
+  //                resolves privacy itself.
+  //   []        -> creator_info ANSWERED and this account offers no privacy
+  //                level at all. That is a real restriction, not silence.
+  //                Publishing would be rejected, so BLOCK.
+  //   [...]     -> enforce membership.
+  //
+  // The first version of this fix used `?.length`, which is falsy for BOTH
+  // undefined and [] — that treated a genuinely restricted account as safe to
+  // publish. Distinguish on presence first, emptiness second.
+  if (s.privacyLevelOptions !== undefined) {
+    if (s.privacyLevelOptions.length === 0) return false;
+    if (!s.privacyLevelOptions.includes(s.privacyLevel)) return false;
   }
   if (s.isBrandedContent && s.privacyLevel === "SELF_ONLY") return false;
   if (s.disclosureEnabled && !s.isBrandOrganic && !s.isBrandedContent) {

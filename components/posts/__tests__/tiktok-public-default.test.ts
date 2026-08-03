@@ -34,15 +34,27 @@ describe("the TikTok default is Public", () => {
     expect(DEFAULT_TIKTOK_SETTINGS.privacyLevel).toBe("PUBLIC_TO_EVERYONE");
   });
 
-  it("is VALID with no options known — the reported dead end", () => {
-    // The exact shape a Post-for-Me account produces.
-    expect(isTikTokSettingsValid(base({ privacyLevelOptions: [] }))).toBe(true);
-  });
-
-  it("is valid when privacyLevelOptions is absent entirely", () => {
+  it("is VALID when creator_info has not answered — the reported dead end", () => {
+    // The exact shape a Post-for-Me account produces: options UNDEFINED,
+    // because Ripple never calls creator_info on that path.
     const s = base();
     delete (s as { privacyLevelOptions?: string[] }).privacyLevelOptions;
+    expect(s.privacyLevelOptions).toBeUndefined();
     expect(isTikTokSettingsValid(s)).toBe(true);
+  });
+
+  it("ships that unknown state by DEFAULT, rather than seeding []", () => {
+    // Seeding [] would be indistinguishable from "asked, offers nothing".
+    expect(DEFAULT_TIKTOK_SETTINGS.privacyLevelOptions).toBeUndefined();
+  });
+});
+
+describe("an answered-but-EMPTY option list still blocks", () => {
+  it("rejects when creator_info returned no privacy levels at all", () => {
+    // The regression an earlier version of this fix introduced: `?.length` is
+    // falsy for BOTH undefined and [], so a genuinely restricted account was
+    // treated as safe to publish. Presence and emptiness are different facts.
+    expect(isTikTokSettingsValid(base({ privacyLevelOptions: [] }))).toBe(false);
   });
 });
 
@@ -80,7 +92,7 @@ describe("the other compliance rules are untouched", () => {
         base({
           privacyLevel: "SELF_ONLY",
           isBrandedContent: true,
-          privacyLevelOptions: [],
+          privacyLevelOptions: ["SELF_ONLY"],
         }),
       ),
     ).toBe(false);
@@ -93,7 +105,7 @@ describe("the other compliance rules are untouched", () => {
           disclosureEnabled: true,
           isBrandOrganic: false,
           isBrandedContent: false,
-          privacyLevelOptions: [],
+          privacyLevelOptions: ["PUBLIC_TO_EVERYONE"],
         }),
       ),
     ).toBe(false);
