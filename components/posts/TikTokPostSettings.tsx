@@ -97,8 +97,13 @@ interface Props {
    *  the creator's max_video_post_duration_sec must not be publishable. */
   onValidityChange?: (info: {
     tooLong: boolean;
-    /** True when the creator_info fetch FAILED, so this account's real
-     *  capabilities are unknown RIGHT NOW.
+    /** True whenever we do NOT currently hold a successful creator_info
+     *  response — in flight, failed, or never attempted. NOT merely "errored":
+     *  during the load window `error` is still null while the persisted
+     *  settings already carry privacyLevelOptions from a PREVIOUS session, so
+     *  keying on the error alone left a race where submitting fast enough
+     *  published against stale capabilities. The question is "do we hold fresh
+     *  data", not "did we fail".
      *
      *  `isTikTokSettingsValid` cannot see this: it is a pure function over the
      *  PERSISTED settings, and those keep whatever privacyLevelOptions a past
@@ -194,8 +199,10 @@ export function TikTokPostSettings({
   // onValidityChange too — React's stale-closure rules mean the callback
   // must be in deps to always run with the latest setter.
   useEffect(() => {
-    onValidityChange?.({ tooLong, capabilityUnavailable: !!error });
-  }, [tooLong, error, onValidityChange]);
+    // `!info` covers loading, error, and any future not-yet-loaded state in one
+    // condition — there is no gap between them to fall through.
+    onValidityChange?.({ tooLong, capabilityUnavailable: !info });
+  }, [tooLong, info, onValidityChange]);
 
   // Sync loaded creator-info constraints into the parent settings. ONE effect
   // builds ONE atomic patch so separate clamps can't ping-pong onChange with
