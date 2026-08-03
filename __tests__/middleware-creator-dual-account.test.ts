@@ -39,7 +39,8 @@ import { middleware } from "@/middleware";
 /** Every creator PAGE prefix guarded by the wall (mirrors CREATOR_ROUTE_PREFIXES). */
 const CREATOR_PAGE_PREFIXES = [
   "/dashboard",
-  "/accounts",
+  // No "/accounts": the Auto Poster redesign (D5) deleted that route. Its
+  // surface is a modal on /posts/create, which "/posts" below already walls.
   "/campaigns",
   "/engagement",
   "/finances",

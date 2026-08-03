@@ -1,16 +1,22 @@
 /**
- * /campaigns — thin redirect (UI cleanup batch 2).
+ * /campaigns — the campaigns index.
  *
- * Campaigns now live as a tab on the Auto Poster: /posts/create?tab=campaigns.
- * The full page body moved verbatim (minus the stat-tiles row) into
- * components/campaigns/CampaignsPageContent.tsx, which the tab renders.
+ * This was briefly a thin redirect into `/posts/create?tab=campaigns` (UI
+ * cleanup batch 2). The Auto Poster redesign
+ * (docs/plans/auto-poster-redesign-prd.md §4) cut the Auto Poster down to TWO
+ * tabs — `New video` and `Planner` — because "Plan / Calendar are two views of
+ * the same data, Campaigns / Accounts are two different objects", and mixing
+ * them taught a beginner nothing about the shape of the product.
  *
- * Deep links are PRESERVED: /campaigns/join, /campaigns/new and
- * /campaigns/[id] are separate routes and keep working untouched — only this
- * index route redirects.
+ * So Campaigns comes back to its own route rather than the redirect dangling.
+ * The body still lives in `components/campaigns/CampaignsPageContent.tsx` —
+ * it moved there during the redirect era and never needed to move back.
+ *
+ * `/campaigns/join`, `/campaigns/new` and `/campaigns/[id]` are, and always
+ * were, separate routes.
  */
-import { redirect } from "next/navigation";
+import { CampaignsPageContent } from "@/components/campaigns/CampaignsPageContent";
 
 export default function CampaignsPage() {
-  redirect("/posts/create?tab=campaigns");
+  return <CampaignsPageContent />;
 }

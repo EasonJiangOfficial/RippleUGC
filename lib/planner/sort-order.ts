@@ -229,6 +229,91 @@ export interface CustomOrderSeed<P extends string> {
  * @param displayed sections in the EXACT order they are shown on screen
  * @param isPlaceholder predicate marking synthetic backlog/placeholder rows
  */
+/**
+ * The FLAT-view seed. Same job as `buildCustomOrderSeed`, different arithmetic,
+ * and the difference is load-bearing.
+ *
+ * ── WHY THIS EXISTS ────────────────────────────────────────────────────────
+ * `buildCustomOrderSeed` re-stamps each (phase, campaign) section INDEPENDENTLY,
+ * so two sections both get `(n-i)*10000` and their ranks COLLIDE. That is
+ * correct in the grouped view, where sections are rendered separately and only
+ * within-section order is ever compared. It is wrong in the flat view, which
+ * sorts GLOBALLY by `sortOrder DESC` (`post-sort.ts`): the colliding ranks tie
+ * and interleave, so merely GRABBING a row — before any drop — visibly
+ * scrambled the list:
+ *
+ *   displayed:      B3 B2 B1 A3 A2 A1
+ *   per-section:    A3=30000 A2=20000 A1=10000  B3=30000 B2=20000 B1=10000
+ *   global sort →   A3 B3 A2 B2 A1 B1        ← not what was on screen
+ *
+ * One global descending run fixes it, and — this is why persistence still
+ * works — a globally descending sequence is ALSO descending within every
+ * subset of itself. So each (phase, campaign) section still receives rows in
+ * the correct relative order and can be persisted exactly as before; only the
+ * absolute numbers differ.
+ *
+ * Sections of one row are still skipped for persistence (a lone row needs no
+ * order), but its id IS returned in `byId` — in the flat view that row is
+ * globally comparable, so leaving it on a stale server `sortOrder` would make
+ * it jump to an arbitrary slot.
+ */
+export function buildFlatCustomOrderSeed<P extends string>(
+  displayed: ReadonlyArray<{
+    readonly phase: P;
+    readonly brandGroups: ReadonlyArray<{
+      readonly posts: ReadonlyArray<{
+        readonly id: string;
+        readonly campaignId?: string | null;
+      }>;
+    }>;
+  }>,
+  isPlaceholder: (id: string) => boolean,
+): CustomOrderSeed<P> {
+  // 1. Collect every real row in DISPLAY order, remembering its section.
+  const ordered: { id: string; phase: P; campaignId: string | null }[] = [];
+  for (const phaseGroup of displayed) {
+    for (const brand of phaseGroup.brandGroups) {
+      for (const post of brand.posts) {
+        if (isPlaceholder(post.id)) continue;
+        ordered.push({
+          id: post.id,
+          phase: phaseGroup.phase,
+          campaignId: post.campaignId ?? null,
+        });
+      }
+    }
+  }
+  if (ordered.length === 0) return { byId: new Map(), sections: [] };
+
+  // 2. ONE descending run over the whole list, so `sortOrder DESC` reproduces
+  //    exactly what is on screen.
+  const reseeded = rebalanceSortOrders(ordered.map((o) => ({ id: o.id, sortOrder: 0 })));
+  const byId = new Map<string, number>();
+  for (const r of reseeded) byId.set(r.id, r.sortOrder);
+
+  // 3. Re-bucket into (phase, campaign) sections for persistence, preserving
+  //    the global ranks. Still descending inside each bucket — see docblock.
+  const buckets = new Map<string, SeededSection<P>>();
+  for (const o of ordered) {
+    // "\u0000" as the delimiter, written as an ESCAPE not a raw byte: a raw
+    // NUL makes grep skip the file and git call it binary (guarded by
+    // lib/__tests__/no-nul-bytes-in-source.test.ts). It cannot occur inside a
+    // phase name or a cuid, so `phase + campaignId` can never collide.
+    const key = `${o.phase}\u0000${o.campaignId ?? ""}`;
+    let section = buckets.get(key);
+    if (!section) {
+      section = { phase: o.phase, campaignId: o.campaignId, rows: [] };
+      buckets.set(key, section);
+    }
+    section.rows.push({ id: o.id, sortOrder: byId.get(o.id)! });
+  }
+
+  return {
+    byId,
+    sections: Array.from(buckets.values()).filter((s) => s.rows.length >= 2),
+  };
+}
+
 export function buildCustomOrderSeed<P extends string>(
   displayed: ReadonlyArray<{
     readonly phase: P;

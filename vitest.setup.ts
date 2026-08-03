@@ -154,6 +154,41 @@ if (typeof window !== 'undefined') {
     (globalThis as { ResizeObserver?: unknown }).ResizeObserver = MockResizeObserver;
   }
 
+  // jsdom doesn't implement EventSource, and PlannerSlideout opens one in a
+  // mount effect (components/posts/PlannerSlideout.tsx — the live post-status
+  // SSE stream). Without this, any suite that renders that component throws
+  // `ReferenceError: EventSource is not defined`.
+  //
+  // This was a LATENT ORDER DEPENDENCY, not a new break: the affected suite
+  // passes alone and passed in CI only because some earlier-loading file
+  // happened to define the global first. Adding unrelated test files reshuffled
+  // the order and it surfaced. Polyfilling here removes the ordering luck.
+  //
+  // Deliberately inert — no network, no reconnect timer, and `close()` is a
+  // no-op — so a component's cleanup path runs unchanged and no test leaks an
+  // open handle into teardown.
+  if (!(globalThis as { EventSource?: unknown }).EventSource) {
+    class MockEventSource {
+      static readonly CONNECTING = 0;
+      static readonly OPEN = 1;
+      static readonly CLOSED = 2;
+      readonly url: string;
+      readyState = MockEventSource.CONNECTING;
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      onerror: ((event: Event) => void) | null = null;
+      onopen: ((event: Event) => void) | null = null;
+      constructor(url: string | URL) {
+        this.url = String(url);
+      }
+      addEventListener() {}
+      removeEventListener() {}
+      close() {
+        this.readyState = MockEventSource.CLOSED;
+      }
+    }
+    (globalThis as { EventSource?: unknown }).EventSource = MockEventSource;
+  }
+
   // jsdom HTMLElement doesn't implement scrollIntoView — used by many
   // focus-management hooks.
   if (!HTMLElement.prototype.scrollIntoView) {

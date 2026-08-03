@@ -12,6 +12,7 @@ vi.mock("@/components/community/RoadmapJourneyTrack", () => ({
 }));
 
 import { useCreatorOnboardingRoadmap } from "../useCreatorOnboardingRoadmap";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 const mockHook = useCreatorOnboardingRoadmap as unknown as ReturnType<typeof vi.fn>;
 
@@ -19,7 +20,7 @@ const roadmap = {
   steps: [
     { id: "campaign", title: "Set up your campaign", description: "d", href: "/campaigns", completed: false, skipped: false },
     { id: "drive", title: "Connect posting source", description: "d", href: "/posts/create", completed: false, skipped: false },
-    { id: "accounts", title: "Connect your accounts", description: "d", href: "/accounts", completed: false, skipped: false },
+    { id: "accounts", title: "Connect your accounts", description: "d", href: ACCOUNTS_SURFACE_PATH, completed: false, skipped: false },
   ],
   trail: [
     { status: "upcoming" as const, completed: false },
@@ -123,14 +124,21 @@ describe("CreatorOnboardingRoadmapCard", () => {
     expect(container.textContent).not.toContain("Connect Google Drive");
   });
 
-  it("'Set up your campaign' (the nextStep) Start/Continue CTAs land on the Auto Poster's Campaigns tab with a spotlight param on the campaign tab", () => {
+  it("'Set up your campaign' (the nextStep) CTAs navigate PLAIN to /campaigns — the Campaigns TAB it used to spotlight is gone", () => {
+    // The Auto Poster redesign cut the Campaigns tab (§4 — two tabs only) and
+    // /campaigns went back to being its own route. There is no control on the
+    // destination to flash, so this step joins "accounts" in navigating with
+    // its plain step.href. The case is UPDATED, not deleted: silently losing
+    // the CTA would look identical to silently losing the spotlight.
     mockHook.mockReturnValue({ roadmap, loading: false, reload: vi.fn() });
     render(<CreatorOnboardingRoadmapCard />);
-    const expectedHref = "/posts/create?tab=campaigns&spotlight=campaign-tab";
-    expect(screen.getByRole("link", { name: "Start" })).toHaveAttribute("href", expectedHref);
+    expect(screen.getByRole("link", { name: "Start" })).toHaveAttribute(
+      "href",
+      "/campaigns",
+    );
     expect(screen.getByRole("link", { name: /Continue: Set up your campaign/ })).toHaveAttribute(
       "href",
-      expectedHref,
+      "/campaigns",
     );
   });
 
@@ -156,10 +164,10 @@ describe("CreatorOnboardingRoadmapCard", () => {
     };
     mockHook.mockReturnValue({ roadmap: accountsNext, loading: false, reload: vi.fn() });
     render(<CreatorOnboardingRoadmapCard />);
-    expect(screen.getByRole("link", { name: "Start" })).toHaveAttribute("href", "/accounts");
+    expect(screen.getByRole("link", { name: "Start" })).toHaveAttribute("href", ACCOUNTS_SURFACE_PATH);
     expect(screen.getByRole("link", { name: /Continue: Connect your accounts/ })).toHaveAttribute(
       "href",
-      "/accounts",
+      ACCOUNTS_SURFACE_PATH,
     );
   });
 });

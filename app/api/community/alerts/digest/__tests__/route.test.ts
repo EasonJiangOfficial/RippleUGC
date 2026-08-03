@@ -179,7 +179,13 @@ describe("GET /api/community/alerts/digest — org resolution + scoping", () => 
     // keeps a dual-role user off their brand-preferred org.
     expect(mocks.prisma.brandTeamMember.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { userId: "dual-1", brand: { orgType: "COMMUNITY" } },
+        where: {
+          userId: "dual-1",
+          // C1: staff-only seats (EDITOR/HEAD_EDITOR/VA) never resolve an org
+          // session — the allowlist is part of the query, not a post-filter.
+          role: { in: ["OWNER", "MANAGER"] },
+          brand: { orgType: "COMMUNITY" },
+        },
       }),
     );
     // …and every downstream query is scoped to the resolved community id.

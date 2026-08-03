@@ -2,6 +2,7 @@
 import { describe, it, expect } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { AccountReconnectBanner } from "../AccountReconnectBanner";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 describe("AccountReconnectBanner", () => {
   it("renders null when no token error", () => {
@@ -24,7 +25,7 @@ describe("AccountReconnectBanner", () => {
       />,
     );
     expect(screen.getByText(/Reconnect Instagram/i)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Go to Accounts/i })).toHaveAttribute("href", "/accounts");
+    expect(screen.getByRole("link", { name: /Go to Accounts/i })).toHaveAttribute("href", ACCOUNTS_SURFACE_PATH);
     expect(
       screen.getByText(/login session expired or was invalidated by Meta/i),
     ).toBeInTheDocument();
@@ -50,7 +51,7 @@ describe("AccountReconnectBanner", () => {
     expect(
       screen.queryByText(/login session expired or was invalidated by Meta/i),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Go to Accounts/i })).toHaveAttribute("href", "/accounts");
+    expect(screen.getByRole("link", { name: /Go to Accounts/i })).toHaveAttribute("href", ACCOUNTS_SURFACE_PATH);
   });
 
   describe("Meta identity checkpoint (terminal owner action, NOT a reconnect)", () => {

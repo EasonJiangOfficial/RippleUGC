@@ -25,7 +25,7 @@ const mockDecrypt = vi.hoisted(() =>
 );
 
 vi.mock("@/lib/brand-auth", () => ({
-  requireBrandSession: (...args: unknown[]) => mockRequireBrandSession(...args),
+  requireBrandManager: (...args: unknown[]) => mockRequireBrandSession(...args),
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));

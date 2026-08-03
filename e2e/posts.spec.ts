@@ -10,8 +10,10 @@ test.describe('Post Scheduling', () => {
   test('create post page loads with all form sections', async ({ page }) => {
     await navigateTo(page, '/posts/create');
 
-    // Page heading (renamed to "Post Planner")
-    await expect(page.getByText('Post Planner').first()).toBeVisible({ timeout: 10_000 });
+    // Page heading. The name is "Auto Poster" (D4 — no rename).
+    await expect(
+      page.getByRole('heading', { name: 'Auto Poster' }),
+    ).toBeVisible({ timeout: 10_000 });
 
     // Scroll down past the planner to the manual upload form
     await page.getByText('Manual Upload').scrollIntoViewIfNeeded();

@@ -17,6 +17,7 @@
  */
 import { describe, it, expect, vi } from "vitest";
 import { addSeconds } from "date-fns";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 // ─── Types (mirrors callback/route.ts) ───────────────────────────────────────
 
@@ -141,7 +142,7 @@ function buildUpsertUpdate(opts: {
  * Build the success redirect URL — mirrors the route's redirect logic.
  */
 function buildSuccessRedirect(baseUrl: string, campaignId: string | null): string {
-  const path = campaignId ? `/campaigns/${campaignId}?success=youtube` : `/accounts?success=youtube`;
+  const path = campaignId ? `/campaigns/${campaignId}?success=youtube` : `${ACCOUNTS_SURFACE_PATH}&success=youtube`;
   return `${baseUrl}${path}`;
 }
 
@@ -364,7 +365,7 @@ describe("buildUpsertUpdate()", () => {
 describe("buildSuccessRedirect()", () => {
   it("redirects to /accounts?success=youtube when no campaignId", () => {
     const url = buildSuccessRedirect("https://app.example.com", null);
-    expect(url).toBe("https://app.example.com/accounts?success=youtube");
+    expect(url).toBe(`https://app.example.com${ACCOUNTS_SURFACE_PATH}&success=youtube`);
   });
 
   it("redirects to /campaigns/:id?success=youtube when campaignId provided", () => {
