@@ -18,6 +18,9 @@ const mocks = vi.hoisted(() => ({
     platformPost: { aggregate: vi.fn(), count: vi.fn(), findMany: vi.fn() },
     unifiedVideo: { count: vi.fn() },
     connectedAccount: { findMany: vi.fn() },
+    // The day-bucketed time-series (2026-08-02: replaced a `take: 1000`
+    // findMany that silently truncated the chart — see timeseries-window.test.ts).
+    $queryRaw: vi.fn(),
   },
 }));
 
@@ -67,6 +70,7 @@ beforeEach(() => {
   mocks.prisma.unifiedVideo.count.mockResolvedValue(2);
   mocks.prisma.platformPost.count.mockResolvedValue(3);
   mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+  mocks.prisma.$queryRaw.mockResolvedValue([]);
   // A full account row (secrets included) — the stats select must project ONLY
   // the safe columns; the credential sentinel proves it.
   mocks.prisma.connectedAccount.findMany.mockResolvedValue([
