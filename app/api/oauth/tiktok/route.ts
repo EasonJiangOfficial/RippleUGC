@@ -37,6 +37,7 @@ import {
 } from "@/lib/oauth-webview";
 import { logOAuthFailure, logOAuthStart } from "@/lib/oauth-telemetry";
 import { recordConnectStart } from "@/lib/oauth-connect-start";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 export async function GET(req: NextRequest) {
   const { session, userId, error } = await requireSession();
@@ -114,7 +115,7 @@ export async function GET(req: NextRequest) {
       userId: userId!,
       platform: "TIKTOK",
       campaignId,
-      returnUrl: campaignId ? `/campaigns/${campaignId}` : "/accounts",
+      returnUrl: campaignId ? `/campaigns/${campaignId}` : ACCOUNTS_SURFACE_PATH,
     });
     console.log(
       `[oauth/tiktok] routing to provider=${providerName} user=${userId}`,

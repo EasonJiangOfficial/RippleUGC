@@ -41,6 +41,7 @@ import {
 import { logOAuthFailure, logOAuthStart } from "@/lib/oauth-telemetry";
 import { recordConnectStart } from "@/lib/oauth-connect-start";
 import crypto from "crypto";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 
@@ -125,7 +126,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
         userId: userId!,
         platform: "YOUTUBE",
         campaignId,
-        returnUrl: campaignId ? `/campaigns/${campaignId}` : "/accounts",
+        returnUrl: campaignId ? `/campaigns/${campaignId}` : ACCOUNTS_SURFACE_PATH,
       });
       console.log(
         `[oauth/youtube] routing to provider=${providerName} user=${userId}`,

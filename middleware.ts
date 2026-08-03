@@ -135,7 +135,9 @@ export async function middleware(req: NextRequest) {
   // the creator surface on top of /editor|/va without removing anything).
   const CREATOR_ROUTE_PREFIXES = [
     "/dashboard",
-    "/accounts",
+    // NOTE: no "/accounts" — the route was deleted in the Auto Poster
+    // redesign (docs/plans/auto-poster-redesign-prd.md D5). The surface is
+    // now a modal on /posts/create, which "/posts" below already covers.
     "/campaigns",
     "/engagement",
     "/finances",

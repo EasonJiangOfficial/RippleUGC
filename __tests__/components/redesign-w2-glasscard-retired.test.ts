@@ -24,10 +24,23 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "fs";
 import path from "path";
 
+/**
+ * Files that must never contain the string `GlassCard`.
+ *
+ * The Auto Poster redesign split `app/posts/create/page.tsx` apart, so this
+ * list grew rather than shrank: the page's card-bearing bodies now live in
+ * their own components, and each is scanned in its own right. That includes
+ * `components/accounts/AccountsContent.tsx` — the file this wave did NOT
+ * migrate, which still imports GlassCard — being deliberately kept OUT of the
+ * list, and, more importantly, being kept out of `app/posts/create/page.tsx`:
+ * inlining that body into the page is precisely what this guard exists to
+ * catch.
+ */
 const MIGRATED_FILES = [
   // UI cleanup batch 2: app/campaigns/page.tsx became a thin redirect; its
   // migrated body (the surface this wave actually edited) now lives in
   // components/campaigns/CampaignsPageContent.tsx — scan that file instead.
+  // (It later stopped being a redirect and renders that same component.)
   "components/campaigns/CampaignsPageContent.tsx",
   "app/campaigns/new/page.tsx",
   "app/campaigns/[id]/page.tsx",
@@ -49,7 +62,37 @@ const MIGRATED_FILES = [
   "components/posts/PostPlanner.tsx",
   "components/posts/PostCalendar.tsx",
   "components/posts/PostCommentThread.tsx",
+  // Auto Poster redesign — the page's card-bearing bodies moved into these,
+  // so the scan follows them. Adding them here is what stops the split from
+  // being a way to smuggle GlassCard back onto this surface.
+  "components/posts/DriveAutoPostSettings.tsx",
+  "components/posts/AccountsModal.tsx",
+  "components/posts/PlannerEmptyState.tsx",
+  "components/posts/composer/NewVideoComposer.tsx",
 ] as const;
+
+/**
+ * Files scanned for GlassCard that do NOT render a card of their own, so the
+ * "imports shadcn/card instead" half of the guard does not apply to them.
+ *
+ * Requiring the import of a primitive a file never uses would force a dead
+ * import purely to satisfy a test. The half of the guard that catches real
+ * regressions — "the string GlassCard must not appear" — still covers every
+ * one of them.
+ *
+ *   - `app/posts/create/page.tsx` is now a two-tab shell; every card it used
+ *     to draw moved into one of the components above.
+ *   - `DriveAutoPostSettings` deliberately has no card chrome: it renders
+ *     inside a modal, and the modal owns the frame.
+ *   - `AccountsModal` is the modal frame.
+ */
+const CARD_EXEMPT = new Set<string>([
+  "app/posts/create/page.tsx",
+  "components/posts/DriveAutoPostSettings.tsx",
+  "components/posts/AccountsModal.tsx",
+]);
+
+const CARD_RENDERING_FILES = MIGRATED_FILES.filter((f) => !CARD_EXEMPT.has(f));
 
 describe("R3-W2 — GlassCard retired from campaigns/posts/calendar surface", () => {
   it.each(MIGRATED_FILES)("%s no longer imports or renders GlassCard", (relPath) => {
@@ -57,8 +100,11 @@ describe("R3-W2 — GlassCard retired from campaigns/posts/calendar surface", ()
     expect(source).not.toMatch(/GlassCard/);
   });
 
-  it.each(MIGRATED_FILES)("%s imports the shadcn Card primitive instead", (relPath) => {
-    const source = readFileSync(path.resolve(process.cwd(), relPath), "utf8");
-    expect(source).toMatch(/@\/components\/shadcn\/card/);
-  });
+  it.each(CARD_RENDERING_FILES)(
+    "%s imports the shadcn Card primitive instead",
+    (relPath) => {
+      const source = readFileSync(path.resolve(process.cwd(), relPath), "utf8");
+      expect(source).toMatch(/@\/components\/shadcn\/card/);
+    },
+  );
 });

@@ -15,6 +15,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 const ORIGINAL_NEXTAUTH_URL = process.env.NEXTAUTH_URL;
 
@@ -51,7 +52,7 @@ afterEach(() => {
 describe("popupCloseOrRedirect — additive / byte-compatible with the 4 non-PFM callbacks", () => {
   it("a 4-arg (no boundElsewhere) call emits the canonical signal shape, unchanged", async () => {
     const body = await render(
-      "https://app.example.com/accounts?success=youtube",
+      `https://app.example.com${ACCOUNTS_SURFACE_PATH}&success=youtube`,
       "youtube",
       true,
     );
@@ -67,7 +68,7 @@ describe("popupCloseOrRedirect — additive / byte-compatible with the 4 non-PFM
 
   it("passes an `error` query param through as errorReason unchanged (failure path)", async () => {
     const body = await render(
-      "https://app.example.com/accounts?error=post_for_me_failed",
+      `https://app.example.com${ACCOUNTS_SURFACE_PATH}&error=post_for_me_failed`,
       "instagram",
       false,
     );
@@ -78,7 +79,7 @@ describe("popupCloseOrRedirect — additive / byte-compatible with the 4 non-PFM
 
   it("an explicitly-empty boundElsewhere array is treated as none (still byte-shape unchanged)", async () => {
     const body = await render(
-      "https://app.example.com/accounts?success=tiktok",
+      `https://app.example.com${ACCOUNTS_SURFACE_PATH}&success=tiktok`,
       "tiktok",
       true,
       [],
@@ -118,7 +119,7 @@ describe("popupCloseOrRedirect — notice threading (D2 plan-downgrade rides the
 describe("popupCloseOrRedirect — detail threading (Post-For-Me failure slug)", () => {
   it("carries a `detail` query param into BOTH the postMessage and storage payloads", async () => {
     const body = await render(
-      "https://app.example.com/accounts?error=post_for_me_failed&detail=no_valid_accounts&platform=facebook",
+      `https://app.example.com${ACCOUNTS_SURFACE_PATH}&error=post_for_me_failed&detail=no_valid_accounts&platform=facebook`,
       "facebook",
       false,
     );
@@ -130,7 +131,7 @@ describe("popupCloseOrRedirect — detail threading (Post-For-Me failure slug)",
 
   it("adds NO detail key when the fallback URL has no detail param (byte-shape unchanged for every non-PFM callback)", async () => {
     const body = await render(
-      "https://app.example.com/accounts?error=instagram_denied",
+      `https://app.example.com${ACCOUNTS_SURFACE_PATH}&error=instagram_denied`,
       "instagram",
       false,
     );
