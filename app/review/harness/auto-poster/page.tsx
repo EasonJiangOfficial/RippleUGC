@@ -11,9 +11,11 @@ import type { HarnessWorldName } from "@/e2e/visual/fixtures/auto-poster";
  * deploy always run with NODE_ENV=production): this route only renders under
  * `next dev`. It ships stubbed fixture data only — never a live query.
  *
- * `?world=populated|firstRun|emptyQueue` selects which situation to render;
- * the redesign's empty states are SITUATIONAL, so one screenshot proves
- * nothing about the others.
+ * `?world=populated|firstRun|emptyQueue|oneCampaign|noCampaigns` selects which
+ * situation to render; the redesign's empty states are SITUATIONAL, so one
+ * screenshot proves nothing about the others. The last two exist for the
+ * composer's campaign step, whose whole point is that it is ABSENT when there
+ * is nothing to decide.
  */
 export default async function AutoPosterHarnessPage({
   searchParams,
@@ -24,7 +26,12 @@ export default async function AutoPosterHarnessPage({
 
   const { world } = await searchParams;
   const name: HarnessWorldName =
-    world === "firstRun" || world === "emptyQueue" ? world : "populated";
+    world === "firstRun" ||
+    world === "emptyQueue" ||
+    world === "oneCampaign" ||
+    world === "noCampaigns"
+      ? world
+      : "populated";
 
   return <AutoPosterHarness world={name} />;
 }

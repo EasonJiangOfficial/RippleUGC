@@ -16,6 +16,17 @@ export interface HarnessWorld {
   readonly posts: unknown[];
   readonly plan: unknown;
   readonly trending: unknown[];
+  /**
+   * `/api/accounts` (USER-scoped), when it must differ from the accounts
+   * reachable through `campaigns[].connectedAccounts`.
+   *
+   * Only the no-campaign world needs this, and it needs it structurally: the
+   * page's first-run gate reads THIS list, so a creator who connected an
+   * account through the accounts modal (which writes no campaignId) has an
+   * account and no campaign — the exact situation the composer's campaign
+   * step has to survive without becoming a dead end.
+   */
+  readonly accounts?: unknown[];
 }
 
 const NOW = Date.now();
@@ -187,10 +198,39 @@ export const EMPTY_QUEUE: HarnessWorld = {
   trending: TRENDING,
 };
 
+/**
+ * Exactly ONE campaign → the composer must NOT ask which one (owner,
+ * 2026-08-02: a mandatory first step offering a single option is friction).
+ * The campaign step is dropped and auto-applied instead, so this world is the
+ * evidence that the shortened flow still renders correctly — 4 dots, not 5.
+ */
+export const ONE_CAMPAIGN: HarnessWorld = {
+  campaigns: [CAMPAIGNS[0]],
+  posts: POSTS,
+  plan: PLAN_UNLIMITED,
+  trending: TRENDING,
+};
+
+/**
+ * An account but NO campaign — reachable in production, because connecting
+ * through the accounts modal writes no campaignId. A mandatory first step with
+ * nothing in it would be a dead end, so the step is dropped here too and the
+ * platforms step is what explains the fix.
+ */
+export const NO_CAMPAIGNS: HarnessWorld = {
+  campaigns: [],
+  posts: POSTS,
+  plan: PLAN_UNLIMITED,
+  trending: TRENDING,
+  accounts: [ACCOUNTS[0]],
+};
+
 export const HARNESS_WORLDS = {
   populated: POPULATED,
   firstRun: FIRST_RUN,
   emptyQueue: EMPTY_QUEUE,
+  oneCampaign: ONE_CAMPAIGN,
+  noCampaigns: NO_CAMPAIGNS,
 } as const;
 
 export type HarnessWorldName = keyof typeof HARNESS_WORLDS;

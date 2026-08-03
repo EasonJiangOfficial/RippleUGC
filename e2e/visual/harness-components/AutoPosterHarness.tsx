@@ -188,6 +188,19 @@ function installStubFetch(world: HarnessWorldName) {
       });
     }
     if (pathOnly === "/api/accounts") {
+      // A world may declare this list outright — the no-campaign world has to,
+      // because its accounts are reachable through NO campaign relation.
+      if (w.accounts) {
+        return jsonResponse(
+          (w.accounts as Record<string, unknown>[]).map((a) => ({
+            ...a,
+            tokenExpired: false,
+            postCount: 24,
+            campaigns: [],
+            createdAt: new Date().toISOString(),
+          })),
+        );
+      }
       // A BARE ARRAY — that is what the real route returns and what
       // AccountsContent's `safeJson<ConnectedAccount[]>` expects. Wrapping it
       // in `{ accounts: [...] }` crashes the modal on `accounts.map`.
