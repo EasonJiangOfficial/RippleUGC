@@ -16,9 +16,10 @@ import type { HarnessWorldName } from "@/e2e/visual/fixtures/auto-poster";
  * SITUATIONAL, so one screenshot proves nothing about the others.
  * `oneCampaign`/`noCampaigns` exist for the composer's campaign step, whose
  * whole point is that it is ABSENT when there is nothing to decide.
- * `driveWatching` exists because the header's Drive button is label-DERIVED
- * (PRD §4-rev D11) — "Set up Drive" and "Edit Drive · <folder>" are two
- * different renders and neither proves the other.
+ * `driveWatching` exercises the planner's "Awaiting video" Drive-fill chip
+ * (an ACTIVE watch folder vs. none) — the header's own Drive-button label
+ * this world used to also prove (PRD §4-rev D11) was removed by D13, folded
+ * into the accounts modal instead.
  */
 export default async function AutoPosterHarnessPage({
   searchParams,

@@ -10,7 +10,12 @@ import { describe, it, expect } from "vitest";
 import {
   PLANNER_GROUP_SHORT_LABELS,
   PLANNER_SORT_SHORT_LABELS,
+  PLANNER_VIEW_LABELS,
+  PLANNER_VIEWS,
+  plannerControlLabel,
   plannerViewControlLabel,
+  plannerViewOnlyLabel,
+  summarizePlannerControl,
   summarizePlannerView,
 } from "@/lib/planner/view-control";
 import { PLANNER_GROUP_MODES } from "@/lib/planner/group-mode";
@@ -67,5 +72,64 @@ describe("plannerViewControlLabel", () => {
     expect(label).toContain("Group and sort posts");
     expect(label).toContain("By phase");
     expect(label).toContain("Oldest");
+  });
+});
+
+/**
+ * D13 (2026-08-03) — owner: *"can you combine the views into the sort button
+ * as another section in it"*. These cover the THIRD axis this same menu now
+ * carries, folded in from the deleted standalone List/Calendar control.
+ */
+describe("PLANNER_VIEW_LABELS", () => {
+  it("covers every view", () => {
+    for (const v of PLANNER_VIEWS) {
+      expect(PLANNER_VIEW_LABELS[v]).toBeTruthy();
+    }
+  });
+
+  it("has exactly the two views the old segmented control offered", () => {
+    expect(PLANNER_VIEWS).toEqual(["list", "calendar"]);
+    expect(PLANNER_VIEW_LABELS.list).toBe("List");
+    expect(PLANNER_VIEW_LABELS.calendar).toBe("Calendar");
+  });
+});
+
+describe("summarizePlannerControl", () => {
+  it("names all THREE axes, not just Group/Sort", () => {
+    expect(summarizePlannerControl("none", "recent", "list")).toBe(
+      "Flat · Newest · List",
+    );
+    expect(summarizePlannerControl("phase", "custom", "calendar")).toBe(
+      "By phase · Custom · Calendar",
+    );
+  });
+
+  it("is summarizePlannerView plus the view, not a re-derivation", () => {
+    for (const g of PLANNER_GROUP_MODES) {
+      for (const s of PLANNER_SORT_MODES) {
+        for (const v of PLANNER_VIEWS) {
+          expect(summarizePlannerControl(g, s, v)).toBe(
+            `${summarizePlannerView(g, s)} · ${PLANNER_VIEW_LABELS[v]}`,
+          );
+        }
+      }
+    }
+  });
+});
+
+describe("plannerControlLabel", () => {
+  it("states all three current values", () => {
+    const label = plannerControlLabel("phase", "earliest", "calendar");
+    expect(label).toContain("By phase");
+    expect(label).toContain("Oldest");
+    expect(label).toContain("Calendar");
+  });
+});
+
+describe("plannerViewOnlyLabel", () => {
+  it("names the view with no Group/Sort claim — the reduced Calendar-mode trigger", () => {
+    expect(plannerViewOnlyLabel("calendar")).toContain("Calendar");
+    expect(plannerViewOnlyLabel("list")).toContain("List");
+    expect(plannerViewOnlyLabel("list")).not.toContain("Group");
   });
 });

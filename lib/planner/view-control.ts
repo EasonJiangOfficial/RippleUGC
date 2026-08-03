@@ -55,3 +55,57 @@ export function plannerViewControlLabel(
 ): string {
   return `Group and sort posts — currently ${summarizePlannerView(groupMode, sortMode)}`;
 }
+
+/**
+ * Which board layout the Planner shows — a THIRD axis folded into this same
+ * menu. Owner 2026-08-02: *"can you combine the views into the sort button as
+ * another section in it"* — the standalone List/Calendar segmented control is
+ * gone; picking a view is now a section in this menu, same as Group and Sort.
+ *
+ * Independent of Group/Sort: it swaps the whole board (row list vs. month
+ * grid) rather than reordering rows within one, which is why it is a sibling
+ * type here rather than a third value folded into either existing mode.
+ */
+export type PlannerView = "list" | "calendar";
+
+export const PLANNER_VIEWS: readonly PlannerView[] = ["list", "calendar"];
+
+export const PLANNER_VIEW_LABELS: Record<PlannerView, string> = {
+  list: "List",
+  calendar: "Calendar",
+};
+
+/**
+ * The full three-axis summary, e.g. `"Flat · Newest · List"`. Used only while
+ * the menu ALSO carries Group + Sort (List mode, inside `PostPlannerTable`) —
+ * naming the view here too follows the same rule `summarizePlannerView`
+ * already applies to the other two: a summary that hid the axis this control
+ * now ALSO sets would make it invisible until the menu is opened.
+ */
+export function summarizePlannerControl(
+  groupMode: PlannerGroupMode,
+  sortMode: PlannerSortMode,
+  view: PlannerView,
+): string {
+  return [summarizePlannerView(groupMode, sortMode), PLANNER_VIEW_LABELS[view]].join(
+    PLANNER_VIEW_SUMMARY_SEPARATOR,
+  );
+}
+
+/** Accessible name for the full three-axis trigger. */
+export function plannerControlLabel(
+  groupMode: PlannerGroupMode,
+  sortMode: PlannerSortMode,
+  view: PlannerView,
+): string {
+  return `${plannerViewControlLabel(groupMode, sortMode)}, view ${PLANNER_VIEW_LABELS[view]}`;
+}
+
+/**
+ * Accessible name for the REDUCED trigger (Calendar mode, above
+ * `<PostCalendar />`) — Group/Sort don't apply to a month grid, so only the
+ * view axis is named.
+ */
+export function plannerViewOnlyLabel(view: PlannerView): string {
+  return `Planner view — currently ${PLANNER_VIEW_LABELS[view]}`;
+}
