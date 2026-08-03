@@ -179,7 +179,13 @@ describe("PATCH /api/community/creators/[id]/digest", () => {
     expect(res.status).toBe(200);
     expect(mocks.prisma.brandTeamMember.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { userId: "dual-1", brand: { orgType: "COMMUNITY" } },
+        where: {
+          userId: "dual-1",
+          // C1: staff-only seats (EDITOR/HEAD_EDITOR/VA) never resolve an org
+          // session — the allowlist is part of the query, not a post-filter.
+          role: { in: ["OWNER", "MANAGER"] },
+          brand: { orgType: "COMMUNITY" },
+        },
       }),
     );
     expect(mocks.prisma.brandMembership.update).toHaveBeenCalledWith({

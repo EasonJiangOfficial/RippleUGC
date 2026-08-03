@@ -20,7 +20,7 @@ import { NextRequest } from "next/server";
 
 // ─── Mocks ──────────────────────────────────────────────────────────────────
 
-const requireBrandSessionMock = vi.fn();
+const requireBrandManagerMock = vi.fn();
 const blockIfCommunityOrgMock = vi.fn();
 const userFindUniqueMock = vi.fn();
 const campaignFindUniqueMock = vi.fn();
@@ -30,7 +30,7 @@ const executeRawMock = vi.fn(async (_q?: unknown) => 0); // advisory-lock take
 const createPayCycleMock = vi.fn();
 
 vi.mock("@/lib/brand-auth", () => ({
-  requireBrandSession: () => requireBrandSessionMock(),
+  requireBrandManager: () => requireBrandManagerMock(),
 }));
 
 vi.mock("@/lib/community", () => ({
@@ -90,7 +90,7 @@ function customBody(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.clearAllMocks();
   // Happy-path defaults; individual tests override as needed.
-  requireBrandSessionMock.mockResolvedValue({
+  requireBrandManagerMock.mockResolvedValue({
     userId: "brand-1",
     brandId: "brand-1",
     teamRole: "OWNER",
@@ -269,7 +269,7 @@ describe("POST /api/brand/pay-cycles — CUSTOM cycles", () => {
 
   it("returns 403 for non-brand users (no org membership)", async () => {
     const { NextResponse } = await import("next/server");
-    requireBrandSessionMock.mockResolvedValue({
+    requireBrandManagerMock.mockResolvedValue({
       userId: null,
       brandId: null,
       teamRole: null,
@@ -281,7 +281,7 @@ describe("POST /api/brand/pay-cycles — CUSTOM cycles", () => {
   });
 
   it("a team MANAGER creates a cycle scoped to the BRAND's id, not their own userId", async () => {
-    requireBrandSessionMock.mockResolvedValue({
+    requireBrandManagerMock.mockResolvedValue({
       userId: "coach-1",
       brandId: "brand-1",
       teamRole: "MANAGER",

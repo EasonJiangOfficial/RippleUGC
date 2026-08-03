@@ -15,6 +15,11 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const mocks = vi.hoisted(() => ({
   getServerSession: vi.fn(),
   prisma: {
+    // The REAL brand-auth chain runs in this suite (only next-auth + prisma are
+    // mocked), so both membership reads it performs must exist here:
+    // `findMany` = requireOrgSession's org resolution, `findFirst` =
+    // requireBrandManager's independent raw-role assertion (C1).
+    brandTeamMember: { findMany: vi.fn(), findFirst: vi.fn() },
     brandMembership: { findUnique: vi.fn() },
     creatorPaymentOverride: {
       findUnique: vi.fn(),
@@ -59,6 +64,27 @@ function authedBrand() {
   mocks.getServerSession.mockResolvedValue({
     user: { id: BRAND_ID, role: "BRAND" },
   });
+}
+
+/**
+ * A NON-owner org team seat. `role` is applied the way the DATABASE would apply
+ * requireOrgSession's `role: { in: [...] }` predicate, so a staff-only seat
+ * genuinely returns zero rows rather than being filtered in JS.
+ */
+function authedTeamSeat(role: string, userId = "staff-1") {
+  mocks.getServerSession.mockResolvedValue({
+    user: { id: userId, role: "CREATOR" },
+  });
+  mocks.prisma.brandTeamMember.findMany.mockImplementation(
+    (args: { where?: { role?: { in?: string[] } } }) => {
+      const allowed = args?.where?.role?.in;
+      if (allowed && !allowed.includes(role)) return Promise.resolve([]);
+      return Promise.resolve([
+        { brandId: BRAND_ID, role, brand: { orgType: "BRAND" } },
+      ]);
+    },
+  );
+  mocks.prisma.brandTeamMember.findFirst.mockResolvedValue({ role });
 }
 
 /** The brand campaign as getOrCreateBrandCampaign returns it (full row). */
@@ -117,6 +143,57 @@ describe("payment-override — authz", () => {
     mocks.getServerSession.mockResolvedValue(null);
     const res = await run();
     expect(res.status).toBe(401);
+  });
+
+  // ── C1 (CRITICAL) ────────────────────────────────────────────────────────
+  // paymentPerVideo and cpmRate are real money. A staff-only org seat used to
+  // reach this route as a brand MANAGER (requireOrgSession had no role
+  // predicate and collapsed every non-OWNER row to "MANAGER"); the /editor|/va
+  // middleware confinement was the only barrier, and a forged
+  // admin_impersonation cookie removed it.
+  describe.each(["EDITOR", "HEAD_EDITOR", "VA"])(
+    "a %s staff seat is REJECTED",
+    (staffRole) => {
+      it.each([
+        ["GET", () => GET(getReq(), params())],
+        ["PUT", () => PUT(putReq({ paymentPerVideo: 40 }), params())],
+        ["DELETE", () => DELETE(getReq(), params())],
+      ])("%s → 403, and no money row is touched", async (_name, run) => {
+        authedTeamSeat(staffRole);
+        const res = await run();
+        expect(res.status).toBe(403);
+        expect(mocks.prisma.creatorPaymentOverride.upsert).not.toHaveBeenCalled();
+        expect(mocks.prisma.creatorPaymentOverride.deleteMany).not.toHaveBeenCalled();
+        expect(mocks.getOrCreateBrandCampaign).not.toHaveBeenCalled();
+      });
+    },
+  );
+
+  // The other half of the fix: a real manager must NOT be locked out.
+  it.each([
+    ["GET", () => GET(getReq(), params())],
+    ["PUT", () => PUT(putReq({ paymentPerVideo: 40 }), params())],
+    ["DELETE", () => DELETE(getReq(), params())],
+  ])("%s still succeeds for a true MANAGER seat", async (_name, run) => {
+    authedTeamSeat("MANAGER", "mgr-1");
+    mocks.prisma.creatorPaymentOverride.upsert.mockResolvedValue(
+      overrideRow({ paymentPerVideo: new Prisma.Decimal(40) }),
+    );
+    const res = await run();
+    expect(res.status).toBe(200);
+  });
+
+  it.each([
+    ["GET", () => GET(getReq(), params())],
+    ["PUT", () => PUT(putReq({ paymentPerVideo: 40 }), params())],
+    ["DELETE", () => DELETE(getReq(), params())],
+  ])("%s still succeeds for a true OWNER seat", async (_name, run) => {
+    authedTeamSeat("OWNER", "own-1");
+    mocks.prisma.creatorPaymentOverride.upsert.mockResolvedValue(
+      overrideRow({ paymentPerVideo: new Prisma.Decimal(40) }),
+    );
+    const res = await run();
+    expect(res.status).toBe(200);
   });
 
   it.each([

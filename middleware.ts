@@ -8,7 +8,10 @@ import {
   isCreatorBootstrapApiPath,
 } from "@/lib/creator/api-prefixes";
 import { IMPERSONATION_COOKIE } from "@/lib/community/cookie";
-import { ADMIN_IMPERSONATION_COOKIE } from "@/lib/admin/impersonation-cookie";
+import {
+  ADMIN_IMPERSONATION_COOKIE,
+  verifyAdminImpersonationToken,
+} from "@/lib/admin/impersonation-cookie";
 import {
   resolveLoginRedirect,
   type AccountHomeUser,
@@ -284,6 +287,39 @@ export async function middleware(req: NextRequest) {
     }
   }
 
+  // ── Admin "Log in as" (act-as): VERIFIED, not merely present ───────────────
+  // SECURITY (privilege escalation, fixed 2026-08-02). This flag EXEMPTS the
+  // editor/VA confinement gates below AND the role=BRAND creator wall, so it is
+  // an AUTHORIZATION input, not a hint. It used to be
+  // `req.cookies.has(ADMIN_IMPERSONATION_COOKIE)` — PRESENCE ONLY.
+  //
+  // The real cookie is httpOnly, so client JS can never READ one — but nothing
+  // stopped a logged-in staff seat from MINTING one:
+  //   document.cookie = "admin_impersonation=x; path=/"
+  // …which lifted an EDITOR/VA out of their /editor|/va confinement and let them
+  // reach /api/brand/*. The forged token never verified downstream
+  // (lib/admin/effective-user.ts `readAdminImpersonationClaim` fails the
+  // signature and passes the session through untouched), so the request landed
+  // as the REAL editor — whom lib/brand-auth.ts then resolved as a brand
+  // MANAGER. That "it doesn't verify downstream" property is what made the bug
+  // land as a privilege ESCALATION instead of a 401; it is not a mitigation.
+  //
+  // Verify the HS256 signature + the `rippleugc:admin-impersonation` audience
+  // here so a forged cookie exempts NOTHING. Edge-safe and cheap:
+  // lib/admin/impersonation-cookie.ts imports jose only, and
+  // verifyAdminImpersonationToken short-circuits to null on an absent value —
+  // the HMAC verify runs only when a cookie is actually presented, and any
+  // throw (missing NEXTAUTH_SECRET included) resolves to null, i.e. fail-closed.
+  //
+  // This does NOT replace the server-side trust chain: the claim's adminId,
+  // the DB admin re-check and the live audit row are still validated on every
+  // request in lib/admin/impersonation.ts. Middleware only proves the cookie is
+  // OURS.
+  const adminActingAs =
+    (await verifyAdminImpersonationToken(
+      req.cookies.get(ADMIN_IMPERSONATION_COOKIE)?.value,
+    )) !== null;
+
   // ── Editor route protection ─────────────────────────────────────────────────
   // Video-EDITOR staff accounts (a BrandTeamMember with role="EDITOR") see ONLY
   // the editor dashboard. Identity is derived from the JWT's `teamMemberships`
@@ -317,7 +353,6 @@ export async function middleware(req: NextRequest) {
     if (isEditor && !isPublicCalendarFeed) {
       const isEditorSurface = isEditorPage || isEditorApi;
       const isAuthApi = pathname.startsWith("/api/auth");
-      const adminActingAs = req.cookies.has(ADMIN_IMPERSONATION_COOKIE);
       // Dual-account exemption: an editor who opted INTO a creator account
       // (`isCreatorEnabled`) keeps /editor AND gains the creator surfaces — both
       // the creator PAGES (isCreatorPage) AND the allowlisted creator DATA APIs
@@ -348,7 +383,6 @@ export async function middleware(req: NextRequest) {
       }
     } else if (isEditorPage || isEditorApi) {
       // Non-editor reaching the editor surface.
-      const adminActingAs = req.cookies.has(ADMIN_IMPERSONATION_COOKIE);
       if (!adminActingAs) {
         if (!token) {
           if (isEditorPage) {
@@ -406,7 +440,6 @@ export async function middleware(req: NextRequest) {
     if (isVa && !isPublicCalendarFeed) {
       const isVaSurface = isVaPage || isVaApi;
       const isAuthApi = pathname.startsWith("/api/auth");
-      const adminActingAs = req.cookies.has(ADMIN_IMPERSONATION_COOKIE);
       // Dual-account exemption (mirrors the editor block): a VA who opted INTO a
       // creator account (`isCreatorEnabled`) keeps /va AND gains the creator
       // surfaces — the creator PAGES (isCreatorPage) AND the allowlisted creator
@@ -432,7 +465,6 @@ export async function middleware(req: NextRequest) {
       }
     } else if (!isPublicCalendarFeed && (isVaPage || isVaApi)) {
       // Non-VA reaching the VA surface.
-      const adminActingAs = req.cookies.has(ADMIN_IMPERSONATION_COOKIE);
       if (!adminActingAs) {
         if (!token) {
           if (isVaPage) {
@@ -499,9 +531,11 @@ export async function middleware(req: NextRequest) {
     //
     // Admin "Log in as" exemption (admin_impersonation cookie): a BRAND-role
     // ADMIN acting as a creator must likewise not be bounced off creator
-    // pages. Edge runtime — NO Prisma here, so presence is the only check;
-    // the full trust chain (signature + live-session binding + DB admin
-    // re-check + live audit row) runs in the server guards on every request.
+    // pages. The cookie's SIGNATURE + audience are verified above
+    // (`adminActingAs`) — presence alone is forgeable and is never sufficient.
+    // Edge runtime still has NO Prisma, so the rest of the trust chain
+    // (live-session binding + DB admin re-check + live audit row) runs in the
+    // server guards on every request.
     // Dual-account exemption: a role=BRAND owner who opted INTO a creator
     // account (`isCreatorEnabled`) keeps full access to the creator surfaces —
     // the flag ADDS them without touching brand access. Undefined/false ⇒
@@ -521,7 +555,7 @@ export async function middleware(req: NextRequest) {
       token.isCreatorEnabled !== true &&
       pathname !== "/settings" &&
       !req.cookies.has(IMPERSONATION_COOKIE) &&
-      !req.cookies.has(ADMIN_IMPERSONATION_COOKIE)
+      !adminActingAs
     ) {
       return NextResponse.redirect(new URL("/brand/dashboard", req.url));
     }
