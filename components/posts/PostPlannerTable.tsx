@@ -180,8 +180,12 @@ export interface PostPlannerTableProps {
    * Picking "Calendar" there calls this straight through to the page, which
    * owns the choice between this table and the calendar (this component has
    * no calendar of its own to switch to).
+   *
+   * Optional: viewer-only / harness call sites that never offer a calendar
+   * (PlannerViewerBoard's VA/EDITOR modes, the visual-review harness rows)
+   * have nothing to wire it to.
    */
-  onViewChange: (next: PlannerView) => void;
+  onViewChange?: (next: PlannerView) => void;
 }
 
 interface ApiCampaign {
@@ -317,7 +321,9 @@ function matchesQuery(
 export function PostPlannerTable({
   onRowClick,
   refreshKey,
-  onViewChange,
+  // No-op default: viewer-only/harness call sites (see the prop's own doc)
+  // never pass this, and the menu component below requires the callback.
+  onViewChange = () => {},
 }: PostPlannerTableProps) {
   const toast = useToast();
   const [campaigns, setCampaigns] = useState<ApiCampaign[]>([]);
