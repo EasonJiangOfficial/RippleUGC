@@ -43,6 +43,8 @@ import {
   subWeeks,
 } from "date-fns";
 
+import { derivePostTitle } from "@/lib/planner/post-title";
+
 // ─── Types ──────────────────────────────────────────────────────────────────
 
 interface CalendarPost {
@@ -634,7 +636,11 @@ export function PostCalendar() {
                           const colorClass =
                             STATUS_COLORS[p.status] ?? STATUS_COLORS.SCHEDULED;
                           const time = format(new Date(p.scheduledAt), "h:mmaaa");
-                          const label = p.description?.trim() || "Untitled";
+                          // Same derivation the List view uses, so the two
+                          // never disagree about the same post. A row with a
+                          // filename but no caption read "Untitled" here while
+                          // the List named it — see lib/planner/post-title.ts.
+                          const label = derivePostTitle(p);
                           return (
                             <div
                               key={p.id}

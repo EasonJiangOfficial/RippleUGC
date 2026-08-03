@@ -1,31 +1,39 @@
 /**
- * /campaigns route — thin redirect contract (UI cleanup batch 2).
+ * /campaigns route contract.
  *
- * The campaigns page body moved into components/campaigns/CampaignsPageContent
- * (rendered by the Auto Poster's Campaigns tab); the /campaigns index route
- * must ONLY redirect to /posts/create?tab=campaigns. Deep links are preserved:
- * /campaigns/join, /campaigns/new and /campaigns/[id] are separate routes that
- * must keep existing untouched.
+ * This route was briefly a thin redirect into `/posts/create?tab=campaigns`.
+ * The Auto Poster redesign cut that tab — §4 keeps only `New video` and
+ * `Planner`, because "Campaigns / Accounts are two DIFFERENT OBJECTS" and
+ * putting them beside two views of the same posts "teaches the user nothing
+ * about how the product is shaped".
+ *
+ * So the route renders `CampaignsPageContent` directly again. The assertion
+ * flipped rather than being deleted: a redirect here would now dangle, and
+ * that is the regression this guards.
+ *
+ * Deep links are preserved either way: /campaigns/join, /campaigns/new and
+ * /campaigns/[id] are separate routes.
  */
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 
-describe("/campaigns is a thin redirect to the Auto Poster's Campaigns tab", () => {
-  it("redirects to /posts/create?tab=campaigns", async () => {
-    const { default: CampaignsPage } = await import("@/app/campaigns/page");
-    // next/navigation redirect() throws NEXT_REDIRECT; the digest carries the
-    // target URL — that IS the redirect happening.
-    let caught: unknown;
-    try {
-      CampaignsPage();
-    } catch (e) {
-      caught = e;
-    }
-    expect(caught).toBeTruthy();
-    expect(String((caught as { digest?: string })?.digest)).toContain(
-      "/posts/create?tab=campaigns",
-    );
+describe("/campaigns renders the campaigns page, it does not redirect", () => {
+  it("does not redirect into the Auto Poster", () => {
+    // Strip comments first: the file's own doc comment explains the history
+    // ("this was briefly a redirect to ?tab=campaigns"), and prose about a
+    // retired behaviour is not that behaviour.
+    const code = readFileSync(join(__dirname, "..", "page.tsx"), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "");
+    expect(code).not.toMatch(/redirect\(/);
+    expect(code).not.toMatch(/tab=campaigns/);
+  });
+
+  it("renders CampaignsPageContent", () => {
+    const source = readFileSync(join(__dirname, "..", "page.tsx"), "utf8");
+    expect(source).toMatch(/CampaignsPageContent/);
+    expect(source).toMatch(/@\/components\/campaigns\/CampaignsPageContent/);
   });
 
   it("deep-link routes still exist as separate pages (join / new / [id])", () => {

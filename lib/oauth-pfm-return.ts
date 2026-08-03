@@ -19,6 +19,10 @@ import { NextResponse, type NextRequest } from "next/server";
 import type { Platform } from "@prisma/client";
 import { resolvePfmInstagramConnectionType } from "@/lib/providers/pfm-instagram-connection";
 import {
+  ACCOUNTS_SURFACE_PATH,
+  ACCOUNTS_SURFACE_PATHNAME,
+} from "@/lib/accounts-surface";
+import {
   OAUTH_TRANSPORT_PARAM,
   normalizeTransport,
   type OAuthTransport,
@@ -50,7 +54,9 @@ export interface PfmReturn {
  * Allow-list a wizard return destination. UNLIKE {@link safePfmReturnUrl}
  * (which permits ANY relative path and only blocks open-redirect vectors),
  * this restricts the target to the EXACT paths the account-level connect flow
- * is allowed to resume into — today `/accounts` and `/campaigns/join`. Any
+ * is allowed to resume into — today the accounts surface
+ * ({@link ACCOUNTS_SURFACE_PATHNAME}, i.e. `/posts/create`) and
+ * `/campaigns/join`. Any
  * other value (including a valid but off-list in-app path) resolves to null so
  * the caller falls back to the default return, and every open-redirect shape
  * (`//evil.com`, `https://…`, `@evil.com`, backslash tricks) is rejected.
@@ -74,8 +80,19 @@ export function safeWizardReturnUrl(
     return null;
   }
   // Match ONLY the path against the allow-list; keep query/fragment intact.
+  //
+  // ⚠️ The accounts entry is the PATHNAME (`/posts/create`), NOT the full
+  // ACCOUNTS_SURFACE_PATH (`/posts/create?accounts=1`) — this set is compared
+  // against `path`, which has already had its query stripped. Getting that
+  // wrong makes this return null for the very target the OAuth routes now
+  // send, the caller falls back to its default, and BOTH the tests and the
+  // type-checker stay green while a reviewer connecting from inside the join
+  // wizard silently lands on the wrong page.
   const path = trimmed.split(/[?#]/, 1)[0];
-  const ALLOWED_PATHS = new Set(["/accounts", "/campaigns/join"]);
+  const ALLOWED_PATHS = new Set([
+    ACCOUNTS_SURFACE_PATHNAME,
+    "/campaigns/join",
+  ]);
   return ALLOWED_PATHS.has(path) ? trimmed : null;
 }
 
@@ -377,7 +394,7 @@ export function pfmAccountChoiceInterstitial(
 
 /** Relative in-app paths only — blocks open-redirect via @evil.com style values. */
 export function safePfmReturnUrl(raw: string | null | undefined): string {
-  if (!raw) return "/accounts";
+  if (!raw) return ACCOUNTS_SURFACE_PATH;
   const trimmed = raw.trim();
   if (
     !trimmed.startsWith("/") ||
@@ -386,7 +403,7 @@ export function safePfmReturnUrl(raw: string | null | undefined): string {
     trimmed.includes("@") ||
     trimmed.includes("\\")
   ) {
-    return "/accounts";
+    return ACCOUNTS_SURFACE_PATH;
   }
   return trimmed;
 }
@@ -443,7 +460,7 @@ export interface PfmCallbackParams {
  * callback (isSuccess=false) — NEVER the raw upstream `error` text, which is
  * PFM-controlled prose that must never be echoed verbatim into a redirect URL
  * or a postMessage payload. Threaded onto the failure redirect (`&detail=`)
- * and the `popupCloseOrRedirect` payload so app/accounts/page.tsx and
+ * and the `popupCloseOrRedirect` payload so components/accounts/AccountsContent.tsx and
  * JoinStepConnect.tsx can render specific, platform-aware copy instead of the
  * bare "post_for_me_failed" slug.
  *

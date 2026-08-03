@@ -50,6 +50,7 @@ vi.mock("@/lib/oauth-pfm-pending-attach", () => ({
 }));
 
 import { GET } from "@/app/api/oauth/post-for-me/callback/route";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 const ORIGINAL_NEXTAUTH_URL = process.env.NEXTAUTH_URL;
 
@@ -84,7 +85,7 @@ describe("post-for-me/callback platform signal", () => {
     mockParsePfmCallbackParams.mockReturnValue({
       platformParam: cookiePlatform,
       campaignIdRaw: "c1",
-      returnUrlBase: "/accounts",
+      returnUrlBase: ACCOUNTS_SURFACE_PATH,
       providerAccountIds: [],
       isExplicitFailure: false,
       providerError: null,
@@ -100,7 +101,7 @@ describe("post-for-me/callback platform signal", () => {
     mockParsePfmCallbackParams.mockReturnValue({
       platformParam: "INSTAGRAM",
       campaignIdRaw: "c1",
-      returnUrlBase: "/accounts",
+      returnUrlBase: ACCOUNTS_SURFACE_PATH,
       providerAccountIds: [],
       isExplicitFailure: false,
       providerError: null,
@@ -115,7 +116,7 @@ describe("post-for-me/callback platform signal", () => {
     mockParsePfmCallbackParams.mockReturnValue({
       platformParam: "INSTAGRAM",
       campaignIdRaw: "c1",
-      returnUrlBase: "/accounts",
+      returnUrlBase: ACCOUNTS_SURFACE_PATH,
       providerAccountIds: [],
       isExplicitFailure: false,
       providerError: null,
@@ -131,7 +132,7 @@ describe("post-for-me/callback bound-elsewhere threading (Finding 1)", () => {
     mockParsePfmCallbackParams.mockReturnValue({
       platformParam: "INSTAGRAM",
       campaignIdRaw: "c1",
-      returnUrlBase: "/accounts",
+      returnUrlBase: ACCOUNTS_SURFACE_PATH,
       providerAccountIds: [],
       isExplicitFailure: false,
       providerError: null,
@@ -211,7 +212,7 @@ describe("post-for-me/callback P2-2 — failures route to returnUrlBase", () => 
     expect(body).toContain(
       "https://app.example.com/campaigns/join?master=m1&error=post_for_me_failed",
     );
-    expect(body).not.toContain("/accounts?error=");
+    expect(body).not.toContain(`${ACCOUNTS_SURFACE_PATH}&error=`);
   });
 
   it("wrong-platform failure returns to the WIZARD (with error), not /accounts", async () => {
@@ -235,21 +236,21 @@ describe("post-for-me/callback P2-2 — failures route to returnUrlBase", () => 
       "https://app.example.com/campaigns/join?master=m1&error=wrong_platform",
     );
     expect(body).toContain('"success":false');
-    expect(body).not.toContain("/accounts?error=");
+    expect(body).not.toContain(`${ACCOUNTS_SURFACE_PATH}&error=`);
   });
 
   it("BACKWARD-COMPAT: with the default /accounts base, failures still land on /accounts?error", async () => {
     mockParsePfmCallbackParams.mockReturnValue({
       platformParam: "INSTAGRAM",
       campaignIdRaw: null,
-      returnUrlBase: "/accounts",
+      returnUrlBase: ACCOUNTS_SURFACE_PATH,
       providerAccountIds: [],
       isExplicitFailure: true,
       providerError: null,
     });
     const body = await invoke();
     expect(body).toContain(
-      "https://app.example.com/accounts?error=post_for_me_failed",
+      `https://app.example.com${ACCOUNTS_SURFACE_PATH}&error=post_for_me_failed`,
     );
   });
 });
@@ -269,7 +270,7 @@ describe("post-for-me/callback S4 — server-side account-scope derivation", () 
     mockParsePfmCallbackParams.mockReturnValue({
       platformParam: platform,
       campaignIdRaw: "c1",
-      returnUrlBase: "/accounts",
+      returnUrlBase: ACCOUNTS_SURFACE_PATH,
       providerAccountIds: [],
       isExplicitFailure: false,
       providerError: null,
@@ -348,7 +349,7 @@ describe("post-for-me/callback S4 — server-side account-scope derivation", () 
     mockParsePfmCallbackParams.mockReturnValue({
       platformParam: "INSTAGRAM",
       campaignIdRaw: "c1",
-      returnUrlBase: "/accounts",
+      returnUrlBase: ACCOUNTS_SURFACE_PATH,
       providerAccountIds: ["explicit-1"],
       isExplicitFailure: false,
       providerError: null,
@@ -380,7 +381,7 @@ describe("post-for-me/callback S4 Finding 1 — derived-marker fail-safe", () =>
     mockParsePfmCallbackParams.mockReturnValue({
       platformParam: platform,
       campaignIdRaw: "c1",
-      returnUrlBase: "/accounts",
+      returnUrlBase: ACCOUNTS_SURFACE_PATH,
       providerAccountIds: [],
       isExplicitFailure: false,
       providerError: null,
@@ -431,7 +432,7 @@ describe("post-for-me/callback S4 Finding 1 — derived-marker fail-safe", () =>
     mockParsePfmCallbackParams.mockReturnValue({
       platformParam: "INSTAGRAM",
       campaignIdRaw: "c1",
-      returnUrlBase: "/accounts",
+      returnUrlBase: ACCOUNTS_SURFACE_PATH,
       providerAccountIds: ["explicit-yt-id"],
       isExplicitFailure: false,
       providerError: null,
@@ -501,7 +502,7 @@ describe("post-for-me/callback — H1 failure observability + detail slug", () =
     mockParsePfmCallbackParams.mockReturnValue({
       platformParam: "FACEBOOK",
       campaignIdRaw: null,
-      returnUrlBase: "/accounts",
+      returnUrlBase: ACCOUNTS_SURFACE_PATH,
       providerAccountIds: ["sa_1", "sa_2"],
       isExplicitFailure: true,
       providerError: "No valid accounts found",
@@ -532,7 +533,7 @@ describe("post-for-me/callback — H1 failure observability + detail slug", () =
     mockParsePfmCallbackParams.mockReturnValue({
       platformParam: "FACEBOOK",
       campaignIdRaw: null,
-      returnUrlBase: "/accounts",
+      returnUrlBase: ACCOUNTS_SURFACE_PATH,
       providerAccountIds: [],
       isExplicitFailure: true,
       providerError: "No valid accounts found",
@@ -551,7 +552,7 @@ describe("post-for-me/callback — H1 failure observability + detail slug", () =
     mockParsePfmCallbackParams.mockReturnValue({
       platformParam: "INSTAGRAM",
       campaignIdRaw: null,
-      returnUrlBase: "/accounts",
+      returnUrlBase: ACCOUNTS_SURFACE_PATH,
       providerAccountIds: [],
       isExplicitFailure: true,
       providerError: "No code provided",
@@ -567,7 +568,7 @@ describe("post-for-me/callback — H1 failure observability + detail slug", () =
     mockParsePfmCallbackParams.mockReturnValue({
       platformParam: "INSTAGRAM",
       campaignIdRaw: null,
-      returnUrlBase: "/accounts",
+      returnUrlBase: ACCOUNTS_SURFACE_PATH,
       providerAccountIds: [],
       isExplicitFailure: true,
       providerError: "Some unrelated upstream prose",
@@ -593,7 +594,7 @@ describe("post-for-me/callback — H3 catch-branch axios status+body logging", (
     mockParsePfmCallbackParams.mockReturnValue({
       platformParam: "INSTAGRAM",
       campaignIdRaw: "c1",
-      returnUrlBase: "/accounts",
+      returnUrlBase: ACCOUNTS_SURFACE_PATH,
       providerAccountIds: [],
       isExplicitFailure: false,
       providerError: null,
@@ -686,7 +687,7 @@ describe("post-for-me/callback — session absent degrades gracefully (no bare 4
     mockParsePfmCallbackParams.mockReturnValue({
       platformParam: "INSTAGRAM",
       campaignIdRaw: "camp_9",
-      returnUrlBase: "/accounts",
+      returnUrlBase: ACCOUNTS_SURFACE_PATH,
       providerAccountIds: [],
       isExplicitFailure: false,
       providerError: null,

@@ -33,8 +33,10 @@ test.describe('Security — Unauthenticated access', () => {
     await expectRedirectToLogin(page, '/posts');
   });
 
-  test('accessing /accounts without auth redirects to login', async ({ page }) => {
-    await expectRedirectToLogin(page, '/accounts');
+  test('accessing the accounts surface without auth redirects to login', async ({ page }) => {
+    // /accounts the ROUTE is gone; its surface is a modal on the Auto
+    // Poster, so this now guards that page's auth wall instead.
+    await expectRedirectToLogin(page, '/posts/create?accounts=1');
   });
 
   test('accessing /campaigns without auth redirects to login', async ({ page }) => {
