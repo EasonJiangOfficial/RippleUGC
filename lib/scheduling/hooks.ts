@@ -15,6 +15,7 @@
  */
 import { isCreditMeteredPlan } from "@/lib/credits/plans";
 import { debitCredits, debitCreditsInTx, type DebitRefusalReason } from "@/lib/credits/debit";
+import { refundCredits } from "@/lib/credits/refund";
 import { loadEffectivePlan } from "@/lib/credits/effective-plan";
 import type { ScheduleIntent, ScheduleOrigin } from "./types";
 
@@ -395,6 +396,87 @@ export async function recordScheduledPostsCreated(
         message: debit.message,
       });
     }
+  }
+}
+
+/**
+ * Give the POST credit back when the post could not be placed on ANY rail.
+ *
+ * ═══ THE HOLE THIS CLOSES ══════════════════════════════════════════════════
+ * `recordScheduledPostPublishable` is called FIRST in `enqueueScheduledPublish`,
+ * and point 2 of its docblock argues that is safe because "the post is left
+ * exactly as unpublishable as it already was". That argument is airtight for a
+ * REFUSAL — the throw happens before any write. It does NOT cover the opposite
+ * order of events: the charge SUCCEEDS and commits (no `tx` is passed at the
+ * enqueue seam, so `debitCredits` opens and commits its own transaction), and
+ * then something downstream throws.
+ *
+ * Everything after that line can throw: `resolvePublishDestination` (a read),
+ * the `publishJobId` update, `postQueue.add` (Redis/BullMQ down), the reminder,
+ * `afterEnqueue`, and — on the PRO/MAX rail — the Sheet write. At that point
+ * the creator has paid for a post that is not on the queue and not in the Sheet.
+ *
+ * ⚠️ WHY THE OVERDUE SWEEP IS NOT THE ANSWER. On the PUBLISH_QUEUE rail it very
+ * nearly is: `recoverOverdueScheduledPosts` re-enqueues SCHEDULED rows with a
+ * video and targets, so a failed `postQueue.add` heals itself once the row goes
+ * overdue and the one credit buys a (late) post. But that sweep filters on
+ * `NOT_HANDED_OFF_WHERE`, and `handOffToExternalSheet` marks the row
+ * `SHEET_PENDING` BEFORE it writes the Sheet — deliberately, so a half-done
+ * hand-off can never be double-posted. So when the Sheet write fails the row is
+ * marked, therefore invisible to every sweep, AND absent from the Sheet,
+ * therefore invisible to staff. It is stranded permanently. That rail is the
+ * PRO/MAX rail, and PRO/MAX are exactly the credit-metered plans — so the one
+ * unrecoverable path is the only one anybody is charged for.
+ *
+ * ═══ WHY A REFUND AND NOT A ROLLBACK ═══════════════════════════════════════
+ * The callers deliberately treat an enqueue failure as non-fatal and KEEP the
+ * row ("post was created — queue/warmup failures are non-fatal"), so there is
+ * no transaction left to unwind by the time we get here. A compensating refund
+ * is the only correct instrument, and it is the one the module already
+ * documents: `refundCredits` against `SCHEDULED_POST_REF_TYPE` + the post id,
+ * whose per-reference bound (Σ REFUND ≤ Σ DEBIT for that pair) makes a double
+ * give-back arithmetically impossible even if this runs twice.
+ *
+ * NEVER THROWS. A refund failure must not replace the original scheduling error
+ * — that error is what the caller logs and what a human debugs. A lost refund
+ * is recoverable from the ledger; a swallowed root cause is not.
+ */
+export async function refundUnplaceableScheduledPost(
+  intent: ScheduleIntent,
+  postId: string,
+): Promise<void> {
+  try {
+    // Mirror the charge's own gates EXACTLY — anything the charge skipped was
+    // never billed, and refunding it would mint credits from nothing.
+    if (!intent.hasVideo) return;
+    const plan =
+      intent.plan ?? (await loadEffectivePlan(intent.userId, intent.tx ?? undefined));
+    if (plan === null || !isCreditMeteredPlan(plan)) return;
+
+    const result = await refundCredits({
+      userId: intent.userId,
+      refType: SCHEDULED_POST_REF_TYPE,
+      refId: postId,
+      // Distinct from the DEBIT's key (that one is claimed on the ledger), but
+      // still a pure function of the post id, so a retry is a no-op duplicate.
+      idempotencyKey: `${scheduledPostChargeKey(postId)}:unplaceable-refund`,
+      memo: `Refund: post could not be placed on any publish rail (${intent.origin})`,
+    });
+
+    if (result.ok && result.refundedCredits > 0 && !result.duplicate) {
+      console.warn(
+        `[scheduling] refunded ${result.refundedCredits} credit(s) for post ${postId} ` +
+          `(${intent.origin}) — it was charged but reached neither the publish queue nor the Sheet`,
+      );
+    }
+  } catch (refundErr) {
+    // Loud, because the ledger and the world have now disagreed and only a
+    // human can settle it. Still swallowed — see the docblock.
+    console.error(
+      `[scheduling] FAILED to refund the POST credit for ${postId} after a scheduling failure. ` +
+        `The creator has been charged for a post that was never placed:`,
+      refundErr,
+    );
   }
 }
 

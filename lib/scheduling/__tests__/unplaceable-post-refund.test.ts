@@ -1,0 +1,251 @@
+/**
+ * CHARGED BUT NEVER PLACED — the compensating refund in `enqueueScheduledPublish`.
+ *
+ * ═══ THE DEFECT THIS PINS ══════════════════════════════════════════════════
+ * `recordScheduledPostPublishable` is called FIRST in `enqueueScheduledPublish`,
+ * and that ordering is deliberate: it is the last moment a post is still
+ * unpublishable, so a REFUSAL leaves the row untouched. That argument covers the
+ * charge failing. It does not cover the charge SUCCEEDING and something after it
+ * throwing.
+ *
+ * No `tx` is passed at this seam, so `debitCredits` opens and commits its own
+ * transaction. From that instant the credit is spent. Then any of
+ * `resolvePublishDestination`, the `publishJobId` update, `postQueue.add`, the
+ * reminder, `afterEnqueue`, or the Sheet write can throw — and every caller
+ * treats an enqueue failure as NON-FATAL, keeping the row and returning success
+ * to the creator ("post was created — queue/warmup failures are non-fatal").
+ *
+ * ═══ WHY THE OVERDUE SWEEP IS NOT A DEFENCE ════════════════════════════════
+ * On the PUBLISH_QUEUE rail it nearly is: `recoverOverdueScheduledPosts`
+ * re-enqueues SCHEDULED rows that have a video and targets, so a dead
+ * `postQueue.add` heals once the row goes overdue.
+ *
+ * But that sweep filters on `NOT_HANDED_OFF_WHERE`, and `handOffToExternalSheet`
+ * marks the row SHEET_PENDING BEFORE writing the Sheet (deliberately — the
+ * reverse order risks a post that a human AND the worker both publish). So a
+ * failed Sheet write leaves a row that is marked (invisible to every sweep) and
+ * absent from the Sheet (invisible to staff). Permanently stranded.
+ *
+ * That rail is the PRO/MAX rail. PRO/MAX are exactly the credit-metered plans.
+ * The one unrecoverable path is the only one anybody is billed on — which is
+ * why the Sheet case is the first test below.
+ */
+import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
+
+const holder = vi.hoisted(() => ({ current: null as unknown }));
+vi.mock("@/lib/prisma", () => ({
+  prisma: new Proxy(
+    {},
+    { get: (_t, prop) => (holder.current as Record<string, unknown>)[prop as string] },
+  ),
+}));
+
+const queue = vi.hoisted(() => ({ add: vi.fn(), enqueuePostReminder: vi.fn() }));
+vi.mock("@/lib/queue", () => ({
+  postQueue: { add: queue.add },
+  enqueuePostReminder: queue.enqueuePostReminder,
+}));
+
+const dest = vi.hoisted(() => ({
+  resolve: vi.fn<() => "PUBLISH_QUEUE" | "EXTERNAL_SHEET">(() => "PUBLISH_QUEUE"),
+}));
+vi.mock("../destination", () => ({
+  resolvePublishDestination: async () => dest.resolve(),
+}));
+
+const sheet = vi.hoisted(() => ({
+  write: vi.fn<() => Promise<unknown>>(async () => ({ ok: true, updatedRange: "A1" })),
+}));
+vi.mock("@/lib/sheets/handoff-writer", () => ({
+  writeScheduledPostToHandoffSheet: () => sheet.write(),
+}));
+
+import { createFakePrisma } from "@/lib/credits/__tests__/fake-prisma";
+
+const fp = createFakePrisma();
+const scheduledPost = { update: vi.fn(async () => ({})) };
+holder.current = new Proxy(
+  {},
+  {
+    get: (_t, prop) =>
+      prop === "scheduledPost"
+        ? scheduledPost
+        : (fp.client as unknown as Record<string, unknown>)[prop as string],
+  },
+);
+
+import { grantCycleCredits } from "@/lib/credits/cycle";
+import { enqueueScheduledPublish } from "../enqueue";
+import { SCHEDULED_POST_REF_TYPE } from "../hooks";
+import type { ScheduleIntent } from "../types";
+
+const USER = "u_creator";
+const POST = "post_1";
+const AT = new Date("2026-08-01T14:00:00.000Z");
+
+function intent(over: Partial<ScheduleIntent> = {}): ScheduleIntent {
+  return {
+    origin: "CREATOR_API",
+    userId: USER,
+    campaignId: null,
+    hasVideo: true,
+    hasTargets: true,
+    willPublish: true,
+    plan: "PRO",
+    ...over,
+  };
+}
+
+const balance = async () =>
+  (await fp.client.creditAccount.findUnique({ where: { userId: USER } }))?.balanceCredits ?? null;
+
+const entriesOfType = (type: string) =>
+  [...fp.ledgerEntries.values()].filter((e) => e.type === type);
+
+const BOOM = new Error("rail unavailable");
+
+beforeEach(() => {
+  fp.reset();
+  vi.clearAllMocks();
+  dest.resolve.mockReturnValue("PUBLISH_QUEUE");
+  sheet.write.mockImplementation(async () => ({ ok: true, updatedRange: "A1" }));
+  scheduledPost.update.mockImplementation(async () => ({}));
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("a post that reaches NEITHER rail is not billed", () => {
+  it("SHEET RAIL: a failed Sheet write gives the credit back", async () => {
+    // ⚠️ THE MUTATION SENTINEL. Delete the try/catch around the rails in
+    // enqueue.ts and this is 99 — the PRO creator paid for a post that is
+    // marked SHEET_PENDING (so no sweep will touch it) and never reached the
+    // Sheet (so no human will either).
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+    dest.resolve.mockReturnValue("EXTERNAL_SHEET");
+    sheet.write.mockRejectedValue(BOOM);
+
+    await expect(
+      enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() }),
+    ).rejects.toThrow(BOOM);
+
+    expect(await balance()).toBe(100);
+  });
+
+  it("QUEUE RAIL: a dead postQueue.add gives the credit back too", async () => {
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+    queue.add.mockRejectedValue(BOOM);
+
+    await expect(
+      enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() }),
+    ).rejects.toThrow(BOOM);
+
+    expect(await balance()).toBe(100);
+  });
+
+  it("a failure in afterEnqueue refunds as well", async () => {
+    // afterEnqueue carries the VA warm-up tail. It runs after the job is on the
+    // queue, so this one IS sweep-recoverable — but the refund is keyed on the
+    // post id, so a later re-enqueue re-charges and the creator still pays
+    // exactly once for a post that publishes.
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+
+    await expect(
+      enqueueScheduledPublish({
+        postId: POST,
+        scheduledAt: AT,
+        intent: intent(),
+        afterEnqueue: async () => {
+          throw BOOM;
+        },
+      }),
+    ).rejects.toThrow(BOOM);
+
+    expect(await balance()).toBe(100);
+  });
+
+  it("the ORIGINAL error propagates unchanged — the refund never masks it", async () => {
+    // Every caller's catch logs this error. Replacing it with a refund failure
+    // would erase the root cause a human needs.
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+    dest.resolve.mockImplementation(() => {
+      throw BOOM;
+    });
+
+    await expect(
+      enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() }),
+    ).rejects.toBe(BOOM);
+  });
+
+  it("the give-back is posted as a REFUND against the post, not a fresh grant", async () => {
+    // Bounded by refType+refId so Σ REFUND can never exceed Σ DEBIT for this
+    // post. A grant would have no such bound.
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+    queue.add.mockRejectedValue(BOOM);
+
+    await expect(
+      enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() }),
+    ).rejects.toThrow(BOOM);
+
+    const refunds = entriesOfType("REFUND");
+    expect(refunds.length).toBe(1);
+    expect(refunds[0].refType).toBe(SCHEDULED_POST_REF_TYPE);
+    expect(refunds[0].refId).toBe(POST);
+    expect(refunds[0].amountCredits).toBe(1);
+  });
+});
+
+describe("the refund cannot mint credits", () => {
+  it("a NON-metered plan was never charged, so nothing is given back", async () => {
+    // LITE/FREE/ADMIN are outside the credit system (spec Q8). Refunding here
+    // would create credits against a debit that never happened.
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+    queue.add.mockRejectedValue(BOOM);
+
+    await expect(
+      enqueueScheduledPublish({
+        postId: POST,
+        scheduledAt: AT,
+        intent: intent({ plan: "LITE" }),
+      }),
+    ).rejects.toThrow(BOOM);
+
+    expect(await balance()).toBe(100);
+    expect(entriesOfType("REFUND").length).toBe(0);
+  });
+
+  it("a videoless row was free, so nothing is given back", async () => {
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+    queue.add.mockRejectedValue(BOOM);
+
+    await expect(
+      enqueueScheduledPublish({
+        postId: POST,
+        scheduledAt: AT,
+        intent: intent({ hasVideo: false }),
+      }),
+    ).rejects.toThrow(BOOM);
+
+    expect(await balance()).toBe(100);
+    expect(entriesOfType("REFUND").length).toBe(0);
+  });
+
+  it("retrying a failing enqueue never refunds more than the one credit taken", async () => {
+    // Charge -> fail -> refund, five times over. The per-reference bound is what
+    // holds this at parity; without it a flapping queue would pay the creator.
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+    queue.add.mockRejectedValue(BOOM);
+
+    for (let i = 0; i < 5; i += 1) {
+      await expect(
+        enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() }),
+      ).rejects.toThrow(BOOM);
+    }
+
+    expect(await balance()).toBe(100);
+    const refunded = entriesOfType("REFUND").reduce((n, e) => n + e.amountCredits, 0);
+    const debited = -entriesOfType("DEBIT").reduce((n, e) => n + e.amountCredits, 0);
+    expect(refunded).toBe(debited);
+  });
+});

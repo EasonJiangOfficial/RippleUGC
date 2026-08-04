@@ -53,7 +53,10 @@ import type { PublishJobData } from "@/lib/queue";
 import { writeScheduledPostToHandoffSheet } from "@/lib/sheets/handoff-writer";
 import type { HandoffFailureKind } from "@/lib/sheets/handoff-writer";
 import { resolvePublishDestination } from "./destination";
-import { recordScheduledPostPublishable } from "./hooks";
+import {
+  recordScheduledPostPublishable,
+  refundUnplaceableScheduledPost,
+} from "./hooks";
 import type { ScheduleIntent } from "./types";
 
 /** What was actually enqueued. Returned so callers/tests can assert on it. */
@@ -177,43 +180,55 @@ export async function enqueueScheduledPublish(
   // that create-and-then-enqueue pay exactly one credit in total.
   await recordScheduledPostPublishable(intent, postId);
 
-  // ⛳ Destination seam (see ./destination.ts) — LIVE as of Ripple V2. This is
-  // the ONE consumer of the Q4 tier predicate; PRO/MAX resolve to
-  // EXTERNAL_SHEET, LITE/FREE/ADMIN to PUBLISH_QUEUE.
-  const destination = await resolvePublishDestination(intent);
-  if (destination === "EXTERNAL_SHEET") {
-    return handOffToExternalSheet({ postId, scheduledAt, afterEnqueue });
+  // ⛳ THE CHARGE ABOVE HAS COMMITTED. Everything below can still throw, and the
+  // callers treat an enqueue failure as NON-FATAL (they keep the row and return
+  // success), so without this guard a creator pays for a post that reached
+  // neither rail. See `refundUnplaceableScheduledPost` for why the overdue
+  // sweep does not cover the Sheet rail — the one rail PRO/MAX are billed on.
+  try {
+    // ⛳ Destination seam (see ./destination.ts) — LIVE as of Ripple V2. This is
+    // the ONE consumer of the Q4 tier predicate; PRO/MAX resolve to
+    // EXTERNAL_SHEET, LITE/FREE/ADMIN to PUBLISH_QUEUE.
+    const destination = await resolvePublishDestination(intent);
+    if (destination === "EXTERNAL_SHEET") {
+      return await handOffToExternalSheet({ postId, scheduledAt, afterEnqueue });
+    }
+
+    // Versioned job id. This is what makes a stale delayed job harmless: the
+    // worker compares `job.id` against the row's stored `publishJobId` and
+    // aborts on a mismatch.
+    const jobId = `post-${postId}-${Date.now()}`;
+    await prisma.scheduledPost.update({
+      where: { id: postId },
+      data: { publishJobId: jobId },
+    });
+
+    const delayMs = Math.max(0, scheduledAt.getTime() - Date.now());
+    await postQueue.add(
+      "publish-post",
+      { scheduledPostId: postId } satisfies PublishJobData,
+      { delay: delayMs, jobId },
+    );
+
+    // Warm-up reminder ~5 min before go-live (no-ops if the post is sooner than
+    // that). NOT wrapped in `.catch` — see the module docblock.
+    await enqueuePostReminder(postId, scheduledAt);
+
+    const job: EnqueuedPublishJob = {
+      postId,
+      jobId,
+      scheduledAt,
+      delayMs,
+      destination: "PUBLISH_QUEUE",
+    };
+    if (afterEnqueue) await afterEnqueue(job);
+    return job;
+  } catch (err) {
+    // Compensate, then rethrow UNCHANGED so every existing caller's catch sees
+    // exactly the error it saw before. The refund never throws.
+    await refundUnplaceableScheduledPost(intent, postId);
+    throw err;
   }
-
-  // Versioned job id. This is what makes a stale delayed job harmless: the
-  // worker compares `job.id` against the row's stored `publishJobId` and
-  // aborts on a mismatch.
-  const jobId = `post-${postId}-${Date.now()}`;
-  await prisma.scheduledPost.update({
-    where: { id: postId },
-    data: { publishJobId: jobId },
-  });
-
-  const delayMs = Math.max(0, scheduledAt.getTime() - Date.now());
-  await postQueue.add(
-    "publish-post",
-    { scheduledPostId: postId } satisfies PublishJobData,
-    { delay: delayMs, jobId },
-  );
-
-  // Warm-up reminder ~5 min before go-live (no-ops if the post is sooner than
-  // that). NOT wrapped in `.catch` — see the module docblock.
-  await enqueuePostReminder(postId, scheduledAt);
-
-  const job: EnqueuedPublishJob = {
-    postId,
-    jobId,
-    scheduledAt,
-    delayMs,
-    destination: "PUBLISH_QUEUE",
-  };
-  if (afterEnqueue) await afterEnqueue(job);
-  return job;
 }
 
 /**
