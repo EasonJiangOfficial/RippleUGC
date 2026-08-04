@@ -489,11 +489,25 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
           <Interference className="dl-rings-slow" />
         </div>
         <div className="dl-shell" style={{ position: "relative", padding: "28px 20px 56px" }}>
+          {/* Both the eyebrow and the INACTIVE theme toggle are 11px micro on a
+              grained fill — the two the first plating pass missed, because it
+              plated the blocks that looked like body copy instead of measuring.
+              The eyebrow gets its own plate; the toggle group gets one below
+              (its active button already had a fill, which is why only "Night"
+              showed up in the audit). */}
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
-            <span className="dl-micro" style={{ color: "var(--dl-loud-muted)" }}>
+            <span
+              className="dl-micro dl-degrain"
+              style={{ color: "var(--dl-loud-muted)", padding: "5px 9px" }}
+            >
               RIPPLE — VISUAL LANGUAGE V2
             </span>
-            <div style={{ display: "flex", gap: 1, border: "1px solid var(--dl-loud-hairline)" }} role="group" aria-label="Theme">
+            <div
+              className="dl-degrain"
+              style={{ display: "flex", gap: 1, border: "1px solid var(--dl-loud-hairline)" }}
+              role="group"
+              aria-label="Theme"
+            >
               {(["light", "dark"] as const).map((t) => (
                 <button
                   key={t}
