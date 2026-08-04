@@ -42,6 +42,7 @@ import {
   Zap,
 } from "lucide-react";
 import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
+import { adminPlanBadgeClass, adminPlanCycleTitle } from "@/lib/admin/plan-cycle";
 import {
   StatCard,
   chartTooltipStyle,
@@ -778,9 +779,9 @@ export default function AdminStatsTab({
                           onClick={() => onTogglePlan(u.id, u.plan)}
                           disabled={togglingPlanId === u.id}
                           className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
-                            u.plan === "ADMIN" ? "bg-red-500/20 text-red-300" : u.plan === "MAX" ? "bg-blue-500/20 text-blue-400" : u.plan === "PRO" ? "bg-amber-500/20 text-amber-300" : "bg-zinc-500/20 text-themed-muted"
+                            adminPlanBadgeClass(u.plan)
                           }`}
-                          title={`Plan (billing tier). Click to cycle: ${u.plan} → ${u.plan === "FREE" ? "PRO" : u.plan === "PRO" ? "ADMIN" : "FREE"}`}
+                          title={adminPlanCycleTitle(u.plan)}
                         >
                           {togglingPlanId === u.id ? "..." : u.plan}
                         </button>

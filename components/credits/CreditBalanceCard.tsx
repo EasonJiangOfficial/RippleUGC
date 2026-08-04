@@ -146,6 +146,34 @@ export function CreditBalanceCard({
     );
   }
 
+  // ── ADMIN — UNMETERED BECAUSE IT IS NEVER CHARGED ────────────────────────
+  // The opposite of the Q8 case below: not "this tier is outside the product"
+  // but "this account cannot run out". Rendered so an admin walking the funnel
+  // can see the credit surface instead of a blank space, WITHOUT inventing a
+  // number — there is no balance to show and no top-up to sell.
+  if (balance && !balance.metered && "unlimited" in balance) {
+    return (
+      <section
+        className={cn("glass-panel rounded-2xl border border-themed p-5", className)}
+        data-testid="credit-balance-card"
+        aria-label="Hyper Credits balance"
+      >
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-500/15">
+            <Coins className="h-5 w-5 text-blue-500" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-lg font-semibold text-themed">Unlimited credits</p>
+            <p className="mt-0.5 text-sm text-themed-muted">
+              Admin accounts are never charged, so posting and editing here
+              never spend credits.
+            </p>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
   // ── OWNER SPEC Q8 — LITE IS OUTSIDE THE CREDIT SYSTEM. RENDER NOTHING. ────
   // Not a zero, not a disabled state, not an upsell: a creator who is not
   // metered on credits must never be shown a credit.

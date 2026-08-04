@@ -832,6 +832,11 @@ export async function getPlanStatus(userId: string) {
     // derives from, so the client never re-derives (and risks drifting from)
     // the rule.
     creditMetered: isCreditMeteredPlan(plan),
+    // ADMIN is unmetered because it is never charged (see
+    // app/api/credits/balance/route.ts). Surfaced separately from
+    // `creditMetered` so the create page can mount the credit card for an
+    // admin without ever treating them as metered.
+    creditUnlimited: plan === "ADMIN",
     trialUser,
     trialDecisionMade: user.trialDecisionMade,
     needsDecision,
@@ -897,6 +902,12 @@ export function impersonationViewPlanStatus() {
     // real getPlanStatus field rather than hand-picking `true`, so a future
     // change to which plans meter credits can't silently diverge here.
     creditMetered: isCreditMeteredPlan(plan),
+    // Always false here, and not derived from `plan`: this view is pinned to
+    // MAX, so an ADMIN check would be statically dead. A leader viewing as a
+    // creator is rendering the CREATOR's world — showing "unlimited credits"
+    // because the viewer happens to be an admin would misrepresent the account
+    // being looked at.
+    creditUnlimited: false,
     // A leader "viewing as" a creator is never themselves on the VA fulfilment
     // roster — the view is read-only (middleware blocks non-GET), so failing
     // closed to the unmanaged rendering path (e.g. hiding the Drive READY-folder

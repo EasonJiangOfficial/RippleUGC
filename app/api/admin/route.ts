@@ -436,7 +436,7 @@ const updateUserSchema = z.object({
   // exists in the Postgres enum as a tombstone, so this z.enum is what stops an
   // operator writing a plan the app no longer models — a request carrying
   // "ULTRA" now 400s instead of resurrecting the tier one row at a time.
-  plan: z.enum(["FREE", "PRO", "MAX", "ADMIN"]).optional(),
+  plan: z.enum(["FREE", "LITE", "PRO", "MAX", "ADMIN"]).optional(),
   // adminRole is a separate field from `plan`: it controls /admin access AND
   // the posting-gate bypass in canPostForUser(). Flipping plan does NOT
   // change adminRole. Self-demotion is allowed (we don't block the caller
@@ -518,7 +518,7 @@ async function patchHandler(req: NextRequest) {
       updateData.stripeSubscriptionId = null;
       updateData.stripePriceId = null;
       updateData.planExpiresAt = null;
-    } else if (plan === "PRO" || plan === "MAX" || plan === "ADMIN") {
+    } else if (plan === "LITE" || plan === "PRO" || plan === "MAX" || plan === "ADMIN") {
       // Mark as admin-override so syncPlanFromStripe doesn't downgrade.
       updateData.stripeSubscriptionId = ADMIN_OVERRIDE_SUBSCRIPTION_ID;
     }

@@ -40,6 +40,7 @@ import AdminUltraTab from "./components/AdminUltraTab";
 import AdminEditorsTab from "./components/AdminEditorsTab";
 import { AdminNav, type AdminNavItem } from "./components/AdminNav";
 import { useAdminTab } from "@/lib/hooks/useAdminTab";
+import { nextAdminPlan } from "@/lib/admin/plan-cycle";
 import {
   readAdminApiResponse,
   describeAdminApiError,
@@ -407,18 +408,19 @@ export default function AdminPage() {
   // ─── Toggle plan ──────────────────────────────────────────────────────────
 
   const handleTogglePlan = async (userId: string, currentPlan: string) => {
-    // FREE → PRO → MAX → ADMIN → FREE. MAX was previously skipped, so admins
-    // could never set a user to MAX (the API already accepts it).
-    // Unknown plans ABORT instead of the old destructive ?? "FREE" fallback —
-    // one stray click on a paid tier must never silently downgrade (and cancel a
-    // real Stripe sub).
+    // The cycle (and the tooltip that describes it) now live in ONE place —
+    // lib/admin/plan-cycle.ts. They used to be separate literals here and in
+    // AdminManageTab, and they drifted: this handler already cycled through MAX
+    // while the badge still promised the old pre-MAX order.
     //
-    // ULTRA sat between MAX and ADMIN until spec Q17 deleted it. It is NOT a key
-    // here any more, which means a legacy ULTRA row (none exist in production)
-    // hits the unknown-plan ABORT rather than being cycled — the safe direction,
-    // and the admin PATCH would reject the write anyway.
-    const planCycle: Record<string, string> = { FREE: "PRO", PRO: "MAX", MAX: "ADMIN", ADMIN: "FREE" };
-    const newPlan = planCycle[currentPlan];
+    // LITE (Ripple V2's entry paid tier) is now in the cycle. It was reachable
+    // by no admin control at all before — absent from the cycle, from the PATCH
+    // route's enum, and from every badge colour map.
+    //
+    // Unknown plans still ABORT rather than falling back to FREE: one stray
+    // click on a legacy row (e.g. a surviving ULTRA, deleted by spec Q17) must
+    // never silently downgrade a paying customer and cancel their Stripe sub.
+    const newPlan = nextAdminPlan(currentPlan);
     if (!newPlan) {
       alert(`Unknown plan "${currentPlan}" — not cycling.`);
       return;

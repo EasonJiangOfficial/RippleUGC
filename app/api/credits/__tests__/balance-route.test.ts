@@ -64,7 +64,11 @@ async function call() {
 }
 
 describe("OWNER SPEC Q8 — a non-metered plan gets NO numbers", () => {
-  it.each(["LITE", "FREE", "ADMIN", "ULTRA"] as const)(
+  // ADMIN is excluded here and asserted separately below: it is still
+  // `metered: false` and still carries no number, but it now also carries
+  // `unlimited: true` so the credit surface is visible to an admin walking the
+  // funnel. LITE/FREE/ULTRA keep the exact two-key shape.
+  it.each(["LITE", "FREE", "ULTRA"] as const)(
     "%s receives { metered: false } and no numeric field whatsoever",
     async (plan) => {
       session.plan = plan;
@@ -77,6 +81,29 @@ describe("OWNER SPEC Q8 — a non-metered plan gets NO numbers", () => {
       expect(JSON.stringify(body)).not.toMatch(/\d/);
     },
   );
+
+  it("ADMIN is unmetered AND flagged unlimited — still with no number", () => {
+    // The distinction that matters: LITE is outside the credit system because
+    // its tier does not buy credits; ADMIN is outside it because it is never
+    // charged. Collapsing them (the old shared assertion) meant an admin saw a
+    // blank space where the credit surface should be, which made the funnel
+    // untestable from an admin login.
+    //
+    // ⚠️ The Q8 guarantee is UNCHANGED and still enforced below: `unlimited` is
+    // a boolean, so the payload still contains no digit. A future
+    // `balanceCredits: Infinity` would serialise to `null`, and a literal
+    // number would trip the same regex — either way this test catches it.
+    return (async () => {
+      session.plan = "ADMIN";
+      const { status, body } = await call();
+
+      expect(status).toBe(200);
+      expect(body.metered).toBe(false);
+      expect(body.unlimited).toBe(true);
+      expect(Object.keys(body).sort()).toEqual(["metered", "plan", "unlimited"]);
+      expect(JSON.stringify(body)).not.toMatch(/\d/);
+    })();
+  });
 
   it.each(["LITE", "FREE", "ADMIN", "ULTRA"] as const)(
     "%s never READS a credit balance — the query is inside the metered branch",

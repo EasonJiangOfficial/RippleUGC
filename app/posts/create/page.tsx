@@ -191,12 +191,14 @@ function AutoPosterPageInner() {
   // on `getPlanStatus` as `creditMetered`) — PRO/MAX show the credit balance
   // card instead of the legacy daily-quota meter; LITE/FREE keep the meter.
   const [creditMetered, setCreditMetered] = useState(false);
+  const [creditUnlimited, setCreditUnlimited] = useState(false);
   useEffect(() => {
     fetch("/api/user/plan")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.uploads) setUploadLimit(data.uploads);
         setCreditMetered(Boolean(data?.creditMetered));
+        setCreditUnlimited(Boolean(data?.creditUnlimited));
       })
       .catch(() => {});
   }, []);
@@ -412,7 +414,7 @@ function AutoPosterPageInner() {
           not only when Schedule is pressed. Credit-metered (PRO/MAX) only;
           skipping the mount for LITE/FREE also spares them the
           /api/credits/balance request. */}
-      {creditMetered && (
+      {(creditMetered || creditUnlimited) && (
         <CreditBalanceCard
           className="max-w-md"
           onBuyCredits={async () => {

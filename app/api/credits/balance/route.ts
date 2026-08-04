@@ -48,6 +48,19 @@ export const LOW_BALANCE_THRESHOLD_CREDITS = 5;
 export type CreditBalanceResponse =
   /** Owner spec Q8 — outside the credit system. No numbers, on purpose. */
   | { metered: false; plan: string }
+  /**
+   * ADMIN — also outside the credit system, but for the opposite reason: not
+   * "this tier does not buy credits" (LITE) but "this account is never
+   * charged". `debitCreditsInTx` returns NOT_CREDIT_METERED for ADMIN before
+   * any balance is read, so an admin already could not be blocked; what was
+   * missing was any way to SEE that, which made the credit funnel untestable
+   * from an admin login.
+   *
+   * ⚠️ Still carries NO numeric field, so the Q8 guarantee above is untouched:
+   * a client cannot render a figure it was never sent. "Unlimited" is a word,
+   * not a balance, and there is deliberately no `balanceCredits: Infinity`.
+   */
+  | { metered: false; unlimited: true; plan: string }
   | {
       metered: true;
       plan: string;
@@ -72,6 +85,17 @@ export async function GET(): Promise<NextResponse> {
   if (error) return error;
 
   if (!isCreditMeteredPlan(plan)) {
+    // ADMIN is unmetered because it is never charged, not because its tier is
+    // outside the product. Say so, so the funnel is visible to an admin
+    // walking it. Checked BEFORE the generic branch — ADMIN also fails
+    // `isCreditMeteredPlan`, so the order is what distinguishes them.
+    if (plan === "ADMIN") {
+      return NextResponse.json({
+        metered: false,
+        unlimited: true,
+        plan,
+      } satisfies CreditBalanceResponse);
+    }
     return NextResponse.json({ metered: false, plan } satisfies CreditBalanceResponse);
   }
 
