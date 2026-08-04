@@ -44,6 +44,11 @@ import {
   markStripeEventLedgerProcessed,
 } from "@/lib/stripe/event-ledger";
 import { syncConnectedPayoutAccountFromStripe } from "@/lib/stripe/connect-account";
+import { grantCreditsOnPlanActivation } from "@/lib/credits/activation";
+import {
+  creditTopupFromCheckoutSession,
+  isCreditTopupSession,
+} from "@/lib/stripe/credit-topup";
 import { recordConversion } from "@/lib/referral/attribution";
 import { isFirstPaidInvoiceForUser } from "@/lib/referral/conversion";
 import { handleReferralTransferWebhook } from "@/lib/referral/withdraw";
@@ -273,6 +278,42 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
       trialDecisionMade: true,
     },
   });
+
+  // ═══ HYPER CREDITS — GRANT ON THE DAY THEY PAY, NOT THE NEXT MORNING ════
+  // Until this call the ONLY grant caller was the 03:00 cron, so a creator who
+  // subscribed at 03:05 had a ZERO balance — and credits gate scheduling — for
+  // ~24h. `grantCreditsOnPlanActivation` is idempotent per (user, billing
+  // period) via CreditCycleEvent's unique triple, so this webhook replaying,
+  // a `customer.subscription.updated` storm, and tonight's cron all collapse
+  // onto one allotment. See lib/credits/activation.ts.
+  //
+  // BEST-EFFORT ON PURPOSE: the plan write above already committed. Failing the
+  // webhook here would make Stripe redeliver an activation that has ALREADY
+  // been applied, and the nightly cron re-grants the same (user, cycle)
+  // idempotently anyway — so a grant failure costs a day, while failing the
+  // activation costs the subscription. Alerted, never silent.
+  try {
+    await grantCreditsOnPlanActivation(user.id);
+  } catch (creditErr) {
+    console.error(
+      "[stripe/webhook] at-activation credit grant failed (non-fatal):",
+      creditErr,
+    );
+    try {
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+        code: ALERT_CODES.CREDIT_ACTIVATION_GRANT_FAILED,
+        message: `At-activation credit grant failed for user ${user.id}: ${creditErr instanceof Error ? creditErr.message : String(creditErr)}`,
+        error: creditErr,
+        entityType: "user",
+        entityId: user.id,
+        context: { customerId, subscriptionId: subscription.id, plan },
+      });
+    } catch {
+      // A failed ALERT must not fail an activation that already committed.
+    }
+  }
 
   // Re-upgrade auto-restore: if a previous downgrade soft-archived campaigns,
   // un-archive the most-recently-dropped ones up to the headroom this (higher)
@@ -858,6 +899,14 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
         break;
       }
 
+      // Hyper Credits top-up — one-time payment (mode: "payment"). Idempotent
+      // on the SESSION id, not this event id, so the unpaid-then-settled pair
+      // (completed + async_payment_succeeded) credits exactly once.
+      if (isCreditTopupSession(session)) {
+        await creditTopupFromCheckoutSession(session);
+        break;
+      }
+
       if (session.mode !== "subscription" || !session.customer) break;
       const subscription = await stripe.subscriptions.retrieve(
         session.subscription as string,
@@ -893,6 +942,15 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
         session.metadata?.kind === "portfolio"
       ) {
         await handlePortfolioPayment(session);
+        break;
+      }
+
+      // The settling half of an async credit-pack payment. Its sibling above
+      // already ran for this SAME session (payment_status !== "paid", so it
+      // credited nothing); the shared session-scoped idempotency key is what
+      // makes running both safe.
+      if (isCreditTopupSession(session)) {
+        await creditTopupFromCheckoutSession(session);
         break;
       }
 

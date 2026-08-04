@@ -123,6 +123,8 @@ export const ALERT_SOURCES = {
   // API routes — only the ones we actively wrap with withRouteAlerts
   API_STRIPE_WEBHOOK: "api/stripe/webhook",
   API_STRIPE_CHECKOUT: "api/stripe/checkout",
+  /** Hyper Credits top-up purchase (app/api/credits/topup). */
+  API_CREDITS_TOPUP: "api/credits/topup",
   API_OAUTH_INSTAGRAM: "api/oauth/instagram/callback",
   API_OAUTH_TIKTOK: "api/oauth/tiktok/callback",
   API_OAUTH_YOUTUBE: "api/oauth/youtube/callback",
@@ -557,6 +559,14 @@ export const ALERT_CODES = {
   // Stripe checkout
   STRIPE_CHECKOUT_FAILED: "STRIPE_CHECKOUT_FAILED",
   STRIPE_CHECKOUT_PRICE_NOT_CONFIGURED: "STRIPE_CHECKOUT_PRICE_NOT_CONFIGURED",
+  // Hyper Credits — money paths that must never fail silently.
+  // The at-activation grant threw. The plan activation itself already
+  // committed, so the creator is subscribed with no credits until the nightly
+  // cron re-grants the same (user, cycle) idempotently. Degraded, not lost.
+  CREDIT_ACTIVATION_GRANT_FAILED: "CREDIT_ACTIVATION_GRANT_FAILED",
+  // A creator PAID for a credit pack and was not credited. Always CRITICAL —
+  // it needs a hand-posted ADJUSTMENT, not a retry.
+  CREDIT_TOPUP_UNCREDITED: "CREDIT_TOPUP_UNCREDITED",
   // PFM / external providers
   PROVIDER_HTTP_ERROR: "PROVIDER_HTTP_ERROR",
   PROVIDER_AUTH_ERROR: "PROVIDER_AUTH_ERROR",

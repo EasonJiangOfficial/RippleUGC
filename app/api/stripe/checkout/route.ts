@@ -17,6 +17,7 @@ import { stripe, PLANS, planForPriceId } from "@/lib/stripe";
 import { getOrCreateStripeCustomer } from "@/lib/stripe-customer";
 import { isRealStripeSubscriptionId } from "@/lib/plan";
 import { recordAlert } from "@/lib/alerts/record";
+import { grantCreditsOnPlanActivation } from "@/lib/credits/activation";
 import { applyReferralDiscountToCheckoutSessionParams } from "@/lib/referral/checkout-discount";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
@@ -225,6 +226,37 @@ export async function POST(req: NextRequest) {
             trialDecisionMade: true,
           },
         });
+
+        // HYPER CREDITS — this is the IN-PLACE upgrade path, and it redirects
+        // straight to /dashboard. The `customer.subscription.updated` webhook
+        // grants too (activatePro), but it lands asynchronously and this user
+        // is already looking at the app; the grant is idempotent per
+        // (user, billing period), so calling it twice costs nothing. A PRO→MAX
+        // upgrade inside a cycle is topped up to MAX's allotment here — see
+        // lib/credits/activation.ts. Best-effort: the plan write is committed
+        // and the nightly cron re-grants, so a failure must not 502 an upgrade.
+        try {
+          await grantCreditsOnPlanActivation(user.id);
+        } catch (creditErr) {
+          console.error(
+            "[stripe/checkout] at-upgrade credit grant failed (non-fatal):",
+            creditErr,
+          );
+          try {
+            await recordAlert({
+              severity: "ERROR",
+              source: ALERT_SOURCES.API_STRIPE_CHECKOUT,
+              code: ALERT_CODES.CREDIT_ACTIVATION_GRANT_FAILED,
+              message: `At-upgrade credit grant failed for user ${user.id}: ${creditErr instanceof Error ? creditErr.message : String(creditErr)}`,
+              error: creditErr,
+              entityType: "user",
+              entityId: user.id,
+              context: { plan: updatedPlan, priceId: updatedPriceId },
+            });
+          } catch {
+            // A failed ALERT must not 502 an upgrade that already committed.
+          }
+        }
 
         return NextResponse.json({
           url: `${process.env.NEXTAUTH_URL}/dashboard?upgraded=true`,

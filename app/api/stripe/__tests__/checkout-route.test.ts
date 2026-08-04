@@ -66,6 +66,15 @@ vi.mock("@/lib/alerts/record", () => ({
   recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
 }));
 
+// HYPER CREDITS: the in-place upgrade path grants immediately rather than
+// leaving the creator to wait for the webhook or the 03:00 cron. Mocked here so
+// this stays a route test; the grant's own idempotency is proved in
+// lib/credits/__tests__/activation.test.ts.
+const mockGrantCredits = vi.fn(async (..._a: unknown[]) => ({}));
+vi.mock("@/lib/credits/activation", () => ({
+  grantCreditsOnPlanActivation: (...args: unknown[]) => mockGrantCredits(...args),
+}));
+
 import { POST } from "../checkout/route";
 import { ALERT_CODES } from "@/lib/alerts/registry";
 
@@ -142,6 +151,39 @@ describe("POST /api/stripe/checkout", () => {
       }),
     });
     expect(body.url).toBe("http://localhost:3000/dashboard?upgraded=true");
+    // The upgrade lands the creator on /dashboard immediately, so the credits
+    // must be there immediately too — not one webhook (or one night) later.
+    expect(mockGrantCredits).toHaveBeenCalledWith("u1");
+  });
+
+  it("still 200s the upgrade when the credit grant throws (the plan write already committed)", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "pro@example.com",
+      name: "Pro User",
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_1",
+    });
+    mockSubscriptionRetrieve.mockResolvedValue({
+      id: "sub_1",
+      status: "active",
+      items: { data: [{ id: "si_1", price: { id: "price_pro_month" } }] },
+    });
+    mockSubscriptionUpdate.mockResolvedValue({
+      id: "sub_1",
+      cancel_at: null,
+      items: { data: [{ id: "si_1", price: { id: "price_max_month" } }] },
+    });
+    mockGrantCredits.mockRejectedValueOnce(new Error("ledger unavailable"));
+
+    const res = await POST(req({ tier: "MAX", interval: "monthly" }));
+
+    expect(res.status).toBe(200);
+    expect(mockUserUpdate).toHaveBeenCalledTimes(1);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ code: ALERT_CODES.CREDIT_ACTIVATION_GRANT_FAILED }),
+    );
   });
 
   it("passes the SAME idempotencyKey for two calls within the same time bucket (double-submit protection)", async () => {

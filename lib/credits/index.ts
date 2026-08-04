@@ -128,7 +128,16 @@ export {
   type BillingAnchorUser,
 } from "./billing-cycle";
 
-// ─── THE DRIVER — the engine's only caller (worker cron). GRANTS ONLY. ─────
+// ─── GRANT AT ACTIVATION — the day-one grant (Stripe activation / upgrade) ─
+// The cron is no longer the only grant caller. Read lib/credits/activation.ts
+// before adding a second activation site: the anti-double-grant argument lives
+// there, and credits roll over so an over-grant is permanent.
+export {
+  grantCreditsOnPlanActivation,
+  type PlanActivationGrantResult,
+} from "./activation";
+
+// ─── THE DRIVER — the cron caller. GRANTS ONLY. ────────────────────────────
 export {
   CREDIT_CYCLE_CONCURRENCY,
   CREDIT_CYCLE_MAX_USERS,

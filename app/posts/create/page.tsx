@@ -63,6 +63,7 @@ import {
   type UploadLimit,
 } from "@/lib/planner/upload-counter";
 import { CreditBalanceCard } from "@/components/credits/CreditBalanceCard";
+import { startCreditTopup } from "@/components/credits/start-topup";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { CreatorEditorRoster } from "@/components/editor/CreatorEditorRoster";
 import { CreatorWorkspaceHub } from "@/components/creator/CreatorWorkspaceHub";
@@ -1017,7 +1018,15 @@ function CreatePostPageInner() {
           the card self-gates to nothing for LITE/FREE via its own
           /api/credits/balance fetch, but we still skip mounting it there so a
           LITE creator on this page never pays for that request. */}
-      {creditMetered && <CreditBalanceCard className="max-w-md" />}
+      {creditMetered && (
+        <CreditBalanceCard
+          className="max-w-md"
+          onBuyCredits={async () => {
+            const res = await startCreditTopup();
+            if (!res.ok) toast.error(res.error);
+          }}
+        />
+      )}
 
       {/* Assign Staff modal — the editors roster (read-only; editors/VAs are
           assigned by brand/community leaders, not picked here). No creator-

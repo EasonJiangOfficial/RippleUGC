@@ -25,8 +25,9 @@
  * `filename`, or `kind` of any ingredient.
  */
 import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { startCreditTopup } from "@/components/credits/start-topup";
+import { useToast } from "@/lib/toast-context";
 import {
   EditRequestBoard,
   type CampaignDto,
@@ -43,7 +44,7 @@ interface BoardResponse {
 }
 
 export default function EditingPage() {
-  const router = useRouter();
+  const toast = useToast();
   const [data, setData] = useState<BoardResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -211,7 +212,13 @@ export default function EditingPage() {
       onSubmit={submit}
       onWithdraw={withdraw}
       onAddToPlanner={addToPlanner}
-      onBuyCredits={() => router.push("/pricing")}
+      /* /pricing sells SUBSCRIPTIONS — it could never add credits to a creator
+         who is already on PRO/MAX, which is the only creator who ever sees this
+         button. Straight to the credit-pack Checkout instead. */
+      onBuyCredits={async () => {
+        const res = await startCreditTopup();
+        if (!res.ok) toast.error(res.error);
+      }}
     />
   );
 }
