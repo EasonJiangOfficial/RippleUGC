@@ -36,6 +36,9 @@ import path from "path";
  * inlining that body into the page is precisely what this guard exists to
  * catch.
  */
+// Wave 1 (2026-08-04) removed VideoUploadSection, BatchDriveModal and PostPlanner
+// from this list because the FILES were deleted as dead code — a deleted file
+// satisfies "no longer imports GlassCard" trivially, and readFileSync ENOENTs.
 const MIGRATED_FILES = [
   // UI cleanup batch 2: app/campaigns/page.tsx became a thin redirect; its
   // migrated body (the surface this wave actually edited) now lives in
@@ -55,11 +58,8 @@ const MIGRATED_FILES = [
   "components/campaigns/wizard/StepReview.tsx",
   "components/posts/PostTranscriptCard.tsx",
   "components/posts/PerformanceGraph.tsx",
-  "components/posts/VideoUploadSection.tsx",
   "components/posts/PostPlannerTable.tsx",
   "components/posts/PlannerViewerBoard.tsx",
-  "components/posts/BatchDriveModal.tsx",
-  "components/posts/PostPlanner.tsx",
   "components/posts/PostCalendar.tsx",
   "components/posts/PostCommentThread.tsx",
   // Auto Poster redesign — the page's card-bearing bodies moved into these,

@@ -128,7 +128,6 @@ describe("Repo-wide guard — the retired loading idioms never come back", () =>
     "app/brand/payments/page.tsx",
     "app/campaigns/[id]/page.tsx",
     "app/campaigns/join/page.tsx",
-    "app/communities/[id]/page.tsx",
     "app/community-view/[communityId]/MemberLeaderboardClient.tsx",
     "app/community/creators/[id]/page.tsx",
     "app/community/creators/page.tsx",

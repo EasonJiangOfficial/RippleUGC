@@ -193,10 +193,18 @@ describe("CommunityCreatorsPage · connected-account chips collapse", () => {
     });
     fireEvent.click(toggle);
 
+    // ⚠️ findBy*, not a synchronous read. The click's state update is not
+    // guaranteed to have flushed by the time fireEvent returns, so
+    // `expect(toggle.getAttribute("aria-expanded")).toBe("true")` on the next
+    // line was a race: it passed on most orderings and failed on others. Wave 1
+    // deleted a test FILE, which reshuffled the run order and made it fail —
+    // the deletion did not break this, it only exposed it. React was already
+    // warning about the unwrapped update in the same run.
+    const flipped = await screen.findByRole("button", {
+      name: /hide connected accounts for alice/i,
+    });
+    expect(flipped).toBe(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(
-      screen.getByRole("button", { name: /hide connected accounts for alice/i }),
-    ).toBe(toggle);
 
     for (const handle of [
       "@ig1", "@ig2", "@ig3", "@ig4", "@ig5",
