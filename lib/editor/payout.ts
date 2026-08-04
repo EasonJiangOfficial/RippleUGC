@@ -29,6 +29,24 @@
  * `PLATFORM_WISE_*` / `PLATFORM_PAYPAL_*`) — the same entry points the escrow
  * disbursement router uses for a platform-funded send. No third rail is built.
  *
+ * ═══ WHO CALLS THIS — AND WHY NOTHING CALLS IT AUTOMATICALLY ═══════════════
+ * ONE caller: the admin-only `POST /api/admin/editor-earnings` (surfaced by the
+ * "Editor earnings" section of the admin Editors tab). A human picks an earning
+ * and supplies the destination.
+ *
+ * There is deliberately NO automatic trigger — not at delivery, not on a cron —
+ * and that is a data problem, not an omission of effort: this function takes the
+ * destination as an ARGUMENT because nowhere in the schema stores an editor's
+ * payout details, and where they live is entangled with the unresolved 1099 /
+ * tax-residency question below (spec Q13: "Owner/counsel decision — flag, do not
+ * implement a guess"). An automatic payer would therefore have to invent that
+ * store, and would be sending Ripple's own money to a self-asserted address with
+ * no human ever looking. ⚠️ CONSEQUENCE, STATED PLAINLY: turning
+ * `EDITOR_PAYOUT_ENABLED` on does not, by itself, pay anybody — an admin must
+ * also act. The flag remains NECESSARY for money to move (nothing else can move
+ * it); it is not SUFFICIENT. Wiring an automatic trigger is a follow-up that
+ * needs the owner's destination-storage decision first.
+ *
  * ═══ THE ORDER OF THE GATES IS DELIBERATE ══════════════════════════════════
  * flag → row state → idempotency → destination → credentials → provider.
  * The flag is FIRST and is checked before anything is read, so a disabled

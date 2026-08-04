@@ -4,7 +4,7 @@
  * Owner spec Q12.4, verbatim: "the creator and also the editor should get
  * notified when they get videos and stuff and when the editing is done."
  *
- * Four messages, in-app only:
+ * Five messages, in-app only:
  *   1. EDITOR_REQUEST_AVAILABLE — fanned out to every editor in scope when a
  *      request enters the pool (and again when the Q14 sweep re-offers one).
  *   2. EDITOR_REQUEST_CLAIMED   — to the editor who WON the claim race. This is
@@ -13,6 +13,11 @@
  *      the two of them actually got the job.
  *   3. EDIT_REQUEST_DELIVERED   — to the creator, "your edit is ready".
  *   4. EDIT_REQUEST_CANCELLED   — to the creator, on either Q14 timeout.
+ *   5. EDIT_REQUEST_RETURNED_TO_POOL — to the creator, when an abandoned claim
+ *      puts their job back in the pool instead of cancelling it (owner decision
+ *      2026-08-03). ⚠️ The type string is FREE-FORM (`Notification.type` is a
+ *      String column with no enum and no UI switch — the inbox renders
+ *      title/body/linkUrl generically), so adding one needs no migration.
  *
  * ═══ EMAIL IS OUT OF SCOPE THIS WAVE — AND THAT IS ENFORCED, NOT ASSUMED ═══
  * Every call below passes `skipEmail: true`. `createNotification`'s DEFAULT is
