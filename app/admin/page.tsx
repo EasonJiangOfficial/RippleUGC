@@ -40,7 +40,7 @@ import AdminUltraTab from "./components/AdminUltraTab";
 import AdminEditorsTab from "./components/AdminEditorsTab";
 import { AdminNav, type AdminNavItem } from "./components/AdminNav";
 import { useAdminTab } from "@/lib/hooks/useAdminTab";
-import { nextAdminPlan } from "@/lib/admin/plan-cycle";
+import { nextAdminPlan } from "@/app/admin/plan-cycle";
 import {
   readAdminApiResponse,
   describeAdminApiError,

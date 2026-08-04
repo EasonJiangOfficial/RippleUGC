@@ -42,7 +42,7 @@ import {
   Zap,
 } from "lucide-react";
 import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
-import { adminPlanBadgeClass, adminPlanCycleTitle } from "@/lib/admin/plan-cycle";
+import { adminPlanBadgeClass, adminPlanCycleTitle } from "@/app/admin/plan-cycle";
 import {
   StatCard,
   chartTooltipStyle,

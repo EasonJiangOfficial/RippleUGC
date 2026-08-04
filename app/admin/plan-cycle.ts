@@ -20,6 +20,16 @@
  * ⚠️ LITE IS A PAID TIER BUT IS **NOT** CREDIT-METERED (owner spec Q8). It
  * keeps the legacy plan-quota path. Do not infer metering from "paid".
  *
+ * ═══ WHY THIS FILE IS UNDER app/ AND NOT lib/ ════════════════════════════
+ * `adminPlanBadgeClass` returns Tailwind CLASS LITERALS, and tailwind.config.ts
+ * scans only `./app/**` and `./components/**`. In lib/ the scanner never sees
+ * these strings, so the utilities are purged and the badge renders unstyled —
+ * which is exactly what happened: LITE came out as plain black text with no
+ * pill while every other tier kept its background, because the other tiers'
+ * class strings happen to appear in scanned files elsewhere. That coincidence
+ * is not a guarantee. The config's own `safelist` comment records the same trap
+ * from a previous incident. Caught by visual verification, not by tsc or tests.
+ *
  * ═══ ORDER ═══════════════════════════════════════════════════════════════
  * Ascending by entitlement, so a click always moves "up" until it wraps at
  * ADMIN. That makes an accidental click cost an UPGRADE rather than a

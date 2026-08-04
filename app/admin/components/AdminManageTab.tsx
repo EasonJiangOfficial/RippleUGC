@@ -12,7 +12,7 @@ import CreateOrgCard from "./CreateOrgCard";
 import { AdminInHouseStaffCard } from "./AdminInHouseStaffCard";
 import { AdminStaffAssignmentsCard } from "./AdminStaffAssignmentsCard";
 import type { CreateOrgForm } from "./createOrgForm";
-import { adminPlanBadgeClass, adminPlanCycleTitle } from "@/lib/admin/plan-cycle";
+import { adminPlanBadgeClass, adminPlanCycleTitle } from "@/app/admin/plan-cycle";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
 
