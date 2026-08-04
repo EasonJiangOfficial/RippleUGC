@@ -131,11 +131,20 @@ async function seedRecordedEarning(): Promise<{
  * would model neither idempotency nor distinctness.
  */
 const transferIds = new Map<string, number>();
+/**
+ * One entry per transfer the provider ACTUALLY CREATED (a Map insertion), as
+ * opposed to per call received. A retry that collapses onto an existing
+ * transfer appends nothing. This list is the only thing in the fixture that can
+ * answer "did money move twice", and asserting on it is what stops the
+ * concurrency test below from passing vacuously.
+ */
+const mintedTransfersFor: string[] = [];
 function transferIdFor(paymentId: string): number {
   const existing = transferIds.get(paymentId);
   if (existing !== undefined) return existing;
   const minted = 555000 + transferIds.size + 1;
   transferIds.set(paymentId, minted);
+  mintedTransfersFor.push(paymentId);
   return minted;
 }
 
@@ -202,15 +211,55 @@ describe("one delivered job is paid at most once (real Postgres)", () => {
       sendEditorPayout(earningId, DESTINATION, ENABLED),
       sendEditorPayout(earningId, DESTINATION, ENABLED),
     ]);
-    expect(a.ok || b.ok).toBe(true);
 
-    // Whatever the interleaving, BOTH sends addressed the provider with the
-    // SAME `paymentId` — the earning id. That is what makes the provider
-    // itself collapse them (deterministic customerTransactionId / sender_batch_id),
-    // and it is the property that keeps money from moving twice.
-    for (const call of rails.wise.mock.calls) {
-      expect((call[1] as { paymentId: string }).paymentId).toBe(earningId);
+    // ⚠️ NON-VACUITY FIRST. `sendEditorPayout` refuses for a dozen reasons that
+    // have nothing to do with racing (flag off, credentials missing, wrong
+    // status). Every assertion below is satisfied by a run in which the provider
+    // was never contacted at all, so the count is checked BEFORE anything is
+    // concluded from it — the same fail-closed discipline the visual auditors use.
+    const calls = rails.wise.mock.calls.map((c) => c[1] as { paymentId: string });
+    expect(calls.length).toBeGreaterThan(0);
+
+    // Both callers must have got a real answer, and any that succeeded must
+    // agree on the reference. `a.ok || b.ok` (what this used to assert) is true
+    // even when BOTH sides double-pay, which is the exact failure being tested.
+    const succeeded = [a, b].filter((r) => r.ok);
+    expect(succeeded.length).toBeGreaterThan(0);
+    for (const r of succeeded) {
+      if (!r.ok) throw new Error("unreachable");
+      expect(r.providerPayoutId).toBe(String(transferIdFor(earningId)));
     }
+
+    // Whatever the interleaving, EVERY send addressed the provider with the
+    // SAME `paymentId` — the earning id.
+    for (const call of calls) expect(call.paymentId).toBe(earningId);
+
+    // ⚠️ THE MONEY ASSERTION. The line above only proves the calls were
+    // labelled alike; this proves the provider created ONE transfer, which is
+    // what "paid at most once" actually means. Make `paymentId` per-attempt in
+    // lib/editor/payout.ts (a uuid, a timestamp, an attempt counter) and this
+    // goes to 2 — two real transfers, money out twice. Verified by mutation.
+    expect(mintedTransfersFor.filter((id) => id === earningId)).toHaveLength(1);
+
+    // ═══ WHAT THIS TEST STILL CANNOT PROVE — READ BEFORE TRUSTING IT ════════
+    // The CAS in payout.ts (`where: { status: RECORDED, payoutProviderId: null }`)
+    // is NOT covered here, and cannot be. `sendEditorPayout` sends to the
+    // provider and only THEN writes, so under a real race both callers can pass
+    // the ALREADY_PAID guard, both call the rail, and both attempt the write.
+    // Because the provider reference is a pure function of the earning id, the
+    // loser's write would set byte-identical values — so deleting the CAS
+    // entirely leaves this file green (confirmed by mutation, 2026-08-03).
+    //
+    // That is not a gap in the assertions; it is unobservable by construction.
+    // The CAS earns its keep as defence-in-depth for the day the anchor stops
+    // being deterministic, which is exactly the mutation the assertion above
+    // does catch. Proving the CAS itself needs a different instrument (a write
+    // barrier or an advisory lock the test can hold), not another expectation.
+    //
+    // Related, and deliberately NOT asserted because it is a live design
+    // question rather than settled behaviour: `updateMany`'s count is
+    // discarded, so the losing caller returns ok:true having written nothing.
+    // Money still moves exactly once; the admin UI is what gets misinformed.
 
     const rows = await prisma.editorEarning.findMany({
       where: { id: earningId },
