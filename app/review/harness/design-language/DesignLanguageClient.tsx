@@ -128,12 +128,34 @@ const CSS = `
 
 /* -- texture: grain lives ONLY on loud fills ----------------------- */
 .dl-loud-surface { position: relative; background: var(--dl-loud); color: var(--dl-loud-text); overflow: hidden; }
+/*
+ * Grain sits BEHIND content, never on top of it.
+ *
+ * This was a real bug, not a nicety: an absolutely-positioned ::after with no
+ * z-index paints ABOVE in-flow siblings, so the noise tile was landing on the
+ * glyphs rather than the fill. At 8% overlay on a ~15px lede that is precisely
+ * the "unreadable, misreads as a dirty screen" failure this spec's own texture
+ * rule names — and the spec page was demonstrating it while forbidding it.
+ */
 .dl-grain::after {
   content: ""; position: absolute; inset: 0; pointer-events: none;
+  z-index: 0;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
   background-size: 140px 140px;
   opacity: 0.08; mix-blend-mode: overlay;
 }
+.dl-loud-surface > * { position: relative; z-index: 1; }
+/*
+ * Occlude the grain behind sub-display copy.
+ *
+ * The rule is "never under text blocks smaller than display sizes". Fixing the
+ * stacking above already restores legibility, but the rule is written as an
+ * absolute and the page has to be able to be read literally — an implementer
+ * copying this file should not find grain under 15px text anywhere in it. A
+ * solid plate in the surface's own fill colour is invisible as a shape and
+ * removes the texture exactly where the rule says it must not be.
+ */
+.dl-degrain { background: var(--dl-loud); }
 
 /* -- buttons: hard-edged, one pigment ------------------------------ */
 .dl-btn {
@@ -245,9 +267,22 @@ const CSS = `
 .dl-spacebar { background: var(--dl-accent); width: 24px; }
 .dl-root.dark .dl-spacebar { background: var(--dl-link); }
 
-/* -- motif --------------------------------------------------------- */
-.dl-rings-slow { animation: dl-drift 14s cubic-bezier(0.4, 0, 0.6, 1) infinite alternate; transform-origin: center; }
-@keyframes dl-drift { from { transform: scale(1); } to { transform: scale(1.06); } }
+/* -- motif ---------------------------------------------------------
+ *
+ * STATIC. This class previously ran "dl-drift 14s infinite alternate" — a
+ * (NB: no backticks anywhere in this block — the whole stylesheet is a JS
+ * template literal, so one backtick in a comment ends it and 500s the page.)
+ * permanent, slow scale on the masthead ring field. It was guarded for
+ * reduced-motion, so it was not an accessibility failure; it was a rule
+ * failure, and a louder one. The motion section of this spec says, in its own
+ * words: "Motion is an event, never an ambience... no infinite loops outside
+ * the loader." A 14-second breathing background is the definition of ambience,
+ * and the page asserting the rule was the page breaking it.
+ *
+ * The field reads better still, too: interference is a frozen diagram of a
+ * moment, not a thing that idles.
+ */
+.dl-rings-slow { transform-origin: center; }
 
 /* -- kill list ----------------------------------------------------- */
 .dl-killgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1px; background: var(--dl-hairline); border: 1px solid var(--dl-hairline); }
@@ -490,11 +525,18 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
             <div style={{ width: 120, height: 120, background: "#002FA7", flexShrink: 0, display: "flex", alignItems: "flex-end", padding: 10 }}>
               <span className="dl-micro" style={{ color: "#FFFFFF" }}>IKB<br />#002FA7</span>
             </div>
-            <p className="dl-body" style={{ maxWidth: 460, margin: 0, color: "var(--dl-loud-muted)" }}>
+            {/* `dl-degrain`: this paragraph is sub-display copy sitting on a
+                grained fill, which the texture rule forbids. The plate keeps
+                the sentence below literally true of the element saying it. */}
+            <p
+              className="dl-body dl-degrain"
+              style={{ maxWidth: 460, margin: 0, padding: "14px 16px", color: "var(--dl-loud-muted)" }}
+            >
               One pigment, hard edges, ink on warm paper. The bravery is the
               system — a Swiss timetable, a riso poster, and a 147-row planner
               can all speak it. Grain lives on surfaces like this one; it never
-              sits under body copy.
+              sits under body copy — including this paragraph, which sits on its
+              own plate so the rule holds where it is stated.
             </p>
           </div>
         </div>
@@ -797,7 +839,10 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
             </div>
             <div style={{ position: "relative" }}>
               <h3 className="dl-d2 dl-display" style={{ margin: 0, color: "var(--dl-loud-text)" }}>Nothing scheduled yet</h3>
-              <p className="dl-body" style={{ margin: "12px auto 28px", maxWidth: 380, color: "var(--dl-loud-muted)" }}>
+              <p
+                className="dl-body dl-degrain"
+                style={{ margin: "12px auto 28px", maxWidth: 380, padding: "10px 14px", color: "var(--dl-loud-muted)" }}
+              >
                 Drop one video in. Ripple takes care of everywhere it lands.
               </p>
               <button type="button" className="dl-btn dl-btn-primary" style={{ borderColor: "rgba(124,150,255,0.45)" }}>
@@ -880,7 +925,13 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
 
       {/* ============ FOOT ============ */}
       <footer className="dl-loud-surface dl-grain" style={{ marginTop: 32 }}>
-        <div className="dl-shell" style={{ position: "relative", padding: "40px 20px", display: "flex", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
+        {/* `dl-degrain` on the plate: micro is the SMALLEST type in the system,
+            so it is the last place grain may sit. Applied to the row rather
+            than each span so the two labels share one continuous plate. */}
+        <div
+          className="dl-shell dl-degrain"
+          style={{ position: "relative", padding: "40px 20px", display: "flex", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}
+        >
           <span className="dl-micro" style={{ color: "var(--dl-loud-muted)" }}>
             Ripple V2 · spec at docs/design/ripple-v2-visual-spec.md
           </span>

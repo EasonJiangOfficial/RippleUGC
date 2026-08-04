@@ -173,6 +173,23 @@ overlay is demoted to per-surface).
 Motion is an event, never an ambience. No parallax, no marquees in the workspace, no
 infinite loops outside the loader. Reduced-motion zeroes all of it (see floors).
 
+> **This rule was violated by the page that asserts it, and the violation is instructive.**
+> The masthead ring field originally ran `dl-drift 14s infinite alternate` — a permanent
+> slow scale. It was correctly guarded for `prefers-reduced-motion`, so it never failed
+> accessibility; it failed the *rule*, which is the harder thing to notice. Ambient motion
+> is seductive precisely because it looks tasteful in isolation and only reads as noise
+> once it is on every surface at once. The field is now static.
+>
+> Same class of error, same page: the grain overlay was an absolutely-positioned `::after`
+> with no `z-index`, so it painted **above** in-flow text rather than behind it — putting
+> 8% noise directly on a 15px lede, which is the exact "misreads as a dirty screen" failure
+> the texture rule names. Grain now sits at `z-index: 0` behind content, and sub-display
+> copy on loud fills carries a `.dl-degrain` plate so no text smaller than display size has
+> grain beneath it anywhere in this file.
+>
+> Both were caught by an automated stop-time review, not by eye. A spec page is copied by
+> implementers; a rule it visibly breaks teaches the opposite of what it says.
+
 ## Fable disposition (`app/fable/`, `components/fable/`)
 
 - **Kept**: the route-scoped-language pattern (fonts + CSS on one root — this page uses
