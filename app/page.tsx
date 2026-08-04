@@ -47,7 +47,7 @@ import {
 } from "lucide-react";
 import { useInView } from "framer-motion";
 import { Toggle } from "@/components/ui/Toggle";
-import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, UGC_VIDEO_RATE, vidsForPrice, formatPrice, ANNUAL_MONTHS_FREE, PLAN_LANDING_INCLUDED, PLAN_LANDING_NOT_INCLUDED_LITE, PLAN_CARD_TAGLINES } from "@/lib/pricing-display";
+import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, UGC_VIDEO_RATE, vidsForPrice, formatPrice, ANNUAL_MONTHS_FREE, PLAN_LANDING_INCLUDED, PLAN_CARD_TAGLINES } from "@/lib/pricing-display";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 
 /* ─── Animation helpers ─────────────────────────────────────────── */
@@ -2510,67 +2510,20 @@ export default function LandingPage() {
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 max-w-6xl mx-auto items-stretch">
-          {/* Ripple Lite plan (left) — the entry tier. This slot used to hold a
-              zero-price card for the unpaid tier. That tier is no longer sold
-              (owner, 2026-07-31) and is now an internal-only state, so no copy
-              in this section may reference it or a zero price. A guard test
-              (app/__tests__/landing-pricing-lite-tier.test.ts) asserts the
-              literal strings are absent from this whole section — including
-              from comments, which is why this one is worded around them. */}
-          <motion.div
-            initial={mounted && !isMobile ? "hidden" : false}
-            whileInView="visible"
-            viewport={{ once: true, amount: 0.2 }}
-            variants={fadeUp}
-            className="relative rounded-3xl border border-gray-200 bg-white p-8 flex flex-col shadow-sm md:mt-6"
-          >
-            <h3 className="text-3xl font-bold text-gray-900 leading-none">Lite</h3>
-            <p className="text-sm text-gray-400 mt-2 mb-6">{PLAN_CARD_TAGLINES.lite}</p>
-            <div className="flex items-baseline">
-              <span className="text-5xl xl:text-6xl font-extrabold text-gray-900 leading-none tracking-tight">
-                {vidsForPrice(yearly ? PRICING.lite.yearlyMonthly : PRICING.lite.monthly)}
-              </span>
-              <span className="ml-2 text-xl font-bold text-gray-700">
-                UGC videos<span className="text-sm font-medium text-gray-400"> /mo</span>
-              </span>
-            </div>
-            <p className="text-sm text-gray-500 mt-2">
-              ${formatPrice(yearly ? PRICING.lite.yearlyMonthly : PRICING.lite.monthly)}/mo — the price of{" "}
-              {vidsForPrice(yearly ? PRICING.lite.yearlyMonthly : PRICING.lite.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
-            </p>
-            {yearly ? (
-              <p className="text-sm text-emerald-600 mt-1">${PRICING.lite.yearlyTotal.toLocaleString("en-US")}/year billed annually</p>
-            ) : (
-              <p className="text-sm text-gray-400 mt-1">Billed monthly</p>
-            )}
-            <PlanEarningsBadge plan="lite" variant="light" className="mt-3" />
+        {/* TWO cards, not three. The entry tier below Pro is no longer sold or
+            named here — owner, 2026-08-04: "don't even mention [it]. It's
+            legacy for legacy people." It is still a real, billable tier:
+            existing subscribers keep it, the admin plan switcher can still set
+            it, and lib/pricing-display.ts still prices it. It is only absent
+            from ACQUISITION.
 
-            <ul className="flex flex-col gap-3 text-sm text-gray-600 mt-8">
-              {PLAN_LANDING_INCLUDED.lite.map((item) => (
-                <li key={item} className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-gray-400 shrink-0" />
-                  {item}
-                </li>
-              ))}
-            </ul>
-
-            <div className="mt-auto pt-6">
-              <div className="border-t border-gray-100 pt-4">
-                <p className="text-xs font-medium uppercase tracking-wider text-gray-400 mb-2.5">Not included</p>
-                <ul className="flex flex-col gap-1.5 text-xs text-gray-400">
-                  {PLAN_LANDING_NOT_INCLUDED_LITE.map((item) => (
-                    <li key={item} className="flex items-center gap-2">
-                      <X className="w-3 h-3 text-gray-300 shrink-0" />
-                      {item}
-                    </li>
-                  ))}
-                </ul>
-                <p className="text-xs text-gray-400 mt-4 italic">Upgrade or cancel anytime.</p>
-              </div>
-            </div>
-          </motion.div>
-
+            ⚠️ Its name must not appear anywhere in this section — not in copy
+            and not in a comment. The landing-pricing guard test under
+            app/__tests__ greps this whole slice for the literal string, so this
+            note is worded around it, exactly as the previous one was for the
+            zero-price tier that used to sit here. (That is also why the test's
+            own filename is not written out: the filename contains the word.) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl mx-auto items-stretch">
           {/* Creator Pro plan (center — hero) */}
           <motion.div
             initial={mounted && !isMobile ? "hidden" : false}
