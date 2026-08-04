@@ -20,7 +20,7 @@
  * `/api/stripe/checkout` does for a missing plan price. It is never a silent
  * no-op and never an empty price handed to Stripe.
  */
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
@@ -35,7 +35,26 @@ import {
 } from "@/lib/stripe/credit-topup";
 import { getOrCreateStripeCustomer } from "@/lib/stripe-customer";
 
-export async function POST(): Promise<NextResponse> {
+/**
+ * Where Stripe sends the creator back.
+ *
+ * A CLOSED MAP keyed by a short token, never a caller-supplied path. Somebody
+ * buying credits from the edit-request block wants to land back on /editing and
+ * send the request they were blocked on — but echoing a client-supplied `next`
+ * into `success_url` puts an open-redirect surface on a money route for a
+ * two-page problem. The client sends a token; the SERVER owns the URL.
+ */
+const RETURN_PATHS = {
+  create: "/posts/create",
+  editing: "/editing",
+} as const;
+type ReturnKey = keyof typeof RETURN_PATHS;
+
+function returnPath(raw: unknown): string {
+  return RETURN_PATHS[raw as ReturnKey] ?? RETURN_PATHS.create;
+}
+
+export async function POST(req: NextRequest): Promise<NextResponse> {
   const { userId, plan, error } = await requireCreatorWithPlan();
   if (error) return error;
 
@@ -66,6 +85,9 @@ export async function POST(): Promise<NextResponse> {
     );
   }
 
+  const body = (await req.json().catch(() => null)) as { from?: unknown } | null;
+  const back = returnPath(body?.from);
+
   try {
     const user = await prisma.user.findUnique({
       where: { id: userId },
@@ -94,8 +116,8 @@ export async function POST(): Promise<NextResponse> {
       payment_intent_data: {
         metadata: { kind: CREDIT_TOPUP_KIND, userId: user.id },
       },
-      success_url: `${process.env.NEXTAUTH_URL}/posts/create?topup=success`,
-      cancel_url: `${process.env.NEXTAUTH_URL}/posts/create?topup=cancelled`,
+      success_url: `${process.env.NEXTAUTH_URL}${back}?topup=success`,
+      cancel_url: `${process.env.NEXTAUTH_URL}${back}?topup=cancelled`,
     });
 
     return NextResponse.json({ url: session.url, credits: CREDIT_TOPUP_PACK_CREDITS });

@@ -38,10 +38,14 @@ describe("startCreditTopup", () => {
     }));
     vi.stubGlobal("fetch", fetchMock);
 
-    const res = await startCreditTopup();
+    const res = await startCreditTopup("create");
 
     expect(res).toEqual({ ok: true });
-    expect(fetchMock).toHaveBeenCalledWith("/api/credits/topup", { method: "POST" });
+    expect(fetchMock).toHaveBeenCalledWith("/api/credits/topup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from: "create" }),
+    });
     // A full navigation, not router.push — Stripe is another origin.
     expect(window.location.href).toBe("https://checkout.stripe.test/cs_1");
   });
@@ -55,7 +59,7 @@ describe("startCreditTopup", () => {
       })),
     );
 
-    const res = await startCreditTopup();
+    const res = await startCreditTopup("create");
 
     expect(res).toEqual({ ok: false, error: "Credit top-ups aren't available yet." });
     expect(window.location.href).toBe("https://app.test/posts/create");
@@ -67,7 +71,7 @@ describe("startCreditTopup", () => {
       vi.fn(async () => ({ ok: true, json: async () => ({ url: null }) })),
     );
 
-    const res = await startCreditTopup();
+    const res = await startCreditTopup("create");
 
     expect(res.ok).toBe(false);
     expect(window.location.href).toBe("https://app.test/posts/create");
@@ -81,7 +85,7 @@ describe("startCreditTopup", () => {
       }),
     );
 
-    const res = await startCreditTopup();
+    const res = await startCreditTopup("create");
 
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error).toMatch(/try again/i);

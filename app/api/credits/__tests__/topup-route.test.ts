@@ -13,6 +13,7 @@
  * paid webhook posts the TOPUP entry.
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { NextRequest } from "next/server";
 import type { Plan } from "@prisma/client";
 
 const session = vi.hoisted(() => ({
@@ -67,13 +68,21 @@ beforeEach(() => {
   session.plan = "PRO";
   session.error = null;
   guard.response = null;
+  process.env.NEXTAUTH_URL = "http://localhost:3000";
   process.env.STRIPE_CREDIT_TOPUP_PRICE_ID = "price_topup";
   mockSessionsCreate.mockClear();
   mockRecordAlert.mockClear();
 });
 
-async function call() {
-  const res = await POST();
+function req(body: unknown = {}): NextRequest {
+  return new NextRequest("http://localhost/api/credits/topup", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+async function call(body: unknown = {}) {
+  const res = await POST(req(body));
   return { status: res.status, body: await res.json() };
 }
 
@@ -132,9 +141,31 @@ describe("the happy path", () => {
     });
   });
 
+  it("returns the creator to the surface they bought from", async () => {
+    await call({ from: "editing" });
+    const params = mockSessionsCreate.mock.calls[0][0] as Record<string, string>;
+    expect(params.success_url).toBe("http://localhost:3000/editing?topup=success");
+    expect(params.cancel_url).toBe("http://localhost:3000/editing?topup=cancelled");
+  });
+
+  it.each([
+    ["an unknown token", { from: "somewhere-else" }],
+    ["an absolute URL", { from: "https://evil.test/steal" }],
+    ["a path", { from: "//evil.test" }],
+    ["nothing at all", {}],
+  ])(
+    "never lets the caller steer the Stripe redirect — %s falls back to /posts/create",
+    async (_label, body) => {
+      await call(body);
+      const params = mockSessionsCreate.mock.calls[0][0] as Record<string, string>;
+      expect(params.success_url).toBe("http://localhost:3000/posts/create?topup=success");
+      expect(params.cancel_url).toBe("http://localhost:3000/posts/create?topup=cancelled");
+    },
+  );
+
   it("blocks the purchase while an admin is acting as this account", async () => {
     guard.response = new Response(JSON.stringify({ error: "blocked" }), { status: 403 });
-    const res = await POST();
+    const res = await POST(req());
     expect(res.status).toBe(403);
     expect(mockSessionsCreate).not.toHaveBeenCalled();
   });

@@ -216,7 +216,7 @@ export default function EditingPage() {
          who is already on PRO/MAX, which is the only creator who ever sees this
          button. Straight to the credit-pack Checkout instead. */
       onBuyCredits={async () => {
-        const res = await startCreditTopup();
+        const res = await startCreditTopup("editing");
         if (!res.ok) toast.error(res.error);
       }}
     />

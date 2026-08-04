@@ -1022,7 +1022,7 @@ function CreatePostPageInner() {
         <CreditBalanceCard
           className="max-w-md"
           onBuyCredits={async () => {
-            const res = await startCreditTopup();
+            const res = await startCreditTopup("create");
             if (!res.ok) toast.error(res.error);
           }}
         />

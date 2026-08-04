@@ -10,9 +10,23 @@
  * whatever it already has (a toast, inline copy) — a Buy button that silently
  * does nothing is the bug this replaces.
  */
-export async function startCreditTopup(): Promise<{ ok: true } | { ok: false; error: string }> {
+/**
+ * Which surface the creator is buying from. A TOKEN, not a path — the route
+ * maps it to a URL from a closed table, so no caller can steer the Stripe
+ * redirect. Someone blocked on /editing must land back on /editing to send the
+ * request they just paid to be able to send.
+ */
+export type CreditTopupOrigin = "create" | "editing";
+
+export async function startCreditTopup(
+  from: CreditTopupOrigin,
+): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
-    const res = await fetch("/api/credits/topup", { method: "POST" });
+    const res = await fetch("/api/credits/topup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from }),
+    });
     const body = (await res.json().catch(() => null)) as
       | { url?: string | null; error?: string }
       | null;
