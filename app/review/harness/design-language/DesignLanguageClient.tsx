@@ -4,27 +4,31 @@ import { useState } from "react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
- * RIPPLE V2 — PAPER · INK · KLEIN
+ * RIPPLE V2.1 — SIGNAL · GRID · KLEIN
  *
- * One language, carried by structure (type, hairlines, one pigment), not by
- * decoration. Loud surfaces (ink fills) get grain and the interference motif;
- * working surfaces get the same system expressed as typography and rule
- * lines. Every color pairing below is WCAG-measured — the ratios printed on
- * the swatches are computed, not eyeballed.
+ * A precision-instrument language: cool neutral grounds, hairline structure,
+ * mono for everything counted, and one pigment — Klein #002FA7 — spent as the
+ * plotted signal (action, selection, focus, the trace). The ripple survives as
+ * a diagram of physics, not water: one impulse, a decaying wave train, drawn
+ * as a cross-section on a graticule. Texture is structure (the grid), never
+ * noise — grain is retired. Every color pairing below is WCAG-measured; the
+ * ratios printed on the swatches are computed, not eyeballed.
  */
 
 type Theme = "light" | "dark";
 
 /* ------------------------------------------------------------------ */
-/* CSS — scoped to .dl-root, FABLE_CSS-style. Nothing leaks.           */
+/* CSS — scoped to .dl-root. Nothing leaks. NB: this whole stylesheet  */
+/* is a JS template literal — never put a backtick anywhere inside it, */
+/* comments included, or the page 500s.                                */
 /* ------------------------------------------------------------------ */
 
 const CSS = `
 .dl-root {
-  /* PAPER (light) */
-  --dl-bg: #F2F1EE;
-  --dl-raised: #FAF9F6;
-  --dl-text: #1B2A4A;
+  /* DAY (light) — cool neutral ground, ink type, Klein trace */
+  --dl-bg: #F4F5F7;
+  --dl-raised: #FFFFFF;
+  --dl-text: #1B2A4A;            /* ink — the secondary voice */
   --dl-muted: #4E5A72;
   --dl-faint: #5E6883;
   --dl-accent: #002FA7;          /* International Klein Blue. The one accent. */
@@ -35,18 +39,19 @@ const CSS = `
   --dl-focus: #002FA7;
   --dl-hairline: rgba(27, 42, 74, 0.14);
   --dl-border: rgba(27, 42, 74, 0.55);
-  --dl-loud: #1B2A4A;            /* ink — large fills, empty states, masthead */
-  --dl-loud-text: #E9E9E4;
+  --dl-loud: #0C1428;            /* display — scope panels, empty states, the footer bar */
+  --dl-loud-text: #E6E8EE;
   --dl-loud-muted: #A3AABF;
-  --dl-loud-hairline: rgba(233, 233, 228, 0.16);
+  --dl-loud-hairline: rgba(230, 232, 238, 0.16);
+  --dl-elevated: #1B2A4A;        /* ink as a surface (dark-theme modals) */
+  --dl-gridline: rgba(27, 42, 74, 0.10);
   --dl-sel: rgba(0, 47, 167, 0.08);
   --dl-hover-row: rgba(27, 42, 74, 0.04);
-  --dl-ok: #0E7A46;
+  --dl-ok: #077453;
   --dl-warn: #8A5A00;
-  --dl-danger: #C0311A;
+  --dl-danger: #BE123C;
   --dl-danger-label: #FFFFFF;
-  --dl-scrim: rgba(27, 42, 74, 0.45);
-  --dl-plate: rgba(27, 42, 74, 0.10);  /* hard offset plate shadow */
+  --dl-scrim: rgba(16, 21, 30, 0.45);
   --color-primary: #002FA7;      /* RippleLoader reads this */
 
   background: var(--dl-bg);
@@ -58,38 +63,37 @@ const CSS = `
   min-height: 100vh;
 }
 .dl-root.dark {
-  /* NIGHT (dark) — its own identity: near-black ground, chalk type,
-     ink as the elevated surface, Klein lifted only where it must read. */
+  /* NIGHT (dark) — near-black ground, chalk type, Klein lifted to read */
   --dl-bg: #07090F;
   --dl-raised: #0D1220;
-  --dl-text: #E9E9E4;
+  --dl-text: #E6E8EC;
   --dl-muted: #A3AABF;
   --dl-faint: #818BA6;
   --dl-accent: #002FA7;          /* the pigment does not change in the dark */
   --dl-accent-hover: #003BD1;
-  --dl-accent-label: #FFFFFF;
   --dl-accent-border: rgba(124, 150, 255, 0.45);
   --dl-link: #7C96FF;            /* Klein, lifted to read on night */
   --dl-focus: #7C96FF;
-  --dl-hairline: rgba(233, 233, 228, 0.13);
-  --dl-border: rgba(233, 233, 228, 0.42);
-  --dl-loud: #1B2A4A;
-  --dl-loud-text: #E9E9E4;
+  --dl-hairline: rgba(230, 232, 236, 0.13);
+  --dl-border: rgba(230, 232, 236, 0.42);
+  --dl-loud: #0C1428;
+  --dl-loud-text: #E6E8EE;
   --dl-loud-muted: #A3AABF;
-  --dl-loud-hairline: rgba(233, 233, 228, 0.16);
+  --dl-loud-hairline: rgba(230, 232, 238, 0.16);
+  --dl-elevated: #1B2A4A;
+  --dl-gridline: rgba(230, 232, 236, 0.08);
   --dl-sel: rgba(124, 150, 255, 0.14);
-  --dl-hover-row: rgba(233, 233, 228, 0.05);
-  --dl-ok: #4CC38A;
-  --dl-warn: #E2B93B;
-  --dl-danger: #F07862;
+  --dl-hover-row: rgba(230, 232, 236, 0.05);
+  --dl-ok: #3FCFA4;
+  --dl-warn: #E2C14B;
+  --dl-danger: #F26D7E;
   --dl-danger-label: #FFFFFF;
   --dl-scrim: rgba(0, 0, 0, 0.60);
-  --dl-plate: rgba(0, 0, 0, 0.45);
   --color-primary: #7C96FF;
 }
 
 .dl-root ::selection { background: rgba(0, 47, 167, 0.85); color: #FFFFFF; }
-.dl-root.dark ::selection { background: rgba(124, 150, 255, 0.35); color: #E9E9E4; }
+.dl-root.dark ::selection { background: rgba(124, 150, 255, 0.35); color: #E6E8EC; }
 
 .dl-root :is(a, button, input, select, [tabindex]):focus-visible {
   outline: 2px solid var(--dl-focus);
@@ -126,36 +130,21 @@ const CSS = `
 @media (max-width: 767px) { .dl-sechead .dl-note { margin-left: 0; } }
 .dl-rule { border: 0; border-top: 1px solid var(--dl-hairline); margin: 0; }
 
-/* -- texture: grain lives ONLY on loud fills ----------------------- */
-.dl-loud-surface { position: relative; background: var(--dl-loud); color: var(--dl-loud-text); overflow: hidden; }
-/*
- * Grain sits BEHIND content, never on top of it.
- *
- * This was a real bug, not a nicety: an absolutely-positioned ::after with no
- * z-index paints ABOVE in-flow siblings, so the noise tile was landing on the
- * glyphs rather than the fill. At 8% overlay on a ~15px lede that is precisely
- * the "unreadable, misreads as a dirty screen" failure this spec's own texture
- * rule names — and the spec page was demonstrating it while forbidding it.
+/* -- texture: the graticule ----------------------------------------
+ * Grain is retired. The only texture in the system is a hairline grid —
+ * structure, never noise. It lives on instrument panels (.dl-grid) only,
+ * and sub-display text on a graticule sits on a solid .dl-shield plate so
+ * the grid never runs beneath working copy. The auditor at
+ * e2e/visual/design-language-audit.mjs enforces both rules fail-closed.
  */
-.dl-grain::after {
-  content: ""; position: absolute; inset: 0; pointer-events: none;
-  z-index: 0;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
-  background-size: 140px 140px;
-  opacity: 0.08; mix-blend-mode: overlay;
+.dl-grid {
+  background-image:
+    repeating-linear-gradient(0deg, var(--dl-gridline) 0 1px, transparent 1px 28px),
+    repeating-linear-gradient(90deg, var(--dl-gridline) 0 1px, transparent 1px 28px);
 }
-.dl-loud-surface > * { position: relative; z-index: 1; }
-/*
- * Occlude the grain behind sub-display copy.
- *
- * The rule is "never under text blocks smaller than display sizes". Fixing the
- * stacking above already restores legibility, but the rule is written as an
- * absolute and the page has to be able to be read literally — an implementer
- * copying this file should not find grain under 15px text anywhere in it. A
- * solid plate in the surface's own fill colour is invisible as a shape and
- * removes the texture exactly where the rule says it must not be.
- */
-.dl-degrain { background: var(--dl-loud); }
+.dl-shield { background: var(--dl-bg); }
+.dl-scope { position: relative; background: var(--dl-loud); color: var(--dl-loud-text); --dl-gridline: rgba(230, 232, 238, 0.09); }
+.dl-scope .dl-shield { background: var(--dl-loud); }
 
 /* -- buttons: hard-edged, one pigment ------------------------------ */
 .dl-btn {
@@ -177,13 +166,13 @@ const CSS = `
 .dl-btn-ghost { background: transparent; color: var(--dl-muted); }
 .dl-btn-ghost:hover { color: var(--dl-text); background: var(--dl-hover-row); }
 .dl-btn-danger { background: var(--dl-danger-fill, var(--dl-danger)); color: var(--dl-danger-label); }
-.dl-root.dark .dl-btn-danger { background: #C0311A; }
+.dl-root.dark .dl-btn-danger { background: #BE123C; }
 .dl-btn-danger:hover { filter: brightness(0.92); }
 .dl-btn[disabled] { opacity: 0.45; cursor: not-allowed; }
 .dl-btn[disabled]:active { transform: none; }
 .dl-focus-demo { outline: 2px solid var(--dl-focus); outline-offset: 2px; }
 
-/* the echo — one action, a consequence that propagates */
+/* the echo — one action, one square wavefront, then still */
 .dl-echo { position: absolute; inset: -1px; border: 1px solid var(--dl-focus); opacity: 0; pointer-events: none; }
 .dl-btn:hover .dl-echo, .dl-echo-demo .dl-echo { animation: dl-echo 600ms cubic-bezier(0, 0, 0.2, 1); }
 @keyframes dl-echo {
@@ -247,15 +236,23 @@ const CSS = `
 .dl-root.dark .dl-table tbody tr.dl-row-sel { box-shadow: inset 2px 0 0 var(--dl-link); }
 .dl-table .dl-num { font-size: 12.5px; }
 
-/* -- cards / modal ------------------------------------------------- */
+/* -- cards / modal: depth is structural, never a blur or an offset -- */
 .dl-card { background: var(--dl-raised); border: 1px solid var(--dl-hairline); padding: 20px; }
-.dl-card-hover { transition: transform 160ms cubic-bezier(0.2, 0, 0, 1), box-shadow 160ms cubic-bezier(0.2, 0, 0, 1), border-color 160ms; }
-.dl-card-hover:hover { transform: translate(-2px, -2px); box-shadow: 6px 6px 0 0 var(--dl-plate); border-color: var(--dl-border); }
+.dl-card-hover { transition: border-color 120ms cubic-bezier(0.2, 0, 0, 1), box-shadow 120ms cubic-bezier(0.2, 0, 0, 1); }
+.dl-card-hover:hover { border-color: var(--dl-border); box-shadow: inset 0 2px 0 var(--dl-accent); }
+.dl-root.dark .dl-card-hover:hover { box-shadow: inset 0 2px 0 var(--dl-link); }
 .dl-modal-stage { position: relative; min-height: 400px; background: var(--dl-bg); border: 1px solid var(--dl-hairline); overflow: hidden; }
 .dl-modal-scrim { position: absolute; inset: 0; background: var(--dl-scrim); }
-.dl-modal { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(440px, calc(100% - 40px)); background: var(--dl-raised); border: 1px solid var(--dl-hairline); box-shadow: 8px 8px 0 0 var(--dl-plate); }
-.dl-root.dark .dl-modal { background: var(--dl-loud); border-color: var(--dl-loud-hairline); }
+.dl-modal {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  width: min(440px, calc(100% - 56px));
+  background: var(--dl-raised);
+  border: 1px solid var(--dl-border);
+  outline: 1px solid var(--dl-hairline); outline-offset: 5px; /* the second frame */
+}
+.dl-root.dark .dl-modal { background: var(--dl-elevated); }
 .dl-root.dark .dl-modal .dl-muted-t { color: var(--dl-loud-muted); }
+.dl-frame { border: 1px solid var(--dl-border); outline: 1px solid var(--dl-hairline); outline-offset: 4px; }
 
 /* -- swatches ------------------------------------------------------ */
 .dl-swatchgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 12px; }
@@ -267,93 +264,70 @@ const CSS = `
 .dl-spacebar { background: var(--dl-accent); width: 24px; }
 .dl-root.dark .dl-spacebar { background: var(--dl-link); }
 
-/* -- motif ---------------------------------------------------------
- *
- * STATIC. This class previously ran "dl-drift 14s infinite alternate" — a
- * (NB: no backticks anywhere in this block — the whole stylesheet is a JS
- * template literal, so one backtick in a comment ends it and 500s the page.)
- * permanent, slow scale on the masthead ring field. It was guarded for
- * reduced-motion, so it was not an accessibility failure; it was a rule
- * failure, and a louder one. The motion section of this spec says, in its own
- * words: "Motion is an event, never an ambience... no infinite loops outside
- * the loader." A 14-second breathing background is the definition of ambience,
- * and the page asserting the rule was the page breaking it.
- *
- * The field reads better still, too: interference is a frozen diagram of a
- * moment, not a thing that idles.
- */
-.dl-rings-slow { transform-origin: center; }
-
 /* -- kill list ----------------------------------------------------- */
 .dl-killgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1px; background: var(--dl-hairline); border: 1px solid var(--dl-hairline); }
 .dl-killcol { background: var(--dl-raised); padding: 20px; }
 .dl-killcol ul { margin: 12px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
 
-/* -- reduced motion: an interference pattern is exactly what triggers
-     vestibular discomfort. Everything decorative stops dead. -------- */
+/* -- reduced motion: everything decorative stops dead -------------- */
 @media (prefers-reduced-motion: reduce) {
-  .dl-root .dl-echo, .dl-root .dl-rings-slow { animation: none !important; }
+  .dl-root .dl-echo { animation: none !important; }
   .dl-root .dl-btn, .dl-root .dl-card-hover, .dl-root .dl-switch::after,
   .dl-root .dl-table tbody tr, .dl-root .dl-input, .dl-root .dl-select { transition: none !important; }
-  .dl-root .dl-card-hover:hover { transform: none; }
   .dl-root .dl-btn:active { transform: none; }
 }
 `;
 
 /* ------------------------------------------------------------------ */
-/* Motif geometry — flat, printable interference. No WebGL.            */
+/* Motif geometry — the ripple, cross-sectioned. One impulse at the    */
+/* center, a wave train decaying to both sides. Flat, static, no       */
+/* WebGL, no loops.                                                    */
 /* ------------------------------------------------------------------ */
 
-function Rings({
-  cx,
-  cy,
-  count,
-  step,
-  start = 10,
-  stroke,
-  strokeWidth = 1,
-  opacity = 1,
-}: {
-  cx: number;
-  cy: number;
-  count: number;
-  step: number;
-  start?: number;
-  stroke: string;
-  strokeWidth?: number;
-  opacity?: number;
-}) {
-  const circles = [];
-  for (let i = 0; i < count; i++) {
-    circles.push(
-      <circle
-        key={i}
-        cx={cx}
-        cy={cy}
-        r={start + i * step}
-        fill="none"
-        stroke={stroke}
-        strokeWidth={strokeWidth}
-        opacity={opacity * (1 - (i / count) * 0.55)}
-      />,
-    );
+function wavePoints(w: number, h: number, amp: number, lambda: number, tau: number): string {
+  const cx = w / 2;
+  const cy = h / 2;
+  const pts: string[] = [];
+  for (let x = 0; x <= w; x += 2) {
+    const d = x - cx;
+    const y = cy - amp * Math.exp(-Math.abs(d) / tau) * Math.cos((2 * Math.PI * d) / lambda);
+    pts.push(x + "," + y.toFixed(2));
   }
-  return <g>{circles}</g>;
+  return pts.join(" ");
 }
 
-/** Two drop-points; their wave trains cross. The product's name, drawn. */
-function Interference({ className }: { className?: string }) {
+function SignalWave({
+  w,
+  h,
+  amp,
+  lambda,
+  tau,
+  trace = "var(--dl-link)",
+  className,
+  style,
+}: {
+  w: number;
+  h: number;
+  amp: number;
+  lambda: number;
+  tau: number;
+  trace?: string;
+  className?: string;
+  style?: React.CSSProperties;
+}) {
+  const cx = w / 2;
+  const cy = h / 2;
   return (
     <svg
-      viewBox="0 0 640 420"
-      className={className}
+      viewBox={"0 0 " + w + " " + h}
+      preserveAspectRatio="none"
       aria-hidden="true"
-      preserveAspectRatio="xMidYMid slice"
+      className={className}
+      style={style}
     >
-      <Rings cx={205} cy={230} count={11} step={30} stroke="currentColor" opacity={0.5} />
-      <Rings cx={475} cy={150} count={9} step={30} stroke="currentColor" opacity={0.35} />
-      <circle cx={205} cy={230} r={3.5} fill="currentColor" />
-      <circle cx={475} cy={150} r={3.5} fill="currentColor" />
+      <line x1={0} y1={cy} x2={w} y2={cy} stroke="var(--dl-hairline)" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+      <line x1={cx} y1={cy - amp} x2={cx} y2={cy} stroke={trace} strokeWidth={1} strokeDasharray="2 4" vectorEffect="non-scaling-stroke" />
+      <polyline points={wavePoints(w, h, amp, lambda, tau)} fill="none" stroke={trace} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
     </svg>
   );
 }
@@ -396,27 +370,28 @@ function Swatch({ s }: { s: SwatchDef }) {
 }
 
 const LIGHT_SWATCHES: SwatchDef[] = [
-  { hex: "#F2F1EE", name: "paper", role: "ground", fg: "#1B2A4A" },
-  { hex: "#FAF9F6", name: "paper-raised", role: "cards · tables", fg: "#1B2A4A" },
-  { hex: "#1B2A4A", name: "ink", role: "text · loud fills", fg: "#E9E9E4", ratio: "12.59:1" },
-  { hex: "#4E5A72", name: "ink-muted", role: "secondary text", fg: "#FFFFFF", ratio: "6.14:1" },
-  { hex: "#5E6883", name: "ink-faint", role: "captions", fg: "#FFFFFF", ratio: "4.91:1" },
-  { hex: "#002FA7", name: "klein", role: "the one accent", fg: "#FFFFFF", ratio: "9.46:1 · lbl 10.69:1" },
-  { hex: "#0E7A46", name: "ok", role: "posted · paid", fg: "#FFFFFF", ratio: "4.78:1" },
-  { hex: "#8A5A00", name: "warn", role: "review · expiring", fg: "#FFFFFF", ratio: "5.25:1" },
-  { hex: "#C0311A", name: "danger", role: "failed · riso red", fg: "#FFFFFF", ratio: "5.03:1 · lbl 5.68:1" },
+  { hex: "#F4F5F7", name: "ground", role: "page ground (cool)", fg: "#1B2A4A" },
+  { hex: "#FFFFFF", name: "surface", role: "cards · tables", fg: "#1B2A4A" },
+  { hex: "#1B2A4A", name: "ink", role: "text — the secondary voice", fg: "#E6E8EE", ratio: "13.04:1" },
+  { hex: "#4E5A72", name: "ink-muted", role: "secondary text", fg: "#FFFFFF", ratio: "6.35:1" },
+  { hex: "#5E6883", name: "ink-faint", role: "captions", fg: "#FFFFFF", ratio: "5.09:1" },
+  { hex: "#002FA7", name: "klein", role: "the one accent", fg: "#FFFFFF", ratio: "9.80:1 · lbl 10.69:1" },
+  { hex: "#0C1428", name: "display", role: "scope panels · empty states", fg: "#E6E8EE", ratio: "14.95:1" },
+  { hex: "#077453", name: "ok", role: "posted · paid", fg: "#FFFFFF", ratio: "5.30:1" },
+  { hex: "#8A5A00", name: "warn", role: "review · expiring", fg: "#FFFFFF", ratio: "5.43:1" },
+  { hex: "#BE123C", name: "danger", role: "failed · destructive", fg: "#FFFFFF", ratio: "5.76:1 · lbl 6.29:1" },
 ];
 
 const DARK_SWATCHES: SwatchDef[] = [
-  { hex: "#07090F", name: "night", role: "ground", fg: "#E9E9E4" },
-  { hex: "#0D1220", name: "night-raised", role: "cards · tables", fg: "#E9E9E4" },
-  { hex: "#1B2A4A", name: "ink", role: "elevated: modals · popovers", fg: "#E9E9E4", ratio: "11.68:1" },
-  { hex: "#E9E9E4", name: "chalk", role: "text", fg: "#07090F", ratio: "16.34:1" },
+  { hex: "#07090F", name: "night", role: "ground", fg: "#E6E8EC" },
+  { hex: "#0D1220", name: "night-raised", role: "cards · tables", fg: "#E6E8EC" },
+  { hex: "#1B2A4A", name: "ink", role: "elevated: modals · popovers", fg: "#E6E8EC", ratio: "11.59:1" },
+  { hex: "#E6E8EC", name: "chalk", role: "text", fg: "#07090F", ratio: "16.23:1" },
   { hex: "#A3AABF", name: "chalk-muted", role: "secondary text", fg: "#07090F", ratio: "8.59:1" },
   { hex: "#7C96FF", name: "klein-lift", role: "links · focus · active", fg: "#07090F", ratio: "7.26:1" },
   { hex: "#002FA7", name: "klein", role: "button fill (bordered)", fg: "#FFFFFF", ratio: "lbl 10.69:1" },
-  { hex: "#4CC38A", name: "ok", role: "posted · paid", fg: "#07090F", ratio: "8.99:1" },
-  { hex: "#F07862", name: "danger", role: "failed", fg: "#07090F", ratio: "7.17:1" },
+  { hex: "#3FCFA4", name: "ok", role: "posted · paid", fg: "#07090F", ratio: "10.12:1" },
+  { hex: "#F26D7E", name: "danger", role: "failed", fg: "#07090F", ratio: "6.89:1" },
 ];
 
 const STATUS_COLOR: Record<string, string> = {
@@ -480,31 +455,15 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
     <div className={`dl-root${theme === "dark" ? " dark" : ""}`}>
       <style dangerouslySetInnerHTML={{ __html: CSS }} />
 
-      {/* ============ MASTHEAD — a loud surface, used correctly ============ */}
-      <header className="dl-loud-surface dl-grain">
-        <div
-          aria-hidden="true"
-          style={{ position: "absolute", inset: 0, color: "var(--dl-loud-text)", opacity: 0.17 }}
-        >
-          <Interference className="dl-rings-slow" />
-        </div>
-        <div className="dl-shell" style={{ position: "relative", padding: "28px 20px 56px" }}>
-          {/* Both the eyebrow and the INACTIVE theme toggle are 11px micro on a
-              grained fill — the two the first plating pass missed, because it
-              plated the blocks that looked like body copy instead of measuring.
-              The eyebrow gets its own plate; the toggle group gets one below
-              (its active button already had a fill, which is why only "Night"
-              showed up in the audit). */}
+      {/* ============ MASTHEAD — the instrument panel ============ */}
+      <header>
+        <div className="dl-shell" style={{ padding: "28px 20px 64px" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
-            <span
-              className="dl-micro dl-degrain"
-              style={{ color: "var(--dl-loud-muted)", padding: "5px 9px" }}
-            >
-              RIPPLE — VISUAL LANGUAGE V2
+            <span className="dl-micro" style={{ color: "var(--dl-muted)" }}>
+              RIPPLE — VISUAL LANGUAGE V2.1
             </span>
             <div
-              className="dl-degrain"
-              style={{ display: "flex", gap: 1, border: "1px solid var(--dl-loud-hairline)" }}
+              style={{ display: "flex", gap: 1, border: "1px solid var(--dl-border)" }}
               role="group"
               aria-label="Theme"
             >
@@ -517,40 +476,48 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
                   style={{
                     padding: "6px 14px",
                     background: theme === t ? "var(--dl-accent)" : "transparent",
-                    color: theme === t ? "#FFFFFF" : "var(--dl-loud-muted)",
+                    color: theme === t ? "#FFFFFF" : "var(--dl-muted)",
                     border: 0,
                     cursor: "pointer",
                   }}
                 >
-                  {t === "light" ? "Paper" : "Night"}
+                  {t === "light" ? "Day" : "Night"}
                 </button>
               ))}
             </div>
           </div>
 
-          <h1 className="dl-d1 dl-display" style={{ margin: "72px 0 0", color: "var(--dl-loud-text)" }}>
-            Paper. Ink.<br />
-            {/* On the loud ink ground, Klein must lift to read in BOTH themes:
-                #7C96FF on #1B2A4A measures 5.19:1; raw #002FA7 would vanish. */}
-            <span style={{ color: "#7C96FF" }}>Klein.</span>
+          <h1 className="dl-d1 dl-display" style={{ margin: "64px 0 0" }}>
+            Signal. Grid.<br />
+            <span style={{ color: "var(--dl-link)" }}>Klein.</span>
           </h1>
+
+          {/* The motif, stated once: one impulse, a decaying wave train,
+              plotted on a graticule. The corner readouts are sub-display
+              mono on the grid, so each sits on a solid shield plate. */}
+          <div
+            className="dl-grid"
+            style={{ position: "relative", height: 200, marginTop: 48, border: "1px solid var(--dl-hairline)" }}
+          >
+            <SignalWave w={1200} h={200} amp={72} lambda={72} tau={240} style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} />
+            <span className="dl-micro dl-shield" style={{ position: "absolute", top: 10, left: 12, color: "var(--dl-muted)", padding: "3px 7px" }}>
+              FIG. 01 — RIPPLE, CROSS-SECTION
+            </span>
+            <span className="dl-micro dl-shield" style={{ position: "absolute", bottom: 10, right: 12, color: "var(--dl-muted)", padding: "3px 7px" }}>
+              STATIC · 0 LOOPS
+            </span>
+          </div>
 
           <div style={{ display: "flex", gap: 24, marginTop: 40, flexWrap: "wrap", alignItems: "flex-end" }}>
             <div style={{ width: 120, height: 120, background: "#002FA7", flexShrink: 0, display: "flex", alignItems: "flex-end", padding: 10 }}>
               <span className="dl-micro" style={{ color: "#FFFFFF" }}>IKB<br />#002FA7</span>
             </div>
-            {/* `dl-degrain`: this paragraph is sub-display copy sitting on a
-                grained fill, which the texture rule forbids. The plate keeps
-                the sentence below literally true of the element saying it. */}
-            <p
-              className="dl-body dl-degrain"
-              style={{ maxWidth: 460, margin: 0, padding: "14px 16px", color: "var(--dl-loud-muted)" }}
-            >
-              One pigment, hard edges, ink on warm paper. The bravery is the
-              system — a Swiss timetable, a riso poster, and a 147-row planner
-              can all speak it. Grain lives on surfaces like this one; it never
-              sits under body copy — including this paragraph, which sits on its
-              own plate so the rule holds where it is stated.
+            <p className="dl-body dl-muted-t" style={{ maxWidth: 460, margin: 0 }}>
+              One pigment, hairline structure, cool ground. The system is an
+              instrument, not a poster: a Swiss timetable, a signal readout,
+              and a 147-row planner all speak the same language. Texture is a
+              graticule — structure, never noise — and it never sits under
+              working text.
             </p>
           </div>
         </div>
@@ -562,14 +529,14 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
           <SectionHead
             idx="01"
             title="Color"
-            note="Every ratio printed below is measured (WCAG 2.x). Klein is the only voice with an opinion; everything else is ink, paper, chalk, night."
+            note="Every ratio printed below is measured (WCAG 2.x). Klein is the only voice with an opinion; everything else is ground, surface, ink, chalk."
           />
           <div style={{ display: "grid", gap: 24, gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))" }}>
             <div
               className="dl-theme-panel"
-              style={{ background: "#F2F1EE", color: "#1B2A4A", "--dl-hairline": "rgba(27,42,74,0.16)" } as React.CSSProperties}
+              style={{ background: "#FFFFFF", color: "#1B2A4A", "--dl-hairline": "rgba(27,42,74,0.16)" } as React.CSSProperties}
             >
-              <div className="dl-micro" style={{ marginBottom: 16, color: "#4E5A72" }}>Paper — light</div>
+              <div className="dl-micro" style={{ marginBottom: 16, color: "#4E5A72" }}>Day — light</div>
               <div className="dl-swatchgrid">
                 {LIGHT_SWATCHES.map((s) => (
                   <Swatch key={s.name} s={s} />
@@ -578,7 +545,7 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
             </div>
             <div
               className="dl-theme-panel"
-              style={{ background: "#07090F", color: "#E9E9E4", borderColor: "rgba(233,233,228,0.13)", "--dl-hairline": "rgba(233,233,228,0.15)" } as React.CSSProperties}
+              style={{ background: "#07090F", color: "#E6E8EC", borderColor: "rgba(230,232,236,0.13)", "--dl-hairline": "rgba(230,232,236,0.15)" } as React.CSSProperties}
             >
               <div className="dl-micro" style={{ marginBottom: 16, color: "#A3AABF" }}>Night — dark, its own identity</div>
               <div className="dl-swatchgrid">
@@ -589,13 +556,13 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
             </div>
           </div>
           <p className="dl-sm dl-muted-t" style={{ maxWidth: 720, marginTop: 24 }}>
-            Why true IKB over #2B2BE8: the brighter blue is a screen color —
-            every 2026 SaaS gradient lives next door to it. #002FA7 is a
-            pigment with a patent and a history; on warm paper it reads as
-            printed ink, which is what the moodboard (riso, cyanotype) actually
-            shows. It also buys headroom: 10.69:1 behind white button labels,
-            9.46:1 as link text. In the dark it keeps its fill on buttons and
-            lifts to #7C96FF only where it must be read.
+            Why true IKB over #2B2BE8: the brighter blue is a gradient color —
+            every 2026 SaaS lives next door to it. #002FA7 is a fixed reference
+            point, a pigment with a patent; on a cool neutral ground it reads
+            as a plotted signal, not a wash. It also buys headroom: 10.69:1
+            behind white button labels, 9.80:1 as link text. In the dark it
+            keeps its fill on buttons and lifts to #7C96FF only where it must
+            be read.
           </p>
         </section>
 
@@ -635,7 +602,7 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
           <SectionHead
             idx="03"
             title="Grid, space, edge"
-            note="4px base. Radius is 0; 2px only on elements under 24px tall (tags, checks). Depth is a printed plate offset, never a blur."
+            note="4px base. Radius is 0; 2px only on elements under 24px tall (tags, checks). Depth is structural — a stronger border, then a second hairline frame — never a blur, never an offset."
           />
           <div className="dl-spacerow">
             {[4, 8, 12, 16, 24, 32, 48, 64].map((s) => (
@@ -644,7 +611,7 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
                 <span className="dl-micro dl-faint-t">{s}</span>
               </div>
             ))}
-            <div style={{ marginLeft: "auto", display: "flex", gap: 16, alignItems: "flex-end", flexWrap: "wrap" }}>
+            <div style={{ marginLeft: "auto", display: "flex", gap: 20, alignItems: "flex-end", flexWrap: "wrap" }}>
               <div style={{ textAlign: "center" }}>
                 <div style={{ width: 64, height: 40, border: "1px solid var(--dl-border)", borderRadius: 0 }} />
                 <span className="dl-micro dl-faint-t">r-0</span>
@@ -654,8 +621,8 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
                 <span className="dl-micro dl-faint-t">r-2</span>
               </div>
               <div style={{ textAlign: "center" }}>
-                <div style={{ width: 64, height: 40, background: "var(--dl-raised)", border: "1px solid var(--dl-hairline)", boxShadow: "5px 5px 0 0 var(--dl-plate)" }} />
-                <span className="dl-micro dl-faint-t">plate</span>
+                <div className="dl-frame" style={{ width: 64, height: 40, background: "var(--dl-raised)", margin: 5 }} />
+                <span className="dl-micro dl-faint-t">frame</span>
               </div>
             </div>
           </div>
@@ -765,7 +732,7 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
           <SectionHead
             idx="06"
             title="The planner test"
-            note="147 rows, hours of staring. No grain, no gradients, no zebra — the bravery here is a Swiss timetable: hairlines, mono numerals, Klein spent only on selection and the primary action."
+            note="147 rows, hours of staring. No texture, no gradients, no zebra — the bravery here is a Swiss timetable: hairlines, mono numerals, Klein spent only on selection and the primary action."
           />
           <div className="dl-tablewrap">
             <table className="dl-table">
@@ -805,7 +772,7 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
           <SectionHead
             idx="07"
             title="Cards and the modal"
-            note="Flat by default. Interactive cards lift onto a printed plate — a hard offset, never a blur. The modal is the plate at full weight; in the dark it sits on ink, the elevated surface."
+            note="Flat by default. Interactive cards sharpen their border and take a 2px Klein edge on hover. The modal is a double frame — a full border plus an offset hairline; in the dark it sits on ink, the elevated surface."
           />
           <div style={{ display: "grid", gap: 24, gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))" }}>
             <div className="dl-card dl-card-hover" style={{ cursor: "pointer" }}>
@@ -837,24 +804,32 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
           </div>
         </section>
 
-        {/* ============ 08 LOUD SURFACES ============ */}
+        {/* ============ 08 DISPLAY SURFACES ============ */}
         <section className="dl-section">
           <SectionHead
             idx="08"
-            title="Loud surfaces"
-            note="Empty states, onboarding, marketing: ink fill, grain, the motif at full size. This is where the poster lives inside the product — a moment, not an ambience."
+            title="Display surfaces"
+            note="Empty states, onboarding, marketing: the display fill, the graticule, the signal at full amplitude. A moment, not an ambience — and body copy on the grid sits on a solid shield."
           />
-          <div className="dl-loud-surface dl-grain" style={{ padding: "72px 24px", textAlign: "center" }}>
-            <div aria-hidden="true" style={{ position: "absolute", inset: 0, color: "var(--dl-loud-text)", opacity: 0.12, display: "flex", justifyContent: "center" }}>
-              <svg viewBox="0 0 640 420" style={{ height: "100%", width: "auto" }} preserveAspectRatio="xMidYMid meet">
-                <Rings cx={320} cy={210} count={10} step={26} stroke="currentColor" />
-                <circle cx={320} cy={210} r={3.5} fill="currentColor" />
-              </svg>
-            </div>
+          <div
+            className="dl-scope dl-grid"
+            style={{ padding: "64px 24px 160px", textAlign: "center", overflow: "hidden", border: "1px solid var(--dl-loud-hairline)" }}
+          >
+            {/* The trace is a readout band along the bottom of the panel —
+                it never runs behind the copy, so nothing needs to cut it. */}
+            <SignalWave
+              w={800}
+              h={120}
+              amp={38}
+              lambda={56}
+              tau={170}
+              trace="#7C96FF"
+              style={{ position: "absolute", left: 0, right: 0, bottom: 0, width: "100%", height: 120, opacity: 0.7 }}
+            />
             <div style={{ position: "relative" }}>
               <h3 className="dl-d2 dl-display" style={{ margin: 0, color: "var(--dl-loud-text)" }}>Nothing scheduled yet</h3>
               <p
-                className="dl-body dl-degrain"
+                className="dl-body dl-shield"
                 style={{ margin: "12px auto 28px", maxWidth: 380, padding: "10px 14px", color: "var(--dl-loud-muted)" }}
               >
                 Drop one video in. Ripple takes care of everywhere it lands.
@@ -872,9 +847,14 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
           <SectionHead
             idx="09"
             title="Motif and motion"
-            note="One action, many consequences: concentric rings for waiting, arrival, and emphasis. Motion is an event, never an ambience — and reduced-motion stops every ring dead."
+            note="One impulse, a decaying wave train — the ripple as signal, not water. It appears as the loader, the echo, and the cross-section. Motion is an event, never an ambience; reduced-motion stops everything dead."
           />
           <div style={{ display: "grid", gap: 24, gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}>
+            <div className="dl-card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <span className="dl-micro dl-faint-t">The signal — ripple, cross-sectioned</span>
+              <SignalWave w={280} h={80} amp={26} lambda={36} tau={64} style={{ width: "100%", height: 72 }} />
+              <span className="dl-sm dl-faint-t">Amplitude decays; the grid holds still.</span>
+            </div>
             <div className="dl-card" style={{ display: "flex", flexDirection: "column", gap: 16, alignItems: "flex-start" }}>
               <span className="dl-micro dl-faint-t">Waiting — RippleLoader (kept)</span>
               <div style={{ display: "flex", gap: 24, alignItems: "center", padding: "12px 0" }}>
@@ -888,7 +868,7 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
                 Hover me
                 <span className="dl-echo" aria-hidden="true" />
               </button>
-              <span className="dl-sm dl-faint-t">600ms, one wavefront, then still.</span>
+              <span className="dl-sm dl-faint-t">600ms, one square wavefront, then still.</span>
             </div>
             <div className="dl-card">
               <span className="dl-micro dl-faint-t">Timings</span>
@@ -904,14 +884,14 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
 
         {/* ============ 10 KEPT · TRANSLATED · KILLED ============ */}
         <section className="dl-section">
-          <SectionHead idx="10" title="From the Fable field" note="app/fable/ proved this codebase can carry a language. What crosses over, and what stays in the water." />
+          <SectionHead idx="10" title="From the Fable field" note="app/fable/ proved this codebase can carry a language. V2.1 keeps the discipline and swaps the metaphor: instrument, not water; signal, not substance." />
           <div className="dl-killgrid">
             <div className="dl-killcol">
               <span className="dl-micro" style={{ color: "var(--dl-ok)" }}>Kept</span>
               <ul>
                 <li className="dl-sm">Route-scoped language (fonts + CSS on one root, zero leakage)</li>
-                <li className="dl-sm">Grain as film — but demoted to loud fills only</li>
                 <li className="dl-sm">Mono numerals as a first-class voice</li>
+                <li className="dl-sm">Hairline structure, radius 0, one accent</li>
                 <li className="dl-sm">Near-black ground for dark mode</li>
                 <li className="dl-sm">RippleLoader — already the motif, untouched</li>
               </ul>
@@ -919,38 +899,40 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
             <div className="dl-killcol">
               <span className="dl-micro" style={{ color: "var(--dl-warn)" }}>Translated</span>
               <ul>
-                <li className="dl-sm">Water as substance → ripple as diagram: flat, printable interference</li>
+                <li className="dl-sm">Water as substance → the signal: one impulse, a decaying wave train</li>
+                <li className="dl-sm">Grain as film → the graticule: texture is structure, never noise</li>
+                <li className="dl-sm">Ink on paper → ink type on a cool instrument ground</li>
                 <li className="dl-sm">WebGL caustics → static SVG geometry (marketing may keep canvases)</li>
-                <li className="dl-sm">Immersive dark world → Night, a working theme with the same soul</li>
               </ul>
             </div>
             <div className="dl-killcol">
               <span className="dl-micro" style={{ color: "var(--dl-danger)" }}>Killed</span>
               <ul>
-                <li className="dl-sm">Teal #4AE8C8 — one accent means one; Klein doesn't share</li>
-                <li className="dl-sm">12px radii and pill buttons</li>
-                <li className="dl-sm">Cool grey #F7F7F8 ground</li>
-                <li className="dl-sm">Blur shadows, glass, ambient gradients</li>
+                <li className="dl-sm">Warm paper ground + grain overlays</li>
+                <li className="dl-sm">Concentric-ring fields on saturated indigo</li>
+                <li className="dl-sm">Brick red + earthy green status pairing</li>
+                <li className="dl-sm">Offset plate shadows — depth is a frame now</li>
+                <li className="dl-sm">Teal #4AE8C8, pills, glass, blur, ambience</li>
               </ul>
             </div>
           </div>
         </section>
       </main>
 
-      {/* ============ FOOT ============ */}
-      <footer className="dl-loud-surface dl-grain" style={{ marginTop: 32 }}>
-        {/* `dl-degrain` on the plate: micro is the SMALLEST type in the system,
-            so it is the last place grain may sit. Applied to the row rather
-            than each span so the two labels share one continuous plate. */}
+      {/* ============ FOOT — the status bar ============ */}
+      <footer className="dl-scope" style={{ marginTop: 32, borderTop: "1px solid var(--dl-loud-hairline)" }}>
         <div
-          className="dl-shell dl-degrain"
-          style={{ position: "relative", padding: "40px 20px", display: "flex", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}
+          className="dl-shell"
+          style={{ padding: "24px 20px", display: "flex", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}
         >
           <span className="dl-micro" style={{ color: "var(--dl-loud-muted)" }}>
-            Ripple V2 · spec at docs/design/ripple-v2-visual-spec.md
+            Ripple V2.1 · spec at docs/design/ripple-v2-visual-spec.md
           </span>
           <span className="dl-micro" style={{ color: "var(--dl-loud-muted)" }}>
-            Paper · Ink · Klein #002FA7
+            WCAG AA — ratios measured
+          </span>
+          <span className="dl-micro" style={{ color: "var(--dl-loud-muted)" }}>
+            Signal · Grid · Klein #002FA7
           </span>
         </div>
       </footer>

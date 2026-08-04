@@ -6,9 +6,10 @@ import { DesignLanguageClient } from "./DesignLanguageClient";
  * RIPPLE V2 — the living design-language page.
  *
  * Renders the proposed visual language itself: palette (both themes), type
- * scale, grid, every core component in its new form, the concentric-ripple
- * motif, and the texture rules. The written spec lives at
- * `docs/design/ripple-v2-visual-spec.md`; this page is the seeable version.
+ * scale, grid, every core component in its new form, the signal motif
+ * (the ripple, cross-sectioned), and the graticule rules. The written spec
+ * lives at `docs/design/ripple-v2-visual-spec.md`; this page is the seeable
+ * version.
  *
  * Route-scoped like app/fable/layout.tsx: fonts and CSS live on `.dl-root`
  * only, nothing leaks into the product. Inter comes from the root layout

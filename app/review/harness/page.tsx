@@ -13,7 +13,7 @@ export default function HarnessIndex() {
   const pages = [
     {
       href: "/review/harness/design-language",
-      label: "Ripple V2 — living design-language page (Paper · Ink · Klein; ?theme=dark)",
+      label: "Ripple V2 — living design-language page (Signal · Grid · Klein; ?theme=dark)",
     },
     {
       href: "/review/harness/popular-creator-panel",
