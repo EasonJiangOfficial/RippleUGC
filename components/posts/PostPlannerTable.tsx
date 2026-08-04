@@ -2198,6 +2198,29 @@ export function PostPlannerTable({
                   }
                 />
               ))}
+
+              {/* ── QUICK-ADD, RESTORED IN THE FLAT VIEW ──────────────────
+                  This affordance already existed and was already wired to
+                  POST /api/posts/draft — but it was rendered ONLY in the
+                  phase-grouped branch below, and "none" (flat) is the
+                  DEFAULT group mode. So the planner shipped with no way to
+                  add a row at all unless you first switched grouping, which
+                  is what the owner hit: "allow the user to add rows and make
+                  videos too, like the old implementation."
+
+                  Not on `posted`: that section is the published archive.
+                  Offering "add a post" under it would imply you can schedule
+                  something into the past, and the row would immediately jump
+                  to another section anyway (sections are derived from
+                  scheduledAt, and a new draft is scheduled ahead). */}
+              {section.key !== "posted" && (
+                <EmptyStatusRow
+                  phase="NOT_STARTED"
+                  variant="footer"
+                  section={{ key: section.key, label: section.label }}
+                  onAdd={() => handleAddToPhase("NOT_STARTED")}
+                />
+              )}
             </DateSection>
           );
         })}
@@ -2205,7 +2228,18 @@ export function PostPlannerTable({
       {groupMode === "none" && dateSections.length === 0 && !query.trim() && (
         <Card className="p-12 text-center">
           <Inbox className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
-          <p className="text-lg text-themed-muted">Nothing planned yet.</p>
+          <p className="text-lg text-themed-muted mb-5">Nothing planned yet.</p>
+          {/* A dead end otherwise: with no sections there is no section footer
+              to hang the quick-add on, so the empty planner offered no way out
+              of itself. */}
+          <div className="max-w-xs mx-auto">
+            <EmptyStatusRow
+              phase="NOT_STARTED"
+              variant="empty"
+              section={{ key: "empty", label: "planner" }}
+              onAdd={() => handleAddToPhase("NOT_STARTED")}
+            />
+          </div>
         </Card>
       )}
 

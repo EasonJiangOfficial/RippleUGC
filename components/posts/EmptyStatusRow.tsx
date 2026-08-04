@@ -25,6 +25,16 @@ export interface EmptyStatusRowProps {
   readonly phase: CreativePhase;
   readonly variant: EmptyStatusRowVariant;
   readonly onAdd: () => void;
+  /**
+   * FLAT (date-grouped) planner only — the section this button sits under, so
+   * the accessible name and test id say "Up next" rather than naming a creative
+   * phase the flat view does not show. Omit in the phase-grouped view.
+   *
+   * The `phase` prop stays required and is still the phase the created row gets
+   * (NOT_STARTED from the flat view); this only changes how the control is
+   * NAMED, never what it does.
+   */
+  readonly section?: { readonly key: string; readonly label: string };
 }
 
 export function emptyStatusRowLabel(
@@ -35,13 +45,22 @@ export function emptyStatusRowLabel(
   return "Add a new post";
 }
 
-export function emptyStatusRowAriaLabel(phase: CreativePhase): string {
-  return `Add new post in ${PHASE_PILL_STYLES[phase].label} section`;
+export function emptyStatusRowAriaLabel(
+  phase: CreativePhase,
+  sectionLabel?: string,
+): string {
+  return `Add new post in ${sectionLabel ?? PHASE_PILL_STYLES[phase].label} section`;
 }
 
-export function EmptyStatusRow({ phase, variant, onAdd }: EmptyStatusRowProps) {
+export function EmptyStatusRow({
+  phase,
+  variant,
+  onAdd,
+  section,
+}: EmptyStatusRowProps) {
   const label = emptyStatusRowLabel(phase, variant);
-  const ariaLabel = emptyStatusRowAriaLabel(phase);
+  const ariaLabel = emptyStatusRowAriaLabel(phase, section?.label);
+  const testKey = section?.key ?? phase;
 
   return (
     <button
@@ -50,8 +69,8 @@ export function EmptyStatusRow({ phase, variant, onAdd }: EmptyStatusRowProps) {
       aria-label={ariaLabel}
       data-testid={
         variant === "empty"
-          ? `empty-phase-row-${phase}`
-          : `add-post-footer-${phase}`
+          ? `empty-phase-row-${testKey}`
+          : `add-post-footer-${testKey}`
       }
       className={
         variant === "empty"
