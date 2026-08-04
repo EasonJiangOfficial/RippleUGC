@@ -1,0 +1,592 @@
+"use client";
+
+/**
+ * AdminEditorsTab — the admin UI for the marketplace-editor provisioning
+ * route (`/api/admin/editors`, owner spec Q15: "Editors should only be added
+ * in admin"). Before this tab existed, provisioning an editor required
+ * hand-crafting a POST to that route — the route was fully built and tested,
+ * nothing in the app called it.
+ *
+ * An admin adds an editor by the EMAIL on an account that already exists
+ * (creator signup, brand-team invite, etc.) — nobody has a raw User.id
+ * memorized, so the route now resolves email → userId server-side (see
+ * ../../../api/admin/editors/route.ts). Scope (brand-only vs global — "an
+ * option for them" per Q15) is togglable per row after the grant, matching
+ * `setMarketplaceEditorScope`. Revoke is soft (active=false); re-adding the
+ * same email reactivates the same profile rather than creating a second row.
+ *
+ * Also renders the Earnings section (owner decision 2026-08-03 — "build the
+ * payout wiring"): the admin-triggered caller for `sendEditorPayout`
+ * (`/api/admin/editor-earnings`), which stays a guaranteed no-op refusal
+ * while `EDITOR_PAYOUT_ENABLED` is off. Lives in this tab rather than a new
+ * one — it is entirely about editors, the same admin population manages both.
+ */
+import { Fragment, useState, useEffect, useCallback } from "react";
+import { motion } from "framer-motion";
+import {
+  Film,
+  UserPlus,
+  Globe,
+  Building2,
+  Ban,
+  RotateCcw,
+  Wallet,
+  Send,
+} from "lucide-react";
+import { Card } from "@/components/shadcn/card";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { AdminToggle } from "./AdminPrimitives";
+
+interface EditorRow {
+  id: string;
+  userId: string;
+  globalScope: boolean;
+  active: boolean;
+  grantedAt: string;
+  user: { name: string | null; email: string };
+}
+
+export default function AdminEditorsTab() {
+  const [editors, setEditors] = useState<EditorRow[] | null>(null);
+  const [banner, setBanner] = useState<string | null>(null);
+  const [email, setEmail] = useState("");
+  const [globalScope, setGlobalScope] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/editors");
+      if (res.ok) {
+        const data = await res.json();
+        setEditors(data.editors);
+      }
+    } catch {
+      // ignore — leaves the previous list (or the loading state) in place
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  function showBanner(message: string) {
+    setBanner(message);
+    setTimeout(() => setBanner(null), 6000);
+  }
+
+  async function handleAdd(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmed = email.trim();
+    if (!trimmed || submitting) return;
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/admin/editors", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: trimmed, globalScope }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showBanner(`Error: ${data.error ?? "Failed to add editor"}`);
+        return;
+      }
+      showBanner(`${trimmed} is now an editor${globalScope ? " (global)" : ""}`);
+      setEmail("");
+      setGlobalScope(false);
+      await load();
+    } catch {
+      showBanner("Network error");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleSetScope(row: EditorRow, nextGlobal: boolean) {
+    setBusyId(row.id);
+    try {
+      const res = await fetch("/api/admin/editors", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: row.userId, globalScope: nextGlobal }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showBanner(`Error: ${data.error ?? "Failed to update scope"}`);
+        return;
+      }
+      setEditors((prev) =>
+        prev
+          ? prev.map((r) => (r.id === row.id ? { ...r, globalScope: nextGlobal } : r))
+          : prev,
+      );
+    } catch {
+      showBanner("Network error");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleRevoke(row: EditorRow) {
+    if (!confirm(`Revoke editor status for ${row.user.email}?`)) return;
+    setBusyId(row.id);
+    try {
+      const res = await fetch("/api/admin/editors", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: row.userId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showBanner(`Error: ${data.error ?? "Failed to revoke"}`);
+        return;
+      }
+      setEditors((prev) =>
+        prev ? prev.map((r) => (r.id === row.id ? { ...r, active: false } : r)) : prev,
+      );
+    } catch {
+      showBanner("Network error");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleReactivate(row: EditorRow) {
+    setBusyId(row.id);
+    try {
+      const res = await fetch("/api/admin/editors", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: row.userId, globalScope: row.globalScope }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showBanner(`Error: ${data.error ?? "Failed to reactivate"}`);
+        return;
+      }
+      setEditors((prev) =>
+        prev ? prev.map((r) => (r.id === row.id ? { ...r, active: true } : r)) : prev,
+      );
+    } catch {
+      showBanner("Network error");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <motion.div
+      key="editors"
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -10 }}
+      className="space-y-6"
+    >
+      {banner && (
+        <div
+          role="alert"
+          className={`px-4 py-3 rounded-xl text-sm font-medium ${
+            banner.startsWith("Error") ? "bg-red-500/20 text-red-400" : "bg-emerald-500/20 text-emerald-400"
+          }`}
+        >
+          {banner}
+        </div>
+      )}
+
+      <Card className="p-5 space-y-4">
+        <h2 className="text-lg font-semibold text-themed flex items-center gap-2">
+          <Film className="w-5 h-5 text-blue-500" />
+          Add an editor
+        </h2>
+        <p className="text-sm text-themed-muted -mt-2">
+          Grants marketplace-editor status to an EXISTING account by email.
+          Editors are never self-served (owner spec Q15) — this is the only
+          way in.
+        </p>
+        <form onSubmit={handleAdd} className="flex flex-wrap items-end gap-3">
+          <div className="flex-1 min-w-[220px]">
+            <label htmlFor="editor-email" className="mb-1 block text-xs font-medium text-themed-muted">
+              Account email
+            </label>
+            <input
+              id="editor-email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="editor@example.com"
+              required
+              className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed"
+            />
+          </div>
+          <AdminToggle
+            checked={globalScope}
+            onChange={setGlobalScope}
+            label="Global"
+            description="Edits for every brand, not just one"
+          />
+          <button
+            type="submit"
+            disabled={submitting || !email.trim()}
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-blue-700 px-4 text-sm font-medium text-white transition-colors hover:bg-blue-600 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {submitting ? (
+              <RippleLoader variant="inline" hideLabel color="current" label="Adding" size={14} />
+            ) : (
+              <UserPlus className="h-4 w-4" aria-hidden />
+            )}
+            Add editor
+          </button>
+        </form>
+      </Card>
+
+      <Card className="p-5">
+        <h2 className="mb-4 text-lg font-semibold text-themed">Editors</h2>
+        {editors === null ? (
+          <div className="flex justify-center py-10">
+            <RippleLoader variant="inline" label="Loading editors" size={20} />
+          </div>
+        ) : editors.length === 0 ? (
+          <p className="py-6 text-center text-sm text-themed-muted">No editors yet.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-themed text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
+                  <th className="py-2 pr-4">Editor</th>
+                  <th className="py-2 pr-4">Scope</th>
+                  <th className="py-2 pr-4">Status</th>
+                  <th className="py-2 pr-4">Granted</th>
+                  <th className="py-2 pr-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {editors.map((row) => {
+                  const rowBusy = busyId === row.id;
+                  return (
+                    <tr key={row.id} className="border-b border-themed last:border-0">
+                      <td className="py-2.5 pr-4">
+                        <div className="font-medium text-themed">{row.user.name || row.user.email}</div>
+                        <div className="text-xs text-themed-dim">{row.user.email}</div>
+                      </td>
+                      <td className="py-2.5 pr-4">
+                        <button
+                          type="button"
+                          onClick={() => handleSetScope(row, !row.globalScope)}
+                          disabled={rowBusy || !row.active}
+                          title="Click to flip scope"
+                          className="inline-flex items-center gap-1.5 rounded-full border border-themed px-2.5 py-1 text-xs font-medium text-themed-muted transition-colors hover:text-themed disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {row.globalScope ? (
+                            <>
+                              <Globe className="h-3 w-3" aria-hidden />
+                              Global
+                            </>
+                          ) : (
+                            <>
+                              <Building2 className="h-3 w-3" aria-hidden />
+                              Brand-scoped
+                            </>
+                          )}
+                        </button>
+                      </td>
+                      <td className="py-2.5 pr-4">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                            row.active
+                              ? "bg-emerald-500/15 text-emerald-500"
+                              : "bg-zinc-500/15 text-themed-dim"
+                          }`}
+                        >
+                          {row.active ? "Active" : "Revoked"}
+                        </span>
+                      </td>
+                      <td className="py-2.5 pr-4 text-themed-muted">
+                        {new Date(row.grantedAt).toLocaleDateString()}
+                      </td>
+                      <td className="py-2.5 pr-4 text-right">
+                        {row.active ? (
+                          <button
+                            type="button"
+                            onClick={() => handleRevoke(row)}
+                            disabled={rowBusy}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1 text-xs font-medium text-red-500 transition-colors hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <Ban className="h-3 w-3" aria-hidden />
+                            Revoke
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleReactivate(row)}
+                            disabled={rowBusy}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1 text-xs font-medium text-themed-muted transition-colors hover:text-themed disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <RotateCcw className="h-3 w-3" aria-hidden />
+                            Reactivate
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      <EditorEarningsSection />
+    </motion.div>
+  );
+}
+
+interface EarningRow {
+  id: string;
+  editorUserId: string;
+  amountCents: number;
+  currency: string;
+  status: string;
+  createdAt: string;
+  editor: { name: string | null; email: string };
+}
+
+/**
+ * The payout wiring's admin surface. No destination is stored anywhere (see
+ * the route docblock) — rail/email/name are entered per send, exactly what
+ * `sendEditorPayout` takes as its `destination` argument.
+ */
+function EditorEarningsSection() {
+  const [earnings, setEarnings] = useState<EarningRow[] | null>(null);
+  const [payoutsEnabled, setPayoutsEnabled] = useState(false);
+  const [banner, setBanner] = useState<string | null>(null);
+  const [openRowId, setOpenRowId] = useState<string | null>(null);
+  const [rail, setRail] = useState<"WISE" | "PAYPAL">("WISE");
+  const [destEmail, setDestEmail] = useState("");
+  const [destName, setDestName] = useState("");
+  const [sendingId, setSendingId] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/editor-earnings");
+      if (res.ok) {
+        const data = await res.json();
+        setEarnings(data.earnings);
+        setPayoutsEnabled(Boolean(data.payoutsEnabled));
+      }
+    } catch {
+      // leave whatever was there (or the loading state) in place
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  function showBanner(message: string) {
+    setBanner(message);
+    setTimeout(() => setBanner(null), 6000);
+  }
+
+  function openPayForm(row: EarningRow) {
+    setOpenRowId(row.id);
+    setRail("WISE");
+    setDestEmail(row.editor.email);
+    setDestName(row.editor.name || "");
+  }
+
+  async function handlePay(e: React.FormEvent, row: EarningRow) {
+    e.preventDefault();
+    if (sendingId) return;
+    setSendingId(row.id);
+    try {
+      const res = await fetch("/api/admin/editor-earnings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          earningId: row.id,
+          rail,
+          email: destEmail.trim(),
+          name: destName.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showBanner(`Error: ${data.error ?? "Payout failed"}`);
+        return;
+      }
+      showBanner(`Paid ${row.editor.name || row.editor.email} via ${data.rail}.`);
+      setOpenRowId(null);
+      await load();
+    } catch {
+      showBanner("Network error");
+    } finally {
+      setSendingId(null);
+    }
+  }
+
+  return (
+    <Card className="p-5 space-y-4">
+      <h2 className="text-lg font-semibold text-themed flex items-center gap-2">
+        <Wallet className="w-5 h-5 text-blue-500" />
+        Editor earnings
+      </h2>
+      <p className="text-sm text-themed-muted -mt-2">
+        RECORDED earnings awaiting payout. Money movement stays behind{" "}
+        <code>EDITOR_PAYOUT_ENABLED</code> —{" "}
+        {payoutsEnabled ? (
+          <span className="font-medium text-emerald-500">currently ON</span>
+        ) : (
+          <span className="font-medium text-themed-dim">
+            currently OFF — every send below will be refused
+          </span>
+        )}
+        . Turning it off during an incident stops sends immediately (no restart
+        needed) — that flag is the kill switch.
+      </p>
+
+      {banner && (
+        <div
+          role="alert"
+          className={`px-4 py-3 rounded-xl text-sm font-medium ${
+            banner.startsWith("Error") ? "bg-red-500/20 text-red-400" : "bg-emerald-500/20 text-emerald-400"
+          }`}
+        >
+          {banner}
+        </div>
+      )}
+
+      {earnings === null ? (
+        <div className="flex justify-center py-10">
+          <RippleLoader variant="inline" label="Loading earnings" size={20} />
+        </div>
+      ) : earnings.length === 0 ? (
+        <p className="py-6 text-center text-sm text-themed-muted">
+          No unpaid earnings.
+        </p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-themed text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
+                <th className="py-2 pr-4">Editor</th>
+                <th className="py-2 pr-4">Amount</th>
+                <th className="py-2 pr-4">Recorded</th>
+                <th className="py-2 pr-4 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {earnings.map((row) => (
+                <Fragment key={row.id}>
+                  <tr className="border-b border-themed last:border-0">
+                    <td className="py-2.5 pr-4">
+                      <div className="font-medium text-themed">
+                        {row.editor.name || row.editor.email}
+                      </div>
+                      <div className="text-xs text-themed-dim">{row.editor.email}</div>
+                    </td>
+                    <td className="py-2.5 pr-4 text-themed-muted">
+                      ${(row.amountCents / 100).toFixed(2)} {row.currency}
+                    </td>
+                    <td className="py-2.5 pr-4 text-themed-muted">
+                      {new Date(row.createdAt).toLocaleDateString()}
+                    </td>
+                    <td className="py-2.5 pr-4 text-right">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openRowId === row.id ? setOpenRowId(null) : openPayForm(row)
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1 text-xs font-medium text-themed-muted transition-colors hover:text-themed"
+                      >
+                        <Send className="h-3 w-3" aria-hidden />
+                        {openRowId === row.id ? "Cancel" : "Pay"}
+                      </button>
+                    </td>
+                  </tr>
+                  {openRowId === row.id && (
+                    <tr className="border-b border-themed last:border-0">
+                      <td colSpan={4} className="bg-black/5 dark:bg-white/5 px-4 py-3">
+                        <form
+                          onSubmit={(e) => handlePay(e, row)}
+                          className="flex flex-wrap items-end gap-3"
+                        >
+                          <div>
+                            <label
+                              htmlFor={`rail-${row.id}`}
+                              className="mb-1 block text-xs font-medium text-themed-muted"
+                            >
+                              Rail
+                            </label>
+                            <select
+                              id={`rail-${row.id}`}
+                              value={rail}
+                              onChange={(e) => setRail(e.target.value as "WISE" | "PAYPAL")}
+                              className="h-10 rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed"
+                            >
+                              <option value="WISE">Wise</option>
+                              <option value="PAYPAL">PayPal</option>
+                            </select>
+                          </div>
+                          <div className="flex-1 min-w-[180px]">
+                            <label
+                              htmlFor={`email-${row.id}`}
+                              className="mb-1 block text-xs font-medium text-themed-muted"
+                            >
+                              Payout email
+                            </label>
+                            <input
+                              id={`email-${row.id}`}
+                              type="email"
+                              required
+                              value={destEmail}
+                              onChange={(e) => setDestEmail(e.target.value)}
+                              className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed"
+                            />
+                          </div>
+                          <div className="flex-1 min-w-[160px]">
+                            <label
+                              htmlFor={`name-${row.id}`}
+                              className="mb-1 block text-xs font-medium text-themed-muted"
+                            >
+                              Legal name
+                            </label>
+                            <input
+                              id={`name-${row.id}`}
+                              type="text"
+                              required
+                              value={destName}
+                              onChange={(e) => setDestName(e.target.value)}
+                              className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed"
+                            />
+                          </div>
+                          <button
+                            type="submit"
+                            disabled={sendingId === row.id}
+                            className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-blue-700 px-4 text-sm font-medium text-white transition-colors hover:bg-blue-600 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            {sendingId === row.id ? (
+                              <RippleLoader
+                                variant="inline"
+                                hideLabel
+                                color="current"
+                                label="Sending"
+                                size={14}
+                              />
+                            ) : (
+                              <Send className="h-4 w-4" aria-hidden />
+                            )}
+                            Send payout
+                          </button>
+                        </form>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
+  );
+}

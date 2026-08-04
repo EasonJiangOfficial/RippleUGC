@@ -1,0 +1,285 @@
+// @vitest-environment jsdom
+/**
+ * AdminEditorsTab — the admin UI driving /api/admin/editors (owner spec
+ * Q15). Before this tab, the route existed with no caller; these tests pin
+ * that the tab actually lists editors, adds one by email (POST), flips scope
+ * (PATCH), and revokes/reactivates (DELETE / POST) — not just that it renders.
+ */
+import { createElement, type ReactNode } from "react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+
+vi.mock("framer-motion", () => ({
+  motion: new Proxy({} as Record<string, unknown>, {
+    get:
+      (_target, tag) =>
+      (props: Record<string, unknown>) => {
+        const { children, initial: _i, animate: _a, exit: _e, transition: _t, ...rest } = props;
+        return createElement(String(tag), rest, children as ReactNode);
+      },
+  }),
+}));
+
+import AdminEditorsTab from "@/app/admin/components/AdminEditorsTab";
+
+interface EditorRow {
+  id: string;
+  userId: string;
+  globalScope: boolean;
+  active: boolean;
+  grantedAt: string;
+  user: { name: string | null; email: string };
+}
+
+function makeRow(overrides: Partial<EditorRow> = {}): EditorRow {
+  return {
+    id: "ep_1",
+    userId: "user_1",
+    globalScope: false,
+    active: true,
+    grantedAt: "2026-01-01T00:00:00.000Z",
+    user: { name: "Jamie Editor", email: "jamie@example.com" },
+    ...overrides,
+  };
+}
+
+interface EarningRow {
+  id: string;
+  editorUserId: string;
+  amountCents: number;
+  currency: string;
+  status: string;
+  createdAt: string;
+  editor: { name: string | null; email: string };
+}
+
+function makeEarning(overrides: Partial<EarningRow> = {}): EarningRow {
+  return {
+    id: "ee_1",
+    editorUserId: "user_1",
+    amountCents: 400,
+    currency: "USD",
+    status: "RECORDED",
+    createdAt: "2026-08-01T00:00:00.000Z",
+    editor: { name: "Jamie Editor", email: "jamie@example.com" },
+    ...overrides,
+  };
+}
+
+function stubFetch(opts: {
+  listEditors: () => EditorRow[];
+  listEarnings?: () => EarningRow[];
+  payoutsEnabled?: boolean;
+  postResponse?: { status: number; body: Record<string, unknown> };
+  patchResponse?: { status: number; body: Record<string, unknown> };
+  deleteResponse?: { status: number; body: Record<string, unknown> };
+  payResponse?: { status: number; body: Record<string, unknown> };
+}) {
+  const calls: { method: string; url: string; body?: unknown }[] = [];
+  const fetchMock = vi.fn((url: RequestInfo | URL, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    calls.push({ method, url: String(url), body });
+
+    if (method === "GET" && String(url).includes("/api/admin/editor-earnings")) {
+      return Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            earnings: opts.listEarnings ? opts.listEarnings() : [],
+            payoutsEnabled: opts.payoutsEnabled ?? false,
+          }),
+      });
+    }
+    if (method === "GET" && String(url).includes("/api/admin/editors")) {
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ editors: opts.listEditors() }),
+      });
+    }
+    if (method === "POST" && String(url).includes("/api/admin/editor-earnings")) {
+      const r = opts.payResponse ?? { status: 200, body: { ok: true, rail: "WISE" } };
+      return Promise.resolve({ ok: r.status < 300, status: r.status, json: () => Promise.resolve(r.body) });
+    }
+    if (method === "POST") {
+      const r = opts.postResponse ?? { status: 200, body: { ok: true } };
+      return Promise.resolve({ ok: r.status < 300, status: r.status, json: () => Promise.resolve(r.body) });
+    }
+    if (method === "PATCH") {
+      const r = opts.patchResponse ?? { status: 200, body: { ok: true } };
+      return Promise.resolve({ ok: r.status < 300, status: r.status, json: () => Promise.resolve(r.body) });
+    }
+    if (method === "DELETE") {
+      const r = opts.deleteResponse ?? { status: 200, body: { ok: true } };
+      return Promise.resolve({ ok: r.status < 300, status: r.status, json: () => Promise.resolve(r.body) });
+    }
+    return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return { calls, fetchMock };
+}
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("AdminEditorsTab", () => {
+  it("lists editors returned by GET /api/admin/editors", async () => {
+    stubFetch({ listEditors: () => [makeRow()] });
+    render(<AdminEditorsTab />);
+
+    expect(await screen.findByText("Jamie Editor")).toBeTruthy();
+    expect(screen.getByText("jamie@example.com")).toBeTruthy();
+    expect(screen.getByText("Active")).toBeTruthy();
+  });
+
+  it("adding an editor POSTs {email, globalScope} and refreshes the list", async () => {
+    let listed: EditorRow[] = [];
+    const { calls } = stubFetch({ listEditors: () => listed });
+    render(<AdminEditorsTab />);
+
+    await waitFor(() => expect(screen.getByText("No editors yet.")).toBeTruthy());
+
+    // The next GET (post-add refresh) should return the new row.
+    listed = [makeRow({ user: { name: null, email: "new@example.com" } })];
+
+    fireEvent.change(screen.getByLabelText("Account email"), {
+      target: { value: "new@example.com" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /add editor/i }));
+
+    // Two nodes render the email for a nameless row (the name cell falls back
+    // to it, and the dim sub-line always shows it) — assert both refreshed.
+    expect(await screen.findAllByText("new@example.com")).toHaveLength(2);
+
+    const post = calls.find((c) => c.method === "POST");
+    expect(post?.body).toEqual({ email: "new@example.com", globalScope: false });
+  });
+
+  it("clicking the scope badge PATCHes the flipped globalScope for that userId", async () => {
+    const { calls } = stubFetch({ listEditors: () => [makeRow({ globalScope: false })] });
+    render(<AdminEditorsTab />);
+
+    const scopeButton = await screen.findByRole("button", { name: /brand-scoped/i });
+    fireEvent.click(scopeButton);
+
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
+    const patch = calls.find((c) => c.method === "PATCH");
+    expect(patch?.body).toEqual({ userId: "user_1", globalScope: true });
+    // Optimistic local update flips the label without a refetch.
+    expect(await screen.findByRole("button", { name: /^global$/i })).toBeTruthy();
+  });
+
+  it("Revoke DELETEs {userId} and the row shows Revoked with a Reactivate action", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { calls } = stubFetch({ listEditors: () => [makeRow()] });
+    render(<AdminEditorsTab />);
+
+    const revokeBtn = await screen.findByRole("button", { name: /revoke/i });
+    fireEvent.click(revokeBtn);
+
+    await screen.findByText("Revoked");
+    const del = calls.find((c) => c.method === "DELETE");
+    expect(del?.body).toEqual({ userId: "user_1" });
+    expect(screen.getByRole("button", { name: /reactivate/i })).toBeTruthy();
+  });
+
+  it("a failed add surfaces the server's error banner and does NOT clear the form", async () => {
+    stubFetch({
+      listEditors: () => [],
+      postResponse: { status: 404, body: { error: "No user with that email." } },
+    });
+    render(<AdminEditorsTab />);
+    await waitFor(() => expect(screen.getByText("No editors yet.")).toBeTruthy());
+
+    fireEvent.change(screen.getByLabelText("Account email"), {
+      target: { value: "ghost@example.com" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /add editor/i }));
+
+    expect(await screen.findByText("Error: No user with that email.")).toBeTruthy();
+    expect((screen.getByLabelText("Account email") as HTMLInputElement).value).toBe(
+      "ghost@example.com",
+    );
+  });
+});
+
+describe("AdminEditorsTab — editor earnings payout wiring", () => {
+  it("shows the flag as OFF and lists a RECORDED earning", async () => {
+    stubFetch({
+      listEditors: () => [],
+      listEarnings: () => [makeEarning()],
+      payoutsEnabled: false,
+    });
+    render(<AdminEditorsTab />);
+
+    expect(await screen.findByText("Jamie Editor")).toBeTruthy();
+    expect(screen.getByText("$4.00 USD")).toBeTruthy();
+    expect(screen.getByText(/currently OFF/i)).toBeTruthy();
+  });
+
+  it("shows the flag as ON when the route reports it enabled", async () => {
+    stubFetch({ listEditors: () => [], listEarnings: () => [makeEarning()], payoutsEnabled: true });
+    render(<AdminEditorsTab />);
+
+    expect(await screen.findByText(/currently ON/i)).toBeTruthy();
+  });
+
+  it("no unpaid earnings renders the empty state", async () => {
+    stubFetch({ listEditors: () => [], listEarnings: () => [] });
+    render(<AdminEditorsTab />);
+
+    expect(await screen.findByText("No unpaid earnings.")).toBeTruthy();
+  });
+
+  it("Pay opens a form pre-filled from the row, and submitting POSTs earningId/rail/email/name", async () => {
+    const { calls } = stubFetch({
+      listEditors: () => [],
+      listEarnings: () => [makeEarning()],
+      payResponse: { status: 200, body: { ok: true, rail: "WISE" } },
+    });
+    render(<AdminEditorsTab />);
+
+    const payBtn = await screen.findByRole("button", { name: /^pay$/i });
+    fireEvent.click(payBtn);
+
+    const emailInput = (await screen.findByLabelText("Payout email")) as HTMLInputElement;
+    expect(emailInput.value).toBe("jamie@example.com");
+    const nameInput = screen.getByLabelText("Legal name") as HTMLInputElement;
+    expect(nameInput.value).toBe("Jamie Editor");
+
+    fireEvent.click(screen.getByRole("button", { name: /send payout/i }));
+
+    await waitFor(() =>
+      expect(
+        calls.some((c) => c.method === "POST" && c.url.includes("/api/admin/editor-earnings")),
+      ).toBe(true),
+    );
+    const post = calls.find(
+      (c) => c.method === "POST" && c.url.includes("/api/admin/editor-earnings"),
+    );
+    expect(post?.body).toEqual({
+      earningId: "ee_1",
+      rail: "WISE",
+      email: "jamie@example.com",
+      name: "Jamie Editor",
+    });
+  });
+
+  it("a refused send (payouts disabled) surfaces the server's error banner", async () => {
+    stubFetch({
+      listEditors: () => [],
+      listEarnings: () => [makeEarning()],
+      payResponse: {
+        status: 403,
+        body: { error: "Editor payouts are disabled.", refusal: "PAYOUTS_DISABLED" },
+      },
+    });
+    render(<AdminEditorsTab />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /^pay$/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /send payout/i }));
+
+    expect(await screen.findByText("Error: Editor payouts are disabled.")).toBeTruthy();
+  });
+});

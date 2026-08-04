@@ -50,6 +50,7 @@ import {
 } from "@/lib/editor/requests";
 import {
   notifyCreatorRequestCancelled,
+  notifyCreatorRequestReturnedToPool,
   notifyEditorsRequestAvailable,
 } from "@/lib/editor/notifications";
 
@@ -228,6 +229,14 @@ async function sweepAbandonedClaims(
           row.brandId,
           row.title || row.caption || "Edit request re-opened",
         ).catch(() => {});
+        // Owner decision 2026-08-03: the CREATOR must also be told their job
+        // went back to the pool — the editor-only notify above tells the
+        // marketplace it's re-open, but says nothing to the person who paid
+        // for it. Best-effort, same as every notification in this sweep: a
+        // failed notify must never re-run (or undo) the state transition above.
+        await notifyCreatorRequestReturnedToPool(row.id, row.creatorUserId).catch(
+          () => {},
+        );
         continue;
       }
 

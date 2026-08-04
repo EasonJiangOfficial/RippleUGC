@@ -78,15 +78,18 @@ import {
   EDITOR_FANOUT_MAX_RECIPIENTS,
   EDITOR_MARKETPLACE_PATH,
   notifyCreatorRequestCancelled,
+  notifyCreatorRequestReturnedToPool,
   notifyEditorClaimConfirmed,
   notifyEditorsRequestAvailable,
 } from "@/lib/editor/notifications";
 import {
+  EDIT_REQUEST_DELIVERY_WINDOW_MS,
   EDIT_REQUEST_REF_TYPE,
   EDIT_REQUEST_STATUS,
   claimEditRequest,
   createEditRequest,
 } from "@/lib/editor/requests";
+import { sweepEditRequestTimeouts } from "@/lib/editor/request-sweep";
 
 const CREATOR = "u_creator";
 const ORG_A = "org_a";
@@ -367,5 +370,67 @@ describe("Q14 — the two cancellation causes produce two different messages", (
   it("a non-metered creator is told it was cancelled WITHOUT a credit figure", async () => {
     await notifyCreatorRequestCancelled("er_1", CREATOR, 0, "CLAIM_TIMEOUT");
     expect(notify.calls[0].body).not.toContain("credit");
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("owner decision 2026-08-03 — the creator is told when their job goes back to the pool", () => {
+  it("returns false rather than throwing when the request is gone", async () => {
+    await expect(
+      notifyCreatorRequestReturnedToPool("er_missing", CREATOR),
+    ).resolves.toBe(false);
+  });
+
+  it("notifies the CREATOR (not just editors) when an abandoned claim returns to the pool", async () => {
+    await seedFundedCreator(ORG_A);
+    fake.seedEditor("ed_1", { brandId: ORG_A });
+    const created = await submitRequest(ORG_A);
+    await claimEditRequest(created.editRequestId, "ed_1", ORG_A);
+    notify.calls = [];
+
+    const afterDelivery = new Date(Date.now() + EDIT_REQUEST_DELIVERY_WINDOW_MS + 1000);
+    const summary = await sweepEditRequestTimeouts(afterDelivery);
+    expect(summary.returnedToPool).toBe(1);
+
+    const toCreator = notify.calls.filter(
+      (c) => c.type === "EDIT_REQUEST_RETURNED_TO_POOL",
+    );
+    expect(toCreator).toHaveLength(1);
+    expect(toCreator[0].userId).toBe(CREATOR);
+    expect(toCreator[0].body).toContain("didn't deliver in time");
+    expect(toCreator[0].body).not.toMatch(/\d credits? went back/); // nothing was refunded here
+    expect(toCreator[0].dedupeKey).toBe(
+      `edit-request-returned-to-pool:${created.editRequestId}`,
+    );
+
+    // The pre-existing editor-facing re-offer still fires alongside it — this
+    // adds a message, it does not replace one.
+    expect(
+      notify.calls.some((c) => c.type === "EDITOR_REQUEST_AVAILABLE"),
+    ).toBe(true);
+  });
+
+  it("a cancelled-outright abandonment (out of chances) does NOT send the return-to-pool message", async () => {
+    await seedFundedCreator(ORG_A);
+    fake.seedEditor("ed_1", { brandId: ORG_A });
+    fake.seedEditor("ed_2", { brandId: ORG_A });
+    const created = await submitRequest(ORG_A);
+
+    await claimEditRequest(created.editRequestId, "ed_1", ORG_A);
+    const t1 = new Date(Date.now() + EDIT_REQUEST_DELIVERY_WINDOW_MS + 1000);
+    await sweepEditRequestTimeouts(t1); // first strike → back to pool
+    notify.calls = [];
+
+    await claimEditRequest(created.editRequestId, "ed_2", ORG_A);
+    const t2 = new Date(t1.getTime() + EDIT_REQUEST_DELIVERY_WINDOW_MS + 1000);
+    const summary = await sweepEditRequestTimeouts(t2); // second strike → cancelled
+
+    expect(summary.cancelledAbandoned).toBe(1);
+    expect(
+      notify.calls.some((c) => c.type === "EDIT_REQUEST_RETURNED_TO_POOL"),
+    ).toBe(false);
+    expect(
+      notify.calls.some((c) => c.type === "EDIT_REQUEST_CANCELLED"),
+    ).toBe(true);
   });
 });

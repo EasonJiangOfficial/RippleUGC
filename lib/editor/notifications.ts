@@ -323,6 +323,49 @@ export async function notifyCreatorRequestDelivered(
 }
 
 /**
+ * Q14's other creator half — owner decision 2026-08-03: "the creator must be
+ * TOLD it was re-added to the pool." An abandoned claim's FIRST timeout
+ * strike (`sweepAbandonedClaims`'s not-out-of-chances branch,
+ * lib/editor/request-sweep.ts) returns the request to AVAILABLE and re-offers
+ * it to editors via `notifyEditorsRequestAvailable` — but until this, the
+ * creator whose job silently went back to the pool heard nothing at all. No
+ * credits move here (nothing was cancelled — Q14's OTHER creator message,
+ * `notifyCreatorRequestCancelled`, owns that); this is purely informational.
+ */
+export async function notifyCreatorRequestReturnedToPool(
+  editRequestId: string,
+  creatorUserId: string,
+): Promise<boolean> {
+  try {
+    const row = await prisma.editRequest.findUnique({
+      where: { id: editRequestId },
+      select: { title: true, caption: true },
+    });
+    if (!row) return false;
+    const label = row.title || row.caption || "your edit request";
+    const res = await createNotification({
+      userId: creatorUserId,
+      type: "EDIT_REQUEST_RETURNED_TO_POOL",
+      title: "Your edit request is back in the pool",
+      body: truncate(
+        `The editor who claimed ${label} didn't deliver in time, so it's been reopened for another editor to pick up. No credits were charged again.`,
+        200,
+      ),
+      linkUrl: CREATOR_EDITING_PATH,
+      // Per (request, reclaim attempt) would need reclaimCount in the key, but
+      // Q14 caps this at ONE reclaim (EDIT_REQUEST_MAX_RECLAIMS = 1) before a
+      // request is cancelled outright — so a request-scoped key can never
+      // collide across two distinct return-to-pool events for the same row.
+      dedupeKey: `edit-request-returned-to-pool:${editRequestId}`,
+      skipEmail: true,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Q14 — the request was cancelled on timeout and the credits went back.
  *
  * ⚠️ THE TWO TIMEOUT OUTCOMES GET DIFFERENT COPY. "Nobody claimed it" and "an
