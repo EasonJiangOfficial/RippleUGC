@@ -1,0 +1,90 @@
+// @vitest-environment jsdom
+/**
+ * Owner 2026-08-03: "Actually for the plan flow I don't have the video
+ * upload there but in the UI it should reference that it will upload the
+ * video later." Earlier, also verbatim: "there's no step for me to upload
+ * the video. It just skips over it. I think that's a bug."
+ *
+ * Resolved as NOT a bug — the Plan flow deliberately has no upload step
+ * (PLAN_STEPS swaps `video` for `reference`; lib/planner/composer-steps.ts).
+ * This pins the copy that makes the absence read as intentional: the
+ * `reference` step (which only ever appears on the Plan path) must say the
+ * video comes later.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { NewVideoComposer } from "@/components/posts/composer/NewVideoComposer";
+
+vi.mock("@/lib/toast-context", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/toast-context")>();
+  return {
+    ...actual,
+    useToast: () => ({
+      toasts: [],
+      success: vi.fn(),
+      error: vi.fn(),
+      warning: vi.fn(),
+      info: vi.fn(),
+      dismiss: vi.fn(),
+    }),
+    ToastProvider: ({ children }: { children: React.ReactNode }) => children,
+  };
+});
+
+import { ToastProvider } from "@/lib/toast-context";
+
+const COPY = "You'll upload the video later — this just plans it.";
+
+beforeEach(() => {
+  // Zero campaigns drops the `campaign` step entirely (stepsForPath), so the
+  // Plan path lands directly on `reference` — no network needed to get there.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => {
+      throw new Error("no fetch expected before the reference picker opens");
+    }),
+  );
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("NewVideoComposer — Plan flow explains the missing video-upload step", () => {
+  it("shows the video-comes-later copy on the reference step", async () => {
+    const user = userEvent.setup();
+    render(
+      <ToastProvider>
+        <NewVideoComposer
+          campaigns={[]}
+          onCreated={() => {}}
+          onConnectAccounts={() => {}}
+        />
+      </ToastProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: /Plan.*I need to plan it/i }));
+
+    expect(await screen.findByText(COPY)).toBeInTheDocument();
+  });
+
+  it("does NOT show that copy on the Post path's video step", async () => {
+    const user = userEvent.setup();
+    render(
+      <ToastProvider>
+        <NewVideoComposer
+          campaigns={[]}
+          onCreated={() => {}}
+          onConnectAccounts={() => {}}
+        />
+      </ToastProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: /Post.*I have the video/i }));
+
+    expect(await screen.findByText(/Upload the file you want Ripple to post/i)).toBeInTheDocument();
+    expect(screen.queryByText(COPY)).toBeNull();
+  });
+});

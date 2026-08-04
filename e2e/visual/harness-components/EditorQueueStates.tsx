@@ -7,10 +7,15 @@
  * The queue rows painted their rugc-code badge and their "Reference video" link
  * with `text-[var(--accent)]`. `--accent` is a SURFACE token (`--accent:
  * var(--surface-hover)`, app/globals.css:29), so both rendered in the
- * hover-background colour — near-invisible in BOTH themes. The identical defect
- * was found and fixed in `EditorMarketplaceBoard.tsx` by switching to
- * `--color-primary`, and it was found there BY A VISUAL CAPTURE. /editor/queue
- * had no capture surface at all, which is exactly why the bug survived there.
+ * hover-background colour — near-invisible in BOTH themes. Worse, the row's
+ * PRIMARY button paired a solid `bg-[var(--accent)]` with `text-white`, which
+ * is white on `#eaeaed` (~1.2:1) in the light theme — "Claim this edit" was
+ * effectively invisible for as long as the page existed.
+ *
+ * The identical defect was found and fixed in `EditorMarketplaceBoard.tsx` by
+ * switching to `--color-primary`, and it was found there BY A VISUAL CAPTURE.
+ * /editor/queue had no capture surface at all, which is exactly why the bug
+ * survived here; this harness is that missing surface.
  *
  * ═══ THE REAL COMPONENT, NEVER A COPY ══════════════════════════════════════
  * `EditorQueueView` takes NO props — it owns its own transport (`GET

@@ -15,16 +15,26 @@
  *      question), and classify the question's model tier — generative
  *      (web search), creative (no web), or lookup (no web) — with no extra
  *      LLM call. See lib/inspiration/ask.ts#classifyAskModelTier.
- *   3. Call OpenAI Responses API (`gpt-4o-mini`) with `OPENAI_API_KEY`. The
- *      GENERATIVE tier alone gets `tools: [{ type: "web_search" }]` so asks
- *      that need outside information stay grounded; CREATIVE and LOOKUP get
- *      no tools. Auth is metered API billing — never the Claude Code CLI /
+ *   3. Call OpenAI Responses API (`gpt-5.6-luna` @ `reasoning: { effort:
+ *      "high" }` as of 2026-07-31) with `OPENAI_API_KEY`. The GENERATIVE tier
+ *      alone gets `tools: [{ type: "web_search" }]` so asks that need
+ *      outside information stay grounded; CREATIVE and LOOKUP get no tools.
+ *      Auth is metered API billing — never the Claude Code CLI /
  *      `CLAUDE_CODE_OAUTH_TOKEN` subscription path.
  *   4. Append a deterministic note for any failed/excess video links, then
  *      write the answer back to the TrendAskQuery row, status `done`. On any
  *      failure, status `failed` with a user-friendly message.
  *
  * Runs on the Railway worker via a side-effect import from worker/index.ts.
+ *
+ * This module ALSO owns the terminal state of every TrendAskQuery row, because
+ * nothing else in the repo writes one: a 10-minute cron (see
+ * {@link sweepOrphanedAskRows}) fails rows left `pending` with no BullMQ job
+ * able to answer them, and the kill-switch branch below no longer returns
+ * without writing the row. Without those, three real paths — a Redis failure
+ * after the route committed the row, a job lost outright, and a scheduled
+ * retry whose worker died mid-backoff — leave an eternal `pending` badge in
+ * the history UI that a user cannot tell apart from a slow ask.
  *
  * F6 fix (cost-control, 2026-07-29): step 1 (link resolution) runs BEFORE
  * step 3 (the metered LLM call) with no wall-clock budget of its own, and
@@ -41,7 +51,9 @@
  * literal that can silently drift back to equality.
  */
 import { Worker, Job } from "bullmq";
+import cron from "node-cron";
 import { prisma } from "@/lib/prisma";
+import { withCronLock } from "@/lib/cron-lock";
 import { inspirationAskQueue, type InspirationAskJobData } from "@/lib/queue";
 import {
   buildAskSystemPrompt,
@@ -69,13 +81,43 @@ import {
   userAttributionKey,
 } from "@/lib/usage/attribution";
 
-/** Hard timeout for LOOKUP / CREATIVE — no web round-trips. */
-const LLM_TIMEOUT_MS = 3 * 60 * 1000;
+/**
+ * Hard timeout for LOOKUP / CREATIVE — no web round-trips.
+ *
+ * 2026-07-31 gpt-5.6-luna resize. The 3-minute budget this replaced was sized
+ * for gpt-4o-mini, a non-reasoning model with near-instant time-to-first-
+ * token. A reasoning model is a different regime: published third-party
+ * benchmarks (artificialanalysis.ai/models/gpt-5-6-luna, 2026-07) measure
+ * gpt-5.6-luna at MAX effort emitting nothing for ~117-119s — that's reasoning
+ * time alone — and OpenAI frames effort as varying further with prompt
+ * complexity, i.e. that figure is an average, not a worst case. This was sized
+ * at ~4x that measured average TTFT (480s).
+ *
+ * DELIBERATELY NOT LOWERED when effort dropped max -> high later the same day
+ * (owner: "For Luna maybe don't use max. Use high or something"). `high` is
+ * certainly faster than `max`, but no published TTFT measurement for luna at
+ * `high` exists, so any reduced number here would be invented precision. A
+ * budget sized for `max` remains a valid upper bound for `high`; it is a
+ * BACKSTOP against a wedged call, not a latency target, and the asymmetry is
+ * lopsided — over-holding the queue lock costs some throughput, while cutting
+ * off a legitimately-slow answer destroys a metered, already-paid-for result.
+ * Re-derive both budgets from production p95s once `high` has real traffic.
+ */
+const LLM_TIMEOUT_MS = 8 * 60 * 1000;
 /**
  * Hard timeout for GENERATIVE — longer because web_search may round-trip,
  * but still hard-bounded so a wedged call can never hold the queue.
+ *
+ * 2026-07-31 gpt-5.6-luna resize (see LLM_TIMEOUT_MS docstring for the TTFT
+ * data this is based on, and for why neither budget dropped when effort went
+ * max -> high). GENERATIVE pays the same reasoning latency as
+ * LOOKUP/CREATIVE PLUS one or more `web_search` tool round-trips before the
+ * model can finish reasoning about what it found, so it keeps a larger
+ * multiple of the measured average TTFT than the non-web tiers: ~6x (720s)
+ * vs LLM_TIMEOUT_MS's ~4x, preserving a comparable non-web/web ratio to the
+ * original 3min/5min budget (1.67x → 1.5x here).
  */
-const LLM_TIMEOUT_WEB_MS = 5 * 60 * 1000;
+const LLM_TIMEOUT_WEB_MS = 12 * 60 * 1000;
 
 /**
  * F6 fix (cost-control) — hard wall-clock ceiling on the user-video-link
@@ -125,11 +167,108 @@ const FAILED_ANSWER =
   "The research assistant ran into a problem answering this question. Please try again.";
 
 /**
- * Cheap OpenAI model for every Ask tier (owner: "choose a cheap non claude
- * model maybe gpt"). Tiers differ only in the web_search tool grant — not
- * the model id.
+ * Friendly message persisted when the owner kill-switch
+ * ({@link INSPIRATION_ASK_DISABLED}) swallows a job that was already sitting
+ * in Redis when the switch shipped. Distinct from {@link FAILED_ANSWER}
+ * because nothing went wrong — the feature is off — and the user should be
+ * told to come back rather than to retry immediately.
  */
-const ASK_MODEL = "gpt-4o-mini";
+const DISABLED_ANSWER =
+  "The research assistant is temporarily unavailable. Please try this question again later.";
+
+/**
+ * INTEGRATION SEAM — branch-local widening of the job payload's retrieval
+ * context (2026-07-31).
+ *
+ * A parallel change adds a REQUIRED `widened: boolean` to
+ * `AskRetrievalContext` (lib/inspiration/ask.ts) and threads it through
+ * `InspirationAskJobData` (lib/queue.ts). That change is not merged into this
+ * branch, and both files are owned by that unit, so this module declares the
+ * field locally — as OPTIONAL — instead of editing them.
+ *
+ * Optional is the correct shape here even AFTER both land: intersecting a
+ * required `widened: boolean` with `widened?: boolean` still yields
+ * `boolean`, so this alias becomes a no-op rather than a conflict, and a job
+ * enqueued BEFORE that deploy genuinely carries no `widened` key. `undefined`
+ * therefore reads as "retrieval was not widened", which is the pre-#1208
+ * behaviour and the safe default.
+ */
+type AskContextWithWidenFlag = InspirationAskJobData["context"] & {
+  /** True when retrieval fell back to a widened (out-of-scope) corpus sweep. */
+  widened?: boolean;
+};
+
+/**
+ * How stale a `pending` TrendAskQuery row must be before the orphan sweep
+ * will terminate it.
+ *
+ * Derived, not guessed: a job may burn a FULL {@link
+ * INSPIRATION_ASK_LOCK_DURATION_MS} per attempt, and inspirationAskQueue
+ * (lib/queue.ts) grants `attempts` of them with an exponential backoff
+ * between. {@link ASK_ORPHAN_BACKOFF_MARGIN_MS} covers that backoff plus
+ * clock skew between the app and the worker. The attempt count is READ from
+ * the queue's own defaultJobOptions rather than hand-copied, so raising
+ * `attempts` in lib/queue.ts widens this window automatically instead of
+ * silently arming the sweep to kill live retries.
+ *
+ * This threshold is only the SECOND of two conditions — see
+ * {@link askJobMayStillRun}. Age alone is not sufficient, because the worker
+ * runs at `concurrency: 1`: a burst of asks makes a perfectly healthy row sit
+ * `pending` in the queue for far longer than one job's worst case.
+ */
+const ASK_ORPHAN_BACKOFF_MARGIN_MS = 5 * 60 * 1000;
+const ASK_JOB_ATTEMPTS = inspirationAskQueue.defaultJobOptions?.attempts ?? 1;
+const ASK_ORPHAN_AFTER_MS =
+  ASK_JOB_ATTEMPTS * INSPIRATION_ASK_LOCK_DURATION_MS +
+  ASK_ORPHAN_BACKOFF_MARGIN_MS;
+
+/**
+ * Cron expression for the orphan sweep. Ten minutes is well under the
+ * {@link ASK_ORPHAN_AFTER_MS} window, so a stranded row is terminated within
+ * roughly one tick of becoming eligible, while the tick itself is two cheap
+ * indexed reads (`TrendAskQuery.@@index([status])`) on an almost always empty
+ * result set.
+ */
+const ASK_ORPHAN_SWEEP_CRON = "*/10 * * * *";
+
+/** Redis lock name — one replica per tick (lib/cron-lock.ts). */
+const ASK_ORPHAN_SWEEP_LOCK = "inspiration-ask-orphan-sweep";
+
+/**
+ * Lock TTL, comfortably under the tick interval so a replica that dies
+ * mid-sweep cannot hold the lock past the next tick.
+ */
+const ASK_ORPHAN_SWEEP_LOCK_TTL_MS = 5 * 60 * 1000;
+
+/** Upper bound on rows terminated per tick — a runaway can never stampede. */
+const ASK_ORPHAN_SWEEP_BATCH = 200;
+
+/**
+ * OpenAI model for every Ask tier — owner instruction 2026-07-31, verbatim:
+ * "for the research agent use gpt 5.6 luna on max" (superseding the prior
+ * 2026-07-27 "cheap non claude model maybe gpt" choice of gpt-4o-mini).
+ * Tiers differ only in the web_search tool grant and the shared
+ * `reasoning` request field below — not the model id.
+ *
+ * EFFORT, revised the same day: "For Luna maybe don't use max. Use high or
+ * something." The model id is unchanged; only the effort dropped to `high`.
+ *
+ * COST: luna is the EFFICIENT member of the gpt-5.6 family, not the flagship
+ * — $0.20/1M input and $1.20/1M output (developers.openai.com/api/docs/
+ * pricing, 2026-07-31), against gpt-4o-mini's $0.15/$0.60. So per token this
+ * is only ~1.33x input and 2x output. The cost of this swap is NOT the
+ * per-token price; it is TOKEN VOLUME: reasoning tokens bill as OUTPUT
+ * tokens, and a reasoning model emits far more of them than gpt-4o-mini ever
+ * did — which is exactly why the effort step-down to `high` is a cost lever
+ * and not just a latency one. Watch the metered output-token counts, not the
+ * rate card. See lib/usage/cost-model.ts for the rate rows this swap
+ * requires — without them every ask meters at $0.
+ *
+ * (For the record, because it nearly shipped wrong: a third-party model
+ * index reports luna at $1.00/$6.00. That is 5x OpenAI's own published
+ * price. Price this path from OpenAI's pricing page only.)
+ */
+const ASK_MODEL = "gpt-5.6-luna";
 const LLM_BASE = "https://api.openai.com/v1";
 
 /**
@@ -217,6 +356,13 @@ async function runAskLlm(
     model: ASK_MODEL,
     instructions: systemPrompt,
     input: userPrompt,
+    // Owner instruction 2026-07-31 (SUPERSEDING the same day's "on max"):
+    // "For Luna maybe don't use max. Use high or something." Applies to every
+    // tier, not just generative. Effort bills its reasoning tokens as OUTPUT
+    // tokens (see ASK_MODEL docstring), so stepping down from `max` is a real
+    // cost reduction, not a free quality dial in reverse — and `high` is the
+    // documented default for this model family, not a degraded setting.
+    reasoning: { effort: "high" },
   };
   if (tier === "generative") {
     // Web access for the generative tier only — freshness/current-events/
@@ -413,6 +559,25 @@ function resolveUserVideoLinksWithBudget(
   });
 }
 
+/**
+ * Terminally mark a still-`pending` row failed with `answer`.
+ *
+ * `updateMany` with a `status: "pending"` predicate rather than `update`, so
+ * a row that raced to `done` — a retry that landed, or a concurrent replica —
+ * is never overwritten with a canned failure. Returns the number of rows
+ * actually transitioned (0 or 1).
+ */
+async function markPendingAskFailed(
+  askQueryId: string,
+  answer: string,
+): Promise<number> {
+  const { count } = await prisma.trendAskQuery.updateMany({
+    where: { id: askQueryId, status: "pending" },
+    data: { status: "failed", answer },
+  });
+  return count;
+}
+
 const inspirationAskWorker = new Worker<InspirationAskJobData>(
   "inspiration-ask",
   withWorkerAlerts<InspirationAskJobData, void>(
@@ -432,6 +597,21 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
       console.log(
         "[inspiration-ask] disabled by owner kill-switch (INSPIRATION_ASK_DISABLED)",
       );
+      // ORPHAN FIX (2026-07-31). This branch used to `return` without touching
+      // the row, so the job completed "successfully" and its TrendAskQuery row
+      // stayed `pending` forever — the history UI renders an eternal pending
+      // badge indistinguishable from a slow ask, and nothing else in the repo
+      // ever writes this table (grep: 8 call sites, none of them a reaper).
+      //
+      // Scope, precisely: the ROUTE path already fails fast — its 503 precedes
+      // row creation (app/api/inspiration/ask/route.ts), so a disabled feature
+      // never MINTS an orphan. And INSPIRATION_ASK_DISABLED is a hardcoded
+      // module constant (lib/feature-flags.ts), so "flipping" it is a code
+      // deploy, not a runtime toggle. The rows this covers are therefore the
+      // ones already sitting in Redis when that deploy shipped — a bounded but
+      // real set, and the only way they can otherwise resolve is the sweep
+      // below, ~40 minutes later.
+      await markPendingAskFailed(job.data.askQueryId, DISABLED_ANSWER);
       return;
     }
 
@@ -484,10 +664,28 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
 
     // Model routing — cheap heuristic classification, no extra LLM call.
     // See lib/inspiration/ask.ts#classifyAskModelTier. All tiers use
-    // gpt-4o-mini; only generative gets web_search.
+    // gpt-5.6-luna @ high reasoning (2026-07-31); only generative gets
+    // web_search.
     const modelTier = classifyAskModelTier(question, {
       hasVideoLinks: linkUrls.length > 0,
       emptyCorpus: Boolean(corpusEmpty),
+      // Retrieval actually produced corpus citations RELEVANT TO THE SCOPE
+      // asked about — a soft-freshness cue ("right now") must not buy a web
+      // grant that would let web content substitute for data the corpus
+      // already answered with.
+      //
+      // `!widened` is load-bearing (2026-07-31). #1208's widen-on-miss makes
+      // retrieval return SOMETHING whenever the corpus has any rows at all,
+      // so `videoBlocks.length > 0` on its own is now ~always true and would
+      // cancel the soft-freshness web grant unconditionally. A widened result
+      // is padding, not an answer: "what's working for Duolingo currently?"
+      // would get 8-18 out-of-scope citations and a stale corpus-only answer.
+      // Widened retrieval therefore counts as NO corpus context for routing
+      // purposes — the blocks are still sent to the model as context, they
+      // just no longer veto the web.
+      hasCorpusContext:
+        context.videoBlocks.length > 0 &&
+        !(context as AskContextWithWidenFlag).widened,
     });
     console.log(
       `[inspiration-ask] query ${askQueryId} routed to ${modelTier} tier (${ASK_MODEL})`,
@@ -560,9 +758,30 @@ inspirationAskWorker.on("failed", (job, err) => {
   console.error(`[inspiration-ask] Job ${job?.id} failed:`, err.message);
 
   // On the FINAL attempt, mark the row failed so the client stops polling.
+  //
+  // OFF-BY-ONE FIX (2026-07-31). This read `job.attemptsMade + 1 >= attempts`,
+  // which is the predicate BullMQ itself uses to decide whether to retry —
+  // but BullMQ evaluates it BEFORE the increment and we are reading it AFTER.
+  // Verified against the installed bullmq 5.81.2:
+  //   - Job#moveToFailed does `this.attemptsMade += 1` as its LAST act
+  //     (classes/job.js).
+  //   - Worker awaits moveToFailed and THEN emits 'failed' (classes/worker.js)
+  //     — on EVERY attempt, not only the last.
+  //   - Job#shouldRetryJob's `attemptsMade + 1 < attempts` therefore runs
+  //     against the PRE-increment value; the same expression here runs against
+  //     the POST-increment one.
+  //   - moveToActive increments `ats` (attemptsStarted), not `atm`, so
+  //     attemptsMade is genuinely 0 entering attempt 1.
+  // At `attempts: 2` (lib/queue.ts) the first transient 429/5xx/timeout thus
+  // arrived here with attemptsMade already 1, made `1 + 1 >= 2` true, and
+  // wrote status:'failed' + FAILED_ANSWER WHILE the 15s-backoff retry was
+  // still scheduled. The user saw the canned failure, the retry then paid for
+  // a full LLM call whose answer landed on a row nobody was polling, and the
+  // user re-asked — a third metered call. Dropping the `+ 1` aligns the two
+  // reads: the handler now fires only once BullMQ has exhausted `attempts`.
   const askQueryId = job?.data?.askQueryId;
   const isFinalAttempt =
-    job != null && job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
+    job != null && job.attemptsMade >= (job.opts.attempts ?? 1);
   if (askQueryId && isFinalAttempt) {
     prisma.trendAskQuery
       .update({
@@ -575,6 +794,120 @@ inspirationAskWorker.on("failed", (job, err) => {
   }
 });
 
+/**
+ * Is the BullMQ job backing `askQueryId` still capable of writing that row?
+ *
+ * The route enqueues with a DETERMINISTIC `jobId` of `ask-<rowId>`
+ * (app/api/inspiration/ask/route.ts), which is what makes this probe possible
+ * at all: the sweep can ask Redis directly instead of inferring liveness from
+ * wall-clock age. `waiting`/`active`/`delayed`/`waiting-children`/`prioritized`
+ * all mean "will run, or is running" — hands off. `completed`/`failed` are
+ * terminal, and a missing job means it was never enqueued (the route's Redis
+ * failure path commits the row BEFORE `.add()`) or has aged out of
+ * `removeOnComplete`/`removeOnFail`.
+ *
+ * FAILS SAFE toward inaction: any error — Redis down, an unexpected job shape
+ * — returns `true` so the row is left alone. Leaving a row pending reproduces
+ * today's bug; wrongly failing one destroys a metered, already-paid-for answer
+ * that is still in flight. Those are not symmetric.
+ */
+async function askJobMayStillRun(askQueryId: string): Promise<boolean> {
+  try {
+    const job = await inspirationAskQueue.getJob(`ask-${askQueryId}`);
+    if (!job) return false;
+    const state = await job.getState();
+    return state !== "completed" && state !== "failed" && state !== "unknown";
+  } catch (err) {
+    console.warn(
+      `[inspiration-ask] orphan sweep could not read job state for ${askQueryId} ` +
+        `— leaving the row alone: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return true;
+  }
+}
+
+/**
+ * Terminate TrendAskQuery rows stuck in `pending` with no job left to answer
+ * them.
+ *
+ * Nothing else in this repo ever converts a stalled/lost ask back to a row
+ * state — a repo-wide search for `prisma.trendAskQuery` finds 8 sites and not
+ * one of them is a reaper — so the following all strand a row forever, and the
+ * history UI renders each as a pending badge indistinguishable from a slow ask:
+ *
+ *   1. The route commits the `pending` row BEFORE `inspirationAskQueue.add`;
+ *      a Redis failure returns 500 with the row already written and no job.
+ *   2. A job lost outright (replica killed, Redis eviction, queue drained).
+ *   3. A scheduled retry that never runs because the worker died during the
+ *      15s backoff — a case the pre-fix over-eager `failed` handler used to
+ *      paper over by writing a terminal state early, and which the off-by-one
+ *      fix above deliberately stops doing.
+ *   4. An `UnrecoverableError`/`job.discard()` first attempt, which BullMQ does
+ *      not retry. Not reachable today (this processor throws plain Errors), but
+ *      the sweep means it does not have to stay that way.
+ *
+ * TWO conditions, both required: the row is older than
+ * {@link ASK_ORPHAN_AFTER_MS}, AND {@link askJobMayStillRun} says no job can
+ * still write it. The age test alone is not safe at `concurrency: 1`, where a
+ * queue burst legitimately parks a healthy row for hours; the job probe alone
+ * is not safe either, since a row is briefly job-less in the window between
+ * `create` and `add`.
+ *
+ * @returns how many rows were transitioned to `failed`.
+ */
+export async function sweepOrphanedAskRows(now: Date = new Date()): Promise<number> {
+  const cutoff = new Date(now.getTime() - ASK_ORPHAN_AFTER_MS);
+  const stale = await prisma.trendAskQuery.findMany({
+    where: { status: "pending", createdAt: { lt: cutoff } },
+    select: { id: true },
+    orderBy: { createdAt: "asc" },
+    take: ASK_ORPHAN_SWEEP_BATCH,
+  });
+  if (stale.length === 0) return 0;
+
+  let terminated = 0;
+  for (const { id } of stale) {
+    if (await askJobMayStillRun(id)) continue;
+    terminated += await markPendingAskFailed(id, FAILED_ANSWER);
+  }
+  if (terminated > 0) {
+    console.warn(
+      `[inspiration-ask] orphan sweep terminated ${terminated} pending ask row(s) ` +
+        `older than ${Math.round(ASK_ORPHAN_AFTER_MS / 60_000)}m with no live job`,
+    );
+  }
+  return terminated;
+}
+
+cron.schedule(ASK_ORPHAN_SWEEP_CRON, () => {
+  void withCronLock(ASK_ORPHAN_SWEEP_LOCK, ASK_ORPHAN_SWEEP_LOCK_TTL_MS, () =>
+    sweepOrphanedAskRows(),
+  ).catch((e) =>
+    console.error("[inspiration-ask] orphan sweep error:", e),
+  );
+});
+
 console.log("[inspiration-ask] Ready — listening for inspiration-ask jobs");
 
-export { inspirationAskWorker, inspirationAskQueue };
+// Timeout/lock constants are exported for the test suite's "timeout
+// budgets" and F6 lock-duration invariant assertions — so those tests
+// import the real, current values instead of hand-copying a literal that
+// can silently drift out of sync with the module (see
+// worker/__tests__/inspiration-ask.test.ts).
+export {
+  inspirationAskWorker,
+  inspirationAskQueue,
+  LLM_TIMEOUT_MS,
+  LLM_TIMEOUT_WEB_MS,
+  LINK_RESOLUTION_BUDGET_MS,
+  LOCK_SLACK_MS,
+  INSPIRATION_ASK_LOCK_DURATION_MS,
+  ASK_ORPHAN_AFTER_MS,
+  ASK_ORPHAN_BACKOFF_MARGIN_MS,
+  ASK_ORPHAN_SWEEP_CRON,
+  ASK_ORPHAN_SWEEP_LOCK,
+  ASK_ORPHAN_SWEEP_LOCK_TTL_MS,
+  ASK_ORPHAN_SWEEP_BATCH,
+  DISABLED_ANSWER,
+  FAILED_ANSWER,
+};

@@ -8,8 +8,8 @@
  *     one it falls back to the manual hint.
  *   - Rows the worker filled (filledFromDriveAt set) show the small
  *     "Filled from Drive" marker.
- *   - The manual "Attach video" action opens the existing slideout flow
- *     for that row (onRowClick with the row's campaign/date/post id).
+ *   - The manual "Attach video" action is NO LONGER on the row (owner
+ *     2026-08-02) — it moved into the slide-out, which the row click opens.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
@@ -163,8 +163,9 @@ describe("awaiting-video chip", () => {
   it("is no longer rendered — the status column was removed from creator rows", async () => {
     // Owner decision (2026-07-07): creators don't need the internal status
     // chip ("Awaiting video" / "Pending approval") or the Views column; the
-    // planner shows Name/Phase/Platforms/Reference/Date only. The manual
-    // "Attach video" action (tested below) remains the awaiting affordance.
+    // planner shows Name/Phase/Platforms/Reference/Date only. As of
+    // 2026-08-02 the row carries no attach affordance either — the slide-out
+    // owns it (see the "manual attach action" block below).
     await renderTable();
     expect(screen.queryAllByTestId("awaiting-video-chip")).toHaveLength(0);
   });
@@ -180,19 +181,25 @@ describe("filled-from-Drive marker", () => {
 });
 
 describe("manual attach action", () => {
-  it("shows an Attach video action on awaiting rows only", async () => {
+  // Owner 2026-08-02: "attach video shouldn't be on the row". The affordance
+  // did not disappear — it MOVED into the slide-out (the "No video attached
+  // yet" card, covered by planner-slideout-attach-video.test.tsx). This is the
+  // old assertion inverted, deliberately kept rather than deleted so the
+  // removal is a stated behaviour rather than a silent gap.
+  it("no longer renders an Attach video link on the row", async () => {
     await renderTable();
-    expect(screen.getAllByText(ATTACH_VIDEO_LABEL)).toHaveLength(2);
+    expect(screen.queryAllByText(ATTACH_VIDEO_LABEL)).toHaveLength(0);
   });
 
-  it("opens the existing slideout flow for the clicked row", async () => {
+  it("still opens the slideout for an awaiting row — the row itself is the target", async () => {
     const onRowClick = await renderTable();
-    const buttons = screen.getAllByText(ATTACH_VIDEO_LABEL);
-    fireEvent.click(buttons[0]);
+    // The row's title button is the surviving entry point (D8: the row is one
+    // click-target), and it is what the slide-out's attach card hangs off.
+    fireEvent.click(screen.getByText("Planned post"));
     expect(onRowClick).toHaveBeenCalledTimes(1);
     const [campaignId, date, postId] = onRowClick.mock.calls[0];
-    expect(["camp-drive", "camp-manual"]).toContain(campaignId);
+    expect(campaignId).toBe("camp-drive");
     expect(typeof date).toBe("string");
-    expect(["p-await-drive", "p-await-manual"]).toContain(postId);
+    expect(postId).toBe("p-await-drive");
   });
 });

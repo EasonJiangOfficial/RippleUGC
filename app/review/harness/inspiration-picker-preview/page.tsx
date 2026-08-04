@@ -21,6 +21,11 @@ import { harnessPickerCase } from "@/e2e/visual/fixtures/picker-preview";
  * `?case=` selects the fixture — see HARNESS_PICKER_CASES:
  *   `catalogue-preparing` (default) | `catalogue-failed` | `catalogue-grid`
  *   | `campaign-preparing` | `campaign-failed`
+ *   | `niche-grid` | `niche-empty` | `niche-none` | `no-campaign`
+ *
+ * The four newest cases cover the Niche tab and the campaign-scoped empty
+ * states; they open on their default tab and expect the capture to click
+ * "Niche" / "This campaign" — the same click a user makes.
  */
 function Inner() {
   const activeCase = harnessPickerCase(

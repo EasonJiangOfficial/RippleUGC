@@ -123,7 +123,6 @@ describe("Repo-wide guard — the retired loading idioms never come back", () =>
 
   const SPINNER_RENDER_ALLOWLIST = [
     "app/(dashboard)/referrals/page.tsx",
-    "app/accounts/page.tsx",
     "app/brand/balance/page.tsx",
     "app/brand/creators/[id]/page.tsx",
     "app/brand/payments/page.tsx",
@@ -138,7 +137,6 @@ describe("Repo-wide guard — the retired loading idioms never come back", () =>
     "app/community/warmup-qa/page.tsx",
     "app/editor/[creatorId]/page.tsx",
     "app/enable-creator/page.tsx",
-    "app/posts/create/page.tsx",
     "app/pricing/decide/page.tsx",
     "app/pricing/page.tsx",
     "app/reconcile/page.tsx",
@@ -155,6 +153,14 @@ describe("Repo-wide guard — the retired loading idioms never come back", () =>
     "components/brand/PaymentIntegrationsCard.tsx",
     "components/brand/PaymentsCreatorRoster.tsx",
     "components/brand/RequiredPlatformsCard.tsx",
+    // Auto Poster redesign: the two former page-level consumers MOVED
+    // rather than being retired — app/accounts/page.tsx became
+    // components/accounts/AccountsContent.tsx, and the Drive block that
+    // owned the <Spinner /> in app/posts/create/page.tsx became
+    // components/posts/DriveAutoPostSettings.tsx. The allowlist follows
+    // them so this guard keeps covering exactly the same render sites.
+    "components/accounts/AccountsContent.tsx",
+    "components/posts/DriveAutoPostSettings.tsx",
     "components/campaigns/wizard/JoinStepConnect.tsx",
     "components/charts/CreatorCadenceSection.tsx",
     "components/community/CommunityInviteCard.tsx",
@@ -197,17 +203,14 @@ describe("Repo-wide guard — the retired loading idioms never come back", () =>
   ];
 
   /**
-   * app/review/[token]/page.tsx: a second, concurrent agent session was
-   * actively editing this exact file (branch fix/review-page-status-and-logo
-   * — a BrandHeader/status-copy fix, unrelated to loading spinners) at the
-   * same time this migration ran, in the same shared working directory. Its
-   * 3 animate-spin sites (a loading spinner + two inline button spinners)
-   * were migrated locally but deliberately NOT committed here, to avoid
-   * clobbering that in-flight work with a forced merge. Follow-up: once that
-   * PR lands, migrate this file's Loader2 → RippleLoader and remove this
-   * entry.
+   * app/review/[token]/page.tsx: was deferred here while a concurrent agent
+   * session held the file (see git history around 2026-07-31). It has since
+   * been migrated — its loading spinner and inline button spinner both use
+   * RippleLoader now (branch feat/review-page-ui) — so this allowlist is
+   * intentionally empty. Left as a named, documented array (rather than
+   * deleted outright) so a future deferral has an obvious place to land.
    */
-  const OUT_OF_SCOPE_CONCURRENT_EDIT = ["app/review/[token]/page.tsx"];
+  const OUT_OF_SCOPE_CONCURRENT_EDIT: string[] = [];
 
   const EXCLUDED_DIR_SEGMENTS = new Set([
     "node_modules",

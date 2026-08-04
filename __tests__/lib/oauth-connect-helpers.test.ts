@@ -12,7 +12,7 @@
  *     PFM for USER + ADMIN) triggers the PFM reconcile + feed-scrape
  *     polling phases, so a fresh connect waits for its history to land.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   GENERIC_PLATFORM_LABEL,
   PFM_MANAGED_PLATFORMS,
@@ -30,9 +30,11 @@ import {
   CONNECT_SPINNER_CAP_MS,
   CONNECT_STABLE_COUNT_TARGET,
   CONNECT_STABLE_ZERO_TARGET,
+  connectTimeoutMessage,
   feedPollProgressPct,
   nextStableCount,
   nextStableZeroCount,
+  reportConnectTimeout,
   shouldStopFeedPoll,
 } from "@/lib/oauth-connect-helpers";
 
@@ -459,6 +461,68 @@ describe("connect polling — constants", () => {
 
   it("settles a scrape after two consecutive equal counts", () => {
     expect(CONNECT_STABLE_COUNT_TARGET).toBe(2);
+  });
+});
+
+describe("connectTimeoutMessage — the spinner cap's honest outcome", () => {
+  it("names the platform and tells the user what to do next", () => {
+    const msg = connectTimeoutMessage("instagram");
+    expect(msg).toContain("didn't hear back from Instagram");
+    expect(msg).toContain("refresh this page");
+    expect(msg).toContain("try Connect again");
+  });
+
+  // THE BEHAVIOURAL INVARIANT. At the 90s cap we cannot distinguish "the user
+  // abandoned at Meta" from "the connect SUCCEEDED but COOP severed
+  // window.opener", so any wording that ASSERTS failure would tell a user who
+  // did connect that they didn't. Treat a regression here as a blocker, not a
+  // copy nit.
+  it("never claims the connection failed", () => {
+    for (const p of ["instagram", "tiktok", "youtube", "facebook"]) {
+      const msg = connectTimeoutMessage(p).toLowerCase();
+      expect(msg).not.toContain("failed");
+      expect(msg).not.toContain("failure");
+      expect(msg).not.toContain("error");
+      expect(msg).not.toContain("couldn't connect");
+      expect(msg).not.toContain("did not connect");
+    }
+  });
+
+  it("degrades to a platform-less sentence for an unknown platform", () => {
+    const msg = connectTimeoutMessage("myspace");
+    // Never the raw "Account" label, which would read as "…hear back from
+    // Account."
+    expect(msg).toContain("the account you were connecting");
+    expect(msg).not.toContain("myspace");
+  });
+});
+
+describe("reportConnectTimeout", () => {
+  it("beacons the connect_timeout branch with the normalised platform", () => {
+    const send = vi.fn();
+    reportConnectTimeout("INSTAGRAM", send);
+    expect(send).toHaveBeenCalledTimes(1);
+    const [url, body] = send.mock.calls[0] as [string, string];
+    expect(url).toBe("/api/telemetry/oauth");
+    expect(JSON.parse(body)).toEqual({
+      branch: "connect_timeout",
+      platform: "instagram",
+      transport: "popup",
+    });
+  });
+
+  it("sends a null platform rather than free text when unrecognised", () => {
+    const send = vi.fn();
+    reportConnectTimeout("myspace", send);
+    expect(JSON.parse((send.mock.calls[0] as [string, string])[1]).platform).toBeNull();
+  });
+
+  it("never throws — telemetry cannot break the cap's spinner reset", () => {
+    expect(() =>
+      reportConnectTimeout("instagram", () => {
+        throw new Error("blocked");
+      }),
+    ).not.toThrow();
   });
 });
 

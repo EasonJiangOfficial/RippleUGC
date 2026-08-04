@@ -161,8 +161,8 @@ function PoolRowCard({
               var(--surface-hover)`, app/globals.css:29). As a 15%-alpha
               BACKGROUND wash it is correct and intended; as `text-…` it paints
               the label in the hover-background colour, which is near-invisible
-              against that very wash in BOTH themes. Same defect, same fix as
-              `ReferenceLink` in EditorMarketplaceBoard.tsx.
+              against that very wash in BOTH themes. Guarded repo-wide by
+              app/__tests__/accent-token-is-not-a-text-colour.test.ts.
             */}
             <span className="rounded bg-[var(--accent)]/15 px-2 py-0.5 font-mono text-xs text-[var(--color-primary)]">
               {row.rugcCode}
@@ -193,8 +193,9 @@ function PoolRowCard({
             `bg-[var(--accent)] text-white` painted white text on near-white at
             roughly 1.2:1. The button was effectively invisible in light mode
             until the visual capture at /review/harness/editor-queue showed it.
-            `--color-primary` is what the marketplace board's claim Button
-            resolves to, so this now matches that surface as well.
+            `--color-primary` is the token every other primary action in this
+            app resolves to (`.btn-primary`, app/globals.css), so this now
+            matches that surface as well.
 
             The foreground is `--color-primary-foreground`, NOT `text-white`:
             the brand primary is user-themeable, so a hardcoded white can go

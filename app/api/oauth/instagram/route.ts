@@ -41,7 +41,9 @@ import {
   webviewOpenInBrowserInterstitial,
   WEBVIEW_ACK_PARAM,
 } from "@/lib/oauth-webview";
-import { logOAuthFailure } from "@/lib/oauth-telemetry";
+import { logOAuthFailure, logOAuthStart } from "@/lib/oauth-telemetry";
+import { recordConnectStart } from "@/lib/oauth-connect-start";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const { session, userId, error } = await requireSession();
@@ -52,6 +54,13 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   const email = session?.user?.email ?? null;
 
   const { searchParams } = new URL(req.url);
+  // Read from the QUERY, not readOAuthTransportCookie: the cookie is written
+  // further down on the redirect response, so at interstitial time it does not
+  // exist yet and the cookie reader would silently return the "popup" default
+  // forever. The launcher stamps ?transport= on BOTH branches.
+  const transport = normalizeTransport(
+    searchParams.get(OAUTH_TRANSPORT_PARAM),
+  );
   const rawCampaignId = searchParams.get("campaignId") || null;
   // IDOR defense-in-depth: never embed an unowned campaignId into the OAuth
   // state / return URL. The callback also re-validates ownership, but checking
@@ -95,8 +104,25 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     providerName === "POST_FOR_ME" &&
     searchParams.get(PFM_CONFIRM_PARAM) !== "1"
   ) {
-    return pfmAccountChoiceInterstitial(req, "INSTAGRAM");
+    // `campaignId` here is the OWNERSHIP-VALIDATED value, never the raw param.
+    return pfmAccountChoiceInterstitial(req, "INSTAGRAM", {
+      transport,
+      campaignId,
+    });
   }
+
+  // Past the interstitial gate ⇒ this is a REAL connect start (merely VIEWING
+  // the interstitial is not). `logOAuthStart` is the denominator every failure
+  // branch is measured against; `recordConnectStart` arms the marker a later
+  // start consumes to prove this one's callback never arrived. Both fail open.
+  logOAuthStart({
+    platform: "instagram",
+    transport,
+    provider: providerName,
+    campaignScoped: campaignId !== null,
+    userId,
+  });
+  await recordConnectStart(userId!, "INSTAGRAM", { transport, campaignId });
 
   try {
     const provider = await getProvider(providerName);
@@ -104,7 +130,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       userId: userId!,
       platform: "INSTAGRAM",
       campaignId,
-      returnUrl: campaignId ? `/campaigns/${campaignId}` : "/accounts",
+      returnUrl: campaignId ? `/campaigns/${campaignId}` : ACCOUNTS_SURFACE_PATH,
     });
     console.log(
       `[oauth/instagram] routing to provider=${providerName} user=${userId}`,
@@ -112,10 +138,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     const res = NextResponse.redirect(url);
     // Persist the launcher's transport choice so the callback picks a real 302
     // (redirect) vs the HTML+postMessage bridge (popup). Absent ⇒ popup.
-    setOAuthTransportCookie(
-      res,
-      normalizeTransport(searchParams.get(OAUTH_TRANSPORT_PARAM)),
-    );
+    setOAuthTransportCookie(res, transport);
     // PFM Quickstart ignores per-request redirect overrides, so the
     // callback gets no query params — stash the return destination in a
     // cookie it can read instead.

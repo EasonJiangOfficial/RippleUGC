@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/Input";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
+import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { safeJson } from "@/lib/safe-json";
 import {
   UploadCloud,
@@ -43,7 +44,11 @@ import {
   Info,
   Sparkles,
 } from "lucide-react";
-import { CAPTION_DRIVE_MATCH_HINT } from "@/lib/planner/drive-fill";
+import {
+  ATTACH_VIDEO_LABEL,
+  CAPTION_DRIVE_MATCH_HINT,
+  MANUAL_FILL_HINT,
+} from "@/lib/planner/drive-fill";
 import { formatContextFor } from "@/lib/planner/format-context";
 import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
 import { useRouter } from "next/navigation";
@@ -876,6 +881,13 @@ export function PlannerSlideout({
   const [tiktokTooLongByAccount, setTiktokTooLongByAccount] = useState<
     Record<string, boolean>
   >({});
+  // Per-account "we could not read this account's TikTok capabilities" map.
+  // Separate from the too-long map because it is a DIFFERENT failure with a
+  // different remedy: trim the video vs reconnect the account. Blocks submit,
+  // because the persisted privacyLevelOptions may be stale — see the
+  // capabilityUnavailable docblock in TikTokPostSettings.
+  const [tiktokCapabilityUnavailable, setTiktokCapabilityUnavailable] =
+    useState<Record<string, boolean>>({});
   const [videoThumbUrl, setVideoThumbUrl] = useState<string | null>(null);
   const [description, setDescription] = useState("");
   const [script, setScript] = useState("");
@@ -896,6 +908,20 @@ export function PlannerSlideout({
   const [inspirationVideoId, setInspirationVideoId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Holds the in-flight upload so the X can actually cancel it. Aborting this
+  // kills every in-flight part XHR at once and triggers the S3
+  // AbortMultipartUpload call (abandoned parts are billed until aborted).
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  const cancelUpload = () => {
+    uploadAbortRef.current?.abort();
+  };
+  // Abort on unmount too: closing the slideout mid-upload would otherwise leave
+  // the request running with nothing listening, and the multipart upload
+  // uncancelled.
+  useEffect(() => {
+    return () => uploadAbortRef.current?.abort();
+  }, []);
 
   // ─── Filter valid accounts ──────────────────────────────────────────────────
 
@@ -1646,28 +1672,26 @@ export function PlannerSlideout({
 
   const handleReplaceFile = async (replaceFile: File) => {
     if (!existingPost) return;
+    // Same transport for both, but a post that had no video is being
+    // ATTACHED to, not replaced — "Video replaced!" on a first attach reads
+    // like something was overwritten.
+    const wasAttach = !existingPost.video;
     setIsReplacing(true);
     setReplaceProgress(0);
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
     try {
-      const presignRes = await fetch("/api/videos/presign", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filename: replaceFile.name, contentType: replaceFile.type, sizeBytes: replaceFile.size }),
-      });
-      if (!presignRes.ok) throw new Error("Failed to get upload URL");
-      const { videoId, uploadUrl } = await presignRes.json();
-
-      const xhr = new XMLHttpRequest();
-      await new Promise<void>((resolve, reject) => {
-        xhr.upload.addEventListener("progress", (e) => {
-          if (e.lengthComputable) setReplaceProgress(Math.round((e.loaded / e.total) * 100));
-        });
-        xhr.addEventListener("load", () => xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error("Upload failed")));
-        xhr.addEventListener("error", () => reject(new Error("Upload failed")));
-        xhr.open("PUT", uploadUrl);
-        xhr.setRequestHeader("Content-Type", replaceFile.type);
-        xhr.send(replaceFile);
-      });
+      // Multipart + concurrency for large files, single PUT for small ones —
+      // the shared uploader picks. Byte progress maps to 0-98 and the last 2%
+      // covers the PATCH below, so the bar can't sit at 100% while the post is
+      // still being updated.
+      const { videoId } = await uploadVideoFile(
+        replaceFile,
+        {
+          signal: controller.signal,
+          onProgress: (pct) => setReplaceProgress(Math.round(pct * 0.98)),
+        },
+      );
 
       const patchRes = await fetch(`/api/posts/${existingPost.id}`, {
         method: "PATCH",
@@ -1675,14 +1699,25 @@ export function PlannerSlideout({
         body: JSON.stringify({ videoId }),
       });
       if (!patchRes.ok) throw new Error("Failed to update post");
+      setReplaceProgress(100);
 
-      toast.success("Video replaced!");
+      toast.success(wasAttach ? "Video attached!" : "Video replaced!");
       setShowReplace(false);
       const updated = await refetchExistingPost(existingPost.id);
       if (updated) setExistingPost(updated);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to replace video");
+      // A cancel is a user action, not a failure — never toast it as an error.
+      if (!isUploadCancelled(err)) {
+        toast.error(
+          err instanceof Error
+            ? err.message
+            : wasAttach
+              ? "Failed to attach video"
+              : "Failed to replace video",
+        );
+      }
     } finally {
+      if (uploadAbortRef.current === controller) uploadAbortRef.current = null;
       setIsReplacing(false);
       setReplaceProgress(0);
     }
@@ -1690,6 +1725,7 @@ export function PlannerSlideout({
 
   const handleReplaceDrive = async () => {
     if (!replaceDriveUrl.trim() || !existingPost) return;
+    const wasAttach = !existingPost.video;
     setIsReplacing(true);
     try {
       const driveRes = await fetch("/api/videos/from-drive", {
@@ -1707,7 +1743,9 @@ export function PlannerSlideout({
       });
       if (!patchRes.ok) throw new Error("Failed to update post");
 
-      toast.success("Video replaced from Drive!");
+      toast.success(
+        wasAttach ? "Video attached from Drive!" : "Video replaced from Drive!",
+      );
       setShowReplace(false);
       setReplaceDriveUrl("");
       const updated = await refetchExistingPost(existingPost.id);
@@ -1826,45 +1864,35 @@ export function PlannerSlideout({
     setNeedsReattachVideo(false);
     setIsUploading(true);
     setUploadProgress(0);
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
     try {
-      const presignRes = await fetch("/api/videos/presign", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          filename: uploadFile.name,
-          contentType: uploadFile.type,
-          sizeBytes: uploadFile.size,
-        }),
-      });
-      if (!presignRes.ok) throw new Error("Failed to get upload URL");
-      const { videoId, uploadUrl } = await presignRes.json();
+      // Large files go out as concurrent multipart parts; the bar below now
+      // tracks real aggregated bytes. Byte progress maps to 0-98 (it used to be
+      // scaled by `* 90`, so a fully-transferred file showed 90%) and the last
+      // 2% is the draft PATCH that follows.
+      const { videoId } = await uploadVideoFile(
+        uploadFile,
+        {
+          signal: controller.signal,
+          onProgress: (pct) => setUploadProgress(Math.round(pct * 0.98)),
+        },
+      );
 
-      const xhr = new XMLHttpRequest();
-      await new Promise<void>((resolve, reject) => {
-        xhr.upload.addEventListener("progress", (e) => {
-          if (e.lengthComputable) {
-            setUploadProgress(Math.round((e.loaded / e.total) * 90));
-          }
-        });
-        xhr.addEventListener("load", () =>
-          xhr.status >= 200 && xhr.status < 300
-            ? resolve()
-            : reject(new Error("Upload failed")),
-        );
-        xhr.addEventListener("error", () => reject(new Error("Upload failed")));
-        xhr.open("PUT", uploadUrl);
-        xhr.setRequestHeader("Content-Type", uploadFile.type);
-        xhr.send(uploadFile);
-      });
-
-      setUploadProgress(95);
       await patchBlankDraftVideoId(videoId, uploadFile.name);
       setUploadProgress(100);
       toast.success("Video attached");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to attach video");
       setFile(null);
+      // Cancelling is a user action — show a neutral acknowledgement, never an
+      // error toast claiming the upload failed.
+      if (isUploadCancelled(err)) {
+        toast.info("Upload cancelled");
+      } else {
+        toast.error(err instanceof Error ? err.message : "Failed to attach video");
+      }
     } finally {
+      if (uploadAbortRef.current === controller) uploadAbortRef.current = null;
       setIsUploading(false);
       setUploadProgress(0);
     }
@@ -2115,6 +2143,15 @@ export function PlannerSlideout({
           `TikTok @${acc?.username ?? id}: this video is longer than the account allows. Trim it or deselect this account.`,
         );
       }
+      // Capabilities could not be read, so any privacyLevelOptions still on
+      // this post are STALE — they were written by an earlier successful
+      // fetch. Refuse rather than publish against them, and name the real
+      // remedy: this is a reconnect, not a privacy choice.
+      if (tiktokCapabilityUnavailable[id]) {
+        return toast.error(
+          `TikTok @${acc?.username ?? id}: couldn't load this account's settings. Reconnect it, or deselect it for now.`,
+        );
+      }
     }
 
     // YouTube compliance — every YouTube account needs title, privacy,
@@ -2182,31 +2219,24 @@ export function PlannerSlideout({
         videoId = persistedVideoId;
         setUploadProgress(85);
       } else {
-        const presignRes = await fetch("/api/videos/presign", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            filename: file!.name,
-            contentType: file!.type,
-            sizeBytes: file!.size,
-          }),
-        });
-        if (!presignRes.ok) {
-          const d = await presignRes.json();
-          throw new Error(d.error || "Failed to get upload URL");
+        // Was a plain `fetch` PUT with NO progress at all — the bar jumped
+        // 10 -> 40 -> 90 regardless of how many bytes had actually moved. Now
+        // the shared uploader reports real aggregated bytes (and uses
+        // concurrent multipart for large files). Bytes map to 0-90; the
+        // remaining 10% is the schedule POST that follows.
+        const controller = new AbortController();
+        uploadAbortRef.current = controller;
+        try {
+          ({ videoId } = await uploadVideoFile(
+            file!,
+            {
+              signal: controller.signal,
+              onProgress: (pct) => setUploadProgress(Math.round(pct * 0.9)),
+            },
+          ));
+        } finally {
+          if (uploadAbortRef.current === controller) uploadAbortRef.current = null;
         }
-        const presignData = await presignRes.json();
-        videoId = presignData.videoId;
-        const uploadUrl = presignData.uploadUrl;
-
-        setUploadProgress(40);
-
-        const uploadRes = await fetch(uploadUrl, {
-          method: "PUT",
-          headers: { "Content-Type": file!.type },
-          body: file,
-        });
-        if (!uploadRes.ok) throw new Error("Failed to upload video");
 
         // Persist the videoId NOW — before the schedule POST runs. This
         // closes the "upload succeeded, schedule failed, refresh, re-upload
@@ -2335,9 +2365,15 @@ export function PlannerSlideout({
       }
       onPostCreated();
     } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : "An unexpected error occurred";
-      toast.error(message);
+      // Cancelling the upload aborts the whole submit — acknowledge it, never
+      // report it as a failure.
+      if (isUploadCancelled(err)) {
+        toast.info("Upload cancelled");
+      } else {
+        const message =
+          err instanceof Error ? err.message : "An unexpected error occurred";
+        toast.error(message);
+      }
     } finally {
       setIsUploading(false);
       setIsSubmitting(false);
@@ -2540,6 +2576,52 @@ export function PlannerSlideout({
           </div>
         )}
 
+        {/* ── No video yet: the ATTACH affordance ─────────────────────────
+            A SCHEDULED post that HAS targets but NO video renders through
+            this branch (isBlankDraftMode is `targets.length === 0`, so the
+            create form's uploader is unreachable for it), and every other
+            video control here was gated on `existingPost.video`:
+              · the "Replace" button lives INSIDE the video-preview card,
+              · `showReplace` was otherwise only ever set by ReviewOutcomePanel,
+                which returns null unless the post was denied/accepted.
+            So this state had NO attach path in the slide-out at all — the row
+            link ("+ Attach video", removed 2026-08-02 at the owner's request)
+            was the only one, and there are real production rows in exactly
+            this state. This card is that path. It reuses the SAME replace
+            panel below (upload or Drive → PATCH videoId), no new uploader. */}
+        {!existingPost.video && canReplaceVideo && (
+          <div
+            data-testid="attach-video-empty-state"
+            // Stacks below sm: at 390px the row layout squeezed the title onto
+            // two lines and the hint onto three while the button shrank —
+            // verified visually, not guessed.
+            className="rounded-xl border border-dashed border-themed p-4 flex flex-col items-start gap-3 sm:flex-row sm:items-center"
+          >
+            <div className="flex items-start gap-3 min-w-0 flex-1 sm:items-center">
+              <div className="w-9 h-9 rounded-lg bg-blue-500/10 flex items-center justify-center shrink-0">
+                <VideoIcon className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-themed">
+                  No video attached yet
+                </p>
+                <p className="text-xs text-themed-dim mt-0.5">
+                  {MANUAL_FILL_HINT}.
+                </p>
+              </div>
+            </div>
+            <Button
+              size="sm"
+              variant={showReplace ? "secondary" : "primary"}
+              onClick={() => setShowReplace((v) => !v)}
+              className="shrink-0 w-full justify-center sm:w-auto"
+            >
+              <UploadCloud className="w-4 h-4 mr-1.5" />
+              {ATTACH_VIDEO_LABEL}
+            </Button>
+          </div>
+        )}
+
         {/* Brand-reviewer share link — directly under the video, because the
             link IS the video's shareable form and that is where someone looks
             for it after attaching one. Renders nothing unless the server said
@@ -2607,7 +2689,7 @@ export function PlannerSlideout({
                   disabled={isReplacing}
                 />
                 <Button size="sm" onClick={handleReplaceDrive} isLoading={isReplacing} disabled={!replaceDriveUrl.trim()}>
-                  Replace
+                  {existingPost.video ? "Replace" : "Attach"}
                 </Button>
               </div>
             )}
@@ -4048,11 +4130,19 @@ export function PlannerSlideout({
                         {(file.size / (1024 * 1024)).toFixed(2)} MB
                       </p>
                     </div>
+                    {/* During an upload this is a real CANCEL, not a disabled
+                        remove button. It used to be `disabled={isUploading}`,
+                        so the one moment a user most wants out — watching a
+                        222 MB file crawl — was the one moment the X did
+                        nothing. Aborting tears down every in-flight part XHR
+                        and fires AbortMultipartUpload so the parts already
+                        sent stop being billed. */}
                     <button
                       type="button"
-                      onClick={() => !isUploading && setFile(null)}
-                      disabled={isUploading}
-                      className="p-1.5 rounded-full bg-themed-hover text-themed-dim hover:text-themed transition-colors disabled:opacity-50"
+                      onClick={() => (isUploading ? cancelUpload() : setFile(null))}
+                      aria-label={isUploading ? "Cancel upload" : "Remove selected video"}
+                      title={isUploading ? "Cancel upload" : "Remove selected video"}
+                      className="p-1.5 rounded-full bg-themed-hover text-themed-dim hover:text-themed transition-colors"
                     >
                       <X className="w-4 h-4" />
                     </button>
@@ -4385,11 +4475,16 @@ export function PlannerSlideout({
                 }))
               }
               videoDurationSec={videoDurationSec}
-              onValidityChange={({ tooLong }) =>
+              onValidityChange={({ tooLong, capabilityUnavailable }) => {
                 setTiktokTooLongByAccount((prev) =>
                   prev[acc.id] === tooLong ? prev : { ...prev, [acc.id]: tooLong },
-                )
-              }
+                );
+                setTiktokCapabilityUnavailable((prev) =>
+                  prev[acc.id] === capabilityUnavailable
+                    ? prev
+                    : { ...prev, [acc.id]: capabilityUnavailable },
+                );
+              }}
             />
           ))}
 

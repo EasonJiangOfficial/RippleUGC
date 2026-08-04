@@ -168,6 +168,11 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
     "inspiration-ask",
     "format-discover",
     "email-outbox",
+    // lesson-transcode.ts — server-side re-encode of course lesson videos to a
+    // web rendition (1080p/30fps/H.264/+faststart). Housekeeping, not scrape:
+    // it is CPU-bound x264 and must not share cores with the user-facing mirror
+    // pools. See lib/worker/roles.ts#ROLE_QUEUES.
+    "lesson-transcode",
     // separate entrypoints
     "generate-portfolio",
   ];
@@ -177,8 +182,9 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
 
   // 20 → 21: worker/video-mirror.ts now registers a SECOND Worker for the
   // speculative warm-at-ingest pool (`inspiration-video-mirror-warm`).
-  it("index.ts registers exactly 21 queues across ROLE_QUEUES", () => {
-    expect(flatRoleQueues.length).toBe(21);
+  // 21 → 22 (2026-08-02): worker/lesson-transcode.ts registers `lesson-transcode`.
+  it("index.ts registers exactly 22 queues across ROLE_QUEUES", () => {
+    expect(flatRoleQueues.length).toBe(22);
   });
 
   it("every known queue is owned by exactly one place (no orphan)", () => {

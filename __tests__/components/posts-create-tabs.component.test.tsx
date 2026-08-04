@@ -1,22 +1,50 @@
 // @vitest-environment jsdom
 /**
- * Auto Poster (/posts/create) — UI cleanup batch 2 contract:
+ * Auto Poster (/posts/create) — the redesigned page contract.
  *
- *  1. The tab switcher renders FOUR tabs: Plan | Calendar | Campaigns |
- *     Accounts, and ?tab=campaigns / ?tab=accounts deep links select the right
- *     tab (the old /campaigns and /tools routes redirect into them).
- *  2. "Assign Staff" (header) opens a modal containing the editors roster —
- *     replacing the old inline "Your editors" card.
- *  3. "Connect posting source" (Plan tab) opens a modal containing the moved
- *     Google Drive Auto-Post block — hero + campaign selector.
- *  4. The stats+graph card (PerformanceGraph) is no longer mounted on the page.
+ * Every case here is the UPDATED expectation of a case that existed before,
+ * not a fresh test. The page used to assert FOUR tabs (Plan | Calendar |
+ * Campaigns | Accounts), an "Assign Staff" modal, and a permanent "Connect
+ * posting source" button. docs/plans/auto-poster-redesign-prd.md §4 replaced
+ * all of that, so the assertions moved with it:
  *
- * Heavy children are stubbed; the tab switcher, header, and the two modals
- * under test are the REAL page code (framer-motion mocked with the cached
- * per-tag proxy, matching the other component tests in this directory).
+ *  1. THREE tabs — `New video` (default), `Planner`, `Campaigns`.
+ *
+ *     This case has now been updated TWICE, and both revisions are the point:
+ *     it first asserted FOUR tabs (Plan | Calendar | Campaigns | Accounts),
+ *     then TWO (§4, "Only two"), and now three. The owner reversed the
+ *     Campaigns removal on 2026-08-02 ("add campaigns tab back") — see §4-rev
+ *     D10 in the PRD, where the original row is struck through rather than
+ *     deleted. What did NOT change: Accounts is still a modal (D5/D6) and
+ *     Calendar is still a view inside Planner (D9), and the cases below still
+ *     pin both.
+ *
+ *     The Campaigns tab MOUNTS `CampaignsPageContent` — the same component
+ *     `/campaigns` renders — so there is one campaigns UI, not two.
+ *  2. The composer is INLINE on the New video tab and opens on the Post/Plan
+ *     fork — "not behind a button, not a modal" (§4).
+ *  3. "Assign Staff" is GONE. Its own source comment admitted the roster is
+ *     read-only and "editors/VAs are assigned by brand/community leaders, not
+ *     picked here" — a false affordance (§2.1).
+ *  4. Accounts is a MODAL, opened by the header button AND by the
+ *     `?accounts=1` OAuth return target (D5/D6). That deep link is the one
+ *     that fails in production rather than in CI, so it is asserted here as
+ *     well as in the OAuth route tests.
+ *  5. The subtitle is gone; the heading still says "Auto Poster" (D4).
+ *  6. D13 (2026-08-03) — the header's Google Drive entry point (§4-rev D11)
+ *     is GONE too: the owner asked to fold it into the "Your accounts"
+ *     button instead of running two adjacent buttons. There is exactly ONE
+ *     button in that header group now, and Drive setup/edit lives inside the
+ *     modal it opens (collapsed "Posting source" row, unchanged).
+ *
+ * Heavy children are stubbed; the tab switcher, header and modal wiring under
+ * test are the REAL page code (framer-motion mocked with the cached per-tag
+ * proxy, matching the other component tests in this directory).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 vi.mock("framer-motion", () => {
   const React = require("react");
@@ -51,11 +79,35 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/toast-context", () => ({
   useToast: () => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn(), dismiss: vi.fn() }),
 }));
-vi.mock("@/lib/oauth-popup", () => ({ openOAuthPopup: vi.fn() }));
+vi.mock("@/lib/oauth-popup", () => ({
+  openOAuthPopup: vi.fn(),
+  launchOAuthWithPopupFallback: vi.fn(() => ({ mode: "popup", window: null })),
+}));
 
 // Heavy children stubbed with testid markers.
+//
+// D13: the List/Calendar choice folded into PostPlannerTable's OWN
+// Group-&-Sort menu (`PlannerViewMenu`, rendered internally, not injected by
+// the page as `toolbarLeading` any more). This stub exposes the ONE thing the
+// page-level contract still owns — `onViewChange` — via a plain test button,
+// rather than re-rendering the real menu (that wiring is covered end-to-end,
+// unmocked, by components/posts/__tests__/planner-toolbar-view-control.test.tsx).
 vi.mock("@/components/posts/PostPlannerTable", () => ({
-  PostPlannerTable: () => <div data-testid="planner-table" />,
+  PostPlannerTable: ({
+    onViewChange,
+  }: {
+    onViewChange: (next: "list" | "calendar") => void;
+  }) => (
+    <div data-testid="planner-table">
+      <button
+        type="button"
+        data-testid="stub-switch-to-calendar"
+        onClick={() => onViewChange("calendar")}
+      >
+        Switch to Calendar (stub)
+      </button>
+    </div>
+  ),
 }));
 vi.mock("@/components/posts/PlannerSlideout", () => ({
   PlannerSlideout: () => null,
@@ -66,56 +118,74 @@ vi.mock("@/components/posts/PostCalendar", () => ({
 vi.mock("@/components/creator/CreatorWorkspaceHub", () => ({
   CreatorWorkspaceHub: () => null,
 }));
+// The REAL campaigns surface is mounted by the tab (not a copy). Stubbed here
+// like every other heavy child; `data-hide-heading` records the prop the page
+// passes, which is what keeps the page from rendering two <h1>s.
 vi.mock("@/components/campaigns/CampaignsPageContent", () => ({
-  CampaignsPageContent: () => <div data-testid="campaigns-content" />,
+  CampaignsPageContent: ({ hideHeading }: { hideHeading?: boolean }) => (
+    <div
+      data-testid="campaigns-content"
+      data-hide-heading={String(Boolean(hideHeading))}
+    />
+  ),
 }));
-vi.mock("@/app/accounts/page", () => ({
-  AccountsContent: () => <div data-testid="accounts-content" />,
+vi.mock("@/components/accounts/AccountsContent", () => ({
+  // Forwards `headerAccessory` like the real component does — the modal's
+  // Google Drive button is rendered THROUGH this slot, so a stub that drops
+  // it hides the one Drive entry point from these tests.
+  AccountsContent: ({ headerAccessory }: { headerAccessory?: React.ReactNode }) => (
+    <div data-testid="accounts-content">{headerAccessory}</div>
+  ),
 }));
-vi.mock("@/components/editor/CreatorEditorRoster", () => ({
-  CreatorEditorRoster: () => <div data-testid="editor-roster" />,
+vi.mock("@/components/posts/DriveAutoPostSettings", () => ({
+  DriveAutoPostSettings: () => <div data-testid="drive-settings" />,
 }));
-vi.mock("@/components/posts/DriveUploaderInstructions", () => ({
-  DriveUploaderInstructions: () => null,
+vi.mock("@/components/posts/PlannerEmptyState", () => ({
+  FirstRunChecklist: () => <div data-testid="first-run-checklist" />,
+  TrendingInspirationStrip: () => <div data-testid="trending-strip" />,
 }));
-vi.mock("@/components/posts/DriveReadyFolderField", () => ({
-  DriveReadyFolderField: () => null,
+vi.mock("@/components/posts/composer/NewVideoComposer", () => ({
+  NewVideoComposer: () => <div data-testid="new-video-composer" />,
 }));
 vi.mock("@/components/shadcn/ripple-loader", () => ({
   RippleLoader: () => null,
-}));
-vi.mock("@/components/posts/TikTokPostSettings", () => ({
-  TikTokPostSettings: () => null,
-  DEFAULT_TIKTOK_SETTINGS: {
-    privacyLevel: "PUBLIC_TO_EVERYONE",
-    privacyLevelOptions: [],
-    allowComment: true,
-    allowDuet: true,
-    allowStitch: true,
-    disclosureEnabled: false,
-    isBrandOrganic: false,
-    isBrandedContent: false,
-  },
-  isTikTokSettingsValid: () => true,
-}));
-vi.mock("@/components/posts/YouTubePostSettings", () => ({
-  YouTubePostSettings: () => null,
-  DEFAULT_YOUTUBE_SETTINGS: {
-    title: "",
-    privacy: "public",
-    categoryId: "22",
-    madeForKids: null,
-  },
-}));
-vi.mock("@/components/posts/InstagramPostSettings", () => ({
-  InstagramPostSettings: () => null,
-  DEFAULT_INSTAGRAM_SETTINGS: { trialReel: false, trialReelType: "manual" },
 }));
 vi.mock("@/components/creator/useCreatorOnboardingRoadmap", () => ({
   useCreatorOnboardingRoadmap: () => ({ roadmap: null, loading: false, reload: vi.fn() }),
 }));
 
-import CreatePostPage from "@/app/posts/create/page";
+import AutoPosterPage from "@/app/posts/create/page";
+
+/** One connected account ⇒ past the first-run state, so the tabs render. */
+const CAMPAIGNS = [
+  {
+    id: "camp-1",
+    name: "Acme",
+    color: "#6366f1",
+    defaultHashtags: null,
+    connectedAccounts: [
+      {
+        id: "acc-1",
+        platform: "TIKTOK",
+        username: "acme",
+        tokenExpiresAt: null,
+        provider: null,
+      },
+    ],
+    brand: null,
+  },
+];
+
+/**
+ * `/api/accounts` is USER-scoped and is what the first-run gate reads.
+ *
+ * It is deliberately NOT the campaign relation: an account connected through
+ * the accounts modal carries no campaignId, so `campaigns[].connectedAccounts`
+ * can never see it — see the "connecting through the modal" case below.
+ */
+const ACCOUNTS = [
+  { id: "acc-1", platform: "TIKTOK", username: "acme", campaignId: null },
+];
 
 const fetchMock = vi.fn((url: RequestInfo | URL) => {
   const u = String(url);
@@ -126,7 +196,13 @@ const fetchMock = vi.fn((url: RequestInfo | URL) => {
     });
   }
   if (u.includes("/api/campaigns")) {
-    return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+    return Promise.resolve({ ok: true, json: () => Promise.resolve(CAMPAIGNS) });
+  }
+  if (u.includes("/api/accounts")) {
+    return Promise.resolve({ ok: true, json: () => Promise.resolve(ACCOUNTS) });
+  }
+  if (u.includes("/api/posts")) {
+    return Promise.resolve({ ok: true, json: () => Promise.resolve([{ id: "p1" }]) });
   }
   return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
 });
@@ -137,101 +213,489 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
 });
 
+/** Render and let the campaigns/plan/posts fetches settle. */
+async function renderPage() {
+  const utils = render(<AutoPosterPage />);
+  // Flush the three mount fetches' microtasks.
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  return utils;
+}
+
 describe("Auto Poster · tab switcher", () => {
-  it("renders the four tabs (Plan | Calendar | Campaigns | Accounts) with Plan active by default", () => {
-    render(<CreatePostPage />);
-    for (const label of ["Plan", "Calendar", "Campaigns", "Accounts"]) {
-      expect(screen.getByRole("button", { name: label })).toBeTruthy();
-    }
-    expect(screen.getByRole("button", { name: "Plan" }).getAttribute("aria-pressed")).toBe("true");
-    // Plan content mounts; the other panels don't.
+  it("renders THREE tabs (New video | Planner | Campaigns) with New video active by default", async () => {
+    await renderPage();
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map((t) => t.textContent?.trim())).toEqual([
+      "New video",
+      "Planner",
+      "Campaigns",
+    ]);
+    expect(
+      screen.getByRole("tab", { name: "New video" }).getAttribute("aria-selected"),
+    ).toBe("true");
+  });
+
+  it("still does NOT offer Accounts or Calendar as tabs — only Campaigns came back", async () => {
+    await renderPage();
+    const tabLabels = screen.getAllByRole("tab").map((t) => t.textContent?.trim());
+    expect(tabLabels).toContain("Campaigns");
+    // D5/D6: Accounts is a modal. D9: Calendar is a view inside Planner.
+    expect(tabLabels).not.toContain("Accounts");
+    expect(tabLabels).not.toContain("Calendar");
+  });
+
+  it("?tab=planner deep link selects the Planner tab and mounts the table", async () => {
+    mockSearch = "tab=planner";
+    await renderPage();
+    expect(
+      screen.getByRole("tab", { name: "Planner" }).getAttribute("aria-selected"),
+    ).toBe("true");
     expect(screen.getByTestId("planner-table")).toBeTruthy();
-    expect(screen.queryByTestId("campaigns-content")).toBeNull();
-    expect(screen.queryByTestId("accounts-content")).toBeNull();
-    // Renamed header.
-    expect(screen.getByRole("heading", { name: "Auto Poster" })).toBeTruthy();
+    expect(screen.queryByTestId("new-video-composer")).toBeNull();
   });
 
-  it("?tab=campaigns deep link selects the Campaigns tab and mounts the campaigns page content", () => {
-    mockSearch = "tab=campaigns";
-    render(<CreatePostPage />);
-    expect(screen.getByRole("button", { name: "Campaigns" }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByTestId("campaigns-content")).toBeTruthy();
-    expect(screen.queryByTestId("planner-table")).toBeNull();
-  });
-
-  it("?tab=accounts deep link selects the Accounts tab and mounts the accounts content", () => {
-    mockSearch = "tab=accounts";
-    render(<CreatePostPage />);
-    expect(screen.getByRole("button", { name: "Accounts" }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByTestId("accounts-content")).toBeTruthy();
-    expect(screen.queryByTestId("planner-table")).toBeNull();
-  });
-
-  it("an unknown ?tab value falls back to Plan", () => {
+  it("an unknown ?tab value falls back to New video", async () => {
     mockSearch = "tab=nonsense";
-    render(<CreatePostPage />);
-    expect(screen.getByRole("button", { name: "Plan" }).getAttribute("aria-pressed")).toBe("true");
+    await renderPage();
+    expect(
+      screen.getByRole("tab", { name: "New video" }).getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(screen.getByTestId("new-video-composer")).toBeTruthy();
+  });
+
+  it("clicking a tab updates the URL (?tab=…) via router.replace", async () => {
+    await renderPage();
+    fireEvent.click(screen.getByRole("tab", { name: "Planner" }));
+    expect(replaceSpy).toHaveBeenCalledWith("/posts/create?tab=planner", {
+      scroll: false,
+    });
+  });
+});
+
+describe("Auto Poster · Campaigns tab (§4-rev D10 — owner reversal)", () => {
+  it("clicking Campaigns mounts the EXISTING CampaignsPageContent", async () => {
+    await renderPage();
+    expect(screen.queryByTestId("campaigns-content")).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Campaigns" }));
+    expect(replaceSpy).toHaveBeenCalledWith("/posts/create?tab=campaigns", {
+      scroll: false,
+    });
+  });
+
+  it("?tab=campaigns selects the tab and renders the campaigns surface", async () => {
+    mockSearch = "tab=campaigns";
+    await renderPage();
+    expect(
+      screen.getByRole("tab", { name: "Campaigns" }).getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(screen.getByTestId("campaigns-content")).toBeTruthy();
+    // The other two tab bodies are not also on screen.
+    expect(screen.queryByTestId("new-video-composer")).toBeNull();
+    expect(screen.queryByTestId("planner-table")).toBeNull();
+  });
+
+  it("mounts it with hideHeading so the page does not render two <h1>s", async () => {
+    mockSearch = "tab=campaigns";
+    await renderPage();
+    expect(
+      screen.getByTestId("campaigns-content").getAttribute("data-hide-heading"),
+    ).toBe("true");
+    // The page's own title is the only heading at level 1.
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  });
+});
+
+describe("Auto Poster · header consolidation (D13, 2026-08-03)", () => {
+  it("renders NO standalone Drive button — the header carries exactly ONE button", async () => {
+    await renderPage();
+    // The button that used to say "Set up Drive" / "Edit Drive · <folder>" is
+    // gone outright — not relabelled, not hidden behind a flag.
+    expect(screen.queryByTestId("drive-entry-point")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /drive/i }),
+    ).not.toBeInTheDocument();
+    // "Your accounts" is the only button left in that header group.
+    expect(
+      screen.getByRole("button", { name: /your accounts/i }),
+    ).toBeTruthy();
+  });
+
+  it("stays gone even once a campaign IS watching a Drive folder", async () => {
+    // Regression guard: the old button's presence was state-derived — prove
+    // the "watching" state doesn't resurrect it under a different label.
+    fetchMock.mockImplementation((url: RequestInfo | URL) => {
+      const u = String(url);
+      if (u.includes("/api/campaigns")) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve([
+              { ...CAMPAIGNS[0], driveWatchFolder: { isActive: true } },
+            ]),
+        });
+      }
+      if (u.includes("/api/accounts")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(ACCOUNTS) });
+      }
+      if (u.includes("/api/posts")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([{ id: "p1" }]) });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+    await renderPage();
+    expect(screen.queryByTestId("drive-entry-point")).toBeNull();
+  });
+
+  it("opening the accounts modal via the ONE remaining button surfaces the Drive section (collapsed)", async () => {
+    // §8.2 unchanged: an ops feature must not greet someone who did not ask
+    // for it — but it must be THERE, one click away, once the button that
+    // used to skip straight to it is gone.
+    await renderPage();
+    fireEvent.click(screen.getByRole("button", { name: /your accounts/i }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.queryByTestId("drive-settings")).toBeNull();
+    // Owner 2026-08-03: the collapsible "Posting source" row was replaced by a
+    // plain "Google Drive" button sitting beside the connect dropdown — the row
+    // "looked out of place". Same one-click reveal, different affordance.
+    fireEvent.click(screen.getByRole("button", { name: /google drive/i }));
+    expect(screen.getByTestId("drive-settings")).toBeTruthy();
+  });
+});
+
+describe("Auto Poster · header", () => {
+  it("keeps the name and drops the subtitle", async () => {
+    await renderPage();
+    expect(screen.getByRole("heading", { name: "Auto Poster" })).toBeTruthy();
+    expect(
+      screen.queryByText(/Plan your content calendar and schedule videos/i),
+    ).toBeNull();
+  });
+
+  it("has NO 'Assign Staff' button — it could not assign staff", async () => {
+    await renderPage();
+    expect(screen.queryByRole("button", { name: /assign staff/i })).toBeNull();
+  });
+
+  it("has NO permanent 'Connect posting source' button — it moved into the accounts modal", async () => {
+    await renderPage();
+    expect(
+      screen.queryByRole("button", { name: /connect posting source/i }),
+    ).toBeNull();
+  });
+});
+
+describe("Auto Poster · composer is inline on the New video tab", () => {
+  it("mounts the composer directly, with no button or modal in between", async () => {
+    await renderPage();
+    expect(screen.getByTestId("new-video-composer")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("Auto Poster · Planner (D9: Calendar is a view, not a tab)", () => {
+  it("Calendar is NOT in the tab strip", async () => {
+    mockSearch = "tab=planner";
+    await renderPage();
+    expect(
+      screen.getAllByRole("tab").map((t) => t.textContent?.trim()),
+    ).not.toContain("Calendar");
+  });
+
+  it("switching to Calendar swaps the table for the calendar view", async () => {
+    // D13: the switch itself now lives INSIDE PostPlannerTable's own combined
+    // menu (real component, exercised end-to-end by
+    // planner-toolbar-view-control.test.tsx) — this page-level test only
+    // owns the ternary that swaps children, so the stub exposes the
+    // `onViewChange` callback the page passes down.
+    mockSearch = "tab=planner";
+    await renderPage();
+    fireEvent.click(screen.getByTestId("stub-switch-to-calendar"));
+    expect(screen.getByTestId("post-calendar")).toBeTruthy();
+    expect(screen.queryByTestId("planner-table")).toBeNull();
+  });
+
+  it("Calendar mode renders a REAL view-control menu (not a segmented control) with a way back to List", async () => {
+    // The old standalone `role="group" aria-label="Planner view"` toggle is
+    // gone. What replaces it above `<PostCalendar />` is the SAME
+    // `PlannerViewMenu` component (unmocked here), reduced to its View
+    // section — proving the page doesn't strand the user in Calendar mode
+    // once PostPlannerTable (which owns the full menu) is unmounted.
+    const user = userEvent.setup();
+    mockSearch = "tab=planner";
+    await renderPage();
+    fireEvent.click(screen.getByTestId("stub-switch-to-calendar"));
+    expect(screen.getByTestId("post-calendar")).toBeTruthy();
+
+    const trigger = screen.getByTestId("planner-view-control");
+    expect(trigger).toHaveAttribute("aria-haspopup", "menu");
+    await user.click(trigger);
+    await user.click(await screen.findByRole("menuitemradio", { name: "List" }));
+
     expect(screen.getByTestId("planner-table")).toBeTruthy();
-  });
-
-  it("clicking a tab updates the URL (?tab=…) via router.replace", () => {
-    render(<CreatePostPage />);
-    fireEvent.click(screen.getByRole("button", { name: "Calendar" }));
-    expect(replaceSpy).toHaveBeenCalledWith("/posts/create?tab=calendar", { scroll: false });
+    expect(screen.queryByTestId("post-calendar")).toBeNull();
   });
 });
 
-describe("Auto Poster · Assign Staff modal", () => {
-  it("the header button opens a modal containing the editors roster", () => {
-    render(<CreatePostPage />);
-    // Roster is NOT inline on the page anymore.
-    expect(screen.queryByTestId("editor-roster")).toBeNull();
+describe("Auto Poster · accounts modal (D5/D6 — /accounts is deleted)", () => {
+  it("the header button opens a modal containing the accounts surface", async () => {
+    await renderPage();
+    expect(screen.queryByTestId("accounts-content")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: /assign staff/i }));
+    fireEvent.click(screen.getByRole("button", { name: /your accounts/i }));
     expect(screen.getByRole("dialog")).toBeTruthy();
-    expect(screen.getByTestId("editor-roster")).toBeTruthy();
+    expect(screen.getByTestId("accounts-content")).toBeTruthy();
   });
-});
 
-describe("Auto Poster · Connect posting source modal", () => {
-  it("the Plan-tab button opens a modal containing the Drive hero + campaign selector", () => {
-    render(<CreatePostPage />);
-    // The Drive hero is NOT inline on the page anymore.
-    expect(screen.queryByText("Google Drive Auto-Post")).toBeNull();
+  it("the posting source lives inside that modal, collapsed", async () => {
+    await renderPage();
+    fireEvent.click(screen.getByRole("button", { name: /your accounts/i }));
+    // Collapsed by default — an ops feature must not greet a new creator.
+    expect(screen.queryByTestId("drive-settings")).toBeNull();
+    // Owner 2026-08-03: the collapsible "Posting source" row was replaced by a
+    // plain "Google Drive" button sitting beside the connect dropdown — the row
+    // "looked out of place". Same one-click reveal, different affordance.
+    fireEvent.click(screen.getByRole("button", { name: /google drive/i }));
+    expect(screen.getByTestId("drive-settings")).toBeTruthy();
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: /connect posting source/i }));
+  it("?accounts=1 (the OAuth return target) opens the modal on load", async () => {
+    // This is the deep link every OAuth callback now redirects to. If it
+    // stopped opening the modal, a completed connect would land on a page
+    // that silently swallowed its ?success= toast — and nothing else in the
+    // suite would notice.
+    expect(ACCOUNTS_SURFACE_PATH).toBe("/posts/create?accounts=1");
+    mockSearch = "accounts=1";
+    await renderPage();
     expect(screen.getByRole("dialog")).toBeTruthy();
-    expect(screen.getByText("Google Drive Auto-Post")).toBeTruthy();
-    // Campaign selector block (empty-state copy here, since /api/campaigns → []).
-    expect(screen.getByText("Campaign")).toBeTruthy();
+    expect(screen.getByTestId("accounts-content")).toBeTruthy();
+  });
+
+  it("closing the modal strips ?accounts=1 so a refresh doesn't reopen it", async () => {
+    mockSearch = "accounts=1";
+    await renderPage();
+    fireEvent.click(screen.getByRole("button", { name: /close/i }));
+    expect(replaceSpy).toHaveBeenCalledWith("/posts/create", { scroll: false });
   });
 });
 
-describe("Auto Poster · Getting Started checklist spotlight (owner directive 2026-07-22)", () => {
-  it("?spotlight=connect-posting-source flashes the Connect posting source button and strips the param", () => {
+describe("Auto Poster · situational empty states", () => {
+  it("shows the first-run checklist when no account is connected", async () => {
+    fetchMock.mockImplementation((url: RequestInfo | URL) => {
+      const u = String(url);
+      if (u.includes("/api/campaigns")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+      }
+      if (u.includes("/api/accounts")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+      }
+      if (u.includes("/api/posts")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+    await renderPage();
+    await waitFor(() =>
+      expect(screen.getByTestId("first-run-checklist")).toBeTruthy(),
+    );
+    expect(screen.queryByTestId("new-video-composer")).toBeNull();
+  });
+
+  it("shows the trending strip when set up but the queue is empty", async () => {
+    fetchMock.mockImplementation((url: RequestInfo | URL) => {
+      const u = String(url);
+      if (u.includes("/api/campaigns")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(CAMPAIGNS) });
+      }
+      if (u.includes("/api/accounts")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(ACCOUNTS) });
+      }
+      if (u.includes("/api/posts")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+    mockSearch = "tab=planner";
+    await renderPage();
+    await waitFor(() =>
+      expect(screen.getByTestId("trending-strip")).toBeTruthy(),
+    );
+    expect(screen.queryByTestId("planner-table")).toBeNull();
+  });
+
+  /* ---------------------------------------------------------------- *
+   * The checklist must be SATISFIABLE by the path it itself proposes.
+   *
+   * Its step-2 CTA opens the accounts modal, and the account-level connect
+   * deliberately writes NO campaignId (lib/oauth-pfm-pending-attach.ts). When
+   * the gate read `campaigns[].connectedAccounts` — a Prisma relation scoped
+   * by campaignId — that account satisfied nothing: step 2 stayed unticked,
+   * and because the checklist replaces BOTH tab bodies, a creator who did
+   * exactly what they were told was locked out of the entire Auto Poster.
+   * ---------------------------------------------------------------- */
+  it("counts an account with NO campaignId — the modal's connect writes none", async () => {
+    fetchMock.mockImplementation((url: RequestInfo | URL) => {
+      const u = String(url);
+      if (u.includes("/api/campaigns")) {
+        // A campaign exists, but nothing is attached to it — exactly what the
+        // account-level connect produces.
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve([{ ...CAMPAIGNS[0], connectedAccounts: [] }]),
+        });
+      }
+      if (u.includes("/api/accounts")) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve([
+              { id: "acc-9", platform: "INSTAGRAM", username: "x", campaignId: null },
+            ]),
+        });
+      }
+      if (u.includes("/api/posts")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([{ id: "p1" }]) });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+    await renderPage();
+    // The checklist releases and the composer is reachable.
+    await waitFor(() =>
+      expect(screen.getByTestId("new-video-composer")).toBeTruthy(),
+    );
+    expect(screen.queryByTestId("first-run-checklist")).toBeNull();
+  });
+
+  it("keeps the Planner reachable when the setup fetches FAIL — a 500 is not a new creator", async () => {
+    fetchMock.mockImplementation((url: RequestInfo | URL) => {
+      const u = String(url);
+      if (u.includes("/api/campaigns") || u.includes("/api/accounts")) {
+        return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve(null as unknown as Record<string, unknown>) });
+      }
+      if (u.includes("/api/posts")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([{ id: "p1" }]) });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+    mockSearch = "tab=planner";
+    await renderPage();
+    // The scheduled work is still on screen — it must never look deleted.
+    await waitFor(() => expect(screen.getByTestId("planner-table")).toBeTruthy());
+    // …and the onboarding story is NOT told to a creator we simply failed to
+    // read. Instead: an honest error with a way out.
+    expect(screen.queryByTestId("first-run-checklist")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain(
+      "couldn't load your campaigns and accounts",
+    );
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+
+  it("an ESTABLISHED creator who loses their last account keeps the Planner", async () => {
+    // The regression this pins: `showFirstRun` keyed on `!hasAccount` ALONE, so
+    // a creator with scheduled posts who revoked Ripple in Instagram's settings
+    // (app/api/auth/instagram-deauth stamps disconnectedAt) had their entire
+    // Planner replaced by "Let's get your first video posting automatically" —
+    // the same "my work looks deleted" outcome the setup-failure guard exists
+    // to prevent, entered through the other door.
+    fetchMock.mockImplementation((url: RequestInfo | URL) => {
+      const u = String(url);
+      if (u.includes("/api/accounts")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+      }
+      if (u.includes("/api/campaigns")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(CAMPAIGNS) });
+      }
+      if (u.includes("/api/posts")) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve([{ id: "p1" }, { id: "p2" }]),
+        });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+    mockSearch = "tab=planner";
+    await renderPage();
+
+    await waitFor(() => expect(screen.getByTestId("planner-table")).toBeTruthy());
+    expect(screen.queryByTestId("first-run-checklist")).toBeNull();
+    // …and they ARE told why nothing will publish, above their work.
+    expect(screen.getByRole("alert").textContent).toContain(
+      "can't publish until you reconnect",
+    );
+  });
+
+  it("a GENUINELY new creator — no account AND no posts — still gets the checklist", async () => {
+    // The guard must not over-correct: requiring an empty planner cannot cost
+    // a real first-run user their onboarding.
+    fetchMock.mockImplementation((url: RequestInfo | URL) => {
+      const u = String(url);
+      if (u.includes("/api/accounts") || u.includes("/api/posts")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+      }
+      if (u.includes("/api/campaigns")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+    mockSearch = "tab=planner";
+    await renderPage();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("first-run-checklist")).toBeTruthy(),
+    );
+  });
+
+  it("Retry re-fetches, and a recovered load resolves to the real state", async () => {
+    let fail = true;
+    fetchMock.mockImplementation((url: RequestInfo | URL) => {
+      const u = String(url);
+      if (u.includes("/api/campaigns")) {
+        return fail
+          ? Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve(null as unknown as Record<string, unknown>) })
+          : Promise.resolve({ ok: true, json: () => Promise.resolve(CAMPAIGNS) });
+      }
+      if (u.includes("/api/accounts")) {
+        return fail
+          ? Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve(null as unknown as Record<string, unknown>) })
+          : Promise.resolve({ ok: true, json: () => Promise.resolve(ACCOUNTS) });
+      }
+      if (u.includes("/api/posts")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([{ id: "p1" }]) });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+    await renderPage();
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByTestId("new-video-composer")).toBeTruthy();
+  });
+});
+
+describe("Auto Poster · Getting Started checklist spotlight", () => {
+  it("?spotlight=connect-posting-source flashes the accounts button and strips the param", async () => {
+    // The posting source moved INSIDE the accounts modal, so the accounts
+    // button is now the control that leads to it. The spotlight follows the
+    // control rather than being dropped — onboarding step ② still lands on
+    // something real and visible.
     mockSearch = "spotlight=connect-posting-source";
-    render(<CreatePostPage />);
-    const button = screen.getByRole("button", { name: /connect posting source/i });
+    await renderPage();
+    const button = screen.getByRole("button", { name: /your accounts/i });
     expect(button.className).toContain("spotlight-flash");
     expect(replaceSpy).toHaveBeenCalledWith("/posts/create", { scroll: false });
   });
 
-  it("?tab=campaigns&spotlight=campaign-tab flashes the Campaigns tab button and preserves ?tab= on cleanup", () => {
-    mockSearch = "tab=campaigns&spotlight=campaign-tab";
-    render(<CreatePostPage />);
-    const tab = screen.getByRole("button", { name: "Campaigns" });
-    expect(tab.className).toContain("spotlight-flash");
-    expect(replaceSpy).toHaveBeenCalledWith("/posts/create?tab=campaigns", { scroll: false });
-  });
-
-  it("an unrelated spotlight id flashes nothing", () => {
+  it("an unrelated spotlight id flashes nothing", async () => {
     mockSearch = "spotlight=something-else";
-    render(<CreatePostPage />);
-    expect(screen.getByRole("button", { name: /connect posting source/i }).className).not.toContain(
-      "spotlight-flash",
-    );
-    expect(screen.getByRole("button", { name: "Campaigns" }).className).not.toContain("spotlight-flash");
+    await renderPage();
+    expect(
+      screen.getByRole("button", { name: /your accounts/i }).className,
+    ).not.toContain("spotlight-flash");
     expect(replaceSpy).not.toHaveBeenCalled();
   });
 });

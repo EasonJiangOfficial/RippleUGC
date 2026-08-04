@@ -7,6 +7,7 @@ import {
   requiresDriveForPlan,
   type CreatorOnboardingStep,
 } from "@/lib/creator/onboarding-roadmap-shared";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 const base = {
   campaignCount: 0,
@@ -249,7 +250,10 @@ describe("isNavUnlocked", () => {
     requiresDrive: true,
   }).steps;
 
-  it.each(["/accounts"] as const)("locks %s until campaign", (href) => {
+  // The accounts surface is now a MODAL on the Auto Poster, so its NAV_RULES
+  // key is ACCOUNTS_SURFACE_PATH rather than the deleted "/accounts" route.
+  // The RULE is unchanged: still gated on the campaign step.
+  it.each([ACCOUNTS_SURFACE_PATH] as const)("locks %s until campaign", (href) => {
     expect(isNavUnlocked(href, early)).toBe(false);
     expect(isNavUnlocked(href, late)).toBe(true);
   });
@@ -360,7 +364,7 @@ describe("navLockReason", () => {
   // route to NAV_RULES without a matching case here is a real gap, not a
   // false negative: this table IS the doc for "what should this say".
   it.each([
-    ["/accounts", "Set up your campaign"],
+    [ACCOUNTS_SURFACE_PATH, "Set up your campaign"],
     ["/finances", "Connect your accounts"],
     ["/inspiration", "Open your planner"],
     ["/tools", "Open your planner"],
@@ -373,7 +377,7 @@ describe("navLockReason", () => {
   });
 
   it.each([
-    "/accounts",
+    ACCOUNTS_SURFACE_PATH,
     "/finances",
     "/inspiration",
     "/tools",
@@ -424,7 +428,7 @@ describe("navLockReason", () => {
         skipped: true,
       },
     ];
-    expect(navLockReason("/accounts", steps)).toBeNull();
+    expect(navLockReason(ACCOUNTS_SURFACE_PATH, steps)).toBeNull();
   });
 
   it("returns null for a route with no NAV_RULES entry", () => {
@@ -476,7 +480,7 @@ describe("navLockReason", () => {
       requiresDrive: true,
     }).steps;
     const routes = [
-      "/accounts",
+      ACCOUNTS_SURFACE_PATH,
       "/finances",
       "/inspiration",
       "/tools",

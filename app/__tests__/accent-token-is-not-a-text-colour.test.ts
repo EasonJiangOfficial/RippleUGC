@@ -15,12 +15,12 @@
  *   · `bg-[var(--accent)]` + `text-white`    → white on `#eaeaed` in light —
  *                                              about 1.2:1. Invisible in light.
  *
- * Neither is a hypothetical. The first shipped in `EditorMarketplaceBoard.tsx`
- * (caught by a visual capture) and then AGAIN, twice, in `EditorQueueView.tsx`
- * — on the rugc-code badge and the "Reference video" link. The second shipped
- * on `EditorQueueView`'s PRIMARY action button and made "Claim this edit"
- * unreadable in light mode for as long as the page existed, because
- * /editor/queue had no visual capture surface at all until now.
+ * Neither is a hypothetical. Both shipped, in the same file, to production.
+ * `components/editor/EditorQueueView.tsx` used `text-[var(--accent)]` twice —
+ * on the rugc-code badge and on the "Reference video" link — and paired a solid
+ * `bg-[var(--accent)]` with `text-white` on the row's PRIMARY action, which made
+ * "Claim this edit" unreadable in light mode for as long as /editor/queue has
+ * existed, because that page had no visual capture surface at all until now.
  *
  * The mistake is easy to make precisely because `--accent` READS like an accent
  * colour — the word means "the colour you highlight things with" everywhere
@@ -31,7 +31,7 @@
  * Scanned: every `.ts`/`.tsx` under `app/` and `components/`.
  *
  * Comments are STRIPPED before scanning. That is not a loophole — it is what
- * makes the guard usable: the two files above carry long explanatory comments
+ * makes the guard usable: the fixed file carries long explanatory comments
  * that quote the forbidden idiom verbatim so the next reader understands why it
  * is forbidden. A guard that forbade *discussing* the bug would force those
  * explanations to be deleted, which is precisely how the knowledge was lost the
@@ -86,7 +86,10 @@ describe("`--accent` is a surface token, never a foreground", () => {
   it("scans a non-trivial number of files (the walker itself is not broken)", () => {
     // Without this, a bug in the walker would make every assertion below pass
     // vacuously — a green guard that guards nothing is worse than no guard.
-    expect(FILES.length).toBeGreaterThan(200);
+    // `app/` + `components/` held 2009 `.ts`/`.tsx` files when this landed; the
+    // floor is set well below that so the guard survives ordinary deletions but
+    // still fails loudly if the walker ever stops descending.
+    expect(FILES.length).toBeGreaterThan(1000);
   });
 
   it("no file paints TEXT with `text-[var(--accent)]`", () => {

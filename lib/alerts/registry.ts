@@ -39,6 +39,7 @@ export const ALERT_SOURCES = {
   ALERT_WEBHOOK_DISPATCH: "worker/alert-webhook-dispatch",
   EXAMPLE_VIDEO: "worker/example-video",
   EMAIL_OUTBOX: "worker/email-outbox",
+  LESSON_TRANSCODE: "worker/lesson-transcode",
   // Cron jobs (run inside the worker process)
   CRON_TOKEN_REFRESH: "cron/token-refresh",
   CRON_TOKEN_EXPIRY_ALERTS: "cron/token-expiry-alerts",

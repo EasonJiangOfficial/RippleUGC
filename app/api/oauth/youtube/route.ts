@@ -38,8 +38,10 @@ import {
   webviewOpenInBrowserInterstitial,
   WEBVIEW_ACK_PARAM,
 } from "@/lib/oauth-webview";
-import { logOAuthFailure } from "@/lib/oauth-telemetry";
+import { logOAuthFailure, logOAuthStart } from "@/lib/oauth-telemetry";
+import { recordConnectStart } from "@/lib/oauth-connect-start";
 import crypto from "crypto";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 
@@ -52,6 +54,12 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   const email = session?.user?.email ?? null;
 
   const { searchParams } = new URL(req.url);
+  // From the QUERY, not the cookie — the cookie is written on the redirect
+  // response below, so it does not exist yet at interstitial time (see
+  // instagram/route.ts).
+  const transport = normalizeTransport(
+    searchParams.get(OAUTH_TRANSPORT_PARAM),
+  );
   const rawCampaignId = searchParams.get("campaignId") || null;
   const campaignId =
     rawCampaignId &&
@@ -86,29 +94,46 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     platform: "YOUTUBE",
   });
 
-  // Non-reviewers route through Post for Me's hosted OAuth.
-  if (providerName === "POST_FOR_ME") {
-    if (searchParams.get(PFM_CONFIRM_PARAM) !== "1") {
-      return pfmAccountChoiceInterstitial(req, "YOUTUBE");
-    }
+  // Non-reviewers route through Post for Me's hosted OAuth. The interstitial
+  // gate is hoisted out of the provider branch so the connect-start telemetry
+  // below covers the DIRECT branch too (a reviewer connect is a start as much
+  // as a PFM one) without being duplicated into both.
+  if (
+    providerName === "POST_FOR_ME" &&
+    searchParams.get(PFM_CONFIRM_PARAM) !== "1"
+  ) {
+    // `campaignId` here is the OWNERSHIP-VALIDATED value, never the raw param.
+    return pfmAccountChoiceInterstitial(req, "YOUTUBE", {
+      transport,
+      campaignId,
+    });
+  }
 
+  // Past the interstitial gate ⇒ a REAL connect start (see instagram/route.ts).
+  logOAuthStart({
+    platform: "youtube",
+    transport,
+    provider: providerName,
+    campaignScoped: campaignId !== null,
+    userId,
+  });
+  await recordConnectStart(userId!, "YOUTUBE", { transport, campaignId });
+
+  if (providerName === "POST_FOR_ME") {
     try {
       const provider = await getProvider(providerName);
       const url = await provider.buildAuthRedirectUrl({
         userId: userId!,
         platform: "YOUTUBE",
         campaignId,
-        returnUrl: campaignId ? `/campaigns/${campaignId}` : "/accounts",
+        returnUrl: campaignId ? `/campaigns/${campaignId}` : ACCOUNTS_SURFACE_PATH,
       });
       console.log(
         `[oauth/youtube] routing to provider=${providerName} user=${userId}`,
       );
       const res = NextResponse.redirect(url);
       // Persist the launcher's transport choice (see instagram/route.ts).
-      setOAuthTransportCookie(
-        res,
-        normalizeTransport(searchParams.get(OAUTH_TRANSPORT_PARAM)),
-      );
+      setOAuthTransportCookie(res, transport);
       // PFM Quickstart ignores per-request redirect overrides, so the
       // callback gets no query params — stash the return destination in a
       // cookie it can read instead.
@@ -161,10 +186,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   console.log(`[oauth/youtube] routing to provider=YOUTUBE_DIRECT user=${userId}`);
   const res = NextResponse.redirect(`${GOOGLE_AUTH_URL}?${params.toString()}`);
   // Persist the launcher's transport choice (see instagram/route.ts).
-  setOAuthTransportCookie(
-    res,
-    normalizeTransport(searchParams.get(OAUTH_TRANSPORT_PARAM)),
-  );
+  setOAuthTransportCookie(res, transport);
   if (!campaignId && returnUrl) {
     // Reviewer YOUTUBE_DIRECT account-level connect: carry the validated wizard
     // return so a same-tab round-trip lands back in the join wizard (P2-1).

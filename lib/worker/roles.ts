@@ -155,12 +155,19 @@ export const ROLE_QUEUES: Record<WorkerRole, readonly string[]> = {
     "inspiration-ask",
   ],
   // stripe-connect-payouts worker (index.ts :2276) + wise-batch-payouts +
-  // email-outbox + media-url-backfill required under housekeeping.
+  // email-outbox + media-url-backfill required under housekeeping, plus
+  // lesson-transcode (worker/lesson-transcode.ts). The last one is housekeeping
+  // rather than scrape ON PURPOSE: it is CPU-bound x264, and the scrape
+  // service's mirror pools are user-facing work with a ~58 s poll ceiling that
+  // must not share cores with an encode. Nothing waits on a lesson transcode —
+  // the lesson plays from its original throughout — so it belongs with the
+  // batch work.
   housekeeping: [
     "stripe-connect-payouts",
     "wise-batch-payouts",
     "media-url-backfill",
     "email-outbox",
+    "lesson-transcode",
   ],
 };
 

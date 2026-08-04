@@ -14,6 +14,7 @@ import { toNumOrNull } from "@/lib/money";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { isSponsoredCampaignCard } from "@/lib/campaigns/sponsored-click";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import { reallyScheduledWhere } from "@/lib/posts/really-scheduled-where";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
@@ -90,14 +91,30 @@ export async function GET(req: NextRequest) {
       },
       // Drive watch-folder flag ("Drive fills your plan"): the planner's
       // "Awaiting video" chip says the slot fills automatically from Drive
-      // when the campaign has an ACTIVE watch folder. Boolean only — no
-      // tokens or folder config ever leave the server through this route.
+      // when the campaign has an ACTIVE watch folder. `isActive` is the
+      // entire surface that leaves the server here — no tokens, no folder
+      // ids, no schedule config.
+      //
+      // `folderName` (added 2026-08-02, removed 2026-08-03) fed the Auto
+      // Poster header's "Edit Drive · <folder>" button label. D13 deleted
+      // that button (folded into the accounts modal instead), and nothing
+      // else read the name off THIS list — `DriveAutoPostSettings` is
+      // self-contained and fetches its own `/api/campaigns/:id/drive-watch`
+      // for the folder name — so the field came out with it.
       driveWatchFolder: {
         select: { isActive: true },
       },
       _count: {
         select: {
-          scheduledPosts: { where: { status: "SCHEDULED" } },
+          // "N scheduled posts" on the campaign card. Routed through the ONE
+          // shared definition of "really scheduled" (PR #1195's
+          // `isTargetlessIncomplete`, mirrored for Prisma in
+          // lib/posts/really-scheduled-where.ts) so the card can never claim a
+          // row the planner is simultaneously drawing an "Incomplete" badge
+          // on. Near-no-op in today's data by design — the point is that the
+          // definition now lives in one place instead of being re-spelled
+          // `status: "SCHEDULED"` at every counting surface.
+          scheduledPosts: { where: reallyScheduledWhere() },
         },
       },
     },

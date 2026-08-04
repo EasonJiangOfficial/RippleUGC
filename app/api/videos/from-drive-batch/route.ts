@@ -31,6 +31,7 @@ import { notifyApprovalRequest } from "@/lib/messaging";
 import { isDriveFileDedupeViolation } from "@/lib/drive/ready-import";
 import { assertCreatorScopedCampaign } from "@/lib/campaigns/creator-scope";
 import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
+import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 
 const MAX_SIZE = 500 * 1024 * 1024; // 500 MB
 
@@ -189,7 +190,9 @@ export async function POST(req: NextRequest) {
     select: { ...EFFECTIVE_PLAN_SELECT, ...MANAGED_CREATOR_SELECT } as const,
   });
 
-  for (const file of files) {
+  // `fileIndex` only exists to give each imported row a DISTINCT sortOrder
+  // (see buildData below) — one batch should not stack every row on one value.
+  for (const [fileIndex, file] of files.entries()) {
     // Tracks the Supabase object once uploaded, so we can delete it if a later
     // step (Video/ScheduledPost create) throws — otherwise it orphans forever.
     let uploadedPath: string | null = null;
@@ -465,6 +468,15 @@ export async function POST(req: NextRequest) {
           description: file.description ?? "",
           scheduledAt,
           status: initialStatus,
+          // Explicit sortOrder so a Drive import never inherits the
+          // `@default(0)` "needs backfill" sentinel. sortOrder is the planner's
+          // PRIMARY sort key (`sortOrder DESC`), so a 0 row sorts below every
+          // row written by any other path (which all use Date.now()-scale or
+          // INITIAL_TOP values) — a video imported this second rendered at the
+          // very bottom of its column, under months-old work. Production
+          // 2026-08-02: 815 rows at the sentinel, 767 of them Drive-imported.
+          // Mirrors app/api/posts/route.ts and lib/posts/ensure-daily-rows.ts.
+          sortOrder: INITIAL_TOP_SORT_ORDER + fileIndex,
           ...(file.hashtags ? { hashtags: file.hashtags } : {}),
           campaignId: file.campaignId,
           // Inc 9: a VA-grid-managed import occupies a VA slot → flag it so the

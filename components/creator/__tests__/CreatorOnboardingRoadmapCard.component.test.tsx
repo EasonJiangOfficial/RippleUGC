@@ -12,6 +12,7 @@ vi.mock("@/components/community/RoadmapJourneyTrack", () => ({
 }));
 
 import { useCreatorOnboardingRoadmap } from "../useCreatorOnboardingRoadmap";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 const mockHook = useCreatorOnboardingRoadmap as unknown as ReturnType<typeof vi.fn>;
 
@@ -19,7 +20,7 @@ const roadmap = {
   steps: [
     { id: "campaign", title: "Set up your campaign", description: "d", href: "/campaigns", completed: false, skipped: false },
     { id: "drive", title: "Connect posting source", description: "d", href: "/posts/create", completed: false, skipped: false },
-    { id: "accounts", title: "Connect your accounts", description: "d", href: "/accounts", completed: false, skipped: false },
+    { id: "accounts", title: "Connect your accounts", description: "d", href: ACCOUNTS_SURFACE_PATH, completed: false, skipped: false },
   ],
   trail: [
     { status: "upcoming" as const, completed: false },
@@ -48,6 +49,47 @@ describe("CreatorOnboardingRoadmapCard", () => {
     render(<CreatorOnboardingRoadmapCard />);
     expect(screen.getByText("Getting started")).toBeInTheDocument();
     expect(screen.getByText("Set up your campaign")).toBeInTheDocument();
+  });
+
+  /**
+   * REGRESSION (owner-reported 2026-08-01): "I connected my Google Drive and
+   * the roadmap completely disappeared off the auto posting page."
+   *
+   * The gate used to be `!roadmap.focusMode && compact && !alwaysShow`. Both
+   * halves came from ONE fact — CreatorWorkspaceHub renders
+   * `compact={!focusMode}` — so they flipped together and the card could never
+   * render again once focus mode cleared, no matter how much was left to do.
+   *
+   * And focusMode clears EARLY: it is `!planDone`, which completes the moment a
+   * planner row exists. The Drive step links to /posts/create; rendering the
+   * planner auto-POSTs /api/posts/ensure-daily; those placeholder rows are
+   * written `status: "SCHEDULED"` because PostStatus has no DRAFT member. So
+   * doing step 2 silently completed step 4 and hid the whole checklist with
+   * "Connect your accounts" and "Publish your first video" outstanding.
+   *
+   * The card must key on ACTUAL completion, not on focusMode.
+   */
+  it("REGRESSION: stays visible when focusMode has cleared but steps remain (the Drive-connect disappearance)", () => {
+    mockHook.mockReturnValue({
+      // Exactly the reported state: planner step done (so focusMode false),
+      // two steps still outstanding.
+      roadmap: {
+        ...roadmap,
+        focusMode: false,
+        done: 1,
+        total: 3,
+        pct: 33,
+        nextStep: roadmap.steps[2],
+      },
+      loading: false,
+      reload: vi.fn(),
+    });
+
+    // `compact` is what the real caller passes once focusMode clears.
+    render(<CreatorOnboardingRoadmapCard compact />);
+
+    expect(screen.getByText("Getting started")).toBeInTheDocument();
+    expect(screen.getByText("Connect your accounts")).toBeInTheDocument();
   });
 
   it("hides in compact mode when onboarding complete", () => {
@@ -82,14 +124,21 @@ describe("CreatorOnboardingRoadmapCard", () => {
     expect(container.textContent).not.toContain("Connect Google Drive");
   });
 
-  it("'Set up your campaign' (the nextStep) Start/Continue CTAs land on the Auto Poster's Campaigns tab with a spotlight param on the campaign tab", () => {
+  it("'Set up your campaign' (the nextStep) CTAs navigate PLAIN to /campaigns — the Campaigns TAB it used to spotlight is gone", () => {
+    // The Auto Poster redesign cut the Campaigns tab (§4 — two tabs only) and
+    // /campaigns went back to being its own route. There is no control on the
+    // destination to flash, so this step joins "accounts" in navigating with
+    // its plain step.href. The case is UPDATED, not deleted: silently losing
+    // the CTA would look identical to silently losing the spotlight.
     mockHook.mockReturnValue({ roadmap, loading: false, reload: vi.fn() });
     render(<CreatorOnboardingRoadmapCard />);
-    const expectedHref = "/posts/create?tab=campaigns&spotlight=campaign-tab";
-    expect(screen.getByRole("link", { name: "Start" })).toHaveAttribute("href", expectedHref);
+    expect(screen.getByRole("link", { name: "Start" })).toHaveAttribute(
+      "href",
+      "/campaigns",
+    );
     expect(screen.getByRole("link", { name: /Continue: Set up your campaign/ })).toHaveAttribute(
       "href",
-      expectedHref,
+      "/campaigns",
     );
   });
 
@@ -115,10 +164,10 @@ describe("CreatorOnboardingRoadmapCard", () => {
     };
     mockHook.mockReturnValue({ roadmap: accountsNext, loading: false, reload: vi.fn() });
     render(<CreatorOnboardingRoadmapCard />);
-    expect(screen.getByRole("link", { name: "Start" })).toHaveAttribute("href", "/accounts");
+    expect(screen.getByRole("link", { name: "Start" })).toHaveAttribute("href", ACCOUNTS_SURFACE_PATH);
     expect(screen.getByRole("link", { name: /Continue: Connect your accounts/ })).toHaveAttribute(
       "href",
-      "/accounts",
+      ACCOUNTS_SURFACE_PATH,
     );
   });
 });

@@ -30,7 +30,7 @@ test.describe("Provider routing — OAuth start redirects", () => {
     );
     await login(page, ADMIN_EMAIL, ADMIN_PASSWORD);
     await page.waitForURL("**/dashboard", { timeout: 15_000 });
-    await navigateTo(page, "/accounts");
+    await navigateTo(page, "/posts/create?accounts=1");
 
     // Don't follow the external redirect to instagram.com (Playwright will
     // hang waiting for Meta to load). Just intercept the first response
@@ -55,7 +55,7 @@ test.describe("Provider routing — OAuth start redirects", () => {
   }) => {
     await login(page, TEST_USER_EMAIL, TEST_USER_PASSWORD);
     await page.waitForURL("**/dashboard", { timeout: 15_000 });
-    await navigateTo(page, "/accounts");
+    await navigateTo(page, "/posts/create?accounts=1");
 
     const responsePromise = page.waitForResponse((r) =>
       r.url().includes("/api/oauth/instagram"),

@@ -16,6 +16,36 @@
 # `prisma migrate deploy` is idempotent — re-running it on a no-op
 # deploy is safe. Verbose by default (no --silent) so the Railway
 # release log shows which migrations applied.
+#
+# `build` exists to STOP Railway building the Next.js app. Without an explicit
+# buildCommand, Railway's builder auto-detects a Node repo and runs
+# `npm run build` — a full `next build`, compiling and type-checking every
+# route. Every Railway service here is a WORKER: they all start
+# `npx tsx worker/start.ts` and none of them ever serves a page, so that build
+# output was discarded on every deploy, three services over.
+#
+# It was not merely wasted — it was the failure. On 2026-07-31 the type-check
+# step inside `next build` outgrew Node's default ~4GB heap and killed
+# Portfolio-builder's deploy 25+ times in a row (see CLAUDE.md "## Build heap").
+# The service kept reporting `Online` the whole time because Railway leaves the
+# last good container up when a deploy fails, so it silently served ~4-day-old
+# code. Raising the heap unblocked it; not building the app at all removes the
+# failure surface from the workers entirely, and it cannot come back as the
+# codebase grows.
+#
+# `npx prisma generate` is what the workers actually need from a build — the
+# generated client. It is belt-and-braces: package.json's `postinstall` already
+# runs it, so this only matters if an install ever runs with --ignore-scripts.
+# Verified worker-safe: nothing under worker/ imports `next` or reads `.next/`,
+# and the start command is tsx (compiles TS at runtime), not a built bundle.
+#
+# ⚠️ This file is shared by EVERY Railway service on this repo. That is correct
+# today because all of them are workers. If a service is ever added that must
+# serve the Next app, it needs its own build config — do not just delete this
+# block, or you re-arm the OOM on all three workers at once.
+
+[build]
+buildCommand = "npx prisma generate"
 
 [deploy]
 releaseCommand = "npx prisma migrate deploy"

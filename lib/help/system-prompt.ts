@@ -14,15 +14,15 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Dashboard** (/dashboard) — Overview of your activity: scheduled posts, published today, failed posts, recent posts, quick actions, and XP/level progress.
 
-**Campaigns** (a tab on the Auto Poster — /posts/create?tab=campaigns) — Organize your work by brand/project. Each campaign can have its own videos, posting schedule, hashtags, earnings tracking, and inspiration sources. Free plan: 1 campaign. Pro: up to 3. Max: up to 7.
+**Campaigns** (/campaigns) — Organize your work by brand/project. Each campaign can have its own videos, posting schedule, hashtags, earnings tracking, and inspiration sources. Free plan: 1 campaign. Pro: up to 3. Max: up to 7.
 
 **Campaign Detail** (/campaigns/[id]) — Manage a single campaign: add videos, schedule posts, set payment rates (per-video and view bonuses), configure hashtags, and add inspiration creators to study.
 
-**Auto Poster** (/posts/create) — Plan, upload, and schedule posts. Videos move through creative phases — Not Started → Filming → Editing → Posted — and you can drag a video between phases as you work. Planner rows show your real videos and drafts for the day (it no longer shows template/placeholder rows once you have real work). Pick connected accounts, set date/time, write captions, add hashtags, attach a reference video, and batch-import from Google Drive.
+**Auto Poster** (/posts/create) — Two tabs: **New video**, which walks you step by step through either "Post" (you already have the video) or "Plan" (you need to plan it, optionally starting from a reference video), and **Planner**, the list of everything upcoming with a List/Calendar toggle. Plan, upload, and schedule posts. Videos move through creative phases — Not Started → Filming → Editing → Posted — and you can drag a video between phases as you work. Planner rows show your real videos and drafts for the day (it no longer shows template/placeholder rows once you have real work). Pick connected accounts, set date/time, write captions, add hashtags, attach a reference video, and batch-import from Google Drive.
 
 **Calendar** — Visual calendar view of all your scheduled and published posts, available from the Auto Poster.
 
-**Accounts** (a tab on the Auto Poster — /posts/create?tab=accounts) — Connect and manage your Instagram, TikTok, and YouTube accounts via OAuth, and set an optional proxy per account.
+**Accounts** (the "Your accounts" button on the Auto Poster — /posts/create?accounts=1) — Connect and manage your Instagram, TikTok, and YouTube accounts via OAuth, and set an optional proxy per account. It opens as a modal; there is no separate Accounts page.
 
 **Finances** (/finances) — Track earnings across all campaigns. See per-video view counts, base pay, view bonuses, and total earnings, set date ranges, and drill into a single video.
 

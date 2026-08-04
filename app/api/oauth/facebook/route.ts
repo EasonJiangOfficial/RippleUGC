@@ -38,13 +38,18 @@ import {
   webviewOpenInBrowserInterstitial,
   WEBVIEW_ACK_PARAM,
 } from "@/lib/oauth-webview";
-import { logOAuthFailure } from "@/lib/oauth-telemetry";
+import { logOAuthFailure, logOAuthStart } from "@/lib/oauth-telemetry";
+import { recordConnectStart } from "@/lib/oauth-connect-start";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const { userId, error } = await requireSession();
   if (error) return error;
 
   const { searchParams } = new URL(req.url);
+  const transport = normalizeTransport(
+    searchParams.get(OAUTH_TRANSPORT_PARAM),
+  );
   const campaignId = searchParams.get("campaignId") || null;
   // Account-level connect (no campaignId) may request an allow-listed return
   // destination — the join wizard's inline connect returns to
@@ -62,23 +67,31 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     return webviewOpenInBrowserInterstitial(req, "facebook");
   }
 
+  // A REAL connect start (see instagram/route.ts). Facebook has no PFM
+  // interstitial gate, so this is simply the first point past the webview guard.
+  logOAuthStart({
+    platform: "facebook",
+    transport,
+    provider: "POST_FOR_ME",
+    campaignScoped: campaignId !== null,
+    userId,
+  });
+  await recordConnectStart(userId!, "FACEBOOK", { transport, campaignId });
+
   try {
     const provider = await getProvider("POST_FOR_ME");
     const url = await provider.buildAuthRedirectUrl({
       userId: userId!,
       platform: "FACEBOOK",
       campaignId,
-      returnUrl: campaignId ? `/campaigns/${campaignId}` : "/accounts",
+      returnUrl: campaignId ? `/campaigns/${campaignId}` : ACCOUNTS_SURFACE_PATH,
     });
     console.log(
       `[oauth/facebook] routing to provider=POST_FOR_ME user=${userId}`,
     );
     const res = NextResponse.redirect(url);
     // Persist the launcher's transport choice (see instagram/route.ts).
-    setOAuthTransportCookie(
-      res,
-      normalizeTransport(searchParams.get(OAUTH_TRANSPORT_PARAM)),
-    );
+    setOAuthTransportCookie(res, transport);
     // PFM Quickstart ignores per-request redirect overrides, so the
     // callback gets no query params — stash the return destination in a
     // cookie it can read instead.

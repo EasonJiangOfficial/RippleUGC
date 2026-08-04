@@ -233,6 +233,14 @@ export interface SnapshotPostRow extends RateSnapshotRow {
   connectedAccountId: string;
   postedAt: Date | null;
   excludeFromEarnings: boolean;
+  /**
+   * Brand-side "Mark Irrelevant" timestamp, or null. REQUIRED, not optional:
+   * it composes with `excludeFromEarnings` at the GROUP level below, exactly
+   * like app/api/finances/route.ts and lib/pay-cycle-service.ts do. Callers
+   * MUST select it and MUST NOT pre-filter it away at the row level — see
+   * {@link calcSnapshotDashboardEarnings}.
+   */
+  markedIrrelevantAt: Date | null;
   /** Manual per-video override (Decimal money column), or null. */
   manualEarningsOverride: Prisma.Decimal | null;
   unifiedVideoLink: { unifiedVideoId: string } | null;
@@ -353,7 +361,23 @@ export function calcSnapshotDashboardEarnings(
       ),
       rate: resolveRowRate(best, scope.fallback),
       override,
-      excluded: rows.some((r) => r.excludeFromEarnings),
+      // GROUP-LEVEL composition, mirroring app/api/finances/route.ts and
+      // lib/pay-cycle-service.ts byte for byte: either flag on ANY member of a
+      // cross-platform group zeroes the WHOLE group and drops its views from
+      // the bonus aggregate.
+      //
+      // This must NOT be pre-filtered at the row level by the caller. It used
+      // to be — app/api/dashboard/route.ts hard-filtered `excludeFromEarnings:
+      // false, markedIrrelevantAt: null` inside the Prisma `where`, so the
+      // flagged member never reached this function and `rows.some(...)` was
+      // structurally always false. A PARTIALLY flagged UnifiedVideo group
+      // therefore paid full price on the dashboard (the surviving members
+      // looked like a clean group) and $0 in /api/finances and the pay cycle,
+      // which compose over the FULL group. Two surfaces disagreed about one
+      // creator's money.
+      excluded: rows.some(
+        (r) => r.excludeFromEarnings || r.markedIrrelevantAt != null,
+      ),
       postedAt: best.postedAt,
       dealKey: best.id,
     });

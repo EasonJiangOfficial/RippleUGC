@@ -1,4 +1,6 @@
 import React from "react";
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { redirectIfCreatorNavLocked } from "@/lib/creator/require-onboarding-nav";
 
@@ -35,10 +37,24 @@ describe("gated creator layouts call redirectIfCreatorNavLocked", () => {
     expect(redirectIfCreatorNavLocked).toHaveBeenCalledWith("/finances");
   });
 
-  it("/accounts layout", async () => {
-    const { default: Layout } = await import("@/app/accounts/layout");
-    await Layout({ children: <div>child</div> });
-    expect(redirectIfCreatorNavLocked).toHaveBeenCalledWith("/accounts");
+  // /accounts had a gated layout until the Auto Poster redesign deleted the
+  // ROUTE (D5). The case is INVERTED rather than dropped, because "the gate
+  // vanished" and "the surface vanished" look identical from a missing test.
+  //
+  // The gate did not vanish: it moved to the modal that replaced the page —
+  // components/posts/AccountsModal.tsx checks the SAME NAV_RULES entry via
+  // `isNavUnlocked(ACCOUNTS_SURFACE_PATH, …)`. That is an honest equivalent
+  // because the layout gate was onboarding SEQUENCING, not authorization:
+  // app/api/accounts/route.ts's `requireSession()` is the real boundary and it
+  // is untouched. See lib/creator/__tests__/onboarding-roadmap-shared.test.ts
+  // for the rule itself.
+  it("/accounts has no layout to gate — the route is gone", () => {
+    // Asserted off DISK rather than via a dynamic import: `@/app/accounts/*`
+    // no longer resolves, so an import expression is a COMPILE error here, not
+    // a runtime rejection the test could catch.
+    const accountsDir = path.join(__dirname, "..", "accounts");
+    expect(existsSync(path.join(accountsDir, "layout.tsx"))).toBe(false);
+    expect(existsSync(path.join(accountsDir, "page.tsx"))).toBe(false);
   });
 
   it("/inspiration layout", async () => {

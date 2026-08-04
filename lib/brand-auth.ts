@@ -11,6 +11,58 @@ type TeamRole = "OWNER" | "MANAGER";
 /** Org sub-type filter for membership resolution (prisma `OrgType`). */
 export type OrgKind = "BRAND" | "COMMUNITY";
 
+/**
+ * The ONLY `BrandTeamMember.role` values that carry ORG AUTHORITY — i.e. the
+ * only seats an org session may ever resolve.
+ *
+ * SECURITY (C1, 2026-08-02). This query used to have NO role predicate, and
+ * the mapper below collapsed every non-OWNER row to `teamRole: "MANAGER"`. So a
+ * staff-only seat — EDITOR / HEAD_EDITOR / VA — that reached ANY
+ * `requireBrandSession` / `requireOrgSession` route was served as a brand
+ * MANAGER, with write access to money fields (creator paymentPerVideo / cpmRate),
+ * payout info, pay cycles and "view as". The ONLY thing stopping them was the
+ * middleware /editor|/va confinement — and that confinement was liftable by
+ * setting a forged `admin_impersonation` cookie, because middleware only checked
+ * the cookie's PRESENCE (see middleware.ts).
+ *
+ * MIDDLEWARE IS NO LONGER LOAD-BEARING FOR THIS. A staff seat now fails to
+ * resolve an org session at the DATA layer, so every one of the ~80
+ * `requireBrandSession` routes 403s it regardless of how it got past the edge.
+ *
+ * Deliberately an ALLOWLIST rather than `notIn: ["EDITOR","HEAD_EDITOR","VA"]`:
+ * `BrandTeamMember.role` is a free-text String column (prisma/schema.prisma),
+ * so a NEW staff role — or a typo'd row — must be DENIED by default instead of
+ * silently collapsing to MANAGER.
+ */
+const ORG_AUTHORITY_TEAM_ROLES = ["OWNER", "MANAGER"] as const;
+
+/**
+ * TRUE (database-read) org authority for `actingUserId` on `orgId`: the org
+ * ACCOUNT itself, or an OWNER/MANAGER `BrandTeamMember` row on THAT org.
+ *
+ * Identical rule to `canManageTeamInvites` (lib/team/invite-link-http.ts),
+ * re-read here so {@link requireBrandManager} is an INDEPENDENT assertion and
+ * not merely a restatement of whatever `requireOrgSession` happened to resolve.
+ * Fail-closed on a DB error, matching the posture of the membership query.
+ */
+async function hasOrgAuthority(
+  orgId: string,
+  actingUserId: string,
+): Promise<boolean> {
+  // The org account (role=BRAND) has no BrandTeamMember row of its own.
+  if (actingUserId === orgId) return true;
+  const member = await prisma.brandTeamMember
+    .findFirst({
+      where: { brandId: orgId, userId: actingUserId },
+      select: { role: true },
+    })
+    .catch(() => null);
+  return (
+    member != null &&
+    (ORG_AUTHORITY_TEAM_ROLES as readonly string[]).includes(member.role)
+  );
+}
+
 interface BrandSessionSuccess {
   userId: string;
   brandId: string;
@@ -102,6 +154,11 @@ export async function requireOrgSession(
     .findMany({
       where: {
         userId,
+        // SECURITY: staff-only seats (EDITOR / HEAD_EDITOR / VA) must not
+        // resolve an org session AT ALL — see ORG_AUTHORITY_TEAM_ROLES. They
+        // have their own workspaces + guards (lib/editor/auth.ts requireEditor,
+        // lib/va/auth.ts requireVa); they are not org managers.
+        role: { in: [...ORG_AUTHORITY_TEAM_ROLES] },
         ...(orgKind ? { brand: { orgType: orgKind } } : {}),
       },
       select: {
@@ -124,6 +181,8 @@ export async function requireOrgSession(
       brandId: membership.brandId,
       // Same preview cap at the team-member site — only an OWNER seat is ever
       // capped (monotonic-down); a real MANAGER seat is returned unchanged.
+      // The `: "MANAGER"` arm is now reachable ONLY for a true MANAGER row —
+      // the query above admits no other non-OWNER role.
       teamRole: await applyPreviewRoleCap(
         membership.brandId,
         orgKind,
@@ -143,6 +202,33 @@ export async function requireOrgSession(
  */
 export async function requireBrandSession(): Promise<BrandSessionResult> {
   return requireOrgSession();
+}
+
+/**
+ * MONEY / ROSTER guard — `requireBrandSession` PLUS a second, independent,
+ * database-authoritative assertion that the acting user is a true OWNER or
+ * MANAGER of the resolved org.
+ *
+ * Defense in depth for the C1 escalation. `requireOrgSession` already refuses
+ * to resolve a staff-only seat, so for every legitimate caller this is a no-op
+ * (the org account short-circuits without a query; an OWNER/MANAGER seat
+ * re-reads its own row). What it buys is INDEPENDENCE: if the membership-query
+ * allowlist above is ever loosened or bypassed, the endpoints that write real
+ * money — creator paymentPerVideo / cpmRate, payout info, payments, pay cycles
+ * — and the "view as" starter still refuse anything but a real manager.
+ *
+ * Returns the same {@link BrandSessionResult} shape as `requireBrandSession`,
+ * so a route swaps one for the other with no other change.
+ */
+export async function requireBrandManager(): Promise<BrandSessionResult> {
+  const result = await requireBrandSession();
+  if (result.error) return result;
+
+  if (!(await hasOrgAuthority(result.brandId, result.userId))) {
+    return sessionError(403, "Owner or manager access required");
+  }
+
+  return result;
 }
 
 export async function requireBrandOwner(): Promise<BrandSessionResult> {

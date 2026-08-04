@@ -176,6 +176,34 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
           if (!profile || profile.onboardingCompleted) return;
           // Re-check: the invite may have started resolving after the fetch began.
           if (isResolvingPendingInvite()) return;
+          // Admins are never forced through onboarding. An operator granting
+          // themselves (or a teammate) admin is doing support/QA, not signing
+          // up — bouncing them into the brand setup wizard on every page load
+          // makes the account unusable for the thing it was granted for.
+          //
+          // `adminRole` ONLY — deliberately NOT `plan === "ADMIN"`.
+          //
+          // These look interchangeable and are not. `adminRole` is how admin
+          // access is granted (app/api/admin/route.ts:5) and is what gates the
+          // /admin panel. `plan: "ADMIN"` is the "admin-override sentinel"
+          // (lib/trial-gate.ts:46) — a COMP: an operator-granted free unlimited
+          // account, given to partners, friends and test users who have no
+          // admin powers at all. They are ordinary users who genuinely need
+          // onboarding, and the two are independent fields on the admin PATCH
+          // so a comp never implies the role.
+          //
+          // An earlier version of this check ORed the two, copying the pair in
+          // lib/portfolio/entitlement.ts#isFreePortfolioPlan. That was wrong:
+          // that function answers a BILLING question ("is this portfolio
+          // free?"), which both fields legitimately answer. This is an IDENTITY
+          // question ("is this person staff?"), which only adminRole answers.
+          // Do not re-add the plan arm.
+          //
+          // Deliberately does NOT write onboardingCompleted: the flag should
+          // keep telling the truth about whether they actually onboarded, so
+          // revoking admin restores normal behaviour rather than leaving a
+          // permanently-skipped account behind.
+          if (profile.adminRole === "ADMIN") return;
           if (profile.role === "BRAND") {
             router.push("/onboarding/brand");
             return;

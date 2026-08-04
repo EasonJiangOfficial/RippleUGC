@@ -16,6 +16,17 @@ const mocks = vi.hoisted(() => ({
   resolveActingUserId: vi.fn(),
   prisma: {
     campaign: { findFirst: vi.fn(), findUnique: vi.fn() },
+    // Whole-campaign "Scheduled" stat count (the tile no longer derives it
+    // from the paginated scheduledPosts slice). Resolves 0 by default.
+    // `findMany` (2026-08-02): the post LIST is no longer a relation include —
+    // it is two capped legs (actionable rows first, finished rows with the
+    // leftover budget) run after the tenant guard. See
+    // lib/campaigns/scheduled-post-window.ts. Empty here; the window itself is
+    // covered by scheduled-post-window.test.ts.
+    scheduledPost: {
+      count: vi.fn().mockResolvedValue(0),
+      findMany: vi.fn().mockResolvedValue([]),
+    },
   },
 }));
 

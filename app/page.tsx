@@ -44,12 +44,6 @@ import {
   Library,
   // Brain, // (disabled: AI Video Feedback landing section commented out)
   // ArrowRight, // (disabled: AI Video Feedback landing section commented out)
-  Users,
-  Bell,
-  Trophy,
-  Wallet,
-  Calculator,
-  CalendarClock,
 } from "lucide-react";
 import { useInView } from "framer-motion";
 import { Toggle } from "@/components/ui/Toggle";
@@ -2348,60 +2342,6 @@ export default function LandingPage() {
           />
         </motion.div>
       </section>
-
-      {/* ── FOR BRANDS ─────────────────────────────────────────── */}
-      <section id="brands" className="w-[90vw] max-w-[1400px] mx-auto py-[6vh] md:py-[10vh]">
-        <div className="text-center mb-16">
-          <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-200 px-3 py-1 rounded-full text-xs text-blue-600 uppercase tracking-widest mb-4">
-            FOR BRANDS
-          </div>
-          <h2 className="text-fluid-heading font-bold text-gray-900 max-w-3xl mx-auto [text-wrap:balance]">
-            Built for brands that scale UGC
-          </h2>
-          <p className="mt-4 text-sm md:text-base text-gray-500 max-w-2xl mx-auto">
-            Track every creator, every video, every view. Automate payments and streamline your UGC pipeline.
-          </p>
-        </div>
-        <motion.div
-          initial={mounted && !isMobile ? "hidden" : false}
-          whileInView="visible"
-          viewport={{ once: true, amount: 0.15 }}
-          variants={stagger}
-          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5"
-        >
-          {[
-            { icon: Users, title: "Creator Management", desc: "Invite and manage creators across every campaign — track each one's videos, views, and performance in one place." },
-            { icon: BarChart3, title: "Live Analytics", desc: "Every view, every video, every creator — real-time analytics across your entire UGC program." },
-            { icon: Calculator, title: "Automatic Payout Calculation", desc: "Base pay plus view-tier bonuses computed automatically for every creator, every cycle. No spreadsheets." },
-            { icon: Wallet, title: "Direct In-Platform Payouts", desc: "Pay creators directly through Ripple — one click, no manual transfers or chasing invoices." },
-            { icon: Bell, title: "Creator Alerts", desc: "Automated alerts keep creators on track — overdue posts, inactivity, and milestones, handled for you." },
-            { icon: CheckCircle2, title: "Content Approval", desc: "Review and approve every post before it goes live, so nothing off-brand ever ships." },
-            { icon: CalendarClock, title: "Automated Pay Cycles", desc: "Run scheduled pay cycles so creators get paid on time, every time — fully hands-off." },
-            { icon: Trophy, title: "Leaderboards", desc: "Rank creators by views and performance to fuel friendly competition and top output." },
-          ].map((f) => (
-            <motion.div
-              key={f.title}
-              variants={fadeUp}
-              className="group relative overflow-hidden bg-white border border-gray-200 rounded-2xl p-6 hover:shadow-xl hover:-translate-y-1 hover:border-blue-300 transition-all duration-300"
-            >
-              <div className="pointer-events-none absolute -top-10 -right-10 w-28 h-28 rounded-full bg-blue-500/5 blur-2xl group-hover:bg-blue-500/10 transition-colors" />
-              <div className="relative w-11 h-11 rounded-xl flex items-center justify-center mb-4 shadow-lg shadow-blue-500/20 group-hover:scale-110 transition-transform duration-300" style={{ background: "linear-gradient(135deg,#3b82f6,#2563eb)" }}>
-                <f.icon className="w-5 h-5 text-white" />
-              </div>
-              <h3 className="relative font-semibold text-base text-gray-900 mb-1.5">{f.title}</h3>
-              <p className="relative text-gray-500 text-sm leading-relaxed">{f.desc}</p>
-            </motion.div>
-          ))}
-        </motion.div>
-      </section>
-
-
-
-
-
-
-
-
 
       {/* ── AI Video Feedback (dark futuristic flagship) — TEMPORARILY DISABLED
           (UI cleanup batch 2): the AI Video Feedback UI entry points are closed

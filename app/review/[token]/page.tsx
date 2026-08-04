@@ -25,12 +25,13 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
-  Loader2,
   MessageSquare,
   Ban,
   Send,
   VideoOff,
 } from "lucide-react";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { LinkDetailsHint } from "./link-details-hint";
 import type {
   PublicReviewResponse,
   PublicReviewView,
@@ -85,6 +86,30 @@ function BrandHeader() {
   );
 }
 
+/**
+ * "Contact for Brands" — subtle corner link, present on every state of this
+ * page (loading, dead-link, ready). Owner: "I'm pretty sure there's already
+ * a flow where brands can apply to use Ripple on the brand side. Just
+ * implement that for this button as well on this page... It could be
+ * literally just text with a hyperlink. It should be subtle."
+ *
+ * That flow already exists — `/register/brand` (`app/register/brand/page.tsx`)
+ * posts to the existing `/api/contact` route. No new form, no new API route:
+ * this is a plain anchor to a route that is already public (matched by the
+ * `/register` prefix in `lib/route-classification.ts`), which is the right
+ * shape for a page an anonymous, unauthenticated visitor is on.
+ */
+function BrandContactCorner() {
+  return (
+    <Link
+      href="/register/brand"
+      className="absolute right-4 top-4 z-10 text-xs text-slate-400 underline-offset-2 transition-colors hover:text-slate-600 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-400 dark:text-slate-600 dark:hover:text-slate-400"
+    >
+      Contact for Brands
+    </Link>
+  );
+}
+
 type LoadState =
   | { kind: "LOADING" }
   | { kind: "INVALID" }
@@ -96,7 +121,8 @@ type LoadState =
 /** Shared shell so every terminal screen has identical framing. */
 function Centered({ children }: { children: React.ReactNode }) {
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center px-4 py-10">
+    <div className="relative min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center px-4 py-10">
+      <BrandContactCorner />
       <div className="w-full max-w-md">
         <BrandHeader />
         {children}
@@ -239,8 +265,14 @@ export default function PublicReviewPage({
   if (state.kind === "LOADING") {
     return (
       <Centered>
-        <div className="flex items-center justify-center py-20">
-          <Loader2 className="h-6 w-6 animate-spin text-slate-400" />
+        <div className="flex items-center justify-center py-20 text-slate-400 dark:text-slate-500">
+          <RippleLoader
+            variant="inline"
+            hideLabel
+            color="current"
+            label="Loading review"
+            size={24}
+          />
         </div>
       </Centered>
     );
@@ -302,15 +334,16 @@ export default function PublicReviewPage({
   const isPending = review.status === "PENDING";
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
+    <div className="relative min-h-screen bg-slate-50 dark:bg-slate-950">
+      <BrandContactCorner />
       <div className="mx-auto w-full max-w-4xl px-4 py-8 sm:py-12">
         <BrandHeader />
-        {/* Minimal header — a wordmark, deliberately NOT app nav. */}
+        {/* Minimal header — a wordmark, deliberately NOT app nav. The
+            "VIDEO REVIEW" eyebrow that used to sit above the title was
+            removed per the owner's request; the title + video are self
+            explanatory without it. */}
         <header className="mb-6">
-          <p className="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500">
-            Video review
-          </p>
-          <h1 className="mt-1 text-2xl font-semibold text-slate-900 dark:text-slate-100">
+          <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
             {review.campaignName ?? "Review this video"}
           </h1>
           {review.creatorName && (
@@ -556,10 +589,16 @@ export default function PublicReviewPage({
                     onClick={() => void act("approve")}
                     disabled={submitting}
                     data-testid="review-approve"
-                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-blue-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {submitting ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <RippleLoader
+                        variant="inline"
+                        hideLabel
+                        color="current"
+                        label="Submitting"
+                        size={14}
+                      />
                     ) : (
                       <CheckCircle2 className="h-4 w-4" />
                     )}
@@ -583,23 +622,28 @@ export default function PublicReviewPage({
         </div>
         </div>
 
-        {/* The footer must not promise an action the page is not offering.
-            Since links are minted on video attach, MOST visitors land on a post
-            that is not awaiting a decision — telling them "anyone with this
-            link can respond" while showing no buttons reads as a broken page
-            rather than a finished review. */}
-        <p className="mt-6 text-center text-xs text-slate-400 dark:text-slate-500">
-          {isPending
-            ? "Anyone with this link can respond."
-            : "Anyone with this link can view this video."}{" "}
-          It expires{" "}
-          {new Date(review.expiresAt).toLocaleDateString(undefined, {
-            month: "short",
-            day: "numeric",
-            year: "numeric",
-          })}
-          .
-        </p>
+        {/* The footer used to spell this out as a permanent sentence
+            ("Anyone with this link can respond. It expires Aug 8, 2026.").
+            Per the owner's request the expiration UI is simplified to a
+            single subtle eye icon; hovering (or focusing it via keyboard)
+            reveals the same information the sentence used to state
+            outright. It must not promise an action the page is not
+            offering — links are minted on video attach, so most visitors
+            land on a post that is not awaiting a decision — so the wording
+            still branches on `isPending` exactly as the old sentence did. */}
+        <div className="mt-6 flex items-center justify-center">
+          <LinkDetailsHint
+            text={`${
+              isPending
+                ? "Anyone with this link can respond."
+                : "Anyone with this link can view this video."
+            } It expires ${new Date(review.expiresAt).toLocaleDateString(undefined, {
+              month: "short",
+              day: "numeric",
+              year: "numeric",
+            })}.`}
+          />
+        </div>
       </div>
     </div>
   );

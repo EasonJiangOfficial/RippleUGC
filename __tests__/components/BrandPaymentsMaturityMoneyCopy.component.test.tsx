@@ -70,6 +70,7 @@ interface Settlement {
   windowEndsAt: string;
   totalDeltaCents: number | null;
   paidOutCents: number;
+  reconcilingCents: number;
   awaitingPayoutCents: number;
   failedCents: number;
 }
@@ -99,6 +100,7 @@ function settlement(over: Partial<Settlement> = {}): Settlement {
     windowEndsAt: "2026-06-28T00:00:00.000Z",
     totalDeltaCents: 0,
     paidOutCents: 0,
+    reconcilingCents: 0,
     awaitingPayoutCents: 0,
     failedCents: 0,
     ...over,
@@ -220,6 +222,39 @@ describe("Brand Payments — maturity settlement money copy (round 6, #3/#4)", (
     expect(
       await screen.findByText(/failed to pay out — creators are still owed it/i),
     ).toBeInTheDocument();
+  });
+
+  // ── C10: dispatched-but-unconfirmed money is never "paid out" ─────────────
+  //
+  // An AMBIGUOUS Wise/PayPal funding outcome leaves the top-up SENT with the
+  // provider never confirming the transfer was funded. Read on `status` alone,
+  // that row was counted as paid out — the page told the brand money had moved
+  // when nobody can prove it did, and no reconciler exists to correct it.
+
+  it("C10: an unfunded SENT top-up reads as RECONCILING, not as paid out", async () => {
+    await renderExpanded(settlement({ reconcilingCents: 3_000 }));
+
+    expect(
+      await screen.findByText(
+        /sent but not confirmed by the payment provider — reconciling/i,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("$30.00")).toBeInTheDocument();
+    // The two claims this state must NOT make.
+    expect(screen.queryByText(/paid out/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(NOTHING_OWED)).not.toBeInTheDocument();
+  });
+
+  it("C10: a funded send and an unfunded one are reported as two separate figures", async () => {
+    await renderExpanded(
+      settlement({ paidOutCents: 1_000, reconcilingCents: 3_000 }),
+    );
+
+    expect(await screen.findByText(/paid out/i)).toBeInTheDocument();
+    expect(screen.getByText("$10.00")).toBeInTheDocument();
+    expect(screen.getByText("$30.00")).toBeInTheDocument();
+    // Never the conflated $40 — that is exactly the over-claim.
+    expect(screen.queryByText("$40.00")).not.toBeInTheDocument();
   });
 
   it("the genuine zero-state STILL says 'nothing additional owed' — the fix must not have deleted it", async () => {

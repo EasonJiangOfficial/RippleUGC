@@ -205,6 +205,14 @@ export default function HarnessIndex() {
       label: "Sidebar `resources` entry — hidden via hiddenNavItems",
     },
     {
+      href: "/review/harness/sidebar-referrals-menu?locked=0",
+      label: "Referrals moved into the account dropdown — unlocked",
+    },
+    {
+      href: "/review/harness/sidebar-referrals-menu?locked=1",
+      label: "Referrals in the account dropdown — onboarding-locked",
+    },
+    {
       href: "/review/harness/connect-warmup-warning-modal?case=instagram-connect",
       label:
         "ConnectWarmupWarningModal — Instagram connect (blocker fix: scrollable Modal + collapsed Personal-account disclosure)",
@@ -226,6 +234,23 @@ export default function HarnessIndex() {
       href: "/review/harness/planner-remove-video",
       label:
         "PlannerSlideout — defect-2 fix: Remove uploaded video actually detaches + clears the review link",
+    },
+    // The REAL Auto Poster page against stubbed transport. `?world=` picks the
+    // situation and `?tab=` the panel — it was capture-only until now, which
+    // made the three owner reversals of 2026-08-02 hard to eyeball by hand.
+    {
+      href: "/review/harness/auto-poster?tab=campaigns",
+      label: "Auto Poster — Campaigns tab (§4-rev D10, owner reversal)",
+    },
+    {
+      href: "/review/harness/auto-poster?world=driveWatching",
+      label:
+        "Auto Poster — Drive entry point, watching a folder (§4-rev D11). Drop ?world= for the 'Set up Drive' state",
+    },
+    {
+      href: "/review/harness/auto-poster?tab=planner",
+      label:
+        "Auto Poster — Planner; hover, tap or Enter on a row's date opens the calendar (§4-rev D12)",
     },
   ];
 

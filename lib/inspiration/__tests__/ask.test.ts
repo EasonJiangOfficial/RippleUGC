@@ -617,7 +617,7 @@ describe("searchCreators", () => {
   // thing dropped is the name predicate. See ask-scope.test.ts.
   it("queries the ranked popular list (no name predicate) when the question has no usable tokens", async () => {
     const out = await searchCreators("hi");
-    expect(out).toEqual([]); // the mock returns no rows; the QUERY still ran
+    expect(out.items).toEqual([]); // the mock returns no rows; the QUERY still ran
     expect(prismaMock.publicCreator.findMany).toHaveBeenCalledTimes(1);
     const where = prismaMock.publicCreator.findMany.mock.calls[0][0].where;
     expect(where.isPopular).toBe(true);
@@ -640,8 +640,8 @@ describe("searchCreators", () => {
     ]);
 
     const out = await searchCreators("show me study creators", { nicheId: "n1" });
-    expect(out).toHaveLength(1);
-    expect(out[0]).toMatchObject({
+    expect(out.items).toHaveLength(1);
+    expect(out.items[0]).toMatchObject({
       kind: "creator",
       index: 1,
       creatorId: "c1",
@@ -665,7 +665,7 @@ describe("searchFormats", () => {
   // Same 2026-07-29 ruling as searchCreators above.
   it("queries the published catalogue (no name predicate) when the question has no usable tokens", async () => {
     const out = await searchFormats("hi");
-    expect(out).toEqual([]);
+    expect(out.items).toEqual([]);
     expect(prismaMock.trendingFormat.findMany).toHaveBeenCalledTimes(1);
     const where = prismaMock.trendingFormat.findMany.mock.calls[0][0].where;
     expect(where.isPublished).toBe(true);
@@ -694,8 +694,8 @@ describe("searchFormats", () => {
     const out = await searchFormats("what tier list formats are working", {
       nicheId: "n1",
     });
-    expect(out).toHaveLength(1);
-    expect(out[0]).toMatchObject({
+    expect(out.items).toHaveLength(1);
+    expect(out.items[0]).toMatchObject({
       kind: "format",
       index: 1,
       formatId: "f1",
@@ -703,7 +703,7 @@ describe("searchFormats", () => {
       exampleCount: 6,
       exampleVideos: [],
     });
-    expect(out[0].nicheNames).toEqual(["Study", "Productivity"]);
+    expect(out.items[0].nicheNames).toEqual(["Study", "Productivity"]);
 
     const args = prismaMock.trendingFormat.findMany.mock.calls[0][0];
     expect(args.where).toMatchObject({
@@ -750,7 +750,7 @@ describe("searchFormats", () => {
     ]);
 
     const out = await searchFormats("tier list");
-    expect(out[0].exampleVideos).toEqual([
+    expect(out.items[0].exampleVideos).toEqual([
       { id: "ex1", platform: "TIKTOK", postUrl: "https://t/ex1", thumbnailUrl: "https://cdn/ex1.jpg", viewCount: 5000 },
       { id: "ex2", platform: "INSTAGRAM", postUrl: "https://t/ex2", thumbnailUrl: null, viewCount: 1000 },
     ]);

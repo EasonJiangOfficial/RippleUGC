@@ -10,6 +10,10 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 import {
+  ACCOUNTS_SURFACE_PATH,
+  ACCOUNTS_SURFACE_PATHNAME,
+} from "@/lib/accounts-surface";
+import {
   PFM_CONFIRM_PARAM,
   parsePfmCallbackParams,
   safePfmReturnUrl,
@@ -177,6 +181,174 @@ describe("pfmAccountChoiceInterstitial", () => {
   );
 });
 
+/* ------------------------------------------------------------------ *
+ * Transport-aware copy.
+ *
+ * The interstitial used to say "close this popup" and "this opens in a new
+ * window or tab" UNCONDITIONALLY. On the same-tab path (mobile, or desktop
+ * with popups blocked) that instructs the user to close a popup that does not
+ * exist and promises a window that will never open — two of the biggest
+ * connect populations reading the other one's instructions.
+ *
+ * The transport MUST come from the query, not the oauth_transport cookie: this
+ * function returns before the start route sets that cookie, so a cookie read
+ * would silently be "popup" forever. The tests below therefore drive it purely
+ * off `?transport=`.
+ * ------------------------------------------------------------------ */
+describe("pfmAccountChoiceInterstitial — transport-aware copy", () => {
+  function body(url: string, opts?: { transport?: "popup" | "redirect" }) {
+    return pfmAccountChoiceInterstitial(
+      new NextRequest(url),
+      "INSTAGRAM",
+      opts,
+    ).text();
+  }
+
+  it("an UNSTAMPED URL keeps the popup copy byte-for-byte (back-compatible default)", async () => {
+    const html = await body("https://app.example.com/api/oauth/instagram");
+    expect(html).toContain("close this popup");
+    expect(html).toContain("new window or tab");
+  });
+
+  it("transport=popup renders the popup copy explicitly", async () => {
+    const html = await body(
+      "https://app.example.com/api/oauth/instagram?campaignId=c1&transport=popup",
+    );
+    expect(html).toContain("close this popup");
+    expect(html).toContain("new window or tab");
+    expect(html).toContain("come back to this page");
+  });
+
+  it("transport=redirect renders SAME-TAB copy and never mentions a popup or a new window", async () => {
+    const html = await body(
+      "https://app.example.com/api/oauth/instagram?campaignId=c1&transport=redirect",
+    );
+    expect(html).toContain("switch accounts in this tab");
+    expect(html).toContain("This continues in this tab");
+    expect(html).toContain("land back on RippleUGC");
+    // The two strings that were flat-out wrong on this path.
+    expect(html).not.toContain("close this popup");
+    expect(html).not.toContain("new window or tab");
+  });
+
+  it.each(["TIKTOK", "YOUTUBE"] as const)(
+    "%s branches on transport too (not an Instagram-only fix)",
+    async (platform) => {
+      const html = await pfmAccountChoiceInterstitial(
+        new NextRequest(
+          `https://app.example.com/api/oauth/${platform.toLowerCase()}?transport=redirect`,
+        ),
+        platform,
+      ).text();
+      expect(html).not.toContain("close this popup");
+      expect(html).toContain("This continues in this tab");
+    },
+  );
+
+  it("an EXPLICIT opts.transport wins over the query param", async () => {
+    const html = await body(
+      "https://app.example.com/api/oauth/instagram?transport=popup",
+      { transport: "redirect" },
+    );
+    expect(html).toContain("This continues in this tab");
+    expect(html).not.toContain("close this popup");
+  });
+
+  it("a garbage transport value falls back to the safe popup copy", async () => {
+    const html = await body(
+      "https://app.example.com/api/oauth/instagram?transport=carrier-pigeon",
+    );
+    expect(html).toContain("close this popup");
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * The multi-account dead-end needs an ACTION, not just prose.
+ *
+ * The "if Instagram tells you to switch" block described two workarounds and
+ * then offered exactly one control — Continue, straight back into the dead end
+ * it had just described. These tests pin the two escape hatches, and pin the
+ * one thing that would quietly re-break it: the copyable URL must be the
+ * IN-APP surface, never the OAuth-start URL (requireSession returns a bare
+ * JSON 401 there, so pasting it into a private window — the exact workaround
+ * the copy recommends — would dead-end again).
+ * ------------------------------------------------------------------ */
+describe("pfmAccountChoiceInterstitial — recovery actions", () => {
+  const ORIGINAL_ENV = process.env;
+
+  beforeEach(() => {
+    process.env = { ...ORIGINAL_ENV, NEXTAUTH_URL: "https://app.example.com" };
+    delete process.env.POST_FOR_ME_INSTAGRAM_CONNECTION_TYPE;
+  });
+
+  afterEach(() => {
+    process.env = ORIGINAL_ENV;
+  });
+
+  function igBody(opts?: { campaignId?: string | null }) {
+    return pfmAccountChoiceInterstitial(
+      new NextRequest("https://app.example.com/api/oauth/instagram"),
+      "INSTAGRAM",
+      opts,
+    ).text();
+  }
+
+  it("offers a logout link that opens safely in a new tab", async () => {
+    const html = await igBody();
+    expect(html).toContain("https://www.instagram.com/accounts/logout/");
+    // target=_blank without rel=noopener hands the opened tab a window.opener
+    // reference back to this page.
+    expect(html).toContain('rel="noopener noreferrer"');
+    expect(html).toContain('target="_blank"');
+  });
+
+  it("offers the CAMPAIGN surface as the copyable URL when a campaignId is passed", async () => {
+    const html = await igBody({ campaignId: "camp_7" });
+    expect(html).toContain("https://app.example.com/campaigns/camp_7");
+    expect(html).toContain("private window");
+  });
+
+  it("falls back to /accounts when there is no campaign", async () => {
+    const html = await igBody({ campaignId: null });
+    expect(html).toContain("https://app.example.com/accounts");
+  });
+
+  it("NEVER offers the OAuth-start URL to paste (it 401s with raw JSON in a fresh window)", async () => {
+    const html = await igBody({ campaignId: "camp_7" });
+    // The copyable <code> block must not carry an /api/oauth/ address.
+    const code = /<code>([\s\S]*?)<\/code>/.exec(html)?.[1] ?? "";
+    expect(code).not.toContain("/api/oauth/");
+    expect(code).toContain("/campaigns/camp_7");
+  });
+
+  it("escapes a hostile campaignId instead of injecting markup", async () => {
+    const html = await igBody({ campaignId: '"><script>alert(1)</script>' });
+    expect(html).not.toContain("<script>alert(1)</script>");
+    expect(html).not.toContain('"><script');
+  });
+
+  it.each(["TIKTOK", "YOUTUBE"] as const)(
+    "%s gets NO Instagram recovery block",
+    async (platform) => {
+      const html = await pfmAccountChoiceInterstitial(
+        new NextRequest(
+          `https://app.example.com/api/oauth/${platform.toLowerCase()}`,
+        ),
+        platform,
+        { campaignId: "camp_7" },
+      ).text();
+      expect(html).not.toContain("instagram.com/accounts/logout");
+      expect(html).not.toContain("If Instagram tells you to switch");
+      expect(html).not.toContain("<code>");
+    },
+  );
+
+  it("renders a dark-mode block (the PFM interstitial had none)", async () => {
+    const html = await igBody();
+    expect(html).toContain("prefers-color-scheme: dark");
+  });
+});
+
 describe("parsePfmCallbackParams", () => {
   it("parses accountIds from query params", () => {
     const req = new NextRequest(
@@ -210,9 +382,9 @@ describe("safePfmReturnUrl", () => {
   });
 
   it("rejects open-redirect shaped values", () => {
-    expect(safePfmReturnUrl("@evil.com/path")).toBe("/accounts");
-    expect(safePfmReturnUrl("//evil.com")).toBe("/accounts");
-    expect(safePfmReturnUrl("https://evil.com")).toBe("/accounts");
+    expect(safePfmReturnUrl("@evil.com/path")).toBe(ACCOUNTS_SURFACE_PATH);
+    expect(safePfmReturnUrl("//evil.com")).toBe(ACCOUNTS_SURFACE_PATH);
+    expect(safePfmReturnUrl("https://evil.com")).toBe(ACCOUNTS_SURFACE_PATH);
   });
 });
 
@@ -224,7 +396,18 @@ describe("safeWizardReturnUrl — strict allow-list (open-redirect fence)", () =
   });
 
   it("allows the bare /accounts path", () => {
-    expect(safeWizardReturnUrl("/accounts")).toBe("/accounts");
+    // ⚠️ The allow-list matches the PATHNAME after the query is stripped, so
+    // BOTH the bare pathname and the full ACCOUNTS_SURFACE_PATH (which
+    // carries ?accounts=1) must round-trip. If only the bare form were
+    // allow-listed, every OAuth route would silently fall back to its
+    // default and a wizard connect would land on the wrong page — with the
+    // type-checker and the rest of this suite still green.
+    expect(safeWizardReturnUrl(ACCOUNTS_SURFACE_PATHNAME)).toBe(
+      ACCOUNTS_SURFACE_PATHNAME,
+    );
+    expect(safeWizardReturnUrl(ACCOUNTS_SURFACE_PATH)).toBe(
+      ACCOUNTS_SURFACE_PATH,
+    );
   });
 
   it("rejects an OFF-allow-list in-app path (returns null, not the value)", () => {
@@ -329,7 +512,7 @@ describe("parsePfmCallbackParams — cookie returnUrl becomes returnUrlBase", ()
       "https://app.example.com/api/oauth/post-for-me/callback?platform=INSTAGRAM",
     );
     const parsed = parsePfmCallbackParams(req, ["INSTAGRAM"]);
-    expect(parsed.returnUrlBase).toBe("/accounts");
+    expect(parsed.returnUrlBase).toBe(ACCOUNTS_SURFACE_PATH);
   });
 });
 
@@ -356,7 +539,7 @@ describe("wizard_return cookie (direct providers, P2-1)", () => {
     expect(roundTripWizard("/campaigns/join?master=m1")).toBe(
       "/campaigns/join?master=m1",
     );
-    expect(roundTripWizard("/accounts")).toBe("/accounts");
+    expect(roundTripWizard(ACCOUNTS_SURFACE_PATH)).toBe(ACCOUNTS_SURFACE_PATH);
   });
 
   it("does NOT set the cookie for an off-allow-list or open-redirect value", () => {

@@ -24,6 +24,7 @@ import {
   popupCloseOrRedirect,
   sessionExpiredResponse,
 } from "@/lib/oauth-callback";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 const ORIGINAL_NEXTAUTH_URL = process.env.NEXTAUTH_URL;
 
@@ -50,13 +51,13 @@ describe("popupCloseOrRedirect — transport=redirect emits a real 302 (no inlin
   it("returns a 303 redirect with NO HTML body when the transport cookie says redirect", async () => {
     const res = popupCloseOrRedirect(
       makeReq({ cookie: "oauth_transport=redirect" }),
-      "https://app.example.com/accounts?success=instagram",
+      `https://app.example.com${ACCOUNTS_SURFACE_PATH}&success=instagram`,
       "instagram",
       true,
     );
     expect([302, 303, 307]).toContain(res.status);
     const loc = res.headers.get("location")!;
-    expect(loc).toContain("/accounts?success=instagram");
+    expect(loc).toContain(`${ACCOUNTS_SURFACE_PATH}&success=instagram`);
     // The body must NOT be the HTML bridge — no inline script, no postMessage.
     const body = await res.text();
     expect(body).not.toContain("postMessage");
@@ -72,13 +73,13 @@ describe("popupCloseOrRedirect — transport=redirect emits a real 302 (no inlin
         cookie: "oauth_transport=redirect",
         url: "https://www.example.com/api/oauth/post-for-me/callback",
       }),
-      "https://app.example.com/accounts?success=instagram",
+      `https://app.example.com${ACCOUNTS_SURFACE_PATH}&success=instagram`,
       "instagram",
       true,
     );
     const loc = res.headers.get("location")!;
     expect(loc.startsWith("https://www.example.com/")).toBe(true);
-    expect(loc).toContain("/accounts?success=instagram");
+    expect(loc).toContain(`${ACCOUNTS_SURFACE_PATH}&success=instagram`);
   });
 
   it("carries be_* params on the redirect Location when a bound-elsewhere outcome is threaded", async () => {
@@ -122,7 +123,7 @@ describe("popupCloseOrRedirect — transport=redirect emits a real 302 (no inlin
   it("deletes the oauth_transport cookie on the redirect response", async () => {
     const res = popupCloseOrRedirect(
       makeReq({ cookie: "oauth_transport=redirect" }),
-      "https://app.example.com/accounts?error=post_for_me_failed",
+      `https://app.example.com${ACCOUNTS_SURFACE_PATH}&error=post_for_me_failed`,
       "instagram",
       false,
     );
@@ -136,7 +137,7 @@ describe("popupCloseOrRedirect — transport=popup / absent keeps the HTML bridg
   it("with the cookie ABSENT, defaults to the HTML+postMessage bridge (back-compat)", async () => {
     const res = popupCloseOrRedirect(
       makeReq(),
-      "https://app.example.com/accounts?success=youtube",
+      `https://app.example.com${ACCOUNTS_SURFACE_PATH}&success=youtube`,
       "youtube",
       true,
     );
@@ -150,7 +151,7 @@ describe("popupCloseOrRedirect — transport=popup / absent keeps the HTML bridg
   it("with transport=popup, renders the HTML bridge (not a 302)", async () => {
     const res = popupCloseOrRedirect(
       makeReq({ cookie: "oauth_transport=popup" }),
-      "https://app.example.com/accounts?success=tiktok",
+      `https://app.example.com${ACCOUNTS_SURFACE_PATH}&success=tiktok`,
       "tiktok",
       true,
     );
@@ -165,7 +166,7 @@ describe("popupCloseOrRedirect — transport=popup / absent keeps the HTML bridg
         cookie: "oauth_transport=popup",
         url: "https://www.example.com/api/oauth/post-for-me/callback",
       }),
-      "https://app.example.com/accounts?success=instagram",
+      `https://app.example.com${ACCOUNTS_SURFACE_PATH}&success=instagram`,
       "instagram",
       true,
     );

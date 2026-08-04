@@ -103,6 +103,7 @@ function makeSnapshotPost(over: Partial<SnapshotPostRow> = {}): SnapshotPostRow 
     connectedAccountId: "acct1",
     postedAt: new Date("2026-05-01T00:00:00Z"),
     excludeFromEarnings: false,
+    markedIrrelevantAt: null,
     manualEarningsOverride: null,
     unifiedVideoLink: null,
     paymentPerVideoSnapshot: null,

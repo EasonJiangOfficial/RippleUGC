@@ -3,9 +3,14 @@
  *
  * The brand only sees masked values; the full encrypted payload stays
  * server-side and is only decrypted by the payout execution endpoint.
+ *
+ * Auth: requireBrandManager, NOT requireBrandSession (C1). Even masked, this is
+ * a creator's payout identity — a staff-only seat (EDITOR / HEAD_EDITOR / VA)
+ * must never read it, and a membership-EXISTS check alone is not an authority
+ * check.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireBrandSession } from "@/lib/brand-auth";
+import { requireBrandManager } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 
@@ -38,7 +43,7 @@ function safeDecryptDetails(encrypted: string): PayoutDetails {
 type Params = { params: Promise<{ id: string }> };
 
 export async function GET(_req: NextRequest, { params }: Params) {
-  const { brandId, error } = await requireBrandSession();
+  const { brandId, error } = await requireBrandManager();
   if (error) return error;
 
   const { id: creatorId } = await params;

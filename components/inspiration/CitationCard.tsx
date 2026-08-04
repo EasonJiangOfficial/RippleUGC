@@ -9,6 +9,7 @@ import {
   Users,
   Layers,
   Megaphone,
+  TrendingUp,
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
@@ -17,7 +18,7 @@ import {
   proxiedThumbUrl,
   selfHealingThumbUrl,
 } from "@/lib/inspiration/thumbnail-proxy";
-import { formatCompact } from "./format";
+import { formatCompact, formatRelativeDays } from "./format";
 import type {
   AskCitation,
   AskVideoCitation,
@@ -126,11 +127,22 @@ function VideoCitationCard({
             <Play className="h-6 w-6" />
           </div>
         )}
-        {/* Platform glyph overlay */}
+        {/* Platform glyph overlay.
+            `text-white drop-shadow` is correct ONLY over a real thumbnail —
+            it relies on the photo for contrast. In the fallback state the
+            backdrop is `surface-card`, which is near-white in light mode, so
+            a white glyph renders invisible (dark mode hid this: the same
+            markup looks fine on a dark card). Track the same condition the
+            image does so the glyph can never outlive the backdrop it was
+            styled for. */}
         <div className="absolute right-1.5 top-1.5">
           <PlatformGlyph
             platform={citation.platform}
-            className="h-4 w-4 text-white drop-shadow"
+            className={
+              proxied && !broken
+                ? "h-4 w-4 text-white drop-shadow"
+                : "h-4 w-4 text-themed-muted"
+            }
           />
         </div>
         {/* View count footer */}
@@ -308,6 +320,12 @@ function FormatCitationCard({
   citation,
   baseClasses,
 }: VariantProps<AskFormatCitation>) {
+  // Optional on the wire — citations persisted before 2026-07-31 carry
+  // neither field and simply render without the stat row, as before.
+  const trendingLabel = citation.trendingSince
+    ? formatRelativeDays(citation.trendingSince)
+    : null;
+  const peakViews = citation.peakExampleViews ?? 0;
   return (
     <div id={`cite-${citation.index}`} className={baseClasses + " w-64 shrink-0"}>
       <div className="flex items-start gap-2">
@@ -326,6 +344,28 @@ function FormatCitationCard({
           </p>
         </div>
       </div>
+      {/* Popularity evidence — the numbers a "most popular formats" answer
+          ranks by, on the card so the ranking is verifiable at a glance. */}
+      {(peakViews > 0 || trendingLabel) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-themed-muted">
+          {peakViews > 0 && (
+            <span className="flex items-center gap-1">
+              <Eye className="h-3 w-3 text-themed-dim" />
+              <span className="tabular-nums">{formatCompact(peakViews)}</span>{" "}
+              peak views
+            </span>
+          )}
+          {trendingLabel && (
+            <span
+              className="flex items-center gap-1"
+              title={`Last confirmed trending ${citation.trendingSince?.slice(0, 10)}`}
+            >
+              <TrendingUp className="h-3 w-3 text-themed-dim" />
+              trending {trendingLabel}
+            </span>
+          )}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-1">
         {citation.nicheNames.slice(0, 3).map((name) => (
           <Badge
@@ -394,9 +434,15 @@ function FormatExampleThumb({
           <Play className="h-3.5 w-3.5" />
         </div>
       )}
+      {/* Same fallback-contrast rule as the larger card above — white-on-white
+          in light mode whenever the thumbnail is missing or expired. */}
       <PlatformGlyph
         platform={video.platform}
-        className="absolute right-0.5 top-0.5 h-3 w-3 text-white drop-shadow"
+        className={
+          proxied && !broken
+            ? "absolute right-0.5 top-0.5 h-3 w-3 text-white drop-shadow"
+            : "absolute right-0.5 top-0.5 h-3 w-3 text-themed-muted"
+        }
       />
     </a>
   );

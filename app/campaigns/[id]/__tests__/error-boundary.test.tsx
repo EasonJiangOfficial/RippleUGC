@@ -74,7 +74,7 @@ describe("CampaignDetailError", () => {
     render(<CampaignDetailError error={new Error("boom")} reset={vi.fn()} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Back to Campaigns" }));
-    expect(hrefValue).toBe("/posts/create?tab=campaigns");
+    expect(hrefValue).toBe("/campaigns");
   });
 
   it("a chunk-load-shaped error shows the reload variant instead", () => {

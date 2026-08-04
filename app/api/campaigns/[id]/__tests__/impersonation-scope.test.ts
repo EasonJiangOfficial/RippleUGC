@@ -21,6 +21,17 @@ const mocks = vi.hoisted(() => ({
   resolveActingUserId: vi.fn(),
   prisma: {
     campaign: { findFirst: vi.fn(), findUnique: vi.fn(), findMany: vi.fn() },
+    // Whole-campaign "Scheduled" stat count (the tile no longer derives it
+    // from the paginated scheduledPosts slice). Resolves 0 by default.
+    // `findMany` (2026-08-02): the post LIST left the relation include and is
+    // now two capped legs (actionable rows first) run after the tenant guard —
+    // see lib/campaigns/scheduled-post-window.ts. The F2 reassignment test
+    // below stubs it with a predicate-honouring implementation; the SCOPE
+    // predicate rides on those legs now, not on the campaign include.
+    scheduledPost: {
+      count: vi.fn().mockResolvedValue(0),
+      findMany: vi.fn().mockResolvedValue([]),
+    },
     connectedAccount: { findMany: vi.fn() },
   },
 }));
@@ -296,12 +307,29 @@ describe("GET /api/campaigns/[id] — impersonation tenant scope", () => {
       "acct-good": { brandId: ORG_A, masterCampaignId: null },
       "acct-foreign": { brandId: ORG_B, masterCampaignId: null },
     };
-    // findFirst HONORS the targets relation predicate (Prisma's real behavior).
-    mocks.prisma.campaign.findFirst.mockImplementation((args: {
-      include?: { scheduledPosts?: { include?: { targets?: { where?: { connectedAccount?: Parameters<typeof passesAccountScope>[0] } } } } };
+    mocks.prisma.campaign.findFirst.mockResolvedValue({
+      id: CAMPAIGN_ID,
+      userId: MEMBER,
+      brandId: ORG_A,
+      masterCampaignId: null,
+      logo: null,
+      paymentPerVideo: new Prisma.Decimal("12.5"),
+      cpmRate: null,
+      brand: null,
+      connectedAccounts: [],
+      _count: { scheduledPosts: 1, connectedAccounts: 0 },
+    });
+    // The post LIST is now its own capped query (2026-08-02) and the r4 target
+    // scope predicate rides on ITS include, so that is where the predicate has
+    // to be honored. `findMany` reproduces Prisma's real behavior: the relation
+    // filter is applied to the targets it returns. The predicate MUST be
+    // spread into BOTH legs — this stub is leg-agnostic on purpose, so a fix
+    // that scoped only one leg would still leak here via the other.
+    mocks.prisma.scheduledPost.findMany.mockImplementation((args: {
+      where?: { status?: { in?: string[]; notIn?: string[] } };
+      include?: { targets?: { where?: { connectedAccount?: Parameters<typeof passesAccountScope>[0] } } };
     }) => {
-      const caWhere =
-        args?.include?.scheduledPosts?.include?.targets?.where?.connectedAccount;
+      const caWhere = args?.include?.targets?.where?.connectedAccount;
       const rawTargets = [
         {
           id: "t-good",
@@ -322,27 +350,24 @@ describe("GET /api/campaigns/[id] — impersonation tenant scope", () => {
       const keptTargets = rawTargets.filter((t) =>
         passesAccountScope(caWhere, accountCampaign[t.connectedAccountId]),
       );
-      return Promise.resolve({
-        id: CAMPAIGN_ID,
-        userId: MEMBER,
-        brandId: ORG_A,
-        masterCampaignId: null,
-        logo: null,
-        paymentPerVideo: new Prisma.Decimal("12.5"),
-        cpmRate: null,
-        brand: null,
-        connectedAccounts: [],
-        scheduledPosts: [
-          {
-            id: "sp-1",
-            scheduledAt: new Date("2026-05-01T00:00:00Z"),
-            video: null,
-            targets: keptTargets,
-          },
-        ],
-        _count: { scheduledPosts: 1, connectedAccounts: 0 },
-      });
+      // The single fixture row is SCHEDULED, so it belongs to the actionable
+      // leg; the finished leg returns nothing.
+      const wantsFinished = Boolean(args?.where?.status?.in);
+      return Promise.resolve(
+        wantsFinished
+          ? []
+          : [
+              {
+                id: "sp-1",
+                status: "SCHEDULED",
+                scheduledAt: new Date("2026-05-01T00:00:00Z"),
+                video: null,
+                targets: keptTargets,
+              },
+            ],
+      );
     });
+    mocks.prisma.scheduledPost.count.mockResolvedValue(1);
 
     const res = await GET(reqGet(), params());
     expect(res.status).toBe(200);

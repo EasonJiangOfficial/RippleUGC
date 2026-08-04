@@ -7,8 +7,10 @@
  * (pass the `createdAt` ISO string of the last item you received). The
  * existing @@index([userId, createdAt]) makes this efficient.
  *
- * POST: The Claude Code CLI cannot run inside a Vercel serverless function, so
- * the LLM step is async via the Railway worker. This route:
+ * POST: The metered LLM call routinely runs for minutes (see
+ * lib/inspiration/ask-budgets.ts — the worker's lock duration is 18 min), far
+ * past any Vercel serverless execution budget, so the LLM step is async via
+ * the Railway worker. This route:
  *   1. Embeds the question + retrieves the top-K most similar TrendVideos.
  *   1b. Scans the question text for pasted TikTok/Instagram/YouTube links
  *       (lib/inspiration/ask-links.ts#extractVideoUrls) — pure text scan, no
@@ -20,10 +22,10 @@
  *   4. Returns the row id — the client polls GET /api/inspiration/ask/[id].
  *
  * Both routes are Max-gated. POST degrades gracefully:
- *  - 503 when INSPIRATION_ASK_DISABLED (owner kill switch — Claude CLI quota
- *    exhausted, see lib/feature-flags.ts) — returned BEFORE any TrendAskQuery
- *    row is created or job enqueued, so disabled means fail-fast, not an
- *    orphaned "pending" row the client polls forever.
+ *  - 503 when INSPIRATION_ASK_DISABLED (owner kill switch — see
+ *    lib/feature-flags.ts) — returned BEFORE any TrendAskQuery row is created
+ *    or job enqueued, so disabled means fail-fast, not an orphaned "pending"
+ *    row the client polls forever.
  *  - 503 when OPENAI_API_KEY is missing (no embeddings → no retrieval).
  *  - When retrieval finds nothing AND no video link was pasted, the job is
  *    STILL enqueued (2026-07-24 security-fix follow-up, verifier finding
@@ -45,6 +47,7 @@ import { inspirationAskQueue } from "@/lib/queue";
 import type { InspirationAskJobData } from "@/lib/queue";
 import { retrieveAskContext } from "@/lib/inspiration/ask";
 import {
+  campaignNameTokens,
   matchAskCampaign,
   type AskCampaignScope,
 } from "@/lib/inspiration/ask-intent";
@@ -105,7 +108,11 @@ async function resolveAskCampaign(
     if (!owned) return null;
     const ids = new Set<string>([owned.id]);
     if (owned.masterCampaignId) ids.add(owned.masterCampaignId);
-    return { name: owned.name, ids: Array.from(ids) };
+    return {
+      name: owned.name,
+      ids: Array.from(ids),
+      nameTokens: campaignNameTokens(owned.name),
+    };
   }
   return matchAskCampaign(question, campaigns);
 }
@@ -184,10 +191,16 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Per-user rate limit (scenarios P0-6). Each Ask shells out to the Claude
-  // CLI on the worker + runs pgvector retrieval — the free 7-day Pro trial is
-  // NOT an abuse boundary (trials are unlimited to create), so cap regardless
-  // of plan. 10/hour is generous for genuine research use.
+  // Per-user rate limit (scenarios P0-6). Each Ask is a metered OpenAI call on
+  // the worker + pgvector retrieval here — the free 7-day Pro trial is NOT an
+  // abuse boundary (trials are unlimited to create), so cap regardless of
+  // plan. 10/hour is generous for genuine research use.
+  //
+  // ⚠️ These slots are why the client must never invite a retry on a
+  // still-running ask: a retry is a NEW row and a NEW job (`jobId` below is
+  // per-row, so nothing dedupes), i.e. a second full-price call AND a second
+  // slot burned for an answer already paid for. See the poll deadline in
+  // lib/inspiration/ask-budgets.ts.
   const rl = await checkRateLimit(`inspiration-ask:${userId}`, {
     maxRequests: 10,
     windowSec: 3600,
@@ -234,6 +247,11 @@ export async function POST(req: NextRequest) {
       campaignIds: campaign?.ids,
       campaignName: campaign?.name ?? null,
       nicheName: niche?.name ?? null,
+      // A token that resolved to a campaign is a SCOPE, not a keyword — it
+      // must never re-enter retrieval as an ILIKE predicate. Leaving
+      // "phrasly" in is what zeroed the format retrieval and produced the
+      // Phrasly.AI web answer (2026-07-31 owner report).
+      consumedTokens: campaign?.nameTokens,
     });
 
     // 1b. Detect pasted video links — pure text scan, no I/O, safe on
@@ -286,7 +304,11 @@ export async function POST(req: NextRequest) {
     );
 
     // Return the citations alongside the id — the worker's answer cites these
-    // by [n], and the client renders them while polling for the answer text.
+    // by [n]. The client renders them in the Sources rail immediately, while
+    // it polls for the answer text (AskPanel's `pendingCitations`). It really
+    // does now: this comment described that behavior for a while before the
+    // panel actually implemented it, holding the citations in memory until
+    // the poll resolved.
     return NextResponse.json({
       id: row.id,
       status: row.status,

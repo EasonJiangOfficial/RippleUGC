@@ -103,7 +103,7 @@ const CONNECT_ERROR_MESSAGES: Readonly<Record<string, string>> = {
 
 /**
  * Post-For-Me connect-failure copy — platform + detail-slug aware. Mirrors
- * app/accounts/page.tsx's `pfmFailureCopy` (same platform/detail → same
+ * components/accounts/AccountsContent.tsx's `pfmFailureCopy` (same platform/detail → same
  * message; keep both in sync on any future edit). `detail` is the bounded,
  * allow-listed slug PFM's postMessage/storage completion signal carries
  * (never raw upstream text) — see lib/oauth-pfm-return.ts's

@@ -61,7 +61,11 @@ export const DEFAULT_TIKTOK_SETTINGS: TikTokSettings = {
   // offered (restricted account) or no options came back at all, so the wire
   // value is never a privacy level TikTok didn't return.
   privacyLevel: "PUBLIC_TO_EVERYONE",
-  privacyLevelOptions: [],
+  // DELIBERATELY absent, not []. `undefined` means "creator_info has not
+  // answered" — the only honest starting state. `[]` is reserved for "it
+  // answered and this account offers NOTHING", which must block publishing.
+  // Seeding [] here conflated the two and made a restricted account look
+  // publishable.
   allowComment: true,
   allowDuet: true,
   allowStitch: true,
@@ -91,7 +95,24 @@ interface Props {
   /** Fires when the per-account "too long" verdict changes, so the parent
    *  planner can block its Submit button. CSG Point 1: videos longer than
    *  the creator's max_video_post_duration_sec must not be publishable. */
-  onValidityChange?: (info: { tooLong: boolean }) => void;
+  onValidityChange?: (info: {
+    tooLong: boolean;
+    /** True whenever we do NOT currently hold a successful creator_info
+     *  response — in flight, failed, or never attempted. NOT merely "errored":
+     *  during the load window `error` is still null while the persisted
+     *  settings already carry privacyLevelOptions from a PREVIOUS session, so
+     *  keying on the error alone left a race where submitting fast enough
+     *  published against stale capabilities. The question is "do we hold fresh
+     *  data", not "did we fail".
+     *
+     *  `isTikTokSettingsValid` cannot see this: it is a pure function over the
+     *  PERSISTED settings, and those keep whatever privacyLevelOptions a past
+     *  successful fetch wrote. So a post created while the account was healthy
+     *  still validated after the account broke — publishing on stale
+     *  capability. The freshness of that data is a fact only this component
+     *  holds, so it has to be reported, not inferred downstream. */
+    capabilityUnavailable: boolean;
+  }) => void;
 }
 
 function sameStringArray(a?: readonly string[], b?: readonly string[]): boolean {
@@ -178,8 +199,10 @@ export function TikTokPostSettings({
   // onValidityChange too — React's stale-closure rules mean the callback
   // must be in deps to always run with the latest setter.
   useEffect(() => {
-    onValidityChange?.({ tooLong });
-  }, [tooLong, onValidityChange]);
+    // `!info` covers loading, error, and any future not-yet-loaded state in one
+    // condition — there is no gap between them to fall through.
+    onValidityChange?.({ tooLong, capabilityUnavailable: !info });
+  }, [tooLong, info, onValidityChange]);
 
   // Sync loaded creator-info constraints into the parent settings. ONE effect
   // builds ONE atomic patch so separate clamps can't ping-pong onChange with
@@ -210,9 +233,24 @@ export function TikTokPostSettings({
     if (!sameStringArray(settings.privacyLevelOptions, opts)) {
       patch.privacyLevelOptions = opts;
     }
-    if (settings.privacyLevel && !opts.includes(settings.privacyLevel)) {
-      // Prefer Public when the account allows it (convenience), else clear so
-      // the user must actively pick a level the account actually offers.
+    // ONLY clamp when we actually KNOW the account's options. An empty `opts`
+    // means creator_info told us nothing — not that Public is disallowed.
+    //
+    // This is the whole bug: real users publish through Post-for-Me
+    // (lib/providers/registry.ts routes every non-reviewer to POST_FOR_ME), so
+    // Ripple never calls TikTok's creator_info and `opts` is ALWAYS empty for
+    // them. The old condition then read `[].includes("PUBLIC_TO_EVERYONE")`
+    // === false and wiped privacyLevel to "", which failed
+    // `isTikTokSettingsValid` and produced "pick who can view this post" — with
+    // an empty dropdown to pick from. A dead end, not a prompt.
+    //
+    // Unknown ⇒ keep the Public default. When options ARE known we still clamp,
+    // so a restricted account can never post at a level TikTok didn't offer.
+    if (
+      opts.length > 0 &&
+      settings.privacyLevel &&
+      !opts.includes(settings.privacyLevel)
+    ) {
       patch.privacyLevel = opts.includes("PUBLIC_TO_EVERYONE")
         ? "PUBLIC_TO_EVERYONE"
         : "";
@@ -657,12 +695,29 @@ export function isTikTokSettingsValid(
   s: TikTokSettings,
 ): s is TikTokSettings & { privacyLevel: TikTokPrivacyLevel } {
   if (!s.privacyLevel) return false;
-  if (
-    s.privacyLevelOptions &&
-    !s.privacyLevelOptions.includes(s.privacyLevel)
-  ) {
-    return false;
-  }
+
+  // Capability must be KNOWN and must contain the level. Anything else blocks.
+  //
+  //   undefined -> creator_info is still in flight, or it FAILED. Not a
+  //                licence to publish: we cannot validate what we never
+  //                learned. (An earlier version of this fix read undefined as
+  //                "Post-for-Me, therefore safe". That premise was wrong —
+  //                app/api/accounts/[id]/tiktok-creator-info/route.ts:67
+  //                ALREADY answers PFM accounts with a synthetic
+  //                ["PUBLIC_TO_EVERYONE","SELF_ONLY"], so a PFM account has
+  //                real options and validates normally. undefined therefore
+  //                only ever means loading-or-broken.)
+  //   []        -> answered, and this account offers nothing. Blocked.
+  //   [...]     -> must contain the chosen level.
+  //
+  // The ACTUAL bug this PR fixes is upstream of here: DEFAULT_TIKTOK_SETTINGS
+  // seeded `privacyLevelOptions: []`, so a failed fetch left a default that
+  // ASSERTED "no privacy level exists" and invalidated a perfectly good Public
+  // default — surfacing as "pick who can view this post" over an empty
+  // dropdown. A default must not assert a fact it has not observed.
+  if (!s.privacyLevelOptions?.length) return false;
+  if (!s.privacyLevelOptions.includes(s.privacyLevel)) return false;
+
   if (s.isBrandedContent && s.privacyLevel === "SELF_ONLY") return false;
   if (s.disclosureEnabled && !s.isBrandOrganic && !s.isBrandedContent) {
     return false;

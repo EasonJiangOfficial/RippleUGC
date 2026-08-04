@@ -1,6 +1,8 @@
 /**
  * Client-safe creator onboarding roadmap helpers (no Prisma / plan server deps).
  */
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+
 export type CreatorOnboardingStepId =
   | "campaign"
   | "drive"
@@ -103,7 +105,11 @@ export function buildCreatorOnboardingRoadmap(
       id: "accounts",
       title: "Connect your accounts",
       description: "Link Instagram or TikTok so posts can go live.",
-      href: "/accounts",
+      // The standalone /accounts route is gone (Auto Poster redesign, D5) —
+      // this step now deep-links to the Auto Poster with the accounts modal
+      // open. The href is ALSO the NAV_RULES key below, so the two must stay
+      // the same string.
+      href: ACCOUNTS_SURFACE_PATH,
       completed: signals.accountCount > 0,
       skipped: false,
     },
@@ -161,7 +167,13 @@ export function buildCreatorOnboardingRoadmap(
 const NAV_RULES: Record<string, CreatorOnboardingStepId> = {
   "/finances": "accounts",
   "/tools": "plan",
-  "/accounts": "campaign",
+  // The accounts surface is gated on the "campaign" step exactly as the old
+  // /accounts route was. The key is the FULL ACCOUNTS_SURFACE_PATH
+  // ("/posts/create?accounts=1"), never the bare pathname: `isNavUnlocked`
+  // does an EXACT string lookup, so keying on "/posts/create" would lock the
+  // entire Auto Poster — the creator's landing page — behind the campaign
+  // step. The rule must apply to the modal and nothing else.
+  [ACCOUNTS_SURFACE_PATH]: "campaign",
   "/inspiration": "plan",
   "/dashboard/portfolio": "plan",
   "/referrals": "plan",

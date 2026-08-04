@@ -107,7 +107,7 @@ const POPULARITY_RANK_PATTERNS: readonly RegExp[] = [
 /**
  * Words dropped before any keyword search.
  *
- * Three groups, all of which produced observed false positives:
+ * Five groups, all of which produced observed false positives:
  * - English function words (the original list).
  * - POPULARITY + FRESHNESS vocabulary — "most", "popular", "top", "right",
  *   "now", "latest". Every real Ask contains these and none of them names an
@@ -115,6 +115,20 @@ const POPULARITY_RANK_PATTERNS: readonly RegExp[] = [
  * - The ENTITY nouns themselves ("creator", "format", "video") — the intent
  *   classifier above has already consumed them, so leaving them in only lets
  *   them substring-match a handle that happens to contain them.
+ * - QUESTION-FRAME verbs and filler (added 2026-07-31) — "about", "make",
+ *   "making", "work", "working", "doing", "good", "help", "use", "using" and
+ *   their obvious siblings. These carry no entity signal either, and they are
+ *   the words that survive in almost every real ask: *"what's working for
+ *   Duolingo"* previously reduced to `["what's", "working", "duolingo"]`, so
+ *   the video keyword fallback — a flat OR of `caption contains <token>`
+ *   ordered by `viewCount DESC` — could promote the highest-view UNRELATED
+ *   videos on the strength of the word "working" alone. Note the guard the
+ *   file's header already states: this is a blocklist, and blocklists leak.
+ *   The structural defences are `ASK_NAME_TOKEN_MIN_LENGTH` (names) and the
+ *   low-signal-match flag in ./ask.ts (captions).
+ * - CONTRACTED forms of the above, matched apostrophe-insensitively (see
+ *   {@link isAskStopWord}) — "what's" is the single most common opening token
+ *   in this product's asks and it was passing straight through both floors.
  */
 export const ASK_STOP_WORDS: ReadonlySet<string> = new Set([
   // ─── function words ──────────────────────────────────────────────────────
@@ -142,7 +156,29 @@ export const ASK_STOP_WORDS: ReadonlySet<string> = new Set([
   // ─── metric nouns ────────────────────────────────────────────────────────
   "comment", "comments", "engagement", "follower", "followers", "likes",
   "stat", "stats", "statistic", "statistics", "view", "views",
+  // ─── question-frame verbs + filler (2026-07-31) ──────────────────────────
+  "about", "bad", "doing", "done", "good", "great", "help", "helping",
+  "helps", "made", "make", "makes", "making", "nice", "really", "something",
+  "stuff", "thing", "things", "use", "used", "uses", "using", "way", "ways",
+  "well", "work", "worked", "working", "works",
+  // ─── contractions, apostrophe-stripped (see isAskStopWord) ───────────────
+  "arent", "cant", "cannot", "didnt", "doesnt", "dont", "heres", "hows",
+  "im", "isnt", "ive", "lets", "shouldnt", "thats", "theres", "theyre",
+  "wasnt", "werent", "whats", "wheres", "whos", "wont", "wouldnt", "youre",
+  "youve",
 ]);
+
+/**
+ * Stop-word test that also sees through an apostrophe: `"what's"` and
+ * `"whats"` are the same frame word, and the raw token form was passing both
+ * length floors untouched ("what's" is 6 characters, so it cleared even the
+ * stricter name floor and could substring-match a handle).
+ */
+export function isAskStopWord(token: string): boolean {
+  return (
+    ASK_STOP_WORDS.has(token) || ASK_STOP_WORDS.has(token.replace(/'/g, ""))
+  );
+}
 
 /**
  * Minimum token length for matching against a NAME column
@@ -182,7 +218,7 @@ export function tokenizeAskQuestion(
   minLength: number = ASK_TOKEN_MIN_LENGTH,
 ): string[] {
   const kept = rawTokens(question).filter(
-    (t) => t.length >= minLength && !ASK_STOP_WORDS.has(t),
+    (t) => t.length >= minLength && !isAskStopWord(t),
   );
   // Dedupe + cap so a verbose user can't blow up the WHERE clause.
   return Array.from(new Set(kept)).slice(0, 8);
@@ -260,7 +296,49 @@ export function allowedEntityKinds(
  */
 export function describeAskScope(
   intent: AskIntent,
-  scope: { campaignName?: string | null; nicheName?: string | null } = {},
+  scope: {
+    campaignName?: string | null;
+    nicheName?: string | null;
+    /**
+     * Keyword tokens that matched NOTHING in the corpus, causing retrieval to
+     * WIDEN to the top of the scoped corpus instead of returning empty. The
+     * note makes the answer state that honestly — the corpus still answers
+     * (it holds the data the user is really after), but the answer must not
+     * pretend the retrieved set specifically matched those words, and must
+     * not wander off to a web topic that happens to share the name.
+     */
+    widenedTokens?: readonly string[] | null;
+    /**
+     * True when EVERY video the vector search returned scored below the
+     * Ask-path similarity floor (see ./ask.ts#VIDEO_SEMANTIC_SIMILARITY_FLOOR).
+     * The rows are still returned — a nearest-neighbour set is better context
+     * than none — but they are the nearest AVAILABLE videos, not videos about
+     * what was asked, and the answer must not present them as evidence for the
+     * subject of the question. This is the video-side twin of
+     * `widenedTokens`: same honesty contract, different retrieval path.
+     */
+    videosBelowSimilarityFloor?: boolean | null;
+    /**
+     * The single keyword that held a video keyword result set together when
+     * the question offered several and only this one matched — and matched in
+     * free-prose CAPTIONS only, never a creator handle. The rows are ranked by
+     * `viewCount DESC`, so one incidental caption word is enough to promote the
+     * corpus's highest-view videos regardless of topic. Reported so the answer
+     * says which word it actually matched on instead of implying the set
+     * answers the whole question.
+     */
+    weakMatchTokens?: readonly string[] | null;
+    /**
+     * When a FORMAT retrieval was scoped by a campaign, formats carry no
+     * campaign link of their own — the scope is derived through the campaign's
+     * ATTACHED creators' niches. Announced so the model can explain the
+     * derivation instead of implying formats are campaign-tagged.
+     */
+    formatNicheSource?: {
+      campaignName: string;
+      nicheNames: readonly string[];
+    } | null;
+  } = {},
 ): string {
   const parts: string[] = [];
   if (intent.ambiguous) {
@@ -291,6 +369,59 @@ export function describeAskScope(
   if (scope.nicheName) {
     parts.push(`Niche filter applied: ${scope.nicheName}.`);
   }
+  if (scope.formatNicheSource) {
+    const niches =
+      scope.formatNicheSource.nicheNames.length > 0
+        ? scope.formatNicheSource.nicheNames.join(", ")
+        : "";
+    parts.push(
+      niches
+        ? `Formats have no direct campaign link, so they were scoped through the ` +
+            `"${scope.formatNicheSource.campaignName}" campaign's ATTACHED creators: ` +
+            `formats tagged to those creators' niches (${niches}). State the ` +
+            `derivation briefly when it matters.`
+        : `The "${scope.formatNicheSource.campaignName}" campaign's attached ` +
+            `creators carry no niche tags, so formats could not be narrowed to the ` +
+            `campaign — the retrieved set is the platform-wide published trending ` +
+            `format catalogue. Say so briefly, then answer from it.`,
+    );
+  }
+  if (scope.widenedTokens && scope.widenedTokens.length > 0) {
+    parts.push(
+      `No corpus items matched the keyword(s) ${scope.widenedTokens
+        .map((t) => `"${t}"`)
+        .join(", ")} by name or text, so the retrieved set is the TOP of the ` +
+        `corpus for this scope instead. Open the answer with one short clause ` +
+        `saying nothing specifically matched those words, then answer the ` +
+        `question from the retrieved items. Do NOT treat the keyword miss as ` +
+        `"no data", and do NOT answer about an unrelated web product or topic ` +
+        `that happens to share the name.`,
+    );
+  }
+  if (scope.videosBelowSimilarityFloor) {
+    parts.push(
+      `No video in the corpus is a close match for this question — every ` +
+        `retrieved video scored BELOW the relevance floor, so what follows is ` +
+        `the nearest available material, not videos about what was asked. Open ` +
+        `with one short clause saying our corpus has nothing specifically on ` +
+        `this yet, then answer from your own knowledge (and the web, if you ` +
+        `have it), using the retrieved videos only as loose stylistic context. ` +
+        `Do NOT claim these videos are examples of the thing the question ` +
+        `named, and do NOT quote their stats as evidence about it.`,
+    );
+  }
+  if (scope.weakMatchTokens && scope.weakMatchTokens.length > 0) {
+    parts.push(
+      `Only the keyword(s) ${scope.weakMatchTokens
+        .map((t) => `"${t}"`)
+        .join(", ")} matched anything, and only inside video captions — the ` +
+        `rest of the question matched nothing, and the retrieved videos are ` +
+        `the highest-VIEWED captions containing that word rather than a ` +
+        `targeted match. Say which word the set actually matched on in one ` +
+        `short clause, and do not present the items as being about the rest ` +
+        `of the question.`,
+    );
+  }
   parts.push(
     "Every retrieved item comes from a POPULAR (trending) creator — that gate " +
       "is applied in the database query, so the retrieved set IS the complete " +
@@ -319,6 +450,23 @@ export interface AskCampaignScope {
    * never widens tenancy.
    */
   readonly ids: readonly string[];
+  /**
+   * The normalized word tokens of the matched campaign NAME — the tokens the
+   * scope resolution CONSUMED out of the question.
+   *
+   * Why this exists (owner report, 2026-07-31): the question *"what are the
+   * most popular phrasly formats"* resolved "Phrasly" to a campaign, and then
+   * the SAME token flowed on into `searchFormats`' keyword predicates as a
+   * mandatory `name/description ILIKE '%phrasly%'` filter. No trending format
+   * contains the string "phrasly", so retrieval over a 41-format catalogue
+   * returned ZERO rows, the ask was flagged `corpusEmpty`, forced onto the
+   * web-enabled tier, and the web read "Phrasly" as Phrasly.AI — an unrelated
+   * SaaS — producing an essay citing opus.pro and aitoolnet.com while none of
+   * our own formats appeared. A token that resolved to a platform entity is a
+   * SCOPE, not a keyword: retrieval must drop it from every keyword predicate
+   * (see `AskRetrievalFilters.consumedTokens` in ./ask.ts).
+   */
+  readonly nameTokens: readonly string[];
 }
 
 /**
@@ -369,9 +517,29 @@ export function matchAskCampaign<
       ids.add(sibling.id);
       if (sibling.masterCampaignId) ids.add(sibling.masterCampaignId);
     }
-    return { name: c.name, ids: Array.from(ids) };
+    return {
+      name: c.name,
+      ids: Array.from(ids),
+      nameTokens: campaignNameTokens(c.name),
+    };
   }
   return null;
+}
+
+/**
+ * The normalized word tokens of a campaign name — the tokens scope resolution
+ * CONSUMES so they never re-enter keyword retrieval as mandatory ILIKE
+ * predicates (see {@link AskCampaignScope.nameTokens} for the production
+ * failure this prevents). Exported so the route's explicit-`campaignId` branch
+ * builds the same token set the free-text match does.
+ */
+export function campaignNameTokens(name: string): string[] {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9\s'-]/g, " ")
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
 }
 
 /**

@@ -284,6 +284,15 @@ export async function notifyPayoutFailed(
 interface PostNotifyParams {
   userId: string;
   postId: string;
+  /**
+   * Optional per-event idempotency marker (Notification.dedupeKey is @unique,
+   * so a repeat with the same key is a no-op instead of a second inbox row).
+   * lib/posts/publish-outcome-effects.ts passes `post-published:<postId>` /
+   * `post-failed:<postId>` because a post can now settle from EITHER the
+   * publish job or the recovery recompute, and both call the same effects.
+   * Omitted by ad-hoc callers, which keeps the old always-insert behaviour.
+   */
+  dedupeKey?: string;
 }
 
 export async function notifyPostPublished(
@@ -297,6 +306,7 @@ export async function notifyPostPublished(
     title: "Post published",
     body: `Your post just went live${where}.`,
     linkUrl: `/posts/${params.postId}`,
+    ...(params.dedupeKey ? { dedupeKey: params.dedupeKey } : {}),
   });
 }
 
@@ -310,6 +320,7 @@ export async function notifyPostFailed(
     title: params.partial ? "Post partially published" : "Post failed to publish",
     body: params.reason ? `${lead}: ${params.reason}` : `${lead}. Open it to retry.`,
     linkUrl: `/posts/${params.postId}`,
+    ...(params.dedupeKey ? { dedupeKey: params.dedupeKey } : {}),
   });
 }
 

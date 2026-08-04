@@ -102,7 +102,7 @@ const REAUTH_PLATFORM_LABELS: Record<string, string> = {
  */
 /**
  * The label an expired-token account row should show — shared by
- * app/accounts/page.tsx and app/campaigns/[id]/page.tsx so the two surfaces
+ * components/accounts/AccountsContent.tsx and app/campaigns/[id]/page.tsx so the two surfaces
  * never disagree about the same account. PR #1113 taught the accounts page
  * to distinguish these two classes but only reached that ONE page (the
  * campaign detail page's connected-account cards were out of its owned

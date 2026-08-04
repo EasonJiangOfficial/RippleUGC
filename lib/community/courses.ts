@@ -25,6 +25,7 @@
  * never be the only thing enforcing it).
  */
 import { z } from "zod";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import {
@@ -267,6 +268,37 @@ export function canFinishLesson(
   return progress.maxPositionSec > 0;
 }
 
+/**
+ * THE canonical display order for modules and lessons — every read path uses
+ * these, so "what the leader drags" and "what the member sees" cannot drift.
+ *
+ * `sortOrder` alone is NOT deterministic. It defaults to 0, and production rows
+ * predate the reorder feature entirely, so ties are the NORM rather than an edge
+ * case: every module/lesson created before `nextModuleSortOrder` /
+ * `nextLessonSortOrder` existed shares sortOrder 0. Postgres is free to return
+ * tied rows in any order, and it does — the same course could render in a
+ * different order on two consecutive loads, and a drag computed against one of
+ * those renderings would persist an order the leader never saw.
+ *
+ * The trailing keys make the order total. `id` is a cuid, which is monotonic in
+ * creation time, so a tie falls back to creation order — the same thing the
+ * append-to-the-end create path would have produced. `CourseModule` has no
+ * `createdAt` column (Lesson does), which is exactly why modules tie-break on
+ * `id` alone; adding one would need a migration and buys nothing over the cuid.
+ *
+ * Mirrors `roadmap.ts`'s `[{ week }, { sortOrder }, { id }]`.
+ */
+export const MODULE_ORDER_BY = [{ sortOrder: "asc" }, { id: "asc" }] satisfies {
+  sortOrder?: "asc";
+  id?: "asc";
+}[];
+
+export const LESSON_ORDER_BY = [
+  { sortOrder: "asc" },
+  { createdAt: "asc" },
+  { id: "asc" },
+] satisfies { sortOrder?: "asc"; createdAt?: "asc"; id?: "asc" }[];
+
 /** Lesson fields safe to return to a leader (NEVER the raw videoPath to members). */
 const LESSON_SELECT = {
   id: true,
@@ -293,10 +325,10 @@ export async function getCoursesForLeader(brandId: string) {
     orderBy: { createdAt: "asc" },
     include: {
       modules: {
-        orderBy: { sortOrder: "asc" },
+        orderBy: MODULE_ORDER_BY,
         include: {
           lessons: {
-            orderBy: { sortOrder: "asc" },
+            orderBy: LESSON_ORDER_BY,
             select: {
               ...LESSON_SELECT,
               orgResources: orgResourceLinksInclude,
@@ -359,10 +391,10 @@ export async function getPublishedCoursesForMember(brandId: string, viewerId?: s
     orderBy: { createdAt: "asc" },
     include: {
       modules: {
-        orderBy: { sortOrder: "asc" },
+        orderBy: MODULE_ORDER_BY,
         include: {
           lessons: {
-            orderBy: { sortOrder: "asc" },
+            orderBy: LESSON_ORDER_BY,
             select: {
               id: true,
               title: true,
@@ -583,6 +615,11 @@ export async function getLessonForPlayback(lessonId: string) {
     where: { id: lessonId },
     select: {
       videoPath: true,
+      // The web rendition (1080p/30fps/H.264/faststart) produced by the
+      // lesson-transcode worker. The play route prefers it and falls back to
+      // `videoPath` — see resolveLessonVideoPlayback in
+      // lib/community/lesson-transcode.ts.
+      videoRenditionPath: true,
       pdfPath: true,
       textContent: true,
       durationSec: true,
@@ -637,4 +674,144 @@ export async function nextLessonSortOrder(moduleId: string): Promise<number> {
     select: { sortOrder: true },
   });
   return (last?.sortOrder ?? -1) + 1;
+}
+
+export type CourseReorderResult =
+  | { ok: true }
+  /** The payload was not EXACTLY the container's child set (missing/extra/duplicate). */
+  | { ok: false; reason: "incomplete_order"; expected: number; received: number }
+  /** A row in the payload was deleted between the read and the write. Same remedy
+   *  as above — reload and resend — but distinguished for debugging. */
+  | { ok: false; reason: "stale_order"; expected: number; received: number };
+
+/**
+ * Apply a COMPLETE new order to a set of sibling rows, atomically.
+ *
+ * Shared by the module and lesson reorders because the correctness argument is
+ * identical and belongs in ONE place — it is the same argument
+ * `reorderRoadmapSteps` makes:
+ *
+ *  - The payload must list EVERY sibling exactly once. That is what makes
+ *    CONCURRENCY deterministic: each request rewrites `sortOrder` on all N rows
+ *    in one transaction, so two leaders reordering the same module can only
+ *    resolve to one of the two submitted orders IN FULL — the later commit wins
+ *    outright. A partial list (or N per-item PATCHes) could interleave into an
+ *    order neither leader asked for, so a partial payload is REJECTED, never
+ *    merged. This is also why duplicate/gapped `sortOrder` cannot be produced by
+ *    a race: nobody ever writes a single row's order in isolation.
+ *  - The resulting numbering is dense and gap-free (0..n-1), which incidentally
+ *    NORMALISES the sortOrder-0 ties that every pre-feature row carries. One drag
+ *    permanently cleans the container. Nothing depends on density, though —
+ *    deletes reopen gaps and the read path stays correct regardless (see
+ *    MODULE_ORDER_BY / LESSON_ORDER_BY).
+ *  - Updates are issued in a STABLE order (sorted by id, not by payload
+ *    position) so two concurrent reorders take the same row locks in the same
+ *    sequence and cannot deadlock each other.
+ *
+ * `existingIds` must ALREADY be ownership-scoped by the caller — this function
+ * does no authorisation of its own.
+ */
+async function applyDenseOrder(
+  existingIds: string[],
+  requestedIds: string[],
+  update: (id: string, sortOrder: number) => Prisma.PrismaPromise<unknown>,
+): Promise<CourseReorderResult> {
+  const existing = new Set(existingIds);
+  const seen = new Set<string>();
+  for (const id of requestedIds) {
+    // Unknown id (another community's row, or a deleted one) or a duplicate ⇒
+    // the payload is not a permutation of this container. Same rejection either
+    // way, so this can't be used to probe another community's ids.
+    if (!existing.has(id) || seen.has(id)) {
+      return {
+        ok: false,
+        reason: "incomplete_order",
+        expected: existing.size,
+        received: requestedIds.length,
+      };
+    }
+    seen.add(id);
+  }
+  if (seen.size !== existing.size) {
+    return {
+      ok: false,
+      reason: "incomplete_order",
+      expected: existing.size,
+      received: requestedIds.length,
+    };
+  }
+
+  // Position comes from the payload; the WRITE order is by id (deadlock-free).
+  const sortOrderById = new Map(requestedIds.map((id, i) => [id, i]));
+  const ids = [...sortOrderById.keys()].sort();
+  try {
+    await prisma.$transaction(ids.map((id) => update(id, sortOrderById.get(id)!)));
+  } catch (err) {
+    // A row deleted between the read above and this write makes one `update`
+    // match nothing → Prisma P2025. That is a STALE payload, not a server
+    // fault: the whole transaction rolled back, nothing changed, and the
+    // client's remedy is to reload and resend.
+    if (isRecordNotFound(err)) {
+      return {
+        ok: false,
+        reason: "stale_order",
+        expected: existing.size,
+        received: requestedIds.length,
+      };
+    }
+    throw err;
+  }
+  return { ok: true };
+}
+
+/**
+ * Reorder a course's modules. `courseId` must already be ownership-checked by
+ * the caller (`findOwnedCourse`); the module set is then read from that course,
+ * so an id belonging to another community is simply not in the set and is
+ * rejected by the completeness check.
+ */
+export async function reorderCourseModules(
+  courseId: string,
+  moduleIds: string[],
+): Promise<CourseReorderResult> {
+  const existing = await prisma.courseModule.findMany({
+    where: { courseId },
+    select: { id: true },
+  });
+  return applyDenseOrder(
+    existing.map((m) => m.id),
+    moduleIds,
+    (id, sortOrder) => prisma.courseModule.update({ where: { id }, data: { sortOrder } }),
+  );
+}
+
+/**
+ * Reorder a module's lessons. `moduleId` must already be ownership-checked by
+ * the caller (`findOwnedModule`).
+ *
+ * Scoped to ONE module deliberately: this reorders lessons WITHIN a module and
+ * can never re-parent one. Moving a lesson to a different module is a different
+ * operation (it changes `moduleId`, and with it roadmap-step linkage and member
+ * progress semantics) and is not offered here.
+ */
+export async function reorderModuleLessons(
+  moduleId: string,
+  lessonIds: string[],
+): Promise<CourseReorderResult> {
+  const existing = await prisma.lesson.findMany({
+    where: { moduleId },
+    select: { id: true },
+  });
+  return applyDenseOrder(
+    existing.map((l) => l.id),
+    lessonIds,
+    (id, sortOrder) => prisma.lesson.update({ where: { id }, data: { sortOrder } }),
+  );
+}
+
+/** Prisma's "record required but not found" code, without importing the runtime. */
+function isRecordNotFound(err: unknown): boolean {
+  return (
+    typeof err === "object" && err !== null && (err as { code?: unknown }).code === "P2025"
+  );
 }

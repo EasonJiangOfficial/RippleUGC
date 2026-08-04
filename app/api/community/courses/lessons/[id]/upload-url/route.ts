@@ -1,10 +1,18 @@
 /**
- * Signed upload URL for a lesson video (leader only).
+ * Signed upload URL for a SMALL lesson attachment (leader only).
  *  - POST /api/community/courses/lessons/[id]/upload-url   body: { contentType, ext? }
  *    → { uploadUrl, videoPath }
  *
- * The browser PUTs the file straight to Supabase Storage (private bucket), then
- * PATCHes `videoPath` (+ durationSec) onto the lesson. Ownership-checked.
+ * The browser PUTs the file straight to S3 (private bucket), then PATCHes
+ * `videoPath` (+ durationSec) onto the lesson. Ownership-checked. (Storage is
+ * S3 — `lib/storage.ts` builds an `S3Client`. This docblock used to say
+ * "Supabase Storage", which has not been true for a long time.)
+ *
+ * THIS IS THE SMALL-FILE PATH. Anything above `MULTIPART_THRESHOLD_BYTES` goes
+ * through `.../multipart/create` instead: a single presigned PUT is capped by
+ * S3 at 5 GB and sends everything on one un-cancellable, un-instrumented TCP
+ * stream. The size caps are shared between both paths
+ * (`lib/community/lesson-upload-limits`) so they cannot drift.
  *
  * KNOWN GAP (task #131): the confirm step — `PATCH /api/community/courses/
  * lessons/[id]` — does not re-verify `videoPath`/`pdfPath` against S3 via
@@ -27,20 +35,11 @@ import { requireOrgLeader } from "@/lib/community/auth";
 import { findOwnedLesson } from "@/lib/community/courses";
 import { createSignedUploadUrl } from "@/lib/storage";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
-
-/**
- * Task #131 — UNCONFIRMED DEFAULTS, need an owner decision. This route never
- * had ANY server-side size cap (the client didn't declare one), so there is
- * no pre-existing number to reuse for lesson content specifically. The video
- * cap mirrors the general video upload cap (`app/api/videos/presign` —
- * `MAX_SIZE`); the PDF cap is a guess in the same ballpark as other
- * document-ish uploads in this repo (`app/api/portfolio/upload-url` images).
- * Leader-only (requireOrgLeader), so the blast radius is smaller than a
- * public upload path, but the numbers themselves are not validated
- * requirements.
- */
-const MAX_LESSON_VIDEO_BYTES = 500 * 1024 * 1024; // 500 MB
-const MAX_LESSON_PDF_BYTES = 25 * 1024 * 1024; // 25 MB
+import {
+  lessonSizeExceededMessage,
+  lessonUploadKey,
+  lessonUploadLimit,
+} from "@/lib/community/lesson-upload-limits";
 
 const schema = z.object({
   contentType: z
@@ -78,22 +77,18 @@ async function postHandler(
     );
   }
 
-  const isPdf = parsed.data.contentType === "application/pdf";
-  const maxBytes = isPdf ? MAX_LESSON_PDF_BYTES : MAX_LESSON_VIDEO_BYTES;
+  const { maxBytes, isPdf } = lessonUploadLimit(parsed.data.contentType);
   if (parsed.data.sizeBytes !== undefined && parsed.data.sizeBytes > maxBytes) {
     return NextResponse.json(
-      {
-        error: isPdf
-          ? "PDF exceeds the 25 MB limit"
-          : "Video exceeds the 500 MB limit",
-      },
+      { error: lessonSizeExceededMessage(parsed.data.contentType) },
       { status: 413 },
     );
   }
   const ext = parsed.data.ext ?? (isPdf ? "pdf" : parsed.data.contentType.split("/")[1] ?? "mp4");
   // Namespaced by community + lesson; a fresh uuid per upload so re-uploads
-  // never collide and the old object can be cleaned up on PATCH.
-  const path = `community-courses/${orgId}/${id}/${randomUUID()}.${ext}`;
+  // never collide and the old object can be cleaned up on PATCH. Built from the
+  // SAME helper the multipart routes mint and validate keys with.
+  const path = lessonUploadKey(orgId!, id, randomUUID(), ext);
   // Task #131: bind the declared size into the signature when supplied —
   // optional so an old client that hasn't started sending `sizeBytes` yet
   // still gets a working URL (see `createSignedUploadUrl`'s docblock).

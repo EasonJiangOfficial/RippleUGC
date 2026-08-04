@@ -263,6 +263,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/campaigns/[id]/inspiration/[sourceId]/retry/route.ts": "mutation-only (middleware-blocked)", // POST-only re-enqueue of an errored source; no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/campaigns/[id]/inspiration/[sourceId]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/campaigns/[id]/inspiration/[sourceId]/scrape/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/campaigns/[id]/inspiration/niche-videos/route.ts": "no-account-data", // library TrendVideo/PublicCreatorVideo rows in the campaign's niche; no connected-account identity. Same tenant guard as the sibling inspiration GET (ownership + sessionControlsCampaign).
   "app/api/campaigns/[id]/inspiration/route.ts": "no-account-data", // inspiration sources on the campaign; no connected-account identity
   "app/api/campaigns/[id]/inspiration/scrape-all/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/campaigns/[id]/leaderboard/route.ts": "scoped-by-relation", // single-campaign guard (sessionControlsCampaign) + participant existence check
@@ -298,12 +299,18 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/community/campaign-options/route.ts": "exempt: community leader/session surface (not view-as acting-user lane)", // GET does not call resolveActingUserId (requireCommunityLeader) -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/community/courses/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/community/courses/lessons/[id]/finish/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/community/courses/lessons/[id]/multipart/abort/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/community/courses/lessons/[id]/multipart/complete/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/community/courses/lessons/[id]/multipart/create/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/community/courses/lessons/[id]/multipart/sign/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/community/courses/lessons/[id]/play/route.ts": "exempt: community leader/session surface (not view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/community/courses/lessons/[id]/progress/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/community/courses/lessons/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/community/courses/lessons/[id]/upload-url/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/community/courses/lessons/reorder/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/community/courses/lessons/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/community/courses/modules/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/community/courses/modules/reorder/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/community/courses/modules/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/community/courses/route.ts": "exempt: community leader/session surface (not view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/community/creator-shares/route.ts": "exempt: community leader/session surface (not view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
@@ -592,6 +599,9 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/videos/from-drive-batch/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/videos/from-drive-folder/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/videos/from-drive/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/videos/multipart/abort/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/videos/multipart/complete/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/videos/multipart/create/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/videos/presign/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/videos/route.ts": "exempt: session-user self-scope (not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/videos/serve/route.ts": "exempt: session-user self-scope (not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator

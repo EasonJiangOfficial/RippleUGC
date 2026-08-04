@@ -1,5 +1,31 @@
 "use client";
 
+/**
+ * AccountsContent — connect / reconnect / disconnect for the creator's social
+ * accounts.
+ *
+ * This was `app/accounts/page.tsx` until the Auto Poster redesign
+ * (docs/plans/auto-poster-redesign-prd.md §6 D5/D6). The owner deleted the
+ * standalone `/accounts` ROUTE — "delete the whole surface, that page is
+ * unnecessary" — and this body now renders inside a modal on the Auto Poster.
+ * The file MOVED verbatim rather than being rewritten; the only changes are
+ * the two that a route→modal demotion forces:
+ *
+ *   1. `returnPath` — the post-OAuth `history.replaceState` target is now
+ *      caller-supplied. It used to be a literal `"/accounts"`, which as a
+ *      modal would rewrite the host page's URL to a dead route and blow away
+ *      its tab/modal state.
+ *   2. The `export default` route wrapper is gone. Only the two NAMED exports
+ *      (`AccountsContent`, `shouldShowReconnectButton`) remain.
+ *
+ * Gating note: losing `app/accounts/layout.tsx`'s
+ * `redirectIfCreatorNavLocked("/accounts")` does NOT expose data. The real
+ * authorization boundary is `requireSession()` in `app/api/accounts/route.ts`;
+ * the nav lock is onboarding SEQUENCING only, and it transfers to the host's
+ * client-side `isNavUnlocked(ACCOUNTS_SURFACE_PATH, …)` check — see
+ * `components/posts/AccountsModal.tsx`.
+ */
+
 import { useCallback, useEffect, useLayoutEffect, useState, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -7,8 +33,14 @@ import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { Badge } from "@/components/ui/Badge";
 import { motion } from "framer-motion";
-import { Instagram, Trash2, ShieldAlert, RefreshCw, FolderOpen, Link2, Pencil } from "lucide-react";
-import { FacebookIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
+import { Instagram, Trash2, ShieldAlert, RefreshCw, FolderOpen, Link2, Pencil, ChevronDown } from "lucide-react";
+import { FacebookIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/shadcn/dropdown-menu";
 import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesModal";
 import { format } from "date-fns";
 import { useToast } from "@/lib/toast-context";
@@ -16,7 +48,11 @@ import { safeJson } from "@/lib/safe-json";
 // (hidden: auto-warmup feature disabled in UI — Auto Warmup toggle row removed)
 // import { Toggle } from "@/components/ui/Toggle";
 
-import { launchOAuthWithPopupFallback } from "@/lib/oauth-popup";
+import {
+  isPopupDefinitelyOpen,
+  launchOAuthWithPopupFallback,
+} from "@/lib/oauth-popup";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import { reconnectBadgeLabel } from "@/lib/posts/needs-reauth";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
@@ -28,9 +64,11 @@ import {
   CONNECT_SPINNER_CAP_MS,
   CONNECT_STABLE_COUNT_TARGET,
   CONNECT_STABLE_ZERO_TARGET,
+  connectTimeoutMessage,
   feedPollProgressPct,
   nextStableCount,
   nextStableZeroCount,
+  reportConnectTimeout,
   shouldStopFeedPoll,
 } from "@/lib/oauth-connect-helpers";
 
@@ -150,7 +188,43 @@ export function shouldShowReconnectButton(
   return account.tokenExpired;
 }
 
-export function AccountsContent() {
+export interface AccountsContentProps {
+  /**
+   * Where to rewrite the URL to once the OAuth `?success=`/`?error=` params
+   * have been consumed into toasts.
+   *
+   * This used to be a hard-coded `"/accounts"`, which was correct while this
+   * was a standalone route. It no longer is: the body renders inside a modal
+   * on the Auto Poster, so rewriting to a dead route would both 404 on reload
+   * and destroy the host page's tab/modal state. The HOST decides.
+   */
+  readonly returnPath?: string;
+  /**
+   * Suppress this component's own `<h1>Connected Accounts</h1>` + subtitle.
+   *
+   * As a ROUTE it needed a page heading. As a modal body it does not: the
+   * modal's own "Your accounts" title already says what this is, and rendering
+   * both stacks two headings and two descriptions of the same thing — the
+   * exact redundancy this redesign exists to remove. The connect dropdown that
+   * shared that header row stays put.
+   */
+  readonly hideHeading?: boolean;
+  /**
+   * Rendered immediately after the "Connect account" dropdown, in the same
+   * flex row — the host's slot for whatever needs to sit beside it (the
+   * modal passes its Google Drive toggle button here, per the owner's "one
+   * dropdown + one Drive button, side by side" request). Kept as a plain
+   * slot rather than importing Drive concerns into this file: this component
+   * has no reason to know Drive exists.
+   */
+  readonly headerAccessory?: React.ReactNode;
+}
+
+export function AccountsContent({
+  returnPath = ACCOUNTS_SURFACE_PATH,
+  hideHeading = false,
+  headerAccessory,
+}: AccountsContentProps = {}) {
   const searchParams = useSearchParams();
   const [accounts, setAccounts] = useState<ConnectedAccount[]>([]);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
@@ -327,9 +401,9 @@ export function AccountsContent() {
     }
 
     if (error || success) {
-      window.history.replaceState({}, "", "/accounts");
+      window.history.replaceState({}, "", returnPath);
     }
-  }, [searchParams]);
+  }, [searchParams, returnPath]);
 
   // Listen for OAuth popup completion (success AND failure).
   //
@@ -537,8 +611,9 @@ export function AccountsContent() {
     // null), which launchOAuthWithPopupFallback converts into the same same-tab
     // redirect: the page is doing a full-page redirect to the OAuth route and
     // is about to unmount. There is no opener to watch and no spinner to cap —
-    // the user lands back on /accounts?success=<platform> after the callback,
-    // where the mount effect reads the query param + re-fetches.
+    // the user lands back on the accounts surface (`?accounts=1&success=…`,
+    // see lib/accounts-surface.ts) after the callback, where the mount effect
+    // reads the query param + re-fetches.
     if (launch.mode === "redirect") return;
 
     const popup = launch.window;
@@ -574,11 +649,30 @@ export function AccountsContent() {
 
     // Watchdog 2: hard cap on the spinner. If polling hasn't started by
     // CONNECT_SPINNER_CAP_MS, clear loading state so the user is never
-    // trapped in an infinite spinner.
+    // trapped in an infinite spinner — and SAY SO. Clearing the spinner in
+    // silence (the old behaviour) left the page looking exactly like it did
+    // before the click, which is the literal "I pressed connect and nothing
+    // happened" report. The copy is deliberately non-committal: at 90s we
+    // cannot tell an abandoned connect from a successful one whose opener was
+    // severed by COOP, so it must not claim the connection failed.
+    //
+    // ...but ONLY when the attempt is not visibly still in flight. The popup
+    // handle we already hold is the discriminator: a user 90s into the PFM
+    // interstitial + Meta login + reCAPTCHA + 2FA is mid-consent, not
+    // abandoned, and firing here would show a red error for a connect that is
+    // about to succeed AND count a live popup in the `connect_timeout` metric.
+    // Leaving `oauthPendingRef` set is load-bearing: watchdog 1 above needs it
+    // to force the poll when the popup finally closes, so the account appears
+    // without a manual refresh. Strict check (mirrors JoinStepConnect's
+    // R5-NEW-1): a severed/throwing/null handle is NOT "provably open" and
+    // falls through to clear, so the cap still backstops a COOP-severed popup.
     const cap = window.setTimeout(() => {
+      if (isPopupDefinitelyOpen(popup)) return;
       if (!pollingActiveRef.current) {
         setConnectingPlatform(null);
         oauthPendingRef.current = false;
+        reportConnectTimeout(platform);
+        toast.error(connectTimeoutMessage(platform));
       }
     }, CONNECT_SPINNER_CAP_MS);
     connectTimersRef.current.timeouts.push(cap);
@@ -847,15 +941,21 @@ export function AccountsContent() {
 
   return (
     <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-themed">
-            Connected Accounts
-          </h1>
-          <p className="mt-2 text-themed-muted">
-            Manage your connected social channels and schedule posts.
-          </p>
-        </div>
+      <div
+        className={`flex flex-col gap-4 sm:flex-row sm:items-center ${
+          hideHeading ? "sm:justify-start" : "sm:justify-between"
+        }`}
+      >
+        {!hideHeading && (
+          <div>
+            <h1 className="text-2xl font-bold text-themed">
+              Connected Accounts
+            </h1>
+            <p className="mt-2 text-themed-muted">
+              Manage your connected social channels and schedule posts.
+            </p>
+          </div>
+        )}
         <div className="flex flex-wrap gap-3">
           {/* (hidden: auto-warmup feature disabled in UI — "Link Accounts to
               Auto Warmup" CTA + its Pro-gate toast removed. The
@@ -879,40 +979,67 @@ export function AccountsContent() {
             Link Accounts to Auto Warmup
           </Button>
           */}
-          <button
-            data-tutorial="connect-instagram"
-            className="inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-gradient-to-tr from-purple-600 via-pink-500 to-orange-400 hover:from-purple-700 hover:via-pink-600 hover:to-orange-500 text-white shadow-md shadow-pink-500/25 hover:shadow-lg hover:shadow-pink-500/30 transition-all duration-200"
-            onClick={() => startConnect("instagram")}
-          >
-            <Instagram className="mr-2 h-4 w-4" />
-            Connect Instagram
-          </button>
-          <button
-            data-tutorial="connect-tiktok"
-            className="inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-tiktok text-white dark:text-black opacity-95 hover:opacity-100 shadow-md shadow-black/25 hover:shadow-lg hover:shadow-black/30 transition-all duration-200"
-            onClick={() => startConnect("tiktok")}
-          >
-            <svg className="mr-2 h-4 w-4 fill-current" viewBox="0 0 448 512" xmlns="http://www.w3.org/2000/svg">
-               <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z"/>
-            </svg>
-            Connect TikTok
-          </button>
-          <button
-            data-tutorial="connect-youtube"
-            className="inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-[var(--chart-youtube)] text-white opacity-95 hover:opacity-100 shadow-md shadow-black/15 hover:shadow-lg hover:shadow-black/20 transition-all duration-200"
-            onClick={() => startConnect("youtube")}
-          >
-            <YouTubeIcon className="mr-2 h-4 w-4" />
-            Connect YouTube
-          </button>
-          <button
-            data-tutorial="connect-facebook"
-            className="inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-[var(--chart-facebook)] text-white opacity-95 hover:opacity-100 shadow-md shadow-black/15 hover:shadow-lg hover:shadow-black/20 transition-all duration-200"
-            onClick={() => startConnect("facebook")}
-          >
-            <FacebookIcon className="mr-2 h-4 w-4" />
-            Connect Facebook
-          </button>
+          {/* One dropdown replaces the four per-platform buttons (owner,
+              2026-08-03: "instead of having each button be like a different
+              platform, have one dropdown ... connects and then have another
+              button beside that for the Google Drive"). Each item still runs
+              exactly the platform's pre-existing connect path — `startConnect`
+              is the SAME gated entry point every button called before, so the
+              warmed-up-account warning still fires for every platform, every
+              time (useConnectWithWarning has no per-platform opt-out). */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                data-testid="connect-account-trigger"
+                className="group/connect inline-flex items-center gap-2 rounded-xl border border-themed px-4 py-2 text-sm font-medium text-themed transition-colors hover:bg-black/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40 data-[state=open]:bg-black/10 dark:hover:bg-white/5 dark:data-[state=open]:bg-white/10"
+              >
+                Connect account
+                <ChevronDown
+                  className="h-4 w-4 text-themed-dim transition-transform group-data-[state=open]/connect:rotate-180"
+                  aria-hidden
+                />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="start"
+              className="w-48 surface-card border-themed text-themed"
+            >
+              <DropdownMenuItem
+                data-tutorial="connect-instagram"
+                className="gap-2"
+                onSelect={() => startConnect("instagram")}
+              >
+                <Instagram className="h-4 w-4 text-instagram" />
+                Instagram
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                data-tutorial="connect-tiktok"
+                className="gap-2"
+                onSelect={() => startConnect("tiktok")}
+              >
+                <TikTokIcon className="h-4 w-4" />
+                TikTok
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                data-tutorial="connect-youtube"
+                className="gap-2"
+                onSelect={() => startConnect("youtube")}
+              >
+                <YouTubeIcon className="h-4 w-4" />
+                YouTube
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                data-tutorial="connect-facebook"
+                className="gap-2"
+                onSelect={() => startConnect("facebook")}
+              >
+                <FacebookIcon className="h-4 w-4" />
+                Facebook
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {headerAccessory}
         </div>
       </div>
 
@@ -1303,8 +1430,4 @@ export function AccountsContent() {
           both already commented out with no live trigger. */}
     </div>
   );
-}
-
-export default function AccountsPage() {
-  return <AccountsContent />;
 }

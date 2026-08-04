@@ -18,6 +18,7 @@ import { addSeconds } from "date-fns";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
 import { requireSession } from "@/lib/session";
+import { consumeConnectStart } from "@/lib/oauth-connect-start";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
 import { popupCloseOrRedirect, sessionExpiredResponse } from "@/lib/oauth-callback";
 import { logOAuthFailure, branchForReason } from "@/lib/oauth-telemetry";
@@ -41,6 +42,7 @@ import { dedupeConnectedAccounts } from "@/lib/connected-account/dedupe";
 import { reconcileConnectedAccountsIntoPopularCreators } from "@/lib/inspiration/connected-account-popular-sync";
 import { withRouteAlerts } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 const IG_SHORT_TOKEN_URL = "https://api.instagram.com/oauth/access_token";
 const IG_LONG_TOKEN_URL = "https://graph.instagram.com/access_token";
@@ -83,7 +85,7 @@ function redirectFail(req: NextRequest, reason: string): NextResponse {
   // connects have no cookie → default /accounts, byte-identical to before. The
   // cookie is re-validated against the strict allow-list at read time, so no
   // open redirect. Clear the one-shot cookie either way.
-  const base = readWizardReturnCookie(req) ?? "/accounts";
+  const base = readWizardReturnCookie(req) ?? ACCOUNTS_SURFACE_PATH;
   const sep = base.includes("?") ? "&" : "?";
   const res = popupCloseOrRedirect(
     req,
@@ -103,7 +105,7 @@ function redirectSuccess(
   // inline connect); campaign connects always return to the campaign (P2-1).
   const base = campaignId
     ? `/campaigns/${campaignId}`
-    : readWizardReturnCookie(req) ?? "/accounts";
+    : readWizardReturnCookie(req) ?? ACCOUNTS_SURFACE_PATH;
   const sep = base.includes("?") ? "&" : "?";
   const res = popupCloseOrRedirect(
     req,
@@ -260,6 +262,12 @@ async function igCallbackHandler(req: NextRequest): Promise<NextResponse> {
       { returnBase: readWizardReturnCookie(req) ?? undefined },
     );
   }
+
+  // A callback ARRIVED — that alone, regardless of outcome, means the start
+  // was not abandoned. One call site instead of one per terminal branch; a
+  // marker left behind is read by the user's NEXT start as `start_no_callback`
+  // (see lib/oauth-connect-start).
+  await consumeConnectStart(userId!, "INSTAGRAM");
 
   // Defense in depth: only reviewers should land here. USER/ADMIN are
   // routed to /api/oauth/post-for-me/callback at OAuth-start time, but
@@ -462,7 +470,7 @@ async function igCallbackHandler(req: NextRequest): Promise<NextResponse> {
       // (P2-1). The trial notice belongs on the wizard/accounts, never a
       // campaign page, so recycled never uses ownedCampaignId (matching the
       // prior always-/accounts behaviour for non-wizard connects). Clear cookie.
-      const base = readWizardReturnCookie(req) ?? "/accounts";
+      const base = readWizardReturnCookie(req) ?? ACCOUNTS_SURFACE_PATH;
       const sep = base.includes("?") ? "&" : "?";
       const res = popupCloseOrRedirect(
         req,
