@@ -20,7 +20,7 @@ import {
 } from "@/lib/inspiration/thumbnail-proxy";
 import { timeAgo } from "@/lib/relative-time";
 import { SectionHeader } from "./SectionHeader";
-import { EmptyState } from "./EmptyState";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { SkeletonGrid } from "./SkeletonGrid";
 import { ErrorRetry } from "./ErrorRetry";
 import { CopyLinkButton } from "./CopyLinkButton";
@@ -187,7 +187,6 @@ export function TrendingNowSection({
       ) : items.length === 0 ? (
         <EmptyState
           icon={Flame}
-          pulsing
           title={
             selectedNicheName
               ? `No popular-creator trends in ${selectedNicheName} yet`

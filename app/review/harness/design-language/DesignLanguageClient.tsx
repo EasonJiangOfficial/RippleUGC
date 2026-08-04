@@ -1,7 +1,13 @@
 "use client";
 
 import { useState } from "react";
+import { Eye, Flame, GraduationCap, Send, Users } from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { Avatar } from "@/components/ui/Avatar";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { StatCard } from "@/components/ui/StatCard";
+import { Tabs, type TabItem } from "@/components/ui/Tabs";
 
 /**
  * RIPPLE V2.1 — SIGNAL · GRID · KLEIN
@@ -442,6 +448,122 @@ const TYPE_SCALE: Array<{ label: string; cls: string; sample: string; spec: stri
   { label: "body", cls: "dl-body", sample: "Schedule once. Ripple posts it everywhere your audience is.", spec: "14 / 1.55 / 0" },
   { label: "body-sm", cls: "dl-sm", sample: "Instagram tokens refresh every 60 days.", spec: "13 / 1.5 / 0" },
 ];
+
+/* ------------------------------------------------------------------ */
+/* Specimens — the shared primitives from plan Wave 0, rendered as they  */
+/* really are (components/ui/*), not re-drawn in .dl-* CSS. They bind    */
+/* to the APP tokens, so the block is wrapped in a .light/.dark div that */
+/* follows this page's own Day/Night switch — otherwise they would read  */
+/* whatever theme the surrounding product chrome happens to be in.       */
+/* ------------------------------------------------------------------ */
+
+const SPECIMEN_TABS: readonly TabItem<"members" | "course">[] = [
+  { id: "members", label: "Members", icon: Users },
+  { id: "course", label: "Course", icon: GraduationCap },
+];
+
+const SPECIMEN_PERIODS: readonly TabItem<"7d" | "30d" | "90d">[] = [
+  { id: "7d", label: "7 days" },
+  { id: "30d", label: "30 days" },
+  { id: "90d", label: "90 days" },
+];
+
+/* A 2x2 flat plate — enough to prove the image branch without a network. */
+const SPECIMEN_FACE =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 2 2'%3E%3Crect width='2' height='2' fill='%237C96FF'/%3E%3C/svg%3E";
+
+function PrimitiveSpecimens({ theme }: { theme: Theme }) {
+  const [tab, setTab] = useState<"members" | "course">("members");
+  const [period, setPeriod] = useState<"7d" | "30d" | "90d">("30d");
+
+  return (
+    <div className={theme === "dark" ? "dark" : "light"}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 40 }}>
+        <div>
+          <div className="dl-micro dl-faint-t" style={{ marginBottom: 16 }}>
+            ui/PageHeader — heading-1, muted copy, one actions slot
+          </div>
+          <PageHeader
+            title="Today&rsquo;s runsheet"
+            description="Everything handed off to you, in the order it should go out."
+            icon={Flame}
+            actions={
+              <button type="button" className="dl-btn dl-btn-secondary">
+                Export
+              </button>
+            }
+          />
+        </div>
+
+        <div>
+          <div className="dl-micro dl-faint-t" style={{ marginBottom: 16 }}>
+            ui/StatCard — stack (default), tone, and the loading placeholder
+          </div>
+          <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" }}>
+            <StatCard label="Total posts" value="1,284" icon={Send} />
+            <StatCard label="Views" value="1.24M" icon={Eye} sub="Last 30 days" />
+            <StatCard label="Failed" value="3" icon={Send} tone="danger" />
+            <StatCard label="Views" value="—" icon={Eye} loading />
+          </div>
+        </div>
+
+        <div>
+          <div className="dl-micro dl-faint-t" style={{ marginBottom: 16 }}>
+            ui/StatCard — layout=&quot;row&quot; + bare, inside one framed divided strip
+          </div>
+          <div className="border border-[var(--hairline)] bg-[var(--surface)]">
+            <div className="grid grid-cols-2 divide-x divide-y divide-[var(--hairline)] sm:grid-cols-4">
+              <StatCard bare layout="row" label="Scheduled" value="42" icon={Send} />
+              <StatCard bare layout="row" label="Posted" value="1,193" icon={Send} tone="ok" />
+              <StatCard bare layout="row" label="In review" value="7" icon={Send} tone="warn" />
+              <StatCard bare layout="row" label="Completed this week" value="18" icon={Eye} />
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div className="dl-micro dl-faint-t" style={{ marginBottom: 16 }}>
+            ui/Avatar — square plate, mono monogram, image branch
+          </div>
+          <div style={{ display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap" }}>
+            <Avatar name="Rachel Fitzgerald" size={48} />
+            <Avatar name="Jordan Makes" />
+            <Avatar name="" fallback="maya@liftwith.co" size={28} />
+            <Avatar name="Rachel Fitzgerald" src={SPECIMEN_FACE} size={48} />
+          </div>
+        </div>
+
+        <div>
+          <div className="dl-micro dl-faint-t" style={{ marginBottom: 16 }}>
+            ui/Tabs — underline (sections) and segmented (period)
+          </div>
+          <Tabs items={SPECIMEN_TABS} value={tab} onChange={setTab} label="Sections" />
+          <div style={{ marginTop: 20 }}>
+            <Tabs
+              items={SPECIMEN_PERIODS}
+              value={period}
+              onChange={setPeriod}
+              variant="segmented"
+              label="Time period"
+            />
+          </div>
+        </div>
+
+        <div>
+          <div className="dl-micro dl-faint-t" style={{ marginBottom: 16 }}>
+            ui/EmptyState — the display surface: graticule, shielded copy, one Klein primary
+          </div>
+          <EmptyState
+            icon={Flame}
+            title="Nothing scheduled yet"
+            description="Drop one video in. Ripple takes care of everywhere it lands."
+            action={{ label: "Schedule your first post", href: "#" }}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 /* ------------------------------------------------------------------ */
 /* Page                                                                */
@@ -916,6 +1038,16 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
               </ul>
             </div>
           </div>
+        </section>
+
+        {/* ============ 11 SHARED PRIMITIVES ============ */}
+        <section className="dl-section">
+          <SectionHead
+            idx="11"
+            title="Shared primitives"
+            note="components/ui/* — the real components, not a redraw. Wave 0 builds them; Waves 2–6 adopt them. StatCard, PageHeader and Avatar ship with no callers migrated; EmptyState and Tabs replaced what already existed and their consumers are already on them."
+          />
+          <PrimitiveSpecimens theme={theme} />
         </section>
       </main>
 

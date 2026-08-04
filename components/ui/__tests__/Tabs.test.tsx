@@ -1,0 +1,79 @@
+// @vitest-environment jsdom
+/**
+ * Tabs (plan unit 0.5) — the primitive that replaced CommunityMemberTabs' and
+ * WorkspacePeriodTabs' two hand-rolled bars. Both call sites now render this,
+ * so this file owns the bar's contract and their own suites keep owning their
+ * logic (deep-link gating / the period list).
+ *
+ * `tabClass` is exported and tested pure because the active/inactive split is
+ * the whole of the visual contract: exactly one tab may claim the Klein
+ * accent, and it must be the selected one.
+ */
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import { Tabs, tabClass, type TabItem } from "@/components/ui/Tabs";
+
+afterEach(cleanup);
+
+const ITEMS: readonly TabItem<"a" | "b">[] = [
+  { id: "a", label: "Members" },
+  { id: "b", label: "Course" },
+];
+
+describe("tabClass", () => {
+  it("underline: only the active tab takes the Klein rule", () => {
+    expect(tabClass("underline", true)).toContain("border-[var(--color-primary)]");
+    expect(tabClass("underline", false)).toContain("border-transparent");
+    expect(tabClass("underline", false)).not.toContain("--color-primary");
+  });
+
+  it("segmented: only the active tab takes the accent FILL and its own label colour", () => {
+    const active = tabClass("segmented", true);
+    expect(active).toContain("bg-[var(--accent-fill)]");
+    expect(active).toContain("text-[var(--accent-fill-label)]");
+    expect(tabClass("segmented", false)).not.toContain("accent-fill");
+  });
+
+  it("both variants animate at the state duration, never longer", () => {
+    for (const v of ["underline", "segmented"] as const) {
+      expect(tabClass(v, true)).toContain("duration-state");
+      expect(tabClass(v, false)).toContain("duration-state");
+    }
+  });
+});
+
+describe("Tabs", () => {
+  it("exposes the tablist/tab/aria-selected contract", () => {
+    render(<Tabs items={ITEMS} value="a" onChange={() => {}} label="Community sections" />);
+    expect(screen.getByRole("tablist", { name: "Community sections" })).toBeTruthy();
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs).toHaveLength(2);
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    expect(tabs[1].getAttribute("aria-selected")).toBe("false");
+  });
+
+  it("is controlled — clicking reports the id and changes nothing on its own", () => {
+    const onChange = vi.fn();
+    render(<Tabs items={ITEMS} value="a" onChange={onChange} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Course" }));
+    expect(onChange).toHaveBeenCalledWith("b");
+    expect(screen.getByRole("tab", { name: "Members" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("underline renders item icons; segmented does not (labels only in the micro voice)", () => {
+    const Icon = () => <svg data-testid="icon" />;
+    const withIcons: readonly TabItem<"a" | "b">[] = [
+      { id: "a", label: "Members", icon: Icon },
+      { id: "b", label: "Course", icon: Icon },
+    ];
+    const { rerender } = render(<Tabs items={withIcons} value="a" onChange={() => {}} />);
+    expect(screen.getAllByTestId("icon")).toHaveLength(2);
+    rerender(<Tabs items={withIcons} value="a" onChange={() => {}} variant="segmented" />);
+    expect(screen.queryAllByTestId("icon")).toHaveLength(0);
+  });
+
+  it("the underline bar scrolls inside itself so a narrow page never scrolls sideways", () => {
+    const { container } = render(<Tabs items={ITEMS} value="a" onChange={() => {}} />);
+    expect(container.firstElementChild!.className).toContain("overflow-x-auto");
+  });
+});

@@ -2,18 +2,29 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ── shadcn/ui token bridge (R0 redesign — ADDITIVE ONLY) ─────────────
-   Maps shadcn's semantic color slots onto the app's EXISTING theme tokens
-   so shadcn primitives render native to TODAY's palette. Every value derives
-   from a flip-aware token (--surface, --color-*, --glass-*), so this single
-   :root definition auto-adapts under `.dark` with no duplicate block — a
-   custom property's value is substituted at the USE site, where the
-   underlying token has already flipped. Direct-value convention (no hsl()
-   wrapper) matches the app's existing `--background`/tailwind usage.
-   NOTE: the visual-language pass (redesign plan §§1–3 — new blue/paper
-   palette, fonts, poster styling) is DEFERRED by owner directive. These
-   are bridge tokens to today's look, not the new language. `--radius` is
-   the one radius token (see tailwind.config borderRadius lg/md). */
+/* ── shadcn/ui token bridge ───────────────────────────────────────────
+   Maps shadcn's semantic color slots onto the app's EXISTING theme tokens.
+   Every value derives from a flip-aware token (--surface, --color-*,
+   --glass-*), so this single :root definition auto-adapts under `.dark`
+   with no duplicate block — a custom property's value is substituted at the
+   USE site, where the underlying token has already flipped. Direct-value
+   convention (no hsl() wrapper) matches the app's existing
+   `--background`/tailwind usage.
+
+   V2.1 (Signal · Grid · Klein) notes:
+   - `--primary` deliberately stays wired to `--color-primary`, NOT to
+     `--accent-fill`. `lib/brand-theme.ts` re-skins the app by overriding
+     `--color-primary`/`--color-primary-foreground` at runtime; pointing the
+     shadcn slot at the fixed Klein fill would silently drop brand colour
+     from every shadcn Button on branded surfaces.
+   - `--destructive` DOES move to the fill pair. Danger is never brand-themed,
+     and shadcn spends this slot on `variant="destructive"` (a filled button),
+     where the spec keeps crimson #BE123C + a white label in BOTH themes
+     (6.29:1). The 12 `text-destructive` sites are handled by the Night
+     override in the utilities layer below.
+   - `--radius` is the one radius token (tailwind.config borderRadius). V2.1
+     is radius 0; `--radius-sm` (2px) is the only exception, for elements
+     under 24px tall (tags, checkboxes). */
 @layer base {
   :root {
     --card: var(--surface);
@@ -28,39 +39,75 @@
     --muted-foreground: var(--glass-text-muted);
     --accent: var(--surface-hover);
     --accent-foreground: var(--foreground);
-    --destructive: var(--color-danger);
-    --destructive-foreground: #ffffff;
+    --destructive: var(--danger-fill);
+    --destructive-foreground: var(--danger-fill-label);
     --border: var(--glass-border);
     --input: var(--input-border);
     --ring: var(--color-primary);
-    --radius: 0.5rem;
+    --radius: 0;
+    --radius-sm: 2px;
+
+    /* ── Motion (V2.1) ───────────────────────────────────────
+       Motion is an event, never an ambience. Three durations, two
+       curves — nothing else. Theme-independent, so they live here. */
+    --dur-state: 120ms;   /* hover, press, check, row tint */
+    --dur-reveal: 200ms;  /* modal, slide-out, dropdown */
+    --dur-echo: 600ms;    /* the echo — one-shot, on intent only */
+    --ease-state: cubic-bezier(0.2, 0, 0, 1);
+    --ease-echo: cubic-bezier(0, 0, 0.2, 1);
   }
 }
 
 @layer base {
-  /* ── Light mode (default) ───────────────────────────────── */
+  /* ══ DAY (light) — Ripple V2.1 · Signal · Grid · Klein ═══════════════
+     A cool neutral instrument ground, ink type, and one pigment: true
+     International Klein Blue #002FA7. Ratios in the comments are computed
+     (WCAG 2.x relative luminance), not eyeballed — see
+     docs/design/ripple-v2-visual-spec.md for the source tables. */
   :root,
   .light {
-    --background: #f7f7f8;
-    --foreground: #111111;
+    --background: #F4F5F7;            /* spec: bg — cool neutral ground */
+    --foreground: #1B2A4A;            /* spec: text — ink, 13.04:1 on bg */
 
     /* surface system — solid cards instead of glass-everywhere */
-    --surface: #ffffff;
-    --surface-secondary: #f0f0f2;
-    --surface-hover: #eaeaed;
-    --surface-solid: #ffffff;
+    --surface: #FFFFFF;               /* spec: raised */
+    --surface-secondary: rgba(27, 42, 74, 0.05);
+    --surface-hover: rgba(27, 42, 74, 0.08);
+    --surface-solid: #FFFFFF;
 
-    /* glass tokens — reserved for sidebar, modals, overlays */
-    /* Near-opaque (matches dark's 0.92) so modals over a bg-black/60 backdrop
-       read as solid white — at 0.75 the darkened page bled through the blur
-       and every .glass-panel modal rendered as a washed-out grey card. */
-    --glass-bg: rgba(255, 255, 255, 0.92);
-    --glass-border: rgba(0, 0, 0, 0.07);
+    /* glass tokens — the NAMES survive (124 + 189 + 118 consumers); the
+       glass itself does not. V2.1 depth is structural: opaque surfaces,
+       hairlines and frames, never a blur or an offset plate. */
+    --glass-bg: #FFFFFF;
+    --glass-border: rgba(27, 42, 74, 0.14);   /* spec: hairline — decorative */
     --glass-highlight: rgba(255, 255, 255, 0.5);
-    --glass-hover: rgba(0, 0, 0, 0.04);
-    --glass-text: #111111;
-    --glass-text-muted: #6b7280;
-    --glass-text-dim: #9ca3af;
+    --glass-hover: rgba(27, 42, 74, 0.05);
+    --glass-text: #1B2A4A;                    /* spec: text */
+    --glass-text-muted: #4E5A72;              /* spec: muted — 6.35:1 on bg */
+    --glass-text-dim: #5E6883;                /* spec: faint — 5.09:1 on bg */
+
+    /* ── V2.1 structural tokens ──────────────────────────────
+       New names, no existing consumers to break. Downstream units bind
+       to these for hairlines, load-bearing edges, selection, display
+       surfaces, the graticule and the accent FILL (which is not the same
+       colour as readable Klein once the room lights go out). */
+    --hairline: rgba(27, 42, 74, 0.14);       /* decorative rules — sub-3:1 by design */
+    --border-strong: rgba(27, 42, 74, 0.55);  /* load-bearing edges — 3.38:1 on bg */
+    --sel: rgba(0, 47, 167, 0.08);            /* selected row tint */
+    --link: #002FA7;                          /* 9.80:1 on bg */
+    --focus: #002FA7;
+    --elevated: #1B2A4A;                      /* ink as a surface */
+    --loud: #0C1428;                          /* display surfaces — same in both themes */
+    --loud-text: #E6E8EE;                     /* 14.95:1 on loud */
+    --loud-muted: #A3AABF;                    /* 7.90:1 on loud */
+    --loud-hairline: rgba(230, 232, 238, 0.16);
+    --gridline: rgba(27, 42, 74, 0.10);       /* the graticule */
+    --scrim: rgba(16, 21, 30, 0.45);
+    --accent-fill: #002FA7;                   /* white label 10.69:1 */
+    --accent-fill-label: #FFFFFF;
+    --accent-fill-border: transparent;        /* Night needs one; Day does not */
+    --danger-fill: #BE123C;                   /* white label 6.29:1, both themes */
+    --danger-fill-label: #FFFFFF;
 
     /* platform colors */
     --color-instagram: #E1306C;
@@ -68,8 +115,8 @@
     --color-tiktok-accent: #6366f1;
 
     /* semantic */
-    --color-primary: #2563eb;
-    --color-primary-hover: #1d4ed8;
+    --color-primary: #002FA7;                 /* International Klein Blue */
+    --color-primary-hover: #00278C;
     /* Readable text ON --color-primary. Matches the default blue primary
        (dark enough that white reads fine) and mirrors the luminance-based
        switch lib/brand-theme.ts computes at runtime (primaryColorCss()):
@@ -77,36 +124,37 @@
        emitted here as a fallback for when NO brand theme is injected — a
        themed brand/community overrides this same var client-side. */
     --color-primary-foreground: #ffffff;
-    --color-success: #059669;
-    --color-warning: #d97706;
-    --color-danger: #dc2626;
+    --color-success: #077453;                 /* spec: ok — 5.30:1 on bg */
+    --color-warning: #8A5A00;                 /* spec: warn — 5.43:1 on bg */
+    --color-danger: #BE123C;                  /* spec: danger — 5.76:1 on bg */
 
     /* ── Data-viz palette (dashboard charts) ──────────────────
-       Monochromatic blue ramp (palette consolidation, redesign finishing
-       round item 3 — owner: "just different shades of blue"). Every
-       DECORATIVE series color is a shade of the brand blue scale (Tailwind
-       blue-200 through blue-900), varied by lightness only so adjacent
-       series stay distinct. Used across all 16 dashboard visuals via
-       --chart-N instead of recharts defaults. --chart-positive/-negative
-       stay green/red — SEMANTIC (trend up/down), not decorative — see
-       docs/DESIGN_SYSTEM.md. */
-    --chart-1: #2563eb; /* blue-600 — primary anchor */
-    --chart-2: #3b82f6; /* blue-500 */
-    --chart-3: #1d4ed8; /* blue-700 */
-    --chart-4: #60a5fa; /* blue-400 */
-    --chart-5: #1e40af; /* blue-800 */
-    --chart-6: #93c5fd; /* blue-300 */
-    --chart-7: #1e3a8a; /* blue-900 */
-    --chart-8: #bfdbfe; /* blue-200 */
+       Monochromatic ramp (owner: "just different shades of blue"), now
+       anchored on Klein instead of Tailwind blue. Every DECORATIVE series
+       colour is a lightness step of the one pigment. Used across all 16
+       dashboard visuals via --chart-N instead of recharts defaults.
+       --chart-positive/-negative stay green/red — SEMANTIC (trend up/down),
+       not decorative — see docs/DESIGN_SYSTEM.md.
+       V2.1 tightened the ramp to the readable half: every step now clears
+       the 3:1 non-text floor against its own ground (the old blue-200/300
+       steps measured 1.46:1 / 2.30:1 and were invisible as chart marks). */
+    --chart-1: #002FA7; /* Klein — primary anchor, 9.80:1 */
+    --chart-2: #3E64D4; /* 4.84:1 */
+    --chart-3: #00237E; /* 12.49:1 */
+    --chart-4: #6688E0; /* 3.12:1 */
+    --chart-5: #001A5E; /* 14.70:1 */
+    --chart-6: #2A52C8; /* 6.13:1 */
+    --chart-7: #001040; /* 16.77:1 */
+    --chart-8: #4C74DA; /* 4.00:1 */
 
     /* Semantic series accents (single-series charts + deltas). */
-    --chart-views: #3b82f6; /* blue-500 */
-    --chart-videos: #1d4ed8; /* blue-700 */
-    --chart-earnings: #1e40af; /* blue-800 */
-    --chart-members: #2563eb; /* blue-600 */
-    --chart-positive: #059669; /* semantic success (trend up) — kept green */
-    --chart-negative: #e11d48; /* semantic danger (trend down) — kept red */
-    --chart-neutral: #94a3b8;
+    --chart-views: #3E64D4;
+    --chart-videos: #00237E;
+    --chart-earnings: #001A5E;
+    --chart-members: #002FA7;
+    --chart-positive: #077453; /* semantic success (trend up) — kept green */
+    --chart-negative: #BE123C; /* semantic danger (trend down) — kept red */
+    --chart-neutral: #5E6883;
 
     /* Platform hues — evoke each brand, tuned for chart legibility
        (TikTok uses a deep slate-cyan, not its neon, to avoid glare). */
@@ -115,44 +163,68 @@
     --chart-youtube: #ef4444;
     --chart-facebook: #1877f2;
 
-    /* Chart chrome — subtle, theme-driven. */
-    --chart-grid: rgba(0, 0, 0, 0.06);
-    --chart-axis: #9ca3af;
+    /* Chart chrome — the graticule's own gridline, and faint for the axis. */
+    --chart-grid: rgba(27, 42, 74, 0.10);
+    --chart-axis: #5E6883;
 
-    /* input */
-    --input-bg: #ffffff;
-    --input-border: rgba(0, 0, 0, 0.12);
-    --input-focus-border: #2563eb;
-    --input-text: #111111;
-    --input-placeholder: #9ca3af;
+    /* input — the border here is LOAD-BEARING (a user must find the edge),
+       so it uses the >=3:1 border weight, not the decorative hairline. */
+    --input-bg: #FFFFFF;
+    --input-border: rgba(27, 42, 74, 0.55);   /* 3.47:1 on raised */
+    --input-focus-border: #002FA7;
+    --input-text: #1B2A4A;
+    --input-placeholder: #5E6883;             /* 5.55:1 on input bg */
   }
 
-  /* ── Dark mode (must come after :root so it overrides) ──── */
+  /* ══ NIGHT (dark) — its own identity, not a dimmed Day ═══════════════
+     Near-black cool ground, chalk type. The pigment does not change in the
+     dark — only its READABLE uses lift to #7C96FF. Must come after :root
+     so it overrides. */
   .dark {
-    --background: #09090b;
-    --foreground: #f4f4f5;
+    --background: #07090F;            /* spec: bg — near-black, cool */
+    --foreground: #E6E8EC;            /* spec: text — chalk, 16.23:1 on bg */
 
     /* surface system */
-    /* Opaque in dark mode: --surface is the shared background for every overlay
+    /* Opaque: --surface is the shared background for every overlay
        (.surface-card, bg-[var(--surface)] dropdowns/popovers/the notifications
-       panel). A translucent value let the page bleed through floating overlays.
-       #18181b ≈ the exact color rgba(255,255,255,0.06) rendered over the
-       #09090b page, so on-page cards look unchanged while overlays go solid. */
-    --surface: #18181b;
-    --surface-secondary: rgba(255, 255, 255, 0.03);
-    --surface-hover: rgba(255, 255, 255, 0.10);
-    --surface-solid: #18181b;
+       panel). A translucent value lets the page bleed through floating
+       overlays. */
+    --surface: #0D1220;               /* spec: raised — chalk on it 15.22:1 */
+    --surface-secondary: rgba(230, 232, 236, 0.04);
+    --surface-hover: rgba(230, 232, 236, 0.08);
+    --surface-solid: #0D1220;
 
-    /* glass tokens */
-    /* Near-opaque so blur-backed modals (.glass-panel → Modal) read as solid,
-       not see-through. backdrop-filter blur still applies on top. */
-    --glass-bg: rgba(24, 24, 27, 0.92);
-    --glass-border: rgba(255, 255, 255, 0.08);
+    /* glass tokens — names kept, glass retired (see the Day block). */
+    --glass-bg: #0D1220;
+    --glass-border: rgba(230, 232, 236, 0.13);  /* spec: hairline */
     --glass-highlight: rgba(255, 255, 255, 0.04);
-    --glass-hover: rgba(255, 255, 255, 0.08);
-    --glass-text: #f4f4f5;
-    --glass-text-muted: #a1a1aa;
-    --glass-text-dim: #71717a;
+    --glass-hover: rgba(230, 232, 236, 0.08);
+    --glass-text: #E6E8EC;
+    --glass-text-muted: #A3AABF;                /* spec: muted — 8.59:1 on bg */
+    --glass-text-dim: #818BA6;                  /* spec: faint — 5.86:1 on bg */
+
+    /* ── V2.1 structural tokens ────────────────────────────── */
+    --hairline: rgba(230, 232, 236, 0.13);
+    --border-strong: rgba(230, 232, 236, 0.42); /* 3.50:1 on bg */
+    --sel: rgba(124, 150, 255, 0.14);
+    --link: #7C96FF;                            /* Klein, lifted — 7.26:1 on bg */
+    --focus: #7C96FF;
+    --elevated: #1B2A4A;                        /* ink modals — chalk 11.59:1 */
+    --loud: #0C1428;                            /* shared with Day */
+    --loud-text: #E6E8EE;
+    --loud-muted: #A3AABF;
+    --loud-hairline: rgba(230, 232, 238, 0.16);
+    --gridline: rgba(230, 232, 236, 0.08);
+    --scrim: rgba(0, 0, 0, 0.60);
+    /* The pigment does not change in the dark. The FILL stays true Klein and
+       is only 1.86:1 against the ground, so it MUST carry --accent-fill-border:
+       that border, composited over the fill, measures 3.45:1 against the page
+       and is what defines the button's shape. */
+    --accent-fill: #002FA7;
+    --accent-fill-label: #FFFFFF;               /* 10.69:1 on the fill */
+    --accent-fill-border: rgba(124, 150, 255, 0.45);
+    --danger-fill: #BE123C;                     /* destructive keeps the crimson */
+    --danger-fill-label: #FFFFFF;               /* 6.29:1 */
 
     /* platform colors */
     --color-instagram: #E1306C;
@@ -160,49 +232,57 @@
     --color-tiktok-accent: #6366f1;
 
     /* semantic */
-    --color-primary: #3b82f6;
-    --color-primary-hover: #2563eb;
-    /* Same fallback as :root — the foreground color follows the brand
-       primary's own luminance, not light/dark mode (see note above). */
-    --color-primary-foreground: #ffffff;
-    --color-success: #10b981;
-    --color-warning: #f59e0b;
-    --color-danger: #ef4444;
+    /* --color-primary is the READABLE Klein, per the visual spec's loader
+       note (#002FA7 light / #7C96FF dark). It is spent as text (94 sites),
+       border (65) and ring (17) as well as fill (125), so it cannot be the
+       1.86:1 fill in Night. The fill lives in --accent-fill above; the
+       Klein-fill primary BUTTON is a component change, not a token one. */
+    --color-primary: #7C96FF;
+    --color-primary-hover: #96ABFF;
+    /* Readable text ON --color-primary. In Night that surface is the lifted
+       Klein, so the label is ink, not white: #0C1428 measures 6.69:1 where
+       white would be 1.47:1. A brand theme overrides this pair at runtime
+       via lib/brand-theme.ts (luminance-driven), so this is the no-brand
+       default only. */
+    --color-primary-foreground: #0C1428;
+    --color-success: #3FCFA4;                   /* spec: ok — 10.12:1 on bg */
+    --color-warning: #E2C14B;                   /* spec: warn — 11.34:1 on bg */
+    --color-danger: #F26D7E;                    /* spec: danger — 6.89:1 on bg */
 
-    /* ── Data-viz palette (dark) — monochromatic blue ramp, lifted for
-       luminance on the near-black surface so series stay vivid.
+    /* ── Data-viz palette (Night) — the same Klein ramp, lifted for
+       luminance on the near-black ground so every step clears 3:1.
        --chart-positive/-negative stay green/red — semantic, not decorative. */
-    --chart-1: #60a5fa; /* blue-400 */
-    --chart-2: #93c5fd; /* blue-300 */
-    --chart-3: #3b82f6; /* blue-500 */
-    --chart-4: #bfdbfe; /* blue-200 */
-    --chart-5: #2563eb; /* blue-600 */
-    --chart-6: #dbeafe; /* blue-100 */
-    --chart-7: #1d4ed8; /* blue-700 */
-    --chart-8: #eff6ff; /* blue-50 */
+    --chart-1: #7C96FF; /* lifted Klein — anchor, 7.26:1 */
+    --chart-2: #C3D0FF; /* 13.07:1 */
+    --chart-3: #5B79F0; /* 5.15:1 */
+    --chart-4: #DEE5FF; /* 15.88:1 */
+    --chart-5: #4360E0; /* 3.78:1 */
+    --chart-6: #A3B6FF; /* 10.13:1 */
+    --chart-7: #3550D2; /* 3.06:1 */
+    --chart-8: #F0F3FF; /* 17.98:1 */
 
-    --chart-views: #93c5fd; /* blue-300 */
-    --chart-videos: #3b82f6; /* blue-500 */
-    --chart-earnings: #2563eb; /* blue-600 */
-    --chart-members: #60a5fa; /* blue-400 */
-    --chart-positive: #34d399; /* semantic success (trend up) — kept green */
-    --chart-negative: #fb7185; /* semantic danger (trend down) — kept red */
-    --chart-neutral: #64748b;
+    --chart-views: #C3D0FF;
+    --chart-videos: #5B79F0;
+    --chart-earnings: #4360E0;
+    --chart-members: #7C96FF;
+    --chart-positive: #3FCFA4; /* semantic success (trend up) — kept green */
+    --chart-negative: #F26D7E; /* semantic danger (trend down) — kept red */
+    --chart-neutral: #818BA6;
 
     --chart-instagram: #f0588f;
     --chart-tiktok: #22d3ee;
     --chart-youtube: #f87171;
     --chart-facebook: #5e9bf7;
 
-    --chart-grid: rgba(255, 255, 255, 0.06);
-    --chart-axis: #71717a;
+    --chart-grid: rgba(230, 232, 236, 0.08);
+    --chart-axis: #818BA6;
 
     /* input */
-    --input-bg: rgba(255, 255, 255, 0.05);
-    --input-border: rgba(255, 255, 255, 0.1);
-    --input-focus-border: #3b82f6;
-    --input-text: #f4f4f5;
-    --input-placeholder: #71717a;
+    --input-bg: #0D1220;
+    --input-border: rgba(230, 232, 236, 0.42);  /* 3.55:1 on raised */
+    --input-focus-border: #7C96FF;
+    --input-text: #E6E8EC;
+    --input-placeholder: #818BA6;               /* 5.49:1 on input bg */
   }
 
   /* Fluid root font size — scales proportionally with viewport width.
@@ -220,27 +300,79 @@
     transition: none;
     overflow-x: clip;
   }
+
+  /* ── Focus: accent outline, 2px offset, :focus-visible, everywhere,
+     no exceptions (visual spec, Accessibility floors). Keyboard-only, so
+     it cannot regress pointer interaction; components that draw their own
+     focus treatment still get this as the floor. Day 9.80:1, Night 7.26:1
+     against their grounds — both well over the 3:1 non-text gate. */
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  /* Selection: Klein 85% + white in Day, lifted Klein 35% + chalk in Night. */
+  ::selection {
+    background: rgba(0, 47, 167, 0.85);
+    color: #FFFFFF;
+  }
+  .dark ::selection {
+    background: rgba(124, 150, 255, 0.35);
+    color: #E6E8EC;
+  }
 }
 
 @layer utilities {
+  /* ── The graticule (V2.1 texture) ────────────────────────────────
+     Grain is retired; the only texture in the system is a hairline grid —
+     structure, never noise. Two repeating-linear-gradients every 28px in
+     --gridline, on instrument panels ONLY (display surfaces, mastheads,
+     empty states). NEVER on working surfaces and never under sub-display
+     text: any text below 32px computed that sits inside a .graticule
+     surface must sit on an opaque .shield plate.
+
+     These are the app-wide counterparts of the harness's scoped
+     .dl-grid / .dl-shield / .dl-scope (app/review/harness/design-language).
+     e2e/visual/design-language-audit.mjs currently audits the harness page
+     only; when it is pointed at product routes, add these three selectors
+     to its surface list. */
+  .graticule {
+    background-image:
+      repeating-linear-gradient(0deg, var(--gridline) 0 1px, transparent 1px 28px),
+      repeating-linear-gradient(90deg, var(--gridline) 0 1px, transparent 1px 28px);
+  }
+  .shield {
+    background: var(--background);
+  }
+  /* Display surface — near-black instrument panel. The one poster moment.
+     Same fill in both themes: an instrument screen does not change with the
+     room lights. */
+  .surface-display {
+    background: var(--loud);
+    color: var(--loud-text);
+    --gridline: rgba(230, 232, 238, 0.09);
+  }
+  .surface-display .shield {
+    background: var(--loud);
+  }
+
   /* Solid surface card — default for most content */
   .surface-card {
     background: var(--surface);
     border: 1px solid var(--glass-border);
-    border-radius: 0.875rem;
+    border-radius: var(--radius);
   }
   .surface-secondary {
     background: var(--surface-secondary);
-    border-radius: 0.75rem;
+    border-radius: var(--radius);
   }
-  /* Glass panel — reserved for sidebar, modals, overlays */
+  /* Sidebar, modals, overlays. The NAME is load-bearing (39 consumers); the
+     glass is not — V2.1 kills blur, ambient gradients and inner highlights.
+     Depth is structural: an opaque surface and a hairline. */
   .glass-panel {
     background: var(--glass-bg);
-    backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
     border: 1px solid var(--glass-border);
-    box-shadow: inset 0 1px 1px var(--glass-highlight);
-    border-radius: 1rem;
+    border-radius: var(--radius);
   }
   /* Modal.tsx panel height cap. Mirrors the overlay's own vertical padding
      (`p-4 sm:p-6`) exactly so the panel can never exceed the viewport — a
@@ -263,14 +395,16 @@
       max-height: calc(100dvh - 3rem);
     }
   }
-  /* Editorial: flat solid input — no backdrop blur (glass is reserved for
-     true overlays: modals, sidebar, popovers). */
+  /* Flat solid input — raised bg, 1px load-bearing border, radius 0.
+     Focus = accent border + 1px accent ring (the global :focus-visible
+     outline above covers keyboard users on top of this). */
   .glass-input {
     background: var(--input-bg);
     border: 1px solid var(--input-border);
-    border-radius: 0.75rem;
+    border-radius: var(--radius);
     color: var(--input-text);
-    transition: all 0.15s;
+    transition: border-color var(--dur-state) var(--ease-state),
+                box-shadow var(--dur-state) var(--ease-state);
   }
   .glass-input::placeholder {
     color: var(--input-placeholder);
@@ -279,20 +413,29 @@
     border-color: var(--input-focus-border);
     box-shadow: 0 0 0 1px var(--input-focus-border);
   }
-  /* Editorial: flat solid secondary button — no blur, no inner highlight. */
+  /* Secondary button — 1px border outline, hard edge. Press translates 1px
+     down (V2.1 motion); the old scale-95 was the pill-era tell. */
   .glass-button {
-    @apply relative overflow-hidden rounded-xl transition-all active:scale-95;
+    @apply relative overflow-hidden active:translate-y-px;
+    border-radius: var(--radius);
     background: var(--surface-secondary);
     border: 1px solid var(--glass-border);
+    transition: background-color var(--dur-state) var(--ease-state),
+                border-color var(--dur-state) var(--ease-state),
+                color var(--dur-state) var(--ease-state),
+                transform var(--dur-state) var(--ease-state);
   }
   .glass-button:hover {
     background: var(--surface-hover);
   }
-  /* Editorial: flat solid primary button — the blue→blue gradient + blur is a
-     classic "slop" tell; use one solid brand color (matches the light variant
-     + the admin editorial look). */
+  /* Flat solid primary button — one pigment, hard edge, 1px press. */
   .glass-button-primary {
-    @apply relative overflow-hidden bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] border border-transparent rounded-xl transition-all active:scale-95;
+    @apply relative overflow-hidden bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] border border-transparent active:translate-y-px;
+    border-radius: var(--radius);
+    transition: background-color var(--dur-state) var(--ease-state),
+                border-color var(--dur-state) var(--ease-state),
+                color var(--dur-state) var(--ease-state),
+                transform var(--dur-state) var(--ease-state);
     /* Contrast-aware: --color-primary-foreground is set theme-independently
        (see lib/brand-theme.ts primaryColorCss, applied to :root/.dark/.dark:root)
        so this base (dark-theme) rule must react to it too, not just the
@@ -322,37 +465,27 @@
        dark one. Set by BrandThemeInjector; falls back to white when no brand
        color is injected (the default blue primary). */
     color: var(--color-primary-foreground, #ffffff);
-    border-color: rgba(255, 255, 255, 0.15);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.08);
+    border-color: var(--accent-fill-border);
   }
   .light .glass-button-primary:not(:disabled):hover {
     background-color: var(--color-primary-hover);
   }
 
-  /* ── Dashboard chart-card elevation ──────────────────────
-     A subtly lifted variant of .surface-card for the analytics
-     grid: same token system, just a touch more presence (soft
-     shadow + crisper hover) so the dashboard reads as deliberate
-     rather than flat. */
+  /* ── Dashboard chart card ────────────────────────────────
+     Depth is STRUCTURAL in V2.1, never atmospheric: flat by default; the
+     interactive card sharpens to the load-bearing border weight and takes a
+     2px Klein top edge on hover. The old soft drop shadows are gone — the
+     visual spec kills blur shadows and offset plates outright. */
   .chart-card {
     background: var(--surface);
     border: 1px solid var(--glass-border);
-    border-radius: 1rem;
-    box-shadow:
-      0 1px 2px rgba(0, 0, 0, 0.04),
-      0 8px 24px -16px rgba(0, 0, 0, 0.18);
-    transition: box-shadow 0.25s ease, border-color 0.25s ease;
+    border-radius: var(--radius);
+    transition: border-color var(--dur-state) var(--ease-state),
+                box-shadow var(--dur-state) var(--ease-state);
   }
   .chart-card:hover {
-    border-color: color-mix(in srgb, var(--color-primary) 24%, var(--glass-border));
-    box-shadow:
-      0 1px 2px rgba(0, 0, 0, 0.05),
-      0 14px 36px -18px rgba(0, 0, 0, 0.28);
-  }
-  .dark .chart-card {
-    box-shadow:
-      0 1px 2px rgba(0, 0, 0, 0.25),
-      0 12px 32px -18px rgba(0, 0, 0, 0.6);
+    border-color: var(--border-strong);
+    box-shadow: inset 0 2px 0 var(--color-primary);
   }
 
   /* Tabular, lining numerals for confident metric readouts. */
@@ -381,6 +514,13 @@
     padding: 0;
     border-radius: 0;
   }
+
+  /* shadcn's `destructive` slot is the destructive BUTTON pair (crimson fill
+     + white label, 6.29:1 in both themes — see the bridge block at the top).
+     `text-destructive` spends the same variable as bare text, where the
+     un-lifted crimson only reaches 3.17:1 on the Night ground. Point those
+     12 sites at the lifted rose (--color-danger, 6.89:1) instead. */
+  .dark .text-destructive { color: var(--color-danger); }
 
   /* Platform color utilities */
   .text-instagram { color: var(--color-instagram); }
@@ -442,41 +582,21 @@
     line-height: 1.15;
   }
 
-  /* ── Shimmer gradient on accent text ──────────────────── */
-  @keyframes shimmer {
-    0%   { background-position: -200% center; }
-    100% { background-position: 200% center; }
-  }
+  /* ── Accent text (was: an infinite shimmer gradient) ────
+     V2.1 kills ambient gradients and infinite loops outside the loader, and
+     the gradient's stops were hardcoded off-palette blues. Same class name
+     (14 consumers), same job — emphasis — now one flat pigment. */
   .text-shimmer {
-    background: linear-gradient(
-      90deg,
-      #2563eb 0%,
-      #3b82f6 25%,
-      #93c5fd 50%,
-      #3b82f6 75%,
-      #2563eb 100%
-    );
-    background-size: 200% auto;
-    -webkit-background-clip: text;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
-    animation: shimmer 4s linear infinite;
-    /* Prevent italic text from being clipped */
-    padding: 0.05em 0.15em;
-    margin: -0.05em -0.15em;
+    color: var(--color-primary);
     display: inline-block;
   }
 
-  /* ── Conic gradient border on hover ─────────────────── */
-  @keyframes conic-spin {
-    0%   { --conic-angle: 0deg; }
-    100% { --conic-angle: 360deg; }
-  }
-  @property --conic-angle {
-    syntax: "<angle>";
-    initial-value: 0deg;
-    inherits: false;
-  }
+  /* ── Accent edge on hover (was: a spinning conic gradient) ──────
+     Same class name (13 consumers), same job — mark the hovered card. V2.1
+     depth is structural, so it is now a static 1px Klein outline instead of
+     a 3s infinite conic spin through four off-palette blues. Kept as an
+     ::before overlay rather than a `border` so it still cannot shift layout
+     on elements that have no border of their own. */
   .conic-border {
     position: relative;
     overflow: visible;
@@ -486,22 +606,9 @@
     position: absolute;
     inset: 0;
     border-radius: inherit;
-    border: 2px solid transparent;
-    background: conic-gradient(
-      from var(--conic-angle),
-      #93c5fd, #3b82f6, #1d4ed8, #6366f1, #3b82f6, #93c5fd
-    ) border-box;
-    -webkit-mask:
-      linear-gradient(#fff 0 0) padding-box,
-      linear-gradient(#fff 0 0);
-    mask:
-      linear-gradient(#fff 0 0) padding-box,
-      linear-gradient(#fff 0 0);
-    -webkit-mask-composite: xor;
-    mask-composite: exclude;
+    box-shadow: inset 0 0 0 1px var(--color-primary);
     opacity: 0;
-    transition: opacity 0.3s ease;
-    animation: conic-spin 3s linear infinite;
+    transition: opacity var(--dur-state) var(--ease-state);
     z-index: 10;
     pointer-events: none;
   }
@@ -509,24 +616,14 @@
     opacity: 1;
   }
 
-  /* ── Noise / grain texture overlay ──────────────────── */
+  /* ── Grain is retired ────────────────────────────────────
+     V2.1 replaced the feTurbulence film with the graticule (see .graticule
+     at the top of this layer): texture is structure, never noise. The class
+     name and its `position: relative` survive because 8 call sites rely on
+     the containing block for absolutely-positioned children; only the noise
+     tile is gone. */
   .noise-bg {
     position: relative;
-  }
-  .noise-bg::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    opacity: 0.03;
-    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-    background-repeat: repeat;
-    background-size: 180px;
-    z-index: 1;
-  }
-  .noise-bg > * {
-    position: relative;
-    z-index: 2;
   }
 
   /* ── Skeleton loading shimmer ─────────────────────────── */
@@ -594,14 +691,22 @@
     .animate-blob {
       animation: none !important;
     }
-    .text-shimmer {
-      animation: none !important;
-    }
-    .conic-border::before {
-      animation: none !important;
-    }
     .skeleton-shimmer::after {
       animation: none !important;
+    }
+    /* Every decorative transition in this stylesheet goes to zero too. The
+       loader is deliberately absent: RippleLoader owns its own reduced-motion
+       branch (a static ripple mark) and must not be overridden from here. */
+    .glass-input,
+    .glass-button,
+    .glass-button-primary,
+    .chart-card,
+    .conic-border::before {
+      transition: none !important;
+    }
+    .glass-button:active,
+    .glass-button-primary:active {
+      transform: none !important;
     }
     .spotlight-flash {
       animation: none !important;

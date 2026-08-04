@@ -1,8 +1,25 @@
 "use client";
 
-import { Check, X } from "lucide-react";
+/**
+ * CompetitorComparisonTable — the "How we stack up" marketing matrix.
+ *
+ * Currently UNMOUNTED: the section was removed from both the landing page and
+ * /pricing (owner, 2026-07-24) and the file is deliberately kept in the tree —
+ * see `app/__tests__/landing-no-competitor-comparison.test.ts`, which pins both
+ * the removal and this file's survival.
+ *
+ * Transposed on purpose: the ROWS are features, the COLUMNS are competitors, so
+ * the column set is data-driven off `competitors` and each column's `render`
+ * reads its own competitor's value for the row's field.
+ *
+ * The old `variant: "light" | "themed"` prop is gone. It existed because the
+ * light marketing surface hardcoded raw gray/blue Tailwind colours while every
+ * other surface used themed tokens; under V2.1 the tokens resolve per theme, so
+ * the fork was ~60 lines of ternary that produced one output.
+ */
 
-type Variant = "light" | "themed";
+import { Check, X } from "lucide-react";
+import { Table, type TableColumn } from "@/components/ui/Table";
 
 const competitors = [
   {
@@ -87,161 +104,87 @@ const competitors = [
   },
 ];
 
+type Competitor = (typeof competitors)[number];
+
 type RowDef = {
   label: string;
-  key: string;
-  type: "text" | "boolean";
+  key: keyof Competitor;
 };
 
 const rows: RowDef[] = [
-  { label: "Starting price", key: "startingPrice", type: "text" },
-  { label: "Free plan", key: "freePlan", type: "boolean" },
-  { label: "UGC & short-form video first", key: "ugcVideoFirst", type: "boolean" },
-  { label: "Account warm-up (anti-shadowban)", key: "accountWarmup", type: "boolean" },
-  { label: "Creator payments & CPM tracking", key: "creatorPayments", type: "boolean" },
-  { label: "Brand-deal management", key: "brandDeals", type: "boolean" },
-  { label: "Done-for-you managed service", key: "managedService", type: "boolean" },
-  { label: "Team seats", key: "teamSeats", type: "text" },
+  { label: "Starting price", key: "startingPrice" },
+  { label: "Free plan", key: "freePlan" },
+  { label: "UGC & short-form video first", key: "ugcVideoFirst" },
+  { label: "Account warm-up (anti-shadowban)", key: "accountWarmup" },
+  { label: "Creator payments & CPM tracking", key: "creatorPayments" },
+  { label: "Brand-deal management", key: "brandDeals" },
+  { label: "Done-for-you managed service", key: "managedService" },
+  { label: "Team seats", key: "teamSeats" },
 ];
 
-function BoolCell({ value, variant }: { value: boolean; variant: Variant }) {
-  return value ? (
-    <Check className="w-4 h-4 text-emerald-500 mx-auto" />
-  ) : (
-    <X
-      className={`w-4 h-4 mx-auto ${
-        variant === "light" ? "text-gray-300" : "text-themed-dim"
-      }`}
-    />
-  );
-}
-
-function CellValue({
-  row,
-  comp,
-  variant,
-}: {
-  row: RowDef;
-  comp: (typeof competitors)[number];
-  variant: Variant;
-}) {
-  const raw = comp[row.key as keyof typeof comp];
-
-  if (row.type === "boolean") {
-    return <BoolCell value={raw as boolean} variant={variant} />;
-  }
-
-  // For approval workflows that are false (boolean), show X
+/**
+ * One cell. Booleans render as a mark; everything else is a figure, so it
+ * takes the mono data voice.
+ */
+function cellFor(row: RowDef, comp: Competitor) {
+  const raw = comp[row.key];
   if (typeof raw === "boolean") {
-    return <BoolCell value={raw} variant={variant} />;
+    return raw ? (
+      <Check
+        aria-label="Yes"
+        className="mx-auto h-4 w-4 text-[var(--color-success)]"
+      />
+    ) : (
+      <X aria-label="No" className="mx-auto h-4 w-4 text-themed-dim" />
+    );
   }
-
-  return <span>{String(raw)}</span>;
+  return <span className="nums font-mono text-mono-data">{String(raw)}</span>;
 }
 
-export function CompetitorComparisonTable({
-  variant = "light",
-}: {
-  variant?: Variant;
-}) {
-  const isLight = variant === "light";
+export function CompetitorComparisonTable() {
+  const columns: TableColumn<RowDef>[] = [
+    {
+      key: "__feature__",
+      header: "Feature",
+      className: "text-themed-muted",
+      render: (row) => row.label,
+    },
+    ...competitors.map(
+      (comp): TableColumn<RowDef> => ({
+        key: comp.name,
+        header: comp.name,
+        align: "center",
+        // The one column we're arguing for gets the selection treatment the
+        // spec gives a selected row: the `sel` tint plus a 2px Klein edge.
+        // Klein is spent here and nowhere else in this table.
+        headClassName: comp.highlight
+          ? "bg-[var(--sel)] border-b-2 border-b-[color:var(--color-primary)] text-[var(--color-primary)]"
+          : undefined,
+        className: comp.highlight
+          ? "bg-[var(--sel)] font-medium text-themed"
+          : "text-themed-muted",
+        render: (row) => cellFor(row, comp),
+      }),
+    ),
+  ];
 
   return (
     <div className="w-full">
-      <div className="text-center mb-10">
-        <h3
-          className={`text-2xl md:text-3xl font-bold ${
-            isLight ? "text-gray-900" : "text-themed"
-          }`}
-        >
-          How we stack up
-        </h3>
-        <p
-          className={`mt-2 text-sm ${
-            isLight ? "text-gray-400" : "text-themed-muted"
-          }`}
-        >
+      <div className="mb-10 text-center">
+        <h3 className="text-heading-2 text-themed">How we stack up</h3>
+        <p className="mt-2 text-body-sm text-themed-muted">
           Built for UGC creators and brand deals — not just another scheduler.
         </p>
       </div>
 
-      <div className="overflow-x-auto -mx-4 px-4">
-        <table className="w-full text-sm border-collapse min-w-[700px]">
-          <thead>
-            <tr>
-              <th
-                className={`text-left py-3 px-4 font-medium ${
-                  isLight
-                    ? "text-gray-400 border-b border-gray-200"
-                    : "text-themed-dim border-b border-themed"
-                }`}
-              >
-                Feature
-              </th>
-              {competitors.map((comp) => (
-                <th
-                  key={comp.name}
-                  className={`py-3 px-3 text-center font-semibold text-xs uppercase tracking-wider ${
-                    comp.highlight
-                      ? isLight
-                        ? "text-blue-600 bg-blue-50/60 border-b-2 border-blue-500 rounded-t-lg"
-                        : "text-blue-400 bg-blue-500/10 border-b-2 border-blue-500 rounded-t-lg"
-                      : isLight
-                        ? "text-gray-500 border-b border-gray-200"
-                        : "text-themed-muted border-b border-themed"
-                  }`}
-                >
-                  {comp.name}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row, i) => (
-              <tr
-                key={row.key}
-                className={
-                  i % 2 === 0
-                    ? isLight
-                      ? "bg-gray-50/50"
-                      : "bg-white/[0.02]"
-                    : ""
-                }
-              >
-                <td
-                  className={`py-3 px-4 font-medium ${
-                    isLight ? "text-gray-700" : "text-themed-muted"
-                  }`}
-                >
-                  {row.label}
-                </td>
-                {competitors.map((comp) => (
-                  <td
-                    key={comp.name}
-                    className={`py-3 px-3 text-center ${
-                      comp.highlight
-                        ? isLight
-                          ? "bg-blue-50/60 font-semibold text-gray-900"
-                          : "bg-blue-500/10 font-semibold text-themed"
-                        : isLight
-                          ? "text-gray-500"
-                          : "text-themed-muted"
-                    }`}
-                  >
-                    <CellValue row={row} comp={comp} variant={variant} />
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <Table
+        columns={columns}
+        rows={rows}
+        rowKey={(row) => row.key}
+        className="min-w-[700px]"
+      />
 
-      <p
-        className={`text-center text-xs mt-4 ${
-          isLight ? "text-gray-300" : "text-themed-dim"
-        }`}
-      >
+      <p className="mt-4 text-center font-mono text-micro uppercase text-themed-dim">
         Pricing as of July 2026. Subject to change by respective providers.
       </p>
     </div>

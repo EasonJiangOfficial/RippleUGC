@@ -16,6 +16,13 @@
  *
  * Every OTHER tab view is mocked to a lightweight stand-in — this suite
  * verifies tab-bar composition and routing, not the tab contents.
+ *
+ * The role queries below are `"tab"`, not `"button"`: the bar now renders via
+ * the shared `components/ui/Tabs` primitive (plan unit 0.5), which carries the
+ * `role="tablist"` / `role="tab"` / `aria-selected` contract WorkspacePeriodTabs
+ * already had. An explicit `role="tab"` REPLACES the implicit `button` role, so
+ * every assertion here still asserts exactly what it did before — presence,
+ * absence and click behaviour — under the tab's real accessible role.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -59,7 +66,7 @@ describe("CommunityMemberTabs · Opportunities tab gating", () => {
   it("flag OFF: no Opportunities tab button is rendered", () => {
     searchParams.tab = null;
     render(<CommunityMemberTabs communityId="c-1" opportunitiesEnabled={false} />);
-    expect(screen.queryByRole("button", { name: /opportunities/i })).toBeNull();
+    expect(screen.queryByRole("tab", { name: /opportunities/i })).toBeNull();
     // Members is the default tab body.
     expect(screen.getByTestId("view-members")).toBeTruthy();
   });
@@ -69,13 +76,13 @@ describe("CommunityMemberTabs · Opportunities tab gating", () => {
     render(<CommunityMemberTabs communityId="c-1" opportunitiesEnabled={false} />);
     expect(screen.getByTestId("view-members")).toBeTruthy();
     expect(screen.queryByTestId("view-opportunities")).toBeNull();
-    expect(screen.queryByRole("button", { name: /opportunities/i })).toBeNull();
+    expect(screen.queryByRole("tab", { name: /opportunities/i })).toBeNull();
   });
 
   it("flag ON: the Opportunities tab button is present", () => {
     searchParams.tab = null;
     render(<CommunityMemberTabs communityId="c-1" opportunitiesEnabled={true} />);
-    expect(screen.getByRole("button", { name: /opportunities/i })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /opportunities/i })).toBeTruthy();
     // Still defaults to Members with no tab param.
     expect(screen.getByTestId("view-members")).toBeTruthy();
   });
@@ -99,12 +106,12 @@ describe("CommunityMemberTabs · roadmapEnabled gating", () => {
     searchParams.tab = null;
     render(<CommunityMemberTabs communityId="c1" roadmapEnabled={false} />);
 
-    expect(screen.queryByRole("button", { name: /roadmap/i })).toBeNull();
+    expect(screen.queryByRole("tab", { name: /roadmap/i })).toBeNull();
     // The other tabs are unaffected.
-    expect(screen.getByRole("button", { name: /members/i })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /course/i })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /to-dos/i })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /weekly goals/i })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /members/i })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /course/i })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /to-dos/i })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /weekly goals/i })).toBeTruthy();
   });
 
   it("roadmapEnabled=false + ?tab=roadmap deep-link: falls back to Members, not a disabled Roadmap pane", () => {
@@ -113,7 +120,7 @@ describe("CommunityMemberTabs · roadmapEnabled gating", () => {
 
     expect(screen.getByTestId("view-members")).toBeTruthy();
     expect(screen.queryByTestId("view-roadmap")).toBeNull();
-    expect(screen.queryByRole("button", { name: /roadmap/i })).toBeNull();
+    expect(screen.queryByRole("tab", { name: /roadmap/i })).toBeNull();
   });
 
   it("roadmapEnabled=true: Roadmap tab is present and opens the roadmap view (regression)", async () => {
@@ -121,7 +128,7 @@ describe("CommunityMemberTabs · roadmapEnabled gating", () => {
     const user = userEvent.setup();
     render(<CommunityMemberTabs communityId="c1" roadmapEnabled={true} />);
 
-    const roadmapTab = screen.getByRole("button", { name: /roadmap/i });
+    const roadmapTab = screen.getByRole("tab", { name: /roadmap/i });
     expect(roadmapTab).toBeTruthy();
     await user.click(roadmapTab);
     expect(screen.getByTestId("view-roadmap")).toBeTruthy();
@@ -131,7 +138,7 @@ describe("CommunityMemberTabs · roadmapEnabled gating", () => {
     searchParams.tab = null;
     render(<CommunityMemberTabs communityId="c1" />);
 
-    expect(screen.getByRole("button", { name: /roadmap/i })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /roadmap/i })).toBeTruthy();
   });
 
   it("roadmapEnabled=true + ?tab=roadmap deep-link: opens the Roadmap tab directly (regression for the existing deep-link)", () => {

@@ -24,12 +24,50 @@ const config: Config = {
   				'system-ui',
   				'sans-serif'
   			],
+  			// V2.1 display is Inter, not a serif. "Inter Display" is
+  			// approximated by the negative tracking baked into the
+  			// display-*/heading-* fontSize entries below; --font-display stays
+  			// FIRST so that when the real Inter Display files are added in
+  			// app/layout.tsx this stack picks them up with no edit here (the
+  			// metrics are compatible). The Libre Caslon serif it used to
+  			// resolve to is on the V2 kill list — it read as a craft object,
+  			// and the direction is a precision instrument.
   			display: [
   				'var(--font-display)',
-  				'Libre Caslon Display',
-  				'Georgia',
-  				'serif'
+  				'var(--font-inter)',
+  				'Inter',
+  				'ui-sans-serif',
+  				'system-ui',
+  				'sans-serif'
+  			],
+  			// The data voice: every number, date, handle, token, status label
+  			// and figure readout. --font-geist-mono is not loaded yet (that is
+  			// an app/layout.tsx change, outside this unit); until it is, the
+  			// stack falls through to the platform mono, so `font-mono`'s 120
+  			// existing call sites behave exactly as they do today and upgrade
+  			// the moment the variable exists.
+  			mono: [
+  				'var(--font-geist-mono)',
+  				'ui-monospace',
+  				'SFMono-Regular',
+  				'Menlo',
+  				'monospace'
   			]
+  		},
+  		// ── Type scale (visual spec § Type) ──────────────────────────
+  		// size / line-height / tracking / weight, so a single utility
+  		// carries the whole style. Mono sizes are paired with tabular
+  		// numerals by the existing `.nums` utility in globals.css.
+  		fontSize: {
+  			'display-1': ['clamp(56px, 9vw, 104px)', { lineHeight: '0.94', letterSpacing: '-0.035em', fontWeight: '660' }],
+  			'display-2': ['clamp(34px, 4.5vw, 48px)', { lineHeight: '1.02', letterSpacing: '-0.03em', fontWeight: '650' }],
+  			'heading-1': ['32px', { lineHeight: '1.1', letterSpacing: '-0.025em', fontWeight: '620' }],
+  			'heading-2': ['24px', { lineHeight: '1.2', letterSpacing: '-0.02em', fontWeight: '620' }],
+  			'heading-3': ['18px', { lineHeight: '1.3', letterSpacing: '-0.015em', fontWeight: '600' }],
+  			body: ['14px', { lineHeight: '1.55' }],
+  			'body-sm': ['13px', { lineHeight: '1.5' }],
+  			'mono-data': ['12.5px', { lineHeight: '1.4' }],
+  			micro: ['11px', { lineHeight: '1.4', letterSpacing: '0.08em', fontWeight: '500' }]
   		},
   		colors: {
   			background: 'var(--background)',
@@ -110,9 +148,42 @@ const config: Config = {
   		divideColor: {
   			DEFAULT: 'var(--border)'
   		},
+  		// ── Edge (visual spec § Space, edge, depth) ──────────────────
+  		// "Radius: 0 everywhere; 2px only on elements < 24px tall (tags,
+  		// checkboxes). No pills." Collapsing the whole named scale here is
+  		// the ONLY place that rule can land without editing ~2,700 class
+  		// literals, and reverting it is a four-line revert.
+  		//
+  		// `sm` is left out on purpose: Tailwind's default is already
+  		// 0.125rem = 2px, exactly the small-element exception, so
+  		// `rounded-sm` is the tag/checkbox radius with no override needed.
+  		//
+  		// `full` is ALSO left alone. It is a shape, not a step on the edge
+  		// scale — its 633 call sites are overwhelmingly circles (avatars,
+  		// 7px status dots, icon buttons). Squaring those is a per-component
+  		// decision for the wave that owns them, and the spec's "no pills"
+  		// targets stadium-shaped tags and buttons, which those units replace
+  		// with the bordered 2px tag.
   		borderRadius: {
+  			DEFAULT: 'var(--radius-sm)',
+  			md: 'var(--radius)',
   			lg: 'var(--radius)',
-  			md: 'calc(var(--radius) - 2px)'
+  			xl: 'var(--radius)',
+  			'2xl': 'var(--radius)',
+  			'3xl': 'var(--radius)'
+  		},
+  		// ── Motion (visual spec § Motion) ────────────────────────────
+  		// Two curves, three durations. Motion is an event, never an
+  		// ambience. The values live in globals.css so CSS and utilities
+  		// read the same source.
+  		transitionTimingFunction: {
+  			state: 'var(--ease-state)',
+  			echo: 'var(--ease-echo)'
+  		},
+  		transitionDuration: {
+  			state: 'var(--dur-state)',
+  			reveal: 'var(--dur-reveal)',
+  			echo: 'var(--dur-echo)'
   		},
   		animation: {
   			blob: 'blob 10s infinite',

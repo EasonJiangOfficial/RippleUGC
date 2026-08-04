@@ -14,10 +14,12 @@
  * (`pending`), any existing mapping is still shown (and removable), and a hint
  * explains the live list will appear once the integration finishes.
  *
- * Design system: surface-card table, themed glass-input selects, dark-mode-correct.
+ * Design system: `components/ui/Table` (V2.1 raised frame + hairline rules),
+ * themed glass-input selects, dark-mode-correct.
  */
 
 import { useState } from "react";
+import { Table, type TableColumn } from "@/components/ui/Table";
 import { useToast } from "@/lib/toast-context";
 import {
   messagingCreatorName,
@@ -133,6 +135,39 @@ export function ChannelMappingTable({
     );
   }
 
+  const columns: TableColumn<MessagingCreator>[] = [
+    {
+      key: "creator",
+      header: "Creator",
+      render: (creator) => messagingCreatorName(creator),
+    },
+    {
+      key: "channel",
+      header: "Channel",
+      render: (creator) => {
+        const current = mappingFor(creator.id);
+        const options = optionsFor(creator.id);
+        return (
+          <select
+            aria-label={`Channel for ${messagingCreatorName(creator)}`}
+            data-testid={`channel-select-${creator.id}`}
+            value={current?.channelId ?? NO_CHANNEL}
+            disabled={options.length === 0 || savingId === creator.id}
+            onChange={(e) => handleSelect(creator, e.target.value, options)}
+            className="glass-input w-full max-w-xs px-3 py-2 text-sm disabled:opacity-50"
+          >
+            <option value={NO_CHANNEL}>No channel</option>
+            {options.map((c) => (
+              <option key={c.id} value={c.id}>
+                {platform === "SLACK" ? `#${c.name}` : c.name}
+              </option>
+            ))}
+          </select>
+        );
+      },
+    },
+  ];
+
   return (
     <div className="space-y-2">
       {pending && (
@@ -141,57 +176,12 @@ export function ChannelMappingTable({
           integration finishes connecting. Existing mappings are shown below.
         </p>
       )}
-      <div className="rounded-xl border border-themed overflow-hidden">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-themed bg-black/[0.02] dark:bg-white/[0.03]">
-              <th className="text-left font-medium text-themed-muted px-4 py-2.5">
-                Creator
-              </th>
-              <th className="text-left font-medium text-themed-muted px-4 py-2.5">
-                Channel
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {creators.map((creator) => {
-              const current = mappingFor(creator.id);
-              const options = optionsFor(creator.id);
-              const disabled = options.length === 0;
-              return (
-                <tr
-                  key={creator.id}
-                  data-testid="channel-mapping-row"
-                  className="border-b border-themed last:border-b-0"
-                >
-                  <td className="px-4 py-2.5 text-themed">
-                    {messagingCreatorName(creator)}
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <select
-                      aria-label={`Channel for ${messagingCreatorName(creator)}`}
-                      data-testid={`channel-select-${creator.id}`}
-                      value={current?.channelId ?? NO_CHANNEL}
-                      disabled={disabled || savingId === creator.id}
-                      onChange={(e) =>
-                        handleSelect(creator, e.target.value, options)
-                      }
-                      className="glass-input w-full max-w-xs px-3 py-2 text-sm rounded-lg disabled:opacity-50"
-                    >
-                      <option value={NO_CHANNEL}>No channel</option>
-                      {options.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {platform === "SLACK" ? `#${c.name}` : c.name}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      <Table
+        columns={columns}
+        rows={creators}
+        rowKey={(creator) => creator.id}
+        rowProps={() => ({ "data-testid": "channel-mapping-row" })}
+      />
     </div>
   );
 }

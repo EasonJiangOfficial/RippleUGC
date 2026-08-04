@@ -14,6 +14,7 @@ import { MemberRoadmapView } from "./MemberRoadmapView";
 import { MemberOpportunitiesView } from "./MemberOpportunitiesView";
 import { MemberTodoView } from "./MemberTodoView";
 import { MemberWeeklyGoalsView } from "./MemberWeeklyGoalsView";
+import { Tabs, type TabItem } from "@/components/ui/Tabs";
 
 // The Opportunities tab is only present when the community's opportunitiesEnabled
 // flag is on (SSR-validated in the parent page). It is inserted between Roadmap
@@ -21,13 +22,13 @@ import { MemberWeeklyGoalsView } from "./MemberWeeklyGoalsView";
 // Roadmap MASTER toggle (User.roadmapEnabled) is on. Every other tab is always
 // present.
 type Tab = "members" | "course" | "roadmap" | "opportunities" | "todos" | "weekly-goals";
-const ALL_TABS: { id: Tab; label: string; Icon: typeof Users }[] = [
-  { id: "members", label: "Members", Icon: Users },
-  { id: "course", label: "Course", Icon: GraduationCap },
-  { id: "roadmap", label: "Roadmap", Icon: MapIcon },
-  { id: "opportunities", label: "Opportunities", Icon: Handshake },
-  { id: "todos", label: "To-Dos", Icon: ListChecks },
-  { id: "weekly-goals", label: "Weekly Goals", Icon: Target },
+const ALL_TABS: readonly TabItem<Tab>[] = [
+  { id: "members", label: "Members", icon: Users },
+  { id: "course", label: "Course", icon: GraduationCap },
+  { id: "roadmap", label: "Roadmap", icon: MapIcon },
+  { id: "opportunities", label: "Opportunities", icon: Handshake },
+  { id: "todos", label: "To-Dos", icon: ListChecks },
+  { id: "weekly-goals", label: "Weekly Goals", icon: Target },
 ];
 
 interface CommunityMemberTabsProps {
@@ -93,22 +94,13 @@ export function CommunityMemberTabs({
 
   return (
     <div>
-      <nav className="mb-6 flex gap-1 border-b border-themed overflow-x-auto whitespace-nowrap">
-        {tabs.map(({ id, label, Icon }) => (
-          <button
-            key={id}
-            onClick={() => setTab(id)}
-            className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-medium transition ${
-              tab === id
-                ? "border-[var(--color-primary)] text-themed"
-                : "border-transparent text-themed-muted hover:text-themed"
-            }`}
-          >
-            <Icon className="h-4 w-4" />
-            {label}
-          </button>
-        ))}
-      </nav>
+      <Tabs
+        items={tabs}
+        value={tab}
+        onChange={setTab}
+        label="Community sections"
+        className="mb-6"
+      />
 
       {tab === "members" && <MemberLeaderboardClient communityId={communityId} />}
       {tab === "course" && <MemberCourseView communityId={communityId} />}

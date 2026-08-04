@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Target, ChevronDown, AlertCircle } from "lucide-react";
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
 import { SectionHeader } from "./SectionHeader";
-import { EmptyState } from "./EmptyState";
+import { EmptyState } from "@/components/ui/EmptyState";
 
 interface CampaignOption {
   id: string;

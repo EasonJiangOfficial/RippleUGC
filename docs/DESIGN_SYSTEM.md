@@ -640,11 +640,17 @@ Always include:
 2. Brief copy explaining what will appear
 3. A CTA button guiding to the next action
 
-The Inspiration page uses a reusable `EmptyState` component
-(`components/inspiration/EmptyState.tsx`) that codifies this: a dashed-border
-`surface-secondary` panel, a framed icon (set `pulsing` for an ambient
-"still gathering data" pulse), a title, calm muted copy, and an optional link
-CTA. Copy should read as a deliberate "not yet", never as a broken section.
+The shared `EmptyState` component (`components/ui/EmptyState.tsx` — promoted
+out of `components/inspiration/` in redesign plan unit 0.4; there is no
+re-export shim at the old path) codifies this. Under Ripple V2.1 it is the
+**display surface**, the one poster moment in the workspace: the `--loud`
+near-black fill, the graticule, the signal trace as a static readout band along
+the bottom, a `display-2` headline, body copy on a `.shield` plate, and one
+Klein primary carrying the lifted border. Props: `icon?`, `title`,
+`description`, `action?`, `className?`. The old `pulsing` prop is gone — it was
+a framer-motion `repeat: Infinity` glow, and motion in V2.1 is an event, never
+an ambience. Copy should read as a deliberate "not yet", never as a broken
+section.
 
 ## Section Header Pattern (multi-section pages)
 For pages that stack several sections, give each a distinct identity instead of
