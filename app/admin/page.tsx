@@ -17,6 +17,7 @@ import {
   Gift,
   Crown,
   FileText,
+  Film,
 } from "lucide-react";
 import type {
   AdminStats,
@@ -36,6 +37,7 @@ import AdminInspirationTab from "./components/AdminInspirationTab";
 import AdminPortfolioBuilderTab from "./components/AdminPortfolioBuilderTab";
 import AdminSystemHealthTab from "./components/AdminSystemHealthTab";
 import AdminUltraTab from "./components/AdminUltraTab";
+import AdminEditorsTab from "./components/AdminEditorsTab";
 import { AdminNav, type AdminNavItem } from "./components/AdminNav";
 import { useAdminTab } from "@/lib/hooks/useAdminTab";
 import {
@@ -733,6 +735,7 @@ export default function AdminPage() {
     { id: "inspiration-content", label: "Inspiration", icon: Sparkles },
     { id: "portfolio-builder", label: "Portfolio Builder", icon: LayoutTemplate },
     { id: "ultra-managed", label: "Ultra Managed", icon: Crown },
+    { id: "editors", label: "Editors", icon: Film },
     {
       id: "system-health",
       label: "System Health",
@@ -859,6 +862,8 @@ export default function AdminPage() {
             <AdminPortfolioBuilderTab />
           ) : activeTab === "ultra-managed" ? (
             <AdminUltraTab />
+          ) : activeTab === "editors" ? (
+            <AdminEditorsTab />
           ) : activeTab === "system-health" ? (
             <AdminSystemHealthTab />
           ) : null}

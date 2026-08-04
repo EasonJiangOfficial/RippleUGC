@@ -57,7 +57,12 @@ import {
   type IgTrialReelType,
 } from "@/components/posts/InstagramPostSettings";
 import { launchOAuthWithPopupFallback } from "@/lib/oauth-popup";
-import { deriveCounterView, type UploadLimit } from "@/lib/planner/upload-counter";
+import {
+  deriveCounterView,
+  shouldShowLegacyUploadMeter,
+  type UploadLimit,
+} from "@/lib/planner/upload-counter";
+import { CreditBalanceCard } from "@/components/credits/CreditBalanceCard";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { CreatorEditorRoster } from "@/components/editor/CreatorEditorRoster";
 import { CreatorWorkspaceHub } from "@/components/creator/CreatorWorkspaceHub";
@@ -335,6 +340,10 @@ function CreatePostPageInner() {
   // ─── Plan status state ─────────────────────────────────────────────────────
   const [uploadLimit, setUploadLimit] = useState<UploadLimit | null>(null);
   const [isPro, setIsPro] = useState(false);
+  // Hyper Credits gate (lib/credits/plans.ts `isCreditMeteredPlan`, surfaced
+  // on `getPlanStatus` as `creditMetered`) — PRO/MAX show the credit balance
+  // card instead of the legacy daily-quota pill; LITE/FREE keep the pill.
+  const [creditMetered, setCreditMetered] = useState(false);
   // Drives the READY-subfolder field's fail-closed state: an Ultra folder with
   // no READY subfolder has its imports PAUSED (lib/drive/va-working-hours.ts),
   // so the field is forced open with a warning instead of hidden.
@@ -347,6 +356,7 @@ function CreatePostPageInner() {
         if (data?.uploads) setUploadLimit(data.uploads);
         setIsPro(data?.isPro || data?.trial?.isTrialing || false);
         setIsVaManaged(data?.isVaManaged ?? false);
+        setCreditMetered(Boolean(data?.creditMetered));
       })
       .catch(() => {});
   }, []);
@@ -966,8 +976,11 @@ function CreatePostPageInner() {
           Assign Staff
         </Button>
 
-        {/* Daily upload counter */}
-        {uploadLimit && (() => {
+        {/* Daily upload counter — LITE/FREE only. A credit-metered creator
+            (PRO/MAX) sees the Hyper Credits balance card below the header
+            instead; showing both would put two different "how much can I
+            post" numbers on the same page. */}
+        {shouldShowLegacyUploadMeter(creditMetered, uploadLimit) && (() => {
           const counter = deriveCounterView(uploadLimit);
           return (
             <div className="shrink-0 flex items-center gap-4 bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-5 py-2">
@@ -997,6 +1010,14 @@ function CreatePostPageInner() {
         })()}
         </div>
       </div>
+
+      {/* Hyper Credits balance — owner spec Q6: visible BEFORE composing, not
+          only when Schedule is pressed. Auto Poster is where composing
+          actually happens, so it's the home. Credit-metered (PRO/MAX) only;
+          the card self-gates to nothing for LITE/FREE via its own
+          /api/credits/balance fetch, but we still skip mounting it there so a
+          LITE creator on this page never pays for that request. */}
+      {creditMetered && <CreditBalanceCard className="max-w-md" />}
 
       {/* Assign Staff modal — the editors roster (read-only; editors/VAs are
           assigned by brand/community leaders, not picked here). No creator-

@@ -28,6 +28,10 @@ describe("impersonationViewPlanStatus — full read-only view grant", () => {
     expect(status.plan).toBe("MAX");
   });
 
+  it("is credit-metered — the grant is MAX, and MAX is a Hyper Credits plan", () => {
+    expect(impersonationViewPlanStatus().creditMetered).toBe(true);
+  });
+
   it("is NOT flagged as an admin grant", () => {
     expect(impersonationViewPlanStatus().isAdmin).toBe(false);
   });

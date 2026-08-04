@@ -39,6 +39,7 @@ import {
   Shield,
   Gift,
   Lock,
+  Scissors,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";
@@ -104,6 +105,14 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   // Campaigns nav item is gone (/campaigns redirects into the tab), and the
   // Tools item is retired (/tools redirects to the Accounts tab).
   { name: "Auto Poster", href: "/posts/create", icon: ListVideo },
+  // Edit-request marketplace (owner spec Q12.5) — same footage-to-post
+  // pipeline as Auto Poster, so it sits right next to it. Gated exactly like
+  // Inspiration: `proOnly` maps to `hasProAccess` (PRO/MAX/ADMIN/trialing)
+  // below, which is a superset of the server's real gate
+  // (`isEditRequestEligiblePlan`, PRO/MAX only) — matching the existing
+  // convention that the nav is a fast filter and the page itself
+  // (gate.planEligible) is the authority.
+  { name: "Editing", href: "/editing", icon: Scissors, proOnly: true },
   { name: "Analytics", href: "/dashboard", icon: LayoutDashboard },
   { name: "Inspiration", href: "/inspiration", icon: Sparkles, proOnly: true },
   { name: "Finances", href: "/finances", icon: DollarSign },

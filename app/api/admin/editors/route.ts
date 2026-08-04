@@ -24,6 +24,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
+import { normaliseEmail } from "@/lib/email/outbox";
 import {
   provisionMarketplaceEditor,
   revokeMarketplaceEditor,
@@ -31,12 +32,28 @@ import {
 } from "@/lib/editor/provisioning";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
-const grantSchema = z.object({
-  userId: z.string().min(1).max(255),
-  /** Omit to take the default for `source`. */
-  globalScope: z.boolean().optional(),
-  source: z.enum(["ADMIN_DIRECT", "EDITOR_SIGNUP_APPROVAL"]).default("ADMIN_DIRECT"),
-});
+// Admin picks a target by whichever they have handy — a raw userId, or (the
+// common case, since nobody has a User.id memorized) the email address on the
+// account already created via signup/invite. Exactly one must be present;
+// `resolveTargetUserId` below turns an email into the id the provisioning
+// layer actually wants. Same normalisation as login (`normaliseEmail`), so a
+// case/whitespace variant still resolves to the exact row.
+const grantSchema = z
+  .object({
+    userId: z.string().min(1).max(255).optional(),
+    // .trim() BEFORE .email(): a copy-pasted address routinely carries
+    // leading/trailing whitespace, and zod's .email() format check rejects
+    // whitespace outright — validating the raw untrimmed string would 400 an
+    // admin for exactly the "Editor@Example.com " case normaliseEmail() below
+    // exists to handle.
+    email: z.string().trim().email().optional(),
+    /** Omit to take the default for `source`. */
+    globalScope: z.boolean().optional(),
+    source: z.enum(["ADMIN_DIRECT", "EDITOR_SIGNUP_APPROVAL"]).default("ADMIN_DIRECT"),
+  })
+  .refine((v) => Boolean(v.userId || v.email), {
+    message: "userId or email is required",
+  });
 
 const scopeSchema = z.object({
   userId: z.string().min(1).max(255),
@@ -71,12 +88,24 @@ async function postHandler(req: Request) {
 
   const parsed = grantSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
-    return NextResponse.json({ error: "userId is required" }, { status: 400 });
+    return NextResponse.json({ error: "userId or email is required" }, { status: 400 });
+  }
+
+  let targetUserId = parsed.data.userId;
+  if (!targetUserId) {
+    const target = await prisma.user.findUnique({
+      where: { email: normaliseEmail(parsed.data.email!) },
+      select: { id: true },
+    });
+    if (!target) {
+      return NextResponse.json({ error: "No user with that email." }, { status: 404 });
+    }
+    targetUserId = target.id;
   }
 
   const result = await provisionMarketplaceEditor({
     actorUserId: actorUserId!,
-    targetUserId: parsed.data.userId,
+    targetUserId,
     source: parsed.data.source,
     globalScope: parsed.data.globalScope,
   });

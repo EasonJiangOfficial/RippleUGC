@@ -53,6 +53,24 @@ export function isUnlimitedLimit(limit: number | null | undefined): boolean {
 }
 
 /**
+ * Whether the legacy "Videos today X/10" pill should render at all.
+ *
+ * A credit-metered plan (PRO/MAX — Hyper Credits, see lib/credits/plans.ts
+ * `isCreditMeteredPlan`) posts against a credit balance, not the old daily
+ * quota — `uploads.today/limit` isn't even the gate for them anymore, so
+ * showing this counter next to a credit-metered creator's balance card is a
+ * flat contradiction (two different "how much can I post" numbers on one
+ * page). Only render the legacy meter when the plan is NOT credit-metered
+ * (LITE/FREE) and a limit was actually returned.
+ */
+export function shouldShowLegacyUploadMeter(
+  creditMetered: boolean,
+  uploadLimit: UploadLimit | null,
+): uploadLimit is UploadLimit {
+  return !creditMetered && uploadLimit !== null;
+}
+
+/**
  * Derive everything the counter needs to render from the raw `uploads`
  * payload. Pure — no React, no DOM. Finite-plan behavior (blue → amber at
  * 80% → red at/over the cap, clamped 0–100 bar) is preserved exactly; an

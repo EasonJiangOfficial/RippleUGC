@@ -34,6 +34,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { planForPriceId, stripe } from "@/lib/stripe";
 import { needsTrialDecision } from "@/lib/trial-gate";
+import { isCreditMeteredPlan } from "@/lib/credits/plans";
 
 /**
  * The plan union, now ALIASED to the single canonical definition in
@@ -825,6 +826,12 @@ export async function getPlanStatus(userId: string) {
     isMax,
     isVaManaged,
     isAdmin,
+    // THE gate the UI must read to decide credit-balance vs. legacy daily-quota
+    // display (Hyper Credits, lib/credits/plans.ts) — PRO/MAX only. Computed
+    // here, from the SAME effective `plan` every other field on this object
+    // derives from, so the client never re-derives (and risks drifting from)
+    // the rule.
+    creditMetered: isCreditMeteredPlan(plan),
     trialUser,
     trialDecisionMade: user.trialDecisionMade,
     needsDecision,
@@ -886,6 +893,10 @@ export function impersonationViewPlanStatus() {
     planExpiresAt: null,
     isPro: true,
     isMax: true,
+    // MAX is credit-metered (lib/credits/plans.ts) — kept consistent with the
+    // real getPlanStatus field rather than hand-picking `true`, so a future
+    // change to which plans meter credits can't silently diverge here.
+    creditMetered: isCreditMeteredPlan(plan),
     // A leader "viewing as" a creator is never themselves on the VA fulfilment
     // roster — the view is read-only (middleware blocks non-GET), so failing
     // closed to the unmanaged rendering path (e.g. hiding the Drive READY-folder

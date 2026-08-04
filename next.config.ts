@@ -1,6 +1,16 @@
+import path from "node:path";
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // Pin the Turbopack workspace root to THIS directory. Without this, Next
+  // infers the root from the nearest shared lockfile — which, inside a git
+  // worktree checked out alongside the main repo, is the PARENT repo's
+  // package-lock.json. That makes Turbopack treat every worktree's `next dev`
+  // as the SAME project instance and refuse to start a second one ("Another
+  // next dev server is already running") even on a different port.
+  turbopack: {
+    root: path.join(__dirname),
+  },
   allowedDevOrigins: ["*.ngrok-free.dev"],
   serverExternalPackages: ["sharp", "@resvg/resvg-js"],
   experimental: {
