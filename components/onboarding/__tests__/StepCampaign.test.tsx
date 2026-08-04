@@ -1,14 +1,22 @@
 // @vitest-environment jsdom
 /**
- * Regression coverage for `StepCampaign`'s raw-hex text contrast — the
- * "Join a campaign" tab renders each joinable campaign's monogram avatar
- * with `style={{ backgroundColor: j.color }}` and a hardcoded `text-white`
- * initial (same bug class InviteLandingCard had, fixed in PR #799/#802).
- * A light campaign color (e.g. cream/beige) made that glyph unreadable.
+ * Regression coverage for `StepCampaign`'s joinable-campaign monogram.
  *
- * The fix computes `readableForeground(j.color)` (lib/brand-theme.ts) and
- * applies it as an inline `color`, which — being an inline style — wins
- * over the hardcoded `text-white` Tailwind class.
+ * HISTORY, and why this guard is now INVERTED rather than removed. The row
+ * used to paint the monogram with `style={{ backgroundColor: j.color }}` and
+ * a hardcoded `text-white` initial (same bug class InviteLandingCard had,
+ * fixed in PR #799/#802): a light campaign color (cream/beige) made the glyph
+ * unreadable. That was patched by computing `readableForeground(j.color)` and
+ * applying it as an inline `color`, and these tests pinned that computation.
+ *
+ * The V2.1 restyle (plan unit 6.5) replaced the hand-rolled plate with the
+ * shared `components/ui/Avatar` primitive, which paints the monogram on
+ * design-system tokens and never lets a caller-supplied hex reach the DOM.
+ * The unreadable-glyph bug is now structurally impossible instead of
+ * arithmetically avoided — so the assertion flips from "the computed
+ * foreground is correct" to "no raw campaign hex is painted at all". Deleting
+ * the coverage would have left the regression unguarded; a light-color case is
+ * still exercised below.
  *
  * The "Create your own" tab's preset-color swatch Check icon
  * (`<Check className="text-white" />` over `CAMPAIGN_COLORS`) was audited
@@ -48,44 +56,33 @@ function joinableCampaign(color: string) {
 }
 
 function monogram() {
-  // The monogram avatar renders the campaign's first initial with no
-  // accessible name/role of its own — find it by its rendered text, same
-  // technique as InviteLandingCard.test.tsx.
-  return screen.getByText("A");
+  // `ui/Avatar` renders the campaign's initials (two letters for a
+  // single-word name: "Acme" → "AC") with no accessible name/role of its
+  // own — find it by its rendered text, same technique as
+  // InviteLandingCard.test.tsx.
+  return screen.getByText("AC");
 }
 
-describe("StepCampaign · raw-hex text contrast (joinable-campaign monogram)", () => {
+describe("StepCampaign · joinable-campaign monogram paints no raw campaign hex", () => {
   beforeEach(() => vi.restoreAllMocks());
 
-  it("light campaign color: monogram avatar gets DARK ink, not the hardcoded white", async () => {
-    mockFetch(async () => res(true, { campaigns: [joinableCampaign("#f5f0e6")] }));
-    render(<StepCampaign onCreated={() => {}} />);
+  for (const [label, color] of [
+    ["light campaign color", "#f5f0e6"],
+    ["dark campaign color", "#111111"],
+    ["malformed campaign color", "not-a-color"],
+  ] as const) {
+    it(`${label}: monogram carries no inline background or color`, async () => {
+      mockFetch(async () => res(true, { campaigns: [joinableCampaign(color)] }));
+      render(<StepCampaign onCreated={() => {}} />);
 
-    await waitFor(() => expect(monogram()).toBeTruthy());
-    expect(monogram()).toHaveStyle({
-      backgroundColor: "#f5f0e6",
-      color: "#1a1a1a",
+      await waitFor(() => expect(monogram()).toBeTruthy());
+      // The whole bug class needs a caller-supplied hex on the element. The
+      // Avatar primitive sets neither, so there is nothing to mis-contrast.
+      expect(monogram().style.backgroundColor).toBe("");
+      expect(monogram().style.color).toBe("");
+      expect(monogram().outerHTML).not.toContain(color);
     });
-  });
-
-  it("dark campaign color: monogram avatar gets WHITE text", async () => {
-    mockFetch(async () => res(true, { campaigns: [joinableCampaign("#111111")] }));
-    render(<StepCampaign onCreated={() => {}} />);
-
-    await waitFor(() => expect(monogram()).toBeTruthy());
-    expect(monogram()).toHaveStyle({
-      backgroundColor: "#111111",
-      color: "#ffffff",
-    });
-  });
-
-  it("malformed campaign color: falls back to white text (readableForeground's invalid-hex default)", async () => {
-    mockFetch(async () => res(true, { campaigns: [joinableCampaign("not-a-color")] }));
-    render(<StepCampaign onCreated={() => {}} />);
-
-    await waitFor(() => expect(monogram()).toBeTruthy());
-    expect(monogram()).toHaveStyle({ color: "#ffffff" });
-  });
+  }
 });
 
 describe("StepCampaign · required platforms (owner request 2026-07-22)", () => {

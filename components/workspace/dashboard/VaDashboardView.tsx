@@ -11,7 +11,7 @@ import {
   Users,
 } from "lucide-react";
 import { Spinner } from "@/components/ui/Spinner";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { AssignedPersonGrid } from "@/components/workspace/AssignedPersonGrid";
 import type { WorkspacePeriod } from "@/lib/workspace/period";
 import { WorkspacePeriodTabs } from "./WorkspacePeriodTabs";
@@ -21,6 +21,7 @@ import { WorkspaceActivityFeed } from "./WorkspaceActivityFeed";
 import { WorkspaceQueueBars } from "./WorkspaceQueueBars";
 import { VaShiftCard } from "./VaShiftCard";
 import type { VaDashboardResponse } from "./types";
+import { greeting } from "./format";
 
 const WorkspaceTrendChart = dynamic(
   () =>
@@ -28,7 +29,7 @@ const WorkspaceTrendChart = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="surface-card flex h-[280px] items-center justify-center rounded-2xl">
+      <div className="surface-card flex h-[280px] items-center justify-center">
         <Spinner size="md" />
       </div>
     ),
@@ -48,13 +49,6 @@ interface VaCreator {
   image: string | null;
   accounts: VaAccount[];
   upcomingCount: number;
-}
-
-function greeting(): string {
-  const h = new Date().getHours();
-  if (h < 12) return "Good morning";
-  if (h < 17) return "Good afternoon";
-  return "Good evening";
 }
 
 function formatRate(rate: number | null | undefined): string {
@@ -128,12 +122,8 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
             href: `/va/${c.id}`,
           })),
           todayQueue: [
-            { label: "Done", count: todayDone, colorClass: "bg-emerald-500" },
-            {
-              label: "Remaining",
-              count: Math.max(0, todayTotal - todayDone),
-              colorClass: "bg-amber-500",
-            },
+            { label: "Done", count: todayDone },
+            { label: "Remaining", count: Math.max(0, todayTotal - todayDone) },
           ],
           activity: [],
         };
@@ -162,13 +152,13 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
         label: "Warmups done",
         value: o?.warmupCompleted ?? 0,
         icon: Flame,
-        colorClass: "text-[var(--color-warning)]",
+        tone: "warn" as const,
       },
       {
         label: "Today",
         value: todayTotal > 0 ? `${todayDone}/${todayTotal}` : "—",
         icon: Flame,
-        colorClass: "text-[var(--color-warning)]",
+        tone: "warn" as const,
       },
       { label: "Assigned", value: o?.assignedCreators ?? 0, icon: Users },
       {
@@ -180,7 +170,7 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
         label: "Completion rate",
         value: formatRate(o?.completionRate ?? null),
         icon: Percent,
-        colorClass: "text-emerald-500",
+        tone: "ok" as const,
       },
     ];
   }, [dashboard]);
@@ -196,7 +186,6 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
           email: c.email,
           image: c.image,
           href: `/va/${c.id}`,
-          accentColor: "#f59e0b",
           stats: [
             { label: "connected accounts", value: c.accounts.length, icon: Link2 },
             { label: "upcoming posts", value: c.upcomingCount, icon: CalendarClock },
@@ -220,9 +209,9 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
 
   if (error) {
     return (
-      <GlassCard className="text-center">
-        <p className="text-sm text-[var(--color-danger)]">{error}</p>
-      </GlassCard>
+      <div className="surface-card p-5 text-center">
+        <p className="text-body-sm text-[var(--color-danger)]">{error}</p>
+      </div>
     );
   }
 
@@ -236,17 +225,11 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-themed">
-            {greeting()}, {displayName.split(" ")[0]}
-          </h1>
-          <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
-            Warmup progress and creator assignments for today.
-          </p>
-        </div>
-        <WorkspacePeriodTabs value={period} onChange={setPeriod} />
-      </div>
+      <PageHeader
+        title={`${greeting()}, ${displayName.split(" ")[0]}`}
+        description="Warmup progress and creator assignments for today."
+        actions={<WorkspacePeriodTabs value={period} onChange={setPeriod} />}
+      />
 
       <WorkspaceOverviewTiles tiles={overviewTiles} loading={loading} columns={6} />
 
@@ -256,7 +239,6 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
         <WorkspaceTrendChart
           data={dashboard?.trend ?? []}
           label="Warmups completed"
-          color="#f59e0b"
           loading={loading}
         />
         <WorkspacePersonBreakdown
@@ -279,10 +261,10 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
       </div>
 
       <div>
-        <h2 className="mb-4 text-lg font-semibold text-themed">Your creators</h2>
+        <h2 className="mb-4 text-heading-2 text-themed">Your creators</h2>
         <AssignedPersonGrid
           people={people}
-          emptyIcon={<Users className="h-8 w-8 text-[var(--glass-text-dim)]" />}
+          emptyIcon={<Users className="h-6 w-6" />}
           emptyTitle="No creators assigned yet"
           emptyDescription="Once a creator is assigned to you, they'll show up here."
         />

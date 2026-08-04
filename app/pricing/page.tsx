@@ -2,9 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { GlassCard } from "@/components/ui/GlassCard";
-import { Spinner } from "@/components/ui/Spinner";
 import { Toggle } from "@/components/ui/Toggle";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Check, Crown, Sparkles, ChevronLeft, X, Rocket } from "lucide-react";
 import Link from "next/link";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
@@ -58,14 +57,16 @@ export default function PricingPage() {
     }
   };
 
+  /* ⚠️ This page still SELLS the entry tier — that is a standing owner
+     decision, not an oversight. The landing page stopped advertising it on
+     2026-08-04, but /pricing is the checkout surface and pulling the tier
+     from here is an unmade revenue decision. Restyle it; do not remove it. */
   const cards: Array<{
     tier: Tier;
     key: SoldTier;
     label: string;
     badge: string;
     badgeIcon: typeof Sparkles;
-    accent: string; // tailwind text color
-    btn: string; // tailwind bg
     highlighted: boolean;
   }> = [
     {
@@ -74,8 +75,6 @@ export default function PricingPage() {
       label: "Ripple Lite",
       badge: "Entry",
       badgeIcon: Sparkles,
-      accent: "text-themed-muted",
-      btn: "bg-blue-600 hover:bg-blue-500",
       highlighted: false,
     },
     {
@@ -84,8 +83,6 @@ export default function PricingPage() {
       label: "Creator Pro",
       badge: "Most Popular",
       badgeIcon: Sparkles,
-      accent: "text-blue-500",
-      btn: "bg-blue-600 hover:bg-blue-500",
       highlighted: true,
     },
     {
@@ -94,34 +91,30 @@ export default function PricingPage() {
       label: "Ripple Max",
       badge: "Power Creator",
       badgeIcon: Rocket,
-      accent: "text-blue-500",
-      btn: "bg-blue-600 hover:bg-blue-500",
       highlighted: false,
     },
   ];
 
   return (
-    <div className="min-h-[80vh] flex flex-col items-center animate-in fade-in slide-in-from-bottom-4 duration-500">
+    <div className="min-h-[80vh] flex flex-col items-center">
       <div className="w-full max-w-4xl px-4 py-8">
         <Link
           href="/settings"
-          className="inline-flex items-center gap-1.5 text-sm text-themed-dim hover:text-themed-muted transition-colors mb-8"
+          className="mb-8 inline-flex items-center gap-1.5 text-body-sm text-themed-dim transition-colors duration-state ease-state hover:text-themed"
         >
-          <ChevronLeft className="w-4 h-4" />
+          <ChevronLeft className="w-4 h-4" aria-hidden="true" />
           Settings
         </Link>
 
         <div className="text-center mb-8">
           <div className="flex flex-wrap items-center justify-center gap-2 mb-4">
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-semibold">
-              <Sparkles className="w-3 h-3" />
+            <span className="inline-flex items-center gap-2 border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-1.5 font-mono text-micro uppercase text-[var(--color-success)]">
+              <Sparkles className="w-3 h-3" aria-hidden="true" />
               7-day free trial: full Max access, no card required
-            </div>
+            </span>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-themed">
-            Pick your plan
-          </h1>
-          <p className="mt-2 text-themed-muted">
+          <h1 className="text-heading-1 text-themed">Pick your plan</h1>
+          <p className="mt-2 text-body text-themed-muted">
             Start free on Max for 7 days. Cancel anytime.
           </p>
         </div>
@@ -129,7 +122,7 @@ export default function PricingPage() {
         {/* Billing toggle */}
         <div className="flex items-center justify-center gap-3 mb-8">
           <span
-            className={`text-sm font-medium transition-colors ${
+            className={`text-body-sm font-medium transition-colors duration-state ease-state ${
               interval === "monthly" ? "text-themed" : "text-themed-dim"
             }`}
           >
@@ -142,78 +135,99 @@ export default function PricingPage() {
             tone="blue"
           />
           <span
-            className={`text-sm font-medium transition-colors ${
+            className={`text-body-sm font-medium transition-colors duration-state ease-state ${
               interval === "yearly" ? "text-themed" : "text-themed-dim"
             }`}
           >
             Yearly
-            <span className="ml-1.5 text-xs text-emerald-500 font-semibold">
+            <span className="ml-1.5 font-mono text-micro uppercase text-[var(--color-success)]">
               {ANNUAL_MONTHS_FREE} months free
             </span>
           </span>
         </div>
 
-        {/* Tier cards — Lite + Pro + Max */}
+        {/* Tier cards. Flat raised surfaces on a hairline; the recommended
+            card is the one that takes the Klein frame — selection, per the
+            spec, is the only thing Klein is spent on besides the action. */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
           {cards.map((c) => {
             const price = PRICING[c.key];
             const BadgeIcon = c.badgeIcon;
+            const monthly =
+              interval === "yearly" ? price.yearlyMonthly : price.monthly;
             return (
-              <GlassCard
+              <div
                 key={c.tier}
-                glowColor={c.highlighted ? "primary" : undefined}
-                className={`p-7 relative flex flex-col ${
-                  c.highlighted ? "border-blue-500/30" : "border-blue-500/20"
+                className={`relative flex flex-col bg-[var(--surface)] p-7 ${
+                  c.highlighted
+                    ? "border-2 border-[var(--color-primary)]"
+                    : "border border-[var(--hairline)]"
                 }`}
               >
-                <div className="absolute -top-3.5 left-1/2 -translate-x-1/2">
+                <div className="absolute -top-3 left-1/2 -translate-x-1/2">
                   <span
-                    className={`inline-flex items-center gap-1.5 text-xs font-bold px-4 py-1.5 rounded-full text-white whitespace-nowrap ${
-                      c.highlighted ? "bg-blue-600" : "bg-blue-500"
+                    className={`inline-flex items-center gap-1.5 whitespace-nowrap px-4 py-1.5 font-mono text-micro uppercase ${
+                      c.highlighted
+                        ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)]"
+                        : "border border-[var(--border-strong)] bg-[var(--surface)] text-themed-muted"
                     }`}
                   >
-                    <BadgeIcon className="w-3 h-3" />
+                    <BadgeIcon className="w-3 h-3" aria-hidden="true" />
                     {c.badge}
                   </span>
                 </div>
 
                 <div className="mb-5">
-                  <p className={`text-xs font-semibold uppercase tracking-widest mb-2 ${c.accent}`}>
+                  <p className="mb-2 font-mono text-micro uppercase text-themed-muted">
                     {c.label}
                   </p>
                   <div className="flex items-end gap-1">
-                    <span className="text-4xl font-extrabold text-themed">
-                      {vidsForPrice(interval === "yearly" ? price.yearlyMonthly : price.monthly)}
+                    <span className="nums text-4xl font-extrabold leading-none tracking-tight text-themed">
+                      {vidsForPrice(monthly)}
                     </span>
-                    <span className="text-themed mb-0.5 text-lg font-bold">
-                      UGC videos<span className="text-sm font-medium text-themed-dim"> /mo</span>
+                    <span className="text-heading-3 text-themed">
+                      UGC videos
+                      <span className="text-body-sm font-normal text-themed-dim">
+                        {" "}
+                        /mo
+                      </span>
                     </span>
                   </div>
-                  <p className="text-sm text-themed-dim mt-1">
-                    ${formatPrice(interval === "yearly" ? price.yearlyMonthly : price.monthly)}/mo — the price of{" "}
-                    {vidsForPrice(interval === "yearly" ? price.yearlyMonthly : price.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
+                  <p className="mt-1 text-body-sm text-themed-dim">
+                    <span className="nums">${formatPrice(monthly)}</span>/mo — the
+                    price of <span className="nums">{vidsForPrice(monthly)}</span>{" "}
+                    UGC videos at <span className="nums">${UGC_VIDEO_RATE}</span>{" "}
+                    each
                   </p>
                   {interval === "yearly" ? (
-                    <p className="text-sm text-emerald-500 mt-1">
-                      ${price.yearlyTotal.toLocaleString("en-US")}/year billed annually
+                    <p className="mt-1 text-body-sm text-[var(--color-success)]">
+                      <span className="nums">
+                        ${price.yearlyTotal.toLocaleString("en-US")}
+                      </span>
+                      /year billed annually
                     </p>
                   ) : (
-                    <p className="text-sm text-themed-dim mt-1">Billed monthly</p>
+                    <p className="mt-1 text-body-sm text-themed-dim">
+                      Billed monthly
+                    </p>
                   )}
-                  <PlanEarningsBadge plan={c.key} variant="themed" className="mt-3" />
+                  <PlanEarningsBadge plan={c.key} className="mt-3" />
                 </div>
 
-                <ul className="flex flex-col gap-2.5 text-sm text-themed-muted mb-7 flex-1">
+                <ul className="mb-7 flex flex-1 flex-col gap-2.5 text-body-sm text-themed-muted">
                   {PLAN_FEATURES.map((f) => {
                     const line = tierValue(f, c.key);
                     if (!line) {
                       return (
                         <li
                           key={f.name}
-                          className="flex items-center gap-2.5 text-themed-dim/70"
+                          className="flex items-center gap-2.5 text-themed-dim"
                         >
-                          <X className="w-4 h-4 text-red-400/50 shrink-0" />
-                          <span className="line-through decoration-themed-dim/40">
+                          <X
+                            className="w-4 h-4 shrink-0 text-themed-dim"
+                            aria-hidden="true"
+                          />
+                          <span className="line-through decoration-[var(--hairline)]">
                             {f.name}
                           </span>
                         </li>
@@ -221,35 +235,50 @@ export default function PricingPage() {
                     }
                     return (
                       <li key={f.name} className="flex items-center gap-2.5">
-                        <Check className={`w-4 h-4 shrink-0 ${c.accent}`} />
+                        <Check
+                          className="w-4 h-4 shrink-0 text-[var(--color-success)]"
+                          aria-hidden="true"
+                        />
                         {line}
                       </li>
                     );
                   })}
                 </ul>
 
+                {/* One Klein-filled primary per card; the surrounding grid
+                    reads its hierarchy off the card frame, not three fills. */}
                 <button
                   onClick={() => handleUpgrade(c.tier)}
                   disabled={loading !== null}
-                  className={`w-full py-3.5 rounded-xl text-sm font-semibold text-white disabled:opacity-60 transition-all flex items-center justify-center gap-2 ${c.btn}`}
+                  className={`flex w-full items-center justify-center gap-2 py-3.5 text-body-sm font-semibold transition-colors duration-state ease-state disabled:opacity-60 ${
+                    c.highlighted
+                      ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)] hover:bg-[var(--color-primary-hover)]"
+                      : "border border-[var(--border-strong)] text-themed hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"
+                  }`}
                 >
                   {loading === c.tier ? (
                     <>
-                      <Spinner size="sm" />
+                      <RippleLoader
+                        variant="inline"
+                        hideLabel
+                        color="current"
+                        label="Redirecting to checkout"
+                        size={14}
+                      />
                       Redirecting...
                     </>
                   ) : (
                     <>
                       {c.highlighted ? (
-                        <Crown className="w-4 h-4" />
+                        <Crown className="w-4 h-4" aria-hidden="true" />
                       ) : (
-                        <Rocket className="w-4 h-4" />
+                        <Rocket className="w-4 h-4" aria-hidden="true" />
                       )}
                       Get {c.label}
                     </>
                   )}
                 </button>
-              </GlassCard>
+              </div>
             );
           })}
         </div>
@@ -260,7 +289,7 @@ export default function PricingPage() {
             subscription" (spec Q17), and it grants no access. Describing it as
             a tier with features would advertise something we do not sell and
             do not deliver. */}
-        <p className="text-center text-xs text-themed-dim mt-6 max-w-lg mx-auto">
+        <p className="mx-auto mt-6 max-w-lg text-center text-body-sm text-themed-dim">
           No subscription after your trial? Your account and data are kept, but
           scheduling and posting are paused until you pick a plan.
         </p>

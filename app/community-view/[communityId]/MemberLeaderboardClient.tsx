@@ -15,8 +15,11 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { GlassCard } from "@/components/ui/GlassCard";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { Avatar } from "@/components/ui/Avatar";
+import { StatCard } from "@/components/ui/StatCard";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
 import { motion, AnimatePresence } from "framer-motion";
@@ -49,12 +52,15 @@ const MemberDashboardCharts = dynamic(
   () => import("./charts/MemberDashboardCharts"),
   {
     ssr: false,
+    // STATIC placeholders. `.skeleton-shimmer` is an infinite CSS sweep, and
+    // V2.1 motion is an event, never an ambience (the same call ui/StatCard's
+    // `loading` state makes).
     loading: () => (
-      <div className="space-y-5">
-        <div className="chart-card skeleton-shimmer h-[372px]" />
+      <div className="space-y-5" aria-busy="true" aria-label="Loading charts">
+        <div className="chart-card h-[372px] bg-[var(--surface-secondary)]" />
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {Array.from({ length: 2 }).map((_, i) => (
-            <div key={i} className="chart-card skeleton-shimmer h-[292px]" />
+            <div key={i} className="chart-card h-[292px] bg-[var(--surface-secondary)]" />
           ))}
         </div>
       </div>
@@ -78,89 +84,26 @@ function fmtCadence(perWeek: number): string {
   return `${perWeek.toFixed(1)}/wk`;
 }
 
-const AVATAR_SIZE: Record<8 | 10, string> = {
-  8: "w-8 h-8",
-  10: "w-10 h-10",
-};
-
-function Avatar({
-  name,
-  image,
-  size = 8,
-}: {
-  name: string | null;
-  image: string | null;
-  size?: 8 | 10;
-}) {
-  const dim = AVATAR_SIZE[size];
-  if (image) {
+/**
+ * Rank marker. Medals on 1/2/3 stay — they are CONTENT, the same treatment the
+ * shared `RankedCreatorRows` gives the dashboards. Everything below 3rd is a
+ * mono numeral on a hairline plate: an identifier in the data voice, square,
+ * not a grey bubble.
+ */
+function RankBadge({ rank }: { rank: number }) {
+  if (rank <= 3) {
+    const medal = ["\u{1F947}", "\u{1F948}", "\u{1F949}"][rank - 1];
+    const ordinal = ["1st", "2nd", "3rd"][rank - 1];
     return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
-        src={image}
-        alt={name ?? "Member"}
-        className={`${dim} rounded-full object-cover`}
-      />
+      <span className="w-7 text-center text-lg" title={`${ordinal} place`}>
+        {medal}
+      </span>
     );
   }
   return (
-    <div
-      className={`${dim} rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted`}
-    >
-      {(name ?? "?")[0]?.toUpperCase()}
-    </div>
-  );
-}
-
-function RankBadge({ rank }: { rank: number }) {
-  if (rank === 1)
-    return (
-      <span className="text-lg w-7 text-center" title="1st place">
-        &#x1F947;
-      </span>
-    );
-  if (rank === 2)
-    return (
-      <span className="text-lg w-7 text-center" title="2nd place">
-        &#x1F948;
-      </span>
-    );
-  if (rank === 3)
-    return (
-      <span className="text-lg w-7 text-center" title="3rd place">
-        &#x1F949;
-      </span>
-    );
-  return (
-    <span className="w-7 h-7 rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted">
+    <span className="flex h-7 w-7 shrink-0 items-center justify-center border border-[var(--hairline)] font-mono text-mono-data tabular-nums text-themed-muted">
       {rank}
     </span>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  icon: Icon,
-  color,
-}: {
-  label: string;
-  value: number;
-  icon: typeof Users;
-  color: string;
-}) {
-  return (
-    <div className="surface-secondary rounded-lg p-4 flex items-center gap-3">
-      <div className={`shrink-0 ${color}`}>
-        <Icon className="w-4 h-4" />
-      </div>
-      <div>
-        <p className="text-xs text-themed-dim">{label}</p>
-        <p className="text-xl font-semibold text-themed tabular-nums">
-          {fmtNum(value)}
-        </p>
-      </div>
-    </div>
   );
 }
 
@@ -175,11 +118,13 @@ function MetricChip({
   icon: typeof Eye;
 }) {
   return (
-    <div className="surface-secondary rounded-lg px-3 py-2 flex items-center gap-2 min-w-0">
-      <Icon className="w-3.5 h-3.5 text-themed-dim shrink-0" />
+    <div className="flex min-w-0 items-center gap-2 border border-[var(--hairline)] bg-[var(--surface)] px-3 py-2">
+      <Icon className="h-3.5 w-3.5 shrink-0 text-themed-dim" />
       <div className="min-w-0">
-        <p className="text-[11px] text-themed-dim leading-tight">{label}</p>
-        <p className="text-sm font-semibold text-themed tabular-nums leading-tight">
+        <p className="font-mono text-micro uppercase leading-tight text-themed-muted">
+          {label}
+        </p>
+        <p className="mt-0.5 font-mono text-mono-data font-medium leading-tight tabular-nums text-themed">
           {value}
         </p>
       </div>
@@ -189,8 +134,8 @@ function MetricChip({
 
 function VideoCard({ video }: { video: MemberVideo }) {
   return (
-    <div className="surface-secondary rounded-lg overflow-hidden flex flex-col">
-      <div className="aspect-[9/16] bg-[var(--surface-secondary)] relative">
+    <div className="flex flex-col overflow-hidden border border-[var(--hairline)] bg-[var(--surface)]">
+      <div className="relative aspect-[9/16] bg-[var(--surface-secondary)]">
         <PostThumbnail
           src={video.thumbnailUrl}
           alt={video.caption ?? "Video"}
@@ -201,17 +146,19 @@ function VideoCard({ video }: { video: MemberVideo }) {
             </div>
           }
         />
-        <span className="absolute top-1.5 left-1.5 rounded bg-black/55 px-1.5 py-0.5 text-[10px] font-medium text-white">
+        {/* Sits ON the artwork, so it keeps an opaque plate of its own rather
+            than a token surface — the thumbnail behind it is arbitrary. */}
+        <span className="absolute left-1.5 top-1.5 bg-[var(--loud)] px-1.5 py-0.5 font-mono text-micro uppercase text-[var(--loud-text)]">
           {video.platform}
         </span>
       </div>
-      <div className="p-2 flex items-center justify-between gap-2 text-xs">
-        <span className="flex items-center gap-1 text-themed font-semibold tabular-nums">
-          <Eye className="w-3 h-3 text-themed-dim" />
+      <div className="flex items-center justify-between gap-2 p-2 font-mono text-mono-data tabular-nums">
+        <span className="flex items-center gap-1 font-medium text-themed">
+          <Eye className="h-3 w-3 text-themed-dim" />
           {fmtNum(video.views)}
         </span>
-        <span className="flex items-center gap-1 text-themed-muted tabular-nums">
-          <Heart className="w-3 h-3 text-themed-dim" />
+        <span className="flex items-center gap-1 text-themed-muted">
+          <Heart className="h-3 w-3 text-themed-dim" />
           {fmtPct(video.engagementRate)}
         </span>
       </div>
@@ -228,48 +175,51 @@ function MemberRow({
   expanded: boolean;
   onToggle: () => void;
 }) {
-  const viewerRing = row.isViewer
-    ? "ring-2 ring-[var(--primary)] ring-offset-2 ring-offset-[var(--bg)]"
+  // Selection reads exactly as the spec's table selection does: the `sel` tint
+  // plus a 2px Klein edge inset on the leading side. No ring, no offset plate.
+  const viewerEdge = row.isViewer
+    ? "bg-[var(--sel)] shadow-[inset_2px_0_0_var(--color-primary)]"
     : "";
   return (
-    <div className={`rounded-xl ${viewerRing}`}>
+    <div className={viewerEdge}>
       <button
         type="button"
         onClick={onToggle}
         aria-expanded={expanded}
-        className={`w-full flex items-center gap-3 px-4 py-3 text-left transition-colors ${
-          row.isViewer ? "bg-[var(--primary)]/5" : "hover:bg-[var(--surface)]"
-        } ${expanded ? "rounded-t-xl" : "rounded-xl"}`}
+        className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
       >
         <RankBadge rank={row.rank} />
-        <Avatar name={row.name} image={row.image} size={10} />
-        <div className="flex-1 min-w-0">
+        <Avatar name={row.name} src={row.image} size={40} />
+        <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <p className="text-sm font-semibold text-themed truncate">
+            <p className="truncate text-body-sm font-medium text-themed">
               {row.name ?? "Creator"}
             </p>
             {row.isViewer && (
-              <span className="rounded-full bg-[var(--primary)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+              // Tag variant: 1px current-colour border, 2px radius, transparent
+              // fill — never a filled pill (visual spec § Status).
+              <span className="shrink-0 rounded-sm border border-current px-1.5 py-px font-mono text-micro uppercase text-[var(--link)]">
                 You
               </span>
             )}
           </div>
-          <div className="flex items-center gap-3 text-xs text-themed-dim mt-0.5">
+          <div className="mt-0.5 flex items-center gap-3 text-xs text-themed-dim">
             <span className="flex items-center gap-1">
-              <Video className="w-3 h-3" />
-              {row.videoCount} videos
+              <Video className="h-3 w-3" />
+              <span className="font-mono tabular-nums">{row.videoCount}</span>{" "}
+              videos
             </span>
             {row.platforms.length > 0 && (
-              <span className="truncate">{row.platforms.join(" · ")}</span>
+              <span className="truncate font-mono">{row.platforms.join(" · ")}</span>
             )}
           </div>
         </div>
-        <div className="flex items-center gap-1.5 text-sm font-semibold text-themed shrink-0">
-          <Eye className="w-3.5 h-3.5 text-themed-dim" />
+        <div className="flex shrink-0 items-center gap-1.5 font-mono text-body-sm font-medium tabular-nums text-themed">
+          <Eye className="h-3.5 w-3.5 text-themed-dim" />
           {fmtNum(row.totalViews)}
         </div>
         <ChevronDown
-          className={`w-4 h-4 text-themed-dim transition-transform shrink-0 ${
+          className={`h-4 w-4 shrink-0 text-themed-dim transition-transform duration-state ease-state ${
             expanded ? "rotate-180" : ""
           }`}
         />
@@ -434,7 +384,14 @@ export function MemberLeaderboardClient({
   if (isLoading && !data) {
     return (
       <div className="flex h-[50vh] items-center justify-center">
-        <Spinner size="lg" />
+        <RippleLoader
+          variant="inline"
+          hideLabel
+          color="current"
+          label="Loading community"
+          size={48}
+          className="text-themed-dim"
+        />
       </div>
     );
   }
@@ -446,14 +403,14 @@ export function MemberLeaderboardClient({
   // `!data`, not just `error`.
   if (error && !data) {
     return (
-      <div className="max-w-md mx-auto py-16">
-        <GlassCard className="p-8 text-center space-y-3">
-          <AlertCircle className="w-10 h-10 mx-auto text-red-400" />
-          <p className="text-themed font-semibold">{error}</p>
-          <p className="text-sm text-themed-muted">
+      <div className="mx-auto max-w-md py-16">
+        <div className="space-y-3 border border-[var(--hairline)] bg-[var(--surface)] p-8 text-center">
+          <AlertCircle className="mx-auto h-10 w-10 text-[var(--color-danger)]" />
+          <p className="text-heading-3 text-themed">{error}</p>
+          <p className="text-body-sm text-themed-muted">
             You can only view communities you belong to.
           </p>
-        </GlassCard>
+        </div>
       </div>
     );
   }
@@ -480,55 +437,66 @@ export function MemberLeaderboardClient({
       .toUpperCase() || "?";
 
   return (
-    <div className="space-y-10 animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-6xl mx-auto">
+    <div className="mx-auto max-w-6xl space-y-10">
       {/* Community brand theme (colors only — the sidebar keeps the RIPPLE
           logo, unlike the community-leader login). Scoped to this page's
           lifetime: unmounting on navigation restores the default styling.
           `?? null` tolerates cached/older payloads without the field. */}
       <BrandThemeStyle colors={data.theme ?? null} />
-      {/* Header */}
+      {/* Header. The eyebrow sits ABOVE PageHeader rather than inside it —
+          PageHeader carries title/description/icon/actions only, and a
+          back-link/eyebrow is the page's own business (see its docblock). */}
       <div>
-        <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
+        <p className="mb-2 font-mono text-micro uppercase text-[var(--link)]">
           {analyticsHidden ? "Your standing" : "Community analytics"}
         </p>
-        {/* Leader-uploaded logo beside the org name (mirrors BrandSidebar's
-            brandLogo chip). Absent/failed logo → name-only fallback. */}
-        <div className="flex items-center gap-3">
-          {data.communityLogo ? (
-            <img
-              src={data.communityLogo}
-              alt={`${data.communityName} logo`}
-              className="h-11 w-11 shrink-0 rounded-xl object-contain shadow-sm ring-1 ring-black/5 dark:ring-white/10"
-              onError={(e) => {
-                (e.currentTarget as HTMLImageElement).style.display = "none";
-              }}
-            />
-          ) : (
-            <div
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--primary)] text-lg font-bold text-white shadow-sm ring-1 ring-black/5 dark:ring-white/10"
-              role="img"
-              aria-label={`${data.communityName} logo`}
-            >
-              {communityMonogram}
-            </div>
-          )}
-          <h1 className="text-3xl sm:text-4xl font-bold leading-[1.05] tracking-tight text-themed">
-            {data.communityName}
-          </h1>
-        </div>
-        <p className="mt-1.5 text-sm text-themed-muted">
-          See how you rank against other creators in this community.
-          {data.viewerRank != null && (
+        <PageHeader
+          title={
+            <span className="flex items-center gap-3">
+              {/* Leader-uploaded logo beside the org name (mirrors
+                  BrandSidebar's brandLogo chip). Absent/failed logo → the
+                  generated monogram plate. */}
+              {data.communityLogo ? (
+                <img
+                  src={data.communityLogo}
+                  alt={`${data.communityName} logo`}
+                  className="h-11 w-11 shrink-0 border border-[var(--hairline)] object-contain"
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).style.display = "none";
+                  }}
+                />
+              ) : (
+                <span
+                  className="flex h-11 w-11 shrink-0 items-center justify-center border border-[var(--accent-fill-border)] bg-[var(--accent-fill)] font-mono text-base font-medium text-[var(--accent-fill-label)]"
+                  role="img"
+                  aria-label={`${data.communityName} logo`}
+                >
+                  {communityMonogram}
+                </span>
+              )}
+              <span className="min-w-0">{data.communityName}</span>
+            </span>
+          }
+          description={
             <>
-              {" "}
-              You&rsquo;re{" "}
-              <span className="font-semibold text-themed">
-                #{data.viewerRank}
-              </span>{" "}
-              of {data.totalMembers}.
+              See how you rank against other creators in this community.
+              {data.viewerRank != null && (
+                <>
+                  {" "}
+                  You&rsquo;re{" "}
+                  <span className="font-mono font-medium tabular-nums text-themed">
+                    #{data.viewerRank}
+                  </span>{" "}
+                  of{" "}
+                  <span className="font-mono tabular-nums">
+                    {data.totalMembers}
+                  </span>
+                  .
+                </>
+              )}
             </>
-          )}
-        </p>
+          }
+        />
       </div>
 
       {/* Hero KPI row (Members · Videos · Views — NO earnings). Rich variant when
@@ -540,25 +508,10 @@ export function MemberLeaderboardClient({
         (dashboard ? (
           <MemberHeroKpiRow hero={dashboard.hero} />
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <StatCard
-              label="Members"
-              value={data.totalMembers}
-              icon={Users}
-              color="text-blue-700 dark:text-blue-300"
-            />
-            <StatCard
-              label="Videos"
-              value={data.totalVideos}
-              icon={Video}
-              color="text-blue-500"
-            />
-            <StatCard
-              label="Total Views"
-              value={data.totalViews}
-              icon={Eye}
-              color="text-emerald-500"
-            />
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <StatCard label="Members" value={fmtNum(data.totalMembers)} icon={Users} />
+            <StatCard label="Videos" value={fmtNum(data.totalVideos)} icon={Video} />
+            <StatCard label="Total views" value={fmtNum(data.totalViews)} icon={Eye} />
           </div>
         ))}
 
@@ -571,7 +524,7 @@ export function MemberLeaderboardClient({
       {error && (
         <div
           role="alert"
-          className="flex items-center gap-2 rounded-lg border border-red-400/40 bg-red-500/10 px-4 py-2.5 text-sm text-red-600 dark:text-red-300"
+          className="flex items-center gap-2 border border-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)] px-4 py-2.5 text-body-sm text-[var(--color-danger)]"
         >
           <AlertCircle className="h-4 w-4 shrink-0" />
           <span>
@@ -603,40 +556,37 @@ export function MemberLeaderboardClient({
       {/* Leaderboard — the ranked peer table (every peer's views/cadence/etc).
           Community-wide by nature, so HIDDEN entirely when the owner withheld
           community analytics (the server also sends leaderboard:[] then). */}
-      {!analyticsHidden && (
-      <GlassCard className="p-0 overflow-hidden">
-        <div className="px-5 py-4 border-b border-themed flex items-center gap-2">
-          <Trophy className="w-4 h-4 text-amber-500" />
-          <h2 className="text-sm font-semibold text-themed">
-            Leaderboard, ranked by views
-          </h2>
-        </div>
-
-        {leaderboard.length === 0 ? (
-          <div className="p-12 text-center">
-            <Users className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
-            <p className="text-themed-muted">
-              No members with content yet. You&rsquo;re early.
-            </p>
-          </div>
+      {!analyticsHidden &&
+        (leaderboard.length === 0 ? (
+          <EmptyState
+            icon={Users}
+            title="No members with content yet"
+            description="You're early. As soon as anyone in this community publishes a video, the ranking fills in here."
+          />
         ) : (
-          <div className="divide-y divide-themed p-2 space-y-1">
-            {leaderboard.map((row) => (
-              <MemberRow
-                key={row.creatorId}
-                row={row}
-                expanded={expandedId === row.creatorId}
-                onToggle={() =>
-                  setExpandedId((cur) =>
-                    cur === row.creatorId ? null : row.creatorId,
-                  )
-                }
-              />
-            ))}
+          <div className="overflow-hidden border border-[var(--hairline)] bg-[var(--surface)]">
+            <div className="flex items-center gap-2 border-b border-[var(--border-strong)] px-5 py-3">
+              <Trophy className="h-4 w-4 text-[var(--color-warning)]" />
+              <h2 className="font-mono text-micro uppercase text-themed-muted">
+                Leaderboard, ranked by views
+              </h2>
+            </div>
+            <div className="divide-y divide-[var(--hairline)]">
+              {leaderboard.map((row) => (
+                <MemberRow
+                  key={row.creatorId}
+                  row={row}
+                  expanded={expandedId === row.creatorId}
+                  onToggle={() =>
+                    setExpandedId((cur) =>
+                      cur === row.creatorId ? null : row.creatorId,
+                    )
+                  }
+                />
+              ))}
+            </div>
           </div>
-        )}
-      </GlassCard>
-      )}
+        ))}
     </div>
   );
 }

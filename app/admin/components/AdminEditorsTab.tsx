@@ -186,7 +186,7 @@ export default function AdminEditorsTab() {
         <div
           role="alert"
           className={`px-4 py-3 rounded-xl text-sm font-medium ${
-            banner.startsWith("Error") ? "bg-red-500/20 text-red-400" : "bg-emerald-500/20 text-emerald-400"
+            banner.startsWith("Error") ? "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)]" : "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]"
           }`}
         >
           {banner}
@@ -195,7 +195,7 @@ export default function AdminEditorsTab() {
 
       <Card className="p-5 space-y-4">
         <h2 className="text-lg font-semibold text-themed flex items-center gap-2">
-          <Film className="w-5 h-5 text-blue-500" />
+          <Film className="w-5 h-5 text-[var(--color-primary)]" />
           Add an editor
         </h2>
         <p className="text-sm text-themed-muted -mt-2">
@@ -227,7 +227,7 @@ export default function AdminEditorsTab() {
           <button
             type="submit"
             disabled={submitting || !email.trim()}
-            className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-blue-700 px-4 text-sm font-medium text-white transition-colors hover:bg-blue-600 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg glass-button-primary px-4 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
           >
             {submitting ? (
               <RippleLoader variant="inline" hideLabel color="current" label="Adding" size={14} />
@@ -293,8 +293,8 @@ export default function AdminEditorsTab() {
                         <span
                           className={`rounded-full px-2 py-0.5 text-xs font-medium ${
                             row.active
-                              ? "bg-emerald-500/15 text-emerald-500"
-                              : "bg-zinc-500/15 text-themed-dim"
+                              ? "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]"
+                              : "bg-[var(--surface-secondary)] text-themed-dim"
                           }`}
                         >
                           {row.active ? "Active" : "Revoked"}
@@ -309,7 +309,7 @@ export default function AdminEditorsTab() {
                             type="button"
                             onClick={() => handleRevoke(row)}
                             disabled={rowBusy}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1 text-xs font-medium text-red-500 transition-colors hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1 text-xs font-medium text-[var(--color-danger)] transition-colors hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             <Ban className="h-3 w-3" aria-hidden />
                             Revoke
@@ -427,14 +427,14 @@ function EditorEarningsSection() {
   return (
     <Card className="p-5 space-y-4">
       <h2 className="text-lg font-semibold text-themed flex items-center gap-2">
-        <Wallet className="w-5 h-5 text-blue-500" />
+        <Wallet className="w-5 h-5 text-[var(--color-primary)]" />
         Editor earnings
       </h2>
       <p className="text-sm text-themed-muted -mt-2">
         RECORDED earnings awaiting payout. Money movement stays behind{" "}
         <code>EDITOR_PAYOUT_ENABLED</code> —{" "}
         {payoutsEnabled ? (
-          <span className="font-medium text-emerald-500">currently ON</span>
+          <span className="font-medium text-[var(--color-success)]">currently ON</span>
         ) : (
           <span className="font-medium text-themed-dim">
             currently OFF — every send below will be refused
@@ -448,7 +448,7 @@ function EditorEarningsSection() {
         <div
           role="alert"
           className={`px-4 py-3 rounded-xl text-sm font-medium ${
-            banner.startsWith("Error") ? "bg-red-500/20 text-red-400" : "bg-emerald-500/20 text-emerald-400"
+            banner.startsWith("Error") ? "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)]" : "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]"
           }`}
         >
           {banner}
@@ -562,7 +562,7 @@ function EditorEarningsSection() {
                           <button
                             type="submit"
                             disabled={sendingId === row.id}
-                            className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-blue-700 px-4 text-sm font-medium text-white transition-colors hover:bg-blue-600 disabled:cursor-not-allowed disabled:opacity-50"
+                            className="inline-flex h-10 items-center gap-1.5 rounded-lg glass-button-primary px-4 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             {sendingId === row.id ? (
                               <RippleLoader

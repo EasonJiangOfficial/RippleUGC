@@ -26,18 +26,24 @@ const QUALITY_LABEL: Record<CostDataQuality, string> = {
   unavailable: "N/A",
 };
 
-// text/bg pairs tuned for AA contrast against BOTH --surface (light: near-white,
-// dark: near-black) — solid opaque text colors (not translucent) on a
-// low-alpha tint background, matching the existing badge idiom in
-// AdminCostsTab.tsx (e.g. bg-emerald-500/10 text-emerald-400).
+// V2.1 has ONE accent plus three status hues, so the six qualities can no
+// longer each own a colour (the old scale spent green/teal/blue/amber/purple on
+// what is really a two-axis fact). The axes are now separated:
+//
+//   HUE  = how trustworthy the number is — success / accent / warning.
+//   FORM = exact vs estimate — a FILLED tint is a real measurement, a
+//          1px current-colour OUTLINE (the spec's tag variant) is an estimate.
+//
+// So "Metered" and "Metered est." stay unmistakably different without a second
+// green, and the distinction survives in both themes because it is structural.
+// Every text colour here is an opaque status token, AA-measured on --surface.
+const TAG_OUTLINE = "border border-current";
 const QUALITY_CLASSES: Record<CostDataQuality, string> = {
-  metered: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-  // Teal — visibly distinct from the solid-green "Metered" so an estimate never
-  // reads as an exact figure; AA-legible on both --surface themes.
-  "metered-estimate": "bg-teal-500/10 text-teal-700 dark:text-teal-300",
-  "derived-retained-data": "bg-blue-500/10 text-blue-600 dark:text-blue-400",
-  "snapshot-estimate": "bg-amber-500/10 text-amber-600 dark:text-amber-400",
-  "allocated-estimate": "bg-purple-500/10 text-purple-600 dark:text-purple-400",
+  metered: "bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-[var(--color-success)]",
+  "metered-estimate": `${TAG_OUTLINE} text-[var(--color-success)]`,
+  "derived-retained-data": "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]",
+  "snapshot-estimate": `${TAG_OUTLINE} text-[var(--color-warning)]`,
+  "allocated-estimate": `${TAG_OUTLINE} text-[var(--color-primary)]`,
   unavailable: "bg-[var(--surface-secondary)] text-themed-dim",
 };
 
@@ -54,7 +60,7 @@ const QUALITY_TITLE: Record<CostDataQuality, string> = {
 export function CostQualityBadge({ quality }: { quality: CostDataQuality }) {
   return (
     <span
-      className={`inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none ${QUALITY_CLASSES[quality]}`}
+      className={`inline-flex items-center rounded-sm px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase leading-none ${QUALITY_CLASSES[quality]}`}
       title={QUALITY_TITLE[quality]}
     >
       {QUALITY_LABEL[quality]}

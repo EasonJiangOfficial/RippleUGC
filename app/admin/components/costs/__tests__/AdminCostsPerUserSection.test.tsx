@@ -254,6 +254,6 @@ describe("AdminCostsPerUserSection", () => {
     );
     render(<AdminCostsPerUserSection />);
     await waitFor(() => expect(screen.getByText("-$21.00")).toBeInTheDocument());
-    expect(screen.getByText("-$21.00").className).toContain("text-red-400");
+    expect(screen.getByText("-$21.00").className).toContain("text-[var(--color-danger)]");
   });
 });

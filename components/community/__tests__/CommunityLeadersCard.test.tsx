@@ -2,11 +2,15 @@
 /**
  * Component tests for CommunityLeadersCard — ui-card-overflow hardening.
  *
- * The member row (`flex items-center gap-4`) packs a role pill + role select
- * + trash button (~200px rigid) next to a min-w-0 flex-1 identity block; on
- * narrow widths (this card renders only on /community/team) the rigid
+ * The member row packs a role tag + role select + trash button (~200px
+ * rigid) next to a min-w-0 flex-1 identity block; on narrow widths the rigid
  * cluster could overflow. Locks the CLASS CONTRACT (jsdom cannot measure
  * layout): the member row carries flex-wrap.
+ *
+ * Since redesign unit 4.3 this card serves BOTH team surfaces (the brand page
+ * renders it with org="brand"), so these two guards cover /brand/team as well
+ * — app/brand/team/__tests__/page.test.tsx keeps its own copies to prove the
+ * page passes the org through.
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import {
@@ -73,7 +77,7 @@ describe("CommunityLeadersCard · overflow hardening", () => {
 
     const managerEmail = await screen.findByText("manager@example.com");
     const row = managerEmail.closest(
-      "div.rounded-lg.surface-secondary",
+      "[data-testid='team-member-row']",
     ) as HTMLElement;
     expect(row).toBeTruthy();
     expect(row.className).toMatch(/flex-wrap/);

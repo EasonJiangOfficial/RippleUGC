@@ -14,14 +14,12 @@ import { MessagingIntegrationCard } from "@/components/brand/messaging/Messaging
 export function MessagingSettingsCard() {
   return (
     <GlassCard>
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <Plug className="h-5 w-5 text-indigo-500 dark:text-indigo-400" />
-        <h2 className="text-base font-semibold text-themed">
-          Messaging Integrations
-        </h2>
+      <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">
+        <Plug className="h-5 w-5 text-[var(--color-primary)]" />
+        <h2 className="text-heading-3 text-themed">Messaging Integrations</h2>
       </div>
 
-      <p className="text-sm text-themed-muted mb-4">
+      <p className="mb-4 text-body text-themed-muted">
         Connect Discord or Slack to review held posts where your team already
         works. Map each creator to the channel their posts should be sent to.
         Every creator&apos;s posts stay in their own channel.

@@ -68,9 +68,15 @@ export function WorkspaceAssigneeNav({
 
   return (
     <div className="space-y-1">
+      {/* ⚠️ The type-scale utility (`text-micro`, `text-body-sm`, …) is set on a
+          plain-literal className, NEVER inside the same `cn()` call as a colour
+          class. `cn` is twMerge, which is not configured with this project's
+          custom `fontSize` scale, so it reads `text-micro` as a COLOUR and a
+          later `text-themed-muted` deletes it outright. See the unit report —
+          the root fix belongs in `lib/utils.ts`. */}
       <div
         className={cn(
-          "flex items-center gap-x-2.5 rounded-lg px-2.5 py-1.5 text-sm font-medium",
+          "flex items-center gap-x-2.5 px-2.5 py-1.5",
           sectionActive ? "text-themed" : "text-themed-muted",
         )}
       >
@@ -81,14 +87,17 @@ export function WorkspaceAssigneeNav({
           )}
           aria-hidden="true"
         />
-        <span>{sectionLabel}</span>
+        <span className="font-mono text-micro uppercase">{sectionLabel}</span>
       </div>
 
-      <div className="ml-3 space-y-0.5 border-l border-themed pl-2">
+      {/* The tree spine is a hairline — decorative structure, not an edge a
+          user has to find. Selection is what carries weight: the `sel` tint
+          plus a 2px Klein inset edge, per the spec's selection idiom. */}
+      <div className="ml-3 border-l border-[var(--hairline)] pl-2">
         {assignees === null ? (
-          <p className="px-2 py-1 text-xs text-themed-dim">Loading…</p>
+          <p className="px-2 py-1 text-body-sm text-themed-dim">Loading…</p>
         ) : assignees.length === 0 ? (
-          <p className="px-2 py-1 text-xs text-themed-dim">None assigned</p>
+          <p className="px-2 py-1 text-body-sm text-themed-dim">None assigned</p>
         ) : (
           assignees.map((row) => {
             const href = hrefFor(row.id);
@@ -101,14 +110,14 @@ export function WorkspaceAssigneeNav({
                 onClick={onNavigate}
                 aria-current={isActive ? "page" : undefined}
                 className={cn(
-                  "block truncate rounded-md px-2 py-1 text-xs font-medium transition-colors",
+                  "block truncate px-2 py-1 transition-colors duration-state ease-state",
                   isActive
-                    ? "bg-blue-500/10 text-blue-700 dark:text-blue-300"
+                    ? "bg-[var(--sel)] font-medium text-[var(--link)] shadow-[inset_2px_0_0_var(--color-primary)]"
                     : "text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed",
                 )}
                 title={labelFor(row)}
               >
-                {labelFor(row)}
+                <span className="text-body-sm">{labelFor(row)}</span>
               </Link>
             );
           })

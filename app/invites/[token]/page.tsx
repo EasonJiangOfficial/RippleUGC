@@ -3,16 +3,11 @@
 import { useEffect, useState, use } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { motion } from "framer-motion";
-import { GlassCard } from "@/components/ui/GlassCard";
-import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
-import {
-  AlertCircle,
-  CheckCircle2,
-  Clock,
-} from "lucide-react";
+import { AlertCircle, CheckCircle2, Clock } from "lucide-react";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { InviteLandingCard } from "@/components/invites/InviteLandingCard";
+import { InviteShell, InviteLoading } from "@/components/invites/InviteShell";
 import {
   stashPendingInviteToken,
   clearPendingInvite,
@@ -114,128 +109,100 @@ export default function InviteLandingPage({
     }
   };
 
-
   if (loading || authStatus === "loading") {
-    return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
-        <GlassCard variant="glass" className="max-w-md w-full text-center">
-          <div className="animate-pulse text-themed-muted">Loading invite…</div>
-        </GlassCard>
-      </div>
-    );
+    return <InviteLoading />;
   }
 
   if (loadError || !invite) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
-        <GlassCard variant="glass" className="max-w-md w-full text-center">
-          <AlertCircle className="w-12 h-12 text-red-500 mx-auto mb-4" />
-          <h1 className="text-2xl font-bold text-themed mb-2">Invite not found</h1>
-          <p className="text-themed-muted mb-6">
-            {loadError ?? "This invite link is invalid or has been cancelled."}
-          </p>
-          <Button onClick={() => router.push("/")} variant="secondary">
-            Go to RippleUGC
-          </Button>
-        </GlassCard>
-      </div>
+      <InviteShell>
+        <EmptyState
+          icon={AlertCircle}
+          title="Invite not found"
+          description={
+            loadError ?? "This invite link is invalid or has been cancelled."
+          }
+          action={{ label: "Go to RippleUGC", href: "/" }}
+        />
+      </InviteShell>
     );
   }
 
   if (invite.expired || invite.status === "EXPIRED") {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
-        <GlassCard variant="glass" className="max-w-md w-full text-center">
-          <Clock className="w-12 h-12 text-yellow-500 mx-auto mb-4" />
-          <h1 className="text-2xl font-bold text-themed mb-2">Invite expired</h1>
-          <p className="text-themed-muted mb-6">
-            This invite has expired. Ask {invite.brand.brandName} to send a new
-            one, or paste their invite code on the Campaigns page.
-          </p>
-          <Button onClick={() => router.push("/campaigns")} variant="secondary">
-            Go to Campaigns
-          </Button>
-        </GlassCard>
-      </div>
+      <InviteShell>
+        <EmptyState
+          icon={Clock}
+          title="Invite expired"
+          description={`This invite has expired. Ask ${invite.brand.brandName} to send a new one, or paste their invite code on the Campaigns page.`}
+          action={{ label: "Go to Campaigns", href: "/campaigns" }}
+        />
+      </InviteShell>
     );
   }
 
   if (invite.status === "ACCEPTED") {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
-        <GlassCard variant="glass" className="max-w-md w-full text-center">
-          <CheckCircle2 className="w-12 h-12 text-green-500 mx-auto mb-4" />
-          <h1 className="text-2xl font-bold text-themed mb-2">
-            Already accepted
-          </h1>
-          <p className="text-themed-muted mb-6">
-            This invite has already been used.
-          </p>
-          <Button onClick={() => router.push("/campaigns")}>
-            Go to Campaigns
-          </Button>
-        </GlassCard>
-      </div>
+      <InviteShell>
+        <EmptyState
+          icon={CheckCircle2}
+          title="Already accepted"
+          description="This invite has already been used."
+          action={{ label: "Go to Campaigns", href: "/campaigns" }}
+        />
+      </InviteShell>
     );
   }
 
   if (invite.status === "CANCELLED") {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
-        <GlassCard variant="glass" className="max-w-md w-full text-center">
-          <AlertCircle className="w-12 h-12 text-red-500 mx-auto mb-4" />
-          <h1 className="text-2xl font-bold text-themed mb-2">Invite cancelled</h1>
-          <p className="text-themed-muted mb-6">
-            {invite.brand.brandName} cancelled this invite.
-          </p>
-          <Button onClick={() => router.push("/")} variant="secondary">
-            Go to RippleUGC
-          </Button>
-        </GlassCard>
-      </div>
+      <InviteShell>
+        <EmptyState
+          icon={AlertCircle}
+          title="Invite cancelled"
+          description={`${invite.brand.brandName} cancelled this invite.`}
+          action={{ label: "Go to RippleUGC", href: "/" }}
+        />
+      </InviteShell>
     );
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ type: "spring", stiffness: 200, damping: 22 }}
-        className="w-full max-w-md"
-      >
-        <InviteLandingCard
-          brand={invite.brand}
-          campaign={{
-            paymentPerVideo: invite.campaign?.paymentPerVideo ?? null,
-          }}
-          authStatus={authStatus}
-          isBrand={isBrand}
-          primaryLabel="Accept invite"
-          primaryLoading={accepting}
-          onPrimaryAction={handleAccept}
-          loginHref={`/login?callbackUrl=${encodeURIComponent(`/invites/${token}`)}`}
-          registerHref={`/register?inviteToken=${encodeURIComponent(token)}`}
-          registerLabel="Create a creator account"
-          footer={
-            <>
-              {authStatus === "unauthenticated" && (
-                <p className="text-xs text-themed-dim pt-2">
-                  Invited as <span className="text-themed-muted">{invite.email}</span>
-                </p>
-              )}
-              <p className="text-xs text-themed-dim mt-6">
-                Expires{" "}
-                {new Date(invite.expiresAt).toLocaleDateString("en-US", {
-                  month: "short",
-                  day: "numeric",
-                  year: "numeric",
-                })}
+    <InviteShell>
+      <InviteLandingCard
+        brand={invite.brand}
+        campaign={{
+          paymentPerVideo: invite.campaign?.paymentPerVideo ?? null,
+        }}
+        authStatus={authStatus}
+        isBrand={isBrand}
+        primaryLabel="Accept invite"
+        primaryLoading={accepting}
+        onPrimaryAction={handleAccept}
+        loginHref={`/login?callbackUrl=${encodeURIComponent(`/invites/${token}`)}`}
+        registerHref={`/register?inviteToken=${encodeURIComponent(token)}`}
+        registerLabel="Create a creator account"
+        footer={
+          <>
+            {authStatus === "unauthenticated" && (
+              <p className="pt-3 text-body-sm text-themed-dim">
+                Invited as{" "}
+                <span className="font-mono text-themed-muted">
+                  {invite.email}
+                </span>
               </p>
-            </>
-          }
-        />
-      </motion.div>
-    </div>
+            )}
+            <p className="mt-6 font-mono text-micro uppercase text-themed-dim">
+              Expires{" "}
+              {new Date(invite.expiresAt).toLocaleDateString("en-US", {
+                month: "short",
+                day: "numeric",
+                year: "numeric",
+              })}
+            </p>
+          </>
+        }
+      />
+    </InviteShell>
   );
 }

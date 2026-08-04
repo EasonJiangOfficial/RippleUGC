@@ -5,10 +5,16 @@
  * each org editor's queue depth and avg edit time. MONEY-FREE.
  *
  * Editors are assigned by leaders; creators do NOT pick their editor here.
+ *
+ * V2.1 (Signal · Grid · Klein): a flat `surface-card` per org with a hairline
+ * rule under its head, `ui/Avatar` for the identity plate (this file held one
+ * of the eleven verbatim copies of `initials()` that primitive replaced), and
+ * every figure — queue depth, "yours", avg edit time — in the mono data voice
+ * with tabular numerals so the column stays aligned row to row.
  */
 import { useCallback, useEffect, useState } from "react";
 import { Clock, Film, Scissors } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Avatar } from "@/components/ui/Avatar";
 import { formatDurationMs } from "@/components/workspace/dashboard/format";
 
 interface EditorRow {
@@ -25,13 +31,6 @@ interface OrgRoster {
   orgId: string;
   orgName: string | null;
   editors: EditorRow[];
-}
-
-function initials(name: string | null, email: string): string {
-  const base = (name ?? email).trim();
-  const parts = base.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-  return base.slice(0, 2).toUpperCase();
 }
 
 export function CreatorEditorRoster() {
@@ -64,20 +63,18 @@ export function CreatorEditorRoster() {
   return (
     <div className="space-y-4">
       {orgs.map((org) => (
-        <GlassCard key={org.orgId}>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-themed pb-4">
+        <section key={org.orgId} className="surface-card p-6">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--hairline)] pb-4">
             <div className="flex items-center gap-2.5">
-              <Scissors className="h-5 w-5 text-[var(--color-primary)]" />
+              <Scissors className="h-5 w-5 text-[var(--color-primary)]" aria-hidden="true" />
               <div>
-                <h2 className="text-base font-semibold text-themed">
-                  Your editors
-                </h2>
+                <h2 className="text-heading-3 text-themed">Your editors</h2>
                 {org.orgName ? (
-                  <p className="text-xs text-themed-muted">{org.orgName}</p>
+                  <p className="text-body-sm text-themed-muted">{org.orgName}</p>
                 ) : null}
               </div>
             </div>
-            <p className="text-xs text-themed-muted">
+            <p className="font-mono text-micro uppercase text-themed-muted">
               Queue + avg edit time (30d)
             </p>
           </div>
@@ -88,35 +85,36 @@ export function CreatorEditorRoster() {
               return (
                 <li
                   key={editor.userId}
-                  className="flex flex-wrap items-center gap-3 rounded-xl border border-themed surface-secondary px-3 py-3"
+                  className="surface-secondary flex flex-wrap items-center gap-3 border border-[var(--hairline)] px-3 py-3"
                 >
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--surface-secondary)] text-xs font-semibold text-themed">
-                    {initials(editor.name, editor.email)}
-                  </div>
+                  <Avatar name={editor.name} fallback={editor.email} size={40} />
 
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="truncate text-sm font-medium text-themed">
+                      <span className="truncate text-body-sm font-medium text-themed">
                         {label}
                       </span>
                       {editor.assignedToYou ? (
-                        <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                        // Tag, not a filled pill. Day ok #077453 5.30:1 /
+                        // Night #3FCFA4 10.12:1 — both above 4.5:1.
+                        <span className="inline-flex items-center rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase text-[var(--color-success)]">
                           Assigned to you
                         </span>
                       ) : null}
                     </div>
-                    <div className="mt-1 flex flex-wrap gap-3 text-xs text-themed-muted">
-                      <span className="inline-flex items-center gap-1 tabular-nums">
-                        <Film className="h-3.5 w-3.5" />
+                    <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 font-mono text-micro uppercase text-themed-muted">
+                      <span className="inline-flex items-center gap-1.5 tabular-nums">
+                        <Film className="h-3.5 w-3.5" aria-hidden="true" />
                         {editor.pendingEdits} in queue
                       </span>
                       {editor.yourPendingEdits > 0 ? (
-                        <span className="inline-flex items-center gap-1 tabular-nums text-amber-600 dark:text-amber-400">
+                        // Day warn #8A5A00 5.43:1 / Night #E2C14B 11.34:1.
+                        <span className="inline-flex items-center gap-1.5 tabular-nums text-[var(--color-warning)]">
                           {editor.yourPendingEdits} yours
                         </span>
                       ) : null}
-                      <span className="inline-flex items-center gap-1 tabular-nums">
-                        <Clock className="h-3.5 w-3.5" />
+                      <span className="inline-flex items-center gap-1.5 tabular-nums">
+                        <Clock className="h-3.5 w-3.5" aria-hidden="true" />
                         {formatDurationMs(editor.avgEditMs)} avg
                       </span>
                     </div>
@@ -125,7 +123,7 @@ export function CreatorEditorRoster() {
               );
             })}
           </ul>
-        </GlassCard>
+        </section>
       ))}
     </div>
   );

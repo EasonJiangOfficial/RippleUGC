@@ -4,11 +4,14 @@
  * VaRunsheetList — the DEFAULT /va/today view: one chronological list of the
  * VA's scheduled posts across ALL assigned creators (ultra-workflow-v2.md §3
  * Phase 2 / §4a). Each post shows an actionable WARMUP (PRE) + ENGAGE (POST)
- * task and the informational auto-publish moment. Lunch divider + red
- * tight-spacing badge (< VA_MIN_GAP between two posts' warmups).
+ * task and the informational auto-publish moment. Lunch divider + a
+ * tight-spacing tag (< VA_MIN_GAP between two posts' warmups).
+ *
+ * V2.1: flat cards on hairlines, radius 0, no shadow. The campaign swatch is a
+ * 7px SQUARE (the spec's status mark) — `rounded-full` there meant "swatch",
+ * not "circle". Every handle, profile name, region and time is mono data.
  */
 import { AlertTriangle, Clock, Globe, MonitorSmartphone, Utensils } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
 import { InstagramIcon, TikTokIcon } from "@/components/ui/PlatformIcon";
 import { RunsheetTaskRow } from "@/components/va/RunsheetTaskRow";
 import type { RunsheetRow, VaRunsheet } from "@/lib/va/runsheet";
@@ -90,11 +93,13 @@ export function VaRunsheetList({
             dividers.push(
               <div
                 key={`lunch-${i}`}
-                className="flex items-center gap-2 py-1 text-xs text-[var(--glass-text-dim)]"
+                className="flex items-center gap-2 py-1 font-mono text-micro uppercase text-themed-dim"
               >
                 <Utensils className="h-3.5 w-3.5" />
-                <span>Lunch {fmtTime(l.start, tz)}–{fmtTime(l.end, tz)}</span>
-                <span className="ml-1 h-px flex-1 bg-[var(--glass-border)]" />
+                <span className="tabular-nums">
+                  Lunch {fmtTime(l.start, tz)}–{fmtTime(l.end, tz)}
+                </span>
+                <span className="ml-1 h-px flex-1 bg-[var(--hairline)]" />
               </div>,
             );
           }
@@ -103,30 +108,34 @@ export function VaRunsheetList({
         return (
           <div key={g.postId}>
             {dividers}
-            <GlassCard id={`task-${g.postId}`} className="space-y-2 scroll-mt-20">
+            <div
+              id={`task-${g.postId}`}
+              className="surface-card scroll-mt-20 space-y-2 p-5"
+            >
               <div className="flex flex-wrap items-center gap-2">
                 <span
-                  className="h-2.5 w-2.5 rounded-full"
+                  className="h-[7px] w-[7px] shrink-0"
                   style={{ backgroundColor: g.head.campaign.color }}
+                  aria-hidden="true"
                 />
-                <span className="text-sm font-semibold text-themed">
+                <span className="text-body-sm font-medium text-themed">
                   {g.head.creator.name ?? "Creator"}
                 </span>
-                <span className="text-xs text-[var(--glass-text-muted)]">
+                <span className="text-body-sm text-themed-muted">
                   {g.head.campaign.brandName ?? g.head.campaign.name}
                 </span>
                 {g.tightSpacing && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--color-danger)]/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--color-danger)]">
+                  <span className="inline-flex items-center gap-1 rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase text-[var(--color-danger)]">
                     <AlertTriangle className="h-3 w-3" />
                     Tight spacing
                   </span>
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--glass-text-muted)]">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-mono-data text-themed-muted">
                 <span className="inline-flex items-center gap-1">
                   <MonitorSmartphone className="h-3.5 w-3.5" />
-                  <span className="font-medium text-[var(--color-primary)]">
+                  <span className="font-medium text-themed">
                     {g.head.chromeProfileName}
                   </span>
                 </span>
@@ -146,18 +155,18 @@ export function VaRunsheetList({
               {g.pre && (
                 <RunsheetTaskRow task={g.pre} label="Warm up" timezone={tz} onChanged={onChanged} />
               )}
-              <div className="flex items-center gap-2 rounded-lg bg-[var(--surface)] px-3 py-2 text-xs text-[var(--glass-text-muted)]">
+              {/* Informational — the auto-publish moment. No action, so no
+                  border weight: a hairline strip inside the card. */}
+              <div className="flex items-center gap-2 border border-[var(--hairline)] px-3 py-2 font-mono text-micro uppercase text-themed-muted">
                 <Clock className="h-3.5 w-3.5" />
                 <span>Post</span>
                 <span className="tabular-nums">{fmtTime(g.scheduledAt, tz)}</span>
-                <span className="ml-auto text-[10px] uppercase tracking-wide">
-                  Auto
-                </span>
+                <span className="ml-auto text-themed-dim">Auto</span>
               </div>
               {g.engage && (
                 <RunsheetTaskRow task={g.engage} label="Engage" timezone={tz} onChanged={onChanged} />
               )}
-            </GlassCard>
+            </div>
           </div>
         );
       })}

@@ -74,9 +74,9 @@ export function MemberHeroKpiRow({ hero }: MemberHeroKpiRowProps) {
           card.delta.deltaPct === null
             ? "text-themed-dim"
             : isUp
-              ? "text-emerald-600 dark:text-emerald-400"
+              ? "text-[var(--chart-positive)]"
               : isDown
-                ? "text-rose-600 dark:text-rose-400"
+                ? "text-[var(--chart-negative)]"
                 : "text-themed-dim";
 
         return (
@@ -91,37 +91,32 @@ export function MemberHeroKpiRow({ hero }: MemberHeroKpiRowProps) {
             }}
             className="chart-card relative flex flex-col overflow-hidden p-5 sm:p-6"
           >
-            {/* Accent hairline + soft corner glow for hierarchy. */}
+            {/* Depth is STRUCTURAL in V2.1: a 3px inset accent rule, and
+                nothing else. The blurred corner glow this used to carry was an
+                atmospheric drop-shadow by another name — killed by the spec
+                ("no blurs, no offset plates"). */}
             <span
               aria-hidden
               className="absolute inset-x-0 top-0 h-[3px]"
               style={{ background: card.accent }}
             />
-            <span
-              aria-hidden
-              className="pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full opacity-[0.10] blur-2xl"
-              style={{ background: card.accent }}
-            />
 
             <div className="flex items-start justify-between">
-              {/* Eyebrow label */}
-              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
+              {/* Eyebrow label — micro mono caps, the system's label voice. */}
+              <p className="font-mono text-micro uppercase text-themed-muted">
                 {card.label}
               </p>
               <span
                 aria-hidden
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-                style={{
-                  background: `color-mix(in srgb, ${card.accent} 14%, transparent)`,
-                  color: card.accent,
-                }}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center"
+                style={{ color: card.accent }}
               >
                 <Icon className="h-[18px] w-[18px]" />
               </span>
             </div>
 
-            {/* The focal number — large, heavy, tabular. */}
-            <p className="nums mt-3 text-[40px] font-bold leading-none tracking-tight text-themed">
+            {/* The focal number — large, tabular, in the mono data voice. */}
+            <p className="nums mt-3 font-mono text-[40px] font-semibold leading-none tracking-tight text-themed">
               {card.value}
             </p>
 
@@ -131,7 +126,7 @@ export function MemberHeroKpiRow({ hero }: MemberHeroKpiRowProps) {
                 direction={card.delta.direction}
                 deltaPct={card.delta.deltaPct}
               />
-              <span className={`text-[11px] font-medium ${deltaTone}`}>
+              <span className={`font-mono text-micro uppercase ${deltaTone}`}>
                 {card.delta.deltaPct === null
                   ? "new this period"
                   : "vs. prior 30 days"}

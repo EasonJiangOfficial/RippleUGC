@@ -4,15 +4,17 @@
  * /va/today — the VA's posting RUNSHEET, promoted to the VA home
  * (ultra-workflow-v2.md §3 Phase 2 / §4a). A List (default) ↔ Agenda toggle
  * over the SAME per-post warmup tasks, a "next task up" hero with countdown,
- * lunch divider, and a red tight-spacing badge.
+ * lunch divider, and a tight-spacing badge.
  *
  * Data: GET /api/va/today (assignment-scoped server-side; MONEY-FREE). Claim /
  * done mutate via the RunsheetTaskRow → /api/va/warmup-task/[id]/{claim,complete}.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CalendarDays, Flame, List as ListIcon } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Flame } from "lucide-react";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { Spinner } from "@/components/ui/Spinner";
+import { Tabs, type TabItem } from "@/components/ui/Tabs";
 import { VaRunsheetHero } from "@/components/va/VaRunsheetHero";
 import { VaRunsheetList } from "@/components/va/VaRunsheetList";
 import { VaRunsheetAgenda } from "@/components/va/VaRunsheetAgenda";
@@ -20,6 +22,11 @@ import { VaCalendarSubscribeCard } from "@/components/va/VaCalendarSubscribeCard
 import type { RunsheetRow, VaRunsheet } from "@/lib/va/runsheet";
 
 type View = "list" | "agenda";
+
+const VIEWS: readonly TabItem<View>[] = [
+  { id: "list", label: "List" },
+  { id: "agenda", label: "Agenda" },
+];
 
 function nextPendingTask(runsheet: VaRunsheet): RunsheetRow | null {
   const pending = runsheet.rows
@@ -58,9 +65,9 @@ export default function VaTodayPage() {
 
   if (error) {
     return (
-      <GlassCard className="text-center">
-        <p className="text-sm text-[var(--color-danger)]">{error}</p>
-      </GlassCard>
+      <div className="surface-card p-5 text-center">
+        <p className="text-body-sm text-[var(--color-danger)]">{error}</p>
+      </div>
     );
   }
 
@@ -76,40 +83,21 @@ export default function VaTodayPage() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="flex items-center gap-2 text-2xl font-bold text-themed">
-          <Flame className="h-6 w-6 text-[var(--color-warning)]" />
-          Today&apos;s runsheet
-        </h1>
-        {hasTasks && (
-          <div className="inline-flex overflow-hidden rounded-lg border border-[var(--glass-border)]">
-            <button
-              type="button"
-              onClick={() => setView("list")}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors ${
-                view === "list"
-                  ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
-                  : "text-[var(--glass-text-muted)] hover:text-themed"
-              }`}
-            >
-              <ListIcon className="h-3.5 w-3.5" />
-              List
-            </button>
-            <button
-              type="button"
-              onClick={() => setView("agenda")}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors ${
-                view === "agenda"
-                  ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
-                  : "text-[var(--glass-text-muted)] hover:text-themed"
-              }`}
-            >
-              <CalendarDays className="h-3.5 w-3.5" />
-              Agenda
-            </button>
-          </div>
-        )}
-      </div>
+      <PageHeader
+        icon={Flame}
+        title="Today's runsheet"
+        actions={
+          hasTasks ? (
+            <Tabs
+              items={VIEWS}
+              value={view}
+              onChange={setView}
+              variant="segmented"
+              label="Runsheet view"
+            />
+          ) : undefined
+        }
+      />
 
       {hasTasks ? (
         <>
@@ -121,18 +109,11 @@ export default function VaTodayPage() {
           )}
         </>
       ) : (
-        <GlassCard className="flex flex-col items-center gap-3 py-12 text-center">
-          <Flame className="h-8 w-8 text-[var(--glass-text-dim)]" />
-          <div>
-            <p className="text-base font-semibold text-themed">
-              Nothing scheduled today
-            </p>
-            <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
-              Once a brand-approved video takes a posting slot, its warmup tasks
-              show up here with the exact profile to open.
-            </p>
-          </div>
-        </GlassCard>
+        <EmptyState
+          icon={Flame}
+          title="Nothing scheduled today"
+          description="Once a brand-approved video takes a posting slot, its warmup tasks show up here with the exact profile to open."
+        />
       )}
 
       <VaCalendarSubscribeCard />

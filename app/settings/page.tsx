@@ -40,6 +40,7 @@
  */
 import { useSession } from "next-auth/react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { CreatorSettingsSections } from "@/components/settings/CreatorSettingsSections";
 import { BrandSettingsSections } from "@/components/settings/BrandSettingsSections";
 import { CommunitySettingsSections } from "@/components/settings/CommunitySettingsSections";
@@ -108,13 +109,11 @@ export default function SettingsPage() {
   const showCreatorAccountCard = role === "BRAND" && user?.isCreatorEnabled === true;
 
   return (
-    <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-3xl">
-      <div>
-        <h1 className="text-2xl font-bold text-themed">Settings</h1>
-        <p className="mt-2 text-themed-muted">
-          Manage your account and workspace settings.
-        </p>
-      </div>
+    <div className="max-w-3xl space-y-8">
+      <PageHeader
+        title="Settings"
+        description="Manage your account and workspace settings."
+      />
 
       {showCreator && <CreatorSettingsSections />}
       {showCreatorAccountCard && <CreatorAccountCard />}

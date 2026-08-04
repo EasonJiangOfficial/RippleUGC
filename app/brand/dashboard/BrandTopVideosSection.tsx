@@ -1,5 +1,4 @@
 "use client";
-import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * BrandTopVideosSection — the brand dashboard's interactive Top-Videos card,
@@ -36,6 +35,7 @@ import {
   CustomRangePicker,
   SegmentedTabs,
 } from "@/components/dashboard/RangeControls";
+import { CardError, CardPager, PagerError } from "./card-chrome";
 import {
   getPlatformProfileUrl,
   getPlatformVideoUrl,
@@ -399,17 +399,6 @@ export function BrandTopVideos({
       ? `${sortLabel} · ${total} total`
       : `${sortLabel} ${scopeLabel}`;
 
-  // Pager bounds: "Prev" steps back one fixed-size page; "Next" follows the
-  // server cursor. The indicator is 1-based inclusive ("1–5 of 578").
-  const hasPrev = pageOffset > 0;
-  const hasNext = nextOffset != null;
-  const pagerLabel =
-    videos.length > 0
-      ? `${pageOffset + 1}–${pageOffset + videos.length}${
-          total != null ? ` of ${total}` : ""
-        }`
-      : "";
-
   return (
     <ChartCard
       title="Top videos"
@@ -459,7 +448,7 @@ export function BrandTopVideos({
             disabled={isLoading}
           />
           {!customReady && (
-            <p className="mt-2 text-xs text-themed-dim">
+            <p className="mt-2 text-body-sm text-themed-muted">
               Pick a start and end date to see top videos for that range.
             </p>
           )}
@@ -467,16 +456,7 @@ export function BrandTopVideos({
       )}
 
       {error ? (
-        <div className="flex flex-col items-center justify-center py-10 text-center">
-          <p className="text-sm text-themed-muted">{error}</p>
-          <button
-            type="button"
-            onClick={() => void load({ offset: 0 })}
-            className="mt-3 rounded-md surface-secondary px-3 py-1.5 text-xs font-medium text-themed hover:bg-[var(--surface-hover)]"
-          >
-            Retry
-          </button>
-        </div>
+        <CardError message={error} onRetry={() => void load({ offset: 0 })} />
       ) : videos.length === 0 ? (
         <ChartEmpty
           icon={Film}
@@ -496,7 +476,9 @@ export function BrandTopVideos({
           {/* Ranked rows (owner-requested layout): rank · thumbnail · handle/
               email/platform/age/caption · views+likes. Rank is the position in
               the ranked list, so page 2 continues 6, 7… */}
-          <ol className="space-y-1">
+          {/* Hairline row rules, no zebra (spec § Tables) — the rows abut so
+              the rules read as structure rather than as floating pills. */}
+          <ol>
             {videos.map((v, i) => (
               <TopVideoRankedRow
                 key={v.platformPostId}
@@ -509,62 +491,24 @@ export function BrandTopVideos({
           {/* Inline PAGE-NAVIGATION error — a failed Prev/Next keeps the page
               above and surfaces here with a retry, instead of wiping the card. */}
           {pageError && (
-            <div
-              role="alert"
-              className="mt-4 flex flex-wrap items-center justify-center gap-2 text-center"
-            >
-              <span className="text-xs text-themed-muted">{pageError}</span>
-              <button
-                type="button"
-                onClick={() =>
-                  void load({ offset: navOffsetRef.current, nav: true })
-                }
-                disabled={isLoading}
-                className="rounded-md surface-secondary px-2.5 py-1 text-xs font-medium text-themed hover:bg-[var(--surface-hover)] disabled:opacity-60"
-              >
-                Retry
-              </button>
-            </div>
+            <PagerError
+              message={pageError}
+              disabled={isLoading}
+              onRetry={() =>
+                void load({ offset: navOffsetRef.current, nav: true })
+              }
+            />
           )}
-          {/* Prev/Next PAGE pagination over the server cursor (replaces the
-              old "Show more" append-expand): fixed-size pages with a
-              1-based "X–Y of N" indicator. Hidden when everything fits on
-              one page. */}
-          {(hasPrev || hasNext) && (
-            <div className="mt-4 flex items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={() =>
-                  void load({
-                    offset: Math.max(0, pageOffset - PAGE_SIZE),
-                    nav: true,
-                  })
-                }
-                disabled={isLoading || !hasPrev}
-                className="rounded-lg surface-secondary px-3 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-60"
-              >
-                Prev
-              </button>
-              <span
-                aria-label="Top videos page"
-                className="inline-flex items-center gap-1.5 text-xs tabular-nums text-themed-dim"
-              >
-                {isLoading && <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />}
-                {pagerLabel}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  if (nextOffset != null)
-                    void load({ offset: nextOffset, nav: true });
-                }}
-                disabled={isLoading || !hasNext}
-                className="rounded-lg surface-secondary px-3 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-60"
-              >
-                Next
-              </button>
-            </div>
-          )}
+          <CardPager
+            ariaLabel="Top videos page"
+            pageOffset={pageOffset}
+            count={videos.length}
+            total={total}
+            nextOffset={nextOffset}
+            pageSize={PAGE_SIZE}
+            isLoading={isLoading}
+            onNavigate={(offset) => void load({ offset, nav: true })}
+          />
         </>
       )}
     </ChartCard>
@@ -595,6 +539,11 @@ function PlatformInline({ platform }: { platform: DashboardPlatform }) {
       </span>
     );
   }
+  // NOT `--chart-youtube`: that token (#ef4444 / #f87171) is a chart SERIES
+  // colour and measures 3.76:1 on the light card — fine for a glyph (≥3:1),
+  // below the 4.5:1 body floor for this label. The literal pair measures
+  // 4.83:1 (light, on --surface) and 6.80:1 (dark, on raised). The palette has
+  // no AA-passing YouTube TEXT token yet; reported as a token gap.
   return (
     <span className="inline-flex items-center gap-1 font-medium text-red-600 dark:text-red-400">
       <YouTubeIcon className={cls} /> YouTube
@@ -648,7 +597,7 @@ function TopVideoRankedRow({
     : null;
 
   const thumbnail = (
-    <div className="relative h-12 w-9 shrink-0 overflow-hidden rounded-lg surface-secondary">
+    <div className="relative h-12 w-9 shrink-0 overflow-hidden border border-[var(--hairline)] surface-secondary">
       <PostThumbnail
         src={video.thumbnailUrl}
         healUrl={thumbnailHealUrl ? thumbnailHealUrl(video.postId) : null}
@@ -656,7 +605,7 @@ function TopVideoRankedRow({
         imgClassName="h-full w-full object-cover"
         fallback={
           <div className="flex h-full w-full items-center justify-center">
-            <ImageOff className="h-4 w-4 text-themed-dim" />
+            <ImageOff className="h-4 w-4 text-themed-muted" />
           </div>
         }
       />
@@ -664,11 +613,11 @@ function TopVideoRankedRow({
   );
 
   return (
-    <li className="flex items-center gap-2.5 rounded-xl px-2 py-1 transition-colors hover:bg-[var(--surface-hover)]">
-      {/* Rank — plain muted number, like the reference. */}
+    <li className="flex items-center gap-2.5 border-b border-[var(--hairline)] px-2 py-1.5 transition-colors duration-state ease-state last:border-b-0 hover:bg-[var(--surface-hover)]">
+      {/* Rank — the data voice: mono, tabular, quiet. */}
       <span
         aria-label={`rank ${rank}`}
-        className="w-5 shrink-0 text-center text-sm font-semibold tabular-nums text-themed-dim"
+        className="nums w-5 shrink-0 text-center font-mono text-mono-data text-themed-muted"
       >
         {rank}
       </span>
@@ -680,7 +629,7 @@ function TopVideoRankedRow({
           target="_blank"
           rel="noopener noreferrer"
           aria-label="Open this post on its platform"
-          className="shrink-0 rounded-lg transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+          className="shrink-0 transition-opacity duration-state ease-state hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
         >
           {thumbnail}
         </a>
@@ -692,14 +641,15 @@ function TopVideoRankedRow({
           destination (their platform profile) — the thumbnail/chip promise
           the VIDEO and never substitute the profile. */}
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-semibold text-themed">
+        {/* Handles are the data voice — mono, like every other identifier. */}
+        <p className="truncate font-mono text-body-sm font-medium text-themed">
           {video.username && profileUrl ? (
             <a
               href={profileUrl}
               target="_blank"
               rel="noopener noreferrer"
               aria-label={`Open @${video.username}'s ${PLATFORM_LABELS[video.platform]} profile`}
-              className="rounded transition-colors hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+              className="transition-colors duration-state ease-state hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
             >
               @{video.username}
             </a>
@@ -710,11 +660,11 @@ function TopVideoRankedRow({
           )}
         </p>
         {video.creatorEmail && (
-          <p className="truncate text-[11px] text-themed-dim">
+          <p className="truncate font-mono text-micro normal-case text-themed-muted">
             {video.creatorEmail}
           </p>
         )}
-        <p className="mt-0.5 flex items-center gap-1.5 text-[11px]">
+        <p className="mt-0.5 flex items-center gap-1.5 text-micro normal-case">
           {postUrl ? (
             <a
               href={postUrl}
@@ -724,7 +674,10 @@ function TopVideoRankedRow({
               className="inline-flex items-center gap-1 rounded transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
             >
               <PlatformInline platform={video.platform} />
-              <ExternalLink className="h-3 w-3 text-themed-dim" />
+              <ExternalLink
+                className="h-3 w-3 text-themed-muted"
+                aria-hidden="true"
+              />
             </a>
           ) : (
             <PlatformInline platform={video.platform} />
@@ -734,23 +687,26 @@ function TopVideoRankedRow({
               for those legacy rows instead of rendering "56 years ago"
               (Codex). */}
           {!video.postedAt.startsWith("1970-01-01") && (
-            <span className="text-themed-dim">
+            <span className="font-mono text-themed-muted">
               · {timeAgo(video.postedAt)}
             </span>
           )}
         </p>
-        <p className="mt-0.5 truncate text-[11px] text-themed-muted">
+        <p className="mt-0.5 truncate text-body-sm text-themed-muted">
           {video.caption?.trim() || "No caption"}
         </p>
       </div>
 
-      {/* Metrics — views dominant, likes quiet beneath. */}
+      {/* Metrics — views dominant, likes quiet beneath. Figures are mono +
+          tabular so the column aligns down the page. */}
       <div className="shrink-0 text-right">
-        <p className="text-sm font-bold leading-tight tabular-nums text-themed">
+        <p className="nums font-mono text-mono-data font-semibold leading-tight text-themed">
           {fmtCompact(video.views)}
         </p>
-        <p className="text-[10px] leading-tight text-themed-dim">views</p>
-        <p className="mt-0.5 text-[11px] tabular-nums text-themed-muted">
+        <p className="font-mono text-micro leading-tight text-themed-muted">
+          views
+        </p>
+        <p className="nums mt-0.5 font-mono text-micro normal-case text-themed-muted">
           {fmtCompact(video.likes)} likes
         </p>
       </div>

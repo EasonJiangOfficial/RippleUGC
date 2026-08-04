@@ -13,7 +13,7 @@ import {
   Video,
 } from "lucide-react";
 import { Spinner } from "@/components/ui/Spinner";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { AssignedPersonGrid } from "@/components/workspace/AssignedPersonGrid";
 import type { WorkspacePeriod } from "@/lib/workspace/period";
 import { WorkspacePeriodTabs } from "./WorkspacePeriodTabs";
@@ -24,7 +24,7 @@ import { WorkspaceQueueBars } from "./WorkspaceQueueBars";
 import { ReadOnlyPostDetail } from "@/components/posts/ReadOnlyPostDetail";
 import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
 import type { EditorDashboardResponse, WorkspaceActivityItem } from "./types";
-import { formatDurationMs } from "./format";
+import { formatDurationMs, greeting } from "./format";
 
 const WorkspaceTrendChart = dynamic(
   () =>
@@ -32,7 +32,7 @@ const WorkspaceTrendChart = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="surface-card flex h-[280px] items-center justify-center rounded-2xl">
+      <div className="surface-card flex h-[280px] items-center justify-center">
         <Spinner size="md" />
       </div>
     ),
@@ -50,13 +50,6 @@ interface EditorStudent {
 function formatAvgRevisions(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return "—";
   return value.toFixed(1);
-}
-
-function greeting(): string {
-  const h = new Date().getHours();
-  if (h < 12) return "Good morning";
-  if (h < 17) return "Good afternoon";
-  return "Good evening";
 }
 
 export interface EditorDashboardViewProps {
@@ -134,9 +127,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
             count: s.videos.length,
             href: `/editor/${s.id}`,
           })),
-          queue: [
-            { label: "Not started editing", count: inEditing, colorClass: "bg-slate-400" },
-          ],
+          queue: [{ label: "Not started editing", count: inEditing }],
           activity: [],
         };
       }
@@ -176,7 +167,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         label: "Completed this week",
         value: o?.completedThisWeek ?? 0,
         icon: CheckCircle2,
-        colorClass: "text-emerald-500",
+        tone: "ok" as const,
       },
     ];
   }, [dashboard]);
@@ -189,7 +180,6 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         email: s.email,
         image: s.image,
         href: `/editor/${s.id}`,
-        accentColor: "#6366f1",
         stats: [
           { label: "in editing", value: s.videos.length, icon: Film },
         ],
@@ -201,9 +191,9 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
 
   if (error) {
     return (
-      <GlassCard className="text-center">
-        <p className="text-sm text-[var(--color-danger)]">{error}</p>
-      </GlassCard>
+      <div className="surface-card p-5 text-center">
+        <p className="text-body-sm text-[var(--color-danger)]">{error}</p>
+      </div>
     );
   }
 
@@ -217,17 +207,11 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-themed">
-            {greeting()}, {displayName.split(" ")[0]}
-          </h1>
-          <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
-            Your editing workspace — throughput and queue at a glance.
-          </p>
-        </div>
-        <WorkspacePeriodTabs value={period} onChange={setPeriod} />
-      </div>
+      <PageHeader
+        title={`${greeting()}, ${displayName.split(" ")[0]}`}
+        description="Your editing workspace — throughput and queue at a glance."
+        actions={<WorkspacePeriodTabs value={period} onChange={setPeriod} />}
+      />
 
       <WorkspaceOverviewTiles tiles={overviewTiles} loading={loading} columns={7} />
 
@@ -235,7 +219,6 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         <WorkspaceTrendChart
           data={dashboard?.trend ?? []}
           label="Edits completed"
-          color="#6366f1"
           loading={loading}
         />
         <WorkspacePersonBreakdown
@@ -268,10 +251,10 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
       />
 
       <div>
-        <h2 className="mb-4 text-lg font-semibold text-themed">Your students</h2>
+        <h2 className="mb-4 text-heading-2 text-themed">Your students</h2>
         <AssignedPersonGrid
           people={people}
-          emptyIcon={<Users className="h-8 w-8 text-[var(--glass-text-dim)]" />}
+          emptyIcon={<Users className="h-6 w-6" />}
           emptyTitle="No students assigned yet"
           emptyDescription="Once your community assigns a student to you, they show up here."
         />

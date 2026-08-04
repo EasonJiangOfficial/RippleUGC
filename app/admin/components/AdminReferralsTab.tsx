@@ -22,10 +22,10 @@ import {
   Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { StatCard } from "@/components/ui/StatCard";
 import {
   SettingField,
   SettingTextField,
-  StatCard,
 } from "./AdminUI";
 import { AdminSectionHeader } from "./AdminSectionHeader";
 import { AdminToggle } from "./AdminPrimitives";
@@ -93,11 +93,11 @@ const STATUS_FILTERS = [
 ] as const;
 
 const STATUS_BADGE: Record<string, string> = {
-  CLICKED: "bg-zinc-500/15 text-themed-muted border-zinc-500/30",
-  SIGNED_UP: "bg-amber-500/15 text-amber-400 border-amber-500/30",
-  CONVERTED: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
-  INVALID: "bg-red-500/15 text-red-400 border-red-500/30",
-  REVERSED: "bg-red-500/15 text-red-400 border-red-500/30",
+  CLICKED: "bg-[var(--surface-secondary)] text-themed-muted border-themed",
+  SIGNED_UP: "bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] text-[var(--color-warning)] border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)]",
+  CONVERTED: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)] border-[color-mix(in_srgb,var(--color-success)_30%,transparent)]",
+  INVALID: "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)] border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)]",
+  REVERSED: "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)] border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)]",
 };
 
 function SettingsGroup({
@@ -228,31 +228,29 @@ function AdminReferralsAnalyticsSection() {
             label="Clicks"
             value={data.summary.clicks}
             icon={MousePointerClick}
-            color="blue"
           />
           <StatCard
             label="Signups"
             value={data.summary.signups}
             icon={UserPlus}
-            color="amber"
+            tone="warn"
           />
           <StatCard
             label="Conversions"
             value={data.summary.conversions}
             icon={TrendingUp}
-            color="green"
+            tone="ok"
           />
           <StatCard
             label="Conversion rate"
             value={`${data.summary.conversionRate}%`}
             icon={Percent}
-            color="primary"
           />
           <StatCard
             label="Total paid out"
             value={formatUsd(data.summary.totalPaidOutCents)}
             icon={Wallet}
-            color="green"
+            tone="ok"
           />
         </div>
       )}
@@ -320,7 +318,7 @@ function AdminReferralsAnalyticsSection() {
             }}
             className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${
               filter === f
-                ? "bg-blue-600/20 text-blue-400"
+                ? "bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--color-primary)]"
                 : "text-themed-muted hover:text-themed hover:bg-white/5"
             }`}
           >
@@ -332,7 +330,7 @@ function AdminReferralsAnalyticsSection() {
         <button
           type="button"
           onClick={() => void loadAnalytics()}
-          className="ml-auto flex items-center gap-1 rounded-lg bg-blue-600/20 px-3 py-1.5 text-xs font-medium text-blue-400 transition-colors hover:bg-blue-600/30"
+          className="ml-auto flex items-center gap-1 rounded-lg bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary)] transition-colors hover:bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)]"
         >
           <RefreshCw className="h-3 w-3" />
           Refresh
@@ -402,7 +400,7 @@ function AdminReferralsAnalyticsSection() {
                         {row.statusLabel}
                       </span>
                       {row.invalidReason && (
-                        <p className="mt-1 text-xs text-red-400">
+                        <p className="mt-1 text-xs text-[var(--color-danger)]">
                           {row.invalidReason}
                         </p>
                       )}
@@ -427,7 +425,7 @@ function AdminReferralsAnalyticsSection() {
                           type="button"
                           onClick={() => void handleInvalidate(row.id)}
                           disabled={invalidatingId === row.id}
-                          className="inline-flex items-center gap-1 rounded-lg border border-red-500/30 px-2.5 py-1 text-xs font-medium text-red-400 transition-colors hover:bg-red-500/10 disabled:opacity-40"
+                          className="inline-flex items-center gap-1 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] px-2.5 py-1 text-xs font-medium text-[var(--color-danger)] transition-colors hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] disabled:opacity-40"
                         >
                           {invalidatingId === row.id ? (
                             <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
@@ -573,8 +571,8 @@ export default function AdminReferralsTab() {
           <div className="grid gap-6 lg:grid-cols-2">
             <SettingsGroup
               icon={Power}
-              iconBg="bg-emerald-500/10"
-              iconColor="text-emerald-600 dark:text-emerald-400"
+              iconBg="bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)]"
+              iconColor="text-[var(--color-success)]"
               title="Program status"
               hint="Requires REFERRAL_PROGRAM_ENABLED env flag"
               className="lg:col-span-2"
@@ -694,7 +692,7 @@ export default function AdminReferralsTab() {
                 <motion.span
                   initial={{ opacity: 0, x: -10 }}
                   animate={{ opacity: 1, x: 0 }}
-                  className="inline-flex items-center gap-1 text-sm font-medium text-emerald-600 dark:text-emerald-400"
+                  className="inline-flex items-center gap-1 text-sm font-medium text-[var(--color-success)]"
                 >
                   <CheckCircle2 className="h-4 w-4" />
                   Saved

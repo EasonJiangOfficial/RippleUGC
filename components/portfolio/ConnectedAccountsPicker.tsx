@@ -145,18 +145,18 @@ export function ConnectedAccountsPicker({
 
   if (signedOut) {
     return (
-      <div className="rounded-lg border border-dashed border-[var(--input-border)] bg-[var(--surface)] p-4 text-sm text-[var(--glass-text-muted)]">
-        <p className="font-medium text-[var(--foreground)]">
+      <div className="border border-dashed border-[var(--border-strong)] bg-[var(--surface)] p-4">
+        <p className="font-mono text-micro uppercase text-themed-muted">
           Use my connected accounts
         </p>
-        <p className="mt-1 text-xs">
+        <p className="mt-1.5 text-body-sm text-themed-muted">
           Sign in to your RippleUGC account and we&apos;ll auto-fill this
           section with your top-viewed videos. View counts keep updating on
           your live portfolio, no manual swaps needed.
         </p>
         <a
           href="/login?callbackUrl=%2Fportfolio-maker%2Fcreate"
-          className="mt-3 inline-block rounded-lg bg-[var(--color-primary)] px-4 py-2 text-xs font-semibold text-[var(--color-primary-foreground)] transition hover:bg-[var(--color-primary-hover)]"
+          className="glass-button-primary mt-3 inline-flex h-9 items-center px-4 text-body-sm font-semibold"
         >
           Sign in to RippleUGC
         </a>
@@ -166,7 +166,7 @@ export function ConnectedAccountsPicker({
 
   if (loadError) {
     return (
-      <p className="text-xs text-[var(--glass-text-muted)]">
+      <p className="text-body-sm text-themed-muted">
         Couldn&apos;t load your connected accounts. You can still add
         screenshots and clips manually below.
       </p>
@@ -175,7 +175,7 @@ export function ConnectedAccountsPicker({
 
   if (accounts === null) {
     return (
-      <div className="flex items-center gap-2 text-xs text-[var(--glass-text-muted)]">
+      <div className="flex items-center gap-2 text-body-sm text-themed-muted">
         <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} /> Loading your connected
         accounts…
       </div>
@@ -184,7 +184,7 @@ export function ConnectedAccountsPicker({
 
   if (accounts.length === 0) {
     return (
-      <p className="text-xs text-[var(--glass-text-muted)]">
+      <p className="text-body-sm text-themed-muted">
         No connected Instagram or TikTok accounts on your RippleUGC login yet.
         Connect one in the app, or add screenshots and clips manually below.
       </p>
@@ -194,8 +194,10 @@ export function ConnectedAccountsPicker({
   return (
     <div className="space-y-3">
       <div>
-        <p className="text-sm font-medium">Use my connected accounts</p>
-        <p className="mt-0.5 text-xs text-[var(--glass-text-muted)]">
+        <p className="font-mono text-micro uppercase text-themed-muted">
+          Use my connected accounts
+        </p>
+        <p className="mt-1.5 text-body-sm text-themed-muted">
           We&apos;ll showcase your top-viewed videos across your brands and
           keep the view counts fresh on your live portfolio. No manual
           swaps, no stale numbers.
@@ -211,23 +213,26 @@ export function ConnectedAccountsPicker({
               type="button"
               onClick={() => toggle(account.id)}
               aria-pressed={selected}
-              className={`flex items-center gap-2.5 rounded-lg border p-2.5 text-left transition ${
+              className={`flex items-center gap-2.5 border p-2.5 text-left transition-[border-color,background-color,box-shadow] duration-state ease-state ${
                 selected
-                  ? "border-[var(--color-primary)] bg-[var(--color-primary)]/10"
-                  : "border-[var(--input-border)] bg-[var(--surface)] hover:border-[var(--color-primary)]"
+                  ? "border-[var(--border-strong)] bg-[var(--sel)] shadow-[inset_2px_0_0_0_var(--color-primary)]"
+                  : "border-[var(--hairline)] bg-[var(--surface)] hover:border-[var(--border-strong)]"
               }`}
             >
               {account.platform === "INSTAGRAM" ? (
-                <Instagram className="h-4 w-4 shrink-0 text-[var(--glass-text-muted)]" />
+                <Instagram className="h-4 w-4 shrink-0 text-themed-muted" />
               ) : (
-                <Music2 className="h-4 w-4 shrink-0 text-[var(--glass-text-muted)]" />
+                <Music2 className="h-4 w-4 shrink-0 text-themed-muted" />
               )}
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium">
+                <span className="block truncate font-mono text-body-sm font-medium text-themed">
                   @{account.username}
                 </span>
-                <span className="block truncate text-xs text-[var(--glass-text-muted)]">
-                  {account.postCount} posts
+                <span className="block truncate text-body-sm text-themed-muted">
+                  <span className="font-mono tabular-nums">
+                    {account.postCount}
+                  </span>{" "}
+                  posts
                   {account.brandName ? ` · ${account.brandName}` : ""}
                 </span>
               </span>
@@ -240,30 +245,30 @@ export function ConnectedAccountsPicker({
       </div>
 
       {selectedIds.length > 0 && (
-        <div className="rounded-lg border border-[var(--input-border)] bg-[var(--surface)] p-3">
-          <p className="flex items-center gap-1.5 text-xs font-medium text-[var(--glass-text-muted)]">
+        <div className="surface-card p-3">
+          <p className="flex items-center gap-1.5 font-mono text-micro uppercase text-themed-muted">
             {previewLoading ? (
               <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
             ) : (
-              <RefreshCw className="h-3.5 w-3.5" />
+              <RefreshCw className="h-3.5 w-3.5 shrink-0" />
             )}
             Your portfolio will showcase these top videos (auto-updates as
             views refresh):
           </p>
           {!previewLoading && preview.length === 0 && (
-            <p className="mt-2 text-xs text-[var(--glass-text-muted)]">
+            <p className="mt-2 text-body-sm text-themed-muted">
               No synced videos with views yet on the selected accounts. Pick
               another account or add work manually below.
             </p>
           )}
           {preview.length > 0 && (
-            <ul className="mt-2 space-y-1.5">
+            <ul className="mt-2.5 space-y-1.5">
               {preview.map((item) => (
                 <li
                   key={item.id}
-                  className="flex flex-wrap items-center gap-2 text-xs text-[var(--glass-text-muted)]"
+                  className="flex flex-wrap items-center gap-2 text-body-sm text-themed-muted"
                 >
-                  <span className="font-mono font-semibold text-[var(--foreground)]">
+                  <span className="font-mono font-semibold tabular-nums text-themed">
                     {item.viewsDisplay}
                   </span>
                   <span>views</span>
@@ -282,7 +287,7 @@ export function ConnectedAccountsPicker({
                         )
                       }
                       aria-label={`Category for linked video ${item.id}`}
-                      className="ml-auto rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-2 py-1 text-xs"
+                      className="glass-input ml-auto px-2 py-1 text-xs"
                     >
                       {PORTFOLIO_VIDEO_CATEGORIES.map((c) => (
                         <option key={c} value={c}>

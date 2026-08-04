@@ -9,7 +9,7 @@ import {
   RefreshCw,
   RotateCcw,
 } from "lucide-react";
-import { StatCard } from "../AdminUI";
+import { StatCard } from "@/components/ui/StatCard";
 import type { PfBuilderOverview } from "./types";
 
 /** Overview / monitoring section of the Portfolio Builder dashboard. */
@@ -82,7 +82,6 @@ export default function OverviewSection() {
           label="Total portfolios"
           value={data.portfolioTotal}
           icon={Layers}
-          color="primary"
         />
         <StatCard
           label="Live"
@@ -91,19 +90,19 @@ export default function OverviewSection() {
             (data.portfoliosByStatus.PAID ?? 0)
           }
           icon={Layers}
-          color="green"
+          tone="ok"
         />
         <StatCard
           label="Generating"
           value={data.portfoliosByStatus.GENERATING ?? 0}
           icon={Loader2}
-          color="amber"
+          tone="warn"
         />
         <StatCard
           label="Failed"
           value={data.portfoliosByStatus.GENERATION_FAILED ?? 0}
           icon={AlertTriangle}
-          color="red"
+          tone="danger"
         />
       </div>
 
@@ -138,7 +137,7 @@ export default function OverviewSection() {
               <Row label="Failed (BullMQ)" value={data.queueDepth.failed} />
             </div>
           ) : (
-            <p className="text-sm text-amber-500">
+            <p className="text-sm text-[var(--color-warning)]">
               Queue unavailable. Redis may be down.
             </p>
           )}
@@ -185,7 +184,7 @@ export default function OverviewSection() {
                   </button>
                 </div>
                 {f.errorMessage && (
-                  <p className="mt-2 break-words rounded bg-red-500/10 px-2 py-1 text-xs text-red-500">
+                  <p className="mt-2 break-words rounded bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-2 py-1 text-xs text-[var(--color-danger)]">
                     {f.errorMessage.slice(0, 400)}
                   </p>
                 )}

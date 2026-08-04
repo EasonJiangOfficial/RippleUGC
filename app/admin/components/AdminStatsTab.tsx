@@ -43,8 +43,8 @@ import {
 } from "lucide-react";
 import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { adminPlanBadgeClass, adminPlanCycleTitle } from "@/app/admin/plan-cycle";
+import { StatCard } from "@/components/ui/StatCard";
 import {
-  StatCard,
   chartTooltipStyle,
   type AdminStats,
   type UsageData,
@@ -210,7 +210,7 @@ export default function AdminStatsTab({
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-xl font-bold text-themed flex items-center gap-2">
-            <Zap className="w-5 h-5 text-blue-600 dark:text-blue-500" />
+            <Zap className="w-5 h-5 text-[var(--color-primary)]" />
             Service &amp; API Usage
           </h2>
           <p className="text-sm text-themed-muted mt-1">
@@ -224,7 +224,7 @@ export default function AdminStatsTab({
               onClick={() => onSetUsageRange(range)}
               className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
                 usageRange === range
-                  ? "bg-blue-600 text-white"
+                  ? "glass-button-primary"
                   : "text-themed-muted hover:text-themed"
               }`}
             >
@@ -284,7 +284,7 @@ export default function AdminStatsTab({
             >
               <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
                 <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-                  <Activity className="text-blue-600 dark:text-blue-500 h-5 w-5" />
+                  <Activity className="text-[var(--color-primary)] h-5 w-5" />
                   <h3 className="text-lg font-semibold text-themed">
                     Usage Over Time
                   </h3>
@@ -325,11 +325,11 @@ export default function AdminStatsTab({
                 )}
                 <div className="flex items-center gap-6 mt-4 pt-4 border-t border-themed">
                   <div className="flex items-center gap-2">
-                    <span className="inline-block h-3 w-3 rounded-full bg-blue-600" />
+                    <span className="inline-block h-3 w-3 rounded-full bg-[var(--color-primary)]" />
                     <span className="text-xs text-themed-muted">Posts Created</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="inline-block h-3 w-3 rounded-full bg-emerald-500" />
+                    <span className="inline-block h-3 w-3 rounded-full bg-[var(--color-success)]" />
                     <span className="text-xs text-themed-muted">Videos Uploaded</span>
                   </div>
                 </div>
@@ -344,7 +344,7 @@ export default function AdminStatsTab({
             >
               <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
                 <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-                  <BarChart3 className="text-amber-500 dark:text-amber-400 h-5 w-5" />
+                  <BarChart3 className="text-[var(--color-warning)] h-5 w-5" />
                   <h3 className="text-lg font-semibold text-themed">
                     Platform Breakdown
                   </h3>
@@ -375,7 +375,7 @@ export default function AdminStatsTab({
                     }`}>
                       <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
                         <div className="flex items-center justify-center gap-2 mb-1">
-                          <Instagram className="h-4 w-4 text-blue-500" />
+                          <Instagram className="h-4 w-4 text-[var(--color-primary)]" />
                           <span className="text-xs text-themed-muted">Instagram</span>
                         </div>
                         <p className="text-xl font-bold text-themed font-mono tabular-nums">{usageData.apiCalls.instagram}</p>
@@ -390,7 +390,7 @@ export default function AdminStatsTab({
                       {(usageData.apiCalls.youtube ?? 0) > 0 && (
                         <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
                           <div className="flex items-center justify-center gap-2 mb-1">
-                            <YouTubeIcon className="h-4 w-4 text-red-500" />
+                            <YouTubeIcon className="h-4 w-4 text-[var(--color-danger)]" />
                             <span className="text-xs text-themed-muted">YouTube</span>
                           </div>
                           <p className="text-xl font-bold text-themed font-mono tabular-nums">{usageData.apiCalls.youtube ?? 0}</p>
@@ -415,7 +415,7 @@ export default function AdminStatsTab({
           >
             <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
               <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-                <Users className="text-emerald-500 dark:text-emerald-400 h-5 w-5" />
+                <Users className="text-[var(--color-success)] h-5 w-5" />
                 <h3 className="text-lg font-semibold text-themed">
                   User Growth
                 </h3>
@@ -480,7 +480,7 @@ export default function AdminStatsTab({
               )}
               <div className="flex items-center gap-6 mt-4 pt-4 border-t border-themed">
                 <div className="flex items-center gap-2">
-                  <span className="inline-block h-3 w-3 rounded-full bg-emerald-500" />
+                  <span className="inline-block h-3 w-3 rounded-full bg-[var(--color-success)]" />
                   <span className="text-xs text-themed-muted">New Users / Day</span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -499,7 +499,7 @@ export default function AdminStatsTab({
           >
             <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
               <div className="flex items-center gap-3 mb-4 pb-4 border-b border-themed">
-                <Database className="text-blue-600 dark:text-blue-500 h-5 w-5" />
+                <Database className="text-[var(--color-primary)] h-5 w-5" />
                 <h3 className="text-lg font-semibold text-themed">
                   Database Breakdown
                 </h3>
@@ -525,7 +525,7 @@ export default function AdminStatsTab({
         <div className="flex items-center justify-between mb-4">
           <div>
             <h2 className="text-xl font-bold text-themed flex items-center gap-2">
-              <Server className="w-5 h-5 text-blue-600 dark:text-blue-500" />
+              <Server className="w-5 h-5 text-[var(--color-primary)]" />
               Worker Services
             </h2>
             <p className="text-sm text-themed-muted mt-1">
@@ -557,24 +557,24 @@ export default function AdminStatsTab({
             const meta = SERVICE_LABELS[key] ?? { label: key, description: "" };
 
             const statusColor = !hb
-              ? "text-zinc-400"
+              ? "text-themed-muted"
               : hb.stale
-              ? "text-amber-400"
+              ? "text-[var(--color-warning)]"
               : hb.status === "ok"
-              ? "text-emerald-400"
+              ? "text-[var(--color-success)]"
               : hb.status === "error"
-              ? "text-red-400"
-              : "text-blue-400";
+              ? "text-[var(--color-danger)]"
+              : "text-[var(--color-primary)]";
 
             const statusBg = !hb
-              ? "bg-zinc-500/10"
+              ? "bg-[var(--surface-secondary)]"
               : hb.stale
-              ? "bg-amber-500/10"
+              ? "bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)]"
               : hb.status === "ok"
-              ? "bg-emerald-500/10"
+              ? "bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)]"
               : hb.status === "error"
-              ? "bg-red-500/10"
-              : "bg-blue-500/10";
+              ? "bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)]"
+              : "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]";
 
             const statusLabel = !hb
               ? "No data"
@@ -628,7 +628,7 @@ export default function AdminStatsTab({
                       </div>
                     )}
                     {hb.message && (
-                      <p className={`text-xs mt-1 ${hb.status === "error" ? "text-red-400" : "text-themed-dim"}`}>
+                      <p className={`text-xs mt-1 ${hb.status === "error" ? "text-[var(--color-danger)]" : "text-themed-dim"}`}>
                         {hb.message.length > 120 ? `${hb.message.slice(0, 120)}...` : hb.message}
                       </p>
                     )}
@@ -651,7 +651,7 @@ export default function AdminStatsTab({
       {/* Divider */}
       <div className="border-t border-themed pt-4">
         <h2 className="text-xl font-bold text-themed flex items-center gap-2 mb-2">
-          <BarChart3 className="w-5 h-5 text-blue-500" />
+          <BarChart3 className="w-5 h-5 text-[var(--color-primary)]" />
           Platform Analytics
         </h2>
         <p className="text-sm text-themed-muted">Detailed user, post, and engagement data</p>
@@ -666,23 +666,23 @@ export default function AdminStatsTab({
           {/* User Analytics */}
           <div>
             <h2 className="text-lg font-semibold text-themed mb-3 flex items-center gap-2">
-              <Users className="w-5 h-5 text-blue-500" />
+              <Users className="w-5 h-5 text-[var(--color-primary)]" />
               User Analytics
             </h2>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <StatCard label="Total Users" value={stats.users.total} icon={Users} color="primary" />
-              <StatCard label="Free Users" value={stats.users.free} icon={Users} color="blue" />
-              <StatCard label="Paying (Pro/Max)" value={stats.users.pro} icon={Crown} color="amber" />
-              <StatCard label="Trial / non-paying MAX" value={stats.users.nonPayingMax} icon={Users} color="blue" />
+              <StatCard label="Total Users" value={stats.users.total} icon={Users} />
+              <StatCard label="Free Users" value={stats.users.free} icon={Users} />
+              <StatCard label="Paying (Pro/Max)" value={stats.users.pro} icon={Crown} tone="warn" />
+              <StatCard label="Trial / non-paying MAX" value={stats.users.nonPayingMax} icon={Users} />
             </div>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-4">
-              <StatCard label="Active (7d)" value={stats.users.active7d} icon={Activity} color="green" />
+              <StatCard label="Active (7d)" value={stats.users.active7d} icon={Activity} tone="ok" />
             </div>
 
             <div className="grid grid-cols-3 gap-4 mt-4">
-              <StatCard label="New Today" value={stats.users.newToday} icon={TrendingUp} color="green" />
-              <StatCard label="New This Week" value={stats.users.newThisWeek} icon={TrendingUp} color="blue" />
-              <StatCard label="New This Month" value={stats.users.newThisMonth} icon={TrendingUp} color="primary" />
+              <StatCard label="New Today" value={stats.users.newToday} icon={TrendingUp} tone="ok" />
+              <StatCard label="New This Week" value={stats.users.newThisWeek} icon={TrendingUp} />
+              <StatCard label="New This Month" value={stats.users.newThisMonth} icon={TrendingUp} />
             </div>
 
             {/* Signup Trend */}
@@ -707,11 +707,11 @@ export default function AdminStatsTab({
                       return (
                         <div
                           key={d.date}
-                          className="flex-1 bg-blue-600/30 rounded-t hover:bg-blue-600/50 transition-colors relative group"
+                          className="flex-1 bg-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] rounded-t hover:bg-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] transition-colors relative group"
                           style={{ height: `${Math.max(pct, 4)}%` }}
                           title={`${d.date}: ${d.count}`}
                         >
-                          <div className="absolute -top-6 left-1/2 -translate-x-1/2 hidden group-hover:block text-xs text-themed bg-zinc-800 px-1.5 py-0.5 rounded whitespace-nowrap font-mono tabular-nums">
+                          <div className="absolute -top-6 left-1/2 -translate-x-1/2 hidden group-hover:block text-xs text-themed bg-[var(--surface-secondary)] px-1.5 py-0.5 rounded whitespace-nowrap font-mono tabular-nums">
                             {d.count}
                           </div>
                         </div>
@@ -726,15 +726,15 @@ export default function AdminStatsTab({
           {/* Posting Analytics */}
           <div>
             <h2 className="text-lg font-semibold text-themed mb-3 flex items-center gap-2">
-              <Send className="w-5 h-5 text-blue-400" />
+              <Send className="w-5 h-5 text-[var(--color-primary)]" />
               Posting Analytics
             </h2>
             <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-              <StatCard label="Total Posts" value={stats.posts.total} icon={Send} color="blue" />
-              <StatCard label="Scheduled" value={stats.posts.scheduled} icon={Send} color="primary" />
-              <StatCard label="Published" value={stats.posts.published} icon={CheckCircle2} color="green" />
-              <StatCard label="Failed" value={stats.posts.failed} icon={AlertTriangle} color="red" />
-              <StatCard label="Avg / User" value={stats.posts.avgPerUser} icon={TrendingUp} color="amber" />
+              <StatCard label="Total Posts" value={stats.posts.total} icon={Send} />
+              <StatCard label="Scheduled" value={stats.posts.scheduled} icon={Send} />
+              <StatCard label="Published" value={stats.posts.published} icon={CheckCircle2} tone="ok" />
+              <StatCard label="Failed" value={stats.posts.failed} icon={AlertTriangle} tone="danger" />
+              <StatCard label="Avg / User" value={stats.posts.avgPerUser} icon={TrendingUp} tone="warn" />
             </div>
 
             {/* Publishing health — TikTok app-level posting-cap hit rate. High +
@@ -747,13 +747,13 @@ export default function AdminStatsTab({
                   label="TikTok cap fails (24h)"
                   value={stats.publishing.tiktokCapFailures24h}
                   icon={AlertTriangle}
-                  color={stats.publishing.tiktokCapFailures24h > 0 ? "red" : "green"}
+                  tone={stats.publishing.tiktokCapFailures24h > 0 ? "danger" : "ok"}
                 />
                 <StatCard
                   label="TikTok cap fails (7d)"
                   value={stats.publishing.tiktokCapFailures7d}
                   icon={AlertTriangle}
-                  color={stats.publishing.tiktokCapFailures7d > 0 ? "amber" : "green"}
+                  tone={stats.publishing.tiktokCapFailures7d > 0 ? "warn" : "ok"}
                 />
               </div>
             )}
@@ -790,8 +790,8 @@ export default function AdminStatsTab({
                           disabled={togglingAdminRoleId === u.id}
                           className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
                             u.adminRole === "ADMIN"
-                              ? "bg-blue-500/20 text-blue-400"
-                              : "bg-zinc-500/20 text-themed-dim"
+                              ? "bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--color-primary)]"
+                              : "bg-[var(--surface-secondary)] text-themed-dim"
                           }`}
                           title={`Admin role (platform permission, separate from plan). Click to flip ${u.adminRole} → ${u.adminRole === "ADMIN" ? "USER" : "ADMIN"}${u.id === currentUserId ? ". WARNING: this is YOUR account. Demoting locks you out of /admin." : ""}`}
                         >
@@ -801,7 +801,7 @@ export default function AdminStatsTab({
                           onClick={() => onToggleOnboarding(u.id, u.onboardingCompleted)}
                           disabled={togglingOnboardingId === u.id}
                           className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
-                            u.onboardingCompleted ? "bg-emerald-500/20 text-emerald-400" : "bg-amber-500/20 text-amber-400"
+                            u.onboardingCompleted ? "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]" : "bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] text-[var(--color-warning)]"
                           }`}
                           title={`Onboarding ${u.onboardingCompleted ? "completed" : "not completed"}. Click to ${u.onboardingCompleted ? "reset" : "mark complete"}`}
                         >
@@ -819,44 +819,44 @@ export default function AdminStatsTab({
           {/* Bot Analytics */}
           <div>
             <h2 className="text-lg font-semibold text-themed mb-3 flex items-center gap-2">
-              <Bot className="w-5 h-5 text-emerald-500 dark:text-emerald-400" />
+              <Bot className="w-5 h-5 text-[var(--color-success)]" />
               Engagement Bot
             </h2>
             <div className="grid grid-cols-3 gap-4">
-              <StatCard label="Total Sessions" value={stats.bot.totalSessions} icon={Bot} color="green" />
-              <StatCard label="Completed" value={stats.bot.completed} icon={CheckCircle2} color="blue" />
-              <StatCard label="Failed" value={stats.bot.failed} icon={AlertTriangle} color="red" />
+              <StatCard label="Total Sessions" value={stats.bot.totalSessions} icon={Bot} tone="ok" />
+              <StatCard label="Completed" value={stats.bot.completed} icon={CheckCircle2} />
+              <StatCard label="Failed" value={stats.bot.failed} icon={AlertTriangle} tone="danger" />
             </div>
           </div>
 
           {/* Revenue */}
           <div>
             <h2 className="text-lg font-semibold text-themed mb-3 flex items-center gap-2">
-              <DollarSign className="w-5 h-5 text-amber-400" />
+              <DollarSign className="w-5 h-5 text-[var(--color-warning)]" />
               Revenue
             </h2>
             <div className="grid grid-cols-2 gap-4">
-              <StatCard label="Active Subscriptions" value={stats.revenue.activeSubscriptions} icon={Crown} color="amber" />
-              <StatCard label="MRR" value={`$${stats.revenue.mrr}`} icon={DollarSign} color="green" />
+              <StatCard label="Active Subscriptions" value={stats.revenue.activeSubscriptions} icon={Crown} tone="warn" />
+              <StatCard label="MRR" value={`$${stats.revenue.mrr}`} icon={DollarSign} tone="ok" />
             </div>
           </div>
 
           {/* Brand Analytics */}
           <div>
             <h2 className="text-lg font-semibold text-themed mb-3 flex items-center gap-2">
-              <Building2 className="w-5 h-5 text-blue-400" />
+              <Building2 className="w-5 h-5 text-[var(--color-primary)]" />
               Brand Analytics
             </h2>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <StatCard label="Total Brands" value={stats.brands.total} icon={Building2} color="secondary" />
-              <StatCard label="Total Payments" value={stats.brands.payments.total} icon={CreditCard} color="primary" />
-              <StatCard label="Pending Payments" value={stats.brands.payments.pending} icon={AlertTriangle} color="amber" />
-              <StatCard label="Sent Payments" value={stats.brands.payments.sent} icon={CheckCircle2} color="green" />
+              <StatCard label="Total Brands" value={stats.brands.total} icon={Building2} />
+              <StatCard label="Total Payments" value={stats.brands.payments.total} icon={CreditCard} />
+              <StatCard label="Pending Payments" value={stats.brands.payments.pending} icon={AlertTriangle} tone="warn" />
+              <StatCard label="Sent Payments" value={stats.brands.payments.sent} icon={CheckCircle2} tone="ok" />
             </div>
 
             <div className="grid grid-cols-2 gap-4 mt-4">
-              <StatCard label="Total Payment Volume" value={`$${stats.brands.payments.totalVolume.toLocaleString()}`} icon={DollarSign} color="blue" />
-              <StatCard label="Sent Volume" value={`$${stats.brands.payments.sentVolume.toLocaleString()}`} icon={DollarSign} color="green" />
+              <StatCard label="Total Payment Volume" value={`$${stats.brands.payments.totalVolume.toLocaleString()}`} icon={DollarSign} />
+              <StatCard label="Sent Volume" value={`$${stats.brands.payments.sentVolume.toLocaleString()}`} icon={DollarSign} tone="ok" />
             </div>
 
             {/* Brand List */}
@@ -879,7 +879,7 @@ export default function AdminStatsTab({
                             <button
                               onClick={() => onDeleteBrand(b.id)}
                               disabled={deletingId === b.id}
-                              className="p-1 rounded-md text-red-400/60 hover:text-red-400 hover:bg-red-500/10 transition-colors disabled:opacity-50"
+                              className="p-1 rounded-md text-[var(--color-danger)] hover:text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] transition-colors disabled:opacity-50"
                               title="Delete brand"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -909,13 +909,13 @@ export default function AdminStatsTab({
           <div>
             <div className="flex items-center justify-between mb-3">
               <h2 className="text-lg font-semibold text-themed flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-amber-400" />
+                <Sparkles className="w-5 h-5 text-[var(--color-warning)]" />
                 Public Creators (Inspiration)
               </h2>
               <button
                 onClick={onBulkRefresh}
                 disabled={refreshingCreators}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/30 text-amber-400 text-xs font-medium transition-colors disabled:opacity-50"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] text-[var(--color-warning)] text-xs font-medium transition-colors disabled:opacity-50"
               >
                 {refreshingCreators ? (
                   <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
@@ -927,7 +927,7 @@ export default function AdminStatsTab({
             </div>
 
             {refreshResult && (
-              <div className="mb-4 px-3 py-2 rounded-lg bg-emerald-500/10 text-emerald-400 text-sm">
+              <div className="mb-4 px-3 py-2 rounded-lg bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-[var(--color-success)] text-sm">
                 {refreshResult}
               </div>
             )}
@@ -943,7 +943,7 @@ export default function AdminStatsTab({
                     onClick={() => onSetAddCreatorPlatform("INSTAGRAM")}
                     className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors ${
                       addCreatorPlatform === "INSTAGRAM"
-                        ? "bg-blue-500/30 text-blue-300"
+                        ? "bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--color-primary)]"
                         : "bg-[var(--surface-secondary)] text-themed-muted hover:text-themed"
                     }`}
                   >
@@ -955,7 +955,7 @@ export default function AdminStatsTab({
                     onClick={() => onSetAddCreatorPlatform("TIKTOK")}
                     className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors ${
                       addCreatorPlatform === "TIKTOK"
-                        ? "bg-zinc-400/30 text-zinc-200"
+                        ? "bg-[var(--surface-secondary)] text-themed-muted"
                         : "bg-[var(--surface-secondary)] text-themed-muted hover:text-themed"
                     }`}
                   >
@@ -972,13 +972,13 @@ export default function AdminStatsTab({
                   onKeyDown={(e) => {
                     if (e.key === "Enter") onAddCreator();
                   }}
-                  className="flex-1 rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:border-blue-500/50"
+                  className="flex-1 rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
                 />
                 {/* Add button */}
                 <button
                   onClick={onAddCreator}
                   disabled={addingCreator || !addCreatorUsername.trim()}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 text-xs font-medium transition-colors disabled:opacity-50"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)] text-xs font-medium transition-colors disabled:opacity-50"
                 >
                   {addingCreator ? (
                     <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
@@ -993,16 +993,16 @@ export default function AdminStatsTab({
             {inspirationStats ? (
               <>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                  <StatCard label="Total Creators" value={inspirationStats.stats.totalCreators} icon={Users} color="amber" />
-                  <StatCard label="Total Videos" value={inspirationStats.stats.totalVideos} icon={Sparkles} color="blue" />
-                  <StatCard label="Scraped (24h)" value={inspirationStats.stats.recentlyScraped} icon={CheckCircle2} color="green" />
-                  <StatCard label="With Errors" value={inspirationStats.stats.withErrors} icon={AlertTriangle} color="red" />
+                  <StatCard label="Total Creators" value={inspirationStats.stats.totalCreators} icon={Users} tone="warn" />
+                  <StatCard label="Total Videos" value={inspirationStats.stats.totalVideos} icon={Sparkles} />
+                  <StatCard label="Scraped (24h)" value={inspirationStats.stats.recentlyScraped} icon={CheckCircle2} tone="ok" />
+                  <StatCard label="With Errors" value={inspirationStats.stats.withErrors} icon={AlertTriangle} tone="danger" />
                 </div>
 
                 <div className="grid grid-cols-3 gap-4 mt-4">
-                  <StatCard label="Instagram Creators" value={inspirationStats.stats.igCreators} icon={Instagram} color="secondary" />
-                  <StatCard label="TikTok Creators" value={inspirationStats.stats.ttCreators} icon={Activity} color="primary" />
-                  <StatCard label="Campaigns Using" value={inspirationStats.stats.campaignsUsingInspiration} icon={BarChart3} color="green" />
+                  <StatCard label="Instagram Creators" value={inspirationStats.stats.igCreators} icon={Instagram} />
+                  <StatCard label="TikTok Creators" value={inspirationStats.stats.ttCreators} icon={Activity} />
+                  <StatCard label="Campaigns Using" value={inspirationStats.stats.campaignsUsingInspiration} icon={BarChart3} tone="ok" />
                 </div>
 
                 {/* The per-creator list that used to live here has MOVED to

@@ -29,16 +29,22 @@ import type { UnifiedChartPoint } from "@/lib/finances/earnings-report";
 export type UnifiedChartView = "current" | "projected";
 
 /**
- * Series colors. Current keeps the page's historic emerald/amber; Projected
- * highlights in BLUE (the owner's ask) — never violet/amber, so the estimate
- * can't be confused with the old Realistic styling. Dimmed series share one
- * neutral grey that reads on both themes.
+ * Series colors. V2.1 moves these onto the Klein-monochrome chart tokens in
+ * globals.css (`--chart-*`), which are theme-aware and contrast-measured —
+ * the old literals (emerald `#34d399`, amber `#fbbf24`, blue `#3b82f6`, grey
+ * `#9ca3af`) were fixed hex that ignored the theme entirely.
+ *
+ * The DISTINCTION the old palette encoded is kept, because it is
+ * information, not decoration: Current and Projected must never be mistaken
+ * for one another (Projected is also dashed, and never feeds payouts).
+ * Current is the anchor `--chart-1`, Bonus its darker sibling `--chart-3`,
+ * Projected the light `--chart-2`, and dimmed uses the neutral axis grey.
  */
 export const UNIFIED_CHART_COLORS = {
-  current: "#34d399", // emerald-400
-  bonus: "#fbbf24", // amber-400
-  projected: "#3b82f6", // blue-500
-  dimmed: "#9ca3af", // gray-400
+  current: "var(--chart-1)",
+  bonus: "var(--chart-3)",
+  projected: "var(--chart-2)",
+  dimmed: "var(--chart-neutral)",
 } as const;
 
 const SERIES_LABELS: Record<string, string> = {
@@ -76,18 +82,19 @@ export function UnifiedTooltip({
     );
   if (!entries.length) return null;
   return (
-    <div className="bg-[var(--surface)] border border-themed rounded-xl p-3 text-sm shadow-xl">
-      <p className="text-themed-muted mb-2 text-xs">{label}</p>
+    <div className="border border-[var(--border-strong)] bg-[var(--surface)] p-3 text-body-sm">
+      <p className="mb-2 font-mono text-micro uppercase text-themed-muted">{label}</p>
       {entries.map((entry) => (
         <div key={entry.dataKey} className="flex items-center gap-2">
+          {/* 7px SQUARE series mark — the round dot was the pill-era tell. */}
           <div
-            className="w-2 h-2 rounded-full"
+            className="h-[7px] w-[7px] shrink-0"
             style={{ backgroundColor: entry.color }}
           />
           <span className="text-themed">
             {SERIES_LABELS[entry.dataKey] ?? entry.dataKey}
           </span>
-          <span className="text-themed font-bold ml-1">
+          <span className="ml-1 font-mono font-semibold tabular-nums text-themed">
             ${entry.value.toFixed(2)}
           </span>
         </div>
@@ -116,8 +123,8 @@ function LegendButton({
       onClick={onClick}
       aria-pressed={selected}
       title={`Highlight the ${label.toLowerCase()} line`}
-      className={`flex items-center gap-1.5 text-xs transition-colors ${
-        selected ? "text-themed font-semibold" : "text-themed-dim hover:text-themed"
+      className={`flex items-center gap-1.5 font-mono text-micro uppercase transition-colors duration-state ease-state ${
+        selected ? "font-semibold text-themed" : "text-themed-dim hover:text-themed"
       }`}
     >
       <span
@@ -184,15 +191,15 @@ export function UnifiedEarningsChart({
                 <stop offset="95%" stopColor={UNIFIED_CHART_COLORS.projected} stopOpacity={0} />
               </linearGradient>
             </defs>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
+            <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
             <XAxis
               dataKey="week"
-              tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }}
+              tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
               axisLine={false}
               tickLine={false}
             />
             <YAxis
-              tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }}
+              tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
               axisLine={false}
               tickLine={false}
               tickFormatter={(v) => `$${v}`}

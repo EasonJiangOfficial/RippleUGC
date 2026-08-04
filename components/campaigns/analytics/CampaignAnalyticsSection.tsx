@@ -29,7 +29,6 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { motion } from "framer-motion";
 import {
   BarChart3,
   Users,
@@ -61,12 +60,14 @@ const CampaignAnalyticsCharts = dynamic(
   () => import("./CampaignAnalyticsCharts"),
   {
     ssr: false,
+    // STATIC placeholders: `.skeleton-shimmer` is an infinite sweep, and
+    // motion is an event, never an ambience (visual spec § Motion).
     loading: () => (
-      <div className="space-y-5">
-        <div className="chart-card skeleton-shimmer h-[372px]" />
+      <div className="space-y-5" aria-busy="true">
+        <div className="chart-card h-[372px]" />
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {Array.from({ length: 2 }).map((_, i) => (
-            <div key={i} className="chart-card skeleton-shimmer h-[292px]" />
+            <div key={i} className="chart-card h-[292px]" />
           ))}
         </div>
       </div>
@@ -86,56 +87,42 @@ interface HeroCardSpec {
   note?: string;
 }
 
-/** One hero KPI card — the member-view hero card design, campaign-flavored. */
-function HeroCard({ card, index }: { card: HeroCardSpec; index: number }) {
+/**
+ * One hero KPI card. V2.1: depth is structural — a 2px accent edge along the
+ * top and a hairline frame. The old blurred corner glow is gone (the spec
+ * kills blurs and ambient gradients outright), and so is the tinted icon
+ * chip; the accent already reads on the edge, so repeating it behind the glyph
+ * was the same signal twice.
+ */
+function HeroCard({ card }: { card: HeroCardSpec }) {
   const Icon = card.icon;
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 16 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1], delay: index * 0.07 }}
-      className="chart-card relative flex flex-col overflow-hidden p-5"
-    >
-      {/* Accent hairline + soft corner glow for hierarchy. */}
+    <div className="chart-card relative flex flex-col overflow-hidden p-5">
       <span
         aria-hidden
-        className="absolute inset-x-0 top-0 h-[3px]"
-        style={{ background: card.accent }}
-      />
-      <span
-        aria-hidden
-        className="pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full opacity-[0.10] blur-2xl"
+        className="absolute inset-x-0 top-0 h-[2px]"
         style={{ background: card.accent }}
       />
 
-      <div className="flex items-start justify-between">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
+      <div className="flex items-start justify-between gap-3">
+        <p className="font-mono text-micro uppercase text-themed-muted">
           {card.label}
         </p>
-        <span
-          aria-hidden
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-          style={{
-            background: `color-mix(in srgb, ${card.accent} 14%, transparent)`,
-            color: card.accent,
-          }}
-        >
-          <Icon className="h-[18px] w-[18px]" />
-        </span>
+        <Icon className="h-4 w-4 shrink-0 text-themed-muted" />
       </div>
 
-      <p className="nums mt-3 text-[32px] font-bold leading-none tracking-tight text-themed">
+      <p className="nums mt-3 font-mono text-[28px] font-semibold leading-none tracking-tight text-themed">
         {card.value}
       </p>
 
-      <div className="mt-3 flex items-center gap-2">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         {card.delta && (
           <>
             <DeltaPill
               direction={card.delta.direction}
               deltaPct={card.delta.deltaPct}
             />
-            <span className="text-[11px] font-medium text-themed-dim">
+            <span className="text-body-sm text-themed-muted">
               {card.delta.deltaPct === null
                 ? "new this period"
                 : "vs. prior 30 days"}
@@ -143,12 +130,10 @@ function HeroCard({ card, index }: { card: HeroCardSpec; index: number }) {
           </>
         )}
         {card.note && (
-          <span className="text-[11px] font-medium text-themed-dim">
-            {card.note}
-          </span>
+          <span className="text-body-sm text-themed-muted">{card.note}</span>
         )}
       </div>
-    </motion.div>
+    </div>
   );
 }
 
@@ -274,29 +259,17 @@ export function CampaignAnalyticsSection({
   ];
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 14 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-      className="chart-card overflow-hidden"
-    >
+    <div className="chart-card overflow-hidden">
       <button
         type="button"
         onClick={() => setCollapsed((v) => !v)}
-        className="w-full px-5 py-4 border-b border-themed flex items-center gap-3"
+        className="flex w-full items-center gap-3 border-b border-[var(--hairline)] px-5 py-4"
         aria-expanded={!collapsed}
       >
-        <span
-          aria-hidden
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/12 text-blue-500"
-        >
-          <BarChart3 className="w-[18px] h-[18px]" />
-        </span>
-        <div className="flex-1 text-left min-w-0">
-          <h3 className="text-[15px] font-semibold tracking-tight text-themed">
-            Campaign analytics
-          </h3>
-          <p className="text-xs text-themed-dim mt-0.5">
+        <BarChart3 aria-hidden className="h-5 w-5 shrink-0 text-themed-muted" />
+        <div className="min-w-0 flex-1 text-left">
+          <h3 className="text-heading-3 text-themed">Campaign analytics</h3>
+          <p className="mt-0.5 text-body-sm text-themed-muted">
             How this campaign is performing across its{" "}
             {data.totalCreators === 1
               ? "creator"
@@ -304,7 +277,7 @@ export function CampaignAnalyticsSection({
           </p>
         </div>
         <ChevronDown
-          className={`w-4 h-4 text-themed-dim transition-transform ${
+          className={`h-4 w-4 text-themed-muted transition-transform duration-state ease-state ${
             collapsed ? "" : "rotate-180"
           }`}
         />
@@ -314,14 +287,14 @@ export function CampaignAnalyticsSection({
         <div className="p-5 space-y-8">
           {/* Hero KPIs — the viewer's own earnings is the ONLY money here. */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {heroCards.map((card, i) => (
-              <HeroCard key={card.label} card={card} index={i} />
+            {heroCards.map((card) => (
+              <HeroCard key={card.label} card={card} />
             ))}
           </div>
 
           {/* Solo cohort: analytics still render — flag that peers are absent. */}
           {data.totalCreators <= 1 && (
-            <p className="text-xs text-themed-dim italic">
+            <p className="text-body-sm italic text-themed-muted">
               It&rsquo;s just you on this campaign so far. Peer comparisons
               appear as more creators join.
             </p>
@@ -332,7 +305,7 @@ export function CampaignAnalyticsSection({
           {refetchError && (
             <div
               role="alert"
-              className="flex items-center gap-2 rounded-lg border border-red-400/40 bg-red-500/10 px-4 py-2.5 text-sm text-red-600 dark:text-red-300"
+              className="flex items-center gap-2 border border-[var(--hairline)] border-l-2 border-l-[var(--color-danger)] px-4 py-2.5 text-body-sm text-[var(--color-danger)]"
             >
               <AlertCircle className="h-4 w-4 shrink-0" />
               <span>
@@ -356,6 +329,6 @@ export function CampaignAnalyticsSection({
           />
         </div>
       )}
-    </motion.div>
+    </div>
   );
 }

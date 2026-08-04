@@ -6,8 +6,11 @@
  * vertical time axis, colored per creator, lunch shaded. Tapping a block jumps
  * to that post's row in the List (anchor #task-{postId}). Lightweight — no
  * calendar dependency, just proportional positioning.
+ *
+ * V2.1: flat frame, radius 0, no shadow; the axis is hairline rules with mono
+ * tabular hour labels. The blocks keep their per-campaign fill (author-chosen —
+ * see the note at the block below).
  */
-import { GlassCard } from "@/components/ui/GlassCard";
 import type { RunsheetRow, VaRunsheet } from "@/lib/va/runsheet";
 
 const PX_PER_MIN = 1.4;
@@ -71,7 +74,7 @@ export function VaRunsheetAgenda({ runsheet }: { runsheet: VaRunsheet }) {
   for (let m = 0; m <= spanMin; m += AXIS_STEP_MIN) axis.push(m);
 
   return (
-    <GlassCard>
+    <div className="surface-card p-5">
       <div
         className="relative"
         style={{ height: `${spanMin * PX_PER_MIN}px`, minHeight: "200px" }}
@@ -83,13 +86,13 @@ export function VaRunsheetAgenda({ runsheet }: { runsheet: VaRunsheet }) {
             className="absolute left-0 right-0 flex items-center"
             style={{ top: `${m * PX_PER_MIN}px` }}
           >
-            <span className="w-14 shrink-0 tabular-nums text-[10px] text-[var(--glass-text-dim)]">
+            <span className="w-14 shrink-0 font-mono text-micro tabular-nums text-themed-muted">
               {new Date((baseMin + m) * 60_000).toLocaleTimeString("en-US", {
                 hour: "numeric",
                 timeZone: tz,
               })}
             </span>
-            <span className="h-px flex-1 bg-[var(--glass-border)]" />
+            <span className="h-px flex-1 bg-[var(--hairline)]" />
           </div>
         ))}
 
@@ -103,29 +106,33 @@ export function VaRunsheetAgenda({ runsheet }: { runsheet: VaRunsheet }) {
           return (
             <div
               key={`lunch-${i}`}
-              className="absolute left-14 right-0 rounded bg-[var(--surface-secondary)] opacity-60"
+              className="absolute left-14 right-0 bg-[var(--surface-secondary)] opacity-60"
               style={{ top: `${top}px`, height: `${h}px` }}
             />
           );
         })}
 
-        {/* Post blocks */}
+        {/* Post blocks. `backgroundColor` is the CAMPAIGN's author-chosen
+            colour, so no fixed token can guarantee a contrast ratio against it;
+            the white label is the pre-existing behaviour and is left alone.
+            Making these legible for real needs a luminance-picked label colour
+            (or a token-constrained campaign palette) — flagged, not guessed. */}
         {blocks.map((b) => (
           <a
             key={b.postId}
             href={`#task-${b.postId}`}
-            className="absolute left-16 right-1 overflow-hidden rounded-md px-2 py-1 text-[11px] text-white shadow-sm transition-opacity hover:opacity-90"
+            className="absolute left-16 right-1 overflow-hidden px-2 py-1 font-mono text-micro text-white transition-opacity duration-state ease-state hover:opacity-90"
             style={{
               top: `${b.topMin * PX_PER_MIN}px`,
               height: `${b.heightMin * PX_PER_MIN}px`,
               backgroundColor: b.color,
             }}
           >
-            <span className="tabular-nums font-semibold">{b.timeLabel}</span>{" "}
+            <span className="font-semibold tabular-nums">{b.timeLabel}</span>{" "}
             <span className="opacity-90">{b.label}</span>
           </a>
         ))}
       </div>
-    </GlassCard>
+    </div>
   );
 }

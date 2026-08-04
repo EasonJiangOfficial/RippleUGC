@@ -5,8 +5,9 @@ import { useParams } from "next/navigation";
 import { Film, Timer, Video } from "lucide-react";
 import { PlannerViewerBoard } from "@/components/posts/PlannerViewerBoard";
 import { DriveFoldersCard } from "@/components/editor/DriveFoldersCard";
-import { GlassCard } from "@/components/ui/GlassCard";
-import { Spinner } from "@/components/ui/Spinner";
+import { Avatar } from "@/components/ui/Avatar";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { WorkspacePersonStatsBand } from "@/components/workspace/dashboard/WorkspacePersonStatsBand";
 import { formatDurationMs } from "@/components/workspace/dashboard/format";
 import type { WorkspaceOverviewTile } from "@/components/workspace/dashboard/types";
@@ -15,13 +16,6 @@ interface StudentHead {
   id: string;
   name: string | null;
   email: string;
-}
-
-function initials(name: string | null, email: string): string {
-  const base = (name ?? email).trim();
-  const parts = base.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-  return base.slice(0, 2).toUpperCase();
 }
 
 export default function EditorStudentPlannerPage() {
@@ -93,16 +87,16 @@ export default function EditorStudentPlannerPage() {
 
   if (error) {
     return (
-      <GlassCard className="text-center">
-        <p className="text-sm text-[var(--color-danger)]">{error}</p>
-      </GlassCard>
+      <div className="surface-card p-6 shadow-[inset_2px_0_0_var(--color-danger)]">
+        <p className="text-body-sm text-[var(--color-danger)]">{error}</p>
+      </div>
     );
   }
 
   if (student === null) {
     return (
       <div className="flex min-h-[40vh] items-center justify-center">
-        <Spinner />
+        <RippleLoader variant="inline" hideLabel label="Loading this student" size={28} />
       </div>
     );
   }
@@ -110,18 +104,22 @@ export default function EditorStudentPlannerPage() {
   const label = student.name ?? student.email;
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-3">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--surface-secondary)] text-sm font-semibold text-themed">
-          {initials(student.name, student.email)}
-        </div>
-        <div className="min-w-0">
-          <h1 className="truncate text-2xl font-bold text-themed">{label}</h1>
-          <p className="truncate text-xs text-[var(--glass-text-muted)]">
-            {student.email}
-          </p>
-        </div>
-      </div>
+    <div className="space-y-8">
+      {/* The identity plate rides INSIDE PageHeader's title node — the primitive
+          takes an icon component, not an element, so an <Avatar> cannot go in
+          its `icon` slot (noted as a gap in the unit report). The email is an
+          identifier, so it is set in the mono data voice. */}
+      <PageHeader
+        title={
+          <span className="flex min-w-0 items-center gap-3">
+            <Avatar name={student.name} fallback={student.email} size={40} />
+            <span className="truncate">{label}</span>
+          </span>
+        }
+        description={
+          <span className="font-mono text-body-sm">{student.email}</span>
+        }
+      />
 
       {creatorId ? (
         <WorkspacePersonStatsBand

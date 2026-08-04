@@ -11,7 +11,6 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { motion } from "framer-motion";
 import {
   Users,
   Eye,
@@ -23,9 +22,13 @@ import {
   BarChart3,
   ChevronDown,
 } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { Spinner } from "@/components/ui/Spinner";
+import { StatCard } from "@/components/ui/StatCard";
+import { Tabs } from "@/components/ui/Tabs";
 import { useToast } from "@/lib/toast-context";
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import { RemoveCreatorDialog } from "@/components/brand/RemoveCreatorDialog";
@@ -90,6 +93,17 @@ const PLATFORM_ABBREV: Record<string, string> = {
   FACEBOOK: "FB",
 };
 const PLATFORM_ORDER = ["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"];
+
+/** Roster (card grid) vs. the traffic-light progress Tracker view. */
+const VIEW_TABS = [
+  { id: "roster", label: "Roster" },
+  { id: "tracker", label: "Tracker" },
+] as const;
+
+/** Tag chip — 1px hairline border, 2px radius, transparent fill (spec §Status).
+ *  NOT uppercased: these carry handles and campaign names, which are data. */
+const CHIP =
+  "inline-flex items-center gap-1 rounded-[2px] border border-current px-1.5 py-0.5 font-mono text-mono-data text-themed-muted";
 
 /** Group accounts by platform (canonical order first) → [{platform, count}]. */
 function summarizeAccounts(
@@ -305,18 +319,16 @@ export default function CommunityCreatorsPage() {
 
   // Summary bar — Total Earnings intentionally DROPPED (CR-8). Money-free.
   const stats = [
-    { label: "Creators", value: String(creators.length), icon: Users, color: "text-blue-500" },
+    { label: "Creators", value: String(creators.length), icon: Users },
     {
       label: "Total Videos",
       value: formatNumber(creators.reduce((s, c) => s + c.videoCount, 0)),
       icon: Video,
-      color: "text-blue-500",
     },
     {
       label: "Total Views",
       value: formatNumber(creators.reduce((s, c) => s + c.totalViews, 0)),
       icon: Eye,
-      color: "text-blue-500",
     },
   ];
 
@@ -329,93 +341,61 @@ export default function CommunityCreatorsPage() {
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-themed">
-          Your{" "}
-          <span className="font-display italic text-blue-600 dark:text-blue-400">
-            creators
-          </span>
-        </h1>
-        <p className="mt-1 text-sm text-themed-muted">
-          Every creator in your community, aggregated across all their brands.
-        </p>
-      </div>
+    <div className="space-y-8">
+      <PageHeader
+        title="Your creators"
+        description="Every creator in your community, aggregated across all their brands."
+      />
 
       {/* Invite creators — code + link + email, plus the sent-invites list.
           Hidden while "viewing as" a member: the acting session is the member's,
           so the leader-guarded invites API isn't theirs to call. */}
       {!readOnly && <CommunityInviteCard onInvited={load} />}
 
-      <div className="surface-card p-0 overflow-hidden">
-        <div className="grid grid-cols-3 divide-x divide-[var(--glass-border)]">
-          {stats.map((stat, i) => {
-            const Icon = stat.icon;
-            return (
-              <motion.div
-                key={stat.label}
-                className="flex items-center gap-3 p-4"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ delay: i * 0.04 }}
-              >
-                <Icon className={`h-4 w-4 shrink-0 ${stat.color}`} />
-                <div className="min-w-0">
-                  <p className="text-xs text-themed-dim truncate">{stat.label}</p>
-                  <p className="text-lg font-semibold text-themed tabular-nums">
-                    {stat.value}
-                  </p>
-                </div>
-              </motion.div>
-            );
-          })}
+      {/* One framed, divided strip of bare StatCards (the ui/StatCard
+          layout="row" + bare specimen). Stacks at phone width so three
+          figures never crush into a 390px viewport. */}
+      <div className="border border-[var(--hairline)] bg-[var(--surface)]">
+        <div className="grid grid-cols-1 divide-y divide-[var(--hairline)] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+          {stats.map((stat) => (
+            <StatCard
+              key={stat.label}
+              bare
+              layout="row"
+              label={stat.label}
+              value={stat.value}
+              icon={stat.icon}
+            />
+          ))}
         </div>
       </div>
 
       {sorted.length === 0 ? (
-        <GlassCard>
-          <div className="flex flex-col items-center justify-center py-12 text-center">
-            <Users className="h-10 w-10 text-themed-dim mb-3" />
-            <h2 className="text-base font-semibold text-themed mb-1">
-              No creators yet
-            </h2>
-            <p className="text-sm text-themed-muted max-w-md">
-              Creators with a campaign under this community appear here
-              automatically, no approval needed.
-            </p>
-          </div>
-        </GlassCard>
+        <EmptyState
+          icon={Users}
+          title="No creators yet"
+          description="Creators with a campaign under this community appear here automatically, no approval needed."
+        />
       ) : (
         <>
           {/* Roster (card grid) | Tracker segmented toggle + (roster only) the
               sort control. The card-grid roster behavior is untouched. */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div
-              role="tablist"
-              aria-label="Creators view"
-              className="inline-flex shrink-0 rounded-lg surface-secondary p-0.5 text-xs font-medium"
-            >
-              {(["roster", "tracker"] as const).map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  role="tab"
-                  aria-selected={view === v}
-                  onClick={() => setView(v)}
-                  className={`rounded-md px-3 py-1.5 capitalize transition-colors ${
-                    view === v
-                      ? "bg-[var(--surface-card)] text-themed shadow-sm"
-                      : "text-themed-muted hover:text-themed"
-                  }`}
-                >
-                  {v}
-                </button>
-              ))}
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <Tabs
+              items={VIEW_TABS}
+              value={view}
+              onChange={setView}
+              variant="segmented"
+              label="Creators view"
+              className="shrink-0"
+            />
 
             {view === "roster" && (
               <div className="flex items-center gap-2">
-                <label htmlFor="creator-sort" className="text-xs text-themed-dim">
+                <label
+                  htmlFor="creator-sort"
+                  className="font-mono text-micro uppercase text-themed-muted"
+                >
                   Sort by
                 </label>
                 <div className="relative inline-flex items-center">
@@ -431,7 +411,7 @@ export default function CommunityCreatorsPage() {
                       setSortKey(k);
                       setSortDir(d);
                     }}
-                    className="glass-input rounded-lg py-1.5 pl-8 pr-3 text-xs text-themed"
+                    className="glass-input h-9 py-0 pl-8 pr-3 text-body-sm text-themed"
                   >
                     <option value="totalViews:desc">Most views</option>
                     <option value="totalViews:asc">Fewest views</option>
@@ -539,27 +519,19 @@ function CreatorCard({
           onOpenAnalytics(m.creatorId);
         }
       }}
-      className="surface-card flex cursor-pointer flex-col gap-3 rounded-2xl p-4 transition-colors hover:bg-[var(--surface-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50"
+      // Depth is structural: the card sharpens its border and takes the 2px
+      // Klein top edge on hover (visual spec § Space, edge, depth). Focus is
+      // the global :focus-visible outline — no bespoke ring.
+      className="surface-card flex cursor-pointer flex-col gap-3 p-4 transition-[background-color,border-color,box-shadow] duration-state ease-state hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] hover:shadow-[inset_0_2px_0_var(--color-primary)]"
     >
       {/* Identity */}
       <div className="flex items-center gap-3">
-        {m.image ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={m.image}
-            alt={m.name ?? "Member"}
-            className="h-11 w-11 shrink-0 rounded-full object-cover"
-          />
-        ) : (
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full surface-secondary text-sm font-bold text-themed-muted">
-            {(m.name ?? "?")[0]?.toUpperCase()}
-          </div>
-        )}
+        <Avatar name={m.name} src={m.image} size={44} />
         <div className="min-w-0">
-          <p className="truncate font-semibold text-themed">
+          <p className="truncate text-body font-medium text-themed">
             {m.name ?? "Unknown Member"}
           </p>
-          <p className="text-xs text-themed-dim tabular-nums">
+          <p className="truncate font-mono text-mono-data tabular-nums text-themed-dim">
             {m.videoCount.toLocaleString()} videos ·{" "}
             {m.totalViews.toLocaleString()} views
           </p>
@@ -570,18 +542,18 @@ function CreatorCard({
       {m.about.headline || m.about.bio ? (
         <div className="min-w-0">
           {m.about.headline && (
-            <p className="truncate text-sm font-medium text-themed">
+            <p className="truncate text-body-sm font-medium text-themed">
               {m.about.headline}
             </p>
           )}
           {m.about.bio && (
-            <p className="line-clamp-3 text-xs text-themed-muted">
+            <p className="line-clamp-3 text-body-sm text-themed-muted">
               {m.about.bio}
             </p>
           )}
         </div>
       ) : (
-        <p className="text-xs italic text-themed-dim">No about yet</p>
+        <p className="text-body-sm italic text-themed-dim">No about yet</p>
       )}
 
       {/* Org-assigned status — pill + dropdown (pill-only under read-only
@@ -616,7 +588,7 @@ function CreatorCard({
             onClick={() => setAccountsExpanded((v) => !v)}
             aria-expanded={accountsExpanded}
             aria-label={`${accountsExpanded ? "Hide" : "Show"} connected accounts for ${m.name ?? "member"}`}
-            className="inline-flex flex-wrap items-center gap-1.5 rounded-lg surface-secondary px-2 py-1 text-xs text-themed-muted transition hover:text-themed"
+            className="inline-flex flex-wrap items-center gap-1.5 border border-[var(--border-strong)] px-2 py-1 font-mono text-micro uppercase text-themed-muted transition-colors duration-state ease-state hover:text-themed"
           >
             {accountSummary.map(({ platform, count }) => (
               <span key={platform} className="inline-flex items-center gap-1">
@@ -634,7 +606,7 @@ function CreatorCard({
               {m.accounts.length} account{m.accounts.length === 1 ? "" : "s"}
             </span>
             <ChevronDown
-              className={`h-3 w-3 shrink-0 transition-transform ${accountsExpanded ? "rotate-180" : ""}`}
+              className={`h-3 w-3 shrink-0 transition-transform duration-state ease-state ${accountsExpanded ? "rotate-180" : ""}`}
             />
           </button>
 
@@ -657,16 +629,13 @@ function CreatorCard({
                     href={a.profileUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 rounded surface-secondary px-1.5 py-0.5 text-xs text-themed-muted transition hover:text-themed hover:underline"
+                    className={`${CHIP} transition-colors duration-state ease-state hover:text-[var(--link)] hover:underline`}
                     aria-label={`Open @${a.username} on ${a.platform}`}
                   >
                     {body}
                   </a>
                 ) : (
-                  <span
-                    key={key}
-                    className="inline-flex items-center gap-1 rounded surface-secondary px-1.5 py-0.5 text-xs text-themed-muted"
-                  >
+                  <span key={key} className={CHIP}>
                     {body}
                   </span>
                 );
@@ -683,7 +652,7 @@ function CreatorCard({
           target="_blank"
           rel="noopener noreferrer"
           onClick={(e) => e.stopPropagation()}
-          className="inline-flex w-fit items-center gap-1.5 text-xs font-medium text-blue-600 transition hover:underline dark:text-blue-400"
+          className="inline-flex w-fit items-center gap-1.5 text-body-sm font-medium text-[var(--link)] transition-colors duration-state ease-state hover:underline"
         >
           <Link2 className="h-3.5 w-3.5" />
           Portfolio ↗
@@ -697,7 +666,7 @@ function CreatorCard({
             {visibleDeals.map((d) => (
               <span
                 key={`${d.campaignName}::${d.brandName}`}
-                className="inline-flex max-w-full items-center truncate rounded-full surface-secondary px-2 py-0.5 text-xs text-themed"
+                className={`${CHIP} max-w-full truncate text-themed`}
                 title={`${d.campaignName} — ${d.brandName}`}
               >
                 {d.campaignName} — {d.brandName}
@@ -705,7 +674,7 @@ function CreatorCard({
             ))}
             {extraDeals > 0 && (
               <span
-                className="text-xs text-themed-dim"
+                className="font-mono text-mono-data text-themed-dim"
                 title={m.deals
                   .slice(MAX_VISIBLE_DEALS)
                   .map((d) => `${d.campaignName} — ${d.brandName}`)
@@ -716,7 +685,7 @@ function CreatorCard({
             )}
           </div>
         ) : (
-          <p className="text-xs text-themed-dim">No active campaigns</p>
+          <p className="text-body-sm text-themed-dim">No active campaigns</p>
         )}
       </div>
 
@@ -726,18 +695,16 @@ function CreatorCard({
         onClick={(e) => e.stopPropagation()}
       >
         <Button
-          variant="ghost"
+          variant="secondary"
           size="sm"
-          className="border border-themed"
           onClick={() => onOpenAnalytics(m.creatorId)}
         >
           <BarChart3 className="mr-1.5 h-3.5 w-3.5" />
           Analytics
         </Button>
         <Button
-          variant="ghost"
+          variant="secondary"
           size="sm"
-          className="border border-themed"
           isLoading={viewingAs === m.creatorId}
           disabled={busy}
           onClick={() => onViewAs(m.creatorId)}
@@ -750,7 +717,9 @@ function CreatorCard({
           <Button
             variant="danger"
             size="sm"
-            className="ml-auto"
+            // ui/Button's danger variant still carries rounded-xl (Wave 0 did
+            // not restyle Button); radius is 0 in V2.1.
+            className="ml-auto rounded-none"
             aria-label={`Remove ${m.name ?? "member"}`}
             isLoading={removingId === m.creatorId}
             disabled={busy}

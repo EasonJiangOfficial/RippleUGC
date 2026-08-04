@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
-import { GlassCard } from "@/components/ui/GlassCard";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Toggle } from "@/components/ui/Toggle";
+import { Table, type TableColumn } from "@/components/ui/Table";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
 import {
@@ -45,6 +45,13 @@ type Action = SoldTier | "free" | null;
  * selling.
  * Removing the exit entirely was not an option — it would trap a user who does
  * not want to pay behind a gate that blocks the whole app.
+ *
+ * ═══ THE COMPARISON MATRIX IS NOW `ui/Table` (V2.1) ════════════════════════
+ * It used to be a hand-rolled `grid-cols-[2fr_1fr_1fr_1fr]` with two local
+ * components (`Cell`, `FeatureRow`) reimplementing rows, header cells, zebra
+ * striping and last-row border suppression — ~60 lines that the shared table
+ * primitive already does, better (real `<table>`/`<th>` semantics, a scroll
+ * frame so the page never scrolls sideways, no zebra). Both are gone.
  */
 export default function PricingDecidePage() {
   const router = useRouter();
@@ -135,12 +142,9 @@ export default function PricingDecidePage() {
   );
 
   if (confirming) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-4 px-4">
-        <Spinner size="lg" />
-        <p className="text-themed-muted text-sm">Confirming your subscription...</p>
-      </div>
-    );
+    // variant="drop" is itself the full-page state (fixed inset-0 on the
+    // themed ground), so it needs no centering wrapper of its own.
+    return <RippleLoader variant="drop" label="Confirming your subscription" />;
   }
 
   // Order: Lite (left) · Pro (middle) · Max (right) — ascending, matching
@@ -151,12 +155,9 @@ export default function PricingDecidePage() {
       key: "lite" as const,
       label: "Lite",
       price: PRICING.lite,
-      accent: "text-themed-muted",
-      accentBorder: "border-themed",
-      btn: "bg-blue-600 hover:bg-blue-500",
-      badge: "",
       icon: Sparkles,
       cta: "Continue with Lite",
+      badge: "",
       onClick: () => choosePaid("lite"),
       highlighted: false,
     },
@@ -164,12 +165,9 @@ export default function PricingDecidePage() {
       key: "pro" as const,
       label: "Pro",
       price: PRICING.pro,
-      accent: "text-blue-500",
-      accentBorder: "border-blue-500/30",
-      btn: "bg-blue-600 hover:bg-blue-500",
-      badge: "",
       icon: Crown,
       cta: "Continue with Pro",
+      badge: "",
       onClick: () => choosePaid("pro"),
       highlighted: false,
     },
@@ -177,12 +175,9 @@ export default function PricingDecidePage() {
       key: "max" as const,
       label: "Max",
       price: PRICING.max,
-      accent: "text-blue-500",
-      accentBorder: "border-blue-500/50",
-      btn: "bg-blue-600 hover:bg-blue-500",
-      badge: "Your trial plan · Recommended",
       icon: Rocket,
       cta: "Keep Max",
+      badge: "Your trial plan · Recommended",
       onClick: () => choosePaid("max"),
       highlighted: true,
     },
@@ -195,6 +190,60 @@ export default function PricingDecidePage() {
   const CARD_TAGLINE = PLAN_CARD_TAGLINES;
   const CARD_HIGHLIGHTS = PLAN_CARD_HIGHLIGHTS;
 
+  /* The comparison matrix. Columns are declared once; rows are PLAN_FEATURES,
+     so a new feature is a data change and never a layout change. */
+  const featureColumns: TableColumn<PlanFeature>[] = [
+    {
+      key: "__feature__",
+      header: "Compare plans",
+      className: "text-themed-muted",
+      render: (row) => row.name,
+    },
+    ...(
+      [
+        { key: "lite", label: "Lite", icon: Sparkles },
+        { key: "pro", label: "Pro", icon: Crown },
+        { key: "max", label: "Max", icon: Rocket },
+      ] as const
+    ).map(({ key, label, icon: Icon }): TableColumn<PlanFeature> => ({
+      key,
+      align: "center",
+      header: (
+        <span className="inline-flex items-center gap-1">
+          <Icon className="w-3 h-3" aria-hidden="true" />
+          {label}
+        </span>
+      ),
+      // Max is the recommended column, so it takes the selection treatment
+      // the spec gives a selected row: the `sel` tint + a 2px Klein edge.
+      headClassName:
+        key === "max"
+          ? "bg-[var(--sel)] border-b-2 border-b-[color:var(--color-primary)] text-[var(--color-primary)]"
+          : undefined,
+      className: key === "max" ? "bg-[var(--sel)] text-themed" : undefined,
+      render: (row) => {
+        const v = row[key];
+        if (v === false) {
+          return (
+            <X
+              aria-label="Not included"
+              className="mx-auto h-4 w-4 text-themed-dim"
+            />
+          );
+        }
+        if (v === true) {
+          return (
+            <Check
+              aria-label="Included"
+              className="mx-auto h-4 w-4 text-[var(--color-success)]"
+            />
+          );
+        }
+        return <span className="nums font-mono text-mono-data">{v}</span>;
+      },
+    })),
+  ];
+
   return (
     <div className="min-h-screen w-full flex flex-col items-center px-4 py-14">
       <div className="w-full max-w-6xl">
@@ -206,25 +255,28 @@ export default function PricingDecidePage() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4, ease: "easeOut" }}
         >
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/25 text-amber-600 dark:text-amber-400 text-xs font-semibold mb-5 tracking-wide">
-            <Timer className="w-3.5 h-3.5" />
+          <div className="mb-5 inline-flex items-center gap-2 border border-[var(--color-warning)] px-3.5 py-1.5 font-mono text-micro uppercase text-[var(--color-warning)]">
+            <Timer className="w-3.5 h-3.5" aria-hidden="true" />
             Your 7-day free trial has ended
           </div>
 
-          <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold text-themed tracking-tight leading-tight">
-            Choose your <span className="font-display italic font-normal text-shimmer">plan</span>
+          <h1 className="text-display-2 text-themed">
+            Choose your <span className="text-shimmer">plan</span>
           </h1>
-          <p className="mt-3 text-base text-themed-muted max-w-md mx-auto leading-relaxed">
+          <p className="mx-auto mt-3 max-w-md text-body text-themed-muted">
             You&apos;ve been on Max during your trial. Keep it, or step down to
             Pro or Lite.{" "}
-            <span className="text-themed font-medium">No charge until you pick a plan.</span>
+            <span className="font-medium text-themed">
+              No charge until you pick a plan.
+            </span>
           </p>
         </motion.div>
 
         {/* ── Error banner ───────────────────────────────────────── */}
         {error && (
           <motion.div
-            className="mb-6 rounded-xl bg-red-500/10 border border-red-500/20 px-4 py-3 text-sm text-red-600 dark:text-red-400 text-center"
+            role="alert"
+            className="mb-6 border border-[var(--color-danger)] bg-[var(--surface)] px-4 py-3 text-center text-body-sm text-[var(--color-danger)]"
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
           >
@@ -234,7 +286,11 @@ export default function PricingDecidePage() {
 
         {/* ── Billing toggle ─────────────────────────────────────── */}
         <div className="flex items-center justify-center gap-3 mb-8">
-          <span className={`text-sm font-medium transition-colors ${interval === "monthly" ? "text-themed" : "text-themed-dim"}`}>
+          <span
+            className={`text-body-sm font-medium transition-colors duration-state ease-state ${
+              interval === "monthly" ? "text-themed" : "text-themed-dim"
+            }`}
+          >
             Monthly
           </span>
           <Toggle
@@ -243,23 +299,29 @@ export default function PricingDecidePage() {
             ariaLabel="Toggle yearly billing"
             tone="blue"
           />
-          <span className={`text-sm font-medium transition-colors ${interval === "yearly" ? "text-themed" : "text-themed-dim"}`}>
+          <span
+            className={`text-body-sm font-medium transition-colors duration-state ease-state ${
+              interval === "yearly" ? "text-themed" : "text-themed-dim"
+            }`}
+          >
             Yearly
-            <span className="ml-2 text-xs text-emerald-500 font-bold bg-emerald-500/10 px-2 py-0.5 rounded-full">
+            <span className="ml-2 font-mono text-micro uppercase text-[var(--color-success)]">
               {ANNUAL_MONTHS_FREE} months free
             </span>
           </span>
         </div>
 
-        {/* ── Tier cards (Free / Pro / Max) ──────────────────────────── */}
+        {/* ── Tier cards ─────────────────────────────────────────── */}
         {/* items-STRETCH, not items-start: the cards' taglines wrap to
-            different heights (Lite's is two lines), and with `items-start` each
-            card sized to its own content, so the `mt-auto` CTA buttons landed
-            at three different vertical positions. Stretching equalises the row
-            height and lets mt-auto do its job. */}
+            different heights (the entry tier's is two lines), and with
+            `items-start` each card sized to its own content, so the `mt-auto`
+            CTA buttons landed at three different vertical positions.
+            Stretching equalises the row height and lets mt-auto do its job. */}
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 mb-6 items-stretch">
           {cards.map((c, i) => {
             const Icon = c.icon;
+            const monthly =
+              interval === "yearly" ? c.price.yearlyMonthly : c.price.monthly;
             return (
               <motion.div
                 key={c.key}
@@ -270,9 +332,9 @@ export default function PricingDecidePage() {
               >
                 {/* Recommended badge — floats above card */}
                 {c.badge && (
-                  <div className="absolute -top-3.5 inset-x-0 flex justify-center z-10">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full bg-blue-600 text-white whitespace-nowrap shadow-lg shadow-blue-500/30">
-                      <Rocket className="w-3 h-3" />
+                  <div className="absolute -top-3 inset-x-0 z-10 flex justify-center">
+                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap bg-[var(--accent-fill)] px-4 py-1.5 font-mono text-micro uppercase text-[var(--accent-fill-label)]">
+                      <Rocket className="w-3 h-3" aria-hidden="true" />
                       {c.badge}
                     </span>
                   </div>
@@ -280,80 +342,91 @@ export default function PricingDecidePage() {
 
                 {/* Card — mirrors the landing pricing card */}
                 <div
-                  className={[
-                    "surface-card rounded-3xl flex flex-col h-full p-8 lg:p-6 xl:p-8",
+                  className={`flex h-full flex-col bg-[var(--surface)] p-8 lg:p-6 xl:p-8 ${
                     c.highlighted
-                      ? "border-2 border-blue-500/60"
-                      : `border ${c.accentBorder}`,
-                  ].join(" ")}
+                      ? "border-2 border-[var(--color-primary)]"
+                      : "border border-[var(--hairline)]"
+                  }`}
                 >
                   {/* Plan name */}
-                  <h3 className={`text-2xl font-bold leading-none ${c.accent}`}>
-                    {c.label}
-                  </h3>
-                  <p className="text-sm text-themed-dim mt-2 mb-6">
+                  <h2 className="text-heading-2 text-themed">{c.label}</h2>
+                  <p className="mt-2 mb-6 text-body-sm text-themed-dim">
                     {CARD_TAGLINE[c.key]}
                   </p>
 
                   {/* Price — framed in UGC videos, math below */}
                   <div className="flex items-baseline">
-                    <span className="text-5xl xl:text-6xl font-extrabold text-themed leading-none tracking-tight">
-                      {vidsForPrice(interval === "yearly" ? c.price.yearlyMonthly : c.price.monthly)}
+                    <span className="nums text-5xl xl:text-6xl font-extrabold leading-none tracking-tight text-themed">
+                      {vidsForPrice(monthly)}
                     </span>
-                    <span className="ml-2 text-lg font-bold text-themed">
-                      UGC videos<span className="text-sm font-medium text-themed-dim"> /mo</span>
+                    <span className="ml-2 text-heading-3 text-themed">
+                      UGC videos
+                      <span className="text-body-sm font-normal text-themed-dim">
+                        {" "}
+                        /mo
+                      </span>
                     </span>
                   </div>
-                  <p className="text-sm text-themed-dim mt-2">
-                    ${formatPrice(interval === "yearly" ? c.price.yearlyMonthly : c.price.monthly)}/mo — the price of{" "}
-                    {vidsForPrice(interval === "yearly" ? c.price.yearlyMonthly : c.price.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
+                  <p className="mt-2 text-body-sm text-themed-dim">
+                    <span className="nums">${formatPrice(monthly)}</span>/mo — the
+                    price of <span className="nums">{vidsForPrice(monthly)}</span>{" "}
+                    UGC videos at <span className="nums">${UGC_VIDEO_RATE}</span>{" "}
+                    each
                   </p>
                   {interval === "yearly" ? (
-                    <p className="text-sm text-emerald-500 mt-1">
-                      ${c.price.yearlyTotal.toLocaleString("en-US")}/year billed annually
+                    <p className="mt-1 text-body-sm text-[var(--color-success)]">
+                      <span className="nums">
+                        ${c.price.yearlyTotal.toLocaleString("en-US")}
+                      </span>
+                      /year billed annually
                     </p>
                   ) : (
-                    <p className="text-sm text-themed-dim mt-1">
+                    <p className="mt-1 text-body-sm text-themed-dim">
                       Billed monthly. Cancel anytime.
                     </p>
                   )}
 
                   {/* Earnings — same potential-income badge as landing */}
-                  <PlanEarningsBadge
-                    plan={c.key}
-                    variant="themed"
-                    className="mt-3"
-                  />
+                  <PlanEarningsBadge plan={c.key} className="mt-3" />
 
                   {/* Highlight features (full comparison in the table below) */}
-                  <ul className="flex flex-col gap-3 text-sm text-themed-muted mt-8 mb-8">
+                  <ul className="mt-8 mb-8 flex flex-col gap-3 text-body-sm text-themed-muted">
                     {CARD_HIGHLIGHTS[c.key].map((item) => (
                       <li key={item} className="flex items-center gap-2.5">
-                        <Check className={`w-4 h-4 shrink-0 ${c.accent}`} />
+                        <Check
+                          className="w-4 h-4 shrink-0 text-[var(--color-success)]"
+                          aria-hidden="true"
+                        />
                         {item}
                       </li>
                     ))}
                   </ul>
 
-                  {/* CTA button */}
+                  {/* CTA button — Klein fill only on the recommended card, so
+                      the view has exactly one primary. */}
                   <button
                     onClick={c.onClick}
                     disabled={action !== null}
-                    className={[
-                      "mt-auto w-full py-3.5 rounded-xl text-sm font-bold text-white",
-                      "disabled:opacity-60 transition-all duration-200",
-                      "flex items-center justify-center gap-2",
-                      c.btn,
-                    ].join(" ")}
+                    className={`mt-auto flex w-full items-center justify-center gap-2 py-3.5 text-body-sm font-semibold transition-colors duration-state ease-state disabled:opacity-60 ${
+                      c.highlighted
+                        ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)] hover:bg-[var(--color-primary-hover)]"
+                        : "border border-[var(--border-strong)] text-themed hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"
+                    }`}
                   >
                     {action === c.key ? (
                       <>
-                        <Spinner size="sm" />
+                        <RippleLoader
+                          variant="inline"
+                          hideLabel
+                          color="current"
+                          label="Redirecting to checkout"
+                          size={14}
+                        />
                         Redirecting...
                       </>
                     ) : (
                       <>
-                        {Icon && <Icon className="w-4 h-4" />}
+                        <Icon className="w-4 h-4" aria-hidden="true" />
                         {c.cta}
                       </>
                     )}
@@ -375,18 +448,24 @@ export default function PricingDecidePage() {
           <button
             onClick={chooseFree}
             disabled={action !== null}
-            className="inline-flex items-center justify-center gap-2 text-sm text-themed-dim hover:text-themed-muted underline underline-offset-4 disabled:opacity-60 transition-colors"
+            className="inline-flex items-center justify-center gap-2 text-body-sm text-themed-dim underline underline-offset-4 transition-colors duration-state ease-state hover:text-themed disabled:opacity-60"
           >
             {action === "free" ? (
               <>
-                <Spinner size="sm" />
+                <RippleLoader
+                  variant="inline"
+                  hideLabel
+                  color="current"
+                  label="Saving your choice"
+                  size={14}
+                />
                 Saving your choice...
               </>
             ) : (
               "No thanks — I don't want a plan right now"
             )}
           </button>
-          <p className="text-xs text-themed-dim mt-2">
+          <p className="mt-2 text-body-sm text-themed-dim">
             Your account stays, but scheduling and posting are paused until you
             pick a plan.
           </p>
@@ -398,127 +477,18 @@ export default function PricingDecidePage() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4, ease: "easeOut", delay: 0.25 }}
         >
-          <GlassCard className="p-0 overflow-hidden">
-            {/* Table header */}
-            <div className="grid grid-cols-[2fr_1fr_1fr_1fr]">
-              {/* Feature column header */}
-              <div className="px-5 py-4 border-b border-themed">
-                <span className="text-xs font-bold uppercase tracking-widest text-themed-dim">
-                  Compare plans
-                </span>
-              </div>
-
-              {/* Lite column header */}
-              <div className="px-3 py-4 border-b border-themed text-center">
-                <div className="flex flex-col items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1 text-xs font-bold text-themed-muted">
-                    <Sparkles className="w-3 h-3" />
-                    Lite
-                  </span>
-                  <div className="w-8 h-0.5 rounded-full bg-[var(--glass-border)]" />
-                </div>
-              </div>
-
-              {/* Pro column header */}
-              <div className="px-3 py-4 border-b border-themed text-center bg-blue-500/[0.04]">
-                <div className="flex flex-col items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1 text-xs font-bold text-blue-600 dark:text-blue-400">
-                    <Crown className="w-3 h-3" />
-                    Pro
-                  </span>
-                  <div className="w-8 h-0.5 rounded-full bg-blue-500/50" />
-                </div>
-              </div>
-
-              {/* Max column header */}
-              <div className="px-3 py-4 border-b border-themed text-center bg-blue-500/[0.05]">
-                <div className="flex flex-col items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1 text-xs font-bold text-blue-600 dark:text-blue-400">
-                    <Rocket className="w-3 h-3" />
-                    Max
-                  </span>
-                  <div className="w-8 h-0.5 rounded-full bg-blue-500/60" />
-                </div>
-              </div>
-
-              {/* Feature rows */}
-              {PLAN_FEATURES.map((feature, i) => (
-                <FeatureRow
-                  key={feature.name}
-                  feature={feature}
-                  last={i === PLAN_FEATURES.length - 1}
-                  odd={i % 2 === 1}
-                />
-              ))}
-            </div>
-          </GlassCard>
+          <Table
+            columns={featureColumns}
+            rows={PLAN_FEATURES}
+            rowKey={(row) => row.name}
+            className="min-w-[560px]"
+          />
         </motion.div>
 
-        <p className="text-center text-xs text-themed-dim mt-6">
+        <p className="mt-6 text-center text-body-sm text-themed-dim">
           You can upgrade or downgrade anytime from Settings.
         </p>
       </div>
     </div>
-  );
-}
-
-function Cell({
-  value,
-  tone,
-  last,
-  odd,
-}: {
-  value: string | boolean;
-  tone: "" | "blue";
-  last: boolean;
-  odd: boolean;
-}) {
-  const border = last ? "" : "border-b border-themed";
-  const bg =
-    tone === "blue"
-      ? odd
-        ? "bg-blue-500/[0.06]"
-        : "bg-blue-500/[0.03]"
-      : odd
-      ? "bg-[var(--surface-secondary)]"
-      : "";
-  const checkColor = tone === "blue" ? "text-blue-500" : "text-themed-dim";
-  return (
-    <div
-      className={`px-3 py-3.5 flex items-center justify-center text-center ${bg} ${border}`}
-    >
-      {value === false ? (
-        <X className="w-4 h-4 text-red-400/50 shrink-0" />
-      ) : value === true ? (
-        <Check className={`w-4 h-4 shrink-0 ${checkColor}`} />
-      ) : (
-        <span className="text-xs text-themed font-medium leading-tight">{value}</span>
-      )}
-    </div>
-  );
-}
-
-function FeatureRow({
-  feature,
-  last,
-  odd,
-}: {
-  feature: PlanFeature;
-  last: boolean;
-  odd: boolean;
-}) {
-  const border = last ? "" : "border-b border-themed";
-  const rowBg = odd ? "bg-[var(--surface-secondary)]" : "";
-  return (
-    <>
-      <div
-        className={`px-5 py-3.5 text-sm text-themed-muted ${border} ${rowBg}`}
-      >
-        {feature.name}
-      </div>
-      <Cell value={feature.lite} tone="" last={last} odd={odd} />
-      <Cell value={feature.pro} tone="blue" last={last} odd={odd} />
-      <Cell value={feature.max} tone="blue" last={last} odd={odd} />
-    </>
   );
 }

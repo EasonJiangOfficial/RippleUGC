@@ -1,9 +1,9 @@
 "use client";
 
-import { motion } from "framer-motion";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Toggle, type ToggleTone } from "@/components/ui/Toggle";
+import { tabClass } from "@/components/ui/Tabs";
 
 /**
  * AdminPrimitives — small shared building blocks used across every admin
@@ -71,6 +71,18 @@ interface AdminSegmentedProps<T extends string> {
   size?: "sm" | "md";
 }
 
+/**
+ * The V2.1 segmented control: a load-bearing `--border-strong` frame, hairline
+ * dividers between cells, radius 0, and the active cell filled with Klein and
+ * labelled in its contrast-measured white — the same control the design-language
+ * specimen's Day/Night switch uses. The per-cell classes come from
+ * `tabClass("segmented", …)` in `components/ui/Tabs`, so admin cannot drift.
+ *
+ * Gone: the `layoutId` spring pill, its `shadow-sm` and its ring. A sliding
+ * plate is ambience, and depth here is the frame (visual spec § Space, edge,
+ * depth). Icons are still rendered — ui/Tabs' segmented variant has no icon
+ * slot, which is the one reason this is not simply `<Tabs variant="segmented">`.
+ */
 export function AdminSegmented<T extends string>({
   options,
   value,
@@ -82,7 +94,7 @@ export function AdminSegmented<T extends string>({
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className="surface-secondary inline-flex items-center gap-1 rounded-xl border border-themed p-1"
+      className="inline-flex w-fit divide-x divide-[var(--border-strong)] border border-[var(--border-strong)]"
     >
       {options.map((opt) => {
         const isActive = opt.value === value;
@@ -95,22 +107,12 @@ export function AdminSegmented<T extends string>({
             aria-selected={isActive}
             onClick={() => onChange(opt.value)}
             className={cn(
-              "relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg font-medium transition-colors",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60",
-              size === "sm" ? "px-2.5 py-1 text-xs" : "px-3 py-1.5 text-sm",
-              isActive
-                ? "text-themed"
-                : "text-themed-muted hover:text-themed",
+              tabClass("segmented", isActive),
+              "inline-flex items-center gap-1.5 whitespace-nowrap",
+              size === "sm" && "px-2.5 py-1",
             )}
           >
-            {isActive && (
-              <motion.span
-                layoutId={`admin-segmented-${ariaLabel}`}
-                className="absolute inset-0 -z-10 rounded-lg bg-[var(--surface)] shadow-sm ring-1 ring-[var(--glass-border)]"
-                transition={{ type: "spring", stiffness: 350, damping: 30 }}
-              />
-            )}
-            {Icon && <Icon className="h-3.5 w-3.5" aria-hidden />}
+            {Icon && <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />}
             {opt.label}
           </button>
         );
@@ -134,6 +136,13 @@ interface AdminSubViewTabsProps<T extends string> {
   ariaLabel: string;
 }
 
+/**
+ * Sub-view switcher. This WAS a second, byte-similar copy of `AdminSegmented`
+ * — same tablist, same pill, different prop names (`items/active` rather than
+ * `options/value`) and a required icon. It is now an adapter over the one
+ * implementation, so the two controls can never diverge again. The prop shape
+ * is unchanged, so no call site moved.
+ */
 export function AdminSubViewTabs<T extends string>({
   items,
   active,
@@ -141,39 +150,11 @@ export function AdminSubViewTabs<T extends string>({
   ariaLabel,
 }: AdminSubViewTabsProps<T>) {
   return (
-    <div
-      role="tablist"
-      aria-label={ariaLabel}
-      className="surface-secondary inline-flex w-fit items-center gap-1 rounded-xl border border-themed p-1"
-    >
-      {items.map((item) => {
-        const isActive = item.id === active;
-        const Icon = item.icon;
-        return (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-selected={isActive}
-            onClick={() => onChange(item.id)}
-            className={cn(
-              "relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium transition-colors",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60",
-              isActive ? "text-themed" : "text-themed-muted hover:text-themed",
-            )}
-          >
-            {isActive && (
-              <motion.span
-                layoutId={`admin-subview-${ariaLabel}`}
-                className="absolute inset-0 -z-10 rounded-lg bg-[var(--surface)] shadow-sm ring-1 ring-[var(--glass-border)]"
-                transition={{ type: "spring", stiffness: 350, damping: 30 }}
-              />
-            )}
-            <Icon className="h-4 w-4" aria-hidden />
-            {item.label}
-          </button>
-        );
-      })}
-    </div>
+    <AdminSegmented
+      options={items.map(({ id, label, icon }) => ({ value: id, label, icon }))}
+      value={active}
+      onChange={onChange}
+      ariaLabel={ariaLabel}
+    />
   );
 }

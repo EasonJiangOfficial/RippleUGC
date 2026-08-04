@@ -17,6 +17,7 @@ import {
   Pencil,
   Link2,
 } from "lucide-react";
+import { Button } from "@/components/ui/Button";
 import type { PublicPortfolioView } from "@/lib/portfolio/serialize";
 import { formatTrialRemaining } from "@/lib/portfolio/lifecycle";
 import { LiveLogStream } from "@/components/portfolio/LiveLogStream";
@@ -79,7 +80,7 @@ export function StatusView({ token }: { token: string | null }) {
   if (loading) {
     return (
       <div className="flex justify-center py-24">
-        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-[var(--glass-text-dim)]" />
+        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-themed-dim" />
       </div>
     );
   }
@@ -88,8 +89,10 @@ export function StatusView({ token }: { token: string | null }) {
     return (
       <div className="mx-auto max-w-md px-6 py-24 text-center">
         <AlertTriangle className="mx-auto h-10 w-10 text-[var(--color-warning)]" />
-        <h1 className="mt-4 text-xl font-semibold">Something went wrong</h1>
-        <p className="mt-2 text-sm text-[var(--glass-text-muted)]">{error}</p>
+        <h1 className="mt-4 text-heading-2 text-themed">
+          Something went wrong
+        </h1>
+        <p className="mt-2 text-body text-themed-muted">{error}</p>
       </div>
     );
   }
@@ -184,7 +187,7 @@ function StatusBody({
   return (
     <main className="mx-auto max-w-xl px-6 py-12">
       {/* Status header */}
-      <div className="rounded-2xl border border-[var(--input-border)] bg-[var(--surface)] p-6">
+      <div className="surface-card p-6">
         <StatusHeader status={portfolio.status} />
 
         {portfolio.liveUrl && (
@@ -192,28 +195,34 @@ function StatusBody({
             href={portfolio.liveUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="mt-4 flex items-center justify-between rounded-lg border border-[var(--input-border)] bg-[var(--surface-secondary)] px-4 py-3 text-sm font-medium hover:border-[var(--color-primary)]"
+            className="mt-4 flex items-center justify-between border border-[var(--hairline)] bg-[var(--surface-secondary)] px-4 py-3 text-body-sm font-medium text-themed transition-[border-color,box-shadow] duration-state ease-state hover:border-[var(--border-strong)] hover:shadow-[inset_0_2px_0_0_var(--color-primary)]"
           >
-            <span className="flex items-center gap-2">
-              <Globe className="h-4 w-4 text-[var(--color-primary)]" />
-              {portfolio.liveUrl.replace("https://", "")}
+            <span className="flex min-w-0 items-center gap-2">
+              <Globe className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
+              <span className="truncate font-mono">
+                {portfolio.liveUrl.replace("https://", "")}
+              </span>
             </span>
-            <ExternalLink className="h-4 w-4 text-[var(--glass-text-dim)]" />
+            <ExternalLink className="h-4 w-4 shrink-0 text-themed-dim" />
           </a>
         )}
 
         {portfolio.status === "LIVE_TRIAL" && (
-          <div className="mt-4 flex items-center gap-2 rounded-lg bg-[var(--color-warning)]/10 px-4 py-3 text-sm text-[var(--color-warning)]">
-            <Clock className="h-4 w-4" />
-            {formatTrialRemaining(portfolio.trialMsRemaining)} in your free
-            preview
+          <div className="mt-4 flex items-center gap-2 border-l-2 border-[var(--color-warning)] bg-[var(--surface-secondary)] px-4 py-3 text-body-sm text-[var(--color-warning)]">
+            <Clock className="h-4 w-4 shrink-0" />
+            <span>
+              <span className="font-mono tabular-nums">
+                {formatTrialRemaining(portfolio.trialMsRemaining)}
+              </span>{" "}
+              in your free preview
+            </span>
           </div>
         )}
       </div>
 
       {/* Live Claude Code build log — shown while building or after a failure */}
       {(generating || failed) && token && (
-        <div className="mt-4 rounded-2xl border border-[var(--input-border)] bg-[var(--surface)] p-5">
+        <div className="surface-card mt-4 p-5">
           <BuildLogPanel
             portfolioId={portfolio.id}
             token={token}
@@ -227,27 +236,25 @@ function StatusBody({
       {canManage &&
         (portfolio.status === "LIVE_TRIAL" ||
           portfolio.status === "TAKEN_DOWN") && (
-          <div className="mt-4 rounded-2xl border border-[var(--input-border)] bg-[var(--surface)] p-6">
-            <h2 className="font-semibold">
+          <div className="surface-card mt-4 p-6">
+            <h2 className="text-heading-3 text-themed">
               {portfolio.status === "TAKEN_DOWN"
                 ? "Restore your portfolio"
                 : "Keep it forever"}
             </h2>
-            <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
+            <p className="mt-1.5 text-body-sm text-themed-muted">
               A single $50 payment, no subscription. Your portfolio stays
               online permanently.
             </p>
-            <button
+            <Button
               type="button"
+              size="sm"
               onClick={checkout}
-              disabled={busy === "checkout"}
-              className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-[var(--color-primary-foreground)] disabled:opacity-60"
+              isLoading={busy === "checkout"}
+              className="mt-4 w-full"
             >
-              {busy === "checkout" && (
-                <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
-              )}
               Keep my portfolio ($50)
-            </button>
+            </Button>
           </div>
         )}
 
@@ -263,18 +270,18 @@ function StatusBody({
       {/* Edit details & media — full brief edit (add videos, change brands,
           settings) then rebuild. Distinct from the quick AI-tweak below. */}
       {canEditBrief && token && (
-        <div className="mt-4 rounded-2xl border border-[var(--input-border)] bg-[var(--surface)] p-6">
-          <h2 className="flex items-center gap-2 font-semibold">
-            <Pencil className="h-4 w-4 text-[var(--color-primary)]" />
+        <div className="surface-card mt-4 p-6">
+          <h2 className="flex items-center gap-2 text-heading-3 text-themed">
+            <Pencil className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
             Edit your portfolio
           </h2>
-          <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
+          <p className="mt-1.5 text-body-sm text-themed-muted">
             Add or remove videos, change your brands, update your niches,
             handles and other details — then rebuild your site.
           </p>
           <Link
             href={`/portfolio-maker/edit?token=${encodeURIComponent(token)}&id=${encodeURIComponent(portfolio.id)}`}
-            className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-[var(--color-primary-foreground)] transition hover:bg-[var(--color-primary-hover)]"
+            className="glass-button-primary mt-4 inline-flex h-9 items-center gap-2 px-5 text-body-sm font-semibold"
           >
             <Pencil className="h-4 w-4" />
             Edit details &amp; media
@@ -284,46 +291,58 @@ function StatusBody({
 
       {/* Regenerate */}
       {canManage && !generating && portfolio.status !== "TAKEN_DOWN" && (
-        <div className="mt-4 rounded-2xl border border-[var(--input-border)] bg-[var(--surface)] p-6">
-          <h2 className="flex items-center gap-2 font-semibold">
-            <Sparkles className="h-4 w-4 text-[var(--color-primary)]" />
+        <div className="surface-card mt-4 p-6">
+          <h2 className="flex items-center gap-2 text-heading-3 text-themed">
+            <Sparkles className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
             Quick AI tweak
           </h2>
-          <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
-            {portfolio.regenerationCount}/{portfolio.regenLimit} regenerations
-            used. Describe a styling change and our AI will adjust it.
+          <p className="mt-1.5 text-body-sm text-themed-muted">
+            <span className="font-mono tabular-nums">
+              {portfolio.regenerationCount}/{portfolio.regenLimit}
+            </span>{" "}
+            regenerations used. Describe a styling change and our AI will
+            adjust it.
           </p>
           <textarea
             value={feedback}
             onChange={(e) => setFeedback(e.target.value)}
             rows={3}
             maxLength={2000}
+            aria-label="Describe the change you want"
             placeholder="e.g. make the hero bolder, use a darker palette…"
-            className="mt-3 w-full resize-y rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm outline-none focus:border-[var(--color-primary)]"
+            className="glass-input mt-3 w-full resize-y px-3 py-2 text-sm outline-none"
           />
-          <button
+          <Button
             type="button"
+            variant="secondary"
+            size="sm"
             onClick={regenerate}
-            disabled={busy === "regenerate"}
-            className="mt-3 flex items-center gap-2 rounded-lg border border-[var(--input-border)] px-5 py-2.5 text-sm font-semibold hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] disabled:opacity-60"
+            isLoading={busy === "regenerate"}
+            /* `.glass-button` draws its edge with `--glass-border`, the
+               DECORATIVE hairline (~1.4:1). A control boundary has to clear
+               3:1, so the load-bearing token is pinned locally — see the
+               primitive gap noted in this unit's report. */
+            className="mt-3 border-[var(--border-strong)] px-5"
           >
-            {busy === "regenerate" && (
-              <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
-            )}
             Regenerate
-          </button>
+          </Button>
         </div>
       )}
 
       {actionMsg && (
-        <p className="mt-4 rounded-lg bg-[var(--surface-secondary)] px-4 py-2.5 text-sm">
+        <p
+          role="status"
+          aria-live="polite"
+          className="mt-4 border-l-2 border-[var(--hairline)] bg-[var(--surface-secondary)] px-4 py-2.5 text-body-sm text-themed"
+        >
           {actionMsg}
         </p>
       )}
 
       {portfolio.isPaid && portfolio.customDomain && (
-        <p className="mt-4 text-center text-sm text-[var(--glass-text-muted)]">
-          Custom domain: {portfolio.customDomain}{" "}
+        <p className="mt-4 text-center text-body-sm text-themed-muted">
+          Custom domain:{" "}
+          <span className="font-mono">{portfolio.customDomain}</span>{" "}
           {portfolio.customDomainVerified ? "(verified)" : "(pending DNS)"}
         </p>
       )}
@@ -353,8 +372,8 @@ function ClaimCard({
 
   if (claimed) {
     return (
-      <div className="mt-4 flex items-center gap-2 rounded-2xl border border-[var(--input-border)] bg-[var(--surface)] px-6 py-4 text-sm text-[var(--glass-text-muted)]">
-        <CheckCircle2 className="h-4 w-4 text-[var(--color-success)]" />
+      <div className="surface-card mt-4 flex items-center gap-2 px-6 py-4 text-body-sm text-themed-muted">
+        <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--color-success)]" />
         Linked to a Ripple account.
       </div>
     );
@@ -385,28 +404,28 @@ function ClaimCard({
   };
 
   return (
-    <div className="mt-4 rounded-2xl border border-[var(--input-border)] bg-[var(--surface)] p-6">
-      <h2 className="flex items-center gap-2 font-semibold">
-        <Link2 className="h-4 w-4 text-[var(--color-primary)]" />
+    <div className="surface-card mt-4 p-6">
+      <h2 className="flex items-center gap-2 text-heading-3 text-themed">
+        <Link2 className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
         Link to your Ripple account
       </h2>
-      <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
+      <p className="mt-1.5 text-body-sm text-themed-muted">
         Connect this portfolio to your Ripple account so you can manage it when
         signed in — no magic link needed.
       </p>
 
       {status === "authenticated" ? (
-        <button
+        <Button
           type="button"
+          size="sm"
           onClick={claim}
-          disabled={busy}
-          className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-[var(--color-primary-foreground)] transition hover:bg-[var(--color-primary-hover)] disabled:opacity-60"
+          isLoading={busy}
+          className="mt-4 px-5"
         >
-          {busy && <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />}
           Claim to my account
-        </button>
+        </Button>
       ) : status === "loading" ? (
-        <div className="mt-4 flex items-center gap-2 text-sm text-[var(--glass-text-dim)]">
+        <div className="mt-4 flex items-center gap-2 text-body-sm text-themed-dim">
           <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} /> Checking your session…
         </div>
       ) : (
@@ -418,7 +437,7 @@ function ClaimCard({
               ? `${window.location.pathname}${window.location.search}`
               : "/",
           )}`}
-          className="mt-4 inline-flex items-center gap-2 rounded-lg border border-[var(--input-border)] px-5 py-2.5 text-sm font-semibold transition hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"
+          className="glass-button mt-4 inline-flex h-9 items-center gap-2 border-[var(--border-strong)] px-5 text-body-sm font-semibold text-themed"
         >
           <Link2 className="h-4 w-4" />
           Sign in to claim
@@ -426,7 +445,11 @@ function ClaimCard({
       )}
 
       {msg && (
-        <p className="mt-3 rounded-lg bg-[var(--surface-secondary)] px-4 py-2.5 text-sm">
+        <p
+          role="status"
+          aria-live="polite"
+          className="mt-3 border-l-2 border-[var(--hairline)] bg-[var(--surface-secondary)] px-4 py-2.5 text-body-sm text-themed"
+        >
           {msg}
         </p>
       )}
@@ -491,13 +514,15 @@ function BuildLogPanel({
   return (
     <div>
       {failed && phaseSummary && (
-        <div className="mb-3 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm">
-          <p className="font-semibold text-red-400">{phaseSummary.title}</p>
-          <p className="mt-0.5 text-[13px] text-[var(--glass-text-muted)]">
+        <div className="mb-3 border-l-2 border-[var(--color-danger)] bg-[var(--surface-secondary)] px-3 py-2">
+          <p className="text-body-sm font-semibold text-[var(--color-danger)]">
+            {phaseSummary.title}
+          </p>
+          <p className="mt-0.5 text-body-sm text-themed-muted">
             {phaseSummary.body}
           </p>
           {phase && (
-            <p className="mt-1 text-[11px] uppercase tracking-wide text-red-400/70">
+            <p className="mt-1 font-mono text-micro uppercase text-themed-dim">
               phase: {phase}
             </p>
           )}
@@ -505,8 +530,9 @@ function BuildLogPanel({
       )}
       <button
         type="button"
+        aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center justify-between rounded-lg bg-[var(--surface-secondary)] px-3 py-2 text-sm font-medium hover:bg-[var(--surface-tertiary)]"
+        className="flex w-full items-center justify-between border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2 text-body-sm font-medium text-themed transition-colors duration-state ease-state hover:border-[var(--border-strong)]"
       >
         <span>{failed ? "Show full log" : "Live build log"}</span>
         {open ? (
@@ -583,59 +609,87 @@ function friendlySummaryForPhase(phase: string): {
   }
 }
 
+/**
+ * Status is typographic (spec § Components → Status): a 7px SQUARE dot plus a
+ * micro-caps mono label in the status colour — never a filled pill and never a
+ * 24px status icon. The two waiting states keep `RippleLoader` in place of the
+ * dot, because waiting is exactly what the motif is for.
+ */
+const STATUS_TONE: Record<
+  PublicPortfolioView["status"],
+  { label: string; title: string; body: string; color: string; waiting?: true }
+> = {
+  PENDING: {
+    label: "Queued",
+    title: "Queued",
+    body: "Your portfolio is in the queue. Generation starts shortly.",
+    color: "var(--color-primary)",
+    waiting: true,
+  },
+  GENERATING: {
+    label: "Building",
+    title: "Building your portfolio",
+    body: "Our AI designer is crafting your site. This can take a few minutes.",
+    color: "var(--color-primary)",
+    waiting: true,
+  },
+  LIVE_TRIAL: {
+    label: "Live · trial",
+    title: "Your portfolio is live",
+    body: "Free to preview for 3 days. Keep it for a one-time $50.",
+    color: "var(--color-success)",
+  },
+  PAID: {
+    label: "Live",
+    title: "Portfolio active",
+    body: "Thanks! Your portfolio is permanently online.",
+    color: "var(--color-success)",
+  },
+  GENERATION_FAILED: {
+    label: "Failed",
+    title: "Generation hit a snag",
+    body: "We're on it. Our team will retry your portfolio automatically.",
+    color: "var(--color-danger)",
+  },
+  TAKEN_DOWN: {
+    label: "Taken down",
+    title: "Portfolio taken down",
+    body: "Your free preview ended. Pay $50 within 30 days to restore it.",
+    color: "var(--color-warning)",
+  },
+  DELETED: {
+    label: "Removed",
+    title: "Portfolio removed",
+    body: "This portfolio is no longer available.",
+    color: "var(--glass-text-dim)",
+  },
+};
+
 function StatusHeader({
   status,
 }: {
   status: PublicPortfolioView["status"];
 }) {
-  const map: Record<
-    PublicPortfolioView["status"],
-    { icon: React.ReactNode; title: string; body: string }
-  > = {
-    PENDING: {
-      icon: <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-[var(--color-primary)]" />,
-      title: "Queued",
-      body: "Your portfolio is in the queue. Generation starts shortly.",
-    },
-    GENERATING: {
-      icon: <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-[var(--color-primary)]" />,
-      title: "Building your portfolio",
-      body: "Our AI designer is crafting your site. This can take a few minutes.",
-    },
-    LIVE_TRIAL: {
-      icon: <CheckCircle2 className="h-6 w-6 text-[var(--color-success)]" />,
-      title: "Your portfolio is live",
-      body: "Free to preview for 3 days. Keep it for a one-time $50.",
-    },
-    PAID: {
-      icon: <CheckCircle2 className="h-6 w-6 text-[var(--color-success)]" />,
-      title: "Portfolio active",
-      body: "Thanks! Your portfolio is permanently online.",
-    },
-    GENERATION_FAILED: {
-      icon: <AlertTriangle className="h-6 w-6 text-[var(--color-danger)]" />,
-      title: "Generation hit a snag",
-      body: "We're on it. Our team will retry your portfolio automatically.",
-    },
-    TAKEN_DOWN: {
-      icon: <AlertTriangle className="h-6 w-6 text-[var(--color-warning)]" />,
-      title: "Portfolio taken down",
-      body: "Your free preview ended. Pay $50 within 30 days to restore it.",
-    },
-    DELETED: {
-      icon: <AlertTriangle className="h-6 w-6 text-[var(--glass-text-dim)]" />,
-      title: "Portfolio removed",
-      body: "This portfolio is no longer available.",
-    },
-  };
-  const s = map[status];
+  const s = STATUS_TONE[status];
   return (
-    <div className="flex items-start gap-3">
-      <div>{s.icon}</div>
-      <div>
-        <h1 className="text-lg font-bold">{s.title}</h1>
-        <p className="mt-0.5 text-sm text-[var(--glass-text-muted)]">{s.body}</p>
-      </div>
+    <div>
+      <p
+        className="flex items-center gap-2 font-mono text-micro uppercase"
+        style={{ color: s.color }}
+      >
+        {s.waiting ? (
+          <RippleLoader variant="inline" hideLabel color="current" label="Building" size={14} />
+        ) : (
+          <span
+            aria-hidden="true"
+            className="h-[7px] w-[7px] shrink-0"
+            style={{ background: s.color }}
+          />
+        )}
+        {s.label}
+      </p>
+      <h1 className="mt-2.5 text-heading-2 text-themed">{s.title}</h1>
+      <p className="mt-1.5 text-body text-themed-muted">{s.body}</p>
     </div>
   );
 }

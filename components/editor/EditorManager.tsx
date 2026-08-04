@@ -16,11 +16,23 @@
  * several students. There is no cap.
  *
  * MONEY-FREE: shows only names/emails — never pay/payout.
+ *
+ * ═══ V2.1 (Signal · Grid · Klein) ══════════════════════════════════════════
+ * ⚠️ THIS BLOCK IS A SECTION, NOT A PAGE. All three hosts — /editor/assignments,
+ * /brand/team and /community/team — render their own `PageHeader` above it, so
+ * the heading here is an <h2>. It used to be an <h1>, which shipped two
+ * competing page titles on every one of those routes.
+ *
+ * Cards are flat `surface-card` plates (radius 0, one hairline, no entry
+ * animation); the assigned-student chips are tags — 1px current-colour border,
+ * 2px radius, transparent fill — with Klein spent only on the PREFERRED chip,
+ * so a roster of twenty students does not read as twenty primary actions.
  */
 import { useCallback, useEffect, useState } from "react";
 import { Plus, Star, X, UserPlus } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
-import { Spinner } from "@/components/ui/Spinner";
+import { Button } from "@/components/ui/Button";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 interface Person {
   userId: string;
@@ -150,7 +162,7 @@ export function EditorManager({
   if (data === null && !error) {
     return (
       <div className="flex min-h-[30vh] items-center justify-center">
-        <Spinner />
+        <RippleLoader variant="inline" hideLabel label="Loading editors" size={28} />
       </div>
     );
   }
@@ -164,8 +176,8 @@ export function EditorManager({
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-themed">Video editors</h1>
-        <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
+        <h2 className="text-heading-2 text-themed">Video editors</h2>
+        <p className="mt-2 max-w-2xl text-body text-themed-muted">
           Invite an editor and assign the students whose editing videos they
           work on. An editor only ever sees their assigned students&apos; videos
           in the editing phase — never money.
@@ -173,50 +185,50 @@ export function EditorManager({
       </div>
 
       {error && (
-        <div className="rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/5 px-4 py-2 text-sm text-[var(--color-danger)]">
+        <div className="border border-[var(--color-danger)] px-4 py-2.5 text-body-sm text-[var(--color-danger)]">
           {error}
         </div>
       )}
 
       {/* Invite — hidden when folded onto the unified team page. */}
       {!hideInvite && (
-        <GlassCard className="space-y-3">
-          <h2 className="flex items-center gap-1.5 text-sm font-semibold text-themed">
-            <UserPlus className="h-4 w-4" /> Invite an editor
-          </h2>
+        <div className="surface-card space-y-3 p-6">
+          <h3 className="flex items-center gap-1.5 text-heading-3 text-themed">
+            <UserPlus className="h-4 w-4" aria-hidden="true" /> Invite an editor
+          </h3>
           <form onSubmit={inviteEditor} className="flex flex-col gap-2 sm:flex-row">
+            {/* `glass-input` is the canonical flat input: raised fill, the
+                load-bearing 1px `--input-border` (3.47:1), radius 0, and a
+                Klein border + 1px ring on focus. It replaces three hand-rolled
+                copies of roughly the same declaration. */}
             <input
               type="email"
               required
               placeholder="editor@email.com"
               value={inviteEmail}
               onChange={(e) => setInviteEmail(e.target.value)}
-              className="flex-1 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)]"
+              className="glass-input h-9 flex-1 px-3 text-body-sm outline-none"
             />
             <input
               type="text"
               placeholder="Name (optional)"
               value={inviteName}
               onChange={(e) => setInviteName(e.target.value)}
-              className="rounded-xl border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)] sm:w-48"
+              className="glass-input h-9 px-3 text-body-sm outline-none sm:w-48"
             />
-            <button
-              type="submit"
-              disabled={busy}
-              className="rounded-xl bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition-opacity hover:opacity-90 disabled:opacity-50"
-            >
+            <Button type="submit" size="sm" isLoading={busy}>
               Invite
-            </button>
+            </Button>
           </form>
-        </GlassCard>
+        </div>
       )}
 
       {!hidePreferences && studentsWithPreference.length > 0 ? (
-        <GlassCard className="space-y-3">
-          <h2 className="text-sm font-semibold text-themed">
+        <div className="surface-card space-y-3 p-6">
+          <h3 className="text-heading-3 text-themed">
             Student editor preferences
-          </h2>
-          <p className="text-xs text-[var(--glass-text-muted)]">
+          </h3>
+          <p className="text-body-sm text-themed-muted">
             Legacy saved preferences (if any). Editors are assigned by leaders, not chosen by creators.
           </p>
           <ul className="space-y-1.5">
@@ -227,29 +239,36 @@ export function EditorManager({
               return (
                 <li
                   key={student.userId}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg surface-secondary px-3 py-2 text-xs"
+                  className="surface-secondary flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-body-sm"
                 >
                   <span className="font-medium text-themed">
                     {student.name ?? student.email}
                   </span>
-                  <span className="inline-flex items-center gap-1 text-themed-muted">
-                    <Star className="h-3 w-3 text-[var(--color-primary)]" />
+                  <span className="inline-flex items-center gap-1.5 text-themed-muted">
+                    <Star className="h-3 w-3 text-[var(--color-primary)]" aria-hidden="true" />
                     {pref?.name ?? pref?.email ?? "Unknown editor"}
                   </span>
                 </li>
               );
             })}
           </ul>
-        </GlassCard>
+        </div>
       ) : null}
 
-      {/* Editor roster + assignments */}
+      {/* Editor roster + assignments. The empty state is the one display
+          surface this block is allowed, and its copy follows `hideInvite`:
+          "invite one above" is a lie on /editor/assignments, where the invite
+          form is hidden and editors are invited from the team page. */}
       {(data?.editors ?? []).length === 0 ? (
-        <GlassCard className="py-8 text-center">
-          <p className="text-sm text-[var(--glass-text-muted)]">
-            No editors yet. Invite one above to get started.
-          </p>
-        </GlassCard>
+        <EmptyState
+          icon={UserPlus}
+          title="No editors yet"
+          description={
+            hideInvite
+              ? "Editors are invited from your team page. Once one accepts, assign students to them here."
+              : "Invite an editor above, then assign the students whose videos they cut."
+          }
+        />
       ) : (
         <div className="space-y-4">
           {data!.editors.map((editor) => {
@@ -263,49 +282,53 @@ export function EditorManager({
               (c) => !assignedSet.has(c.userId),
             );
             return (
-              <GlassCard key={editor.userId} className="space-y-3">
-                <div className="flex items-center justify-between">
+              <div key={editor.userId} className="surface-card space-y-3 p-6">
+                <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-themed">
+                    <p className="truncate text-body-sm font-medium text-themed">
                       {editor.name ?? editor.email}
                     </p>
-                    <p className="truncate text-xs text-[var(--glass-text-muted)]">
+                    <p className="truncate font-mono text-micro text-themed-muted">
                       {editor.email}
                     </p>
                   </div>
-                  <span className="text-xs text-[var(--glass-text-dim)]">
+                  <span className="shrink-0 font-mono text-micro uppercase tabular-nums text-themed-dim">
                     {myStudentIds.length} student
                     {myStudentIds.length === 1 ? "" : "s"}
                   </span>
                 </div>
 
-                {/* Assigned students */}
+                {/* Assigned students — tag variant (1px current-colour border,
+                    2px radius, transparent fill). Klein marks the PREFERRED
+                    editor only; the rest carry the decorative hairline, so the
+                    accent still means something in a long roster. */}
                 <div className="flex flex-wrap gap-2">
                   {myStudentIds.length === 0 ? (
-                    <span className="text-xs text-[var(--glass-text-muted)]">
+                    <span className="text-body-sm text-themed-muted">
                       No students assigned.
                     </span>
                   ) : (
                     myStudentIds.map((sid) => {
                       const s = studentById.get(sid);
+                      const preferred = s?.preferredEditorUserId === editor.userId;
                       return (
                         <span
                           key={sid}
-                          className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-themed ${
-                            s?.preferredEditorUserId === editor.userId
-                              ? "bg-[var(--color-primary)]/10 ring-1 ring-[var(--color-primary)]/30"
-                              : "bg-[var(--surface-secondary)]"
+                          className={`flex items-center gap-1.5 rounded-sm border px-2 py-1 text-body-sm ${
+                            preferred
+                              ? "border-[var(--color-primary)] text-[var(--color-primary)]"
+                              : "border-[var(--hairline)] text-themed"
                           }`}
                         >
-                          {s?.preferredEditorUserId === editor.userId ? (
-                            <Star className="h-3 w-3 fill-[var(--color-primary)] text-[var(--color-primary)]" aria-hidden />
+                          {preferred ? (
+                            <Star className="h-3 w-3 fill-current" aria-hidden />
                           ) : null}
                           {s?.name ?? s?.email ?? sid}
                           <button
                             type="button"
                             disabled={busy}
                             onClick={() => unassign(editor.userId, sid)}
-                            className="text-[var(--glass-text-dim)] hover:text-[var(--color-danger)] disabled:opacity-50"
+                            className="text-themed-dim transition-colors duration-state ease-state hover:text-[var(--color-danger)] disabled:opacity-50"
                             aria-label="Unassign student"
                           >
                             <X className="h-3 w-3" />
@@ -319,7 +342,7 @@ export function EditorManager({
                 {/* Add a student */}
                 {availableStudents.length > 0 && (
                   <div className="flex items-center gap-2">
-                    <Plus className="h-3.5 w-3.5 text-[var(--glass-text-muted)]" />
+                    <Plus className="h-3.5 w-3.5 shrink-0 text-themed-muted" aria-hidden="true" />
                     <select
                       disabled={busy}
                       defaultValue=""
@@ -328,7 +351,7 @@ export function EditorManager({
                         e.target.value = "";
                         if (v) void assign(editor.userId, v);
                       }}
-                      className="rounded-lg border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed outline-none"
+                      className="glass-input h-9 px-2 text-body-sm outline-none"
                     >
                       <option value="" disabled>
                         Assign a student…
@@ -341,7 +364,7 @@ export function EditorManager({
                     </select>
                   </div>
                 )}
-              </GlassCard>
+              </div>
             );
           })}
         </div>

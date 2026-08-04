@@ -8,15 +8,19 @@
  * a VA) to /dashboard before they could ever accept. This top-level path
  * mirrors the /team-invite/[token] accept-page pattern and talks to the
  * unblanketed /api/ultra/va-invites/* routes.
+ *
+ * It no longer reimplements the invite card: `InviteLandingCard` is the one
+ * accept surface (map §3A #10). `registerHref` is omitted because a VA is
+ * invited by e-mail address — there is no self-signup path here, only log in.
  */
 import { useEffect, useState, use } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { motion } from "framer-motion";
-import { GlassCard } from "@/components/ui/GlassCard";
-import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
 import { AlertCircle, CheckCircle2, Clock } from "lucide-react";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { InviteLandingCard } from "@/components/invites/InviteLandingCard";
+import { InviteShell, InviteLoading } from "@/components/invites/InviteShell";
 
 interface VaInviteDetails {
   id: string;
@@ -60,16 +64,22 @@ export default function VaInviteLandingPage({
       }
     }
     void load();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [token]);
 
-  const sessionUser = session?.user as { role?: string; email?: string } | undefined;
+  const sessionUser = session?.user as
+    | { role?: string; email?: string }
+    | undefined;
   const isBrand = sessionUser?.role === "BRAND";
 
   const handleAccept = async () => {
     setAccepting(true);
     try {
-      const res = await fetch(`/api/ultra/va-invites/${token}/accept`, { method: "POST" });
+      const res = await fetch(`/api/ultra/va-invites/${token}/accept`, {
+        method: "POST",
+      });
       const data = await res.json();
       if (!res.ok) {
         toast.error(data.error ?? "Could not accept invite");
@@ -90,51 +100,45 @@ export default function VaInviteLandingPage({
   };
 
   if (loading || authStatus === "loading") {
-    return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
-        <GlassCard variant="glass" className="max-w-md w-full text-center">
-          <div className="animate-pulse text-themed-muted">Loading invite…</div>
-        </GlassCard>
-      </div>
-    );
+    return <InviteLoading />;
   }
 
   if (loadError || !invite) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
-        <GlassCard variant="glass" className="max-w-md w-full text-center">
-          <AlertCircle className="w-12 h-12 text-red-500 mx-auto mb-4" />
-          <h1 className="text-2xl font-bold text-themed mb-2">Invite not found</h1>
-          <p className="text-themed-muted mb-6">{loadError ?? "This invite link is invalid."}</p>
-          <Button onClick={() => router.push("/")} variant="secondary">Go to RippleUGC</Button>
-        </GlassCard>
-      </div>
+      <InviteShell>
+        <EmptyState
+          icon={AlertCircle}
+          title="Invite not found"
+          description={loadError ?? "This invite link is invalid."}
+          action={{ label: "Go to RippleUGC", href: "/" }}
+        />
+      </InviteShell>
     );
   }
 
   if (invite.expired || !invite.creatorStillEntitled) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
-        <GlassCard variant="glass" className="max-w-md w-full text-center">
-          <Clock className="w-12 h-12 text-yellow-500 mx-auto mb-4" />
-          <h1 className="text-2xl font-bold text-themed mb-2">Invite expired</h1>
-          <p className="text-themed-muted mb-6">Ask the creator to send a new invite.</p>
-          <Button onClick={() => router.push("/")} variant="secondary">Go to RippleUGC</Button>
-        </GlassCard>
-      </div>
+      <InviteShell>
+        <EmptyState
+          icon={Clock}
+          title="Invite expired"
+          description="Ask the creator to send a new invite."
+          action={{ label: "Go to RippleUGC", href: "/" }}
+        />
+      </InviteShell>
     );
   }
 
   if (invite.accepted) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
-        <GlassCard variant="glass" className="max-w-md w-full text-center">
-          <CheckCircle2 className="w-12 h-12 text-green-500 mx-auto mb-4" />
-          <h1 className="text-2xl font-bold text-themed mb-2">Already accepted</h1>
-          <p className="text-themed-muted mb-6">This invite has already been used.</p>
-          <Button onClick={() => router.push("/va")}>Go to VA workspace</Button>
-        </GlassCard>
-      </div>
+      <InviteShell>
+        <EmptyState
+          icon={CheckCircle2}
+          title="Already accepted"
+          description="This invite has already been used."
+          action={{ label: "Go to VA workspace", href: "/va" }}
+        />
+      </InviteShell>
     );
   }
 
@@ -142,30 +146,45 @@ export default function VaInviteLandingPage({
   const loginHref = `/login?callbackUrl=${encodeURIComponent(`/va-invite/${token}`)}`;
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
-      <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="w-full max-w-md">
-        <GlassCard variant="glass" className="text-center">
-          <h1 className="text-2xl font-bold text-themed mb-2">VA invite</h1>
-          <p className="text-themed-muted mb-6">
-            {creatorLabel} invited you to manage their posting and warmup schedule on Ripple Ultra.
-          </p>
-          {authStatus === "unauthenticated" ? (
-            <>
-              <Button onClick={() => router.push(loginHref)} className="w-full mb-3">Sign in to accept</Button>
-              <p className="text-xs text-themed-dim">Invited as {invite.vaEmail}</p>
-            </>
-          ) : isBrand ? (
-            <p className="text-sm text-red-500">Brand accounts cannot accept VA invites.</p>
-          ) : (
-            <Button onClick={() => void handleAccept()} isLoading={accepting} className="w-full bg-indigo-600">
-              Accept invite
-            </Button>
-          )}
-          <p className="text-xs text-themed-dim mt-6">
-            Expires {new Date(invite.expiresAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
-          </p>
-        </GlassCard>
-      </motion.div>
-    </div>
+    <InviteShell>
+      <InviteLandingCard
+        // No org branding on a VA invite — the monogram plate falls back to
+        // Klein, and the headline reads "Join {creator}".
+        brand={{
+          brandName: creatorLabel,
+          brandLogo: null,
+          brandColors: null,
+        }}
+        campaign={{ paymentPerVideo: null }}
+        eyebrow="VA invite"
+        description={`${creatorLabel} invited you to manage their posting and warmup schedule on Ripple Ultra.`}
+        authStatus={authStatus}
+        isBrand={isBrand}
+        primaryLabel="Accept invite"
+        primaryLoading={accepting}
+        onPrimaryAction={() => void handleAccept()}
+        loginHref={loginHref}
+        footer={
+          <>
+            {authStatus === "unauthenticated" && (
+              <p className="pt-3 text-body-sm text-themed-dim">
+                Invited as{" "}
+                <span className="font-mono text-themed-muted">
+                  {invite.vaEmail}
+                </span>
+              </p>
+            )}
+            <p className="mt-6 font-mono text-micro uppercase text-themed-dim">
+              Expires{" "}
+              {new Date(invite.expiresAt).toLocaleDateString("en-US", {
+                month: "short",
+                day: "numeric",
+                year: "numeric",
+              })}
+            </p>
+          </>
+        }
+      />
+    </InviteShell>
   );
 }

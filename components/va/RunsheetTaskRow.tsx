@@ -8,12 +8,18 @@
  * whose DTO carries follower counts). This row carries the runsheet shape
  * (window times + task kind) and posts to the SEPARATE VaWarmupTask routes
  * /api/va/warmup-task/[id]/{claim,complete}. The act()/onChanged/busy/rowError
- * pattern + Claim(Hand)/Done(Check) buttons mirror WarmupTaskRow verbatim.
+ * pattern + Claim(Hand)/Done(Check) buttons mirror WarmupTaskRow — whose button
+ * classes and status-dot vocabulary it now IMPORTS rather than re-declaring, so
+ * the two rows can only ever look the same.
  *
  * MONEY-FREE: renders only window times + status. No pay/token/follower field.
  */
 import { useCallback, useState } from "react";
 import { Check, Hand } from "lucide-react";
+import {
+  CLAIM_BUTTON_CLASS,
+  DONE_BUTTON_CLASS,
+} from "@/components/va/WarmupTaskRow";
 import type { RunsheetRow } from "@/lib/va/runsheet";
 
 function fmtTime(iso: string, timezone: string): string {
@@ -25,7 +31,7 @@ function fmtTime(iso: string, timezone: string): string {
 }
 
 const STATUS_TONE: Record<RunsheetRow["status"], string> = {
-  PENDING: "text-[var(--glass-text-muted)]",
+  PENDING: "text-themed-muted",
   DONE: "text-[var(--color-success)]",
   MISSED: "text-[var(--color-danger)]",
 };
@@ -71,18 +77,21 @@ export function RunsheetTaskRow({
   );
 
   const range = `${fmtTime(task.windowStart, timezone)}–${fmtTime(task.windowEnd, timezone)}`;
-  const label2 = task.claimed && task.status === "PENDING" ? "In progress" : STATUS_LABEL[task.status];
+  const inProgress = task.claimed && task.status === "PENDING";
+  const statusLabel = inProgress ? "In progress" : STATUS_LABEL[task.status];
+  const statusTone = inProgress ? "text-themed" : STATUS_TONE[task.status];
 
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded-lg bg-[var(--surface-secondary)] px-3 py-2">
-      <span className="text-xs font-semibold uppercase tracking-wide text-themed">
-        {label}
-      </span>
-      <span className="tabular-nums text-xs text-[var(--glass-text-muted)]">
+    <div className="flex flex-wrap items-center gap-2 border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2">
+      <span className="font-mono text-micro uppercase text-themed">{label}</span>
+      <span className="font-mono text-mono-data tabular-nums text-themed-muted">
         {range}
       </span>
-      <span className={`ml-auto text-[11px] font-medium ${STATUS_TONE[task.status]}`}>
-        {label2}
+      <span
+        className={`ml-auto inline-flex items-center gap-[7px] whitespace-nowrap font-mono text-micro uppercase ${statusTone}`}
+      >
+        <i className="h-[7px] w-[7px] shrink-0 bg-current" aria-hidden="true" />
+        {statusLabel}
       </span>
 
       {task.status === "PENDING" && !task.claimed && (
@@ -90,7 +99,7 @@ export function RunsheetTaskRow({
           type="button"
           disabled={busy}
           onClick={() => act(`/api/va/warmup-task/${task.taskId}/claim`)}
-          className="flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition-opacity hover:opacity-90 disabled:opacity-50"
+          className={CLAIM_BUTTON_CLASS}
         >
           <Hand className="h-3.5 w-3.5" />
           Claim
@@ -101,14 +110,14 @@ export function RunsheetTaskRow({
           type="button"
           disabled={busy}
           onClick={() => act(`/api/va/warmup-task/${task.taskId}/complete`)}
-          className="flex items-center gap-1.5 rounded-lg bg-[var(--color-success)] px-3 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+          className={DONE_BUTTON_CLASS}
         >
-          <Check className="h-3.5 w-3.5" />
+          <Check className="h-3.5 w-3.5 text-[var(--color-success)]" />
           Mark done
         </button>
       )}
       {rowError && (
-        <span className="w-full text-[11px] text-[var(--color-danger)]">
+        <span className="w-full text-body-sm text-[var(--color-danger)]">
           {rowError}
         </span>
       )}

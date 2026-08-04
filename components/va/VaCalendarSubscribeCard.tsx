@@ -8,11 +8,13 @@
  * warmup runsheet into Google/Apple Calendar ONCE and have it auto-refresh. The
  * signed URL carries a secret token, so it is fetched CLIENT-SIDE from the authed
  * GET /api/va/calendar-url only on demand (button click) — never embedded in
- * server-rendered HTML. Reuses GlassCard + existing lucide icons.
+ * server-rendered HTML.
+ *
+ * V2.1: flat card + hairline; the feed URL is mono data on the secondary
+ * surface (it was `bg-black/20`, which was invisible in Day and muddy in Night).
  */
 import { useCallback, useState } from "react";
 import { CalendarPlus, Check, Copy, ExternalLink } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 
 interface CalendarUrls {
@@ -26,6 +28,10 @@ type LoadState =
   | { readonly kind: "loading" }
   | { readonly kind: "ready"; readonly urls: CalendarUrls }
   | { readonly kind: "error"; readonly message: string };
+
+/** The canonical V2.1 primary (globals.css) at the spec's 36px control height. */
+const PRIMARY_CLASS =
+  "glass-button-primary inline-flex h-9 items-center gap-1.5 px-4 text-body-sm font-medium";
 
 export function VaCalendarSubscribeCard() {
   const [state, setState] = useState<LoadState>({ kind: "idle" });
@@ -57,41 +63,37 @@ export function VaCalendarSubscribeCard() {
   }, []);
 
   return (
-    <GlassCard className="space-y-3">
+    <div className="surface-card space-y-3 p-5">
       <div className="flex items-center gap-2">
-        <CalendarPlus className="h-5 w-5 text-[var(--color-primary)]" />
-        <h2 className="text-sm font-semibold text-themed">Sync to your calendar</h2>
+        <CalendarPlus className="h-5 w-5 text-themed-muted" />
+        <h2 className="text-heading-3 text-themed">Sync to your calendar</h2>
       </div>
-      <p className="text-xs text-[var(--glass-text-muted)]">
+      <p className="text-body-sm text-themed-muted">
         Subscribe once and every warmup block appears in Google or Apple Calendar,
         auto-refreshing as your runsheet updates.
       </p>
 
       {state.kind === "idle" && (
-        <button
-          type="button"
-          onClick={reveal}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition-opacity hover:opacity-90"
-        >
+        <button type="button" onClick={reveal} className={PRIMARY_CLASS}>
           <CalendarPlus className="h-3.5 w-3.5" />
           Set up calendar sync
         </button>
       )}
 
       {state.kind === "loading" && (
-        <div className="flex items-center gap-2 text-xs text-[var(--glass-text-muted)]">
-          <Spinner />
+        <div className="flex items-center gap-2 text-body-sm text-themed-muted">
+          <Spinner size="sm" />
           Generating your feed link…
         </div>
       )}
 
       {state.kind === "error" && (
         <div className="space-y-2">
-          <p className="text-xs text-[var(--color-danger)]">{state.message}</p>
+          <p className="text-body-sm text-[var(--color-danger)]">{state.message}</p>
           <button
             type="button"
             onClick={reveal}
-            className="text-xs font-medium text-[var(--color-primary)] hover:underline"
+            className="text-body-sm font-medium text-[var(--link)] hover:underline"
           >
             Try again
           </button>
@@ -104,7 +106,7 @@ export function VaCalendarSubscribeCard() {
             href={state.urls.googleAddUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition-opacity hover:opacity-90"
+            className={PRIMARY_CLASS}
           >
             <ExternalLink className="h-3.5 w-3.5" />
             Add to Google Calendar
@@ -112,13 +114,13 @@ export function VaCalendarSubscribeCard() {
 
           <div className="space-y-1.5">
             <div className="flex items-center gap-2">
-              <code className="flex-1 truncate rounded-md border border-[var(--glass-border)] bg-black/20 px-2 py-1.5 text-[11px] text-[var(--glass-text-muted)]">
+              <code className="flex-1 truncate border border-[var(--hairline)] bg-[var(--surface-secondary)] px-2 py-1.5 font-mono text-mono-data text-themed-muted">
                 {state.urls.webcalUrl}
               </code>
               <button
                 type="button"
                 onClick={() => copy(state.urls.webcalUrl)}
-                className="inline-flex items-center gap-1 rounded-md border border-[var(--glass-border)] px-2 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-white/5"
+                className="glass-button inline-flex h-9 shrink-0 items-center gap-1.5 px-3 text-body-sm font-medium text-themed"
               >
                 {copied ? (
                   <Check className="h-3.5 w-3.5 text-[var(--color-success)]" />
@@ -128,13 +130,13 @@ export function VaCalendarSubscribeCard() {
                 {copied ? "Copied" : "Copy"}
               </button>
             </div>
-            <p className="text-[11px] text-[var(--glass-text-dim)]">
+            <p className="text-body-sm text-themed-dim">
               In Google Calendar: Other calendars → From URL → paste. In Apple
               Calendar: File → New Calendar Subscription.
             </p>
           </div>
         </div>
       )}
-    </GlassCard>
+    </div>
   );
 }

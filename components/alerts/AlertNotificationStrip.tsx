@@ -10,7 +10,6 @@
  */
 import Link from "next/link";
 import { Zap } from "lucide-react";
-import { Card } from "@/components/shadcn/card";
 import { timeAgo } from "@/lib/relative-time";
 import type { OrgTrendAlertDTO } from "@/lib/alerts/org-trend-feed";
 import { useUnreadAlerts, type AlertsVariant } from "./useUnreadAlerts";
@@ -70,21 +69,23 @@ export function AlertNotificationStrip({
   const top = orderStripAlerts(alerts).slice(0, 3);
 
   return (
-    <Card className="p-4">
+    // The canonical card surface, not shadcn's `Card` (which adds a `shadow` —
+    // depth is structural in V2.1, never a blur).
+    <div className="surface-card p-4">
       <div className="flex items-center gap-2.5">
-        <Zap className="h-4 w-4 text-blue-500" aria-hidden="true" />
-        <span className="text-sm font-semibold text-themed">
+        <Zap className="h-4 w-4 text-[var(--color-primary)]" aria-hidden="true" />
+        <span className="text-body-sm font-semibold text-themed">
           Team alerts
         </span>
         <span
           aria-label={`${unreadCount} unread alerts`}
-          className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white"
+          className="nums inline-flex items-center rounded-sm border border-current px-1.5 font-mono text-micro text-[var(--color-danger)]"
         >
           {unreadCount > 99 ? "99+" : unreadCount}
         </span>
         <Link
           href={href}
-          className="ml-auto rounded-lg border border-themed px-2.5 py-1 text-xs font-medium text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
+          className="ml-auto inline-flex h-7 items-center border border-[var(--border-strong)] px-2.5 font-mono text-micro uppercase text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
         >
           View All
         </Link>
@@ -94,14 +95,15 @@ export function AlertNotificationStrip({
           {top.map((a) => (
             <li
               key={a.id}
-              className="flex items-baseline gap-2 text-sm text-themed-muted"
+              className="flex items-baseline gap-2 text-body-sm text-themed-muted"
             >
+              {/* 7px SQUARE status dot — the spec's typographic status mark. */}
               <span
                 aria-hidden="true"
                 className={
                   a.group === "WINS"
-                    ? "mt-1 h-1.5 w-1.5 shrink-0 self-center rounded-full bg-emerald-500"
-                    : "mt-1 h-1.5 w-1.5 shrink-0 self-center rounded-full bg-amber-500"
+                    ? "h-[7px] w-[7px] shrink-0 self-center bg-[var(--color-success)]"
+                    : "h-[7px] w-[7px] shrink-0 self-center bg-[var(--color-warning)]"
                 }
               />
               <span className="truncate">
@@ -110,13 +112,13 @@ export function AlertNotificationStrip({
                 </span>
                 : {a.title}
               </span>
-              <span className="ml-auto shrink-0 text-xs text-themed-dim">
+              <span className="nums ml-auto shrink-0 font-mono text-micro text-themed-dim">
                 {timeAgo(a.lastTriggeredAt)}
               </span>
             </li>
           ))}
         </ul>
       )}
-    </Card>
+    </div>
   );
 }

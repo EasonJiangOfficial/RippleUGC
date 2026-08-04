@@ -16,6 +16,7 @@
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { Card } from "@/components/shadcn/card";
+import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { Bell } from "lucide-react";
 
@@ -80,31 +81,33 @@ export function CreatorAlertEmailCard() {
   };
 
   return (
-    <Card className="p-5">
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <Bell className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-        <h2 className="text-base font-semibold text-themed">
-          Email notifications
-        </h2>
+    // `shadow-none`: shadcn's Card hardcodes a drop shadow, and V2.1 depth is
+    // structural — a hairline, never a blur. Everything else the primitive
+    // renders already resolves to tokens (radius 0, --glass-border, --surface).
+    <Card className="p-5 shadow-none">
+      <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">
+        <Bell className="h-5 w-5 text-[var(--color-primary)]" />
+        <h2 className="text-heading-3 text-themed">Email notifications</h2>
       </div>
 
       <div className="flex items-center justify-between gap-4">
         <div>
-          <p className="text-sm font-medium text-themed">
+          <p className="text-body-sm font-medium text-themed">
             Creator alert emails
           </p>
-          <p className="text-xs text-themed-muted mt-0.5">
+          <p className="mt-0.5 text-body-sm text-themed-muted">
             A daily digest when performance alerts fire for creators in your
             workspace. Team members control their own copy on the team page.
           </p>
         </div>
-        <input
-          type="checkbox"
+        {/* The canonical Toggle. This was a raw `accent-blue-500` checkbox —
+            the one control on the page that ignored the switch every other
+            preference in Settings uses. */}
+        <Toggle
           checked={enabled ?? true}
+          onChange={handleToggle}
           disabled={saving || enabled === null}
-          onChange={(e) => handleToggle(e.target.checked)}
-          aria-label="Creator alert emails"
-          className="h-5 w-5 shrink-0 cursor-pointer accent-blue-500 disabled:opacity-50"
+          ariaLabel="Creator alert emails"
         />
       </div>
     </Card>

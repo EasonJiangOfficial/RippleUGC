@@ -29,6 +29,9 @@ function fmtMoney(n: number): string {
   return n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 }
 
+/** Micro-caps mono label (visual spec § Type — `micro`). */
+const LABEL = "font-mono text-micro uppercase text-themed-muted";
+
 export function CampaignIncomeOutlook({ campaignId }: { campaignId: string }) {
   const [data, setData] = useState<OutlookData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -73,36 +76,35 @@ export function CampaignIncomeOutlook({ campaignId }: { campaignId: string }) {
   const line = data?.line ?? null;
 
   return (
-    <div className="mt-6 bg-black/[0.03] dark:bg-white/[0.03] border border-themed rounded-xl p-4">
-      <div className="flex items-center justify-between mb-3">
-        <h3 className="text-xs text-themed-dim uppercase tracking-wider">
-          Income outlook: this month
-        </h3>
-        <span className="text-[10px] uppercase tracking-wider text-themed-dim border border-themed rounded-md px-1.5 py-0.5">
+    <div className="surface-secondary mt-6 border border-[var(--hairline)] p-4">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h3 className={LABEL}>Income outlook: this month</h3>
+        {/* Tag variant: 1px current-colour border, 2px radius, no fill. */}
+        <span className="rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro uppercase text-themed-muted">
           Display only
         </span>
       </div>
 
       {error ? (
-        <p className="text-sm text-themed-dim italic">{error}</p>
+        <p className="text-body-sm italic text-themed-muted">{error}</p>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {/* Current — exactly the canonical month earnings */}
-          <div className="rounded-lg surface-secondary border border-themed p-3">
-            <p className="text-xs text-themed-dim mb-1">Current</p>
-            <p className="text-lg font-bold text-emerald-400 tabular-nums">
+          <div className="surface-card p-3">
+            <p className={LABEL}>Current</p>
+            <p className="mt-2 font-mono text-[20px] font-semibold leading-none tabular-nums text-[var(--color-success)]">
               {data ? fmtMoney(data.current) : "-"}
             </p>
-            <p className="text-[11px] text-themed-dim mt-0.5">Earned so far</p>
+            <p className="mt-1.5 text-body-sm text-themed-muted">Earned so far</p>
           </div>
 
           {/* Projected — max posts × base pay (lib/finances/projection.ts) */}
-          <div className="rounded-lg surface-secondary border border-themed p-3">
-            <p className="text-xs text-themed-dim mb-1">Projected</p>
-            <p className="text-lg font-bold text-blue-400 tabular-nums">
+          <div className="surface-card p-3">
+            <p className={LABEL}>Projected</p>
+            <p className="mt-2 font-mono text-[20px] font-semibold leading-none tabular-nums text-themed">
               {line ? fmtMoney(line.projected) : "-"}
             </p>
-            <p className="text-[11px] text-themed-dim mt-0.5">
+            <p className="mt-1.5 text-body-sm text-themed-muted">
               {line
                 ? `${line.maxPosts} post${line.maxPosts === 1 ? "" : "s"} max${
                     line.basePayPerPost !== null

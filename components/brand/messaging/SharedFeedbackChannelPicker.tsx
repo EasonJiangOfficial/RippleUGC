@@ -115,13 +115,13 @@ export function SharedFeedbackChannelPicker({
 
   return (
     <div className="space-y-2">
-      <p className="text-xs text-themed-dim">
+      <p className="text-body-sm text-themed-dim">
         Optional: post rejection feedback into one shared channel so every
         creator on the campaign can learn from it. Off by default. Creators
         still get their own decision message and email as before.
       </p>
       {pending && options.length === 0 && (
-        <p className="text-xs text-themed-dim">
+        <p className="text-body-sm text-themed-dim">
           The live channel list will appear once your{" "}
           {platform === "DISCORD" ? "Discord" : "Slack"} integration finishes
           connecting.
@@ -133,7 +133,7 @@ export function SharedFeedbackChannelPicker({
         value={feedbackChannelId ?? OFF}
         disabled={disabled}
         onChange={(e) => handleSelect(e.target.value)}
-        className="glass-input w-full max-w-xs px-3 py-2 text-sm rounded-lg disabled:opacity-50"
+        className="glass-input w-full max-w-xs px-3 py-2 text-body-sm disabled:opacity-50"
       >
         <option value={OFF}>Off (no shared feedback)</option>
         {options.map((c) => (

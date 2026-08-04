@@ -21,7 +21,9 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowLeft, Flame } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Avatar } from "@/components/ui/Avatar";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { Spinner } from "@/components/ui/Spinner";
 import { WarmupTaskRow, type WarmupTaskDto } from "@/components/va/WarmupTaskRow";
 
@@ -37,19 +39,6 @@ interface CreatorWarmupResponse {
   creator: CreatorHead;
   day: number;
   tasks: WarmupTaskDto[];
-}
-
-// ─── Small presentational helpers ────────────────────────────────────────────
-
-function initials(name: string | null, email: string): string {
-  const base = (name ?? email).trim();
-  const parts = base.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-  return base.slice(0, 2).toUpperCase();
-}
-
-function creatorLabel(c: CreatorHead): string {
-  return c.name ?? c.email;
 }
 
 // ─── Page ────────────────────────────────────────────────────────────────────
@@ -82,7 +71,7 @@ export default function VaCreatorWarmupPage() {
   const backLink = (
     <Link
       href={`/va/${creatorId}`}
-      className="mb-2 inline-flex items-center gap-1 text-xs text-[var(--glass-text-muted)] transition-colors hover:text-themed"
+      className="mb-2 inline-flex items-center gap-1 font-mono text-micro uppercase text-themed-muted transition-colors duration-state ease-state hover:text-themed"
     >
       <ArrowLeft className="h-3.5 w-3.5" />
       Back to planner
@@ -93,9 +82,9 @@ export default function VaCreatorWarmupPage() {
     return (
       <div className="space-y-4">
         {backLink}
-        <GlassCard className="text-center">
-          <p className="text-sm text-[var(--color-danger)]">{error}</p>
-        </GlassCard>
+        <div className="surface-card p-5 text-center">
+          <p className="text-body-sm text-[var(--color-danger)]">{error}</p>
+        </div>
       </div>
     );
   }
@@ -117,47 +106,44 @@ export default function VaCreatorWarmupPage() {
     <div className="space-y-6">
       <div>
         {backLink}
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--surface-secondary)] text-sm font-semibold text-themed">
-            {initials(creator.name, creator.email)}
-          </div>
-          <div className="min-w-0">
-            <h1 className="flex items-center gap-2 truncate text-2xl font-bold text-themed">
-              <Flame className="h-6 w-6 shrink-0 text-[var(--color-warning)]" />
-              {creatorLabel(creator)}
-            </h1>
-            <p className="truncate text-xs text-[var(--glass-text-muted)]">
-              {creator.email}
-            </p>
-          </div>
-        </div>
-        <p className="mt-2 text-sm text-[var(--glass-text-muted)]">
-          Warm up each of this creator&apos;s accounts, then mark it done.{" "}
-          {remaining} task{remaining === 1 ? "" : "s"} left today.
-        </p>
+        <PageHeader
+          title={
+            <span className="flex min-w-0 items-center gap-3">
+              <Avatar name={creator.name} fallback={creator.email} size={40} />
+              <span className="min-w-0 truncate">
+                {creator.name ?? creator.email}
+              </span>
+            </span>
+          }
+          description={
+            <>
+              <span className="block font-mono text-mono-data text-themed-dim">
+                {creator.email}
+              </span>
+              <span className="mt-1 block">
+                {`Warm up each of this creator's accounts, then mark it done. ${remaining} task${
+                  remaining === 1 ? "" : "s"
+                } left today.`}
+              </span>
+            </>
+          }
+        />
       </div>
 
       {tasks.length === 0 ? (
-        <GlassCard className="flex flex-col items-center gap-3 py-12 text-center">
-          <Flame className="h-8 w-8 text-[var(--glass-text-dim)]" />
-          <div>
-            <p className="text-base font-semibold text-themed">
-              Nothing to warm up today
-            </p>
-            <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
-              Once this creator has connected Instagram or TikTok accounts, the
-              day&apos;s warmup tasks show up here.
-            </p>
-          </div>
-        </GlassCard>
+        <EmptyState
+          icon={Flame}
+          title="Nothing to warm up today"
+          description="Once this creator has connected Instagram or TikTok accounts, the day's warmup tasks show up here."
+        />
       ) : (
-        <GlassCard>
+        <div className="surface-card p-5">
           <ul className="space-y-2">
             {tasks.map((t) => (
               <WarmupTaskRow key={t.id} task={t} onChanged={load} />
             ))}
           </ul>
-        </GlassCard>
+        </div>
       )}
     </div>
   );

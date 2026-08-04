@@ -10,7 +10,6 @@
 import React, { useState } from "react";
 import { motion } from "framer-motion";
 import { CalendarClock, Minus, Plus } from "lucide-react";
-import { Card } from "@/components/shadcn/card";
 import {
   stepListVariants,
   stepItemVariants,
@@ -88,10 +87,10 @@ export function StepDailyLimit({
       />
 
       <motion.div variants={stepItemVariants}>
-        <Card className="p-6 flex flex-col items-center gap-6">
+        <div className="surface-card p-6 flex flex-col items-center gap-6">
           {readOnly && (
             <p
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-themed-muted rounded-full border border-themed px-2.5 py-1"
+              className="inline-flex items-center gap-1.5 rounded-sm border border-[var(--border-strong)] px-2 py-0.5 font-mono text-micro uppercase text-themed-muted"
               role="note"
             >
               Set by the brand
@@ -103,7 +102,7 @@ export function StepDailyLimit({
               aria-label="Decrease daily videos"
               onClick={() => setCount((c) => Math.max(MIN_DAILY_VIDEOS, c - 1))}
               disabled={readOnly || count <= MIN_DAILY_VIDEOS}
-              className="h-12 w-12 rounded-full border border-themed bg-black/5 dark:bg-white/5 flex items-center justify-center text-themed hover:bg-black/10 dark:hover:bg-white/10 transition-all disabled:opacity-40"
+              className="h-12 w-12 border border-[var(--border-strong)] surface-secondary flex items-center justify-center text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] active:translate-y-px disabled:opacity-40"
             >
               <Minus className="h-5 w-5" />
             </button>
@@ -115,7 +114,9 @@ export function StepDailyLimit({
               transition={{ type: "spring", stiffness: 400, damping: 24 }}
               className="w-24 text-center"
             >
-              <span className="text-6xl font-bold text-themed tabular-nums">{count}</span>
+              <span className="font-mono text-6xl font-semibold tabular-nums text-themed">
+                {count}
+              </span>
             </motion.div>
 
             <button
@@ -123,15 +124,15 @@ export function StepDailyLimit({
               aria-label="Increase daily videos"
               onClick={() => setCount((c) => Math.min(MAX_DAILY_VIDEOS, c + 1))}
               disabled={readOnly || count >= MAX_DAILY_VIDEOS}
-              className="h-12 w-12 rounded-full border border-themed bg-black/5 dark:bg-white/5 flex items-center justify-center text-themed hover:bg-black/10 dark:hover:bg-white/10 transition-all disabled:opacity-40"
+              className="h-12 w-12 border border-[var(--border-strong)] surface-secondary flex items-center justify-center text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] active:translate-y-px disabled:opacity-40"
             >
               <Plus className="h-5 w-5" />
             </button>
           </div>
-          <p className="text-sm text-themed-muted">
+          <p className="text-body-sm text-themed-muted">
             {count === 1 ? "1 video per day" : `${count} videos per day`}
           </p>
-        </Card>
+        </div>
       </motion.div>
 
       <StepError message={error} />

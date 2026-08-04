@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Flame, Percent, Users } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
-import { Spinner } from "@/components/ui/Spinner";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { AssignedPersonGrid } from "@/components/workspace/AssignedPersonGrid";
 import { WorkspacePeriodTabs } from "@/components/workspace/dashboard/WorkspacePeriodTabs";
 import { WorkspaceOverviewTiles } from "@/components/workspace/dashboard/WorkspaceOverviewTiles";
@@ -87,7 +87,7 @@ export function LeaderVaOverviewView({
         label: "Today completion",
         value: totals.todayRate,
         icon: Percent,
-        colorClass: "text-emerald-500",
+        colorClass: "text-[var(--color-success)]",
       },
     ],
     [totals],
@@ -101,7 +101,7 @@ export function LeaderVaOverviewView({
         email: v.email,
         image: v.image,
         href: `${pageBase}/${v.userId}`,
-        accentColor: "#f59e0b",
+        accentColor: "var(--color-warning)",
         stats: [
           {
             label: "warmups done",
@@ -124,41 +124,42 @@ export function LeaderVaOverviewView({
 
   if (error) {
     return (
-      <GlassCard className="text-center">
-        <p className="text-sm text-[var(--color-danger)]">{error}</p>
-      </GlassCard>
+      <div className="surface-card p-5 text-center">
+        <p className="text-body-sm text-[var(--color-danger)]">{error}</p>
+      </div>
     );
   }
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="text-xs text-[var(--glass-text-muted)]">
-            <Link href={teamHref} className="hover:underline">
-              Team
-            </Link>
-            {" / "}
-            <span className="text-themed">VA overview</span>
-          </p>
-          <h1 className="mt-1 text-2xl font-bold text-themed">VA overview</h1>
-          <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
-            Warmup throughput and assigned creators for every VA.
-          </p>
-        </div>
-        <WorkspacePeriodTabs value={period} onChange={setPeriod} />
+      <div>
+        <p className="mb-2 font-mono text-micro uppercase text-themed-muted">
+          <Link
+            href={teamHref}
+            className="text-[var(--color-primary)] hover:underline"
+          >
+            Team
+          </Link>
+          {" / "}
+          <span className="text-themed">VA overview</span>
+        </p>
+        <PageHeader
+          title="VA overview"
+          description="Warmup throughput and assigned creators for every VA."
+          actions={<WorkspacePeriodTabs value={period} onChange={setPeriod} />}
+        />
       </div>
 
       <WorkspaceOverviewTiles tiles={tiles} loading={loading} columns={4} />
 
       {loading && !vas ? (
-        <div className="flex min-h-[30vh] items-center justify-center">
-          <Spinner />
+        <div className="relative flex min-h-[30vh] items-center justify-center">
+          <RippleLoader variant="drop" className="absolute" />
         </div>
       ) : (
         <AssignedPersonGrid
           people={people}
-          emptyIcon={<Users className="h-8 w-8 text-[var(--glass-text-dim)]" />}
+          emptyIcon={<Users className="h-8 w-8 text-themed-dim" />}
           emptyTitle="No VAs yet"
           emptyDescription="Invite VAs on the Team page and assign creators to them."
         />

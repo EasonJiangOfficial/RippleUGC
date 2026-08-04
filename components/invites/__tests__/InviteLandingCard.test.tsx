@@ -48,33 +48,49 @@ function monogram() {
 }
 
 function registerCta() {
-  return screen.getByRole("link", { name: /sign up/i }).querySelector("button")!;
+  return screen
+    .getByRole("link", { name: /sign up/i })
+    .querySelector("button")!;
 }
 
 describe("InviteLandingCard · raw-hex text contrast", () => {
   it("light brand primary: monogram avatar and CTA get DARK ink, not the hardcoded white", () => {
-    render(<InviteLandingCard {...baseProps} brand={brand({ primary: "#f5f0e6" })} />);
+    render(
+      <InviteLandingCard
+        {...baseProps}
+        brand={brand({ primary: "#f5f0e6" })}
+      />,
+    );
 
     expect(monogram()).toHaveStyle({ color: "#1a1a1a" });
     expect(registerCta()).toHaveStyle({ color: "#1a1a1a" });
   });
 
   it("dark brand primary: monogram avatar and CTA get WHITE text", () => {
-    render(<InviteLandingCard {...baseProps} brand={brand({ primary: "#111111" })} />);
+    render(
+      <InviteLandingCard
+        {...baseProps}
+        brand={brand({ primary: "#111111" })}
+      />,
+    );
 
     expect(monogram()).toHaveStyle({ color: "#ffffff" });
     expect(registerCta()).toHaveStyle({ color: "#ffffff" });
   });
 
-  it("no brand color set: falls back to the default violet primary, rendering identically to before (white text)", () => {
+  // V2.1: the no-brand-colour fallback is Klein (#002FA7, the literal value of
+  // --color-primary in Day), not the old violet #7c3aed — one accent, and the
+  // violet was the last off-brand hex on this surface. readableForeground puts
+  // white on it, so the fallback's foreground rule is unchanged.
+  it("no brand color set: falls back to Klein, with the computed white label", () => {
     render(<InviteLandingCard {...baseProps} brand={brand(null)} />);
 
     expect(monogram()).toHaveStyle({
-      background: "#7c3aed",
+      background: "#002FA7",
       color: "#ffffff",
     });
     expect(registerCta()).toHaveStyle({
-      background: "#7c3aed",
+      background: "#002FA7",
       color: "#ffffff",
     });
   });

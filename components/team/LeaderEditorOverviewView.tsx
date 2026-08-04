@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Film, Timer, Users, Video } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
-import { Spinner } from "@/components/ui/Spinner";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { AssignedPersonGrid } from "@/components/workspace/AssignedPersonGrid";
 import { WorkspacePeriodTabs } from "@/components/workspace/dashboard/WorkspacePeriodTabs";
 import { WorkspaceOverviewTiles } from "@/components/workspace/dashboard/WorkspaceOverviewTiles";
@@ -85,7 +85,7 @@ export function LeaderEditorOverviewView({
         email: e.email,
         image: e.image,
         href: `${pageBase}/${e.userId}`,
-        accentColor: "#6366f1",
+        accentColor: "var(--color-primary)",
         stats: [
           { label: "in editing", value: e.inEditingNow, icon: Film },
           { label: "edited", value: e.videosEdited, icon: Video },
@@ -101,41 +101,42 @@ export function LeaderEditorOverviewView({
 
   if (error) {
     return (
-      <GlassCard className="text-center">
-        <p className="text-sm text-[var(--color-danger)]">{error}</p>
-      </GlassCard>
+      <div className="surface-card p-5 text-center">
+        <p className="text-body-sm text-[var(--color-danger)]">{error}</p>
+      </div>
     );
   }
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="text-xs text-[var(--glass-text-muted)]">
-            <Link href={teamHref} className="hover:underline">
-              Team
-            </Link>
-            {" / "}
-            <span className="text-themed">Editor overview</span>
-          </p>
-          <h1 className="mt-1 text-2xl font-bold text-themed">Editor overview</h1>
-          <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
-            See what each editor is working on across your students.
-          </p>
-        </div>
-        <WorkspacePeriodTabs value={period} onChange={setPeriod} />
+      <div>
+        <p className="mb-2 font-mono text-micro uppercase text-themed-muted">
+          <Link
+            href={teamHref}
+            className="text-[var(--color-primary)] hover:underline"
+          >
+            Team
+          </Link>
+          {" / "}
+          <span className="text-themed">Editor overview</span>
+        </p>
+        <PageHeader
+          title="Editor overview"
+          description="See what each editor is working on across your students."
+          actions={<WorkspacePeriodTabs value={period} onChange={setPeriod} />}
+        />
       </div>
 
       <WorkspaceOverviewTiles tiles={tiles} loading={loading} columns={4} />
 
       {loading && !editors ? (
-        <div className="flex min-h-[30vh] items-center justify-center">
-          <Spinner />
+        <div className="relative flex min-h-[30vh] items-center justify-center">
+          <RippleLoader variant="drop" className="absolute" />
         </div>
       ) : (
         <AssignedPersonGrid
           people={people}
-          emptyIcon={<Users className="h-8 w-8 text-[var(--glass-text-dim)]" />}
+          emptyIcon={<Users className="h-8 w-8 text-themed-dim" />}
           emptyTitle="No editors yet"
           emptyDescription="Invite editors on the Team page and assign students to them."
         />

@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Route } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
+import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import type { AvailableChannel } from "@/lib/approval/messaging-types";
 import {
@@ -183,30 +184,28 @@ export function AlertRoutingMatrix() {
   return (
     <GlassCard>
       <div className="mb-4 flex items-center gap-3 border-b border-themed pb-4">
-        <Route className="h-5 w-5 text-indigo-500 dark:text-indigo-400" />
-        <h2 className="text-base font-semibold text-themed">
-          Auto-ping routing
-        </h2>
+        <Route className="h-5 w-5 text-[var(--color-primary)]" />
+        <h2 className="text-heading-3 text-themed">Auto-ping routing</h2>
       </div>
-      <p className="mb-4 text-sm text-themed-muted">
+      <p className="mb-4 text-body text-themed-muted">
         Automatically post alerts to Discord. Off by default — turn on only the
         ones you want. Wins go to a shared channel; creator alerts go to each
         creator&apos;s own channel.
       </p>
 
       <div className="mb-5">
-        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-themed-muted">
+        <h3 className="mb-2 font-mono text-micro uppercase text-themed-muted">
           Wins
         </h3>
         <div className="space-y-2">
-          <div className="rounded-lg border border-themed px-3 py-2">
+          <div className="border border-[var(--hairline)] px-3 py-2">
             <label
               htmlFor="wins-channel-select"
-              className="mb-1 block text-sm font-medium text-themed"
+              className="mb-1 block text-body-sm font-medium text-themed"
             >
               Wins channel
             </label>
-            <p className="mb-2 text-xs text-themed-dim">
+            <p className="mb-2 text-body-sm text-themed-dim">
               Celebration channel for win-type alerts. Off by default.
             </p>
             <select
@@ -216,7 +215,7 @@ export function AlertRoutingMatrix() {
               value={winsChannelId ?? WINS_OFF}
               disabled={winsChannelDisabled}
               onChange={(e) => void handleWinsChannelSelect(e.target.value)}
-              className="glass-input w-full max-w-xs rounded-lg px-3 py-2 text-sm disabled:opacity-50"
+              className="glass-input w-full max-w-xs px-3 py-2 text-body-sm disabled:opacity-50"
             >
               <option value={WINS_OFF}>Off (no Wins channel)</option>
               {winsChannelOptions.map((c) => (
@@ -270,7 +269,7 @@ function RoutingSection({
 }: RoutingSectionProps) {
   return (
     <div className="mb-5 last:mb-0">
-      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-themed-muted">
+      <h3 className="mb-2 font-mono text-micro uppercase text-themed-muted">
         {heading}
       </h3>
       <div className="space-y-2">
@@ -307,8 +306,8 @@ function RoutingRow({
   const isWin = alertGroup(type) === "wins";
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-themed px-3 py-2">
-      <span className="text-sm font-medium text-themed">
+    <div className="flex flex-wrap items-center justify-between gap-3 border border-[var(--hairline)] px-3 py-2">
+      <span className="text-body-sm font-medium text-themed">
         {ALERT_TYPE_LABEL[type]}
       </span>
       <div className="flex items-center gap-3">
@@ -320,7 +319,7 @@ function RoutingRow({
           onChange={(e) =>
             onChange(type, { ...config, target: e.target.value })
           }
-          className="glass-input rounded-lg px-2 py-1 text-sm disabled:opacity-50"
+          className="glass-input px-2 py-1 text-body-sm disabled:opacity-50"
         >
           {isWin ? (
             <option value={TARGET_WINS}>Wins channel</option>
@@ -333,28 +332,15 @@ function RoutingRow({
             </option>
           ))}
         </select>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={config.autoPing}
-          aria-label={`Auto-ping ${ALERT_TYPE_LABEL[type]}`}
-          data-testid={`routing-toggle-${type}`}
+        {/* The canonical Toggle. This row used to hand-roll its own switch
+            (map §3A #13) — same role/aria/testId contract, one implementation. */}
+        <Toggle
+          checked={config.autoPing}
+          onChange={(next) => onChange(type, { ...config, autoPing: next })}
+          ariaLabel={`Auto-ping ${ALERT_TYPE_LABEL[type]}`}
+          testId={`routing-toggle-${type}`}
           disabled={saving}
-          onClick={() =>
-            onChange(type, { ...config, autoPing: !config.autoPing })
-          }
-          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${
-            config.autoPing
-              ? "bg-indigo-500"
-              : "bg-gray-300 dark:bg-gray-600"
-          }`}
-        >
-          <span
-            className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-              config.autoPing ? "translate-x-6" : "translate-x-1"
-            }`}
-          />
-        </button>
+        />
       </div>
     </div>
   );

@@ -57,7 +57,7 @@ function TikTokIcon({ className }: { className?: string }) {
 /* ─── Mini progress bar ───────────────────────────────────────── */
 function MiniBar({ value, max, color }: { value: number; max: number; color: string }) {
   return (
-    <div className="h-1.5 rounded-full bg-gray-100 overflow-hidden">
+    <div className="h-1.5 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
       <div className="h-full rounded-full" style={{ width: `${(value / max) * 100}%`, backgroundColor: color }} />
     </div>
   );
@@ -128,49 +128,49 @@ function DemoDashboard() {
     <div className="space-y-3">
       {/* Greeting — matches text-2xl font-bold + font-display italic */}
       <div>
-        <div className="text-sm font-bold text-gray-900">
+        <div className="text-sm font-bold text-themed">
           Good morning, <span className="font-serif italic" style={{ fontSize: "1.12em" }}>Eason</span>
         </div>
-        <p className="text-[10px] text-gray-500 mt-0.5">Here&apos;s your content performance overview.</p>
+        <p className="text-[10px] text-themed-muted mt-0.5">Here&apos;s your content performance overview.</p>
       </div>
 
       {/* Quick actions — surface-card with icon + text */}
       <div className="grid grid-cols-3 gap-1.5">
         {[
-          { label: "Create Post", sub: "Schedule new content", color: "bg-blue-600/10 text-blue-600", icon: Plus },
-          { label: "Campaigns", sub: "Manage campaigns", color: "bg-emerald-500/10 text-emerald-600", icon: Folders },
-          { label: "Accounts", sub: "Connect social accounts", color: "bg-purple-500/10 text-purple-600", icon: Share2 },
+          { label: "Create Post", sub: "Schedule new content", color: "bg-[var(--sel)] text-[var(--color-primary)]", icon: Plus },
+          { label: "Campaigns", sub: "Manage campaigns", color: "bg-[var(--surface-secondary)] text-[var(--color-success)]", icon: Folders },
+          { label: "Accounts", sub: "Connect social accounts", color: "bg-[var(--surface-secondary)] text-[var(--color-primary)]", icon: Share2 },
         ].map((a) => (
-          <div key={a.label} className="bg-white border border-gray-100 rounded-[0.875rem] p-2.5 flex items-center gap-2 cursor-pointer hover:bg-gray-50/50 transition-colors">
-            <div className={`rounded-lg p-1.5 ${a.color}`}>
+          <div key={a.label} className="bg-[var(--surface)] border border-[var(--hairline)] p-2.5 flex items-center gap-2 cursor-pointer hover:bg-[var(--surface-hover)] transition-colors">
+            <div className={`p-1.5 ${a.color}`}>
               <a.icon className="h-2.5 w-2.5" />
             </div>
             <div className="min-w-0">
-              <p className="text-[9px] font-medium text-gray-900">{a.label}</p>
-              <p className="text-[7px] text-gray-400">{a.sub}</p>
+              <p className="text-[9px] font-medium text-themed">{a.label}</p>
+              <p className="text-[7px] text-themed-dim">{a.sub}</p>
             </div>
           </div>
         ))}
       </div>
 
       {/* Stat strip — surface-card p-0, divided columns */}
-      <div className="bg-white border border-gray-100 rounded-[0.875rem] overflow-hidden">
-        <div className="grid grid-cols-6 divide-x divide-gray-100">
+      <div className="bg-[var(--surface)] border border-[var(--hairline)] overflow-hidden">
+        <div className="grid grid-cols-6 divide-x divide-[var(--hairline)]">
           {[
-            { label: "Posted", value: "47", icon: CheckCircle2, color: "text-emerald-500" },
-            { label: "Scheduled", value: "12", icon: CalendarClock, color: "text-blue-500" },
-            { label: "This Week", value: "8", icon: TrendingUp, color: "text-cyan-500" },
-            { label: "Videos", value: "156", icon: Video, color: "text-violet-500" },
-            { label: "Earnings", value: "$2,840", icon: DollarSign, color: "text-amber-500" },
-            { label: "Failed", value: "0", icon: AlertOctagon, color: "text-gray-400" },
+            { label: "Posted", value: "47", icon: CheckCircle2, color: "text-[var(--color-success)]" },
+            { label: "Scheduled", value: "12", icon: CalendarClock, color: "text-[var(--color-primary)]" },
+            { label: "This Week", value: "8", icon: TrendingUp, color: "text-[var(--color-primary)]" },
+            { label: "Videos", value: "156", icon: Video, color: "text-[var(--color-primary)]" },
+            { label: "Earnings", value: "$2,840", icon: DollarSign, color: "text-[var(--color-warning)]" },
+            { label: "Failed", value: "0", icon: AlertOctagon, color: "text-themed-dim" },
           ].map((s) => {
             const Icon = s.icon;
             return (
               <div key={s.label} className="flex items-center gap-1.5 p-2.5">
                 <Icon className={`h-2.5 w-2.5 shrink-0 ${s.color}`} />
                 <div className="min-w-0">
-                  <p className="text-[7px] text-gray-400">{s.label}</p>
-                  <p className="text-[11px] font-semibold text-gray-900 tabular-nums">{s.value}</p>
+                  <p className="text-[7px] text-themed-dim">{s.label}</p>
+                  <p className="text-[11px] font-semibold text-themed tabular-nums">{s.value}</p>
                 </div>
               </div>
             );
@@ -181,33 +181,33 @@ function DemoDashboard() {
       {/* Charts row — 3:2 split like actual dashboard */}
       <div className="grid grid-cols-5 gap-2">
         {/* Views by Campaign — LineChart */}
-        <div className="col-span-3 bg-white border border-gray-100 rounded-[0.875rem] p-3">
+        <div className="col-span-3 bg-[var(--surface)] border border-[var(--hairline)] p-3">
           <div className="flex items-center justify-between mb-2">
-            <div className="text-[9px] font-semibold text-gray-900">Views by Campaign</div>
-            <div className="flex gap-0.5 bg-gray-50 rounded-lg p-0.5">
+            <div className="text-[9px] font-semibold text-themed">Views by Campaign</div>
+            <div className="flex gap-0.5 bg-[var(--background)] p-0.5">
               {["7d", "30d", "90d"].map((r, i) => (
-                <span key={r} className={`text-[7px] px-1.5 py-0.5 rounded-md ${i === 1 ? "bg-blue-600 text-white" : "text-gray-400"}`}>{r}</span>
+                <span key={r} className={`text-[7px] px-1.5 py-0.5 ${i === 1 ? "bg-[var(--accent-fill)] text-white" : "text-themed-dim"}`}>{r}</span>
               ))}
             </div>
           </div>
           <MiniDualAreaChart
             data1={[120, 180, 160, 240, 200, 300, 260, 340, 280, 320, 380, 350]}
             data2={[60, 90, 70, 120, 100, 140, 110, 160, 130, 150, 180, 160]}
-            color1="#3b82f6"
-            color2="#ec4899"
+            color1="#002FA7"
+            color2="#E1306C"
             height={72}
           />
-          <div className="flex items-center gap-3 mt-2 pt-1.5 border-t border-gray-50">
-            <div className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-blue-500" /><span className="text-[7px] text-gray-400">Summer Skincare</span></div>
-            <div className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-pink-500" /><span className="text-[7px] text-gray-400">Morning Routine</span></div>
+          <div className="flex items-center gap-3 mt-2 pt-1.5 border-t border-[var(--hairline)]">
+            <div className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-fill)]" /><span className="text-[7px] text-themed-dim">Summer Skincare</span></div>
+            <div className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-instagram" /><span className="text-[7px] text-themed-dim">Morning Routine</span></div>
           </div>
         </div>
 
         {/* Right column */}
         <div className="col-span-2 space-y-2">
           {/* Engagement — surface-secondary grid */}
-          <div className="bg-white border border-gray-100 rounded-[0.875rem] p-2.5">
-            <div className="text-[9px] font-semibold text-gray-900 mb-2">Engagement</div>
+          <div className="bg-[var(--surface)] border border-[var(--hairline)] p-2.5">
+            <div className="text-[9px] font-semibold text-themed mb-2">Engagement</div>
             <div className="grid grid-cols-2 gap-1.5">
               {[
                 { icon: Eye, label: "Views", val: "24.8K" },
@@ -215,28 +215,28 @@ function DemoDashboard() {
                 { icon: MessageCircle, label: "Comments", val: "89" },
                 { icon: DollarSign, label: "Earnings", val: "$2,840", accent: true },
               ].map((e) => (
-                <div key={e.label} className={`bg-gray-50 rounded-lg p-1.5 ${e.accent ? "border border-amber-500/20" : ""}`}>
+                <div key={e.label} className={`bg-[var(--background)] p-1.5 ${e.accent ? "border border-[var(--color-warning)]/40" : ""}`}>
                   <div className="flex items-center gap-1 mb-0.5">
-                    <e.icon className={`h-2 w-2 ${e.accent ? "text-amber-500" : "text-gray-400"}`} />
-                    <span className={`text-[7px] ${e.accent ? "text-amber-600" : "text-gray-400"}`}>{e.label}</span>
+                    <e.icon className={`h-2 w-2 ${e.accent ? "text-[var(--color-warning)]" : "text-themed-dim"}`} />
+                    <span className={`text-[7px] ${e.accent ? "text-[var(--color-warning)]" : "text-themed-dim"}`}>{e.label}</span>
                   </div>
-                  <p className={`text-[11px] font-semibold tabular-nums ${e.accent ? "text-amber-600" : "text-gray-900"}`}>{e.val}</p>
+                  <p className={`text-[11px] font-semibold tabular-nums ${e.accent ? "text-[var(--color-warning)]" : "text-themed"}`}>{e.val}</p>
                 </div>
               ))}
             </div>
           </div>
           {/* Views by Platform — progress bars */}
-          <div className="bg-white border border-gray-100 rounded-[0.875rem] p-2.5">
-            <div className="text-[9px] font-semibold text-gray-900 mb-2">Views by Platform</div>
+          <div className="bg-[var(--surface)] border border-[var(--hairline)] p-2.5">
+            <div className="text-[9px] font-semibold text-themed mb-2">Views by Platform</div>
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-[8px]">
-                <div className="flex items-center gap-1"><Instagram className="h-2.5 w-2.5 text-pink-500" /><span className="text-gray-700">Instagram</span></div>
-                <span className="font-semibold text-gray-900 tabular-nums">18.2K</span>
+                <div className="flex items-center gap-1"><Instagram className="h-2.5 w-2.5 text-instagram" /><span className="text-themed">Instagram</span></div>
+                <span className="font-semibold text-themed tabular-nums">18.2K</span>
               </div>
               <MiniBar value={18200} max={24800} color="#E1306C" />
               <div className="flex items-center justify-between text-[8px] mt-1">
-                <div className="flex items-center gap-1"><TikTokIcon className="h-2.5 w-2.5 text-gray-900" /><span className="text-gray-700">TikTok</span></div>
-                <span className="font-semibold text-gray-900 tabular-nums">6.6K</span>
+                <div className="flex items-center gap-1"><TikTokIcon className="h-2.5 w-2.5 text-themed" /><span className="text-themed">TikTok</span></div>
+                <span className="font-semibold text-themed tabular-nums">6.6K</span>
               </div>
               <MiniBar value={6600} max={24800} color="#00f2ea" />
             </div>
@@ -245,10 +245,10 @@ function DemoDashboard() {
       </div>
 
       {/* Recent activity — GlassCard style */}
-      <div className="bg-white border border-gray-100 rounded-[0.875rem] p-3">
+      <div className="bg-[var(--surface)] border border-[var(--hairline)] p-3">
         <div className="flex items-center gap-1.5 mb-2">
-          <Activity className="h-2.5 w-2.5 text-gray-400" />
-          <div className="text-[9px] font-semibold text-gray-900">Recent Activity</div>
+          <Activity className="h-2.5 w-2.5 text-themed-dim" />
+          <div className="text-[9px] font-semibold text-themed">Recent Activity</div>
         </div>
         <div className="space-y-1">
           {[
@@ -256,16 +256,16 @@ function DemoDashboard() {
             { desc: "New serum review ✨", status: "SCHEDULED", time: "Tomorrow 9:00 AM", platform: "tt" },
             { desc: "Date night outfit haul", status: "PUBLISHED", time: "5h ago", platform: "ig" },
           ].map((p) => (
-            <div key={p.desc} className="flex items-center gap-2 p-1.5 rounded-lg hover:bg-gray-50 transition-colors">
-              <div className="w-6 h-6 rounded bg-gray-100 shrink-0" />
+            <div key={p.desc} className="flex items-center gap-2 p-1.5 hover:bg-[var(--surface-hover)] transition-colors">
+              <div className="w-6 h-6 bg-[var(--surface-secondary)] shrink-0" />
               <div className="flex-1 min-w-0">
-                <p className="text-[8px] text-gray-900 font-medium truncate">{p.desc}</p>
-                <p className="text-[7px] text-gray-400">{p.time}</p>
+                <p className="text-[8px] text-themed font-medium truncate">{p.desc}</p>
+                <p className="text-[7px] text-themed-dim">{p.time}</p>
               </div>
               <div className="flex items-center gap-1">
-                {p.platform === "ig" ? <Instagram className="h-2.5 w-2.5 text-pink-500" /> : <TikTokIcon className="h-2.5 w-2.5 text-gray-900" />}
+                {p.platform === "ig" ? <Instagram className="h-2.5 w-2.5 text-instagram" /> : <TikTokIcon className="h-2.5 w-2.5 text-themed" />}
                 <span className={`text-[7px] px-1.5 py-0.5 rounded-full font-medium ${
-                  p.status === "PUBLISHED" ? "bg-emerald-50 text-emerald-600" : "bg-blue-50 text-blue-600"
+                  p.status === "PUBLISHED" ? "bg-[var(--surface-secondary)] text-[var(--color-success)]" : "bg-[var(--sel)] text-[var(--color-primary)]"
                 }`}>{p.status.toLowerCase()}</span>
               </div>
             </div>
@@ -281,85 +281,85 @@ function DemoCampaigns() {
   const ttData = [1, 2, 1, 3, 2, 4, 2, 3, 4, 3, 5, 4];
 
   const campaigns = [
-    { name: "Summer Skincare", color: "#2563eb", posts: 8, accounts: [{ platform: "ig", name: "brandstudio" }, { platform: "tt", name: "brandstudio" }] },
-    { name: "Morning Routine", color: "#8b5cf6", posts: 12, accounts: [{ platform: "ig", name: "myshop" }] },
-    { name: "Product Reviews", color: "#10b981", posts: 5, accounts: [{ platform: "tt", name: "collab.co" }, { platform: "ig", name: "collab.co" }] },
+    { name: "Summer Skincare", color: "#002FA7", posts: 8, accounts: [{ platform: "ig", name: "brandstudio" }, { platform: "tt", name: "brandstudio" }] },
+    { name: "Morning Routine", color: "#3E64D4", posts: 12, accounts: [{ platform: "ig", name: "myshop" }] },
+    { name: "Product Reviews", color: "#077453", posts: 5, accounts: [{ platform: "tt", name: "collab.co" }, { platform: "ig", name: "collab.co" }] },
   ];
 
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <div>
-          <div className="text-sm font-bold text-gray-900">Campaigns</div>
-          <p className="text-[9px] text-gray-400 mt-0.5">Track your posts and manage your campaigns.</p>
+          <div className="text-sm font-bold text-themed">Campaigns</div>
+          <p className="text-[9px] text-themed-dim mt-0.5">Track your posts and manage your campaigns.</p>
         </div>
-        <button className="flex items-center gap-0.5 bg-blue-600 text-white rounded-lg px-2 py-1 text-[7px] font-medium">
+        <button className="flex items-center gap-0.5 bg-[var(--accent-fill)] text-white px-2 py-1 text-[7px] font-medium">
           <Plus className="w-2 h-2" /> New Campaign
         </button>
       </div>
 
-      <p className="text-[7px] text-gray-400 font-medium">3/5 campaigns used</p>
+      <p className="text-[7px] text-themed-dim font-medium">3/5 campaigns used</p>
 
       {/* Analytics card */}
-      <div className="bg-white border border-gray-100 rounded-[0.875rem] p-2.5 space-y-2">
+      <div className="bg-[var(--surface)] border border-[var(--hairline)] p-2.5 space-y-2">
         <div className="grid grid-cols-4 gap-1">
           {[
-            { label: "Total Videos", value: "62", icon: Video, color: "text-violet-500" },
-            { label: "Published", value: "47", icon: CheckCircle2, color: "text-emerald-500" },
-            { label: "Instagram", value: "35", icon: Instagram, color: "text-pink-500" },
-            { label: "TikTok", value: "27", icon: TikTokIcon, color: "text-gray-700" },
+            { label: "Total Videos", value: "62", icon: Video, color: "text-[var(--color-primary)]" },
+            { label: "Published", value: "47", icon: CheckCircle2, color: "text-[var(--color-success)]" },
+            { label: "Instagram", value: "35", icon: Instagram, color: "text-instagram" },
+            { label: "TikTok", value: "27", icon: TikTokIcon, color: "text-themed" },
           ].map((s) => {
             const Icon = s.icon as React.ComponentType<{ className?: string }>;
             return (
-              <div key={s.label} className="bg-gray-50 rounded-lg p-1.5 flex items-center gap-1">
+              <div key={s.label} className="bg-[var(--background)] p-1.5 flex items-center gap-1">
                 <Icon className={`w-2.5 h-2.5 shrink-0 ${s.color}`} />
                 <div>
-                  <p className="text-[7px] text-gray-400">{s.label}</p>
-                  <p className="text-[10px] font-semibold text-gray-900 tabular-nums">{s.value}</p>
+                  <p className="text-[7px] text-themed-dim">{s.label}</p>
+                  <p className="text-[10px] font-semibold text-themed tabular-nums">{s.value}</p>
                 </div>
               </div>
             );
           })}
         </div>
         <div className="flex items-center justify-between">
-          <p className="text-[8px] font-semibold text-gray-500 uppercase tracking-wide">Post Activity</p>
+          <p className="text-[8px] font-semibold text-themed-muted uppercase tracking-wide">Post Activity</p>
           <div className="flex gap-1">
-            <div className="flex gap-0.5 p-0.5 bg-gray-100 rounded-md">
+            <div className="flex gap-0.5 p-0.5 bg-[var(--surface-secondary)]">
               {["All", "IG", "TT"].map((p, i) => (
-                <span key={p} className={`px-1 py-0.5 rounded text-[7px] font-medium ${i === 0 ? "bg-white text-gray-900 shadow-sm" : "text-gray-400"}`}>{p}</span>
+                <span key={p} className={`px-1 py-0.5 text-[7px] font-medium ${i === 0 ? "bg-[var(--surface)] text-themed" : "text-themed-dim"}`}>{p}</span>
               ))}
             </div>
-            <div className="flex gap-0.5 p-0.5 bg-gray-100 rounded-md">
+            <div className="flex gap-0.5 p-0.5 bg-[var(--surface-secondary)]">
               {["7d", "30d", "90d"].map((r, i) => (
-                <span key={r} className={`px-1 py-0.5 rounded text-[7px] font-medium ${i === 1 ? "bg-white text-gray-900 shadow-sm" : "text-gray-400"}`}>{r}</span>
+                <span key={r} className={`px-1 py-0.5 text-[7px] font-medium ${i === 1 ? "bg-[var(--surface)] text-themed" : "text-themed-dim"}`}>{r}</span>
               ))}
             </div>
           </div>
         </div>
         <MiniDualAreaChart data1={igData} data2={ttData} color1="#E1306C" color2="#00f2ea" height={48} />
-        <div className="flex items-center gap-3 pt-1 border-t border-gray-50">
-          <div className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-[#E1306C]" /><span className="text-[7px] text-gray-400">Instagram</span></div>
-          <div className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-[#00f2ea]" /><span className="text-[7px] text-gray-400">TikTok</span></div>
+        <div className="flex items-center gap-3 pt-1 border-t border-[var(--hairline)]">
+          <div className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-[#E1306C]" /><span className="text-[7px] text-themed-dim">Instagram</span></div>
+          <div className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-[#00f2ea]" /><span className="text-[7px] text-themed-dim">TikTok</span></div>
         </div>
       </div>
 
       {/* Campaign grid */}
       <div>
-        <p className="text-[9px] font-semibold text-gray-500 mb-1.5">Your Campaigns</p>
+        <p className="text-[9px] font-semibold text-themed-muted mb-1.5">Your Campaigns</p>
         <div className="grid grid-cols-3 gap-1.5">
           {campaigns.map((c) => (
-            <div key={c.name} className="bg-white border border-gray-100 rounded-[0.875rem] p-2 cursor-pointer hover:border-gray-200 transition-colors">
+            <div key={c.name} className="bg-[var(--surface)] border border-[var(--hairline)] p-2 cursor-pointer hover:border-[var(--border-strong)] transition-colors">
               <div className="w-full h-0.5 rounded-full mb-2" style={{ backgroundColor: c.color }} />
-              <p className="text-[9px] font-bold text-gray-900 truncate">{c.name}</p>
+              <p className="text-[9px] font-bold text-themed truncate">{c.name}</p>
               <div className="flex items-center gap-0.5 mt-1 mb-1.5">
-                <CalendarClock className="w-2 h-2 text-blue-400" />
-                <span className="text-[7px] text-gray-400">{c.posts} scheduled</span>
+                <CalendarClock className="w-2 h-2 text-[var(--color-primary)]" />
+                <span className="text-[7px] text-themed-dim">{c.posts} scheduled</span>
               </div>
               <div className="flex flex-wrap gap-0.5">
                 {c.accounts.map((a) => (
-                  <div key={a.name + a.platform} className="flex items-center gap-0.5 bg-gray-50 rounded-full px-1 py-0.5">
-                    {a.platform === "ig" ? <Instagram className="w-1.5 h-1.5 text-pink-500" /> : <TikTokIcon className="w-1.5 h-1.5 text-gray-700" />}
-                    <span className="text-[6px] text-gray-500 truncate max-w-[30px]">@{a.name}</span>
+                  <div key={a.name + a.platform} className="flex items-center gap-0.5 bg-[var(--background)] rounded-full px-1 py-0.5">
+                    {a.platform === "ig" ? <Instagram className="w-1.5 h-1.5 text-instagram" /> : <TikTokIcon className="w-1.5 h-1.5 text-themed" />}
+                    <span className="text-[6px] text-themed-muted truncate max-w-[30px]">@{a.name}</span>
                   </div>
                 ))}
               </div>
@@ -373,9 +373,9 @@ function DemoCampaigns() {
 
 function DemoPostPlanner() {
   const campaigns = [
-    { name: "Summer Skincare", color: "#2563eb" },
-    { name: "Morning Routine", color: "#8b5cf6" },
-    { name: "Date Night Looks", color: "#f59e0b" },
+    { name: "Summer Skincare", color: "#002FA7" },
+    { name: "Morning Routine", color: "#3E64D4" },
+    { name: "Date Night Looks", color: "#8A5A00" },
   ];
   const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   const grid: ("published" | "scheduled" | "empty")[][][] = [
@@ -387,73 +387,73 @@ function DemoPostPlanner() {
   return (
     <div className="space-y-3">
       <div>
-        <div className="text-sm font-bold text-gray-900">Auto Poster</div>
-        <p className="text-[10px] text-gray-500">Plan your content calendar and schedule videos across platforms.</p>
+        <div className="text-sm font-bold text-themed">Auto Poster</div>
+        <p className="text-[10px] text-themed-muted">Plan your content calendar and schedule videos across platforms.</p>
       </div>
 
       {/* Upload counter */}
-      <div className="bg-white border border-gray-100 rounded-[0.875rem] p-2.5">
+      <div className="bg-[var(--surface)] border border-[var(--hairline)] p-2.5">
         <div className="flex items-center justify-between mb-1.5">
           <div className="flex items-center gap-1.5">
-            <Video className="h-2.5 w-2.5 text-blue-500" />
-            <span className="text-[9px] font-medium text-gray-900">Videos today</span>
+            <Video className="h-2.5 w-2.5 text-[var(--color-primary)]" />
+            <span className="text-[9px] font-medium text-themed">Videos today</span>
           </div>
-          <span className="text-[10px] font-semibold text-gray-900 tabular-nums">3<span className="text-gray-400 font-normal">/25</span></span>
+          <span className="text-[10px] font-semibold text-themed tabular-nums">3<span className="text-themed-dim font-normal">/25</span></span>
         </div>
-        <div className="h-1.5 rounded-full bg-gray-100 overflow-hidden">
-          <div className="h-full rounded-full bg-blue-500" style={{ width: "12%" }} />
+        <div className="h-1.5 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
+          <div className="h-full rounded-full bg-[var(--accent-fill)]" style={{ width: "12%" }} />
         </div>
       </div>
 
       {/* Performance chart */}
-      <div className="bg-white border border-gray-100 rounded-[0.875rem] p-2.5">
+      <div className="bg-[var(--surface)] border border-[var(--hairline)] p-2.5">
         <div className="flex items-center justify-between mb-1.5">
-          <div className="text-[9px] font-semibold text-gray-900">Performance</div>
-          <div className="flex gap-0.5 bg-gray-50 rounded-lg p-0.5">
+          <div className="text-[9px] font-semibold text-themed">Performance</div>
+          <div className="flex gap-0.5 bg-[var(--background)] p-0.5">
             {["7d", "30d", "90d"].map((r, i) => (
-              <span key={r} className={`text-[7px] px-1.5 py-0.5 rounded-md ${i === 0 ? "bg-blue-600 text-white" : "text-gray-400"}`}>{r}</span>
+              <span key={r} className={`text-[7px] px-1.5 py-0.5 ${i === 0 ? "bg-[var(--accent-fill)] text-white" : "text-themed-dim"}`}>{r}</span>
             ))}
           </div>
         </div>
-        <MiniAreaChart data={[12, 18, 14, 22, 19, 28, 24, 31, 27, 35, 30, 38]} color="#10b981" gradientId="plannerPerf" height={48} />
-        <div className="flex items-center gap-3 mt-1.5 pt-1.5 border-t border-gray-50">
-          <div className="flex items-center gap-1"><CheckCircle2 className="h-2 w-2 text-emerald-500" /><span className="text-[7px] text-gray-400">38 published this week</span></div>
-          <div className="flex items-center gap-1"><CalendarClock className="h-2 w-2 text-blue-400" /><span className="text-[7px] text-gray-400">12 scheduled</span></div>
+        <MiniAreaChart data={[12, 18, 14, 22, 19, 28, 24, 31, 27, 35, 30, 38]} color="#077453" gradientId="plannerPerf" height={48} />
+        <div className="flex items-center gap-3 mt-1.5 pt-1.5 border-t border-[var(--hairline)]">
+          <div className="flex items-center gap-1"><CheckCircle2 className="h-2 w-2 text-[var(--color-success)]" /><span className="text-[7px] text-themed-dim">38 published this week</span></div>
+          <div className="flex items-center gap-1"><CalendarClock className="h-2 w-2 text-[var(--color-primary)]" /><span className="text-[7px] text-themed-dim">12 scheduled</span></div>
         </div>
       </div>
 
       {/* Notion-style planner grid */}
-      <div className="bg-white border border-gray-100 rounded-[0.875rem] overflow-hidden">
-        <div className="grid border-b border-gray-100" style={{ gridTemplateColumns: "72px repeat(7, 1fr)" }}>
-          <div className="px-2 py-1.5 border-r border-gray-100"><span className="text-[7px] text-gray-400 font-medium">Campaign</span></div>
+      <div className="bg-[var(--surface)] border border-[var(--hairline)] overflow-hidden">
+        <div className="grid border-b border-[var(--hairline)]" style={{ gridTemplateColumns: "72px repeat(7, 1fr)" }}>
+          <div className="px-2 py-1.5 border-r border-[var(--hairline)]"><span className="text-[7px] text-themed-dim font-medium">Campaign</span></div>
           {days.map((d) => (
-            <div key={d} className="px-1 py-1.5 text-center border-r border-gray-50 last:border-r-0">
-              <span className="text-[7px] font-medium text-gray-500">{d}</span>
+            <div key={d} className="px-1 py-1.5 text-center border-r border-[var(--hairline)] last:border-r-0">
+              <span className="text-[7px] font-medium text-themed-muted">{d}</span>
             </div>
           ))}
         </div>
         {campaigns.map((campaign, ci) => (
-          <div key={campaign.name} className="grid border-b border-gray-50 last:border-b-0" style={{ gridTemplateColumns: "72px repeat(7, 1fr)" }}>
-            <div className="px-2 py-2 border-r border-gray-100 flex items-center gap-1.5">
+          <div key={campaign.name} className="grid border-b border-[var(--hairline)] last:border-b-0" style={{ gridTemplateColumns: "72px repeat(7, 1fr)" }}>
+            <div className="px-2 py-2 border-r border-[var(--hairline)] flex items-center gap-1.5">
               <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: campaign.color }} />
-              <span className="text-[7px] font-medium text-gray-700 truncate">{campaign.name}</span>
+              <span className="text-[7px] font-medium text-themed truncate">{campaign.name}</span>
             </div>
             {days.map((d, di) => (
-              <div key={d} className="px-0.5 py-1.5 border-r border-gray-50 last:border-r-0 flex flex-col gap-0.5 items-stretch justify-center min-h-[28px]">
+              <div key={d} className="px-0.5 py-1.5 border-r border-[var(--hairline)] last:border-r-0 flex flex-col gap-0.5 items-stretch justify-center min-h-[28px]">
                 {grid[ci][di].map((status, si) =>
                   status === "published" ? (
-                    <div key={si} className="rounded px-1 py-0.5 flex items-center gap-0.5" style={{ backgroundColor: `${campaign.color}20` }}>
+                    <div key={si} className="px-1 py-0.5 flex items-center gap-0.5" style={{ backgroundColor: `${campaign.color}20` }}>
                       <span className="w-1 h-1 rounded-full" style={{ backgroundColor: campaign.color }} />
                       <span className="text-[6px] font-medium" style={{ color: campaign.color }}>done</span>
                     </div>
                   ) : status === "scheduled" ? (
-                    <div key={si} className="rounded px-1 py-0.5 flex items-center gap-0.5 border" style={{ borderColor: `${campaign.color}40`, backgroundColor: `${campaign.color}08` }}>
+                    <div key={si} className="px-1 py-0.5 flex items-center gap-0.5 border" style={{ borderColor: `${campaign.color}40`, backgroundColor: `${campaign.color}08` }}>
                       <span className="w-1 h-1 rounded-full opacity-50" style={{ backgroundColor: campaign.color }} />
                       <span className="text-[6px] opacity-70" style={{ color: campaign.color }}>sched</span>
                     </div>
                   ) : (
-                    <div key={si} className="rounded px-1 py-0.5 flex items-center gap-0.5 border border-dashed border-gray-200">
-                      <Plus className="w-1.5 h-1.5 text-gray-300" />
+                    <div key={si} className="px-1 py-0.5 flex items-center gap-0.5 border border-dashed border-[var(--hairline)]">
+                      <Plus className="w-1.5 h-1.5 text-themed-dim" />
                     </div>
                   )
                 )}
@@ -495,34 +495,34 @@ function DemoCalendar() {
   };
 
   const STATUS_DOT: Record<string, string> = {
-    PUBLISHED: "bg-emerald-500",
-    SCHEDULED: "bg-blue-500",
-    FAILED: "bg-red-400",
+    PUBLISHED: "bg-[var(--color-success)]",
+    SCHEDULED: "bg-[var(--accent-fill)]",
+    FAILED: "bg-[var(--color-danger)]",
   };
 
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <div>
-          <div className="text-sm font-bold text-gray-900">Calendar</div>
-          <p className="text-[9px] text-gray-500">View and manage your posting schedule.</p>
+          <div className="text-sm font-bold text-themed">Calendar</div>
+          <p className="text-[9px] text-themed-muted">View and manage your posting schedule.</p>
         </div>
-        <div className="flex rounded-lg overflow-hidden border border-gray-200">
+        <div className="flex overflow-hidden border border-[var(--hairline)]">
           {["Month", "Week", "Day"].map((v, i) => (
-            <span key={v} className={`text-[7px] px-1.5 py-0.5 font-medium ${i === 0 ? "bg-blue-50 text-blue-600" : "bg-white text-gray-400"}`}>{v}</span>
+            <span key={v} className={`text-[7px] px-1.5 py-0.5 font-medium ${i === 0 ? "bg-[var(--sel)] text-[var(--color-primary)]" : "bg-[var(--surface)] text-themed-dim"}`}>{v}</span>
           ))}
         </div>
       </div>
 
-      <div className="bg-white border border-gray-100 rounded-[0.875rem] p-2.5">
+      <div className="bg-[var(--surface)] border border-[var(--hairline)] p-2.5">
         <div className="flex items-center justify-between mb-2">
-          <ChevronLeft className="h-3 w-3 text-gray-400" />
-          <span className="text-[10px] font-semibold text-gray-900">April 2026</span>
-          <ChevronRight className="h-3 w-3 text-gray-400" />
+          <ChevronLeft className="h-3 w-3 text-themed-dim" />
+          <span className="text-[10px] font-semibold text-themed">April 2026</span>
+          <ChevronRight className="h-3 w-3 text-themed-dim" />
         </div>
         <div className="grid grid-cols-7 mb-1">
           {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
-            <div key={d} className="text-[7px] text-gray-400 text-center font-medium py-0.5">{d}</div>
+            <div key={d} className="text-[7px] text-themed-dim text-center font-medium py-0.5">{d}</div>
           ))}
         </div>
         <div className="grid grid-cols-7 gap-px">
@@ -530,14 +530,14 @@ function DemoCalendar() {
             const isToday = day === 5;
             const dayPosts = day ? (postsByDay[day] ?? []) : [];
             return (
-              <div key={i} className={`aspect-square rounded flex flex-col items-center pt-0.5 ${isToday ? "bg-blue-50 ring-1 ring-blue-200" : day ? "hover:bg-gray-50" : ""}`}>
+              <div key={i} className={`aspect-square flex flex-col items-center pt-0.5 ${isToday ? "bg-[var(--sel)] ring-1 ring-[var(--color-primary)]" : day ? "hover:bg-[var(--surface-hover)]" : ""}`}>
                 {day && (
                   <>
-                    <span className={`text-[7px] leading-none ${isToday ? "text-blue-600 font-bold" : "text-gray-700"}`}>{day}</span>
+                    <span className={`text-[7px] leading-none ${isToday ? "text-[var(--color-primary)] font-bold" : "text-themed"}`}>{day}</span>
                     {dayPosts.length > 0 && (
                       <div className="flex gap-px mt-auto mb-px">
                         {dayPosts.map((p, pi) => (
-                          <span key={pi} className={`w-1 h-1 rounded-full ${STATUS_DOT[p.status] ?? "bg-blue-500"}`} />
+                          <span key={pi} className={`w-1 h-1 rounded-full ${STATUS_DOT[p.status] ?? "bg-[var(--accent-fill)]"}`} />
                         ))}
                       </div>
                     )}
@@ -547,21 +547,21 @@ function DemoCalendar() {
             );
           })}
         </div>
-        <div className="flex items-center gap-2.5 mt-2 pt-1.5 border-t border-gray-100">
+        <div className="flex items-center gap-2.5 mt-2 pt-1.5 border-t border-[var(--hairline)]">
           {(["PUBLISHED", "SCHEDULED", "FAILED"] as const).map((s) => (
             <div key={s} className="flex items-center gap-1">
               <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[s]}`} />
-              <span className="text-[7px] text-gray-400 capitalize">{s.toLowerCase()}</span>
+              <span className="text-[7px] text-themed-dim capitalize">{s.toLowerCase()}</span>
             </div>
           ))}
         </div>
       </div>
 
       {/* Upcoming posts */}
-      <div className="bg-white border border-gray-100 rounded-[0.875rem] p-2.5">
+      <div className="bg-[var(--surface)] border border-[var(--hairline)] p-2.5">
         <div className="flex items-center gap-1 mb-2">
-          <CalendarDays className="w-3 h-3 text-blue-500" />
-          <div className="text-[9px] font-semibold text-gray-900">Upcoming Posts</div>
+          <CalendarDays className="w-3 h-3 text-[var(--color-primary)]" />
+          <div className="text-[9px] font-semibold text-themed">Upcoming Posts</div>
         </div>
         <div className="space-y-1">
           {[
@@ -569,17 +569,17 @@ function DemoCalendar() {
             { date: "Apr 5, 12:00 PM", desc: "Serum review reel", platform: "tt", status: "SCHEDULED" },
             { date: "Apr 7, 10:00 AM", desc: "Date night outfit haul", platform: "ig", status: "SCHEDULED" },
           ].map((p) => (
-            <div key={p.desc} className="flex items-center gap-1.5 p-1 rounded-lg bg-gray-50/70">
-              <div className="w-4 h-4 rounded-md bg-blue-600/10 border border-blue-600/20 flex items-center justify-center shrink-0">
-                <Video className="w-2 h-2 text-blue-500" />
+            <div key={p.desc} className="flex items-center gap-1.5 p-1 bg-[var(--surface-secondary)]">
+              <div className="w-4 h-4 bg-[var(--sel)] border border-[var(--color-primary)]/30 flex items-center justify-center shrink-0">
+                <Video className="w-2 h-2 text-[var(--color-primary)]" />
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-[8px] font-medium text-gray-900 truncate">{p.desc}</p>
-                <p className="text-[7px] text-gray-400">{p.date}</p>
+                <p className="text-[8px] font-medium text-themed truncate">{p.desc}</p>
+                <p className="text-[7px] text-themed-dim">{p.date}</p>
               </div>
               <div className="flex items-center gap-1 shrink-0">
-                <span className="text-[6px] px-1 py-px rounded font-medium bg-blue-600/10 text-blue-600">Scheduled</span>
-                {p.platform === "ig" ? <Instagram className="w-2.5 h-2.5 text-pink-500" /> : <TikTokIcon className="w-2.5 h-2.5 text-gray-900" />}
+                <span className="text-[6px] px-1 py-px font-medium bg-[var(--sel)] text-[var(--color-primary)]">Scheduled</span>
+                {p.platform === "ig" ? <Instagram className="w-2.5 h-2.5 text-instagram" /> : <TikTokIcon className="w-2.5 h-2.5 text-themed" />}
               </div>
             </div>
           ))}
@@ -594,51 +594,51 @@ function DemoFinances() {
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <div>
-          <div className="text-sm font-bold text-gray-900">Finances</div>
-          <p className="text-[9px] text-gray-400 mt-0.5">Track your earnings across campaigns.</p>
+          <div className="text-sm font-bold text-themed">Finances</div>
+          <p className="text-[9px] text-themed-dim mt-0.5">Track your earnings across campaigns.</p>
         </div>
         <div className="flex gap-1">
-          <button className="text-[7px] px-1.5 py-0.5 rounded-md bg-gray-50 border border-gray-100 text-gray-500 flex items-center gap-0.5"><RefreshCw className="h-2 w-2" /> Refresh Views</button>
-          <button className="text-[7px] px-1.5 py-0.5 rounded-md bg-gray-50 border border-gray-100 text-gray-500 flex items-center gap-0.5"><Download className="h-2 w-2" /> Export CSV</button>
+          <button className="text-[7px] px-1.5 py-0.5 bg-[var(--background)] border border-[var(--hairline)] text-themed-muted flex items-center gap-0.5"><RefreshCw className="h-2 w-2" /> Refresh Views</button>
+          <button className="text-[7px] px-1.5 py-0.5 bg-[var(--background)] border border-[var(--hairline)] text-themed-muted flex items-center gap-0.5"><Download className="h-2 w-2" /> Export CSV</button>
         </div>
       </div>
 
       {/* Summary cards */}
       <div className="grid grid-cols-4 gap-1.5">
         {[
-          { label: "Total Earned", value: "$2,840.00", icon: DollarSign, color: "text-emerald-400" },
-          { label: "This Month", value: "$680.00", icon: CalendarDays, color: "text-blue-500" },
-          { label: "Avg per Video", value: "$18.20", icon: TrendingUp, color: "text-blue-400" },
-          { label: "Total Videos", value: "156", icon: Video, color: "text-blue-400" },
+          { label: "Total Earned", value: "$2,840.00", icon: DollarSign, color: "text-[var(--color-success)]" },
+          { label: "This Month", value: "$680.00", icon: CalendarDays, color: "text-[var(--color-primary)]" },
+          { label: "Avg per Video", value: "$18.20", icon: TrendingUp, color: "text-[var(--color-primary)]" },
+          { label: "Total Videos", value: "156", icon: Video, color: "text-[var(--color-primary)]" },
         ].map((s) => (
-          <div key={s.label} className="bg-white border border-gray-100 rounded-[0.875rem] p-2">
+          <div key={s.label} className="bg-[var(--surface)] border border-[var(--hairline)] p-2">
             <div className="flex items-center gap-1 mb-1.5">
-              <div className={`p-1 rounded-lg bg-gray-50 ${s.color}`}>
+              <div className={`p-1 bg-[var(--background)] ${s.color}`}>
                 <s.icon className="w-2 h-2" />
               </div>
-              <span className="text-[7px] text-gray-400">{s.label}</span>
+              <span className="text-[7px] text-themed-dim">{s.label}</span>
             </div>
-            <p className="text-[11px] font-bold text-gray-900">{s.value}</p>
+            <p className="text-[11px] font-bold text-themed">{s.value}</p>
           </div>
         ))}
       </div>
 
       {/* Earnings chart — real SVG area chart */}
-      <div className="bg-white border border-gray-100 rounded-[0.875rem] p-2.5">
-        <div className="text-[9px] font-semibold text-gray-900 mb-2">Earnings Over Time</div>
-        <MiniAreaChart data={[120, 180, 150, 220, 190, 280, 240, 320]} color="#34d399" gradientId="demoEarningsGrad" height={52} />
+      <div className="bg-[var(--surface)] border border-[var(--hairline)] p-2.5">
+        <div className="text-[9px] font-semibold text-themed mb-2">Earnings Over Time</div>
+        <MiniAreaChart data={[120, 180, 150, 220, 190, 280, 240, 320]} color="#077453" gradientId="demoEarningsGrad" height={52} />
       </div>
 
       {/* Filters */}
       <div className="flex items-center gap-1.5">
-        <div className="px-1.5 py-0.5 rounded-md bg-gray-50 border border-gray-100"><span className="text-[7px] text-gray-500">All Campaigns</span></div>
-        <div className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-gray-50 border border-gray-100"><CalendarDays className="w-2 h-2 text-gray-400" /><span className="text-[7px] text-gray-500">All Time</span></div>
-        <div className="px-1.5 py-0.5 rounded-md bg-gray-50 border border-gray-100"><span className="text-[7px] text-gray-500">Most Recent</span></div>
+        <div className="px-1.5 py-0.5 bg-[var(--background)] border border-[var(--hairline)]"><span className="text-[7px] text-themed-muted">All Campaigns</span></div>
+        <div className="flex items-center gap-0.5 px-1.5 py-0.5 bg-[var(--background)] border border-[var(--hairline)]"><CalendarDays className="w-2 h-2 text-themed-dim" /><span className="text-[7px] text-themed-muted">All Time</span></div>
+        <div className="px-1.5 py-0.5 bg-[var(--background)] border border-[var(--hairline)]"><span className="text-[7px] text-themed-muted">Most Recent</span></div>
       </div>
 
       {/* Earnings list */}
-      <div className="bg-white border border-gray-100 rounded-[0.875rem] p-2.5">
-        <div className="text-[9px] font-semibold text-gray-900 mb-2">Recent Earnings</div>
+      <div className="bg-[var(--surface)] border border-[var(--hairline)] p-2.5">
+        <div className="text-[9px] font-semibold text-themed mb-2">Recent Earnings</div>
         <div className="space-y-1">
           {[
             { desc: "Morning routine GRWM #skincare", campaign: "Summer Skincare", views: "4.2K", earned: "$32.00", platform: "ig" },
@@ -646,17 +646,17 @@ function DemoFinances() {
             { desc: "Date night outfit haul", campaign: "Date Night", views: "6.1K", earned: "$45.00", platform: "ig" },
             { desc: "Product comparison video", campaign: "Product Reviews", views: "1.9K", earned: "$18.00", platform: "tt" },
           ].map((e) => (
-            <div key={e.desc} className="flex items-center gap-2 px-1.5 py-1 rounded-lg bg-gray-50/60">
-              <div className="w-6 h-6 rounded-md bg-gradient-to-br from-gray-200 to-gray-300 shrink-0 flex items-center justify-center">
-                {e.platform === "ig" ? <Instagram className="w-2.5 h-2.5 text-gray-500" /> : <TikTokIcon className="w-2 h-2 text-gray-500" />}
+            <div key={e.desc} className="flex items-center gap-2 px-1.5 py-1 bg-[var(--surface-secondary)]">
+              <div className="w-6 h-6 bg-[var(--surface-secondary)] shrink-0 flex items-center justify-center">
+                {e.platform === "ig" ? <Instagram className="w-2.5 h-2.5 text-themed-muted" /> : <TikTokIcon className="w-2 h-2 text-themed-muted" />}
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-[8px] text-gray-900 font-medium truncate">{e.desc}</p>
-                <p className="text-[7px] text-gray-400">{e.campaign}</p>
+                <p className="text-[8px] text-themed font-medium truncate">{e.desc}</p>
+                <p className="text-[7px] text-themed-dim">{e.campaign}</p>
               </div>
               <div className="text-right shrink-0">
-                <p className="text-[9px] font-bold text-emerald-600">{e.earned}</p>
-                <p className="text-[7px] text-gray-400 flex items-center gap-0.5 justify-end"><Eye className="w-1.5 h-1.5" />{e.views}</p>
+                <p className="text-[9px] font-bold text-[var(--color-success)]">{e.earned}</p>
+                <p className="text-[7px] text-themed-dim flex items-center gap-0.5 justify-end"><Eye className="w-1.5 h-1.5" />{e.views}</p>
               </div>
             </div>
           ))}
@@ -673,22 +673,22 @@ function DemoFinances() {
 // Two sets of cards — one per wave path
 const REEL_CARDS_TOP = [
   { platform: "ig", color: "#E1306C", label: "Morning Routine", views: "24.8K" },
-  { platform: "tt", color: "#6366f1", label: "GRWM Date Night", views: "102K" },
+  { platform: "tt", color: "#00237E", label: "GRWM Date Night", views: "102K" },
   { platform: "ig", color: "#E1306C", label: "Product Review", views: "58.3K" },
-  { platform: "tt", color: "#6366f1", label: "Day in My Life", views: "312K" },
+  { platform: "tt", color: "#00237E", label: "Day in My Life", views: "312K" },
   { platform: "ig", color: "#E1306C", label: "Skincare Haul", views: "89.1K" },
-  { platform: "tt", color: "#6366f1", label: "Study With Me", views: "47.2K" },
+  { platform: "tt", color: "#00237E", label: "Study With Me", views: "47.2K" },
   { platform: "ig", color: "#E1306C", label: "Outfit Inspo", views: "156K" },
-  { platform: "tt", color: "#6366f1", label: "Cooking Hack", views: "203K" },
+  { platform: "tt", color: "#00237E", label: "Cooking Hack", views: "203K" },
 ];
 const REEL_CARDS_BOTTOM = [
-  { platform: "tt", color: "#6366f1", label: "Apartment Tour", views: "71.5K" },
+  { platform: "tt", color: "#00237E", label: "Apartment Tour", views: "71.5K" },
   { platform: "ig", color: "#E1306C", label: "Get Ready", views: "445K" },
-  { platform: "tt", color: "#6366f1", label: "Workout Vlog", views: "33.9K" },
+  { platform: "tt", color: "#00237E", label: "Workout Vlog", views: "33.9K" },
   { platform: "ig", color: "#E1306C", label: "Unboxing", views: "267K" },
-  { platform: "tt", color: "#6366f1", label: "Date Night", views: "189K" },
+  { platform: "tt", color: "#00237E", label: "Date Night", views: "189K" },
   { platform: "ig", color: "#E1306C", label: "Haul Video", views: "92.4K" },
-  { platform: "tt", color: "#6366f1", label: "Room Tour", views: "341K" },
+  { platform: "tt", color: "#00237E", label: "Room Tour", views: "341K" },
   { platform: "ig", color: "#E1306C", label: "Meal Prep", views: "78.6K" },
 ];
 
@@ -725,8 +725,8 @@ function ReelCard({ reel, elRef }: { reel: typeof REEL_CARDS_TOP[number]; elRef:
         <svg className="w-[30%] h-[30%]" viewBox="0 0 24 24" fill={reel.color}><polygon points="5,3 19,12 5,21" /></svg>
       </div>
       <div className="absolute bottom-0 inset-x-0 px-[10%] py-[5%]">
-        <p className="font-semibold text-gray-700 truncate" style={{ fontSize: "clamp(6px, 0.55vw, 10px)" }}>{reel.label}</p>
-        <p className="text-gray-400 truncate" style={{ fontSize: "clamp(5px, 0.45vw, 8px)" }}>{reel.views} views</p>
+        <p className="font-semibold text-themed truncate" style={{ fontSize: "clamp(6px, 0.55vw, 10px)" }}>{reel.label}</p>
+        <p className="text-themed-dim truncate" style={{ fontSize: "clamp(5px, 0.45vw, 8px)" }}>{reel.views} views</p>
       </div>
     </div>
   );
@@ -929,29 +929,24 @@ export function InteractiveDemo({ mouseX = 0, mouseY = 0, onHoverChange }: Inter
         style={{ maxWidth: "600px" }}
       >
         <div className="relative z-30">
-  {/* Reflection/glow under the browser */}
-  <div
-    className="absolute -bottom-8 left-[10%] right-[10%] h-32 rounded-full blur-3xl opacity-20"
-    style={{ background: "linear-gradient(90deg, #3b82f6, #8b5cf6, #ec4899)" }}
-  />
   {/* Browser chrome */}
-  <div className="relative z-10 rounded-xl border border-gray-200 shadow-2xl shadow-gray-400/30 overflow-hidden bg-gray-50">
-    <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-gray-100/80 border-b border-gray-200">
+  <div className="relative z-10 border border-[var(--hairline)] overflow-hidden bg-[var(--background)]">
+    <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-[var(--surface-secondary)] border-b border-[var(--hairline)]">
       <div className="flex gap-1">
-        <span className="w-2 h-2 rounded-full bg-red-400" />
-        <span className="w-2 h-2 rounded-full bg-yellow-400" />
-        <span className="w-2 h-2 rounded-full bg-green-400" />
+        <span className="w-2 h-2 rounded-full bg-[var(--color-danger)]" />
+        <span className="w-2 h-2 rounded-full bg-[var(--color-warning)]" />
+        <span className="w-2 h-2 rounded-full bg-[var(--color-success)]" />
       </div>
       <div className="flex-1 mx-4">
-        <div className="bg-white rounded-md px-2 py-0.5 text-[9px] text-gray-400 text-center border border-gray-200 max-w-xs mx-auto">
+        <div className="bg-[var(--surface)] px-2 py-0.5 text-[9px] text-themed-dim text-center border border-[var(--hairline)] max-w-xs mx-auto">
           rippleugc.com{TAB_PATHS[activeTab]}
         </div>
       </div>
     </div>
     <div className="flex h-[320px]">
-      <div className="w-10 shrink-0 bg-white border-r border-gray-100 flex flex-col py-2 px-1">
+      <div className="w-10 shrink-0 bg-[var(--surface)] border-r border-[var(--hairline)] flex flex-col py-2 px-1">
         <div className="px-1 mb-3 flex justify-center">
-          <div className="w-5 h-5 rounded-lg bg-blue-600 flex items-center justify-center">
+          <div className="w-5 h-5 bg-[var(--accent-fill)] flex items-center justify-center">
             <span className="text-white text-[8px] font-bold">R</span>
           </div>
         </div>
@@ -961,8 +956,8 @@ export function InteractiveDemo({ mouseX = 0, mouseY = 0, onHoverChange }: Inter
             const isActive = activeTab === tab.id;
             return (
               <button key={tab.id} onClick={() => setActiveTab(tab.id)}
-                className={`w-full flex items-center justify-center px-1.5 py-1.5 rounded-lg transition-colors ${isActive ? "bg-blue-50 text-blue-600" : "text-gray-500 hover:bg-gray-50"}`}>
-                <Icon className={`h-3 w-3 shrink-0 ${isActive ? "text-blue-600" : "text-gray-400"}`} />
+                className={`w-full flex items-center justify-center px-1.5 py-1.5 transition-colors ${isActive ? "bg-[var(--sel)] text-[var(--color-primary)]" : "text-themed-muted hover:bg-[var(--surface-hover)]"}`}>
+                <Icon className={`h-3 w-3 shrink-0 ${isActive ? "text-[var(--color-primary)]" : "text-themed-dim"}`} />
               </button>
             );
           })}
@@ -1003,22 +998,17 @@ export function InteractiveDemo({ mouseX = 0, mouseY = 0, onHoverChange }: Inter
         style={{ rotateX, rotateY, scale, y: translateY, transformStyle: "preserve-3d", transformOrigin: "center center" }}
         className="relative z-30"
       >
-      {/* Reflection/glow under the browser */}
-      <div
-        className="absolute -bottom-8 left-[10%] right-[10%] h-32 rounded-full blur-3xl opacity-20"
-        style={{ background: "linear-gradient(90deg, #3b82f6, #8b5cf6, #ec4899)" }}
-      />
       {/* Browser chrome */}
-      <div className="relative z-10 rounded-xl md:rounded-2xl border border-gray-200 shadow-2xl shadow-gray-400/30 overflow-hidden bg-gray-50">
+      <div className="relative z-10 md:border border-[var(--hairline)] overflow-hidden bg-[var(--background)]">
         {/* Title bar */}
-        <div className="flex items-center gap-1.5 md:gap-2 px-2.5 md:px-4 py-1.5 md:py-2.5 bg-gray-100/80 border-b border-gray-200">
+        <div className="flex items-center gap-1.5 md:gap-2 px-2.5 md:px-4 py-1.5 md:py-2.5 bg-[var(--surface-secondary)] border-b border-[var(--hairline)]">
           <div className="flex gap-1 md:gap-1.5">
-            <span className="w-2 h-2 md:w-3 md:h-3 rounded-full bg-red-400" />
-            <span className="w-2 h-2 md:w-3 md:h-3 rounded-full bg-yellow-400" />
-            <span className="w-2 h-2 md:w-3 md:h-3 rounded-full bg-green-400" />
+            <span className="w-2 h-2 md:w-3 md:h-3 rounded-full bg-[var(--color-danger)]" />
+            <span className="w-2 h-2 md:w-3 md:h-3 rounded-full bg-[var(--color-warning)]" />
+            <span className="w-2 h-2 md:w-3 md:h-3 rounded-full bg-[var(--color-success)]" />
           </div>
           <div className="flex-1 mx-4 md:mx-8">
-            <div className="bg-white rounded-md px-2 md:px-3 py-0.5 md:py-1 text-[9px] md:text-xs text-gray-400 text-center border border-gray-200 max-w-xs mx-auto">
+            <div className="bg-[var(--surface)] px-2 md:px-3 py-0.5 md:py-1 text-[9px] md:text-xs text-themed-dim text-center border border-[var(--hairline)] max-w-xs mx-auto">
               rippleugc.com{TAB_PATHS[activeTab]}
             </div>
           </div>
@@ -1027,12 +1017,12 @@ export function InteractiveDemo({ mouseX = 0, mouseY = 0, onHoverChange }: Inter
         {/* App layout: sidebar + content */}
         <div className="flex h-[45vw] min-h-[320px] max-h-[550px]">
           {/* Mini sidebar — icons only on mobile, full on md+ */}
-          <div className="w-10 md:w-[140px] shrink-0 bg-white border-r border-gray-100 flex flex-col py-2 md:py-3 px-1 md:px-2">
+          <div className="w-10 md:w-[140px] shrink-0 bg-[var(--surface)] border-r border-[var(--hairline)] flex flex-col py-2 md:py-3 px-1 md:px-2">
             {/* Logo */}
             <div className="px-1 md:px-2 mb-3 md:mb-4 flex justify-center md:justify-start">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/logo-black.webp" alt="RippleUGC logo" className="hidden md:block h-5" />
-              <div className="md:hidden w-5 h-5 rounded-lg bg-blue-600 flex items-center justify-center">
+              <div className="md:hidden w-5 h-5 bg-[var(--accent-fill)] flex items-center justify-center">
                 <span className="text-white text-[8px] font-bold">R</span>
               </div>
             </div>
@@ -1046,13 +1036,13 @@ export function InteractiveDemo({ mouseX = 0, mouseY = 0, onHoverChange }: Inter
                   <button
                     key={tab.id}
                     onClick={() => setActiveTab(tab.id)}
-                    className={`w-full flex items-center justify-center md:justify-start gap-2 px-1.5 md:px-2 py-1.5 rounded-lg text-left transition-colors ${
-                      isActive
-                        ? "bg-blue-50 text-blue-600"
-                        : "text-gray-500 hover:text-gray-700 hover:bg-gray-50"
-                    }`}
+                    className={`w-full flex items-center justify-center md:justify-start gap-2 px-1.5 md:px-2 py-1.5 text-left transition-colors ${
+ isActive
+ ? "bg-[var(--sel)] text-[var(--color-primary)]"
+ : "text-themed-muted hover:text-themed hover:bg-[var(--surface-hover)]"
+ }`}
                   >
-                    <Icon className={`h-3 w-3 shrink-0 ${isActive ? "text-blue-600" : "text-gray-400"}`} />
+                    <Icon className={`h-3 w-3 shrink-0 ${isActive ? "text-[var(--color-primary)]" : "text-themed-dim"}`} />
                     <span className={`hidden md:inline text-[10px] ${isActive ? "font-semibold" : "font-medium"}`}>{tab.label}</span>
                   </button>
                 );
@@ -1060,13 +1050,13 @@ export function InteractiveDemo({ mouseX = 0, mouseY = 0, onHoverChange }: Inter
             </nav>
 
             {/* Bottom user */}
-            <div className="mt-auto border-t border-gray-100 pt-2 px-0.5 md:px-2 flex justify-center md:justify-start">
+            <div className="mt-auto border-t border-[var(--hairline)] pt-2 px-0.5 md:px-2 flex justify-center md:justify-start">
               <div className="flex items-center gap-1.5">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src="/profile-picture.webp" alt="Eason" width={20} height={20} className="w-5 h-5 rounded-full object-cover border border-gray-200 shrink-0" />
+                <img src="/profile-picture.webp" alt="Eason" width={20} height={20} className="w-5 h-5 rounded-full object-cover border border-[var(--hairline)] shrink-0" />
                 <div className="hidden md:block min-w-0">
-                  <p className="text-[8px] font-medium text-gray-900 truncate">Eason</p>
-                  <p className="text-[7px] text-gray-400 truncate">Pro Plan</p>
+                  <p className="text-[8px] font-medium text-themed truncate">Eason</p>
+                  <p className="text-[7px] text-themed-dim truncate">Pro Plan</p>
                 </div>
               </div>
             </div>

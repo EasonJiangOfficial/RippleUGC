@@ -3,18 +3,21 @@
 import { useEffect, useState, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { Card } from "@/components/shadcn/card";
+import { StatCard } from "@/components/ui/StatCard";
 import { Badge } from "@/components/ui/Badge";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import { motion } from "framer-motion";
 import { format } from "date-fns";
 import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
 import { ViewsOverTimeChart, type ViewHistorySeriesInput } from "@/components/posts/ViewsOverTimeChart";
-import { getPlatformPostUrl, platformStyles } from "@/lib/platform-display";
+import { getPlatformPostUrl } from "@/lib/platform-display";
 import {
   selfHealingThumbUrl,
   loadedTerminalThumbPixel,
 } from "@/lib/inspiration/thumbnail-proxy";
+// Canonical TikTok glyph (map §3A #8) — this file used to carry its own
+// byte-identical copy. The canonical module exports icons, not a
+// platform→icon dispatcher, so the switch below stays local.
+import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import {
   ArrowLeft,
   Eye,
@@ -69,12 +72,6 @@ interface VideoDetail {
 
 // ─── Icons ──────────────────────────────────────────────────────────────────
 
-const TikTokIcon = ({ className }: { className?: string }) => (
-  <svg className={className} viewBox="0 0 448 512" fill="currentColor">
-    <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
-  </svg>
-);
-
 /**
  * Platform icon for a posted video. Handles all 3 platforms — a YouTube
  * post must NOT fall through to the TikTok icon.
@@ -91,6 +88,14 @@ function PlatformIcon({ platform, className }: { platform: string; className?: s
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
+
+/**
+ * V2.1 card: `.surface-card` (globals.css) — raised bg + 1px hairline, radius
+ * 0, flat. shadcn's `Card` still ships `rounded-xl ... shadow`, the blur
+ * shadow the spec kills.
+ */
+const CARD = "surface-card";
+const SUBPANEL = "surface-secondary border border-[var(--hairline)]";
 
 function fmtNumber(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -177,14 +182,14 @@ export default function PostedVideoDetailPage() {
           onClick={() => router.back()}
           className="flex items-center gap-2 text-themed-muted hover:text-themed transition-colors"
         >
-          <ArrowLeft className="w-4 h-4" />
-          <span className="text-sm">Back</span>
+          <ArrowLeft className="h-4 w-4" />
+          <span className="text-body-sm">Back</span>
         </button>
         <div className="flex items-center gap-2">
           <Badge variant="success">PUBLISHED</Badge>
           {video.type === "unified" && video.posts.length > 1 && (
             <Badge variant="default">
-              <Link2 className="w-3 h-3 mr-1" />
+              <Link2 className="mr-1 h-3 w-3" />
               Matched
             </Badge>
           )}
@@ -194,8 +199,8 @@ export default function PostedVideoDetailPage() {
       {/* ─── Top section: Thumbnail + Info ──────────────────────────────────── */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Video thumbnail */}
-        <Card className="p-0 overflow-hidden md:col-span-1">
-          <div className="aspect-[9/16] bg-black/20 dark:bg-white/5 relative">
+        <div className={`overflow-hidden md:col-span-1 ${CARD}`}>
+          <div className="relative aspect-[9/16] bg-[var(--surface-secondary)]">
             {healedThumbUrl && !thumbBroken ? (
               <img
                 src={healedThumbUrl}
@@ -208,65 +213,56 @@ export default function PostedVideoDetailPage() {
                 className="w-full h-full object-cover"
               />
             ) : (
-              <div className="flex items-center justify-center h-full">
-                <Video className="w-12 h-12 text-themed-dim" />
+              <div className="flex h-full items-center justify-center">
+                <Video className="h-12 w-12 text-themed-muted" />
               </div>
             )}
           </div>
-        </Card>
+        </div>
 
         {/* Video info */}
         <div className="md:col-span-2 space-y-4">
           {/* Caption */}
-          <Card className="p-5">
+          <div className={`p-5 ${CARD}`}>
             <div className="space-y-3">
-              <p className="text-themed leading-relaxed">
-                {video.caption || <span className="text-themed-dim italic">No caption</span>}
+              <p className="text-body leading-relaxed text-themed">
+                {video.caption || <span className="italic text-themed-muted">No caption</span>}
               </p>
 
               {/* Time + Campaign info */}
-              <div className="flex flex-wrap items-center gap-4 pt-3 border-t border-themed">
+              <div className="flex flex-wrap items-center gap-4 border-t border-[var(--hairline)] pt-3">
                 {video.postedAt && (
-                  <div className="flex items-center gap-2 text-sm text-themed-muted">
-                    <CalendarDays className="w-4 h-4 text-blue-500" />
-                    <span>Posted: {format(new Date(video.postedAt), "MMM d, yyyy · h:mm a")}</span>
+                  <div className="flex items-center gap-2 text-body-sm text-themed-muted">
+                    <CalendarDays className="h-4 w-4 shrink-0" />
+                    <span className="font-mono tabular-nums">Posted: {format(new Date(video.postedAt), "MMM d, yyyy · h:mm a")}</span>
                   </div>
                 )}
               </div>
 
               {/* Campaign link */}
               <div className="flex items-center gap-2 pt-2">
-                <div
-                  className="w-3 h-3 rounded-full"
+                <span
+                  aria-hidden="true"
+                  className="h-3 w-1 shrink-0"
                   style={{ backgroundColor: video.campaign.color }}
                 />
                 <Link
                   href={`/campaigns/${video.campaign.id}`}
-                  className="text-sm text-themed-muted hover:text-themed transition-colors"
+                  className="text-body-sm text-themed-muted transition-colors duration-state ease-state hover:text-themed"
                 >
                   {video.campaign.name}
                 </Link>
               </div>
             </div>
-          </Card>
+          </div>
 
           {/* Stats overview */}
+          {/* ui/StatCard — the one metric tile, replacing three hand-rolled
+              centred plates that set the figure in the UI face. */}
           <div className="grid grid-cols-3 gap-3">
-            <Card className="p-4 text-center">
-              <Eye className="w-5 h-5 mx-auto mb-1.5 text-blue-500" />
-              <p className="text-2xl font-bold text-themed">{fmtNumber(video.totalViews)}</p>
-              <p className="text-xs text-themed-dim mt-0.5">Views</p>
-            </Card>
-            <Card className="p-4 text-center">
-              <Heart className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
-              <p className="text-2xl font-bold text-themed">{fmtNumber(video.totalLikes)}</p>
-              <p className="text-xs text-themed-dim mt-0.5">Likes</p>
-            </Card>
-            <Card className="p-4 text-center">
-              <MessageCircle className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
-              <p className="text-2xl font-bold text-themed">{fmtNumber(video.totalComments)}</p>
-              <p className="text-xs text-themed-dim mt-0.5">Comments</p>
-            </Card>
+            <StatCard label="Views" value={fmtNumber(video.totalViews)} icon={Eye} />
+            <StatCard label="Likes" value={fmtNumber(video.totalLikes)} icon={Heart} />
+            <StatCard label="Comments" value={fmtNumber(video.totalComments)} icon={MessageCircle} />
           </div>
         </div>
       </div>
@@ -275,8 +271,8 @@ export default function PostedVideoDetailPage() {
       <ViewsOverTimeChart series={viewHistory} isLoading={viewHistoryLoading} />
 
       {/* ─── Platform breakdown ───────────────────────────────────────────── */}
-      <Card className="p-5">
-        <h3 className="text-sm font-semibold text-themed mb-4">Platform Performance</h3>
+      <div className={`p-5 ${CARD}`}>
+        <h3 className="mb-4 text-heading-3 text-themed">Platform Performance</h3>
         <div className="space-y-3">
           {video.posts.map((post) => {
             // Stored permalink wins; IG numeric Graph ids can't construct a
@@ -287,28 +283,23 @@ export default function PostedVideoDetailPage() {
               post.username,
               post.permalinkUrl,
             );
-            const styles = platformStyles(post.platform);
-
             return (
-              <motion.div
-                key={post.id}
-                initial={{ opacity: 0, x: -10 }}
-                animate={{ opacity: 1, x: 0 }}
-              >
-                <div className="flex items-center gap-4 p-4 rounded-xl surface-secondary border border-themed">
-                  {/* Platform icon + username */}
-                  <div className="flex items-center gap-2.5 min-w-[160px]">
-                    <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${styles.badgeClass}`}>
-                      <PlatformIcon
-                        platform={post.platform}
-                        className={`w-4 h-4 ${styles.iconClass}`}
-                      />
-                    </div>
+              <div key={post.id}>
+                <div className={`flex flex-wrap items-center gap-4 p-4 ${SUBPANEL}`}>
+                  {/* Platform icon + username. The glyph is ink: the platform
+                      is named right beside it, and `platformStyles`' classes
+                      live in lib/**, which Tailwind does not scan — a tinted
+                      chip there is one purge away from rendering unstyled. */}
+                  <div className="flex min-w-[160px] items-center gap-2.5">
+                    <PlatformIcon
+                      platform={post.platform}
+                      className="h-4 w-4 shrink-0 text-themed-muted"
+                    />
                     <div>
-                      <p className="text-sm font-medium text-themed">
+                      <p className="font-mono text-body-sm text-themed">
                         @{post.username}
                       </p>
-                      <p className="text-[10px] text-themed-dim capitalize">
+                      <p className="font-mono text-micro uppercase text-themed-muted">
                         {post.platform.toLowerCase()}
                       </p>
                     </div>
@@ -318,18 +309,18 @@ export default function PostedVideoDetailPage() {
                   <Badge variant="success">PUBLISHED</Badge>
 
                   {/* Metrics */}
-                  <div className="flex items-center gap-5 ml-auto">
-                    <div className="flex items-center gap-1 text-sm text-themed-muted">
-                      <Eye className="w-3.5 h-3.5 text-blue-500" />
-                      <span>{fmtNumber(post.viewCount)}</span>
+                  <div className="ml-auto flex items-center gap-5">
+                    <div className="flex items-center gap-1 text-themed-muted">
+                      <Eye className="h-3.5 w-3.5" />
+                      <span className="font-mono text-mono-data tabular-nums">{fmtNumber(post.viewCount)}</span>
                     </div>
-                    <div className="flex items-center gap-1 text-sm text-themed-muted">
-                      <Heart className="w-3.5 h-3.5 text-blue-400" />
-                      <span>{fmtNumber(post.likeCount)}</span>
+                    <div className="flex items-center gap-1 text-themed-muted">
+                      <Heart className="h-3.5 w-3.5" />
+                      <span className="font-mono text-mono-data tabular-nums">{fmtNumber(post.likeCount)}</span>
                     </div>
-                    <div className="flex items-center gap-1 text-sm text-themed-muted">
-                      <MessageCircle className="w-3.5 h-3.5 text-blue-400" />
-                      <span>{fmtNumber(post.commentCount)}</span>
+                    <div className="flex items-center gap-1 text-themed-muted">
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      <span className="font-mono text-mono-data tabular-nums">{fmtNumber(post.commentCount)}</span>
                     </div>
                   </div>
 
@@ -339,10 +330,10 @@ export default function PostedVideoDetailPage() {
                       href={externalUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-themed-dim hover:text-blue-400 transition-colors shrink-0"
+                      className="shrink-0 text-themed-muted transition-colors duration-state ease-state hover:text-[var(--link)]"
                       title="View on platform"
                     >
-                      <ExternalLink className="w-4 h-4" />
+                      <ExternalLink className="h-4 w-4" />
                     </a>
                   )}
 
@@ -358,37 +349,37 @@ export default function PostedVideoDetailPage() {
                   )}
 
                   {/* Posted time */}
-                  <div className="text-xs text-themed-dim shrink-0">
+                  <div className="shrink-0 font-mono text-mono-data tabular-nums text-themed-muted">
                     {format(new Date(post.postedAt), "MMM d, h:mm a")}
                   </div>
                 </div>
-              </motion.div>
+              </div>
             );
           })}
         </div>
-      </Card>
+      </div>
 
       {/* ─── Per-platform caption comparison (if different) ────────────────── */}
       {video.posts.length > 1 && video.posts.some((p) => p.caption !== video.posts[0].caption) && (
-        <Card className="p-5">
-          <h3 className="text-sm font-semibold text-themed mb-4">Captions by Platform</h3>
+        <div className={`p-5 ${CARD}`}>
+          <h3 className="mb-4 text-heading-3 text-themed">Captions by Platform</h3>
           <div className="space-y-3">
             {video.posts.map((post) => (
-              <div key={post.id} className="p-3 rounded-lg surface-secondary border border-themed">
-                <div className="flex items-center gap-2 mb-2">
+              <div key={post.id} className={`p-3 ${SUBPANEL}`}>
+                <div className="mb-2 flex items-center gap-2">
                   <PlatformIcon
                     platform={post.platform}
-                    className={`w-3.5 h-3.5 ${platformStyles(post.platform).iconClass}`}
+                    className="h-3.5 w-3.5 shrink-0 text-themed-muted"
                   />
-                  <span className="text-xs font-medium text-themed-muted">@{post.username}</span>
+                  <span className="font-mono text-mono-data text-themed-muted">@{post.username}</span>
                 </div>
-                <p className="text-sm text-themed-muted leading-relaxed">
-                  {post.caption || <span className="text-themed-dim italic">No caption</span>}
+                <p className="text-body-sm leading-relaxed text-themed-muted">
+                  {post.caption || <span className="italic text-themed-muted">No caption</span>}
                 </p>
               </div>
             ))}
           </div>
-        </Card>
+        </div>
       )}
     </div>
   );

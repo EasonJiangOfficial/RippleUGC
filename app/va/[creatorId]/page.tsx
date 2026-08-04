@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { CalendarClock, Flame, Link2 } from "lucide-react";
 import { PlannerViewerBoard } from "@/components/posts/PlannerViewerBoard";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Avatar } from "@/components/ui/Avatar";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { Spinner } from "@/components/ui/Spinner";
 import { WorkspacePersonStatsBand } from "@/components/workspace/dashboard/WorkspacePersonStatsBand";
 import type { WorkspaceOverviewTile } from "@/components/workspace/dashboard/types";
@@ -14,13 +15,6 @@ interface CreatorHead {
   id: string;
   name: string | null;
   email: string;
-}
-
-function initials(name: string | null, email: string): string {
-  const base = (name ?? email).trim();
-  const parts = base.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-  return base.slice(0, 2).toUpperCase();
 }
 
 export default function VaStudentPlannerPage() {
@@ -116,9 +110,9 @@ export default function VaStudentPlannerPage() {
 
   if (error) {
     return (
-      <GlassCard className="text-center">
-        <p className="text-sm text-[var(--color-danger)]">{error}</p>
-      </GlassCard>
+      <div className="surface-card p-5 text-center">
+        <p className="text-body-sm text-[var(--color-danger)]">{error}</p>
+      </div>
     );
   }
 
@@ -130,30 +124,32 @@ export default function VaStudentPlannerPage() {
     );
   }
 
-  const label = creator.name ?? creator.email;
-
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--surface-secondary)] text-sm font-semibold text-themed">
-            {initials(creator.name, creator.email)}
-          </div>
-          <div className="min-w-0">
-            <h1 className="truncate text-2xl font-bold text-themed">{label}</h1>
-            <p className="truncate text-xs text-[var(--glass-text-muted)]">
-              {creator.email}
-            </p>
-          </div>
-        </div>
-        <Link
-          href={`/va/${creatorId}/warmup`}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-themed px-3 py-2 text-sm font-medium text-themed-muted transition hover:bg-[var(--surface-hover)] hover:text-themed"
-        >
-          <Flame className="h-4 w-4 text-[var(--color-warning)]" />
-          Warmup tasks
-        </Link>
-      </div>
+      <PageHeader
+        title={
+          <span className="flex min-w-0 items-center gap-3">
+            <Avatar name={creator.name} fallback={creator.email} size={40} />
+            <span className="min-w-0 truncate">
+              {creator.name ?? creator.email}
+            </span>
+          </span>
+        }
+        description={
+          <span className="block truncate font-mono text-mono-data text-themed-dim">
+            {creator.email}
+          </span>
+        }
+        actions={
+          <Link
+            href={`/va/${creatorId}/warmup`}
+            className="glass-button inline-flex h-9 items-center gap-1.5 px-4 text-body-sm font-medium text-themed"
+          >
+            <Flame className="h-4 w-4 text-[var(--color-warning)]" />
+            Warmup tasks
+          </Link>
+        }
+      />
 
       {creatorId ? (
         <WorkspacePersonStatsBand

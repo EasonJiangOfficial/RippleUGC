@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
 /**
- * Component tests for the brand team page — ui-card-overflow hardening.
+ * Component tests for the brand team page — ui-card-overflow hardening, and
+ * the org wiring of the shared roster card.
  *
- * This page has its OWN inline duplicate of the CommunityLeadersCard member
- * row (it does not reuse that component), so it needed the same fix applied
- * separately: the row (`flex items-center gap-4`) packs a role select + trash
- * cluster next to a min-w-0 flex-1 identity block. Locks the CLASS CONTRACT
- * (jsdom cannot measure layout): the member row carries flex-wrap.
+ * This page USED to carry its own inline duplicate of the CommunityLeadersCard
+ * member row; redesign unit 4.3 collapsed the two onto one component rendered
+ * with `org="brand"`. Both guards below still earn their keep through that
+ * seam: the overflow fix (the row packs a role select + trash cluster next to
+ * a min-w-0 flex-1 identity block, so it must wrap — jsdom cannot measure
+ * layout, so this locks the CLASS CONTRACT) and the preview-role start, which
+ * proves the brand page really does pass org="brand" through to the shared
+ * card (`?orgKind=brand`, not the component's community default).
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import {
@@ -67,18 +71,21 @@ function mockFetch() {
     vi.fn(async () => ({
       ok: true,
       json: async () => body,
+      // safeJson (lib/safe-json.ts) reads the body via `.text()` first,
+      // not `.json()` — a real Response supports both, the mock must too.
+      text: async () => JSON.stringify(body),
     })),
   );
 }
 
 describe("BrandTeamPage · overflow hardening", () => {
-  it("inline member row carries flex-wrap", async () => {
+  it("member row carries flex-wrap", async () => {
     mockFetch();
     render(<BrandTeamPage />);
 
     const managerEmail = await screen.findByText("manager@example.com");
     const row = managerEmail.closest(
-      "div.rounded-lg.surface-secondary",
+      "[data-testid='team-member-row']",
     ) as HTMLElement;
     expect(row).toBeTruthy();
     expect(row.className).toMatch(/flex-wrap/);
@@ -132,7 +139,11 @@ describe("BrandTeamPage · Preview as a role (owner-only entry point)", () => {
       if (init?.method === "POST" && String(url).includes("/api/org/preview-role")) {
         return { ok: true, json: async () => ({ ok: true, redirect: "/brand/dashboard" }) };
       }
-      return { ok: true, json: async () => team };
+      return {
+        ok: true,
+        json: async () => team,
+        text: async () => JSON.stringify(team),
+      };
     });
     vi.stubGlobal("fetch", fetchMock);
 

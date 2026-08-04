@@ -1,26 +1,16 @@
 "use client";
 
-import { useState } from "react";
-import { signIn, signOut } from "next-auth/react";
+import { signOut } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import {
-  AuthShell,
-  AuthCard,
-  AuthDivider,
-  GoogleAuthButton,
-} from "@/components/auth/AuthShell";
-import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
-import { AlertCircle, ShieldCheck } from "lucide-react";
-import { motion } from "framer-motion";
-import { startTwoFactor, verifyTwoFactorCode } from "@/lib/auth/client";
+import { AuthShell, AUTH_ALT_LINK_CLASS, AUTH_LINK_CLASS } from "@/components/auth/AuthShell";
+import { LoginForm } from "@/components/auth/LoginForm";
 import { safeInternalPath } from "@/lib/safe-redirect";
 
 /**
- * Brand login — same AuthCard layout as the creator login (Google-first,
- * "or continue with", labeled fields, footer strip). Auth behavior (2FA
- * start / verify, brand-role assertion, redirect) is unchanged.
+ * Brand login. Shares the 2FA state machine with /login and /community/login
+ * via `components/auth/LoginForm`; only the brand-role assertion and the
+ * redirect target are this entry's own, and both are unchanged.
  */
 export default function BrandLoginPage() {
   const router = useRouter();
@@ -35,45 +25,8 @@ export default function BrandLoginPage() {
     searchParams?.get("callbackUrl"),
     "/brand/dashboard",
   );
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
-  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
 
-  // 2FA step state — shown when /2fa/start says a code was emailed.
-  const [twoFactor, setTwoFactor] = useState(false);
-  const [code, setCode] = useState("");
-  const [emailHint, setEmailHint] = useState("");
-  const [codeDelayed, setCodeDelayed] = useState(false);
-
-  const handleGoogleSignIn = async () => {
-    setIsGoogleLoading(true);
-    try {
-      await signIn("google", { callbackUrl });
-    } catch {
-      setError("Failed to start Google sign-in");
-      setIsGoogleLoading(false);
-    }
-  };
-
-  /**
-   * Complete a credential sign-in once the device is allowed to proceed
-   * (recognized, or just passed the 2FA code).
-   */
-  const completeSignIn = async () => {
-    const res = await signIn("credentials", {
-      redirect: false,
-      email,
-      password,
-    });
-
-    if (res?.error) {
-      setError("Invalid email or password");
-      setIsLoading(false);
-      return;
-    }
-
+  const handleAuthenticated = async () => {
     // Verify this is a brand account — creators must use the creator login
     const sessionRes = await fetch("/api/auth/session");
     const session = await sessionRes.json();
@@ -83,237 +36,36 @@ export default function BrandLoginPage() {
       // Sign them out of the just-created session so they aren't left in an
       // inconsistent state, then show a clear error.
       await signOut({ redirect: false });
-      setError(
-        "This is the brand login. Use the creator login to sign in with this account."
-      );
-      setIsLoading(false);
-      return;
+      return "This is the brand login. Use the creator login to sign in with this account.";
     }
 
-    // Keep isLoading true through the redirect so a double-tap can't fire a
-    // second login before navigation completes (Codex); the component unmounts
-    // on navigation so the spinner never sticks. The destination is the
-    // validated callbackUrl (default /brand/dashboard) — see its guard above.
+    // The destination is the validated callbackUrl (default /brand/dashboard)
+    // — see its guard above.
     router.push(callbackUrl);
     router.refresh();
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsLoading(true);
-    setError("");
-
-    try {
-      const start = await startTwoFactor(email, password);
-      if (start.kind === "error") {
-        setError(start.message);
-        setIsLoading(false);
-        return;
-      }
-      if (start.kind === "2fa_required") {
-        setEmailHint(start.emailHint);
-        setCodeDelayed(start.delayed);
-        setTwoFactor(true);
-        setIsLoading(false);
-        return;
-      }
-      await completeSignIn();
-    } catch {
-      setError("An unexpected error occurred");
-      setIsLoading(false);
-    }
-  };
-
-  const handleVerifyCode = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsLoading(true);
-    setError("");
-
-    try {
-      const verify = await verifyTwoFactorCode(email, password, code);
-      if (verify.kind === "error") {
-        setError(verify.message);
-        setIsLoading(false);
-        return;
-      }
-      await completeSignIn();
-    } catch {
-      setError("An unexpected error occurred");
-      setIsLoading(false);
-    }
-  };
-
   return (
     <AuthShell>
-      {twoFactor ? (
-        <>
-          <div className="mb-5 text-center">
-            <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/20 bg-blue-500/10">
-              <ShieldCheck size={20} className="text-blue-400" />
-            </div>
-            <h1 className="text-2xl font-bold tracking-tight text-themed">
-              Enter your code
-            </h1>
-            <p className="mt-1.5 text-sm text-themed-muted">
-              We emailed a 6-digit code{emailHint ? ` to ${emailHint}` : ""}.
-              It expires in 10 minutes.
-            </p>
-            {codeDelayed && (
-              <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
-                We&apos;re having trouble sending email right now, so your
-                code may take a minute or two to arrive.
-              </p>
-            )}
-          </div>
-
-          <AuthCard>
-            <form onSubmit={handleVerifyCode} className="space-y-3">
-              {error && (
-                <motion.div
-                  initial={{ opacity: 0, y: -10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-2.5 text-sm text-red-400"
-                >
-                  <AlertCircle size={16} />
-                  <p>{error}</p>
-                </motion.div>
-              )}
-
-              <Input
-                className="h-11"
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={6}
-                placeholder="6-digit code"
-                aria-label="6-digit code"
-                icon={ShieldCheck}
-                value={code}
-                onChange={(e) =>
-                  setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
-                }
-                required
-              />
-
-              <Button
-                type="submit"
-                variant="primary"
-                className="h-11 w-full text-sm"
-                isLoading={isLoading}
-                disabled={code.length !== 6}
-              >
-                Verify and sign in
-              </Button>
-            </form>
-          </AuthCard>
-
-          <button
-            type="button"
-            onClick={() => {
-              setTwoFactor(false);
-              setCode("");
-              setError("");
-            }}
-            className="mt-4 w-full text-center text-xs text-themed-dim transition-colors hover:text-themed-muted"
-          >
-            Use a different account
-          </button>
-        </>
-      ) : (
-        <>
-          <div className="mb-5 text-center">
-            <h1 className="text-2xl font-bold tracking-tight text-themed">
-              Welcome back
-            </h1>
-            <p className="mt-1.5 text-sm text-themed-muted">
-              Sign in to your brand dashboard
-            </p>
-          </div>
-
-          <AuthCard
-            footer={
-              <>
-                Don&apos;t have an account?{" "}
-                <Link
-                  href="/register/brand"
-                  className="font-medium text-blue-500 transition-colors hover:text-blue-400"
-                >
-                  Talk to Sales
-                </Link>
-              </>
-            }
-          >
-            <GoogleAuthButton
-              onClick={handleGoogleSignIn}
-              loading={isGoogleLoading}
-              label="Sign in with Google"
-            />
-
-            <AuthDivider />
-
-            <form onSubmit={handleSubmit} className="space-y-4">
-              {error && (
-                <motion.div
-                  initial={{ opacity: 0, y: -10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-2.5 text-sm text-red-400"
-                >
-                  <AlertCircle size={16} />
-                  <p>{error}</p>
-                </motion.div>
-              )}
-
-              <Input
-                label="Email address"
-                className="h-11"
-                type="email"
-                placeholder="you@example.com"
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
-
-              <div>
-                <Input
-                  label="Password"
-                  className="h-11"
-                  type="password"
-                  revealable
-                  placeholder="••••••••"
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                />
-                <div className="mt-1.5 flex justify-end">
-                  <Link
-                    href="/forgot-password"
-                    className="text-xs text-themed-dim transition-colors hover:text-themed-muted"
-                  >
-                    Forgot password?
-                  </Link>
-                </div>
-              </div>
-
-              <Button
-                type="submit"
-                variant="primary"
-                className="h-11 w-full text-sm"
-                isLoading={isLoading}
-              >
-                Sign In
-              </Button>
-            </form>
-          </AuthCard>
-
-          <div className="mt-4 text-center text-xs text-themed-dim">
-            <Link href="/login" className="transition-colors hover:text-themed-muted">
-              Looking for Creator login?
+      <LoginForm
+        eyebrow="Brand access"
+        description="Sign in to your brand dashboard"
+        googleCallbackUrl={callbackUrl}
+        onAuthenticated={handleAuthenticated}
+        footer={
+          <>
+            Don&apos;t have an account?{" "}
+            <Link href="/register/brand" className={AUTH_LINK_CLASS}>
+              Talk to Sales
             </Link>
-          </div>
-        </>
-      )}
+          </>
+        }
+        altLink={
+          <Link href="/login" className={AUTH_ALT_LINK_CLASS}>
+            Looking for Creator login?
+          </Link>
+        }
+      />
     </AuthShell>
   );
 }

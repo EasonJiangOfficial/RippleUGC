@@ -4,10 +4,16 @@
  * Sticky filter bar for the alerts pages — status (unread/all), group
  * (all/wins/needs-attention), creator, and a "Clear All" reset. Collapses to
  * a toggleable panel below 640px (the segmented controls don't fit).
+ *
+ * V2.1: the segmented buttons borrow `ui/Tabs`' exported `tabClass` so there is
+ * exactly ONE segmented look in the app — but NOT its `role="tablist"` /
+ * `role="tab"` semantics. These are filters over one list, not tabs switching
+ * panels; `role="group"` + `aria-pressed` is the correct pattern and is what
+ * the page's tests drive.
  */
 import { useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { tabClass } from "@/components/ui/Tabs";
 
 export interface AlertsFilters {
   status: "unread" | "all";
@@ -47,7 +53,7 @@ function Segmented<T extends string>({
     <div
       role="group"
       aria-label={label}
-      className="inline-flex items-center gap-0.5 rounded-lg border border-themed p-0.5"
+      className="inline-flex divide-x divide-[var(--border-strong)] border border-[var(--border-strong)]"
     >
       {options.map((o) => (
         <button
@@ -55,12 +61,7 @@ function Segmented<T extends string>({
           type="button"
           aria-pressed={value === o.value}
           onClick={() => onSelect(o.value)}
-          className={cn(
-            "rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500/20",
-            value === o.value
-              ? "bg-[var(--surface-secondary)] text-themed"
-              : "text-themed-muted hover:text-themed",
-          )}
+          className={tabClass("segmented", value === o.value)}
         >
           {o.label}
         </button>
@@ -105,7 +106,7 @@ export function AlertsFilterBar({
         aria-label="Filter by creator"
         value={filters.creatorId}
         onChange={(e) => onChange({ ...filters, creatorId: e.target.value })}
-        className="rounded-lg border border-themed bg-transparent px-2.5 py-1.5 text-xs font-medium text-themed-muted focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+        className="glass-input h-8 px-2.5 text-body-sm"
       >
         <option value="all">All creators</option>
         {creators.map((c) => (
@@ -118,7 +119,7 @@ export function AlertsFilterBar({
         <button
           type="button"
           onClick={() => onChange({ ...DEFAULT_ALERTS_FILTERS })}
-          className="text-xs font-medium text-blue-600 transition-colors hover:text-blue-500 dark:text-blue-400"
+          className="text-body-sm font-medium text-[var(--link)] transition-colors duration-state ease-state hover:underline"
         >
           Clear All
         </button>
@@ -127,7 +128,10 @@ export function AlertsFilterBar({
   );
 
   return (
-    <div className="sticky top-0 z-10 -mx-1 rounded-xl border border-themed bg-[var(--surface-primary,rgba(0,0,0,0.02))] px-3 py-2 backdrop-blur surface-card">
+    // `surface-card` is opaque, so the sticky bar no longer needs the
+    // backdrop-blur + translucent fill it used to stack on top of it (blur is
+    // on the V2 kill list, and the two fills were fighting each other).
+    <div className="surface-card sticky top-0 z-10 -mx-1 px-3 py-2">
       {/* ≥640px: inline controls */}
       <div className="hidden flex-wrap items-center gap-2 sm:flex">{controls}</div>
 
@@ -137,7 +141,7 @@ export function AlertsFilterBar({
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((p) => !p)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed-muted"
+          className="inline-flex h-8 items-center gap-1.5 border border-[var(--border-strong)] px-2.5 font-mono text-micro uppercase text-themed-muted"
         >
           <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
           Filters

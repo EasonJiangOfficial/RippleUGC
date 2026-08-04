@@ -40,10 +40,13 @@ import {
   Video as VideoIcon,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
-import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { VideoThumbnail } from "@/components/posts/VideoThumbnail";
-import { ReadOnlyPostDetail } from "@/components/posts/ReadOnlyPostDetail";
+import {
+  EditorStateTag,
+  ReadOnlyPostDetail,
+} from "@/components/posts/ReadOnlyPostDetail";
 import { formatEditTimeLabel, readTiming } from "@/components/posts/viewerPostTiming";
 import {
   groupPosts,
@@ -61,7 +64,6 @@ import {
 } from "@/lib/planner/reference-video";
 import type {
   PlannerViewerRole,
-  ViewerEditorState,
   ViewerPlanner,
   ViewerPlannerPost,
 } from "@/lib/planner/viewer-post";
@@ -93,23 +95,30 @@ function formatScheduled(iso: string): string {
   }
 }
 
-const EDITOR_STATE_BADGE: Record<
-  ViewerEditorState,
-  { label: string; className: string }
-> = {
-  NOT_STARTED: {
-    label: "Not started editing",
-    className: "bg-slate-500/15 text-slate-600 dark:text-slate-300",
-  },
-  IN_PROGRESS: {
-    label: "Editing",
-    className: "bg-blue-500/15 text-blue-600 dark:text-blue-300",
-  },
-  DONE: {
-    label: "Done",
-    className: "bg-green-500/15 text-green-600 dark:text-green-300",
-  },
+/**
+ * Phase tone. `PHASE_PILL_STYLES` (lib/planner/creative-phase.ts) still supplies
+ * the LABEL, but its `className` is dead on arrival: Tailwind only scans
+ * `app/**` and `components/**`, so every class literal declared in `lib/` is
+ * purged from the build. Those pills have been rendering unstyled. The label is
+ * data and survives; the tone is declared here, where the scanner can see it —
+ * and typographically, per spec § Components → Status.
+ *
+ * Klein is not spent here: the accent means action / selection / focus / links.
+ */
+const PHASE_TONE: Record<string, string> = {
+  NOT_STARTED: "text-themed-dim",
+  FILMING: "text-themed-muted",
+  EDITING: "text-themed",
+  FEEDBACK: "text-[var(--color-warning)]",
+  ERROR: "text-[var(--color-danger)]",
+  POSTED: "text-[var(--color-success)]",
 };
+
+/** Compact row action. Primary = Klein fill; secondary = load-bearing outline. */
+const ACTION_BASE =
+  "inline-flex items-center gap-1.5 px-2.5 py-1.5 text-body-sm font-medium transition-colors duration-state ease-state disabled:opacity-60";
+const ACTION_PRIMARY = `${ACTION_BASE} border border-[var(--accent-fill-border)] bg-[var(--color-primary)] text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)]`;
+const ACTION_SECONDARY = `${ACTION_BASE} border border-[var(--border-strong)] text-themed hover:bg-[var(--surface-hover)]`;
 
 // ─── Read-only reference chip (reuses the creator planner's snapshot decode) ──
 
@@ -122,7 +131,7 @@ function ReferenceChip({ post }: { post: ViewerPlannerPost }) {
   if (!isLinked) {
     return (
       <span
-        className="text-[11px] text-themed-dim"
+        className="font-mono text-micro uppercase text-themed-dim"
         data-testid="viewer-reference-empty"
       >
         No reference
@@ -138,7 +147,7 @@ function ReferenceChip({ post }: { post: ViewerPlannerPost }) {
 
   const body = (
     <>
-      <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded bg-black/10 dark:bg-white/10">
+      <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden border border-[var(--hairline)] bg-[var(--surface-secondary)]">
         {thumb ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
@@ -151,9 +160,14 @@ function ReferenceChip({ post }: { post: ViewerPlannerPost }) {
           <VideoIcon className="h-2.5 w-2.5 text-themed-dim" />
         )}
       </span>
-      <span className="truncate text-[11px] text-themed-muted">{title}</span>
+      <span className="truncate text-mono-data text-themed-muted">{title}</span>
     </>
   );
+
+  // Spec § Components → Status, tag variant: 1px border, 2px radius (this sits
+  // under the 24px height where radius-sm is legal), transparent fill.
+  const chip =
+    "inline-flex max-w-[200px] items-center gap-1.5 rounded-sm border border-[var(--hairline)] px-1.5 py-0.5";
 
   if (href) {
     return (
@@ -163,17 +177,14 @@ function ReferenceChip({ post }: { post: ViewerPlannerPost }) {
         rel="noopener noreferrer"
         aria-label={viewOnLabel(snapshot?.platform ?? null)}
         data-testid="viewer-reference"
-        className="inline-flex max-w-[200px] items-center gap-1.5 rounded-md bg-black/5 px-1.5 py-0.5 transition-colors hover:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10"
+        className={`${chip} transition-colors duration-state ease-state hover:border-[var(--color-primary)]`}
       >
         {body}
       </a>
     );
   }
   return (
-    <span
-      data-testid="viewer-reference"
-      className="inline-flex max-w-[200px] items-center gap-1.5 rounded-md bg-black/5 px-1.5 py-0.5 dark:bg-white/5"
-    >
+    <span data-testid="viewer-reference" className={chip}>
       {body}
     </span>
   );
@@ -211,7 +222,6 @@ function ViewerRow({
 }: ViewerRowProps) {
   const videoUrl = safeExternalHref(post.video?.url ?? null);
   const editorState = post.editorState;
-  const badge = EDITOR_STATE_BADGE[editorState] ?? EDITOR_STATE_BADGE.NOT_STARTED;
   const editTime = formatEditTimeLabel(readTiming(post));
   const isPaused = Boolean(post.openBreak);
 
@@ -228,11 +238,11 @@ function ViewerRow({
           onOpen(post);
         }
       }}
-      className="flex cursor-pointer flex-col gap-3 rounded-xl border border-themed bg-white p-3 text-left transition-colors hover:border-[var(--color-primary)]/40 hover:bg-black/[0.02] dark:bg-white/[0.04] dark:hover:bg-white/[0.06] sm:flex-row sm:items-start"
+      className="flex cursor-pointer flex-col gap-3 border border-[var(--hairline)] bg-[var(--surface)] p-3 text-left transition-colors duration-state ease-state hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] sm:flex-row sm:items-start"
       style={{ borderLeft: `3px solid ${brandColor}` }}
     >
       {/* Thumbnail — the creator's own uploaded video. */}
-      <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-black/5 dark:bg-white/10">
+      <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden border border-[var(--hairline)] bg-[var(--surface-secondary)]">
         {post.video?.id ? (
           <VideoThumbnail
             videoId={post.video.id}
@@ -246,7 +256,7 @@ function ViewerRow({
       <div className="min-w-0 flex-1">
         {/* Caption (read-only). */}
         <p
-          className="truncate text-sm font-medium text-themed"
+          className="truncate text-body-sm font-medium text-themed"
           data-testid="viewer-caption"
         >
           {firstLine(post.description)}
@@ -255,9 +265,9 @@ function ViewerRow({
         {/* Meta line — schedule + reference, NO platforms/accounts. Script is
             NOT shown on the row anymore (requirement A); it lives in the
             read-only detail opened by clicking the row. */}
-        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span className="inline-flex items-center gap-1 text-[11px] text-themed-dim">
-            <CalendarDays className="h-3 w-3" />
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <span className="inline-flex items-center gap-1.5 font-mono text-mono-data nums text-themed-muted">
+            <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
             {formatScheduled(post.scheduledAt)}
           </span>
           <span onClick={stop}>
@@ -265,10 +275,10 @@ function ViewerRow({
           </span>
           {editTime && (
             <span
-              className="inline-flex items-center gap-1 text-[11px] text-themed-muted"
+              className="inline-flex items-center gap-1.5 font-mono text-mono-data nums text-themed-muted"
               data-testid="viewer-edit-time"
             >
-              <Clock className="h-3 w-3" />
+              <Clock className="h-3.5 w-3.5" aria-hidden="true" />
               {editTime}
             </span>
           )}
@@ -276,12 +286,8 @@ function ViewerRow({
 
         {/* Editor-only action row: video link + Start/Move. No posting. */}
         {viewerRole === "EDITOR" && (
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <span
-              className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${badge.className}`}
-            >
-              {badge.label}
-            </span>
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <EditorStateTag state={editorState} />
             {videoUrl && (
               <a
                 href={videoUrl}
@@ -289,9 +295,9 @@ function ViewerRow({
                 rel="noopener noreferrer"
                 onClick={stop}
                 data-testid="viewer-video-link"
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--color-primary)] hover:underline"
+                className="inline-flex items-center gap-1.5 text-body-sm font-medium text-[var(--color-primary)] hover:underline"
               >
-                <ExternalLink className="h-3 w-3" />
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                 Open video
               </a>
             )}
@@ -304,9 +310,9 @@ function ViewerRow({
                 }}
                 disabled={pending}
                 data-testid="viewer-start-editing"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-60"
+                className={ACTION_PRIMARY}
               >
-                <Play className="h-3.5 w-3.5" />
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
                 {pending ? "Starting…" : "Start editing"}
               </button>
             )}
@@ -314,9 +320,13 @@ function ViewerRow({
               <>
                 {isPaused && (
                   <span
-                    className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-300"
+                    className="inline-flex items-center gap-1.5 font-mono text-micro uppercase text-[var(--color-warning)]"
                     data-testid="viewer-paused-chip"
                   >
+                    <span
+                      className="h-[7px] w-[7px] shrink-0 bg-current"
+                      aria-hidden="true"
+                    />
                     Paused
                   </span>
                 )}
@@ -329,9 +339,9 @@ function ViewerRow({
                     }}
                     disabled={pending}
                     data-testid="viewer-resume-editing"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed transition hover:bg-black/[0.04] disabled:opacity-60 dark:hover:bg-white/[0.06]"
+                    className={ACTION_SECONDARY}
                   >
-                    <Play className="h-3.5 w-3.5" />
+                    <Play className="h-3.5 w-3.5" aria-hidden="true" />
                     {pending ? "Resuming…" : "Resume editing"}
                   </button>
                 ) : (
@@ -343,9 +353,9 @@ function ViewerRow({
                     }}
                     disabled={pending}
                     data-testid="viewer-pause-editing"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed transition hover:bg-black/[0.04] disabled:opacity-60 dark:hover:bg-white/[0.06]"
+                    className={ACTION_SECONDARY}
                   >
-                    <Pause className="h-3.5 w-3.5" />
+                    <Pause className="h-3.5 w-3.5" aria-hidden="true" />
                     {pending ? "Pausing…" : "Pause editing"}
                   </button>
                 )}
@@ -357,9 +367,9 @@ function ViewerRow({
                   }}
                   disabled={pending}
                   data-testid="viewer-move-feedback"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-60"
+                  className={ACTION_PRIMARY}
                 >
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                   {pending ? "Moving…" : "Move to Feedback"}
                 </button>
               </>
@@ -375,7 +385,7 @@ function ViewerRow({
         {viewerRole === "EDITOR" && post.latestRevisionNote && (
           <div
             data-testid="viewer-revision-note"
-            className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-300"
+            className="mt-2 border border-[var(--color-warning)] bg-[var(--surface-secondary)] px-3 py-2 text-body-sm text-[var(--color-warning)]"
           >
             <span className="font-semibold">Changes requested:</span>{" "}
             {post.latestRevisionNote}
@@ -421,20 +431,24 @@ function PhaseSection({
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
         id={`viewer-phase-${group.phase}`}
-        className="group -mx-1 flex w-full items-center gap-2 rounded-lg px-1 py-2 transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
+        className="group -mx-1 flex w-full items-center gap-2 px-1 py-2 transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
       >
         <ChevronRight
-          className={`h-4 w-4 text-themed-muted transition-transform ${expanded ? "rotate-90" : ""}`}
+          className={`h-4 w-4 text-themed-muted transition-transform duration-state ease-state ${expanded ? "rotate-90" : ""}`}
+          aria-hidden="true"
         />
         <span
-          className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${pill.className}`}
+          className={`inline-flex items-center gap-1.5 font-mono text-micro uppercase ${
+            PHASE_TONE[group.phase] ?? "text-themed-muted"
+          }`}
         >
+          <span className="h-[7px] w-[7px] shrink-0 bg-current" aria-hidden="true" />
           {pill.label}
         </span>
-        <span className="text-xs text-themed-dim">
+        <span className="font-mono text-micro nums uppercase text-themed-dim">
           {group.totalPosts} {group.totalPosts === 1 ? "post" : "posts"}
         </span>
-        <div className="ml-2 h-px flex-1 bg-black/5 dark:bg-white/5" />
+        <div className="ml-2 h-px flex-1 bg-[var(--hairline)]" />
       </button>
 
       {expanded && (
@@ -442,17 +456,18 @@ function PhaseSection({
           {group.brandGroups.map((brand) => (
             <div key={brand.key} className="space-y-2">
               <div className="flex items-center gap-2">
-                <span
-                  className="inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[11px] font-medium text-themed-muted"
-                  style={{ backgroundColor: `${brand.color}1A` }}
-                >
+                {/* The brand dot keeps its campaign colour — that is DATA, and
+                    a dot is a circle, not an edge-scale step. The tinted plate
+                    behind it is gone: depth is structural in V2.1. */}
+                <span className="inline-flex items-center gap-1.5 font-mono text-micro uppercase text-themed-muted">
                   <span
-                    className="h-1.5 w-1.5 rounded-full"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full"
                     style={{ backgroundColor: brand.color }}
+                    aria-hidden="true"
                   />
                   {brand.label}
                 </span>
-                <span className="text-[10px] text-themed-dim">
+                <span className="font-mono text-micro nums text-themed-dim">
                   {brand.posts.length}
                 </span>
               </div>
@@ -662,9 +677,9 @@ export function PlannerViewerBoard({
 
   if (error) {
     return (
-      <Card className="p-5 text-center">
-        <p className="text-sm text-[var(--color-danger)]">{error}</p>
-      </Card>
+      <div className="surface-card p-5 text-center">
+        <p className="text-body-sm text-[var(--color-danger)]">{error}</p>
+      </div>
     );
   }
 
@@ -677,20 +692,18 @@ export function PlannerViewerBoard({
   }
 
   if (totalPosts === 0) {
+    // The board's empty state IS the whole page here, so it earns the one
+    // display surface the spec allows per view (§ Components → Empty states).
     return (
-      <Card className="flex flex-col items-center gap-3 p-5 py-12 text-center">
-        <Inbox className="h-8 w-8 text-themed-dim" />
-        <div>
-          <p className="text-base font-semibold text-themed">
-            Nothing to show yet
-          </p>
-          <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
-            {viewerRole === "EDITOR"
-              ? "When a creator hands a video off for editing, it shows up here."
-              : "Posts your creators are working on will appear here."}
-          </p>
-        </div>
-      </Card>
+      <EmptyState
+        icon={Inbox}
+        title="Nothing to show yet"
+        description={
+          viewerRole === "EDITOR"
+            ? "When a creator hands a video off for editing, it shows up here."
+            : "Posts your creators are working on will appear here."
+        }
+      />
     );
   }
 
@@ -698,7 +711,9 @@ export function PlannerViewerBoard({
     <div className="space-y-4">
       <div className="flex items-center gap-2">
         <Clock className="h-4 w-4 text-themed-dim" aria-hidden />
-        <span className="text-xs text-themed-dim">{totalPosts} posts</span>
+        <span className="font-mono text-micro nums uppercase text-themed-muted">
+          {totalPosts} posts
+        </span>
       </div>
       {grouped.map((group) => (
         <PhaseSection

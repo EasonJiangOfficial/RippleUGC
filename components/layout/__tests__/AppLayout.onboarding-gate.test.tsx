@@ -86,6 +86,11 @@ vi.mock("@/components/invites/PendingInviteResolver", () => ({
 vi.mock("@/components/layout/Sidebar", () => ({
   Sidebar: () => null,
   SidebarContent: () => null,
+  // V2.1: the light/dark wordmark <img> pair was byte-duplicated in Sidebar
+  // and AppLayout, so it was extracted here and AppLayout now imports it. A
+  // partial mock omitting it makes AppLayout render `undefined` and every
+  // test in this file dies on the same "No RippleWordmark export" error.
+  RippleWordmark: () => null,
 }));
 vi.mock("@/components/layout/useSidebarCollapse", () => ({
   useSidebarCollapse: () => ({ collapsed: false, toggle: vi.fn() }),

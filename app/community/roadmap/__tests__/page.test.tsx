@@ -470,7 +470,10 @@ describe("RoadmapBuilderPage · multi-lesson picker", () => {
   it("the add-step picker offers only linkable (non-empty) lessons", async () => {
     vi.stubGlobal("fetch", fetchRouter({ steps: [], lessons }));
     render(<RoadmapBuilderPage />);
-    await waitFor(() => expect(screen.getByText("No steps yet — add the first one above.")).toBeInTheDocument());
+    // The bare "No steps yet — …" line became the shared EmptyState display
+    // surface (Ripple V2.1): headline + description, so the sentinel is the
+    // headline. Same assertion — the empty view rendered — new markup.
+    await waitFor(() => expect(screen.getByText("No steps yet")).toBeInTheDocument());
 
     fireEvent.change(screen.getByDisplayValue("To-do"), { target: { value: "LESSON" } });
     const addSelect = screen.getByLabelText("Add a lesson");
@@ -483,7 +486,10 @@ describe("RoadmapBuilderPage · multi-lesson picker", () => {
     const log: { url: string; method: string; body: unknown }[] = [];
     vi.stubGlobal("fetch", fetchRouter({ steps: [], lessons, log }));
     render(<RoadmapBuilderPage />);
-    await waitFor(() => expect(screen.getByText("No steps yet — add the first one above.")).toBeInTheDocument());
+    // The bare "No steps yet — …" line became the shared EmptyState display
+    // surface (Ripple V2.1): headline + description, so the sentinel is the
+    // headline. Same assertion — the empty view rendered — new markup.
+    await waitFor(() => expect(screen.getByText("No steps yet")).toBeInTheDocument());
 
     fireEvent.change(screen.getByDisplayValue("To-do"), { target: { value: "LESSON" } });
     fireEvent.change(screen.getByPlaceholderText("Step title (e.g. Watch: Intro)"), {

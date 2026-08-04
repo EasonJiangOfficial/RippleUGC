@@ -5,9 +5,8 @@
  * IG/TikTok account's daily human warmup task.
  *
  * Rendered by BOTH the day's cross-creator queue (app/va/warmup/page.tsx) and
- * the per-creator view (app/va/[creatorId]/page.tsx), so the claim/complete
- * mechanics + status vocabulary live in ONE place and never drift. Extracted
- * verbatim from the original inline TaskRow in app/va/warmup/page.tsx.
+ * the per-creator view (app/va/[creatorId]/warmup/page.tsx), so the claim/complete
+ * mechanics + status vocabulary live in ONE place and never drift.
  *
  * Mutations hit the assignment-scoped, double-guarded routes
  * POST /api/va/warmup/[id]/claim and /complete (lib/va/warmup-actions.ts):
@@ -18,6 +17,11 @@
  * (platform, handle, follower count, status, notes, timestamps). There is no
  * earnings / pay / payout / token / cookie field to render, and this component
  * never posts, submits, or schedules content.
+ *
+ * V2.1: status is typographic — a 7px square dot + micro mono caps in the status
+ * colour, never a filled pill. Klein stays reserved for the one action (Claim);
+ * "Mark done" is the secondary outline, which also fixes the old white-on-mint
+ * pairing (white on dark-theme `--color-success` measured ~2:1).
  */
 import { useCallback, useState } from "react";
 import { Check, Hand } from "lucide-react";
@@ -70,23 +74,43 @@ export const STATUS_LABEL: Record<WarmupStatus, string> = {
   QA_FAILED: "QA failed",
 };
 
+/** Status tone. Klein is NOT a status colour — in-progress is full-strength ink. */
+const STATUS_TONE: Record<WarmupStatus, string> = {
+  PENDING: "text-themed-muted",
+  CLAIMED: "text-themed",
+  DONE: "text-[var(--color-warning)]",
+  QA_PASSED: "text-[var(--color-success)]",
+  QA_FAILED: "text-[var(--color-danger)]",
+};
+
+/**
+ * 7px square dot + micro mono caps label. Named `StatusPill` for its 2 call
+ * sites' sake; it has not been a pill since V2.1 — the spec bans filled pills.
+ */
 export function StatusPill({ status }: { status: WarmupStatus }) {
-  const tone =
-    status === "PENDING"
-      ? "text-[var(--glass-text-muted)]"
-      : status === "CLAIMED"
-        ? "text-[var(--color-primary)]"
-        : status === "DONE"
-          ? "text-[var(--color-warning)]"
-          : status === "QA_PASSED"
-            ? "text-[var(--color-success)]"
-            : "text-[var(--color-danger)]";
   return (
-    <span className={`text-[11px] font-medium ${tone}`}>
+    <span
+      className={`inline-flex items-center gap-[7px] whitespace-nowrap font-mono text-micro uppercase ${STATUS_TONE[status]}`}
+    >
+      <i className="h-[7px] w-[7px] shrink-0 bg-current" aria-hidden="true" />
       {STATUS_LABEL[status]}
     </span>
   );
 }
+
+/**
+ * The row controls, shared with RunsheetTaskRow so the two can't drift. Both
+ * ride the canonical `.glass-button*` rules from globals.css (V2.1 flat fill /
+ * outline, radius 0, 1px press) rather than re-deriving a button here — this is
+ * a compact 32px variant of them, which is why it isn't `ui/Button` (whose
+ * smallest size is 36px and whose danger variant is still on red-500).
+ */
+export const CLAIM_BUTTON_CLASS =
+  "glass-button-primary inline-flex h-8 items-center gap-1.5 px-3 text-body-sm font-medium";
+
+/** Secondary outline — not a second filled primary. One Klein action per row. */
+export const DONE_BUTTON_CLASS =
+  "glass-button inline-flex h-8 items-center gap-1.5 px-3 text-body-sm font-medium text-themed disabled:opacity-50";
 
 // ─── Row ─────────────────────────────────────────────────────────────────────
 
@@ -131,14 +155,14 @@ export function WarmupTaskRow({
     task.status === "QA_FAILED";
 
   return (
-    <li className="rounded-lg bg-[var(--surface-secondary)] px-3 py-2.5">
+    <li className="border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2.5">
       <div className="flex items-center gap-2">
         <PlatformGlyph platform={task.account.platform} />
-        <span className="truncate text-sm text-themed">
+        <span className="truncate font-mono text-mono-data text-themed">
           @{task.account.username}
         </span>
         {typeof task.account.followersCount === "number" && (
-          <span className="text-xs text-[var(--glass-text-dim)]">
+          <span className="font-mono text-micro tabular-nums text-themed-muted">
             {task.account.followersCount.toLocaleString()} followers
           </span>
         )}
@@ -156,7 +180,7 @@ export function WarmupTaskRow({
           rows={2}
           placeholder="Notes (optional) — what you did, anything odd…"
           maxLength={2000}
-          className="mt-2 w-full resize-none rounded-md border border-[var(--glass-border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-themed placeholder:text-[var(--glass-text-dim)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)] disabled:opacity-60 read-only:opacity-70"
+          className="glass-input mt-2 w-full resize-none px-2.5 py-1.5 text-body-sm read-only:opacity-70"
         />
       )}
 
@@ -166,7 +190,7 @@ export function WarmupTaskRow({
             type="button"
             disabled={busy}
             onClick={() => act(`/api/va/warmup/${task.id}/claim`)}
-            className="flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition-opacity hover:opacity-90 disabled:opacity-50"
+            className={CLAIM_BUTTON_CLASS}
           >
             <Hand className="h-3.5 w-3.5" />
             Claim
@@ -181,14 +205,14 @@ export function WarmupTaskRow({
                 notes: notes.trim() || undefined,
               })
             }
-            className="flex items-center gap-1.5 rounded-lg bg-[var(--color-success)] px-3 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+            className={DONE_BUTTON_CLASS}
           >
-            <Check className="h-3.5 w-3.5" />
+            <Check className="h-3.5 w-3.5 text-[var(--color-success)]" />
             Mark done
           </button>
         )}
         {rowError && (
-          <span className="text-[11px] text-[var(--color-danger)]">
+          <span className="text-body-sm text-[var(--color-danger)]">
             {rowError}
           </span>
         )}

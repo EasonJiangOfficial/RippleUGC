@@ -62,7 +62,7 @@ import {
   readPlannerSortMode,
   writePlannerSortMode,
 } from "@/lib/planner/post-sort";
-import { Card } from "@/components/shadcn/card";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useToast } from "@/lib/toast-context";
 import { StatusPicker } from "@/components/posts/StatusPicker";
@@ -2105,13 +2105,17 @@ export function PostPlannerTable({
             collapsed to zero — an invisible search box, not a narrow one. */}
         <div className="relative order-last w-full min-w-0 sm:order-none sm:w-auto sm:flex-1 sm:max-w-xs">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-themed-dim" />
+          {/* `.glass-input` is the V2.1 field: raised fill, one LOAD-BEARING
+              1px border (>=3:1, unlike the decorative hairline), radius 0, and
+              a focus state of accent border + 1px accent ring. It replaces the
+              hand-rolled black/5 + hairline + blue ring this used to carry. */}
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search posts…"
             aria-label="Search posts or brands"
-            className="w-full pl-9 pr-3 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-600/40 transition-all"
+            className="w-full glass-input pl-9 pr-3 py-2 text-body-sm"
           />
         </div>
         {/* ── Group & sort & view: ONE compact custom menu, not two native
@@ -2142,7 +2146,8 @@ export function PostPlannerTable({
             onSortModeChange={handleSortModeChange}
           />
         </div>
-        <div className="text-xs text-themed-dim whitespace-nowrap">
+        {/* Figure readout — the data voice: mono, micro caps, tabular. */}
+        <div className="text-micro font-mono uppercase nums text-themed-dim whitespace-nowrap">
           {totalVisiblePosts} posts
           {hiddenPostCount > 0 && (
             <span
@@ -2156,12 +2161,11 @@ export function PostPlannerTable({
       </div>
 
       {query.trim() && sections.length === 0 && (
-        <Card className="p-12 text-center">
-          <Inbox className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
-          <p className="text-lg text-themed-muted">
-            No posts match your search.
-          </p>
-        </Card>
+        <EmptyState
+          icon={Inbox}
+          title="No matches"
+          description="No posts match your search."
+        />
       )}
 
       {/* ── FLAT (default): light date headings over one ungrouped list ── */}
@@ -2226,13 +2230,25 @@ export function PostPlannerTable({
         })}
 
       {groupMode === "none" && dateSections.length === 0 && !query.trim() && (
-        <Card className="p-12 text-center">
-          <Inbox className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
-          <p className="text-lg text-themed-muted mb-5">Nothing planned yet.</p>
+        /* The one poster moment in the workspace (visual spec § Components →
+           Empty states): the display surface, the graticule and the signal
+           readout band, via ui/EmptyState. Its own CTA slot takes an <a href>
+           only, and the quick-add is a BUTTON wired to POST /api/posts/draft —
+           so the affordance sits directly beneath the panel rather than being
+           re-implemented as a link that would not create anything.
+           "Nothing planned yet" ⚠️ __tests__/components/EmptyStatusRow.test.ts
+           slices this file from that literal; keep it and the EmptyStatusRow
+           below it together. */
+        <div>
+          <EmptyState
+            icon={Inbox}
+            title="Nothing planned yet"
+            description="Add a post and it shows up here, sorted by when it goes out."
+          />
           {/* A dead end otherwise: with no sections there is no section footer
               to hang the quick-add on, so the empty planner offered no way out
               of itself. */}
-          <div className="max-w-xs mx-auto">
+          <div className="max-w-xs mx-auto mt-4">
             <EmptyStatusRow
               phase="NOT_STARTED"
               variant="empty"
@@ -2240,7 +2256,7 @@ export function PostPlannerTable({
               onAdd={() => handleAddToPhase("NOT_STARTED")}
             />
           </div>
-        </Card>
+        </div>
       )}
 
       {/* ── PHASE grouping (opt-in): the original two-level view ───────── */}
@@ -2363,16 +2379,18 @@ function PhaseSection({
     <section
       aria-labelledby={`phase-${phase}`}
       ref={setNodeRef}
-      className={`rounded-xl transition-colors ${
+      /* Drop target = the selection language: `--sel` tint plus a 1px accent
+         edge. No ring-offset halo — depth here is a border, not a glow. */
+      className={`transition-colors duration-state ease-state ${
         isDropHighlight
-          ? "ring-2 ring-blue-500/60 ring-offset-2 ring-offset-transparent bg-blue-500/[0.04]"
+          ? "ring-1 ring-inset ring-[var(--focus)] bg-[var(--sel)]"
           : ""
       }`}
     >
       <button
         type="button"
         onClick={onToggle}
-        className="group w-full flex items-center gap-2 py-2 hover:bg-black/[0.02] dark:hover:bg-white/[0.02] rounded-lg px-1 -mx-1 transition-colors"
+        className="group w-full flex items-center gap-2 py-2 hover:bg-[var(--surface-secondary)] px-1 -mx-1 transition-colors duration-state ease-state"
         aria-expanded={expanded}
         aria-controls={`phase-content-${phase}`}
         id={`phase-${phase}`}
@@ -2384,15 +2402,20 @@ function PhaseSection({
         >
           <ChevronRight className="w-4 h-4" />
         </motion.span>
+        {/* Tag, not pill: 2px radius (the <24px-tall exception), 1px
+            current-colour border, transparent fill. `pill.className` still
+            supplies the per-phase tint — see the report note about
+            lib/planner/creative-phase.ts sitting outside Tailwind's content
+            globs. */}
         <span
-          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${pill.className}`}
+          className={`inline-flex items-center px-2 py-0.5 rounded-sm text-micro font-mono uppercase ${pill.className}`}
         >
           {pill.label}
         </span>
-        <span className="text-xs text-themed-dim">
+        <span className="text-micro font-mono uppercase nums text-themed-dim">
           {totalPosts} {totalPosts === 1 ? "post" : "posts"}
         </span>
-        <div className="flex-1 h-px bg-black/5 dark:bg-white/5 ml-2" />
+        <div className="flex-1 h-px bg-[var(--hairline)] ml-2" />
       </button>
 
       <AnimatePresence initial={false}>
@@ -2448,7 +2471,7 @@ function DateSection({
       <button
         type="button"
         onClick={onToggle}
-        className="group w-full flex items-center gap-2 py-2 px-1 -mx-1 rounded-lg hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors"
+        className="group w-full flex items-center gap-2 py-2 px-1 -mx-1 hover:bg-[var(--surface-secondary)] transition-colors duration-state ease-state"
         aria-expanded={expanded}
         aria-controls={`date-section-content-${section.key}`}
         id={`date-section-${section.key}`}
@@ -2460,15 +2483,15 @@ function DateSection({
         >
           <ChevronRight className="w-3.5 h-3.5" />
         </motion.span>
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-themed-muted">
+        <span className="text-micro font-mono uppercase text-themed-muted">
           {section.label}
         </span>
-        <span className="text-[11px] tabular-nums text-themed-dim">
+        <span className="text-micro font-mono nums text-themed-dim">
           {section.totalPosts}
         </span>
-        <div className="flex-1 h-px bg-black/5 dark:bg-white/10 ml-1" />
+        <div className="flex-1 h-px bg-[var(--hairline)] ml-1" />
         {!expanded && (
-          <span className="text-[11px] font-medium text-themed-dim group-hover:text-themed-muted">
+          <span className="text-micro font-mono uppercase text-themed-dim group-hover:text-themed-muted">
             Expand
           </span>
         )}
@@ -2503,8 +2526,10 @@ function DateSection({
 
 function DragGhost({ title }: { title: string }) {
   return (
-    <div className="px-3 py-3 rounded-xl bg-white dark:bg-white/[0.08] border border-themed shadow-2xl scale-[1.02] opacity-90 max-w-md">
-      <div className="flex items-center gap-2 text-themed text-sm font-medium truncate">
+    /* Depth is structural: the FRAME (1px load-bearing border + a second
+       hairline at outline-offset), never the old blurred shadow-2xl plate. */
+    <div className="px-3 py-3 bg-[var(--surface)] border border-[var(--border-strong)] outline outline-1 outline-[var(--hairline)] outline-offset-4 opacity-90 max-w-md">
+      <div className="flex items-center gap-2 text-themed text-body-sm font-medium truncate">
         <GripVertical className="w-3.5 h-3.5 text-themed-dim shrink-0" />
         <span className="truncate">{title}</span>
       </div>
@@ -2538,35 +2563,40 @@ function DeleteConfirmDialog({
       role="dialog"
       aria-modal="true"
       aria-label="Confirm delete"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--scrim)] p-4"
       onClick={onCancel}
     >
+      {/* Modal per spec: raised in Day, ink `--elevated` in Night, wearing the
+          registration FRAME (1px load-bearing border + a second hairline at
+          outline-offset 5px) instead of a blurred plate. */}
       <div
-        className="max-w-sm w-full rounded-2xl bg-[var(--surface)] border border-themed shadow-2xl p-5"
+        className="max-w-sm w-full bg-[var(--surface)] dark:bg-[var(--elevated)] border border-[var(--border-strong)] outline outline-1 outline-[var(--hairline)] outline-offset-[5px] p-5"
         onClick={(e) => e.stopPropagation()}
       >
-        <h2 className="text-base font-semibold text-themed">
+        <h2 className="text-heading-3 text-themed">
           Delete this scheduled post?
         </h2>
-        <p className="mt-2 text-sm text-themed-muted">
+        <p className="mt-2 text-body text-themed-muted">
           It won&apos;t publish. This can&apos;t be undone.
         </p>
-        <p className="mt-2 text-xs text-themed-dim truncate" title={title}>
+        <p className="mt-2 text-micro font-mono text-themed-dim truncate" title={title}>
           {title}
         </p>
         <div className="mt-5 flex items-center justify-end gap-2">
           <button
             type="button"
             onClick={onCancel}
-            className="px-3 py-1.5 text-xs rounded-md bg-black/5 dark:bg-white/10 text-themed-muted hover:bg-black/10 dark:hover:bg-white/15 transition-colors"
+            className="px-4 h-9 text-body-sm border border-[var(--border-strong)] text-themed-muted hover:text-themed hover:border-[var(--foreground)] transition-colors duration-state ease-state active:translate-y-px"
           >
             Cancel
           </button>
+          {/* Destructive keeps the crimson fill in BOTH themes (white label
+              6.29:1) — never brand-themed, never the accent. */}
           <button
             type="button"
             onClick={onConfirm}
             autoFocus
-            className="px-3 py-1.5 text-xs rounded-md bg-red-600 text-white hover:bg-red-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600/60"
+            className="px-4 h-9 text-body-sm font-medium bg-[var(--danger-fill)] text-[var(--danger-fill-label)] hover:brightness-[0.92] transition-[filter] duration-state ease-state active:translate-y-px"
           >
             Delete
           </button>
@@ -2631,7 +2661,7 @@ function BrandTable({
         type="button"
         onClick={onToggle}
         aria-expanded={expanded}
-        className="group flex items-center gap-2 mb-1.5 hover:bg-black/[0.02] dark:hover:bg-white/[0.02] rounded-md px-1 -mx-1 py-0.5 transition-colors"
+        className="group flex items-center gap-2 mb-1.5 hover:bg-[var(--surface-secondary)] px-1 -mx-1 py-0.5 transition-colors duration-state ease-state"
       >
         <motion.span
           animate={{ rotate: expanded ? 90 : 0 }}
@@ -2640,17 +2670,19 @@ function BrandTable({
         >
           <ChevronRight className="w-3.5 h-3.5" />
         </motion.span>
+        {/* Brand identity keeps its own colour (data, not palette): a 7px
+            square mark in the brand hue plus a micro-caps mono label. */}
         <span
-          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-medium text-themed-muted"
+          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-sm text-micro font-mono uppercase text-themed-muted"
           style={{ backgroundColor: `${brand.color}1A` }}
         >
           <span
-            className="w-1.5 h-1.5 rounded-full"
+            className="w-[7px] h-[7px] shrink-0"
             style={{ backgroundColor: brand.color }}
           />
           {brand.label}
         </span>
-        <span className="text-[10px] text-themed-dim">{brand.posts.length}</span>
+        <span className="text-micro font-mono nums text-themed-dim">{brand.posts.length}</span>
       </button>
 
       <AnimatePresence initial={false}>
@@ -2666,7 +2698,7 @@ function BrandTable({
               {/* Column headers — match the per-row block grid so labels
                   line up over their cells. The 44px first column aligns
                   with the thumbnail tile inside each block-card. */}
-              <div className="hidden sm:grid grid-cols-[44px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] gap-3 px-3 py-1 text-[10px] uppercase tracking-wider text-themed-dim">
+              <div className="hidden sm:grid grid-cols-[44px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] gap-3 px-3 py-1 text-micro font-mono uppercase text-themed-muted">
                 <div />
                 <div className="flex items-center gap-1">
                   <TypeIcon className="w-3 h-3" />
@@ -2723,7 +2755,7 @@ function BrandTable({
                       onToggleShowAll();
                     }}
                     aria-expanded={isShowAllProp}
-                    className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs text-themed-dim hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-600/5 transition-colors rounded-xl border border-dashed border-themed/60"
+                    className="w-full flex items-center justify-center gap-2 px-3 py-2 text-micro font-mono uppercase text-themed-dim hover:text-[var(--link)] hover:bg-[var(--sel)] transition-colors duration-state ease-state border border-dashed border-[var(--hairline)]"
                   >
                     {isShowAllProp
                       ? "Show less"
@@ -2738,7 +2770,7 @@ function BrandTable({
                   e.stopPropagation();
                   onNewInBrand(seedCampaignId, phase);
                 }}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 text-xs text-themed-dim hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-600/5 transition-colors rounded-xl border border-dashed border-themed"
+                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 text-micro font-mono uppercase text-themed-dim hover:text-[var(--link)] hover:bg-[var(--sel)] transition-colors duration-state ease-state border border-dashed border-[var(--border-strong)]"
               >
                 <Plus className="w-3.5 h-3.5" />
                 New page
@@ -2929,11 +2961,25 @@ function Row({
       data-testid="planner-row"
       onClick={onClick}
       {...rowDragProps}
-      className={`group relative grid grid-cols-[44px_minmax(0,1fr)_auto] gap-x-3 gap-y-2 sm:grid-cols-[44px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] sm:gap-3 px-3 py-3 text-xs items-center rounded-xl transition-all ${
+      /* The 147-row surface. Bravery here is STRUCTURE, not decoration:
+         raised fill, hairline frame, radius 0, no zebra, no drop shadow.
+         Hover sharpens the border to the load-bearing weight and lays down a
+         tint — the same move the specimen's `.dl-card-hover` makes.
+         The brand-coloured 3px left edge below is the inset accent.
+         Filled rows hover on `--surface-hover` rather than the spec's bare
+         4–5%: these rows carry their OWN opaque fill, so the tint composites
+         over the PAGE, and the weaker value moves Night in the wrong
+         direction (darker than `--surface`) instead of lifting. The
+         placeholder row has no fill, so there 5% is exactly the spec value.
+         The grabbed row marks itself with an accent OUTLINE, not a second
+         `border-*` utility: two arbitrary border-colour classes on one element
+         resolve by stylesheet order, which is a coin toss, and the old answer
+         (`shadow-2xl`) is a blur the spec kills outright. */
+      className={`group relative grid grid-cols-[44px_minmax(0,1fr)_auto] gap-x-3 gap-y-2 sm:grid-cols-[44px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] sm:gap-3 px-3 py-3 text-body-sm items-center transition-[background-color,border-color,opacity] duration-state ease-state ${
         isPlaceholder
-          ? "border border-dashed border-themed/60 bg-transparent hover:bg-black/[0.02] dark:hover:bg-white/[0.04] opacity-70 hover:opacity-100 cursor-pointer"
-          : `border border-themed bg-white dark:bg-white/[0.04] hover:shadow-md hover:bg-black/[0.02] dark:hover:bg-white/[0.07] hover:border-themed ${dragEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`
-      } ${isDragging ? "shadow-2xl" : ""}`}
+          ? "border border-dashed border-[var(--hairline)] bg-transparent hover:bg-[var(--surface-secondary)] opacity-70 hover:opacity-100 cursor-pointer"
+          : `border border-[var(--hairline)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] hover:border-[var(--border-strong)] ${dragEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`
+      } ${isDragging ? "outline outline-1 outline-[var(--focus)] outline-offset-2" : ""}`}
       style={{ borderLeft: `3px ${isPlaceholder ? "dashed" : "solid"} ${brandColor}` }}
     >
       {/* Drag-handle visual cue. The actual drag listeners live on the
@@ -2967,12 +3013,12 @@ function Row({
             // user activates the icon with Enter / Space.
             if (e.key === "Enter" || e.key === " ") e.stopPropagation();
           }}
-          className="absolute top-1.5 right-1.5 p-1 rounded-md text-themed-dim opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600/60 transition-opacity"
+          className="absolute top-1.5 right-1.5 p-1 text-themed-dim opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-[var(--color-danger)] focus-visible:outline-[var(--color-danger)] transition-opacity duration-state ease-state"
         >
           <X className="w-3.5 h-3.5" />
         </button>
       )}
-      <div className="row-span-2 sm:row-span-1 w-11 h-11 rounded-lg overflow-hidden bg-black/5 dark:bg-white/10 flex items-center justify-center shrink-0">
+      <div className="row-span-2 sm:row-span-1 w-11 h-11 overflow-hidden bg-[var(--surface-secondary)] flex items-center justify-center shrink-0">
         {post.video?.id ? (
           // Uses the stored JPEG when present; otherwise lazily captures the
           // first frame from the video stream and caches it server-side.
@@ -2994,7 +3040,7 @@ function Row({
             e.stopPropagation();
             onClick();
           }}
-          className={`text-left w-full truncate focus:outline-none focus-visible:underline focus-visible:decoration-blue-500 ${
+          className={`text-left w-full truncate focus-visible:underline focus-visible:decoration-[var(--focus)] ${
             isPlaceholder ? "text-themed-dim italic" : "text-themed font-medium"
           }`}
         >
@@ -3013,7 +3059,7 @@ function Row({
             filling a planned slot. */}
         {filledFromDrive && (
           <span
-            className="mt-0.5 inline-flex items-center gap-1 text-[10px] text-themed-dim"
+            className="mt-0.5 inline-flex items-center gap-1 text-micro font-mono uppercase text-themed-dim"
             title="This video was added automatically from your Drive folder"
             data-testid="filled-from-drive-marker"
           >
@@ -3023,7 +3069,7 @@ function Row({
         )}
         {ultraScriptDropped && (
           <span
-            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-blue-600 dark:text-blue-400"
+            className="mt-0.5 inline-flex items-center gap-1 text-micro font-mono uppercase text-[var(--link)]"
             title="Today's script from your brand inspiration — film this and attach your video"
             data-testid="ultra-script-marker"
           >
@@ -3033,7 +3079,7 @@ function Row({
         )}
         {formatContext && (
           <span
-            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-blue-800 dark:text-blue-300"
+            className="mt-0.5 inline-flex items-center gap-1 text-micro font-mono text-[var(--link)]"
             title={formatContext.whyThisWorks ?? undefined}
             data-testid="format-context-marker"
           >
@@ -3087,7 +3133,7 @@ function Row({
               its opacity animates) so hovering never reflows the row. */}
           <span
             data-testid="phase-pill"
-            className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-[10px] font-medium ring-1 ring-inset ring-transparent transition-[box-shadow,background-color] ${phasePill.className} ${
+            className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-sm text-micro font-mono uppercase ring-1 ring-inset ring-transparent transition-[box-shadow,background-color] duration-state ease-state ${phasePill.className} ${
               phaseLocked
                 ? "opacity-60"
                 : "group-hover/phase:ring-current/50 group-focus-visible/phase:ring-current/50"
@@ -3113,8 +3159,11 @@ function Row({
               onUpdated={(patch) => onFootageUpdate(patch)}
             />
             {post.footageApprovedAt && phase === "FEEDBACK" ? (
+              /* Status TAG per spec: 1px current-colour border, 2px radius,
+                 transparent fill — never a filled pill. `--color-success` is
+                 5.30:1 in Day / 10.12:1 in Night on their grounds. */
               <span
-                className="mt-1 inline-flex items-center rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
+                className="mt-1 inline-flex items-center rounded-sm border border-current px-2 py-0.5 text-micro font-mono uppercase text-[var(--color-success)]"
                 data-testid="footage-approved-tag"
               >
                 Approved
@@ -3178,14 +3227,14 @@ function Row({
                 {scheduledLabel}
               </span>
             }
-            className="group/date -mx-1 -my-0.5 inline-flex max-w-full items-center rounded-lg px-1 py-0.5 text-themed-muted tabular-nums underline decoration-themed/40 underline-offset-2 transition-colors cursor-pointer hover:bg-black/[0.05] hover:text-themed hover:decoration-current focus-visible:bg-black/[0.05] focus-visible:text-themed dark:hover:bg-white/[0.07] dark:focus-visible:bg-white/[0.07] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+            className="group/date -mx-1 -my-0.5 inline-flex max-w-full items-center px-1 py-0.5 text-mono-data font-mono nums text-themed-muted underline decoration-[var(--hairline)] underline-offset-2 transition-colors duration-state ease-state cursor-pointer hover:bg-[var(--surface-hover)] hover:text-themed hover:decoration-current focus-visible:bg-[var(--surface-hover)] focus-visible:text-themed"
           />
         ) : (
           /* Not reschedulable through PATCH /api/posts/[id] (published,
              publishing, cancelled, a tutorial row, or a synthetic placeholder).
              It renders as plain text with no affordance — a calendar that
              opened and then 409'd would be the "Assign Staff" defect again. */
-          <span className="whitespace-nowrap px-1 text-themed-muted tabular-nums">
+          <span className="whitespace-nowrap px-1 text-mono-data font-mono nums text-themed-muted">
             {scheduledLabel}
           </span>
         )}

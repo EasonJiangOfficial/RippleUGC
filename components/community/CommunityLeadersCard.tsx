@@ -1,27 +1,39 @@
 "use client";
 
 /**
- * Community LEADERSHIP team card — manage the community's staff (the people
- * who run the community), as opposed to the creator roster invites that live
- * alongside it on /community/team.
+ * The staff / leadership team card — ONE implementation, both org kinds.
  *
- * Mirrors the brand staff page (app/brand/team/page.tsx) against the
- * community-flavored API (`/api/community/team*`). Inviting an email with no
- * RippleUGC account auto-provisions a COACHING account and emails them their
- * credentials; an existing account is simply added alongside whatever it
- * already is. Email-delivery failures surface as an amber warning (the API's
- * `warning` field) — the member is still added either way.
+ * Consolidation (redesign plan unit 4.3): `app/brand/team/page.tsx` carried a
+ * 396-line inline reimplementation of this card — same state machine, same
+ * five endpoints, same markup, different copy. That copy is gone; the brand
+ * page now renders this with `org="brand"` and the community page keeps the
+ * default. Everything that varies lives in ORG_COPY plus the two derived
+ * endpoints (`/api/{org}/team`, `?orgKind={org}`).
  *
- * Management controls (invite / role change / remove) render only for the
- * OWNER seat, using the server-resolved `viewerRole` from GET (never a
- * client-side guess).
+ * The one genuine behavioural difference between the two is preserved and
+ * brand-only: the brand ORG ACCOUNT carries session role `BRAND` and is the
+ * owner even when the team API resolves no membership row for it. A delegated
+ * OWNER team member has a CREATOR session role instead, which is why the
+ * owner-only controls otherwise gate on the SERVER-resolved `viewerRole` from
+ * GET (never a client-side guess) — that matches the mutation routes'
+ * `requireBrandOwner`.
+ *
+ * Inviting an email with no RippleUGC account auto-provisions an account and
+ * emails them their credentials; an existing account is simply added alongside
+ * whatever it already is. Email-delivery failures surface as a warning (the
+ * API's `warning` field) — the member is still added either way.
+ *
+ * CREATOR invites are a different surface (community: the Creators tab /
+ * CommunityInviteCard); this card is staff only.
  */
 import { useState, useEffect, useCallback } from "react";
 import { useSession } from "next-auth/react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
-import { UserCog, UserPlus, Trash2, ChevronDown, Eye } from "lucide-react";
+import { Avatar } from "@/components/ui/Avatar";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { UserCog, Users, UserPlus, Trash2, ChevronDown, Eye } from "lucide-react";
 import { ShareableInviteLink } from "@/components/team/ShareableInviteLink";
 import { safeJson } from "@/lib/safe-json";
 
@@ -36,7 +48,60 @@ interface LeaderEntry {
   emailOnCreatorAlerts: boolean;
 }
 
-export function CommunityLeadersCard() {
+export type TeamOrgKind = "brand" | "community";
+
+/** Everything that differs between the two surfaces. */
+const ORG_COPY = {
+  brand: {
+    icon: Users,
+    title: "Team members",
+    description:
+      "People with access to your brand account. New emails get an account with login credentials sent to them.",
+    placeholder: "team@example.com",
+    submit: "Invite",
+    emptyTitle: "No team members yet",
+    emptyBody:
+      "Invite a manager, editor or VA and they show up here with their role.",
+  },
+  community: {
+    icon: UserCog,
+    title: "Leadership team",
+    description:
+      "People who help run this community. New emails get an account with login credentials sent to them.",
+    placeholder: "teammate@example.com",
+    submit: "Add to team",
+    emptyTitle: "No leadership team yet",
+    emptyBody:
+      "Add a manager, editor or VA and they show up here with their role.",
+  },
+} as const;
+
+/**
+ * Role as a TAG, not a pill: 1px current-colour border, 2px radius (the
+ * sub-24px exception), mono micro-caps. Colour is inline rather than a
+ * templated class so Tailwind can never purge it.
+ */
+function RoleTag({ role }: { role: string }) {
+  const color = role === "OWNER" ? "var(--color-warning)" : "var(--color-primary)";
+  return (
+    <span
+      className="inline-flex shrink-0 items-center rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase"
+      style={{ color }}
+    >
+      {role}
+    </span>
+  );
+}
+
+export function CommunityLeadersCard({
+  org = "community",
+}: {
+  org?: TeamOrgKind;
+}) {
+  const copy = ORG_COPY[org];
+  const HeaderIcon = copy.icon;
+  const apiBase = `/api/${org}/team`;
+
   const { data: session } = useSession();
   const [team, setTeam] = useState<LeaderEntry[]>([]);
   const [viewerRole, setViewerRole] = useState<string | null>(null);
@@ -54,10 +119,15 @@ export function CommunityLeadersCard() {
   const [togglingAlertsId, setTogglingAlertsId] = useState<string | null>(null);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
 
-  const isOwner = viewerRole === "OWNER";
+  const sessionRole = session?.user
+    ? (session.user as { role?: string }).role
+    : null;
+  // Brand-only escape hatch — see the file header.
+  const isOwner =
+    viewerRole === "OWNER" || (org === "brand" && sessionRole === "BRAND");
   // Owners AND managers may invite staff (the API enforces the same widening);
   // the role a manager can grant is capped to MANAGER/EDITOR/VA server-side.
-  const canInvite = viewerRole === "OWNER" || viewerRole === "MANAGER";
+  const canInvite = isOwner || viewerRole === "MANAGER";
   const currentUserId = session?.user
     ? ((session.user as { id?: string }).id ?? null)
     : null;
@@ -72,7 +142,7 @@ export function CommunityLeadersCard() {
 
   const loadTeam = useCallback(async () => {
     try {
-      const res = await fetch("/api/community/team");
+      const res = await fetch(apiBase);
       if (res.ok) {
         const data = await safeJson<{
           team: LeaderEntry[];
@@ -81,7 +151,7 @@ export function CommunityLeadersCard() {
         }>(res);
         if (data === null) return;
         setTeam(data.team);
-        setViewerRole(data.viewerRole);
+        setViewerRole(data.viewerRole ?? null);
         setViewerMembershipRole(data.viewerMembershipRole ?? null);
       }
     } catch {
@@ -89,7 +159,7 @@ export function CommunityLeadersCard() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [apiBase]);
 
   useEffect(() => {
     loadTeam();
@@ -106,7 +176,7 @@ export function CommunityLeadersCard() {
     setInviteWarning("");
 
     try {
-      const res = await fetch("/api/community/team", {
+      const res = await fetch(apiBase, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, role: inviteRole }),
@@ -121,8 +191,8 @@ export function CommunityLeadersCard() {
       // Uniform for new AND existing accounts — the API deliberately doesn't
       // reveal which (registered-email enumeration, Codex). Only the DELIVERY
       // claim varies: when the API reports the email could not be sent
-      // (`warning`), don't say "we've emailed them" — the amber warning
-      // below explains what happened (Bugbot).
+      // (`warning`), don't say "we've emailed them" — the warning below
+      // explains what happened (Bugbot).
       setInviteSuccess(
         data.warning
           ? `Added ${data.email ?? email} to the team.`
@@ -146,9 +216,7 @@ export function CommunityLeadersCard() {
 
     setRemovingId(memberId);
     try {
-      const res = await fetch(`/api/community/team/${memberId}`, {
-        method: "DELETE",
-      });
+      const res = await fetch(`${apiBase}/${memberId}`, { method: "DELETE" });
       if (res.ok) {
         loadTeam();
       } else {
@@ -169,7 +237,7 @@ export function CommunityLeadersCard() {
     if (!member.userId) return;
     setPreviewingId(member.id);
     try {
-      const res = await fetch("/api/org/preview-role?orgKind=community", {
+      const res = await fetch(`/api/org/preview-role?orgKind=${org}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ targetUserId: member.userId }),
@@ -190,7 +258,7 @@ export function CommunityLeadersCard() {
   const handleChangeRole = async (memberId: string, newRole: string) => {
     setChangingRoleId(memberId);
     try {
-      const res = await fetch(`/api/community/team/${memberId}`, {
+      const res = await fetch(`${apiBase}/${memberId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ role: newRole }),
@@ -219,7 +287,7 @@ export function CommunityLeadersCard() {
       ),
     );
     try {
-      const res = await fetch(`/api/community/team/${memberId}`, {
+      const res = await fetch(`${apiBase}/${memberId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ emailOnCreatorAlerts: next }),
@@ -239,189 +307,184 @@ export function CommunityLeadersCard() {
 
   return (
     <div className="space-y-6">
-    <GlassCard>
-      <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">
-        <UserCog className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-        <div>
-          <h2 className="text-base font-semibold text-themed">
-            Leadership team
-          </h2>
-          <p className="text-xs text-themed-muted">
-            People who help run this community. New emails get an account with
-            login credentials sent to them.
-          </p>
-        </div>
-      </div>
-
-      {canInvite && (
-        <form
-          onSubmit={handleInvite}
-          className="mb-4 flex flex-col gap-2 sm:flex-row"
-        >
-          <input
-            type="email"
-            value={inviteEmail}
-            onChange={(e) => setInviteEmail(e.target.value)}
-            placeholder="teammate@example.com"
-            className="glass-input h-10 flex-1 px-3 text-sm"
-            required
+      <GlassCard>
+        <div className="mb-6 flex items-start gap-3 border-b border-[var(--hairline)] pb-4">
+          <HeaderIcon
+            className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-primary)]"
+            aria-hidden="true"
           />
-          <select
-            value={inviteRole}
-            onChange={(e) => setInviteRole(e.target.value)}
-            className="glass-input h-10 cursor-pointer px-3 text-sm sm:w-40"
-            aria-label="Invite role"
-          >
-            <option value="MANAGER">Manager</option>
-            <option value="EDITOR">Editor</option>
-              <option value="HEAD_EDITOR">Head editor</option>
-            <option value="VA">VA</option>
-          </select>
-          <Button
-            type="submit"
-            size="sm"
-            disabled={inviting || !inviteEmail.trim()}
-            isLoading={inviting}
-          >
-            <UserPlus className="mr-1.5 h-4 w-4" />
-            Add to team
-          </Button>
-        </form>
-      )}
-      {inviteError && (
-        <p className="mb-3 text-sm text-red-500 dark:text-red-400">
-          {inviteError}
-        </p>
-      )}
-      {inviteSuccess && (
-        <p className="mb-3 text-sm text-emerald-600 dark:text-emerald-400">
-          {inviteSuccess}
-        </p>
-      )}
-      {inviteWarning && (
-        <p className="mb-3 text-sm text-amber-600 dark:text-amber-400">
-          {inviteWarning}
-        </p>
-      )}
-
-      {loading ? (
-        <div className="flex justify-center py-8">
-          <Spinner size="lg" />
+          <div className="min-w-0">
+            <h2 className="text-heading-3 text-themed">{copy.title}</h2>
+            <p className="mt-1 text-body-sm text-themed-muted">
+              {copy.description}
+            </p>
+          </div>
         </div>
-      ) : (
-        <div className="space-y-2">
-          {team.map((member) => (
-            <div
-              key={member.id}
-              className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg surface-secondary p-3"
+
+        {canInvite && (
+          <form
+            onSubmit={handleInvite}
+            className="mb-4 flex flex-col gap-2 sm:flex-row"
+          >
+            <input
+              type="email"
+              value={inviteEmail}
+              onChange={(e) => setInviteEmail(e.target.value)}
+              placeholder={copy.placeholder}
+              className="glass-input h-9 flex-1 px-3 text-body"
+              required
+            />
+            <select
+              value={inviteRole}
+              onChange={(e) => setInviteRole(e.target.value)}
+              className="glass-input h-9 cursor-pointer px-3 text-body sm:w-40"
+              aria-label="Invite role"
             >
-              {member.image ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={member.image}
-                  alt=""
-                  className="h-10 w-10 rounded-full object-cover"
-                />
-              ) : (
-                <div className="flex h-10 w-10 items-center justify-center rounded-full border border-themed bg-blue-600/15 text-sm font-medium text-themed">
-                  {(member.name ?? member.email)[0]?.toUpperCase()}
-                </div>
-              )}
-
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium text-themed">
-                  {member.name ?? "Unnamed"}
-                </p>
-                <p className="truncate text-xs text-themed-muted">
-                  {member.email}
-                </p>
-              </div>
-
-              {/* Per-member digest opt-out. Owner row excluded: the org
-                  account's toggle lives in community settings (profile API). */}
-              {!member.isOwner && (
-                <label
-                  className="flex items-center gap-1.5 text-xs text-themed-muted"
-                  title="Creator alert emails"
-                >
-                  <input
-                    type="checkbox"
-                    checked={member.emailOnCreatorAlerts}
-                    disabled={
-                      !canToggleAlerts(member) || togglingAlertsId === member.id
-                    }
-                    onChange={(e) =>
-                      handleToggleAlerts(member.id, e.target.checked)
-                    }
-                    aria-label={`Creator alert emails for ${member.email}`}
-                    className="h-4 w-4 shrink-0 cursor-pointer accent-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
-                  />
-                  <span className="hidden sm:inline">Creator alert emails</span>
-                </label>
-              )}
-
-              <span
-                className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                  member.role === "OWNER"
-                    ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                    : "bg-blue-500/10 text-blue-600 dark:text-blue-400"
-                }`}
-              >
-                {member.role}
-              </span>
-
-              {isOwner && !member.isOwner && (
-                <div className="flex items-center gap-2">
-                  <div className="relative">
-                    <select
-                      value={member.role}
-                      onChange={(e) =>
-                        handleChangeRole(member.id, e.target.value)
-                      }
-                      disabled={changingRoleId === member.id}
-                      className="glass-input cursor-pointer appearance-none rounded-lg px-3 py-1.5 pr-7 text-xs disabled:opacity-50"
-                    >
-                      <option value="OWNER">Owner</option>
-                      <option value="MANAGER">Manager</option>
-                      <option value="EDITOR">Editor</option>
+              <option value="MANAGER">Manager</option>
+              <option value="EDITOR">Editor</option>
               <option value="HEAD_EDITOR">Head editor</option>
-                      <option value="VA">VA</option>
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2 text-themed-muted" />
-                  </div>
+              <option value="VA">VA</option>
+            </select>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={inviting || !inviteEmail.trim()}
+              isLoading={inviting}
+            >
+              <UserPlus className="mr-1.5 h-4 w-4" aria-hidden="true" />
+              {copy.submit}
+            </Button>
+          </form>
+        )}
+        {inviteError && (
+          <p className="mb-3 text-body-sm text-[var(--color-danger)]">
+            {inviteError}
+          </p>
+        )}
+        {inviteSuccess && (
+          <p className="mb-3 text-body-sm text-[var(--color-success)]">
+            {inviteSuccess}
+          </p>
+        )}
+        {inviteWarning && (
+          <p className="mb-3 text-body-sm text-[var(--color-warning)]">
+            {inviteWarning}
+          </p>
+        )}
 
-                  {member.userId && (
-                    <button
-                      onClick={() => handleViewAsRole(member)}
-                      disabled={previewingId === member.id}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed disabled:opacity-50"
-                      title="Preview what this seat can see (read-only)"
-                    >
-                      <Eye className="h-3.5 w-3.5" />
-                      {previewingId === member.id ? "Starting…" : "View as this role"}
-                    </button>
-                  )}
+        {loading ? (
+          <div className="flex justify-center py-8">
+            <Spinner size="lg" />
+          </div>
+        ) : team.length === 0 ? (
+          <EmptyState
+            icon={HeaderIcon}
+            title={copy.emptyTitle}
+            description={copy.emptyBody}
+          />
+        ) : (
+          <div className="divide-y divide-[var(--hairline)] border-y border-[var(--hairline)]">
+            {team.map((member) => (
+              <div
+                key={member.id}
+                data-testid="team-member-row"
+                className="flex flex-wrap items-center gap-x-4 gap-y-2 px-2 py-3 transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
+              >
+                <Avatar
+                  name={member.name}
+                  fallback={member.email}
+                  src={member.image}
+                />
 
-                  <button
-                    onClick={() => handleRemove(member.id)}
-                    disabled={removingId === member.id}
-                    className="rounded-lg p-1.5 text-red-500 transition-colors hover:bg-red-500/10 disabled:opacity-50 dark:text-red-400"
-                    title="Remove member"
-                    aria-label="Remove member"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-body font-medium text-themed">
+                    {member.name ?? "Unnamed"}
+                  </p>
+                  <p className="truncate font-mono text-mono-data text-themed-muted">
+                    {member.email}
+                  </p>
                 </div>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-    </GlassCard>
+
+                {/* Per-member digest opt-out. Owner row excluded: the org
+                    account's toggle lives in settings (profile API). */}
+                {!member.isOwner && (
+                  <label
+                    className="flex items-center gap-1.5 text-body-sm text-themed-muted"
+                    title="Creator alert emails"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={member.emailOnCreatorAlerts}
+                      disabled={
+                        !canToggleAlerts(member) || togglingAlertsId === member.id
+                      }
+                      onChange={(e) =>
+                        handleToggleAlerts(member.id, e.target.checked)
+                      }
+                      aria-label={`Creator alert emails for ${member.email}`}
+                      className="h-4 w-4 shrink-0 cursor-pointer rounded-sm accent-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+                    />
+                    <span className="hidden sm:inline">Creator alert emails</span>
+                  </label>
+                )}
+
+                <RoleTag role={member.role} />
+
+                {isOwner && !member.isOwner && (
+                  <div className="flex items-center gap-2">
+                    <div className="relative">
+                      <select
+                        value={member.role}
+                        onChange={(e) =>
+                          handleChangeRole(member.id, e.target.value)
+                        }
+                        disabled={changingRoleId === member.id}
+                        className="glass-input h-9 cursor-pointer appearance-none px-3 pr-7 text-body-sm disabled:opacity-50"
+                        aria-label={`Role for ${member.email}`}
+                      >
+                        <option value="OWNER">Owner</option>
+                        <option value="MANAGER">Manager</option>
+                        <option value="EDITOR">Editor</option>
+                        <option value="HEAD_EDITOR">Head editor</option>
+                        <option value="VA">VA</option>
+                      </select>
+                      <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2 text-themed-muted" />
+                    </div>
+
+                    {member.userId && (
+                      <button
+                        onClick={() => handleViewAsRole(member)}
+                        disabled={previewingId === member.id}
+                        className="inline-flex h-9 items-center gap-1.5 border border-[var(--border-strong)] px-3 text-body-sm font-medium text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-50"
+                        title="Preview what this seat can see (read-only)"
+                      >
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        {previewingId === member.id
+                          ? "Starting…"
+                          : "View as this role"}
+                      </button>
+                    )}
+
+                    <button
+                      onClick={() => handleRemove(member.id)}
+                      disabled={removingId === member.id}
+                      className="p-1.5 text-[var(--color-danger)] transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] disabled:opacity-50"
+                      title="Remove member"
+                      aria-label="Remove member"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </GlassCard>
 
       {/* Owners AND managers may manage shareable links (the API widens link
           management to managers too) — gate on canInvite, not owner-only. */}
-      {canInvite && <ShareableInviteLink apiBase="/api/community/team" />}
+      {canInvite && <ShareableInviteLink apiBase={apiBase} />}
     </div>
   );
 }

@@ -17,7 +17,8 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { Trophy, Users } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Tabs, type TabItem } from "@/components/ui/Tabs";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { RankedCreatorRows } from "@/components/leaderboard/RankedCreatorRows";
 import type {
   CommunityLeaderboardEntry,
@@ -32,10 +33,10 @@ interface CommunityLeaderboardProps {
   title?: string;
 }
 
-const WINDOWS: { value: LeaderboardWindow; label: string }[] = [
-  { value: "7d", label: "7 days" },
-  { value: "30d", label: "30 days" },
-  { value: "all", label: "All time" },
+const WINDOWS: readonly TabItem<LeaderboardWindow>[] = [
+  { id: "7d", label: "7 days" },
+  { id: "30d", label: "30 days" },
+  { id: "all", label: "All time" },
 ];
 
 export function CommunityLeaderboard({
@@ -70,44 +71,44 @@ export function CommunityLeaderboard({
   }, [load, window]);
 
   return (
-    <GlassCard className="p-0 overflow-hidden">
-      <div className="px-5 py-4 border-b border-themed flex items-center gap-3">
-        <Trophy className="w-4 h-4 text-amber-500" />
-        <h3 className="text-sm font-semibold text-themed">{title}</h3>
-        <div className="ml-auto flex items-center gap-1 rounded-lg surface-secondary p-0.5">
-          {WINDOWS.map((w) => (
-            <button
-              key={w.value}
-              type="button"
-              onClick={() => setWindow(w.value)}
-              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
-                window === w.value
-                  ? "bg-[var(--surface)] text-themed shadow-sm"
-                  : "text-themed-muted hover:text-themed"
-              }`}
-            >
-              {w.label}
-            </button>
-          ))}
-        </div>
+    <div className="overflow-hidden border border-[var(--hairline)] bg-[var(--surface)]">
+      <div className="flex flex-wrap items-center gap-3 border-b border-[var(--border-strong)] px-5 py-3">
+        <Trophy className="h-4 w-4 shrink-0 text-[var(--color-warning)]" />
+        <h3 className="font-mono text-micro uppercase text-themed-muted">
+          {title}
+        </h3>
+        {/* The one segmented control (ui/Tabs). This used to be a fourth
+            hand-rolled `surface-secondary p-0.5` tray with a shadowed active
+            chip. The window scopes the FETCH, not the row markup. */}
+        <Tabs
+          className="ml-auto"
+          variant="segmented"
+          label="Leaderboard window"
+          items={WINDOWS}
+          value={window}
+          onChange={setWindow}
+        />
       </div>
 
       {isLoading ? (
-        <div className="p-5 space-y-3">
+        // STATIC placeholder rows — `animate-pulse` is an infinite loop, and
+        // V2.1 motion is an event, never an ambience.
+        <div className="space-y-3 p-5" aria-busy="true" aria-label="Loading leaderboard">
           {Array.from({ length: 5 }).map((_, i) => (
-            <div key={i} className="flex items-center gap-3 animate-pulse">
-              <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10" />
-              <div className="w-8 h-8 rounded-full bg-black/10 dark:bg-white/10" />
-              <div className="flex-1 h-4 rounded bg-black/10 dark:bg-white/10" />
-              <div className="w-16 h-4 rounded bg-black/10 dark:bg-white/10" />
+            <div key={i} className="flex items-center gap-3">
+              <div className="h-7 w-7 bg-[var(--surface-secondary)]" />
+              <div className="h-8 w-8 bg-[var(--surface-secondary)]" />
+              <div className="h-4 flex-1 bg-[var(--surface-secondary)]" />
+              <div className="h-4 w-16 bg-[var(--surface-secondary)]" />
             </div>
           ))}
         </div>
       ) : entries.length === 0 ? (
-        <div className="p-8 text-center">
-          <Users className="w-10 h-10 mx-auto mb-3 text-themed-dim" />
-          <p className="text-themed-muted">No published videos in this window</p>
-        </div>
+        <EmptyState
+          icon={Users}
+          title="Nothing published yet"
+          description="No member published a video inside this window. Widen the range, or check back once the next posts land."
+        />
       ) : (
         <div className="p-4">
           {/* Server-ranked window payload — rank is positional, identical to
@@ -116,6 +117,6 @@ export function CommunityLeaderboard({
           <RankedCreatorRows entries={entries} onSelect={onSelect} />
         </div>
       )}
-    </GlassCard>
+    </div>
   );
 }

@@ -1,9 +1,10 @@
 "use client";
-import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useState } from "react";
 import Link from "next/link";
 import { Mail } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
 
 /**
  * Shown after a submit (and reachable directly to re-request a magic link).
@@ -30,48 +31,55 @@ export default function CheckEmailPage() {
 
   return (
     <main className="mx-auto flex max-w-md flex-col items-center px-6 py-24 text-center">
-      <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--color-primary)]/10 text-[var(--color-primary)]">
+      <div className="flex h-14 w-14 items-center justify-center border border-[var(--hairline)] bg-[var(--surface-secondary)] text-[var(--color-primary)]">
         <Mail className="h-7 w-7" />
       </div>
-      <h1 className="mt-6 text-2xl font-bold">Check your email</h1>
-      <p className="mt-2 text-sm text-[var(--glass-text-muted)]">
+      <h1 className="mt-6 text-heading-1 text-themed">Check your email</h1>
+      <p className="mt-3 text-body text-themed-muted">
         We sent a private link to manage your portfolio and track its progress.
         It can take a couple of minutes to arrive, and check spam.
       </p>
 
-      <div className="mt-8 w-full rounded-2xl border border-[var(--input-border)] bg-[var(--surface)] p-6 text-left">
-        <p className="text-sm font-medium">Didn&apos;t get it?</p>
+      <div className="surface-card mt-8 w-full p-6 text-left">
+        <p className="font-mono text-micro uppercase text-themed-muted">
+          Didn&apos;t get it?
+        </p>
         {state === "sent" ? (
-          <p className="mt-2 text-sm text-[var(--color-success)]">
+          <p
+            role="status"
+            aria-live="polite"
+            className="mt-2.5 text-body-sm text-[var(--color-success)]"
+          >
             If a portfolio exists for that email, a secure link is on its way.
           </p>
         ) : (
-          <div className="mt-3 flex gap-2">
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@example.com"
-              className="flex-1 rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm outline-none focus:border-[var(--color-primary)]"
-            />
-            <button
+          <div className="mt-3 flex items-start gap-2">
+            <div className="flex-1">
+              <Input
+                type="email"
+                aria-label="Email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+              />
+            </div>
+            <Button
               type="button"
+              size="sm"
               onClick={resend}
-              disabled={state === "sending"}
-              className="flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-[var(--color-primary-foreground)] disabled:opacity-60"
+              isLoading={state === "sending"}
+              allowDuringImpersonation
+              className="h-12 shrink-0"
             >
-              {state === "sending" && (
-                <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
-              )}
               Resend
-            </button>
+            </Button>
           </div>
         )}
       </div>
 
       <Link
         href="/portfolio-maker"
-        className="mt-6 text-sm text-[var(--color-primary)] hover:underline"
+        className="mt-6 text-body-sm font-medium text-[var(--link)] hover:underline"
       >
         Back to Portfolio Maker
       </Link>

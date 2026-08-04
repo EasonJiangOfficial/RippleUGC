@@ -17,7 +17,8 @@ import {
 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import { StatCard, DebugContextPill, type DebugRequestsData } from "./AdminUI";
+import { StatCard } from "@/components/ui/StatCard";
+import { DebugContextPill, type DebugRequestsData } from "./AdminUI";
 
 export default function AdminDebugArchive() {
   const [debugData, setDebugData] = useState<DebugRequestsData | null>(null);
@@ -62,11 +63,11 @@ export default function AdminDebugArchive() {
 
       {debugData && (
         <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-          <StatCard label="Total" value={debugData.summary.total} icon={Bug} color="primary" />
-          <StatCard label="Open" value={debugData.summary.open} icon={AlertTriangle} color="red" />
-          <StatCard label="In Progress" value={debugData.summary.inProgress} icon={Clock} color="amber" />
-          <StatCard label="Resolved" value={debugData.summary.resolved} icon={CheckCircle2} color="green" />
-          <StatCard label="Dismissed" value={debugData.summary.dismissed} icon={EyeOff} color="blue" />
+          <StatCard label="Total" value={debugData.summary.total} icon={Bug} />
+          <StatCard label="Open" value={debugData.summary.open} icon={AlertTriangle} tone="danger" />
+          <StatCard label="In Progress" value={debugData.summary.inProgress} icon={Clock} tone="warn" />
+          <StatCard label="Resolved" value={debugData.summary.resolved} icon={CheckCircle2} tone="ok" />
+          <StatCard label="Dismissed" value={debugData.summary.dismissed} icon={EyeOff} />
         </div>
       )}
 
@@ -82,7 +83,7 @@ export default function AdminDebugArchive() {
             }}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
               debugFilter === f
-                ? "bg-blue-600/20 text-blue-400"
+                ? "bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--color-primary)]"
                 : "text-themed-muted hover:text-themed hover:bg-white/5"
             }`}
           >
@@ -92,7 +93,7 @@ export default function AdminDebugArchive() {
         <button
           type="button"
           onClick={() => void load()}
-          className="ml-auto flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 text-xs font-medium"
+          className="ml-auto flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--color-primary)] text-xs font-medium"
         >
           <RefreshCw className="w-3 h-3" />
           Refresh
@@ -110,10 +111,10 @@ export default function AdminDebugArchive() {
           {debugData.requests.map((dr) => {
             const isExpanded = expandedDebugId === dr.id;
             const statusColors: Record<string, string> = {
-              OPEN: "bg-red-500/15 text-red-400 border-red-500/30",
-              IN_PROGRESS: "bg-amber-500/15 text-amber-400 border-amber-500/30",
-              RESOLVED: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
-              DISMISSED: "bg-zinc-500/15 text-themed-muted border-zinc-500/30",
+              OPEN: "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)] border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)]",
+              IN_PROGRESS: "bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] text-[var(--color-warning)] border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)]",
+              RESOLVED: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)] border-[color-mix(in_srgb,var(--color-success)_30%,transparent)]",
+              DISMISSED: "bg-[var(--surface-secondary)] text-themed-muted border-themed",
             };
             return (
               <Card key={dr.id} className="overflow-hidden">

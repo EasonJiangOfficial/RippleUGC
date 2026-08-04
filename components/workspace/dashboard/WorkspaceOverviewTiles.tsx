@@ -1,6 +1,15 @@
 "use client";
 
-import { GlassCard } from "@/components/ui/GlassCard";
+/**
+ * WorkspaceOverviewTiles — the metric strip (Ripple V2.1 · Signal · Grid · Klein).
+ *
+ * `components/ui/StatCard` was generalised FROM this file, so this is now the
+ * thin part that was never generic: the divided strip frame and the column
+ * reflow. One tile implementation, not two.
+ */
+
+import { StatCard, type StatTone } from "@/components/ui/StatCard";
+import { cn } from "@/lib/utils";
 import type { WorkspaceOverviewTile } from "./types";
 
 export interface WorkspaceOverviewTilesProps {
@@ -22,6 +31,24 @@ const COL_CLASS: Record<NonNullable<WorkspaceOverviewTilesProps["columns"]>, str
   8: "grid-cols-2 sm:grid-cols-4 xl:grid-cols-8",
 };
 
+/**
+ * Compat shim for the deprecated `colorClass` (see `types.ts`). Delete it and
+ * the field together once `components/team/Leader*View` pass `tone` instead —
+ * this exists only so those two files keep a status tint without unit 5.1
+ * editing files unit 4.1 owns. Anything unrecognised falls through to neutral,
+ * which is the right answer for an off-brand hue.
+ */
+const TONE_FROM_COLOR_CLASS: Record<string, StatTone> = {
+  "text-[var(--color-warning)]": "warn",
+  "text-[var(--color-success)]": "ok",
+  "text-[var(--color-danger)]": "danger",
+  "text-emerald-500": "ok",
+};
+
+function toneOf(tile: WorkspaceOverviewTile): StatTone | undefined {
+  return tile.tone ?? (tile.colorClass ? TONE_FROM_COLOR_CLASS[tile.colorClass] : undefined);
+}
+
 export function WorkspaceOverviewTiles({
   tiles,
   loading,
@@ -30,45 +57,32 @@ export function WorkspaceOverviewTiles({
 }: WorkspaceOverviewTilesProps) {
   const skeletonCount = Math.max(tiles.length, columns);
 
-  if (loading) {
-    return (
-      <GlassCard className={`p-0 overflow-hidden ${className ?? ""}`}>
-        <div className={`grid ${COL_CLASS[columns]} divide-x divide-[var(--glass-border)]`}>
-          {Array.from({ length: skeletonCount }).map((_, i) => (
-            <div key={i} className="p-4 2xl:p-5">
-              <div className="h-4 w-16 animate-pulse rounded bg-[var(--surface-secondary)]" />
-              <div className="mt-2 h-7 w-12 animate-pulse rounded bg-[var(--surface-secondary)]" />
-            </div>
-          ))}
-        </div>
-      </GlassCard>
-    );
-  }
-
   return (
-    <GlassCard className={`p-0 overflow-hidden ${className ?? ""}`}>
-      <div
-        className={`grid ${COL_CLASS[columns]} divide-x divide-y divide-[var(--glass-border)]`}
-      >
-        {tiles.map((tile) => {
-          const Icon = tile.icon;
-          return (
-            <div key={tile.label} className="flex items-center gap-3 p-4 2xl:p-5">
-              <Icon className={`h-4 w-4 shrink-0 ${tile.colorClass ?? "text-themed"}`} />
-              <div className="min-w-0">
-                {/* Wrap (never truncate) so a long label like "Completed this
-                    week" stays fully legible at every width. */}
-                <p className="text-xs leading-tight text-[var(--glass-text-dim)]">
-                  {tile.label}
-                </p>
-                <p className="text-lg font-semibold tabular-nums text-themed 2xl:text-xl">
-                  {tile.value}
-                </p>
-              </div>
-            </div>
-          );
-        })}
+    <div className={cn("surface-card overflow-hidden", className)}>
+      <div className={cn("grid", COL_CLASS[columns], "divide-x divide-y divide-[var(--hairline)]")}>
+        {loading
+          ? Array.from({ length: skeletonCount }).map((_, i) => (
+              <StatCard
+                key={i}
+                bare
+                loading
+                layout="row"
+                label={tiles[i]?.label ?? "Loading"}
+                value=""
+              />
+            ))
+          : tiles.map((tile) => (
+              <StatCard
+                key={tile.label}
+                bare
+                layout="row"
+                label={tile.label}
+                value={tile.value}
+                icon={tile.icon}
+                tone={toneOf(tile)}
+              />
+            ))}
       </div>
-    </GlassCard>
+    </div>
   );
 }

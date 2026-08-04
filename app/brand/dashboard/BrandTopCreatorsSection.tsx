@@ -34,6 +34,8 @@ import {
   CustomRangePicker,
   SegmentedTabs,
 } from "@/components/dashboard/RangeControls";
+import { Avatar } from "@/components/ui/Avatar";
+import { CardError, CardPager, PagerError } from "./card-chrome";
 import { getPlatformProfileUrl } from "@/lib/platform-display";
 import type {
   TopCreator,
@@ -175,18 +177,6 @@ export function BrandTopCreators({ fetchTopCreators }: BrandTopCreatorsProps) {
       ? `Ranked by views · ${total} total`
       : "Ranked by views on your campaign";
 
-  // Pager bounds — same convention as Top Videos / Latest Posts: "Prev" steps
-  // back one fixed-size page; "Next" follows the server cursor; the indicator
-  // is 1-based inclusive ("1–5 of 32").
-  const hasPrev = pageOffset > 0;
-  const hasNext = nextOffset != null;
-  const pagerLabel =
-    creators.length > 0
-      ? `${pageOffset + 1}–${pageOffset + creators.length}${
-          total != null ? ` of ${total}` : ""
-        }`
-      : "";
-
   return (
     <ChartCard
       title="Top creators"
@@ -215,7 +205,7 @@ export function BrandTopCreators({ fetchTopCreators }: BrandTopCreatorsProps) {
             disabled={isLoading}
           />
           {!customReady && (
-            <p className="mt-2 text-xs text-themed-dim">
+            <p className="mt-2 text-body-sm text-themed-muted">
               Pick a start and end date to see top creators for that range.
             </p>
           )}
@@ -223,16 +213,7 @@ export function BrandTopCreators({ fetchTopCreators }: BrandTopCreatorsProps) {
       )}
 
       {error ? (
-        <div className="flex flex-col items-center justify-center py-10 text-center">
-          <p className="text-sm text-themed-muted">{error}</p>
-          <button
-            type="button"
-            onClick={() => void load({ offset: 0 })}
-            className="mt-3 rounded-md surface-secondary px-3 py-1.5 text-xs font-medium text-themed hover:bg-[var(--surface-hover)]"
-          >
-            Retry
-          </button>
-        </div>
+        <CardError message={error} onRetry={() => void load({ offset: 0 })} />
       ) : creators.length === 0 && isLoading ? (
         // First page still in flight (mount / range switch) — quiet spinner
         // instead of flashing the empty state before data lands.
@@ -261,7 +242,8 @@ export function BrandTopCreators({ fetchTopCreators }: BrandTopCreatorsProps) {
           {/* Ranked rows: rank · avatar · name/email/per-platform handles ·
               views + video count. Rank is the position in the ranked list, so
               page 2 continues 6, 7… */}
-          <ol className="space-y-1">
+          {/* Hairline row rules, no zebra (spec § Tables). */}
+          <ol>
             {creators.map((c, i) => (
               <TopCreatorRankedRow
                 key={c.creatorId}
@@ -273,61 +255,24 @@ export function BrandTopCreators({ fetchTopCreators }: BrandTopCreatorsProps) {
           {/* Inline PAGE-NAVIGATION error — a failed Prev/Next keeps the page
               above and surfaces here with a retry, instead of wiping the card. */}
           {pageError && (
-            <div
-              role="alert"
-              className="mt-4 flex flex-wrap items-center justify-center gap-2 text-center"
-            >
-              <span className="text-xs text-themed-muted">{pageError}</span>
-              <button
-                type="button"
-                onClick={() =>
-                  void load({ offset: navOffsetRef.current, nav: true })
-                }
-                disabled={isLoading}
-                className="rounded-md surface-secondary px-2.5 py-1 text-xs font-medium text-themed hover:bg-[var(--surface-hover)] disabled:opacity-60"
-              >
-                Retry
-              </button>
-            </div>
+            <PagerError
+              message={pageError}
+              disabled={isLoading}
+              onRetry={() =>
+                void load({ offset: navOffsetRef.current, nav: true })
+              }
+            />
           )}
-          {/* Prev/Next PAGE pagination over the server cursor (the unified
-              dashboard pager — replaces the old "Show more" append-expand).
-              Hidden when everything fits on one page. */}
-          {(hasPrev || hasNext) && (
-            <div className="mt-4 flex items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={() =>
-                  void load({
-                    offset: Math.max(0, pageOffset - PAGE_SIZE),
-                    nav: true,
-                  })
-                }
-                disabled={isLoading || !hasPrev}
-                className="rounded-lg surface-secondary px-3 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-60"
-              >
-                Prev
-              </button>
-              <span
-                aria-label="Top creators page"
-                className="inline-flex items-center gap-1.5 text-xs tabular-nums text-themed-dim"
-              >
-                {isLoading && <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />}
-                {pagerLabel}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  if (nextOffset != null)
-                    void load({ offset: nextOffset, nav: true });
-                }}
-                disabled={isLoading || !hasNext}
-                className="rounded-lg surface-secondary px-3 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-60"
-              >
-                Next
-              </button>
-            </div>
-          )}
+          <CardPager
+            ariaLabel="Top creators page"
+            pageOffset={pageOffset}
+            count={creators.length}
+            total={total}
+            nextOffset={nextOffset}
+            pageSize={PAGE_SIZE}
+            isLoading={isLoading}
+            onNavigate={(offset) => void load({ offset, nav: true })}
+          />
         </>
       )}
     </ChartCard>
@@ -348,6 +293,9 @@ function accountChipParts(platform: TopCreatorAccount["platform"]): {
   if (platform === "FACEBOOK") {
     return { Icon: FacebookIcon, tint: "text-[var(--chart-facebook)]" };
   }
+  // The tint colours TEXT as well as the glyph, so it can't be
+  // `--chart-youtube` (a series colour, 3.76:1 on the light card — under the
+  // 4.5:1 body floor). Measured pair: 4.83:1 light, 6.80:1 dark.
   return { Icon: YouTubeIcon, tint: "text-red-600 dark:text-red-400" };
 }
 
@@ -372,7 +320,7 @@ function AccountHandle({ account }: { account: TopCreatorAccount }) {
   if (!profileUrl) {
     return (
       <span
-        className={`inline-flex min-w-0 items-center gap-1 text-[11px] font-medium ${tint}`}
+        className={`inline-flex min-w-0 items-center gap-1 font-mono text-micro normal-case ${tint}`}
       >
         {inner}
       </span>
@@ -386,7 +334,7 @@ function AccountHandle({ account }: { account: TopCreatorAccount }) {
       aria-label={`Open @${account.username} on ${
         PLATFORM_LABELS[account.platform] ?? account.platform
       }`}
-      className={`inline-flex min-w-0 items-center gap-1 rounded text-[11px] font-medium transition-opacity hover:opacity-80 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${tint}`}
+      className={`inline-flex min-w-0 items-center gap-1 font-mono text-micro normal-case transition-opacity duration-state ease-state hover:opacity-80 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${tint}`}
     >
       {inner}
     </a>
@@ -406,37 +354,31 @@ function TopCreatorRankedRow({
   rank: number;
 }) {
   return (
-    <li className="flex items-center gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-[var(--surface-hover)]">
-      {/* Rank — plain muted number, matching the Top Videos rows. */}
+    <li className="flex items-center gap-3 border-b border-[var(--hairline)] px-2 py-2 transition-colors duration-state ease-state last:border-b-0 hover:bg-[var(--surface-hover)]">
+      {/* Rank — the data voice: mono, tabular, quiet. */}
       <span
         aria-label={`rank ${rank}`}
-        className="w-5 shrink-0 text-center text-sm font-semibold tabular-nums text-themed-dim"
+        className="nums w-5 shrink-0 text-center font-mono text-mono-data text-themed-muted"
       >
         {rank}
       </span>
 
-      {/* Avatar. */}
-      {creator.image ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={creator.image}
-          alt={creator.name ?? "Creator"}
-          loading="lazy"
-          className="h-9 w-9 shrink-0 rounded-full object-cover"
-        />
-      ) : (
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full surface-secondary text-xs font-bold text-themed-muted">
-          {(creator.name ?? "?")[0]?.toUpperCase()}
-        </div>
-      )}
+      {/* Avatar — the shared primitive (square plate + mono initials, V2.1);
+          it is aria-hidden because the name renders right beside it. */}
+      <Avatar
+        name={creator.name}
+        fallback={creator.email}
+        src={creator.image}
+        size={36}
+      />
 
       {/* Identity: name · email · platform-handle chips. */}
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-semibold text-themed">
+        <p className="truncate text-body-sm font-medium text-themed">
           {creator.name ?? "Unknown creator"}
         </p>
         {creator.email && (
-          <p className="truncate text-[11px] text-themed-dim">
+          <p className="truncate font-mono text-micro normal-case text-themed-muted">
             {creator.email}
           </p>
         )}
@@ -449,13 +391,16 @@ function TopCreatorRankedRow({
         )}
       </div>
 
-      {/* Metrics — views dominant, video count quiet beneath. */}
+      {/* Metrics — views dominant, video count quiet beneath. Figures are
+          mono + tabular so the column aligns down the page. */}
       <div className="shrink-0 text-right">
-        <p className="text-sm font-bold leading-tight tabular-nums text-themed">
+        <p className="nums font-mono text-mono-data font-semibold leading-tight text-themed">
           {fmtCompact(creator.views)}
         </p>
-        <p className="text-[10px] leading-tight text-themed-dim">views</p>
-        <p className="mt-0.5 text-[11px] tabular-nums text-themed-muted">
+        <p className="font-mono text-micro leading-tight text-themed-muted">
+          views
+        </p>
+        <p className="nums mt-0.5 font-mono text-micro normal-case text-themed-muted">
           {creator.videos.toLocaleString()} video
           {creator.videos === 1 ? "" : "s"}
         </p>

@@ -111,7 +111,7 @@ export function AdjustmentPanel({ brandId, brandName, onPosted }: Props) {
     return (
       <div className="flex flex-col items-start gap-2">
         {lastResult === "routed_to_proposal" && (
-          <p className="flex items-center gap-1.5 rounded-lg bg-[var(--color-warning)]/10 px-3 py-2 text-sm text-[var(--color-warning)]">
+          <p className="flex items-center gap-1.5 rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-3 py-2 text-sm text-[var(--color-warning)]">
             <Clock className="h-4 w-4 shrink-0" />
             This adjustment exceeds the direct-post limit (or the account is frozen) — submitted
             to the proposal queue below for a second admin&apos;s approval. Nothing was posted
@@ -135,7 +135,7 @@ export function AdjustmentPanel({ brandId, brandName, onPosted }: Props) {
   const amountCents = parsedAmountCents();
 
   return (
-    <div className="rounded-xl border border-[var(--color-warning)]/40 bg-[var(--color-warning)]/5 p-4">
+    <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_5%,transparent)] p-4">
       <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[var(--color-warning)]">
         <AlertTriangle className="h-4 w-4" />
         Manual escrow adjustment — audited, irreversible

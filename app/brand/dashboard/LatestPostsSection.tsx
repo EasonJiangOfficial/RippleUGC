@@ -27,9 +27,9 @@
  * same vibe"). The old plain shadcn Card shell (flat border, underlined
  * header) is gone on ALL three dashboards.
  *
- * Client-safe: imports only React/lucide/framer-motion + client-safe types +
- * the chart-kit shell/formatters (never a server module — `prisma` stays out
- * of the bundle).
+ * Client-safe: imports only React/lucide + client-safe types + the chart-kit
+ * shell/formatters/empty state (never a server module — `prisma` stays out of
+ * the bundle).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { History, ImageOff, Play } from "lucide-react";
@@ -48,7 +48,12 @@ import type {
   LatestPostsPage,
 } from "@/lib/community/dashboard-types";
 import { timeAgo } from "@/lib/relative-time";
-import { ChartCard, fmtCompact } from "@/app/community/dashboard/charts/chart-kit";
+import {
+  ChartCard,
+  ChartEmpty,
+  fmtCompact,
+} from "@/app/community/dashboard/charts/chart-kit";
+import { CardError, CardPager, PagerError } from "./card-chrome";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import { getPlatformVideoUrl } from "@/lib/platform-display";
 
@@ -184,17 +189,6 @@ export function LatestPostsSection({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [campaignId]);
 
-  // Pager bounds: "Prev" steps back one fixed-size page; "Next" follows the
-  // server cursor. The indicator is 1-based inclusive ("1–5 of 578").
-  const hasPrev = pageOffset > 0;
-  const hasNext = nextOffset != null;
-  const pagerLabel =
-    posts.length > 0
-      ? `${pageOffset + 1}–${pageOffset + posts.length}${
-          total != null ? ` of ${total}` : ""
-        }`
-      : "";
-
   return (
     <ChartCard
       title="Latest Posts"
@@ -216,33 +210,25 @@ export function LatestPostsSection({
       }
     >
       {error ? (
-          <div className="flex flex-col items-center justify-center py-10 text-center">
-            <p className="text-sm text-themed-muted">{error}</p>
-            <button
-              type="button"
-              onClick={() => void load({ offset: 0 })}
-              className="mt-3 rounded-md surface-secondary px-3 py-1.5 text-xs font-medium text-themed hover:bg-[var(--surface-hover)]"
-            >
-              Retry
-            </button>
-          </div>
+          <CardError message={error} onRetry={() => void load({ offset: 0 })} />
         ) : posts.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-12 text-center">
-            {isLoading ? (
+          isLoading ? (
+            <div className="flex items-center justify-center py-12">
               <RippleLoader variant="inline" />
-            ) : (
-              <>
-                <History className="mb-3 h-10 w-10 text-themed-dim" />
-                <p className="text-sm text-themed-muted">
-                  No posts yet. Posts appear here as your creators&apos;
-                  content syncs.
-                </p>
-              </>
-            )}
-          </div>
+            </div>
+          ) : (
+            // The shared chart-card empty (the sibling Top-Videos/Top-Creators
+            // cards already use it) — this card used to hand-roll its own.
+            <ChartEmpty
+              icon={History}
+              message="No posts yet"
+              hint="Posts appear here as your creators' content syncs."
+            />
+          )
         ) : (
           <>
-            <ul className="space-y-1">
+            {/* Hairline row rules, no zebra (spec § Tables). */}
+            <ul>
               {posts.map((p) => (
                 <LatestPostRow
                   key={p.platformPostId}
@@ -252,63 +238,24 @@ export function LatestPostsSection({
               ))}
             </ul>
             {pageError && (
-              <div
-                role="alert"
-                className="mt-4 flex flex-wrap items-center justify-center gap-2 text-center"
-              >
-                <span className="text-xs text-themed-muted">{pageError}</span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void load({ offset: navOffsetRef.current, nav: true })
-                  }
-                  disabled={isLoading}
-                  className="rounded-md surface-secondary px-2.5 py-1 text-xs font-medium text-themed hover:bg-[var(--surface-hover)] disabled:opacity-60"
-                >
-                  Retry
-                </button>
-              </div>
+              <PagerError
+                message={pageError}
+                disabled={isLoading}
+                onRetry={() =>
+                  void load({ offset: navOffsetRef.current, nav: true })
+                }
+              />
             )}
-            {/* Prev/Next PAGE pagination over the server cursor (replaces the
-                old "View All N Posts" append-expand). Hidden when everything
-                fits on one page. */}
-            {(hasPrev || hasNext) && (
-              <div className="mt-4 flex items-center justify-center gap-3">
-                <button
-                  type="button"
-                  onClick={() =>
-                    void load({
-                      offset: Math.max(0, pageOffset - PAGE_SIZE),
-                      nav: true,
-                    })
-                  }
-                  disabled={isLoading || !hasPrev}
-                  className="rounded-lg surface-secondary px-3 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-60"
-                >
-                  Prev
-                </button>
-                <span
-                  aria-label="Latest posts page"
-                  className="inline-flex items-center gap-1.5 text-xs tabular-nums text-themed-dim"
-                >
-                  {isLoading && (
-                    <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
-                  )}
-                  {pagerLabel}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (nextOffset != null)
-                      void load({ offset: nextOffset, nav: true });
-                  }}
-                  disabled={isLoading || !hasNext}
-                  className="rounded-lg surface-secondary px-3 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-60"
-                >
-                  Next
-                </button>
-              </div>
-            )}
+            <CardPager
+              ariaLabel="Latest posts page"
+              pageOffset={pageOffset}
+              count={posts.length}
+              total={total}
+              nextOffset={nextOffset}
+              pageSize={PAGE_SIZE}
+              isLoading={isLoading}
+              onNavigate={(offset) => void load({ offset, nav: true })}
+            />
           </>
         )}
     </ChartCard>
@@ -362,6 +309,9 @@ function PlatformHandle({
       </span>
     );
   }
+  // See BrandTopVideosSection#PlatformInline: `--chart-youtube` is a series
+  // colour (3.76:1 on the light card) and fails the 4.5:1 body floor, so this
+  // TEXT keeps the measured red pair (4.83:1 light / 6.80:1 dark).
   return (
     <span className="inline-flex min-w-0 items-center gap-1 font-medium text-red-600 dark:text-red-400">
       <YouTubeIcon className={cls} />
@@ -379,7 +329,7 @@ function ExpandableCaption({ caption }: { caption: string | null }) {
   const [expanded, setExpanded] = useState(false);
   const text = caption?.trim() ?? "";
   if (!text) {
-    return <p className="text-sm text-themed-dim">No caption</p>;
+    return <p className="text-body-sm text-themed-muted">No caption</p>;
   }
   const needsExpander = text.length > CAPTION_PREVIEW_CHARS;
   const shown =
@@ -387,7 +337,7 @@ function ExpandableCaption({ caption }: { caption: string | null }) {
       ? text
       : `${text.slice(0, CAPTION_PREVIEW_CHARS).trimEnd()}…`;
   return (
-    <p className="text-sm text-themed">
+    <p className="text-body-sm text-themed">
       {shown}
       {needsExpander && (
         <>
@@ -396,7 +346,7 @@ function ExpandableCaption({ caption }: { caption: string | null }) {
             type="button"
             aria-expanded={expanded}
             onClick={() => setExpanded((v) => !v)}
-            className="font-medium text-themed-dim underline-offset-2 hover:text-themed hover:underline"
+            className="font-medium text-[var(--color-primary)] underline-offset-2 hover:underline"
           >
             {expanded ? "less" : "more"}
           </button>
@@ -428,7 +378,7 @@ function LatestPostRow({
     post.permalinkUrl,
   );
   const thumb = (
-    <div className="relative h-12 w-9 shrink-0 overflow-hidden rounded-lg surface-secondary">
+    <div className="relative h-12 w-9 shrink-0 overflow-hidden border border-[var(--hairline)] surface-secondary">
       <PostThumbnail
         src={post.thumbnailUrl}
         healUrl={thumbnailHealUrl ? thumbnailHealUrl(post.postId) : null}
@@ -436,28 +386,36 @@ function LatestPostRow({
         imgClassName="h-full w-full object-cover"
         fallback={
           <div className="flex h-full w-full items-center justify-center">
-            <ImageOff className="h-4 w-4 text-themed-dim" />
+            <ImageOff className="h-4 w-4 text-themed-muted" />
           </div>
         }
       />
+      {/* Play glyph on an opaque instrument-fill plate — the old `drop-shadow`
+          was a blur, and V2.1 depth is structural. The plate also guarantees
+          the glyph's contrast over ANY thumbnail (chalk on #0C1428 = 14.95:1). */}
       <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
-        <Play
-          aria-hidden="true"
-          className="h-4 w-4 text-white drop-shadow"
-          fill="currentColor"
-        />
+        {/* --loud (#0C1428) at 78% — written literally because Tailwind can't
+            apply an opacity modifier to a `var()` colour. The display fill is
+            theme-independent by spec, so no dark variant is needed. */}
+        <span className="flex h-5 w-5 items-center justify-center bg-[rgba(12,20,40,0.78)]">
+          <Play
+            aria-hidden="true"
+            className="h-3 w-3 text-[var(--loud-text)]"
+            fill="currentColor"
+          />
+        </span>
       </span>
     </div>
   );
   return (
-    <li className="flex items-center gap-2.5 rounded-xl px-2 py-1 transition-colors hover:bg-[var(--surface-hover)]">
+    <li className="flex items-center gap-2.5 border-b border-[var(--hairline)] px-2 py-1.5 transition-colors duration-state ease-state last:border-b-0 hover:bg-[var(--surface-hover)]">
       {videoUrl ? (
         <a
           href={videoUrl}
           target="_blank"
           rel="noopener noreferrer"
           aria-label="Open this post on the platform"
-          className="shrink-0 rounded-lg focus-visible:outline focus-visible:outline-2"
+          className="shrink-0 focus-visible:outline focus-visible:outline-2"
         >
           {thumb}
         </a>
@@ -468,24 +426,27 @@ function LatestPostRow({
       {/* Caption (inline "more") + platform/@handle/age byline. */}
       <div className="min-w-0 flex-1">
         <ExpandableCaption caption={post.caption} />
-        <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px]">
+        <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 font-mono text-micro normal-case">
           <PlatformHandle platform={post.platform} username={post.username} />
           {/* The data layer coalesces a missing postedAt to the Unix epoch —
               suppress the age for those legacy rows instead of rendering
               "56 years ago" (same guard as the Top-Videos ranked row). */}
           {!post.postedAt.startsWith("1970-01-01") && (
-            <span className="text-themed-dim">· {timeAgo(post.postedAt)}</span>
+            <span className="text-themed-muted">· {timeAgo(post.postedAt)}</span>
           )}
         </p>
       </div>
 
-      {/* Metrics — views dominant, likes quiet beneath. */}
+      {/* Metrics — views dominant, likes quiet beneath. Figures are mono +
+          tabular so the column aligns down the page. */}
       <div className="shrink-0 text-right">
-        <p className="text-sm font-bold leading-tight tabular-nums text-themed">
+        <p className="nums font-mono text-mono-data font-semibold leading-tight text-themed">
           {fmtCompact(post.views)}
         </p>
-        <p className="text-[10px] leading-tight text-themed-dim">views</p>
-        <p className="mt-0.5 text-[11px] tabular-nums text-themed-muted">
+        <p className="font-mono text-micro leading-tight text-themed-muted">
+          views
+        </p>
+        <p className="nums mt-0.5 font-mono text-micro normal-case text-themed-muted">
           {fmtCompact(post.likes)} likes
         </p>
       </div>

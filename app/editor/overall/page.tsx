@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo } from "react";
-import { Film, Layers, Timer, Video } from "lucide-react";
+import { Film, Layers, LayoutGrid, Timer, Video } from "lucide-react";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { PlannerViewerBoard } from "@/components/posts/PlannerViewerBoard";
 import { WorkspaceCompactOverview } from "@/components/workspace/dashboard/WorkspaceCompactOverview";
 import { formatDurationMs } from "@/components/workspace/dashboard/format";
@@ -30,14 +31,12 @@ export default function EditorOverallPage() {
   );
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-themed">Overall queue</h1>
-        <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
-          All editing work across your assigned students, grouped like the post
-          planner.
-        </p>
-      </div>
+    <div className="space-y-8">
+      <PageHeader
+        icon={LayoutGrid}
+        title="Overall queue"
+        description="All editing work across your assigned students, grouped like the post planner."
+      />
 
       <WorkspaceCompactOverview
         endpoint="/api/editor/performance?period=30d"

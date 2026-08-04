@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { useSession } from "next-auth/react";
-import { motion, AnimatePresence } from "framer-motion";
+import { AnimatePresence } from "framer-motion";
 import {
   Lock,
   Users,
@@ -39,6 +39,8 @@ import AdminSystemHealthTab from "./components/AdminSystemHealthTab";
 import AdminUltraTab from "./components/AdminUltraTab";
 import AdminEditorsTab from "./components/AdminEditorsTab";
 import { AdminNav, type AdminNavItem } from "./components/AdminNav";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useAdminTab } from "@/lib/hooks/useAdminTab";
 import { nextAdminPlan } from "@/app/admin/plan-cycle";
 import {
@@ -52,9 +54,10 @@ export default function AdminPage() {
   const { data: sessionData } = useSession();
   const currentUserId = (sessionData?.user as { id?: string } | undefined)?.id ?? null;
   const [authenticated, setAuthenticated] = useState(false);
-  const [password, setPassword] = useState("");
-  const [authError, setAuthError] = useState("");
-  const [authLoading, setAuthLoading] = useState(false);
+  // Distinguishes "still asking the server" from "asked, and you are not an
+  // admin" — the retired password form conflated the two and flashed a login
+  // box at every legitimate admin on first paint.
+  const [authChecked, setAuthChecked] = useState(false);
 
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [settings, setSettings] = useState<SiteSettingsData | null>(null);
@@ -165,7 +168,7 @@ export default function AdminPage() {
     }
   }, [usageRange]);
 
-  // ─── Try loading stats on mount (checks if cookie is valid) ──────────────
+  // ─── Try loading stats on mount (checks the ADMIN session) ───────────────
 
   const loadStats = useCallback(async () => {
     try {
@@ -177,6 +180,8 @@ export default function AdminPage() {
       }
     } catch {
       // Not authenticated
+    } finally {
+      setAuthChecked(true);
     }
   }, []);
 
@@ -225,34 +230,15 @@ export default function AdminPage() {
     }
   }, [usageRange, authenticated, loadUsageData]);
 
-  // ─── Login handler ─────────────────────────────────────────────────────────
-
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError("");
-    setAuthLoading(true);
-
-    try {
-      const res = await fetch("/api/admin", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
-      });
-
-      if (!res.ok) {
-        setAuthError("Invalid password");
-        return;
-      }
-
-      setAuthenticated(true);
-      setPassword("");
-      loadStats();
-    } catch {
-      setAuthError("Connection error");
-    } finally {
-      setAuthLoading(false);
-    }
-  };
+  // ─── Login handler ────────────────────────────────────────────────────────
+  //
+  // DELETED (redesign unit 6.1). It POSTed a password to /api/admin, and that
+  // endpoint exports GET and PATCH only — the password-login route was removed
+  // when admin access moved to `User.adminRole = "ADMIN"` over the normal
+  // NextAuth session (see the header comment in app/api/admin/route.ts). Every
+  // submit therefore 405'd and rendered "Invalid password", so the form could
+  // not let anyone in and told everyone who tried that their password was
+  // wrong. The gate below states the real requirement instead.
 
   // ─── Settings save ─────────────────────────────────────────────────────────
 
@@ -662,62 +648,54 @@ export default function AdminPage() {
     }
   }, [authenticated, activeTab, loadCreatorList]);
 
-  // ─── Password gate ─────────────────────────────────────────────────────────
+  // ─── Access gate ───────────────────────────────────────────────────────────
 
   if (!authenticated) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--background)] p-4">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ type: "spring", stiffness: 400, damping: 30 }}
-          className="w-full max-w-sm"
-        >
-          <div className="rounded-2xl border border-themed bg-[var(--surface)] p-8">
-            <div className="mb-6 flex flex-col items-center text-center">
-              <span className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--surface-secondary)]">
-                <Shield className="h-7 w-7 text-themed" />
-              </span>
-              <h1 className="text-xl font-bold text-themed [&_em]:font-display [&_em]:italic [&_em]:font-normal">
-                <em>Admin</em> Panel
-              </h1>
-              <p className="mt-1 text-sm text-themed-muted">
-                Enter the admin password to continue
-              </p>
-            </div>
-
-            <form onSubmit={handleLogin} className="space-y-4">
-              <div className="relative">
-                <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-themed-muted" />
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Password"
-                  className="h-12 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 pl-10 text-sm text-themed"
-                  autoFocus
+        {/* No entrance animation: motion is an event, never an ambience
+            (visual spec § Motion), and a spring on first paint is ambience. */}
+        <div className="w-full max-w-sm">
+          {/* The frame — a 1px load-bearing border plus a second hairline at
+              outline-offset, the technical-drawing registration mark the spec
+              gives modals. This is the panel's one moment of ceremony. */}
+          <div className="border border-[var(--border-strong)] bg-[var(--surface)] p-8 text-center outline outline-1 -outline-offset-[6px] outline-[var(--hairline)]">
+            {authChecked ? (
+              <>
+                <Lock
+                  className="mx-auto mb-4 h-7 w-7 text-[var(--color-danger)]"
+                  aria-hidden
                 />
-              </div>
-
-              {authError && (
-                <p
-                  role="alert"
-                  className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-center text-sm text-red-600 dark:text-red-300"
-                >
-                  {authError}
+                <h1 className="text-heading-2 text-themed">Admin only</h1>
+                <p className="mt-2 text-body-sm text-themed-muted">
+                  This panel needs an account with the ADMIN role. Sign in with
+                  one, or ask an admin to grant yours.
                 </p>
-              )}
-
-              <button
-                type="submit"
-                disabled={authLoading || !password}
-                className="glass-button-primary h-11 w-full rounded-xl text-sm font-semibold transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
-              >
-                {authLoading ? "Verifying…" : "Unlock"}
-              </button>
-            </form>
+              </>
+            ) : (
+              <>
+                <Shield
+                  className="mx-auto mb-4 h-7 w-7 text-[var(--color-primary)]"
+                  aria-hidden
+                />
+                <h1 className="text-heading-2 text-themed">Admin Panel</h1>
+                <p
+                  className="mt-2 flex items-center justify-center gap-2 text-body-sm text-themed-muted"
+                  role="status"
+                >
+                  <RippleLoader
+                    variant="inline"
+                    hideLabel
+                    color="current"
+                    label="Checking access"
+                    size={14}
+                  />
+                  Checking access…
+                </p>
+              </>
+            )}
           </div>
-        </motion.div>
+        </div>
       </div>
     );
   }
@@ -757,22 +735,13 @@ export default function AdminPage() {
   return (
     <div className="min-h-screen bg-[var(--background)] px-4 py-6 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-7xl space-y-6">
-        {/* Header — stacks on narrow viewports, splits on wide. */}
-        <div className="space-y-4 lg:flex lg:items-start lg:justify-between lg:gap-6 lg:space-y-0">
-          <div className="flex items-start gap-3">
-            <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-secondary)]">
-              <Shield className="h-5 w-5 text-themed" />
-            </span>
-            <div className="min-w-0">
-              <h1 className="text-2xl font-bold text-themed [&_em]:font-display [&_em]:italic [&_em]:font-normal">
-                <em>Admin</em> Panel
-              </h1>
-              <p className="mt-1 text-sm text-themed-muted">
-                Platform overview, site settings, and operations
-              </p>
-            </div>
-          </div>
-        </div>
+        {/* The one page title block in the product (ui/PageHeader). Replaces a
+            hand-rolled <h1> + icon chip + subtitle that only this page had. */}
+        <PageHeader
+          icon={Shield}
+          title="Admin Panel"
+          description="Platform overview, site settings, and operations"
+        />
 
         {/* Brand-aligned tab strip — single row, edge-faded scroll on narrow
             viewports. Replaces the old `flex-wrap` row that overflowed at

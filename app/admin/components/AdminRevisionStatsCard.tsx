@@ -17,6 +17,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { RotateCcw } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
+import { Table, type TableColumn } from "@/components/ui/Table";
 import { AdminSectionHeader } from "./AdminSectionHeader";
 import {
   readAdminApiResponse,
@@ -47,38 +48,41 @@ function RollupTable({
   nameHeader: string;
 }) {
   if (rows.length === 0) {
-    return <p className="text-sm text-themed-muted">{emptyLabel}</p>;
+    return <p className="text-body-sm text-themed-muted">{emptyLabel}</p>;
   }
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="border-b border-themed text-left text-xs text-themed-muted">
-            <th className="py-1.5 pr-3 font-medium">{nameHeader}</th>
-            <th className="py-1.5 pr-3 font-medium">Iterations</th>
-            <th className="py-1.5 pr-3 font-medium">Posts</th>
-            <th className="py-1.5 pr-3 font-medium">Avg / post</th>
-            <th className="py-1.5 font-medium">Last</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.id} className="border-b border-themed/50 last:border-0">
-              <td className="py-1.5 pr-3 text-themed">{r.name}</td>
-              <td className="py-1.5 pr-3 tabular-nums text-themed">{r.totalIterations}</td>
-              <td className="py-1.5 pr-3 tabular-nums text-themed-muted">{r.distinctPosts}</td>
-              <td className="py-1.5 pr-3 tabular-nums text-themed-muted">
-                {r.avgIterationsPerPost.toFixed(2)}
-              </td>
-              <td className="py-1.5 text-xs text-themed-dim">
-                {new Date(r.lastIterationAt).toLocaleDateString()}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+  const num = (v: string | number) => (
+    <span className="font-mono tabular-nums">{v}</span>
   );
+  const columns: ReadonlyArray<TableColumn<RevisionRollupRow>> = [
+    { key: "name", header: nameHeader, render: (r) => r.name },
+    {
+      key: "iterations",
+      header: "Iterations",
+      align: "right",
+      render: (r) => num(r.totalIterations),
+    },
+    {
+      key: "posts",
+      header: "Posts",
+      align: "right",
+      className: "text-themed-muted",
+      render: (r) => num(r.distinctPosts),
+    },
+    {
+      key: "avg",
+      header: "Avg / post",
+      align: "right",
+      className: "text-themed-muted",
+      render: (r) => num(r.avgIterationsPerPost.toFixed(2)),
+    },
+    {
+      key: "last",
+      header: "Last",
+      className: "font-mono text-mono-data tabular-nums text-themed-dim",
+      render: (r) => new Date(r.lastIterationAt).toLocaleDateString(),
+    },
+  ];
+  return <Table columns={columns} rows={rows} rowKey={(r) => r.id} />;
 }
 
 export function AdminRevisionStatsCard() {

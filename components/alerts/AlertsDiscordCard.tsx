@@ -40,10 +40,10 @@ export function AlertsDiscordCard({ variant }: AlertsDiscordCardProps) {
       ) : (
         <GlassCard>
           <div className="mb-2 flex items-center gap-3 border-b border-themed pb-4">
-            <MessageSquare className="h-5 w-5 text-indigo-500 dark:text-indigo-400" />
-            <h2 className="text-base font-semibold text-themed">Discord</h2>
+            <MessageSquare className="h-5 w-5 text-[var(--color-primary)]" />
+            <h2 className="text-heading-3 text-themed">Discord</h2>
           </div>
-          <p className="mb-4 text-sm text-themed-muted">
+          <p className="mb-4 text-body text-themed-muted">
             Connect your community&apos;s Discord to send members their{" "}
             <span className="font-medium text-themed">daily digest</span> and to
             route alerts. Map each member to their own channel below.

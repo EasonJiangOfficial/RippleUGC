@@ -12,7 +12,7 @@
  *   2. a CRITICAL group is visually distinguishable from an ERROR one — the
  *      group list sorts worst-severity-first, so if CRITICAL renders
  *      identically to ERROR (it used to: same icon, same
- *      `text-red-600 bg-red-500/10`) that ranking is invisible.
+ *      `text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)]`) that ranking is invisible.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -160,10 +160,17 @@ describe("AlertGroupCard", () => {
 
     // The regression this guards: the two were byte-identical.
     expect(criticalClass).not.toBe(errorClass);
-    // CRITICAL is the only FILLED chip in the scale — a solid background
-    // rather than the /10 tint every other severity uses.
-    expect(criticalClass).toMatch(/bg-red-600/);
-    expect(errorClass).toMatch(/bg-red-500\/10/);
+    // CRITICAL is the only FILLED chip in the scale — the solid crimson
+    // destructive fill rather than the 10% tint every other severity uses.
+    //
+    // The tint MUST be spelled as a color-mix() arbitrary value, not
+    // `bg-[var(--color-danger)]/10`: Tailwind 3.4 emits no rule at all for an
+    // opacity modifier on an arbitrary var() colour, so that spelling silently
+    // renders a transparent chip. Verified against the compiled stylesheet.
+    expect(criticalClass).toMatch(/bg-\[var\(--danger-fill\)\]/);
+    expect(errorClass).toMatch(
+      /bg-\[color-mix\(in_srgb,var\(--color-danger\)_10%,transparent\)\]/,
+    );
   });
 
   it("marks a fully-resolved group resolved and dims it", () => {

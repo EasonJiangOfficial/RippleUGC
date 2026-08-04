@@ -11,10 +11,10 @@
  * rank + full per-creator metric COLUMNS (accounts, videos, views, avg
  * views/video, total paid) AND a "View as" action button.
  *
- * Client-safe: imports only React / lucide / framer-motion + the client-safe
- * chart-kit formatters (which themselves import ONLY client-safe types, never
- * the `@/lib/community` server barrel). The impersonation start stays in the
- * page (`onViewAs`) so the security/endpoint is untouched — this component only
+ * Client-safe: imports only React / lucide + the client-safe chart-kit
+ * formatters (which themselves import ONLY client-safe types, never the
+ * `@/lib/community` server barrel). The impersonation start stays in the page
+ * (`onViewAs`) so the security/endpoint is untouched — this component only
  * renders the button and delegates the click.
  *
  * Ranking: by total views (desc); ties broken by videoCount then earlier
@@ -22,23 +22,34 @@
  * badge always reflects that canonical views ranking. The column headers are
  * additionally sortable (the old leaderboard offered a re-sortable view); the
  * "Rank" column resets to the canonical views ranking.
+ *
+ * ─────────────────────────────────────────────────────────────────────────
+ * WHY THIS IS STILL A HAND-ROLLED <table> AND NOT `components/ui/Table`
+ * ─────────────────────────────────────────────────────────────────────────
+ * It is a SORTABLE table, so every sortable column header must carry
+ * `aria-sort` — and `aria-sort` is only meaningful on the element with role
+ * `columnheader`, i.e. the `<th>` itself. `ui/Table`'s `TableColumn` exposes
+ * `header` (a ReactNode rendered INSIDE the `<th>`) and `headClassName`, but no
+ * escape hatch for `<th>` attributes, so migrating would silently drop the
+ * sort-state announcement for screen-reader users. The markup below is
+ * therefore a byte-for-byte copy of `ui/Table`'s visual contract — same frame,
+ * same header rule at `--border-strong`, same hairline row rules, no zebra,
+ * same hover tint and the same horizontal scroll inside its own frame — so the
+ * two render identically. Give `TableColumn` a `headProps` (or an `ariaSort`)
+ * and this file collapses onto the primitive with no visual change.
  */
 import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { motion } from "framer-motion";
 import {
   Eye,
-  Video,
-  Users,
-  DollarSign,
-  TrendingUp,
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
   ChevronDown,
   Trash2,
 } from "lucide-react";
+import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { ViewProfileButton } from "@/components/marketplace/ViewProfileButton";
 import { fmtCompact, fmtCurrency } from "@/app/community/dashboard/charts/chart-kit";
@@ -115,6 +126,12 @@ interface Props {
   onStatusChange?: (creatorId: string, statusId: string | null) => void;
 }
 
+/** ui/Table's own cell/row/header classes, mirrored — see the file header. */
+const TH =
+  "border-b border-[var(--border-strong)] px-4 py-2.5 font-mono text-micro uppercase text-themed-muted";
+const TD = "px-4 py-[11px] align-middle text-body-sm";
+const TD_NUM = `${TD} font-mono tabular-nums`;
+
 /** avg views per posted video (0 when the creator has no videos). */
 function avgViewsPerVideo(c: BrandLeaderboardCreator): number {
   return c.videoCount > 0 ? Math.round(c.totalViews / c.videoCount) : 0;
@@ -165,27 +182,25 @@ function platformLabel(platform: string): string {
   }
 }
 
+/**
+ * The rank plate. V2.1 replaces the medal emojis with the mono numeral the rest
+ * of the system uses for figures; the podium is marked structurally instead —
+ * the top three take the Klein fill (with the lifted border Night needs, since
+ * the fill is only 1.86:1 against that ground), everyone else a hairline plate.
+ * The `rank N` aria-labels are preserved verbatim.
+ */
 function RankBadge({ rank }: { rank: number }) {
-  if (rank === 1)
-    return (
-      <span className="text-lg" title="1st" role="img" aria-label="rank 1">
-        🥇
-      </span>
-    );
-  if (rank === 2)
-    return (
-      <span className="text-lg" title="2nd" role="img" aria-label="rank 2">
-        🥈
-      </span>
-    );
-  if (rank === 3)
-    return (
-      <span className="text-lg" title="3rd" role="img" aria-label="rank 3">
-        🥉
-      </span>
-    );
+  const podium = rank <= 3;
   return (
-    <span className="inline-flex h-7 w-7 items-center justify-center rounded-full surface-secondary text-xs font-bold text-themed-muted">
+    <span
+      role="img"
+      aria-label={`rank ${rank}`}
+      className={`inline-flex h-7 min-w-[28px] items-center justify-center px-1.5 font-mono text-mono-data tabular-nums ${
+        podium
+          ? "border border-[var(--accent-fill-border)] bg-[var(--accent-fill)] font-semibold text-[var(--accent-fill-label)]"
+          : "border border-themed text-themed-muted"
+      }`}
+    >
       {rank}
     </span>
   );
@@ -209,22 +224,21 @@ function SortHeader({
   const Icon = !active ? ArrowUpDown : direction === "asc" ? ArrowUp : ArrowDown;
   return (
     <th
-      className={`px-4 py-3 text-xs font-medium uppercase tracking-wide text-themed-dim ${
-        align === "right" ? "text-right" : "text-left"
-      }`}
+      scope="col"
+      className={`${TH} ${align === "right" ? "text-right" : "text-left"}`}
       aria-sort={active ? (direction === "asc" ? "ascending" : "descending") : "none"}
     >
       <button
         type="button"
         onClick={() => onSort(sortKey)}
-        className={`group inline-flex items-center gap-1 transition-colors hover:text-themed ${
+        className={`group inline-flex items-center gap-1 transition-colors duration-state ease-state hover:text-themed ${
           align === "right" ? "flex-row-reverse" : ""
         } ${active ? "text-themed" : ""}`}
       >
         {label}
         <Icon
           className={`h-3 w-3 ${
-            active ? "text-themed-muted" : "text-themed-dim opacity-0 group-hover:opacity-100"
+            active ? "text-themed" : "text-themed-dim opacity-0 group-hover:opacity-100"
           }`}
         />
       </button>
@@ -337,22 +351,17 @@ export function BrandCreatorsLeaderboard({
   // Column count drives the min-width so the table scrolls horizontally on
   // small screens rather than crushing the metric columns.
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.35, ease: "easeOut" }}
-      className="surface-card relative p-6"
-    >
-      <p className="mb-4 text-sm text-themed-muted">
+    <div className="space-y-4">
+      <p className="max-w-3xl text-body-sm text-themed-muted">
         Every creator in your program, ranked by total views. Open a member&apos;s
         dashboard in a read-only session with{" "}
         <span className="font-medium text-themed">View as</span>. You can browse
         but not change anything; exit anytime from the banner.
       </p>
-      <div className="-mx-6 overflow-x-auto">
-        <table className="w-full min-w-[1080px]">
+      <div className="overflow-x-auto border border-[var(--hairline)] bg-[var(--surface)]">
+        <table className="w-full min-w-[1080px] border-collapse text-themed">
           <thead>
-            <tr className="border-b border-themed">
+            <tr>
               <SortHeader
                 label="Rank"
                 sortKey="rank"
@@ -360,12 +369,12 @@ export function BrandCreatorsLeaderboard({
                 direction={direction}
                 onSort={onSort}
               />
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
+              <th scope="col" className={`${TH} text-left`}>
                 Creator
               </th>
               {/* Org-assigned member status (not sortable — a management
                   field, not a metric). */}
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
+              <th scope="col" className={`${TH} text-left`}>
                 Status
               </th>
               <SortHeader
@@ -414,7 +423,7 @@ export function BrandCreatorsLeaderboard({
                   onSort={onSort}
                 />
               )}
-              <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wide text-themed-dim">
+              <th scope="col" className={`${TH} text-right`}>
                 Actions
               </th>
             </tr>
@@ -451,37 +460,31 @@ export function BrandCreatorsLeaderboard({
                   if (document.getSelection()?.toString()) return;
                   router.push(`/brand/creators/${c.id}`);
                 }}
-                className="cursor-pointer border-b border-themed transition-colors last:border-0 hover:bg-[var(--surface-hover)]"
+                className="cursor-pointer border-b border-[var(--hairline)] transition-colors duration-state ease-state last:border-b-0 hover:bg-[var(--surface-hover)]"
               >
                 {/* Rank */}
-                <td className="px-4 py-3">
+                <td className={TD}>
                   <RankBadge rank={c.rank} />
                 </td>
 
                 {/* Creator (avatar + name/email + platform handles) */}
-                <td className="px-4 py-3 text-sm">
+                <td className={TD}>
                   <div className="flex items-center gap-3">
-                    {c.image ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={c.image}
-                        alt={c.name ?? "Creator"}
-                        className="h-8 w-8 rounded-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-8 w-8 items-center justify-center rounded-full surface-secondary text-xs font-bold text-themed-muted">
-                        {(c.name ?? c.email ?? "?")[0]?.toUpperCase()}
-                      </div>
-                    )}
+                    <Avatar
+                      name={c.name}
+                      fallback={c.email}
+                      src={c.image}
+                      size={32}
+                    />
                     <div className="min-w-0">
                       <Link
                         href={`/brand/creators/${c.id}`}
                         onClick={(e) => e.stopPropagation()}
-                        className="block truncate font-medium text-themed hover:text-emerald-600 hover:underline"
+                        className="block truncate font-medium text-themed transition-colors duration-state ease-state hover:text-[var(--link)] hover:underline"
                       >
                         {c.name ?? "Unknown Creator"}
                       </Link>
-                      <span className="block truncate text-xs text-themed-dim">
+                      <span className="block truncate font-mono text-mono-data text-themed-dim">
                         {c.username ? `@${c.username}` : c.email}
                       </span>
                     </div>
@@ -491,7 +494,7 @@ export function BrandCreatorsLeaderboard({
                 {/* Org-assigned status — pill + dropdown (pill-only when the
                     page passes no onStatusChange, e.g. read-only view-as).
                     Lives "outside" the row navigation like the actions cell. */}
-                <td className="px-4 py-3 text-sm">
+                <td className={TD}>
                   <div
                     className="inline-flex items-center"
                     onClick={(e) => e.stopPropagation()}
@@ -519,7 +522,7 @@ export function BrandCreatorsLeaderboard({
                     /api/brand/creators dedupes per-platform, no per-account
                     handles) — there is no chip wall to hide here, so
                     expanding surfaces the fullest detail this data supports. */}
-                <td className="px-4 py-3 text-sm text-themed-muted">
+                <td className={`${TD_NUM} text-themed-muted`}>
                   {c.platforms.length > 0 ? (
                     <div onClick={(e) => e.stopPropagation()}>
                       <button
@@ -536,9 +539,8 @@ export function BrandCreatorsLeaderboard({
                         aria-label={`${
                           expandedAccounts.has(c.id) ? "Hide" : "Show"
                         } connected platforms for ${c.name ?? c.email}`}
-                        className="inline-flex items-center gap-1.5 tabular-nums transition hover:text-themed"
+                        className="inline-flex items-center gap-1.5 transition-colors duration-state ease-state hover:text-themed"
                       >
-                        <Users className="h-3.5 w-3.5 text-themed-dim shrink-0" />
                         {c.connectedAccountCount}
                         <span className="inline-flex items-center gap-1">
                           {c.platforms.map((p) => (
@@ -550,64 +552,49 @@ export function BrandCreatorsLeaderboard({
                           ))}
                         </span>
                         <ChevronDown
-                          className={`h-3 w-3 shrink-0 transition-transform ${
+                          className={`h-3 w-3 shrink-0 transition-transform duration-state ease-state ${
                             expandedAccounts.has(c.id) ? "rotate-180" : ""
                           }`}
                         />
                       </button>
                       {expandedAccounts.has(c.id) && (
-                        <p className="mt-1 text-xs text-themed-dim">
+                        <p className="mt-1 font-sans text-body-sm text-themed-dim">
                           {c.platforms.map(platformLabel).join(" · ")}
                         </p>
                       )}
                     </div>
                   ) : (
-                    <span className="inline-flex items-center gap-1.5 tabular-nums">
-                      <Users className="h-3.5 w-3.5 text-themed-dim" />
-                      {c.connectedAccountCount}
-                    </span>
+                    c.connectedAccountCount
                   )}
                 </td>
 
                 {/* Videos */}
-                <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Video className="h-3.5 w-3.5 text-themed-dim" />
-                    {c.videoCount.toLocaleString()}
-                  </span>
+                <td className={`${TD_NUM} text-themed-muted`}>
+                  {c.videoCount.toLocaleString()}
                 </td>
 
                 {/* Views */}
-                <td className="px-4 py-3 text-sm font-semibold text-themed tabular-nums">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Eye className="h-3.5 w-3.5 text-themed-dim" />
-                    {fmtCompact(c.totalViews)}
-                  </span>
+                <td className={`${TD_NUM} font-semibold text-themed`}>
+                  {fmtCompact(c.totalViews)}
                 </td>
 
                 {/* Avg views / video */}
-                <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
-                  <span className="inline-flex items-center gap-1.5">
-                    <TrendingUp className="h-3.5 w-3.5 text-themed-dim" />
-                    {fmtCompact(avgViewsPerVideo(c))}
-                  </span>
+                <td className={`${TD_NUM} text-themed-muted`}>
+                  {fmtCompact(avgViewsPerVideo(c))}
                 </td>
 
                 {/* Total Paid (brand-facing — earnings allowed here) */}
                 {showEarnings && (
-                  <td className="px-4 py-3 text-sm text-themed tabular-nums">
-                    <span className="inline-flex items-center gap-1.5">
-                      <DollarSign className="h-3.5 w-3.5 text-emerald-500" />
-                      {fmtCurrency(c.totalPaid)}
-                    </span>
+                  <td className={`${TD_NUM} text-themed`}>
+                    {fmtCurrency(c.totalPaid)}
                   </td>
                 )}
 
-                {/* CPM = paid ÷ views × 1000 (cost per 1K views). "—" when the
+                {/* CPM = paid ÷ views × 1000 (cost per 1K views). "-" when the
                     creator has no views (no reach to amortize spend over). */}
                 {showEarnings && (
                   <td
-                    className="px-4 py-3 text-sm text-themed-muted tabular-nums"
+                    className={`${TD_NUM} text-themed-muted`}
                     title="Cost per 1,000 views (Total Paid ÷ Views × 1000)"
                   >
                     {fmtCpm(creatorCpm(c))}
@@ -617,7 +604,7 @@ export function BrandCreatorsLeaderboard({
                 {/* Actions — View-as (read-only impersonation, unchanged) plus,
                     for owners/managers when NOT impersonating, a destructive
                     Remove that opens the page's confirm dialog. */}
-                <td className="whitespace-nowrap px-4 py-3 text-right">
+                <td className={`${TD} whitespace-nowrap text-right`}>
                   {/* Actions live "outside" the row-navigation: a click here
                       must run the button, never open the detail page. */}
                   <div
@@ -626,9 +613,8 @@ export function BrandCreatorsLeaderboard({
                   >
                     <ViewProfileButton href={c.publicProfileUrl ?? null} />
                     <Button
-                      variant="ghost"
+                      variant="secondary"
                       size="sm"
-                      className="border border-themed"
                       isLoading={viewingAs === c.id}
                       disabled={viewingAs !== null || removingId !== null}
                       onClick={() => onViewAs(c.id)}
@@ -640,6 +626,9 @@ export function BrandCreatorsLeaderboard({
                       <Button
                         variant="danger"
                         size="sm"
+                        // ui/Button's danger variant still carries rounded-xl
+                        // (Wave 0 did not restyle Button); radius is 0 in V2.1.
+                        className="rounded-none"
                         aria-label={`Remove ${c.name ?? "creator"}`}
                         isLoading={removingId === c.id}
                         disabled={viewingAs !== null || removingId !== null}
@@ -656,6 +645,6 @@ export function BrandCreatorsLeaderboard({
           </tbody>
         </table>
       </div>
-    </motion.div>
+    </div>
   );
 }

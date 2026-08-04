@@ -4,6 +4,8 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { PortfolioFormSchema } from "@/lib/portfolio/schema";
 import {
   usePortfolioDraft,
@@ -266,7 +268,7 @@ export function FormStepper({ edit }: FormStepperProps = {}) {
   if (!loaded) {
     return (
       <div className="flex justify-center py-20">
-        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-[var(--glass-text-dim)]" />
+        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-themed-dim" />
       </div>
     );
   }
@@ -275,28 +277,37 @@ export function FormStepper({ edit }: FormStepperProps = {}) {
 
   return (
     <div className="mx-auto max-w-xl px-6 py-12">
-      {/* Progress */}
+      {/* Progress — a readout, not a pill: hairline track, hard-edged Klein
+          fill, mono tabular figures. */}
       <div className="mb-8">
-        <div className="mb-2 flex items-center justify-between text-xs text-[var(--glass-text-dim)]">
+        <div className="mb-2 flex items-center justify-between font-mono text-micro uppercase tabular-nums text-themed-muted">
           <span>
             Step {stepIndex + 1} of {STEPS.length}
           </span>
           <span>{progress}%</span>
         </div>
-        <div className="h-1.5 overflow-hidden rounded-full bg-[var(--surface-secondary)]">
+        <div
+          className="h-1 overflow-hidden bg-[var(--surface-secondary)]"
+          role="progressbar"
+          aria-valuenow={progress}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label="Portfolio builder progress"
+        >
           <div
-            className="h-full rounded-full bg-[var(--color-primary)] transition-all"
+            className="h-full bg-[var(--color-primary)] transition-[width] duration-state ease-state"
             style={{ width: `${progress}%` }}
           />
         </div>
       </div>
 
-      <h1 className="text-2xl font-bold">{step.title}</h1>
-      <p className="mb-6 mt-1 text-sm text-[var(--glass-text-muted)]">
-        {step.subtitle}
-      </p>
+      <PageHeader
+        className="mb-6"
+        title={step.title}
+        description={step.subtitle}
+      />
 
-      <div className="rounded-2xl border border-[var(--input-border)] bg-[var(--surface)] p-6">
+      <div className="surface-card p-6">
         <StepBody
           draft={draft}
           update={update}
@@ -306,29 +317,35 @@ export function FormStepper({ edit }: FormStepperProps = {}) {
       </div>
 
       {submitError && (
-        <p className="mt-4 rounded-lg bg-[var(--color-danger)]/10 px-4 py-2.5 text-sm text-[var(--color-danger)]">
+        <p
+          role="alert"
+          className="mt-4 border-l-2 border-[var(--color-danger)] bg-[var(--surface-secondary)] px-4 py-2.5 text-body-sm text-[var(--color-danger)]"
+        >
           {submitError}
         </p>
       )}
 
       <div className="mt-6 flex items-center justify-between">
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="sm"
           onClick={goBack}
           disabled={stepIndex === 0}
-          className="flex items-center gap-1.5 rounded-lg px-4 py-2.5 text-sm font-medium text-[var(--glass-text-muted)] transition hover:text-[var(--foreground)] disabled:opacity-40"
+          allowDuringImpersonation
+          className="gap-1.5 rounded-none px-4 disabled:opacity-40"
         >
           <ChevronLeft className="h-4 w-4" /> Back
-        </button>
+        </Button>
 
         {isLast ? (
-          <button
+          <Button
             type="button"
+            size="sm"
             onClick={handleSubmit}
-            disabled={submitting}
-            className="flex items-center gap-2 rounded-lg bg-[var(--color-primary)] px-6 py-2.5 text-sm font-semibold text-[var(--color-primary-foreground)] transition hover:bg-[var(--color-primary-hover)] disabled:opacity-60"
+            isLoading={submitting}
+            className="px-6"
           >
-            {submitting && <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />}
             {editMode
               ? submitting
                 ? "Saving…"
@@ -336,15 +353,17 @@ export function FormStepper({ edit }: FormStepperProps = {}) {
               : submitting
                 ? "Submitting…"
                 : "Build my portfolio"}
-          </button>
+          </Button>
         ) : (
-          <button
+          <Button
             type="button"
+            size="sm"
             onClick={goNext}
-            className="flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-6 py-2.5 text-sm font-semibold text-[var(--color-primary-foreground)] transition hover:bg-[var(--color-primary-hover)]"
+            allowDuringImpersonation
+            className="gap-1.5 px-6"
           >
             Next <ChevronRight className="h-4 w-4" />
-          </button>
+          </Button>
         )}
       </div>
     </div>

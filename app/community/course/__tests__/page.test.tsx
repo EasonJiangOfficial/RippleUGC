@@ -63,7 +63,10 @@ describe("CourseBuilderPage", () => {
     render(<CourseBuilderPage />);
 
     expect(
-      await screen.findByText(/No courses yet — create your first one above\./),
+      // The bare "No courses yet — …" line became the shared EmptyState
+      // display surface (Ripple V2.1): headline + description. Same
+      // assertion — the empty view rendered — new markup.
+      await screen.findByText("No courses yet"),
     ).toBeTruthy();
   });
 });

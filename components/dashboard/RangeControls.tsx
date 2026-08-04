@@ -14,7 +14,17 @@
  *     (buttons additionally carry the `disabled` attribute);
  *   - `CustomRangePicker` moved verbatim (same aria-labels, classes, min/max
  *     cross-constraints).
+ *
+ * V2.1 restyle (unit 3.1): the segmented control now borrows `ui/Tabs`'
+ * exported `tabClass("segmented", …)` and its `--border-strong` frame rather
+ * than growing a third look. The primitive itself is NOT swapped in: `Tabs`
+ * hardcodes `role="tablist"`/`aria-selected`, and these are `role="group"`
+ * + `aria-pressed` toggle groups asserted as such by the creator dashboard
+ * and both leader dashboards. Inputs move onto `.glass-input`, the canonical
+ * flat field, and their labels onto the spec's micro-caps mono.
  */
+
+import { tabClass } from "@/components/ui/Tabs";
 
 export interface SegmentedTabOption<T extends string> {
   value: T;
@@ -48,7 +58,7 @@ export function SegmentedTabs<T extends string>({
     <div
       role="group"
       aria-label={ariaLabel}
-      className={`flex flex-wrap items-center gap-1 rounded-lg surface-secondary p-0.5 transition-opacity ${
+      className={`flex flex-wrap items-center divide-x divide-[var(--border-strong)] border border-[var(--border-strong)] transition-opacity ${
         disabled ? "pointer-events-none opacity-60" : ""
       }`}
     >
@@ -59,11 +69,7 @@ export function SegmentedTabs<T extends string>({
           aria-pressed={value === t.value}
           disabled={disableButtons ? disabled : undefined}
           onClick={() => onChange(t.value)}
-          className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-            value === t.value
-              ? "bg-[var(--surface)] text-themed shadow-sm"
-              : "text-themed-muted hover:text-themed"
-          }`}
+          className={tabClass("segmented", value === t.value)}
         >
           {t.label}
         </button>
@@ -88,11 +94,16 @@ export function CustomRangePicker({
   onEnd,
   disabled,
 }: CustomRangePickerProps) {
+  // `.glass-input` is the canonical flat field (raised bg, 1px load-bearing
+  // border ≥3:1, radius 0, accent focus ring) — the old rounded translucent
+  // pill hid its own edge.
   const inputCls =
-    "rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed focus:outline-none focus:ring-1 focus:ring-[var(--ring)] disabled:opacity-60";
+    "glass-input px-2 py-1 font-mono text-mono-data tabular-nums disabled:opacity-60";
+  const labelCls =
+    "flex items-center gap-1.5 font-mono text-micro uppercase text-themed-muted";
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <label className="flex items-center gap-1.5 text-xs text-themed-dim">
+      <label className={labelCls}>
         <span>From</span>
         <input
           type="date"
@@ -104,7 +115,7 @@ export function CustomRangePicker({
           className={inputCls}
         />
       </label>
-      <label className="flex items-center gap-1.5 text-xs text-themed-dim">
+      <label className={labelCls}>
         <span>To</span>
         <input
           type="date"
@@ -149,14 +160,14 @@ export function CampaignFilterSelect({
 }: CampaignFilterSelectProps) {
   if (options.length === 0) return null;
   return (
-    <label className="flex items-center gap-1.5 text-xs text-themed-dim">
+    <label className="flex items-center gap-1.5">
       <span className="sr-only">{ariaLabel}</span>
       <select
         aria-label={ariaLabel}
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
-        className="max-w-[11rem] truncate rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed focus:outline-none focus:ring-1 focus:ring-[var(--ring)] disabled:opacity-60"
+        className="glass-input max-w-[11rem] truncate px-2 py-1 text-body-sm disabled:opacity-60"
       >
         <option value="">All campaigns</option>
         {options.map((c) => (

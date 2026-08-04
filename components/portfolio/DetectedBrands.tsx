@@ -116,22 +116,24 @@ export function DetectedBrands({
   };
 
   return (
-    <div className="rounded-lg border border-[var(--input-border)] bg-[var(--surface)] p-3">
-      <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-[var(--glass-text-dim)]">
+    <div className="surface-card p-3">
+      <p className="flex items-center gap-1.5 font-mono text-micro uppercase text-themed-muted">
         <Sparkles className="h-3.5 w-3.5" /> Detected from your campaigns
       </p>
-      <p className="mt-1 text-xs text-[var(--glass-text-muted)]">
+      <p className="mt-1.5 text-body-sm text-themed-muted">
         Brands you work with on RippleUGC. Tap to add. We&apos;ll use their
         logo when one is on file; otherwise we&apos;ll ask you to upload one.
       </p>
-      <div className="mt-2 flex flex-wrap gap-2">
+      <div className="mt-2.5 flex flex-wrap gap-2">
         {remaining.map((brand) => (
           <button
             key={brand.brandUserId}
             type="button"
             disabled={disabled || copying !== null}
             onClick={() => void add(brand)}
-            className="flex items-center gap-1.5 rounded-full border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-1.5 text-xs font-medium transition hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] disabled:opacity-50"
+            /* Tag variant, not a pill: 1px border, 2px radius, transparent
+               fill (spec § Components → Status). */
+            className="flex h-6 items-center gap-1.5 rounded-[2px] border border-[var(--border-strong)] px-2 text-xs font-medium text-themed transition-colors duration-state ease-state hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] disabled:opacity-50"
           >
             {copying === brand.brandUserId ? (
               <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
@@ -140,15 +142,15 @@ export function DetectedBrands({
             )}
             {brand.name}
             {!brand.hasLogo && (
-              <span className="text-[var(--glass-text-dim)]">
-                (logo needed)
-              </span>
+              <span className="text-themed-dim">(logo needed)</span>
             )}
           </button>
         ))}
       </div>
       {copyError && (
-        <p className="mt-2 text-xs text-[var(--color-danger)]">{copyError}</p>
+        <p className="mt-2 text-body-sm text-[var(--color-danger)]">
+          {copyError}
+        </p>
       )}
     </div>
   );

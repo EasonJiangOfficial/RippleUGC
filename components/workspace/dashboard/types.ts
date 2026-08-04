@@ -1,4 +1,5 @@
 import type { LucideIcon } from "lucide-react";
+import type { StatTone } from "@/components/ui/StatCard";
 import type { WorkspacePeriod } from "@/lib/workspace/period";
 import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
 
@@ -6,6 +7,15 @@ export interface WorkspaceOverviewTile {
   label: string;
   value: string | number;
   icon: LucideIcon;
+  /** Status tint for the icon — `components/ui/StatCard`'s tone scale. */
+  tone?: StatTone;
+  /**
+   * @deprecated V2.1 — a raw Tailwind icon class (`text-emerald-500`) is how
+   * a surface ends up off-brand next to a redesigned one. Pass `tone`.
+   * Still honoured (mapped to a tone in `WorkspaceOverviewTiles`) so the two
+   * remaining `components/team/*` callers keep their tint until unit 4.1
+   * switches them; delete the map and this field together after that.
+   */
   colorClass?: string;
 }
 
@@ -32,6 +42,14 @@ export interface WorkspacePersonRow {
 export interface WorkspaceQueueBar {
   label: string;
   count: number;
+  /**
+   * @deprecated V2.1 — the wire still carries it (the editor/VA dashboard
+   * routes), but `WorkspaceQueueBars` no longer paints it: segments are decorative
+   * categories, so they take the themed Klein data-viz ramp (`--chart-N`)
+   * instead of hardcoded Tailwind hues. Two of those hues (`bg-indigo-500`,
+   * from `lib/editor/queue.ts`) were being purged anyway — Tailwind only
+   * scans `app/**` and `components/**`, so they painted nothing at all.
+   */
   colorClass?: string;
 }
 

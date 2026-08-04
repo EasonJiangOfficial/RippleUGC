@@ -1,30 +1,49 @@
+/* ── Ripple V2.1 · Signal · Grid · Klein ───────────────────────────────────
+   The driver.js popover is the surface a user reads at EVERY step of the
+   brand tour, so it is the loudest advertisement for whichever design
+   language it wears. It is a display surface: the `--loud` instrument fill
+   (#0C1428, the same in both themes — an instrument screen does not change
+   with the room lights), radius 0, hairline frame, no blur. Values are
+   literal rather than `var(--…)` because driver.js appends the popover to
+   <body>, outside any themed subtree, and the file is loaded by the tour
+   alone (single importer: app/onboarding/brand/page.tsx).
+   Measured on #0C1428: #E6E8EE 14.95:1 · #A3AABF 7.90:1 · white on the
+   Klein fill 10.69:1, with the lifted-Klein border defining its shape. */
 .tutorial-popover {
-  background: rgba(9, 9, 11, 0.95) !important;
-  backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.1) !important;
-  border-radius: 12px !important;
-  color: white !important;
+  background: #0c1428 !important;
+  border: 1px solid rgba(230, 232, 238, 0.16) !important;
+  border-radius: 0 !important;
+  color: #e6e8ee !important;
 }
 
 .tutorial-popover .driver-popover-title {
-  font-size: 16px;
+  font-size: 18px;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
   font-weight: 600;
 }
 
 .tutorial-popover .driver-popover-description {
-  color: rgba(255, 255, 255, 0.7);
+  color: #a3aabf;
   font-size: 14px;
+  line-height: 1.55;
 }
 
 .tutorial-popover .driver-popover-progress-text {
-  color: rgba(255, 255, 255, 0.4);
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #a3aabf;
 }
 
+/* Primary: the Klein fill + white label. On the display fill the fill itself
+   is only 1.86:1, so the lifted-Klein border is what defines the button. */
 .tutorial-popover button {
-  background: #2563eb !important;
-  color: white !important;
-  border: none !important;
-  border-radius: 8px !important;
+  background: #002fa7 !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(124, 150, 255, 0.45) !important;
+  border-radius: 0 !important;
   padding: 6px 16px !important;
   font-weight: 500 !important;
   /* driver.js ships `text-shadow: 1px 1px 0 #fff` on popover buttons (built
@@ -33,8 +52,11 @@
   text-shadow: none !important;
 }
 
+/* Secondary: outline only — one primary per view. */
 .tutorial-popover button.driver-popover-prev-btn {
-  background: rgba(255, 255, 255, 0.1) !important;
+  background: transparent !important;
+  color: #e6e8ee !important;
+  border: 1px solid rgba(230, 232, 238, 0.42) !important;
 }
 
 /* ─── "Skip for now" controls ──────────────────────────────────────────────
@@ -43,7 +65,16 @@
    `.tutorial-popover button` primary styling above. */
 .tutorial-popover button.tutorial-skip-btn {
   background: transparent !important;
-  color: rgba(255, 255, 255, 0.55) !important;
+  /* driver.js sizes its own footer buttons but not an injected one, so this
+     control inherited the popover's 16px body size and wrapped to two lines,
+     making the escape hatch the loudest thing in the footer. Match the
+     nav buttons and keep it on one line. */
+  font-size: 13px !important;
+  line-height: 1.5 !important;
+  white-space: nowrap !important;
+  /* #A3AABF is 7.90:1 on the display fill; the old rgba(255,255,255,0.55)
+     composited to ~4.4:1 — under the 4.5:1 body floor. */
+  color: #a3aabf !important;
   border: none !important;
   padding: 6px 10px !important;
   font-weight: 400 !important;
@@ -53,8 +84,8 @@
 
 .tutorial-popover button.tutorial-skip-btn:hover,
 .tutorial-popover button.tutorial-skip-btn:focus {
-  color: #ffffff !important;
-  background: rgba(255, 255, 255, 0.08) !important;
+  color: #e6e8ee !important;
+  background: rgba(230, 232, 238, 0.08) !important;
 }
 
 /* While a driver.js step is active, driver's stylesheet disables pointer

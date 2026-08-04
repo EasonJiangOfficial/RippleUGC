@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Card } from "@/components/shadcn/card";
 
 // ─── Types (shared across admin tabs) ───────────────────────────────────────
 
@@ -258,67 +257,17 @@ export function AnimatedNumber({ value }: { value: number }) {
 }
 
 // ─── Stat Card ──────────────────────────────────────────────────────────────
-
-/**
- * StatCard — editorial metric tile (admin "clean editorial / mono" system).
- *
- * Flat bordered card (no glass, no gradient), a mono-tracked uppercase label,
- * and the number set LARGE in a monospace face with tabular figures — reads
- * like a printed data sheet, not an AI candy-card. The neutral surface is the
- * default; `color` is used ONLY for a meaningful status tint on the icon
- * (red / amber / green), never as decorative per-card accent — a grid of these
- * stays a quiet, intentional row.
- */
-
-export type StatCardColor =
-  | "primary"
-  | "secondary"
-  | "blue"
-  | "green"
-  | "amber"
-  | "red"
-  | "violet"
-  | "cyan";
-
-// Only true status colors tint the icon; everything else is neutral ink.
-const STATUS_ICON: Partial<Record<StatCardColor, string>> = {
-  red: "text-red-500",
-  amber: "text-amber-500",
-  green: "text-emerald-500",
-};
-
-export function StatCard({
-  label,
-  value,
-  icon: Icon,
-  color = "primary",
-  suffix,
-}: {
-  label: string;
-  value: number | string;
-  icon: React.ComponentType<React.SVGProps<SVGSVGElement>>;
-  color?: StatCardColor;
-  suffix?: string;
-}) {
-  return (
-    <Card className="flex flex-col gap-3.5 p-5">
-      <div className="flex items-center justify-between">
-        <span className="font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-themed-muted">
-          {label}
-        </span>
-        <Icon className={`h-4 w-4 ${STATUS_ICON[color] ?? "text-themed-dim"}`} aria-hidden />
-      </div>
-      <p className="font-mono text-[28px] font-semibold leading-none tabular-nums tracking-tight text-themed">
-        {value}
-        {suffix && (
-          <span className="ml-1.5 font-sans text-sm font-normal text-themed-muted">
-            {suffix}
-          </span>
-        )}
-      </p>
-    </Card>
-  );
-}
+//
+// RETIRED (redesign plan unit 6.1). Admin's own StatCard was one of the four
+// hand-rolled metric tiles `components/ui/StatCard` was generalised FROM — its
+// micro-caps label, opposite icon and large mono figure ARE that primitive's
+// default `layout="stack"`. Every admin call site now imports
+// `@/components/ui/StatCard` and passes `tone` ("danger" / "warn" / "ok")
+// where it used to pass the decorative `color`. There is one StatCard again;
+// do not re-add a local one.
+//
+// `suffix` did not survive and had ZERO call sites when it was dropped — the
+// primitive's `value` takes a ReactNode, which covers it if it ever returns.
 
 // ─── Setting Field ──────────────────────────────────────────────────────────
 

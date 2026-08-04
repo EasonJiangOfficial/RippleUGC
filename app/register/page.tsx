@@ -8,21 +8,24 @@ import {
   AuthShell,
   AuthCard,
   AuthDivider,
+  AuthError,
+  AuthHeading,
+  CodeInput,
   GoogleAuthButton,
+  AUTH_ALT_LINK_CLASS,
+  AUTH_LINK_CLASS,
 } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { AlertCircle, ShieldCheck } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { stashPendingInviteToken } from "@/lib/invites/pending-invite-storage";
 import { safeInternalPath } from "@/lib/safe-redirect";
 
 /**
- * Auth-card redesign: heading above a white AuthCard on the near-white
- * (#F9FAFB) panel — Google first, "or continue with", labeled fields, footer
- * strip. ALL auth behavior below (register POST, email verification step,
- * resend cooldown, auto sign-in after verify, callbackUrl handling, error +
- * loading states, links) is unchanged from the previous layout.
+ * Creator sign-up, on the shared V2.1 auth chrome (AuthShell + AuthCard +
+ * AuthHeading + AuthError + CodeInput). ALL auth behavior below (register POST,
+ * email verification step, resend cooldown, auto sign-in after verify,
+ * callbackUrl handling, error + loading states, links) is unchanged.
  */
 export default function RegisterPage() {
   const router = useRouter();
@@ -194,25 +197,19 @@ export default function RegisterPage() {
             initial={{ opacity: 0, x: -20 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: -20 }}
-            transition={{ duration: 0.25 }}
+            transition={{ duration: 0.2 }}
           >
-            <div className="mb-5 text-center">
-              <h1 className="text-2xl font-bold tracking-tight text-themed">
-                Create your account
-              </h1>
-              <p className="mt-1.5 text-sm text-themed-muted">
-                Start automating your social drops today
-              </p>
-            </div>
+            <AuthHeading
+              eyebrow="Creator sign-up"
+              title="Create your account"
+              description="Start automating your social drops today"
+            />
 
             <AuthCard
               footer={
                 <>
                   Already have an account?{" "}
-                  <Link
-                    href="/login"
-                    className="font-medium text-blue-500 transition-colors hover:text-blue-400"
-                  >
+                  <Link href="/login" className={AUTH_LINK_CLASS}>
                     Sign in
                   </Link>
                 </>
@@ -236,13 +233,7 @@ export default function RegisterPage() {
 
               <form onSubmit={handleRegister} className="space-y-4">
                 {emailTaken && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="flex items-center gap-2 rounded-xl border border-yellow-500/20 bg-yellow-500/10 p-2.5 text-sm text-yellow-500"
-                    data-testid="existing-email-bridge"
-                  >
-                    <AlertCircle size={16} />
+                  <AuthError tone="warn" testId="existing-email-bridge">
                     {/*
                       Anti-enumeration (feature #60): DELIBERATELY uniform,
                       non-confirmatory copy. It must NOT confirm the account
@@ -261,23 +252,14 @@ export default function RegisterPage() {
                       This email may already have an account.{" "}
                       <Link
                         href="/login?callbackUrl=%2Fenable-creator"
-                        className="font-medium underline transition-colors hover:text-yellow-400"
+                        className="font-medium underline underline-offset-4"
                       >
                         Sign in to continue
                       </Link>
                     </p>
-                  </motion.div>
+                  </AuthError>
                 )}
-                {error && !emailTaken && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-2.5 text-sm text-red-400"
-                  >
-                    <AlertCircle size={16} />
-                    <p>{error}</p>
-                  </motion.div>
-                )}
+                {error && !emailTaken && <AuthError>{error}</AuthError>}
 
                 <Input
                   label="Full Name"
@@ -314,7 +296,7 @@ export default function RegisterPage() {
                 <Button
                   type="submit"
                   variant="primary"
-                  className="h-11 w-full text-sm"
+                  className="h-11 w-full text-body"
                   isLoading={isLoading}
                 >
                   Continue
@@ -322,8 +304,8 @@ export default function RegisterPage() {
               </form>
             </AuthCard>
 
-            <div className="mt-4 text-center text-xs text-themed-dim">
-              <Link href="/register/brand" className="transition-colors hover:text-themed-muted">
+            <div className="mt-6 text-center">
+              <Link href="/register/brand" className={AUTH_ALT_LINK_CLASS}>
                 Want a managed brand account? Talk to sales
               </Link>
             </div>
@@ -334,56 +316,36 @@ export default function RegisterPage() {
             initial={{ opacity: 0, x: 20 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: 20 }}
-            transition={{ duration: 0.25 }}
+            transition={{ duration: 0.2 }}
           >
-            <div className="mb-5 text-center">
-              <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/20 bg-blue-500/10">
-                <ShieldCheck size={20} className="text-blue-400" />
-              </div>
-              <h1 className="mb-1 text-2xl font-bold tracking-tight text-themed">
-                Verify Email
-              </h1>
-              <p className="text-sm text-themed-muted">
-                We sent a 6-digit code to{" "}
-                <span className="font-medium text-themed">{email}</span>
-              </p>
-            </div>
+            <AuthHeading
+              eyebrow="Almost there"
+              title="Verify Email"
+              description={
+                <>
+                  We sent a 6-digit code to{" "}
+                  <span className="font-mono text-body-sm text-themed">{email}</span>
+                </>
+              }
+            />
 
             <AuthCard>
-              <form onSubmit={handleVerify} className="space-y-3">
-                {error && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-2.5 text-sm text-red-400"
-                  >
-                    <AlertCircle size={16} />
-                    <p>{error}</p>
-                  </motion.div>
-                )}
+              <form onSubmit={handleVerify} className="space-y-4">
+                {error && <AuthError>{error}</AuthError>}
 
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  placeholder="000000"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                  required
-                  className="h-12 w-full rounded-lg border border-themed bg-black/5 text-center text-xl font-bold tracking-[0.25em] text-themed placeholder:text-themed-dim focus:border-white/30 focus:outline-none focus:ring-1 focus:ring-white/30 dark:bg-white/5 sm:text-2xl sm:tracking-[0.4em]"
-                />
+                <CodeInput label="6-digit code" value={code} onChange={setCode} />
 
                 <Button
                   type="submit"
                   variant="primary"
-                  className="h-11 w-full text-sm"
+                  className="h-11 w-full text-body"
                   isLoading={isLoading}
                 >
                   Verify & Sign In
                 </Button>
               </form>
 
-              <div className="mt-4 space-y-1.5 text-center text-sm text-themed-dim">
+              <div className="mt-5 space-y-1.5 text-center text-body-sm text-themed-dim">
                 {resendNotice && (
                   <p className="text-themed-muted">{resendNotice}</p>
                 )}
@@ -393,7 +355,7 @@ export default function RegisterPage() {
                     type="button"
                     onClick={handleResend}
                     disabled={resendCooldown > 0 || isResending}
-                    className="font-medium text-blue-500 transition-colors hover:text-blue-400 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-blue-500"
+                    className={`${AUTH_LINK_CLASS} disabled:cursor-not-allowed disabled:no-underline disabled:opacity-50`}
                   >
                     {resendCooldown > 0
                       ? `Resend code (${resendCooldown}s)`
@@ -403,7 +365,7 @@ export default function RegisterPage() {
                   <button
                     type="button"
                     onClick={() => setStep("register")}
-                    className="font-medium text-blue-500 transition-colors hover:text-blue-400"
+                    className={AUTH_LINK_CLASS}
                   >
                     Go back
                   </button>

@@ -113,21 +113,25 @@ export function AssetUploader({
 
   return (
     <div>
-      <label className="mb-2 block text-sm font-medium">{label}</label>
+      {label && (
+        <label className="mb-2 block text-sm font-medium text-themed">
+          {label}
+        </label>
+      )}
       <div className="flex flex-wrap gap-3">
         {value.map((asset, idx) => (
           <div
             key={asset.storagePath}
-            className="relative h-24 w-24 overflow-hidden rounded-lg border border-[var(--input-border)] bg-[var(--surface-secondary)]"
+            className="relative h-24 w-24 overflow-hidden border border-[var(--border-strong)] bg-[var(--surface-secondary)]"
           >
-            <div className="flex h-full w-full items-center justify-center text-xs text-[var(--glass-text-dim)]">
+            <div className="flex h-full w-full items-center justify-center break-all px-1 text-center font-mono text-mono-data text-themed-dim">
               {asset.storagePath.split("/").pop()?.slice(0, 10)}
             </div>
             <button
               type="button"
               onClick={() => remove(idx)}
               aria-label={`Remove ${noun}`}
-              className="absolute right-1 top-1 rounded-full bg-black/60 p-1 text-white hover:bg-black/80"
+              className="absolute right-1 top-1 rounded-full bg-[var(--loud)] p-1 text-[var(--loud-text)] transition-colors duration-state ease-state hover:bg-[var(--color-danger)]"
             >
               <X className="h-3 w-3" />
             </button>
@@ -138,14 +142,16 @@ export function AssetUploader({
           <button
             type="button"
             onClick={() => inputRef.current?.click()}
-            className="flex h-24 w-24 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-[var(--input-border)] bg-[var(--surface)] text-[var(--glass-text-muted)] transition hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"
+            className="flex h-24 w-24 flex-col items-center justify-center gap-1 border border-dashed border-[var(--border-strong)] bg-[var(--surface)] text-themed-muted transition-colors duration-state ease-state hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"
           >
             {uploading > 0 ? (
               <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={20} />
             ) : (
               <Upload className="h-5 w-5" />
             )}
-            <span className="text-xs">{single ? "Upload" : "Add"}</span>
+            <span className="font-mono text-micro uppercase">
+              {single ? "Upload" : "Add"}
+            </span>
           </button>
         )}
       </div>
@@ -162,9 +168,14 @@ export function AssetUploader({
         }}
       />
 
-      {error && <p className="mt-2 text-sm text-[var(--color-danger)]">{error}</p>}
-      <p className="mt-1.5 text-xs text-[var(--glass-text-dim)]">
-        {value.length}/{max} · {hint}
+      {error && (
+        <p className="mt-2 text-body-sm text-[var(--color-danger)]">{error}</p>
+      )}
+      <p className="mt-1.5 text-body-sm text-themed-dim">
+        <span className="font-mono tabular-nums">
+          {value.length}/{max}
+        </span>{" "}
+        · {hint}
       </p>
     </div>
   );

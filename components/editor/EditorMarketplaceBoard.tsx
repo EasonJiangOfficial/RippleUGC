@@ -39,6 +39,20 @@
  * `RippleLoader`. Note the guard is a TEXTUAL scan of source files, so the
  * banned class name must not appear even inside a comment — which is why this
  * paragraph describes it rather than quoting it.
+ *
+ * ═══ V2.1 (Signal · Grid · Klein) ══════════════════════════════════════════
+ * This file carried the largest off-brand colour surface in the editor tree —
+ * amber, rose, emerald, violet, blue and zinc pills, all `rounded-full`, none
+ * of them a token. Every one is now a STATUS TOKEN rendered typographically:
+ * a square-edged tag with a 1px current-colour border and a transparent fill,
+ * or a 7px square dot plus a micro-caps mono label. Deadlines are figures, so
+ * they are mono and tabular. Radius is 0 (`--radius`) throughout — the pills
+ * are gone, and depth is the hairline, never a shadow.
+ *
+ * `LAPSE_META` used to pack four Tailwind classes into one `tone` string that
+ * the row then re-parsed with `.split(" ")[0]` to recover a border colour.
+ * That is now two named fields, so the row edge and the tag colour are
+ * declared rather than reconstructed.
  */
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
@@ -58,8 +72,24 @@ import {
   UserX,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { cn } from "@/lib/utils";
+
+/**
+ * Tag: 1px current-colour border, 2px radius, transparent fill, mono caps.
+ *
+ * ⚠️ NO `shrink-0`, and `max-w-full` on purpose. These tags live in
+ * `flex-wrap justify-between` rows next to a `min-w-0` heading, and several of
+ * their labels are full sentences ("Past due — this returns to the pool",
+ * "Dropped — claimed, never delivered"). With `shrink-0` the tag held its
+ * max-content width and ran straight off the right edge of the card at 390px —
+ * the page did not scroll sideways, the label was simply cut in half. Letting
+ * it shrink makes it wrap inside its own border instead.
+ */
+const TAG =
+  "inline-flex max-w-full items-center gap-1.5 rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // WIRE TYPES — the JSON shape GET /api/editor/requests returns
@@ -137,21 +167,35 @@ const LAPSE_META: Record<
   string,
   {
     label: string;
-    tone: string;
+    /** Tag + icon colour. */
+    text: string;
+    /** The row's 2px status edge — declared, not parsed back out of `text`.
+     *  ⚠️ It MUST be an inset box-shadow, not a `border-l-2`: `.surface-card`
+     *  sets the `border` SHORTHAND and lives in the same `@layer utilities` as
+     *  Tailwind's border utilities, later in source order, so it overwrites any
+     *  `border-l-*` a caller adds. Measured: a `border-l-2` row computes
+     *  `border-left: 1px solid rgba(27,42,74,0.14)` — the status edge silently
+     *  does not paint. The inset edge is the spec's own idiom anyway (§ Tables:
+     *  "selection = sel tint + `inset 2px 0 0` accent edge"). */
+    edge: string;
     icon: typeof Clock;
     note: (r: EditorRequestDto) => string;
   }
 > = {
+  // warn — Day #8A5A00 5.43:1, Night #E2C14B 11.34:1.
   CLAIM_TIMEOUT: {
     label: "Expired — nobody claimed it",
-    tone: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+    text: "text-[var(--color-warning)]",
+    edge: "shadow-[inset_2px_0_0_var(--color-warning)]",
     icon: Hourglass,
     note: () =>
       "This sat in the pool until its claim window ran out. No editor took it, and the creator was refunded.",
   },
+  // danger — Day #BE123C 5.76:1, Night #F26D7E 6.89:1.
   DELIVERY_TIMEOUT: {
     label: "Dropped — claimed, never delivered",
-    tone: "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300",
+    text: "text-[var(--color-danger)]",
+    edge: "shadow-[inset_2px_0_0_var(--color-danger)]",
     icon: UserX,
     note: (r) =>
       r.mine
@@ -162,7 +206,8 @@ const LAPSE_META: Record<
 
 const FALLBACK_LAPSE = {
   label: "Cancelled",
-  tone: "border-zinc-500/30 bg-zinc-500/10 text-zinc-600 dark:text-zinc-300",
+  text: "text-themed-dim",
+  edge: "shadow-[inset_2px_0_0_var(--border-strong)]",
   icon: AlertTriangle,
   note: () => "This request was cancelled.",
 };
@@ -248,26 +293,18 @@ export function EditorMarketplaceBoard({
       data-testid="editor-marketplace"
       className="mx-auto flex w-full max-w-4xl flex-col gap-6 p-4 sm:p-6"
     >
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-semibold text-[var(--foreground)]">
-            Editing marketplace
-          </h1>
-          <p className="mt-1 max-w-xl text-sm text-[var(--muted-foreground)]">
-            Every request here is open to all editors in your scope. The first
-            editor to claim a job owns it — then upload the finished cut here to
-            deliver it.
-          </p>
-        </div>
-        {scope && <ScopeBadge scope={scope} />}
-      </header>
+      <PageHeader
+        title="Editing marketplace"
+        description="Every request here is open to all editors in your scope. The first editor to claim a job owns it — then upload the finished cut here to deliver it."
+        actions={scope ? <ScopeBadge scope={scope} /> : undefined}
+      />
 
       {loadError && (
         <div
           data-testid="editor-marketplace-error"
-          className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-300"
+          className="flex items-start gap-2 border border-[var(--color-danger)] px-4 py-3 text-body-sm text-[var(--color-danger)]"
         >
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>{loadError}</span>
         </div>
       )}
@@ -280,12 +317,22 @@ export function EditorMarketplaceBoard({
         <InactiveScopeCard />
       ) : (
         <>
+          {/* The pool's empty state is this page's ONE poster moment (the
+              near-black display surface). "You have not claimed anything" is
+              deliberately NOT one — it is a normal working status for an editor
+              between jobs, and stacking two display panels would spend the
+              poster twice on the same screen. */}
           <Section
             testId="editor-marketplace-available"
             title="Open jobs"
             count={available.length}
             emptyIcon={Inbox}
-            emptyText="No open jobs right now. New requests appear here the moment a creator sends one."
+            // Same sentence as before, split across the display headline and
+            // its shielded body plate — the surface changed, the words did not,
+            // so the "an empty pool explains itself" test still reads it.
+            emptyTitle="No open jobs right now"
+            emptyText="New requests appear here the moment a creator sends one — and the first editor to claim one owns it."
+            emptyIsPoster
           >
             {available.map((r) => (
               <PoolRow
@@ -359,31 +406,30 @@ export function EditorMarketplaceBoard({
 function ScopeBadge({ scope }: { scope: EditorScopeDto }) {
   if (!scope.active) {
     return (
-      <span
-        data-testid="editor-scope-badge"
-        className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-zinc-500/30 bg-zinc-500/10 px-3 py-1 text-xs font-medium text-zinc-600 dark:text-zinc-300"
-      >
-        <ShieldAlert className="h-3.5 w-3.5" /> No marketplace access
+      <span data-testid="editor-scope-badge" className={cn(TAG, "text-themed-dim")}>
+        <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" /> No marketplace access
       </span>
     );
   }
   return (
+    // Global scope is the ok token, brand scope is Klein: a scope is a FACT
+    // about where you can work, so it stays typographic in both cases.
     <span
       data-testid="editor-scope-badge"
       className={cn(
-        "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium",
+        TAG,
         scope.globalScope
-          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-          : "border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300",
+          ? "text-[var(--color-success)]"
+          : "text-[var(--color-primary)]",
       )}
     >
       {scope.globalScope ? (
         <>
-          <Globe className="h-3.5 w-3.5" /> Editing for all of Ripple
+          <Globe className="h-3.5 w-3.5" aria-hidden="true" /> Editing for all of Ripple
         </>
       ) : (
         <>
-          <Layers className="h-3.5 w-3.5" /> Editing for your brand
+          <Layers className="h-3.5 w-3.5" aria-hidden="true" /> Editing for your brand
         </>
       )}
     </span>
@@ -394,15 +440,18 @@ function InactiveScopeCard() {
   return (
     <div
       data-testid="editor-marketplace-inactive"
-      className="surface-card flex flex-col gap-2 rounded-2xl p-6"
+      className="surface-card flex flex-col gap-2 p-6 shadow-[inset_2px_0_0_var(--color-warning)]"
     >
-      <div className="flex items-center gap-2 text-[var(--foreground)]">
-        <ShieldAlert className="h-5 w-5 text-amber-500" />
-        <h2 className="text-base font-semibold">
+      <div className="flex items-center gap-2 text-themed">
+        <ShieldAlert
+          className="h-5 w-5 shrink-0 text-[var(--color-warning)]"
+          aria-hidden="true"
+        />
+        <h2 className="text-heading-3">
           You are not in the editing marketplace yet
         </h2>
       </div>
-      <p className="text-sm text-[var(--muted-foreground)]">
+      <p className="max-w-2xl text-body-sm text-themed-muted">
         Marketplace access is granted by a Ripple admin, not requested from here.
         Your existing per-creator editing work is unaffected — only the shared
         request pool is gated.
@@ -418,6 +467,8 @@ function Section({
   count,
   emptyIcon: EmptyIcon,
   emptyText,
+  emptyTitle,
+  emptyIsPoster = false,
   children,
 }: {
   testId: string;
@@ -426,23 +477,37 @@ function Section({
   count: number;
   emptyIcon: typeof Inbox;
   emptyText: string;
+  /** Headline for the poster empty state. Defaults to the section title, which
+   *  only reads correctly when the title is already a negation. */
+  emptyTitle?: string;
+  /** Render the empty state as the display surface rather than a quiet card.
+   *  At most ONE section per page may set this — see the call site. */
+  emptyIsPoster?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <section data-testid={testId} className="flex flex-col gap-3">
       <div>
-        <h2 className="text-sm font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-          {title} ({count})
+        <h2 className="font-mono text-micro uppercase text-themed-muted">
+          {title} <span className="tabular-nums">({count})</span>
         </h2>
         {subtitle && (
-          <p className="mt-1 text-xs text-[var(--muted-foreground)]">{subtitle}</p>
+          <p className="mt-1.5 max-w-2xl text-body-sm text-themed-muted">{subtitle}</p>
         )}
       </div>
       {count === 0 && emptyText ? (
-        <div className="surface-card flex items-center gap-3 rounded-2xl p-5 text-sm text-[var(--muted-foreground)]">
-          <EmptyIcon className="h-5 w-5 shrink-0" />
-          <span>{emptyText}</span>
-        </div>
+        emptyIsPoster ? (
+          <EmptyState
+            icon={EmptyIcon}
+            title={emptyTitle ?? title}
+            description={emptyText}
+          />
+        ) : (
+          <div className="surface-card flex items-center gap-3 p-5 text-body-sm text-themed-muted">
+            <EmptyIcon className="h-5 w-5 shrink-0" aria-hidden="true" />
+            <span>{emptyText}</span>
+          </div>
+        )
       ) : (
         children
       )}
@@ -462,10 +527,7 @@ function RowShell({
   return (
     <div
       data-testid={testId}
-      className={cn(
-        "surface-card flex flex-col gap-3 rounded-2xl p-4 sm:p-5",
-        className,
-      )}
+      className={cn("surface-card flex flex-col gap-3 p-4 sm:p-5", className)}
     >
       {children}
     </div>
@@ -475,10 +537,10 @@ function RowShell({
 function RequestHeading({ request }: { request: EditorRequestDto }) {
   return (
     <div className="min-w-0">
-      <p className="truncate text-sm font-semibold text-[var(--foreground)]">
+      <p className="truncate text-body-sm font-medium text-themed">
         {request.title || request.caption || "Untitled edit request"}
       </p>
-      <p className="mt-0.5 truncate text-xs text-[var(--muted-foreground)]">
+      <p className="mt-1 truncate text-body-sm text-themed-muted">
         {request.creatorName ?? "A Ripple creator"}
         {request.assetCount > 0
           ? ` · ${request.assetCount} ingredient${request.assetCount === 1 ? "" : "s"}`
@@ -509,16 +571,17 @@ function ReferenceLink({ request }: { request: EditorRequestDto }) {
       target="_blank"
       rel="noreferrer"
       data-testid="editor-request-reference"
-      className="inline-flex items-center gap-1 text-xs font-medium text-[var(--color-primary)] hover:underline"
+      className="inline-flex items-center gap-1.5 text-body-sm font-medium text-[var(--color-primary)] hover:underline"
     >
-      <ExternalLink className="h-3.5 w-3.5" /> Reference video
+      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" /> Reference video
     </a>
   ) : (
     <span
       data-testid="editor-request-reference"
-      className="inline-flex items-center gap-1 text-xs text-[var(--muted-foreground)]"
+      className="inline-flex items-center gap-1.5 text-body-sm text-themed-muted"
     >
-      <Paperclip className="h-3.5 w-3.5" /> Reference: {request.referenceVideoId}
+      <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />
+      Reference: <span className="font-mono">{request.referenceVideoId}</span>
     </span>
   );
 }
@@ -572,16 +635,19 @@ function PoolRow({
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <ReferenceLink request={request} />
+        {/* A countdown is a figure: mono, tabular. Under four hours it takes
+            the warn token (Day #8A5A00 5.43:1 / Night #E2C14B 11.34:1) — the
+            colour is the alarm, the shape never changes. */}
         <span
           data-testid="editor-claim-deadline"
           className={cn(
-            "inline-flex items-center gap-1 text-xs",
+            "inline-flex items-center gap-1.5 font-mono text-micro uppercase tabular-nums",
             remaining !== null && remaining < 4 * 3600_000
-              ? "font-medium text-amber-600 dark:text-amber-300"
-              : "text-[var(--muted-foreground)]",
+              ? "text-[var(--color-warning)]"
+              : "text-themed-muted",
           )}
         >
-          <Clock className="h-3.5 w-3.5" />
+          <Clock className="h-3.5 w-3.5" aria-hidden="true" />
           {remaining === null
             ? "Claim window unknown"
             : remaining <= 0
@@ -591,16 +657,16 @@ function PoolRow({
         {request.reclaimCount > 0 && (
           <span
             data-testid="editor-reoffered-badge"
-            className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-xs font-medium text-rose-700 dark:text-rose-300"
+            className={cn(TAG, "text-[var(--color-danger)]")}
           >
-            <RotateCcw className="h-3 w-3" /> Back in the pool — a previous editor
-            didn&apos;t deliver
+            <RotateCcw className="h-3 w-3 shrink-0" aria-hidden="true" /> Back in the
+            pool — a previous editor didn&apos;t deliver
           </span>
         )}
       </div>
 
       {request.notes && (
-        <p className="line-clamp-3 whitespace-pre-wrap rounded-lg bg-[var(--muted)]/40 px-3 py-2 text-xs text-[var(--muted-foreground)]">
+        <p className="surface-secondary line-clamp-3 whitespace-pre-wrap px-3 py-2 text-body-sm text-themed-muted">
           {request.notes}
         </p>
       )}
@@ -609,9 +675,10 @@ function PoolRow({
       {state.lost && (
         <p
           data-testid="editor-claim-lost"
-          className="inline-flex items-center gap-1.5 text-xs text-[var(--muted-foreground)]"
+          className="inline-flex items-center gap-1.5 text-body-sm text-themed-muted"
         >
-          <Inbox className="h-3.5 w-3.5" /> Another editor claimed this one first.
+          <Inbox className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Another editor
+          claimed this one first.
         </p>
       )}
       {state.error && <RowError message={state.error} />}
@@ -645,16 +712,18 @@ function ClaimedRow({
     <RowShell testId="editor-claimed-row">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <RequestHeading request={request} />
+        {/* The delivery clock was a violet pill, the only violet in the app and
+            not a token at all. It is now the same typographic status as the
+            claim clock: Klein while it runs, danger once it is past due. */}
         <span
           data-testid="editor-delivery-deadline"
           className={cn(
-            "inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium",
-            overdue
-              ? "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300"
-              : "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300",
+            TAG,
+            "tabular-nums",
+            overdue ? "text-[var(--color-danger)]" : "text-[var(--color-primary)]",
           )}
         >
-          <Clock className="h-3.5 w-3.5" />
+          <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           {remaining === null
             ? "In progress"
             : overdue
@@ -668,26 +737,28 @@ function ClaimedRow({
       {state.done ? (
         <p
           data-testid="editor-deliver-done"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-300"
+          className="inline-flex items-center gap-1.5 text-body-sm font-medium text-[var(--color-success)]"
         >
-          <CheckCircle2 className="h-4 w-4" /> Delivered. The creator has been
-          notified.
+          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" /> Delivered.
+          The creator has been notified.
         </p>
       ) : (
         <div
           data-testid="editor-deliver-form"
-          className="flex flex-col gap-2 rounded-xl border border-[var(--border)] p-3"
+          className="flex flex-col gap-2 border border-[var(--hairline)] p-3"
         >
-          <label className="text-xs font-medium text-[var(--foreground)]">
+          <label className="font-mono text-micro uppercase text-themed-muted">
             Deliver the finished cut
           </label>
+          {/* The file button is a hard-edged secondary control, not a filled
+              chip: 1px load-bearing border (3.4:1+), radius 0, no fill. */}
           <input
             ref={inputRef}
             type="file"
             accept="video/*"
             data-testid="editor-deliver-file"
             onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            className="block w-full text-xs text-[var(--muted-foreground)] file:mr-3 file:rounded-lg file:border-0 file:bg-[var(--muted)] file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-[var(--foreground)]"
+            className="block w-full text-body-sm text-themed-muted file:mr-3 file:rounded-none file:border file:border-[var(--border-strong)] file:bg-transparent file:px-3 file:py-1.5 file:text-body-sm file:font-medium file:text-themed"
           />
           <textarea
             rows={2}
@@ -695,7 +766,7 @@ function ClaimedRow({
             onChange={(e) => setNote(e.target.value)}
             placeholder="Optional note for the creator (versions, hook choices…)"
             data-testid="editor-deliver-note"
-            className="w-full resize-none rounded-lg border border-[var(--border)] bg-transparent px-3 py-2 text-xs text-[var(--foreground)] placeholder:text-[var(--muted-foreground)]"
+            className="glass-input w-full resize-none px-3 py-2 text-body-sm"
           />
           <div className="flex items-center justify-end">
             <Button
@@ -737,16 +808,16 @@ function DeliveredRow({ request }: { request: EditorRequestDto }) {
     <RowShell testId="editor-delivered-row">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <RequestHeading request={request} />
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-          <CheckCircle2 className="h-3.5 w-3.5" />
+        <span className={cn(TAG, "tabular-nums text-[var(--color-success)]")}>
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           {request.deliveredAt
             ? `Delivered ${shortDate(request.deliveredAt)}`
             : "Delivered"}
         </span>
       </div>
       {request.deliveryNote && (
-        <p className="whitespace-pre-wrap text-xs text-[var(--muted-foreground)]">
-          <span className="font-medium text-[var(--foreground)]">Your note: </span>
+        <p className="whitespace-pre-wrap text-body-sm text-themed-muted">
+          <span className="font-mono text-micro uppercase text-themed">Your note: </span>
           {request.deliveryNote}
         </p>
       )}
@@ -766,35 +837,29 @@ function LapsedRow({ request }: { request: EditorRequestDto }) {
     (request.cancelReason && LAPSE_META[request.cancelReason]) || FALLBACK_LAPSE;
   const Icon = meta.icon;
   return (
-    <RowShell
-      testId="editor-lapsed-row"
-      className={cn("border", meta.tone.split(" ")[0])}
-    >
+    // The 2px inset edge is what a lapsed row wears instead of a tinted fill —
+    // depth is structural in V2.1, and a wash behind body copy costs contrast.
+    <RowShell testId="editor-lapsed-row" className={meta.edge}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <RequestHeading request={request} />
         <span
           data-testid="editor-lapse-badge"
           data-lapse-reason={request.cancelReason ?? "UNKNOWN"}
-          className={cn(
-            "inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium",
-            meta.tone,
-          )}
+          className={cn(TAG, meta.text)}
         >
-          <Icon className="h-3.5 w-3.5" /> {meta.label}
+          <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> {meta.label}
         </span>
       </div>
-      <p
-        data-testid="editor-lapse-note"
-        className="text-xs text-[var(--muted-foreground)]"
-      >
+      <p data-testid="editor-lapse-note" className="text-body-sm text-themed-muted">
         {meta.note(request)}
       </p>
       {request.mine && request.cancelReason === "DELIVERY_TIMEOUT" && (
         <p
           data-testid="editor-lapse-mine"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-rose-600 dark:text-rose-300"
+          className="inline-flex items-center gap-1.5 text-body-sm font-medium text-[var(--color-danger)]"
         >
-          <UserX className="h-3.5 w-3.5" /> This was your claim.
+          <UserX className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> This was your
+          claim.
         </p>
       )}
     </RowShell>
@@ -805,9 +870,10 @@ function RowError({ message }: { message: string }) {
   return (
     <p
       data-testid="editor-row-error"
-      className="inline-flex items-start gap-1.5 text-xs text-red-600 dark:text-red-300"
+      className="inline-flex items-start gap-1.5 text-body-sm text-[var(--color-danger)]"
     >
-      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {message}
+      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />{" "}
+      {message}
     </p>
   );
 }

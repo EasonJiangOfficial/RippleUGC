@@ -3,13 +3,13 @@
 /**
  * Shared app-shell frame for the ORG-STAFF workspaces (/editor + /va).
  *
- * Mirrors the authenticated {@link AppLayout} chrome — mobile top bar with the
- * Ripple logo + hamburger, a mobile slide-out sidebar, a collapsible desktop
- * sidebar, and the same max-width content container / design tokens — but wraps
- * the MONEY-FREE {@link WorkspaceSidebar} instead of the creator Sidebar, and
- * drops the creator-only pieces (notification bell, help widget, trial/
- * reconcile gates, impersonation banners). Editors/VAs now get the real app
- * shell instead of a bare "Ripple · Workspace" header.
+ * The chrome itself now lives in {@link AppShellFrame} — this file used to
+ * carry its own copy of ~80 lines lifted from {@link AppLayout} (redesign plan
+ * §3A #11), which is why the two shells drifted. What is left here is only what
+ * is actually staff-specific: the MONEY-FREE {@link WorkspaceSidebar} instead of
+ * the creator Sidebar, a workspace-scoped collapse key, and the notification
+ * inbox. The creator-only pieces (help widget, trial/reconcile gates,
+ * impersonation banners) stay absent by construction.
  *
  * The route stays shell-LESS at the AppLayout level (lib/route-classification
  * marks /editor + /va shell-less), so the creator Sidebar — with its Finances,
@@ -17,17 +17,10 @@
  * This shell is the ONLY chrome they see.
  */
 
-import React, { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
-import { Menu } from "lucide-react";
-import { cn } from "@/lib/utils";
-import {
-  Sheet,
-  SheetContent,
-  SheetTitle,
-} from "@/components/shadcn/sheet";
+import React, { useCallback, useState } from "react";
 import { NotificationInbox } from "@/components/notifications/NotificationInbox";
 import { useSidebarCollapse } from "@/components/layout/useSidebarCollapse";
+import { AppShellFrame } from "./AppShellFrame";
 import {
   WorkspaceSidebar,
   WorkspaceSidebarContent,
@@ -67,84 +60,38 @@ export const WorkspaceShell = ({
     useSidebarCollapse("ripple:workspace-sidebar-collapsed");
 
   return (
-    <div className="flex h-screen overflow-hidden flex-col">
-      {/* Mobile top bar — visible below lg */}
-      <div className="flex items-center gap-3 px-4 h-14 shrink-0 glass-panel border-b border-themed lg:hidden">
-        <button
-          type="button"
-          onClick={() => setMobileOpen(true)}
-          className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors"
-          aria-label="Open menu"
-        >
-          <Menu className="h-5 w-5" />
-        </button>
-        <Link href={homeHref} className="flex items-center">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/logo-black.webp"
-            alt="RippleUGC logo"
-            data-logo-variant="dark"
-            className="h-8 dark:hidden"
-          />
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/logo-white.webp"
-            alt="RippleUGC logo"
-            data-logo-variant="light"
-            className="h-8 hidden dark:block"
-          />
-        </Link>
-        <div className="ml-auto">
+    <AppShellFrame
+      homeHref={homeHref}
+      mobileOpen={mobileOpen}
+      onMobileOpenChange={setMobileOpen}
+      sidebarCollapsed={sidebarCollapsed}
+      topBarActions={<NotificationInbox />}
+      overlays={
+        <div className="fixed right-3 top-2.5 z-40 hidden lg:block">
           <NotificationInbox />
         </div>
-      </div>
-
-      {/* Mobile slide-out sidebar — shadcn Sheet drawer. Same nav entries and
-          behavior as desktop (renders WorkspaceSidebarContent); closes on nav. */}
-      <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-        <SheetContent
-          side="left"
-          className="w-60 max-w-[80vw] flex flex-col gap-0 p-0 bg-[var(--surface)] border-r border-themed lg:hidden"
-        >
-          <SheetTitle className="sr-only">Navigation menu</SheetTitle>
-          <WorkspaceSidebarContent
-            roleLabel={roleLabel}
-            homeHref={homeHref}
-            navItems={navItems}
-            assigneeNav={assigneeNav}
-            onNavigate={closeMobile}
-          />
-        </SheetContent>
-      </Sheet>
-
-      <div className="hidden lg:block fixed top-2.5 right-3 z-40">
-        <NotificationInbox />
-      </div>
-      <div className="flex flex-1 overflow-hidden">
-        {/* Desktop sidebar — hidden below lg. Width animates between
-            w-60 (expanded) and the w-16 icon rail (collapsed). */}
-        <div
-          className={cn(
-            "hidden lg:flex shrink-0 transition-[width] duration-200 ease-out",
-            sidebarCollapsed ? "w-16" : "w-60",
-          )}
-        >
-          <WorkspaceSidebar
-            roleLabel={roleLabel}
-            homeHref={homeHref}
-            navItems={navItems}
-            assigneeNav={assigneeNav}
-            collapsed={sidebarCollapsed}
-            onToggleCollapse={toggleSidebar}
-          />
-        </div>
-        <main className="flex-1 overflow-y-auto relative z-10">
-          <div className="mx-auto max-w-[1600px] px-4 sm:px-6 lg:px-10 xl:px-14 2xl:px-20 py-6 lg:py-8 2xl:py-10">
-            {children}
-          </div>
-        </main>
-      </div>
-
-    </div>
+      }
+      drawer={
+        <WorkspaceSidebarContent
+          roleLabel={roleLabel}
+          homeHref={homeHref}
+          navItems={navItems}
+          assigneeNav={assigneeNav}
+          onNavigate={closeMobile}
+        />
+      }
+      sidebar={
+        <WorkspaceSidebar
+          roleLabel={roleLabel}
+          homeHref={homeHref}
+          navItems={navItems}
+          assigneeNav={assigneeNav}
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={toggleSidebar}
+        />
+      }
+    >
+      {children}
+    </AppShellFrame>
   );
 };

@@ -36,9 +36,13 @@ const DAYS = [
   "Saturday",
 ];
 
-const inputCls =
-  "w-full rounded-lg border border-themed surface-secondary px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:border-[var(--color-primary)] focus:outline-none";
-const labelCls = "block text-xs font-medium text-themed-muted mb-1";
+// The one input treatment: `.glass-input` (app/globals.css) already IS the
+// V2.1 field — raised fill, 1px load-bearing `--input-border`, radius 0, and a
+// focus state that is an accent border plus a 1px accent ring. This used to be
+// a hand-rolled copy of all four, repeated verbatim in three sibling editors.
+const inputCls = "glass-input w-full px-3 py-2 text-body-sm";
+// Labels are micro-caps mono in `muted` (visual spec § Inputs).
+const labelCls = "mb-1 block font-mono text-micro uppercase text-themed-muted";
 
 export function CreatorInfoCard({
   memberId,
@@ -119,17 +123,17 @@ export function CreatorInfoCard({
       {!embedded && (
         <div className="mb-4 flex items-center gap-2">
           <IdCard className="h-5 w-5 text-[var(--color-primary)]" />
-          <h3 className="text-sm font-semibold text-themed">Personal info</h3>
+          <h3 className="text-heading-3 text-themed">Personal info</h3>
         </div>
       )}
 
       {!loaded ? (
-        <p className="text-sm text-themed-dim">Loading…</p>
+        <p className="text-body-sm text-themed-dim">Loading…</p>
       ) : (
         <div className="space-y-4">
           <div>
             <span className={labelCls}>Email</span>
-            <p className="text-sm text-themed-muted break-all">
+            <p className="break-all text-body-sm text-themed-muted">
               {email ?? "—"}
             </p>
           </div>
@@ -204,16 +208,16 @@ export function CreatorInfoCard({
               type="button"
               onClick={save}
               disabled={busy}
-              className="rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-[var(--color-primary-foreground)] hover:opacity-90 disabled:opacity-50"
+              className="border border-[var(--accent-fill-border)] bg-[var(--color-primary)] px-4 py-2 text-body-sm font-medium text-[var(--color-primary-foreground)] transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)] disabled:opacity-50"
             >
               {busy ? "Saving…" : "Save"}
             </button>
             {saved && (
-              <span className="flex items-center gap-1 text-sm text-emerald-500">
+              <span className="flex items-center gap-1 text-body-sm text-[var(--color-success)]">
                 <Check className="h-4 w-4" /> Saved
               </span>
             )}
-            {err && <span className="text-sm text-red-500">{err}</span>}
+            {err && <span className="text-body-sm text-[var(--color-danger)]">{err}</span>}
           </div>
         </div>
       )}

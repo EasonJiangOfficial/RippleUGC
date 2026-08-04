@@ -114,13 +114,14 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
 
   return (
     <GlassCard>
-      <div className="mb-4 flex items-center gap-3 border-b border-themed pb-4">
-        <Link2 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-        <div>
-          <h2 className="text-base font-semibold text-themed">
-            Shareable invite link
-          </h2>
-          <p className="text-xs text-themed-muted">
+      <div className="mb-4 flex items-start gap-3 border-b border-[var(--hairline)] pb-4">
+        <Link2
+          className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-primary)]"
+          aria-hidden="true"
+        />
+        <div className="min-w-0">
+          <h2 className="text-heading-3 text-themed">Shareable invite link</h2>
+          <p className="mt-1 text-body-sm text-themed-muted">
             Generate a link for a role and share it. Anyone who opens it can
             register and join as that role. Regenerating replaces the old link.
           </p>
@@ -131,56 +132,57 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
         <select
           value={role}
           onChange={(e) => setRole(e.target.value)}
-          className="glass-input h-10 cursor-pointer px-3 text-sm"
+          className="glass-input h-9 cursor-pointer px-3 text-body"
+          aria-label="Invite link role"
         >
           <option value="MANAGER">Manager</option>
           <option value="EDITOR">Editor</option>
           <option value="VA">VA</option>
         </select>
         <Button size="sm" onClick={generate} isLoading={busy} disabled={busy}>
-          <Link2 className="mr-1.5 h-4 w-4" />
+          <Link2 className="mr-1.5 h-4 w-4" aria-hidden="true" />
           Generate link
         </Button>
       </div>
 
       {error && (
-        <p className="mb-3 text-sm text-red-500 dark:text-red-400">{error}</p>
+        <p className="mb-3 text-body-sm text-[var(--color-danger)]">{error}</p>
       )}
 
       {links.length === 0 ? (
-        <p className="text-xs text-themed-muted">
+        <p className="text-body-sm text-themed-muted">
           No active links yet. Generate one above.
         </p>
       ) : (
-        <div className="space-y-2">
+        <div className="divide-y divide-[var(--hairline)] border-y border-[var(--hairline)]">
           {links.map((link) => (
             <div
               key={link.id}
-              className="flex flex-col gap-2 rounded-lg surface-secondary p-3 sm:flex-row sm:items-center"
+              className="flex flex-col gap-2 px-2 py-3 transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] sm:flex-row sm:items-center"
             >
-              <span className="rounded-full bg-blue-500/10 px-2.5 py-1 text-xs font-semibold text-blue-600 dark:text-blue-400">
+              <span className="inline-flex w-fit shrink-0 items-center rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase text-[var(--color-primary)]">
                 {ROLE_LABEL[link.role] ?? link.role}
               </span>
               <input
                 readOnly
                 value={link.url}
                 onFocus={(e) => e.currentTarget.select()}
-                className="glass-input h-9 min-w-0 flex-1 px-2 text-xs text-themed"
+                className="glass-input h-9 min-w-0 flex-1 px-2 font-mono text-mono-data text-themed"
               />
               <div className="flex items-center gap-2">
-                <span className="whitespace-nowrap text-xs text-themed-muted">
+                <span className="nums whitespace-nowrap font-mono text-mono-data text-themed-muted">
                   {link.useCount}
                   {link.maxUses != null ? `/${link.maxUses}` : ""} used
                 </span>
                 <button
                   type="button"
                   onClick={() => copy(link)}
-                  className="rounded-lg p-1.5 text-themed-muted transition-colors hover:bg-blue-500/10 hover:text-blue-500"
+                  className="p-1.5 text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-[var(--color-primary)]"
                   title="Copy link"
                   aria-label="Copy link"
                 >
                   {copiedId === link.id ? (
-                    <Check className="h-4 w-4 text-emerald-500" />
+                    <Check className="h-4 w-4 text-[var(--color-success)]" />
                   ) : (
                     <Copy className="h-4 w-4" />
                   )}
@@ -189,7 +191,7 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
                   type="button"
                   onClick={() => revoke(link.id)}
                   disabled={busy}
-                  className="rounded-lg p-1.5 text-red-500 transition-colors hover:bg-red-500/10 disabled:opacity-50 dark:text-red-400"
+                  className="p-1.5 text-[var(--color-danger)] transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] disabled:opacity-50"
                   title="Revoke link"
                   aria-label="Revoke link"
                 >
@@ -197,7 +199,7 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
                 </button>
               </div>
               {link.expiresAt && (
-                <span className="text-xs text-themed-dim">
+                <span className="nums font-mono text-mono-data text-themed-dim">
                   Expires{" "}
                   {new Date(link.expiresAt).toLocaleDateString("en-US", {
                     month: "short",

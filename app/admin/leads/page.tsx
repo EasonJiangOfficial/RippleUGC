@@ -6,6 +6,8 @@
  * qualified badge so the team can prioritise follow-up.
  */
 import { useEffect, useState } from "react";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { Table, type TableColumn } from "@/components/ui/Table";
 
 interface Lead {
   id: string;
@@ -37,65 +39,81 @@ export default function AdminLeadsPage() {
 
   const qualifiedCount = leads?.filter((l) => l.qualified).length ?? 0;
 
+  const columns: ReadonlyArray<TableColumn<Lead>> = [
+    { key: "email", header: "Email", render: (l) => <span className="text-themed">{l.email}</span> },
+    {
+      key: "revenue",
+      header: "Monthly rev",
+      align: "right",
+      render: (l) => (
+        <span className="font-mono tabular-nums text-themed">{money(l.monthlyRevenue)}</span>
+      ),
+    },
+    {
+      key: "deals",
+      header: "Deals",
+      align: "right",
+      render: (l) => (
+        <span className="font-mono tabular-nums text-themed-muted">{l.deals}</span>
+      ),
+    },
+    {
+      key: "videos",
+      header: "Videos/day",
+      align: "right",
+      render: (l) => (
+        <span className="font-mono tabular-nums text-themed-muted">{l.videosPerDay}</span>
+      ),
+    },
+    {
+      key: "status",
+      header: "Status",
+      render: (l) => (
+        <span
+          className={`inline-flex items-center gap-1.5 font-mono text-micro uppercase ${
+            l.qualified ? "text-[var(--color-success)]" : "text-themed-muted"
+          }`}
+        >
+          <span className="h-[7px] w-[7px] shrink-0 bg-current" aria-hidden />
+          {l.qualified ? "Qualified" : "Below bar"}
+        </span>
+      ),
+    },
+    {
+      key: "applied",
+      header: "Applied",
+      render: (l) => (
+        <span className="font-mono text-mono-data tabular-nums text-themed-muted">
+          {date(l.createdAt)}
+        </span>
+      ),
+    },
+  ];
+
   return (
     <div className="mx-auto max-w-5xl px-4 py-8">
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold text-themed">Ultra Leads</h1>
-        <p className="mt-1 text-sm text-themed-muted">
-          Applications from the &quot;Apply for Ultra&quot; modal.
-          {leads ? ` ${qualifiedCount} of ${leads.length} qualified.` : ""}
-        </p>
-      </div>
+      <PageHeader
+        className="mb-6"
+        title="Ultra Leads"
+        description={`Applications from the "Apply for Ultra" modal.${
+          leads ? ` ${qualifiedCount} of ${leads.length} qualified.` : ""
+        }`}
+      />
 
       {error && (
-        <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-4 text-sm text-red-600">
+        <div className="border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] p-4 text-body-sm text-[var(--color-danger)]">
           {error}
         </div>
       )}
 
-      {!leads && !error && <p className="text-sm text-themed-dim">Loading…</p>}
+      {!leads && !error && <p className="text-body-sm text-themed-dim">Loading…</p>}
 
       {leads && leads.length === 0 && (
-        <p className="text-sm text-themed-dim">No applications yet.</p>
+        <p className="text-body-sm text-themed-dim">No applications yet.</p>
       )}
 
       {leads && leads.length > 0 && (
-        <div className="overflow-x-auto rounded-xl border border-themed">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-themed text-xs uppercase tracking-wider text-themed-dim">
-              <tr>
-                <th className="px-4 py-3">Email</th>
-                <th className="px-4 py-3 text-right">Monthly rev</th>
-                <th className="px-4 py-3 text-right">Deals</th>
-                <th className="px-4 py-3 text-right">Videos/day</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Applied</th>
-              </tr>
-            </thead>
-            <tbody>
-              {leads.map((l) => (
-                <tr key={l.id} className="border-b border-themed/50 last:border-0">
-                  <td className="px-4 py-3 text-themed">{l.email}</td>
-                  <td className="px-4 py-3 text-right tabular-nums text-themed">{money(l.monthlyRevenue)}</td>
-                  <td className="px-4 py-3 text-right tabular-nums text-themed-muted">{l.deals}</td>
-                  <td className="px-4 py-3 text-right tabular-nums text-themed-muted">{l.videosPerDay}</td>
-                  <td className="px-4 py-3">
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
-                        l.qualified
-                          ? "bg-emerald-500/15 text-emerald-600"
-                          : "bg-zinc-500/15 text-themed-muted"
-                      }`}
-                    >
-                      {l.qualified ? "Qualified" : "Below bar"}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-themed-dim">{date(l.createdAt)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <Table columns={columns} rows={leads} rowKey={(l) => l.id} />
       )}
     </div>
   );

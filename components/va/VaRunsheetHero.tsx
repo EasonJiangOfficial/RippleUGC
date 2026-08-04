@@ -5,10 +5,13 @@
  * countdown to the next PENDING warmup window + the one-line instruction naming
  * the exact Chrome profile, VPN region, and @handles to scroll together
  * (ultra-workflow-v2.md §3 Phase 2).
+ *
+ * V2.1: flat card, hairline, radius 0, an INSET left accent (depth is
+ * structural, never a shadow). The countdown and the window time are figure
+ * readouts, so they sit in the mono data voice with tabular numerals.
  */
 import { useEffect, useState } from "react";
 import { Flame } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
 import type { RunsheetRow } from "@/lib/va/runsheet";
 
 function countdownLabel(targetIso: string, nowMs: number): string {
@@ -38,15 +41,15 @@ export function VaRunsheetHero({
 
   if (!task) {
     return (
-      <GlassCard className="flex items-center gap-3">
-        <Flame className="h-6 w-6 text-[var(--glass-text-dim)]" />
+      <div className="surface-card flex items-center gap-3 p-5">
+        <Flame className="h-6 w-6 text-themed-dim" />
         <div>
-          <p className="text-sm font-semibold text-themed">All caught up</p>
-          <p className="text-xs text-[var(--glass-text-muted)]">
+          <p className="text-body-sm font-medium text-themed">All caught up</p>
+          <p className="text-body-sm text-themed-muted">
             No pending warmups right now.
           </p>
         </div>
-      </GlassCard>
+      </div>
     );
   }
 
@@ -63,29 +66,31 @@ export function VaRunsheetHero({
   const verb = task.kind === "PRE" ? "Warm up" : "Engage";
 
   return (
-    <GlassCard className="space-y-2 border-l-2 border-[var(--color-warning)]">
+    <div className="surface-card space-y-2 p-5 shadow-[inset_2px_0_0_var(--color-warning)]">
       <div className="flex items-center gap-2">
         <Flame className="h-5 w-5 text-[var(--color-warning)]" />
-        <span className="text-xs font-semibold uppercase tracking-wide text-[var(--color-warning)]">
+        <span className="font-mono text-micro uppercase text-[var(--color-warning)]">
           Next up · {verb}
         </span>
-        <span className="ml-auto tabular-nums text-sm font-bold text-themed">
+        <span className="ml-auto font-mono text-mono-data tabular-nums text-themed">
           {countdownLabel(task.windowStart, nowMs)}
         </span>
       </div>
-      <p className="text-sm text-themed">
-        <span className="tabular-nums font-semibold">{startTime}</span> — Open
+      <p className="text-body text-themed">
+        <span className="font-mono tabular-nums">{startTime}</span> — Open
         profile{" "}
-        <span className="font-semibold text-[var(--color-primary)]">
+        {/* The profile name is an identifier, not an action — mono carries the
+            emphasis so Klein stays reserved for action/selection/focus/links. */}
+        <span className="font-mono font-medium text-themed">
           {task.chromeProfileName}
         </span>
-        , VPN <span className="font-semibold">{vpn}</span>, scroll{" "}
-        <span className="font-semibold">{handles}</span> together ~5 min.
+        , VPN <span className="font-medium">{vpn}</span>, scroll{" "}
+        <span className="font-mono">{handles}</span> together ~5 min.
       </p>
-      <p className="text-xs text-[var(--glass-text-muted)]">
+      <p className="text-body-sm text-themed-muted">
         {task.creator.name ?? "Creator"} ·{" "}
         {task.campaign.brandName ?? task.campaign.name}
       </p>
-    </GlassCard>
+    </div>
   );
 }

@@ -4,14 +4,26 @@ import { useState } from "react";
 import { signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { GlassCard } from "@/components/ui/GlassCard";
+import {
+  AuthShell,
+  AuthCard,
+  AuthError,
+  AuthHeading,
+  CodeInput,
+  AUTH_LINK_CLASS,
+} from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { Mail, Lock, AlertCircle, ShieldCheck } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
 type Step = "email" | "code" | "password";
 
+/**
+ * Password reset. Now on the same AuthShell/AuthCard chrome as the other four
+ * auth entries — it was the one entry still drawing a bare GlassCard centred on
+ * the page, which is why it read as a different product. The three-step flow
+ * (send code → enter code → set password → auto sign-in) is unchanged.
+ */
 export default function ForgotPasswordPage() {
   const router = useRouter();
   const [step, setStep] = useState<Step>("email");
@@ -85,115 +97,145 @@ export default function ForgotPasswordPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
-      <div className="w-full max-w-md">
+    <AuthShell>
+      <AnimatePresence mode="wait">
+        {step === "email" && (
+          <motion.div
+            key="email"
+            initial={{ opacity: 0, x: -20 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: -20 }}
+            transition={{ duration: 0.2 }}
+          >
+            <AuthHeading
+              eyebrow="Password reset"
+              title="Forgot password"
+              description="Enter your email and we'll send you a reset code."
+            />
 
-        <AnimatePresence mode="wait">
-          {step === "email" && (
-            <motion.div key="email" initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} transition={{ duration: 0.25 }}>
-              <GlassCard glowColor="none" className="p-8">
-                <div className="text-center mb-8">
-                  <h1 className="text-2xl font-bold text-themed">Forgot Password</h1>
-                  <p className="text-themed-muted text-sm mt-2">
-                    Enter your email and we&apos;ll send you a reset code.
-                  </p>
-                </div>
+            <AuthCard
+              footer={
+                <Link href="/login" className={AUTH_LINK_CLASS}>
+                  Back to login
+                </Link>
+              }
+            >
+              <form onSubmit={handleSendCode} className="space-y-4">
+                {error && <AuthError>{error}</AuthError>}
 
-                <form onSubmit={handleSendCode} className="space-y-5">
-                  {error && (
-                    <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}
-                      className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm">
-                      <AlertCircle size={16} /><p>{error}</p>
-                    </motion.div>
-                  )}
-                  <Input type="email" placeholder="Email address" icon={Mail} value={email} onChange={(e) => setEmail(e.target.value)} required />
-                  <Button type="submit" variant="primary" className="w-full mt-2" isLoading={isLoading}>
-                    Send Reset Code
-                  </Button>
-                </form>
+                <Input
+                  label="Email address"
+                  className="h-11"
+                  type="email"
+                  placeholder="you@example.com"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                />
 
-                <div className="mt-6 text-center text-sm text-themed-muted">
-                  <Link href="/login" className="text-blue-400 hover:text-blue-300 font-medium transition-colors">
-                    Back to login
-                  </Link>
-                </div>
-              </GlassCard>
-            </motion.div>
-          )}
+                <Button
+                  type="submit"
+                  variant="primary"
+                  className="h-11 w-full text-body"
+                  isLoading={isLoading}
+                >
+                  Send Reset Code
+                </Button>
+              </form>
+            </AuthCard>
+          </motion.div>
+        )}
 
-          {step === "code" && (
-            <motion.div key="code" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }} transition={{ duration: 0.25 }}>
-              <GlassCard glowColor="none" className="p-8">
-                <div className="text-center mb-8">
-                  <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-blue-600/10 border border-blue-600/20 mb-4">
-                    <ShieldCheck size={28} className="text-blue-400" />
-                  </div>
-                  <h1 className="text-2xl font-bold text-themed mb-2">Check Your Email</h1>
-                  <p className="text-themed-muted text-sm">
-                    We sent a 6-digit code to{" "}
-                    <span className="text-themed font-medium">{email}</span>
-                  </p>
-                </div>
+        {step === "code" && (
+          <motion.div
+            key="code"
+            initial={{ opacity: 0, x: 20 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 20 }}
+            transition={{ duration: 0.2 }}
+          >
+            <AuthHeading
+              eyebrow="Check your email"
+              title="Enter your code"
+              description={
+                <>
+                  We sent a 6-digit code to{" "}
+                  <span className="font-mono text-body-sm text-themed">{email}</span>
+                </>
+              }
+            />
 
-                <form onSubmit={handleVerifyCode} className="space-y-5">
-                  {error && (
-                    <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}
-                      className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm">
-                      <AlertCircle size={16} /><p>{error}</p>
-                    </motion.div>
-                  )}
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    placeholder="000000"
-                    value={code}
-                    onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                    required
-                    className="w-full text-center text-3xl font-bold tracking-[0.5em] h-16 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-themed placeholder:text-themed-dim focus:outline-none focus:border-white/30 focus:ring-1 focus:ring-white/30"
-                  />
-                  <Button type="submit" variant="primary" className="w-full" isLoading={isLoading}>
-                    Continue
-                  </Button>
-                </form>
+            <AuthCard>
+              <form onSubmit={handleVerifyCode} className="space-y-4">
+                {error && <AuthError>{error}</AuthError>}
 
-                <div className="mt-6 text-center text-sm text-themed-dim">
-                  Didn&apos;t get it?{" "}
-                  <button type="button" onClick={() => setStep("email")} className="text-blue-400 hover:text-blue-300 font-medium transition-colors">
-                    Go back
-                  </button>
-                </div>
-              </GlassCard>
-            </motion.div>
-          )}
+                <CodeInput label="6-digit code" value={code} onChange={setCode} />
 
-          {step === "password" && (
-            <motion.div key="password" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }} transition={{ duration: 0.25 }}>
-              <GlassCard glowColor="none" className="p-8">
-                <div className="text-center mb-8">
-                  <h1 className="text-2xl font-bold text-themed">New Password</h1>
-                  <p className="text-themed-muted text-sm mt-2">
-                    Choose a new password for your account.
-                  </p>
-                </div>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  className="h-11 w-full text-body"
+                  isLoading={isLoading}
+                >
+                  Continue
+                </Button>
+              </form>
+            </AuthCard>
 
-                <form onSubmit={handleResetPassword} className="space-y-5">
-                  {error && (
-                    <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}
-                      className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm">
-                      <AlertCircle size={16} /><p>{error}</p>
-                    </motion.div>
-                  )}
-                  <Input type="password" placeholder="New password (min 8 characters)" icon={Lock} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required />
-                  <Button type="submit" variant="primary" className="w-full mt-2" isLoading={isLoading}>
-                    Reset Password & Sign In
-                  </Button>
-                </form>
-              </GlassCard>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
-    </div>
+            <button
+              type="button"
+              onClick={() => setStep("email")}
+              className="mt-6 w-full text-center font-mono text-micro uppercase text-themed-dim transition-colors hover:text-themed"
+            >
+              Didn&apos;t get it? Go back
+            </button>
+          </motion.div>
+        )}
+
+        {step === "password" && (
+          <motion.div
+            key="password"
+            initial={{ opacity: 0, x: 20 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 20 }}
+            transition={{ duration: 0.2 }}
+          >
+            <AuthHeading
+              eyebrow="Almost done"
+              title="New password"
+              description="Choose a new password for your account."
+            />
+
+            <AuthCard>
+              <form onSubmit={handleResetPassword} className="space-y-4">
+                {error && <AuthError>{error}</AuthError>}
+
+                <Input
+                  label="New password"
+                  className="h-11"
+                  type="password"
+                  revealable
+                  placeholder="At least 8 characters"
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  required
+                />
+
+                <Button
+                  type="submit"
+                  variant="primary"
+                  className="h-11 w-full text-body"
+                  isLoading={isLoading}
+                >
+                  Reset Password &amp; Sign In
+                </Button>
+              </form>
+            </AuthCard>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </AuthShell>
   );
 }

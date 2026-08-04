@@ -37,20 +37,40 @@ export interface ReadOnlyPostDetailProps {
   readonly onClose: () => void;
 }
 
-const STATE_LABEL: Record<ViewerEditorState, { label: string; className: string }> = {
-  NOT_STARTED: {
-    label: "Not started editing",
-    className: "bg-slate-500/15 text-slate-600 dark:text-slate-300",
-  },
-  IN_PROGRESS: {
-    label: "Editing",
-    className: "bg-blue-500/15 text-blue-600 dark:text-blue-300",
-  },
-  DONE: {
-    label: "Done",
-    className: "bg-green-500/15 text-green-600 dark:text-green-300",
-  },
+/**
+ * The editor-state vocabulary, defined ONCE. `PlannerViewerBoard` carried a
+ * byte-identical copy of this map (as `EDITOR_STATE_BADGE`) and imports the tag
+ * from here now — it already imports this module for the detail modal, so the
+ * dedupe costs no new file and no new import edge.
+ *
+ * V2.1 status is TYPOGRAPHIC (spec § Components → Status): a 7px square dot
+ * plus a micro mono-caps label in the status colour. Never a filled pill.
+ * Klein is deliberately absent — the accent means action / selection / focus /
+ * links, so "Editing" takes `warn` (in flight) and "Done" takes `ok`.
+ */
+const EDITOR_STATE: Record<ViewerEditorState, { label: string; className: string }> = {
+  NOT_STARTED: { label: "Not started editing", className: "text-themed-muted" },
+  IN_PROGRESS: { label: "Editing", className: "text-[var(--color-warning)]" },
+  DONE: { label: "Done", className: "text-[var(--color-success)]" },
 };
+
+export function EditorStateTag({
+  state,
+  className,
+}: {
+  readonly state: ViewerEditorState;
+  readonly className?: string;
+}) {
+  const tone = EDITOR_STATE[state] ?? EDITOR_STATE.NOT_STARTED;
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 font-mono text-micro uppercase ${tone.className} ${className ?? ""}`}
+    >
+      <span className="h-[7px] w-[7px] shrink-0 bg-current" aria-hidden="true" />
+      {tone.label}
+    </span>
+  );
+}
 
 function formatScheduled(iso: string): string {
   try {
@@ -62,11 +82,17 @@ function formatScheduled(iso: string): string {
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
-    <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-themed-dim">
+    <p className="mb-1.5 font-mono text-micro uppercase text-themed-muted">
       {children}
     </p>
   );
 }
+
+/** Read-only prose plate — hairline frame, no radius, no wash. */
+const PLATE = "border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3";
+/** Media letterbox — the instrument fill, so it reads the same in both themes. */
+const LETTERBOX =
+  "aspect-video w-full overflow-hidden border border-[var(--hairline)] bg-[var(--loud)]";
 
 export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailProps) {
   const snapshot = useMemo(
@@ -86,7 +112,6 @@ export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailPr
 
   if (!post) return null;
 
-  const badge = STATE_LABEL[post.editorState] ?? STATE_LABEL.NOT_STARTED;
   const timing = readTiming(post);
   const editTime = formatEditTimeLabel(timing);
   const videoSrc = post.video?.url ?? (post.video?.id ? `/api/videos/${post.video.id}/stream` : null);
@@ -98,7 +123,7 @@ export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailPr
         {/* Uploaded video — playable, read-only. */}
         <div>
           <SectionLabel>Video</SectionLabel>
-          <div className="aspect-video w-full overflow-hidden rounded-xl bg-black/80">
+          <div className={LETTERBOX}>
             {videoSrc ? (
               // eslint-disable-next-line jsx-a11y/media-has-caption
               <video
@@ -109,28 +134,26 @@ export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailPr
                 className="h-full w-full object-contain"
               />
             ) : (
-              <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-white/50">
+              <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-[var(--loud-muted)]">
                 <Film className="h-9 w-9" />
-                <span className="text-xs">No video uploaded yet</span>
+                <span className="font-mono text-micro uppercase">
+                  No video uploaded yet
+                </span>
               </div>
             )}
           </div>
         </div>
 
         {/* Status + schedule + edit time. */}
-        <div className="flex flex-wrap items-center gap-2">
-          <span
-            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ${badge.className}`}
-          >
-            {badge.label}
-          </span>
-          <span className="inline-flex items-center gap-1 text-[11px] text-themed-dim">
-            <CalendarDays className="h-3 w-3" />
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <EditorStateTag state={post.editorState} />
+          <span className="inline-flex items-center gap-1.5 font-mono text-mono-data nums text-themed-muted">
+            <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
             {formatScheduled(post.scheduledAt)}
           </span>
           {editTime && (
-            <span className="inline-flex items-center gap-1 text-[11px] text-themed-muted">
-              <Clock className="h-3 w-3" />
+            <span className="inline-flex items-center gap-1.5 font-mono text-mono-data nums text-themed-muted">
+              <Clock className="h-3.5 w-3.5" aria-hidden="true" />
               {editTime}
             </span>
           )}
@@ -139,7 +162,7 @@ export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailPr
         {/* Caption (read-only). */}
         <div>
           <SectionLabel>Caption</SectionLabel>
-          <p className="whitespace-pre-wrap rounded-lg border border-themed bg-black/5 p-3 text-sm text-themed dark:bg-white/5">
+          <p className={`whitespace-pre-wrap text-body text-themed ${PLATE}`}>
             {post.description?.trim() || "No caption."}
           </p>
         </div>
@@ -152,7 +175,7 @@ export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailPr
               Script
             </span>
           </SectionLabel>
-          <p className="whitespace-pre-wrap rounded-lg border border-themed bg-black/5 p-3 text-sm text-themed-muted dark:bg-white/5">
+          <p className={`whitespace-pre-wrap text-body text-themed-muted ${PLATE}`}>
             {post.script?.trim() || "No script yet."}
           </p>
         </div>
@@ -162,7 +185,7 @@ export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailPr
           <SectionLabel>Reference</SectionLabel>
           {referenceLinked && snapshot && embed ? (
             <div className="space-y-2">
-              <div className="aspect-video w-full overflow-hidden rounded-xl bg-black/80">
+              <div className={LETTERBOX}>
                 <EmbedFrame
                   embed={embed}
                   snapshot={snapshot}
@@ -170,11 +193,13 @@ export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailPr
                 />
               </div>
               {snapshot.title?.trim() && (
-                <p className="truncate text-xs text-themed-muted">{snapshot.title}</p>
+                <p className="truncate text-body-sm text-themed-muted">
+                  {snapshot.title}
+                </p>
               )}
             </div>
           ) : (
-            <p className="rounded-lg border border-themed bg-black/5 p-3 text-xs text-themed-dim dark:bg-white/5">
+            <p className={`text-body-sm text-themed-muted ${PLATE}`}>
               No reference video linked.
             </p>
           )}

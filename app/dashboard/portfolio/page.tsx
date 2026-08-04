@@ -20,7 +20,6 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
  */
 import { useEffect, useState } from "react";
 import { redirect } from "next/navigation";
-import Link from "next/link";
 import {
   Sparkles,
   ExternalLink,
@@ -29,6 +28,8 @@ import {
 
   Globe,
 } from "lucide-react";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { PageHeader } from "@/components/ui/PageHeader";
 
 interface Portfolio {
   slug: string;
@@ -86,15 +87,26 @@ export function PortfolioContent() {
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-8 sm:px-6">
-      <header className="mb-6">
-        <h1 className="text-2xl font-bold text-themed">Portfolio</h1>
-        <p className="mt-1 text-themed/70">Your bespoke UGC portfolio website.</p>
-      </header>
+      <PageHeader
+        className="mb-6"
+        title="Portfolio"
+        description="Your bespoke UGC portfolio website."
+      />
 
       {portfolio ? (
         <ManageCard portfolio={portfolio} opening={opening} onOpen={openManage} />
       ) : (
-        <EmptyState />
+        /* The shared display surface — this page used to hand-roll its own
+           `EmptyState` (which also shadowed the primitive's name). */
+        <EmptyState
+          icon={Sparkles}
+          title="Build your UGC portfolio"
+          description="An AI designer builds a bespoke site from your brief — your niches, handles, viral videos and brand work — live at your own subdomain."
+          action={{
+            label: "Build my portfolio",
+            href: "/portfolio-maker/create",
+          }}
+        />
       )}
     </div>
   );
@@ -111,28 +123,37 @@ function ManageCard({
 }) {
   const host = portfolio.liveUrl?.replace(/^https?:\/\//, "");
   return (
-    <div className="rounded-2xl surface-card p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-themed pb-5">
+    <div className="surface-card p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--hairline)] pb-5">
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
+          {/* Typographic status: 7px SQUARE dot + micro-caps mono label in the
+              status colour (spec § Components → Status). Never a pill. */}
+          <p
+            className="flex items-center gap-2 font-mono text-micro uppercase"
+            style={{
+              color: portfolio.isLive
+                ? "var(--color-success)"
+                : "var(--color-warning)",
+            }}
+          >
             <span
-              className={`inline-block h-2 w-2 rounded-full ${portfolio.isLive ? "bg-emerald-500" : "bg-amber-500"}`}
+              aria-hidden="true"
+              className="h-[7px] w-[7px] shrink-0 bg-current"
             />
-            <span className="text-sm font-semibold text-themed">
-              {STATUS_LABEL[portfolio.status] ?? portfolio.status}
-            </span>
-          </div>
+            {STATUS_LABEL[portfolio.status] ?? portfolio.status}
+          </p>
           {host ? (
             <a
               href={portfolio.liveUrl!}
               target="_blank"
               rel="noopener noreferrer"
-              className="mt-1 inline-flex items-center gap-1 truncate text-sm text-[var(--color-primary)] hover:underline"
+              className="mt-1.5 inline-flex max-w-full items-center gap-1.5 font-mono text-body-sm text-[var(--link)] hover:underline"
             >
-              <Globe className="h-3.5 w-3.5 shrink-0" /> {host}
+              <Globe className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{host}</span>
             </a>
           ) : (
-            <p className="mt-1 text-sm text-themed-muted">
+            <p className="mt-1.5 text-body-sm text-themed-muted">
               Your site is still being built — check back shortly.
             </p>
           )}
@@ -142,7 +163,7 @@ function ManageCard({
             href={portfolio.liveUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90"
+            className="glass-button-primary inline-flex h-9 shrink-0 items-center gap-1.5 px-4 text-body-sm font-semibold"
           >
             Visit <ExternalLink className="h-4 w-4" />
           </a>
@@ -166,8 +187,11 @@ function ManageCard({
         />
       </div>
 
-      <p className="mt-4 text-xs text-themed-dim">
-        {portfolio.regenerationCount}/{portfolio.regenLimit} regenerations used
+      <p className="mt-4 text-body-sm text-themed-dim">
+        <span className="font-mono tabular-nums">
+          {portfolio.regenerationCount}/{portfolio.regenLimit}
+        </span>{" "}
+        regenerations used
         {portfolio.paid
           ? " · kept forever"
           : portfolio.trialEndsAt
@@ -195,39 +219,20 @@ function OptionButton({
     <button
       onClick={onClick}
       disabled={loading}
-      className="flex items-start gap-3 rounded-xl surface-secondary p-4 text-left transition hover:border-[var(--color-primary)]/40 disabled:opacity-60"
+      className="flex items-start gap-3 border border-[var(--hairline)] bg-[var(--surface-secondary)] p-4 text-left transition-[border-color,box-shadow] duration-state ease-state hover:border-[var(--border-strong)] hover:shadow-[inset_0_2px_0_0_var(--color-primary)] disabled:opacity-60"
     >
-      <span className="mt-0.5 text-[var(--color-primary)]">
+      <span className="mt-0.5 shrink-0 text-[var(--color-primary)]">
         {loading ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} /> : icon}
       </span>
       <span className="min-w-0">
-        <span className="block text-sm font-semibold text-themed">{title}</span>
-        <span className="mt-0.5 block text-xs text-themed-muted">{body}</span>
+        <span className="block text-body-sm font-semibold text-themed">
+          {title}
+        </span>
+        <span className="mt-1 block text-body-sm text-themed-muted">
+          {body}
+        </span>
       </span>
     </button>
-  );
-}
-
-function EmptyState() {
-  return (
-    <div className="rounded-2xl surface-card p-8 text-center">
-      <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--color-primary)]/10 text-[var(--color-primary)]">
-        <Sparkles className="h-6 w-6" />
-      </div>
-      <h2 className="mt-4 text-lg font-semibold text-themed">
-        Build your UGC portfolio
-      </h2>
-      <p className="mx-auto mt-1.5 max-w-md text-sm text-themed-muted">
-        An AI designer builds a bespoke site from your brief — your niches,
-        handles, viral videos, and brand work — live at your own subdomain.
-      </p>
-      <Link
-        href="/portfolio-maker/create"
-        className="mt-5 inline-block rounded-xl bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-[var(--color-primary-foreground)] transition hover:opacity-90"
-      >
-        Build my portfolio
-      </Link>
-    </div>
   );
 }
 

@@ -3,12 +3,11 @@
 import { useEffect, useState, use } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { motion } from "framer-motion";
-import { GlassCard } from "@/components/ui/GlassCard";
-import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
 import { AlertCircle } from "lucide-react";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { InviteLandingCard } from "@/components/invites/InviteLandingCard";
+import { InviteShell, InviteLoading } from "@/components/invites/InviteShell";
 import { stashPendingInviteCode } from "@/lib/invites/pending-invite-storage";
 
 interface InviteDetails {
@@ -90,7 +89,9 @@ export default function InviteCodeLandingPage({
         toast.error(data.error ?? "Could not join campaign");
         return;
       }
-      toast.success(data.message ?? `Joined ${invite?.brand.brandName ?? "the brand"}!`);
+      toast.success(
+        data.message ?? `Joined ${invite?.brand.brandName ?? "the brand"}!`,
+      );
       // A COMMUNITY-org invite reports redirectTo=/community-view/{id} — the
       // surface the invite link actually pointed the creator at — so honor it
       // before falling back to the generic campaign detail.
@@ -108,53 +109,38 @@ export default function InviteCodeLandingPage({
   const callbackUrl = `/invite/${encodeURIComponent(code)}`;
 
   if (loading || authStatus === "loading") {
-    return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
-        <GlassCard variant="glass" className="max-w-md w-full text-center">
-          <div className="animate-pulse text-themed-muted">Loading invite…</div>
-        </GlassCard>
-      </div>
-    );
+    return <InviteLoading />;
   }
 
   if (loadError || !invite) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
-        <GlassCard variant="glass" className="max-w-md w-full text-center">
-          <AlertCircle className="w-12 h-12 text-red-500 mx-auto mb-4" />
-          <h1 className="text-2xl font-bold text-themed mb-2">Invite not found</h1>
-          <p className="text-themed-muted mb-6">
-            {loadError ?? "This invite link is invalid or has been cancelled."}
-          </p>
-          <Button onClick={() => router.push("/")} variant="secondary">
-            Go to RippleUGC
-          </Button>
-        </GlassCard>
-      </div>
+      <InviteShell>
+        <EmptyState
+          icon={AlertCircle}
+          title="Invite not found"
+          description={
+            loadError ?? "This invite link is invalid or has been cancelled."
+          }
+          action={{ label: "Go to RippleUGC", href: "/" }}
+        />
+      </InviteShell>
     );
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ type: "spring", stiffness: 200, damping: 22 }}
-        className="w-full max-w-md"
-      >
-        <InviteLandingCard
-          brand={invite.brand}
-          campaign={invite.campaign}
-          authStatus={authStatus}
-          isBrand={isBrand}
-          primaryLabel={`Join ${invite.brand.brandName}`}
-          primaryLoading={joining}
-          onPrimaryAction={handleJoin}
-          loginHref={`/login?callbackUrl=${encodeURIComponent(callbackUrl)}`}
-          registerHref={`/register?callbackUrl=${encodeURIComponent(callbackUrl)}`}
-          registerLabel="Create a creator account"
-        />
-      </motion.div>
-    </div>
+    <InviteShell>
+      <InviteLandingCard
+        brand={invite.brand}
+        campaign={invite.campaign}
+        authStatus={authStatus}
+        isBrand={isBrand}
+        primaryLabel={`Join ${invite.brand.brandName}`}
+        primaryLoading={joining}
+        onPrimaryAction={handleJoin}
+        loginHref={`/login?callbackUrl=${encodeURIComponent(callbackUrl)}`}
+        registerHref={`/register?callbackUrl=${encodeURIComponent(callbackUrl)}`}
+        registerLabel="Create a creator account"
+      />
+    </InviteShell>
   );
 }

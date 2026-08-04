@@ -37,28 +37,29 @@ export function CampaignViewsChart({ campaigns, data }: CampaignViewsChartProps)
           data={data}
           margin={{ top: 4, right: 4, left: -20, bottom: 0 }}
         >
-          <CartesianGrid
-            strokeDasharray="3 3"
-            stroke="var(--glass-border)"
-          />
+          {/* The graticule, not a dashed decoration: solid hairlines in the
+              chart-grid token, the same texture the display surfaces use. */}
+          <CartesianGrid stroke="var(--chart-grid)" />
           <XAxis
             dataKey="date"
-            tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+            tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
             axisLine={false}
             tickLine={false}
           />
           <YAxis
-            tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+            tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
             axisLine={false}
             tickLine={false}
           />
           <Tooltip
+            cursor={{ stroke: "var(--color-primary)", strokeWidth: 1 }}
             contentStyle={{
               background: "var(--surface)",
-              border: "1px solid var(--glass-border)",
-              borderRadius: "0.5rem",
+              border: "1px solid var(--border-strong)",
+              borderRadius: 0,
               color: "var(--glass-text)",
-              fontSize: 12,
+              fontSize: 12.5,
+              fontVariantNumeric: "tabular-nums",
             }}
             formatter={(value, name) => {
               const campaign = campaigns.find((c) => c.id === name);
@@ -80,17 +81,16 @@ export function CampaignViewsChart({ campaigns, data }: CampaignViewsChartProps)
           ))}
         </LineChart>
       </ResponsiveContainer>
-      <div className="flex flex-wrap items-center gap-3 mt-3 pt-3 border-t border-themed">
+      {/* Legend keys are 7px SQUARE dots — the spec's status mark. A dot here
+          is a series swatch, not a circle-by-meaning, so it takes radius 0. */}
+      <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-[var(--hairline)] pt-3">
         {campaigns.map((campaign) => (
-          <div
-            key={campaign.id}
-            className="flex items-center gap-1.5"
-          >
+          <div key={campaign.id} className="flex items-center gap-2">
             <span
-              className="inline-block h-2 w-2 rounded-full"
+              className="inline-block h-[7px] w-[7px] shrink-0"
               style={{ backgroundColor: campaign.color }}
             />
-            <span className="text-xs text-themed-muted">
+            <span className="font-mono text-micro uppercase text-themed-muted">
               {campaign.name}
             </span>
           </div>

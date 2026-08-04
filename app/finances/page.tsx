@@ -9,9 +9,11 @@ import {
 } from "@/components/finances/CampaignPayEditor";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Button } from "@/components/ui/Button";
-import { Badge } from "@/components/ui/Badge";
-import { VideoLinks } from "@/components/ui/VideoLinks";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { StatCard } from "@/components/ui/StatCard";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import {
   PaymentControlModal,
   type PaymentControlState,
@@ -32,7 +34,7 @@ import {
   monthSummaryLabel,
 } from "@/lib/finances/earnings-report";
 import { UnifiedEarningsChart } from "@/components/finances/UnifiedEarningsChart";
-import { motion, AnimatePresence } from "framer-motion";
+import { AnimatePresence } from "framer-motion";
 import {
   AreaChart,
   Area,
@@ -183,22 +185,26 @@ interface FinancesData {
   projection?: ProjectionPayload;
 }
 
-const TikTokIcon = ({ className }: { className?: string }) => (
-  <svg className={className} viewBox="0 0 448 512" fill="currentColor">
-    <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
-  </svg>
-);
-
+/**
+ * Tooltip for the history-only fallback chart. V2.1: a raised plate on a
+ * load-bearing border, no blur/shadow (depth is structural), 7px SQUARE
+ * series marks (the round dot was the pill-era tell), figures in the mono
+ * data voice. The `var(--surface)` background is pinned by
+ * app/finances/__tests__/chart-tooltip-theme.test.tsx — do not regress it to
+ * a hardcoded colour or to `--background`.
+ */
 export const CustomTooltip = ({ active, payload, label }: any) => {
   if (!active || !payload?.length) return null;
   return (
-    <div className="bg-[var(--surface)] border border-themed rounded-xl p-3 text-sm shadow-xl">
-      <p className="text-themed-muted mb-2 text-xs">{label}</p>
+    <div className="bg-[var(--surface)] border border-[var(--border-strong)] p-3 text-body-sm">
+      <p className="mb-2 font-mono text-micro uppercase text-themed-muted">{label}</p>
       {payload.map((entry: any) => (
         <div key={entry.name} className="flex items-center gap-2">
-          <div className="w-2 h-2 rounded-full" style={{ backgroundColor: entry.color }} />
-          <span className="text-themed capitalize">{entry.name}</span>
-          <span className="text-themed font-bold ml-1">${entry.value.toFixed(2)}</span>
+          <div className="h-[7px] w-[7px] shrink-0" style={{ backgroundColor: entry.color }} />
+          <span className="capitalize text-themed">{entry.name}</span>
+          <span className="ml-1 font-mono font-semibold tabular-nums text-themed">
+            ${entry.value.toFixed(2)}
+          </span>
         </div>
       ))}
     </div>
@@ -234,6 +240,45 @@ const VIEW_OPTIONS: { label: string; value: IncomeView }[] = [
   { label: "Current", value: "current" },
   { label: "Projected", value: "projected" },
 ];
+
+/* ── V2.1 filter chrome ─────────────────────────────────────────────────
+ * The three filter dropdowns were three copies of the same classes. One
+ * secondary-button trigger (36px control height, 1px load-bearing border),
+ * one flat popover on a load-bearing frame (no shadow — depth is
+ * structural), one item state (`--sel` tint + accent label for the current
+ * choice). Selection is one of the four things Klein is allowed to mean. */
+const FILTER_TRIGGER =
+  "glass-button inline-flex h-9 items-center gap-2 px-4 text-body-sm text-themed";
+const FILTER_PANEL =
+  "absolute left-0 top-full z-20 mt-1 overflow-hidden border border-[var(--border-strong)] bg-[var(--surface)]";
+
+/** Column header: micro mono caps in `muted`, on the header rule. */
+const TH_CLASS = "px-4 py-2.5 font-mono text-micro uppercase text-themed-muted";
+
+/**
+ * Row tag ("Custom" / "Ignored"). The V2.1 tag variant — 1px current-colour
+ * border, 2px radius, transparent fill — replacing the `ui/Badge` pill,
+ * which is still the pre-V2.1 shape (filled + `rounded-full`) and is owned
+ * by another unit.
+ */
+function RowTag({ label, color }: { label: string; color: string }) {
+  return (
+    <span
+      className="inline-flex shrink-0 items-center rounded-sm border px-1.5 font-mono text-micro uppercase"
+      style={{ color, borderColor: "currentcolor" }}
+    >
+      {label}
+    </span>
+  );
+}
+
+function filterItemClass(active: boolean): string {
+  return `w-full px-4 py-2.5 text-left text-body-sm transition-colors duration-state ease-state ${
+    active
+      ? "bg-[var(--sel)] font-medium text-[var(--color-primary)]"
+      : "text-themed hover:bg-[var(--surface-hover)]"
+  }`;
+}
 
 /**
  * The FULL bounds of the selected period (not "so far") — a projection is
@@ -303,28 +348,33 @@ function ProjectionBySummary({
 
   return (
     <Card className="p-5">
-      <h2 className="text-lg font-semibold text-themed mb-1 flex items-center gap-2">
-        <TrendingUp className="w-5 h-5 text-blue-400" />
+      <h2 className="mb-1 flex items-center gap-2 text-heading-3 text-themed">
+        <TrendingUp className="h-5 w-5 text-[var(--color-primary)]" />
         Projected by Campaign
       </h2>
-      <p className="text-xs text-themed-dim mb-4">
+      <p className="mb-4 text-body-sm text-themed-dim">
         Projection: max posts × base pay for the selected period. Display only.
       </p>
       <div className="space-y-3">
         {lines.map((l) => (
           <div
             key={l.campaignId}
-            className="flex items-center justify-between p-3 rounded-xl surface-secondary"
+            className="flex items-center justify-between border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3"
           >
             <div className="min-w-0">
-              <p className="text-sm font-medium text-themed truncate">{l.campaignName}</p>
-              <p className="text-xs text-themed-muted mt-0.5">
-                {l.maxPosts} post{l.maxPosts === 1 ? "" : "s"} max
-                {l.basePayPerPost !== null && <> × {fmtMoney(l.basePayPerPost)}</>}
+              <p className="truncate text-body-sm font-medium text-themed">{l.campaignName}</p>
+              <p className="mt-0.5 text-body-sm text-themed-muted">
+                <span className="font-mono tabular-nums">{l.maxPosts}</span> post
+                {l.maxPosts === 1 ? "" : "s"} max
+                {l.basePayPerPost !== null && (
+                  <> × <span className="font-mono tabular-nums">{fmtMoney(l.basePayPerPost)}</span></>
+                )}
               </p>
             </div>
             <div className="text-right">
-              <p className="text-sm font-bold text-themed">{fmtMoney(l.projected)}</p>
+              <p className="font-mono text-body font-semibold tabular-nums text-themed">
+                {fmtMoney(l.projected)}
+              </p>
             </div>
           </div>
         ))}
@@ -361,29 +411,34 @@ function BrandEarningsSummary({
 
   return (
     <Card className="p-5">
-      <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
-        <DollarSign className="w-5 h-5 text-emerald-400" />
+      <h2 className="mb-4 flex items-center gap-2 text-heading-3 text-themed">
+        <DollarSign className="h-5 w-5 text-[var(--color-success)]" />
         Earnings by Campaign
       </h2>
       <div className="space-y-3">
         {brandSummaries.map((s) => (
-          <div key={s.campaignId} className="p-3 rounded-xl surface-secondary">
+          <div
+            key={s.campaignId}
+            className="border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3"
+          >
             <div className="flex items-center justify-between">
               <div className="min-w-0">
-                <p className="text-sm font-medium text-themed truncate">{s.campaignName}</p>
-                <div className="flex items-center gap-3 text-xs text-themed-muted mt-0.5">
+                <p className="truncate text-body-sm font-medium text-themed">{s.campaignName}</p>
+                <div className="mt-0.5 flex items-center gap-3 font-mono text-mono-data tabular-nums text-themed-muted">
                   <span className="flex items-center gap-1">
-                    <VideoIcon className="w-3 h-3" /> {s.videoCount} videos
+                    <VideoIcon className="h-3 w-3" /> {s.videoCount} videos
                   </span>
                   <span className="flex items-center gap-1">
-                    <Eye className="w-3 h-3" /> {fmtViews(s.totalViews)}
+                    <Eye className="h-3 w-3" /> {fmtViews(s.totalViews)}
                   </span>
                 </div>
               </div>
               <div className="text-right">
-                <p className="text-sm font-bold text-themed">{fmtMoney(s.totalEarned)}</p>
+                <p className="font-mono text-body font-semibold tabular-nums text-themed">
+                  {fmtMoney(s.totalEarned)}
+                </p>
                 {s.bonus > 0 && (s.bonusMode === "ADD" || s.bonus > s.basePay) && (
-                  <p className="text-xs text-emerald-400">
+                  <p className="font-mono text-mono-data tabular-nums text-[var(--color-success)]">
                     {s.bonusMode === "REPLACE"
                       ? `${fmtMoney(s.bonus)} bonus (replaces base)`
                       : `+${fmtMoney(s.bonus)} bonus`}
@@ -831,21 +886,24 @@ export default function FinancesPage() {
         : "Projection unavailable for this selection."
       : null;
 
+  // V2.1: the tiles carry NO per-stat tint. `StatCard`'s `tone` exists for
+  // real status meaning; a four-up strip of money figures has none, and a
+  // quiet grid is the point (spec § "the accent stops meaning anything").
   const stats =
     incomeView === "current"
       ? [
-          { label: "Total Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, color: "text-emerald-400" },
+          { label: "Total Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign },
           // The API anchors summary.thisMonth to the window's effective end —
           // for a historical custom range the card shows the window's most
           // recent month, so relabel it (see lib/finances/earnings-report.ts).
-          { label: monthSummaryLabel(timePeriod, customEnd), value: fmtMoney(filteredSummary.thisMonth), icon: Calendar, color: "text-blue-500" },
-          { label: "Avg per Video", value: fmtMoney(filteredSummary.avgPerVideo), icon: TrendingUp, color: "text-blue-400" },
-          { label: "Total Videos", value: filteredSummary.totalVideos.toString(), icon: VideoIcon, color: "text-blue-400" },
+          { label: monthSummaryLabel(timePeriod, customEnd), value: fmtMoney(filteredSummary.thisMonth), icon: Calendar },
+          { label: "Avg per Video", value: fmtMoney(filteredSummary.avgPerVideo), icon: TrendingUp },
+          { label: "Total Videos", value: filteredSummary.totalVideos.toString(), icon: VideoIcon },
         ]
       : [
-          { label: "Projected Earnings", value: projection ? fmtMoney(projection.totals.projected) : "-", icon: TrendingUp, color: "text-blue-400" },
-          { label: "Current Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, color: "text-emerald-400" },
-          { label: "Max Posts", value: projection ? projection.totals.maxPosts.toLocaleString() : "-", icon: VideoIcon, color: "text-blue-400" },
+          { label: "Projected Earnings", value: projection ? fmtMoney(projection.totals.projected) : "-", icon: TrendingUp },
+          { label: "Current Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign },
+          { label: "Max Posts", value: projection ? projection.totals.maxPosts.toLocaleString() : "-", icon: VideoIcon },
           {
             label: "Avg Base Pay / Post",
             value:
@@ -853,45 +911,41 @@ export default function FinancesPage() {
                 ? fmtMoney(projection.totals.projected / projection.totals.maxPosts)
                 : "-",
             icon: DollarSign,
-            color: "text-blue-400",
           },
         ];
 
   return (
-    <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-themed">
-            Finances
-          </h1>
-          <p className="mt-2 text-themed-muted">Track your earnings across campaigns.</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={handleRefreshViews} isLoading={isRefreshing} disabled={isRefreshing}>
-            {!isRefreshing && <RefreshCw className="w-4 h-4 mr-2" />}
-            {isRefreshing ? "Refreshing..." : "Refresh Views"}
-          </Button>
-          <Button variant="secondary" size="sm" onClick={exportCSV}>
-            <Download className="w-4 h-4 mr-2" />
-            Export CSV
-          </Button>
-        </div>
-      </div>
+    <div className="space-y-8">
+      <PageHeader
+        title="Finances"
+        description="Track your earnings across campaigns."
+        actions={
+          <>
+            <Button variant="secondary" size="sm" onClick={handleRefreshViews} isLoading={isRefreshing} disabled={isRefreshing}>
+              {!isRefreshing && <RefreshCw className="w-4 h-4 mr-2" />}
+              {isRefreshing ? "Refreshing..." : "Refresh Views"}
+            </Button>
+            <Button variant="secondary" size="sm" onClick={exportCSV}>
+              <Download className="w-4 h-4 mr-2" />
+              Export CSV
+            </Button>
+          </>
+        }
+      />
 
       {/* Projection-lens caption — clear labeling that these are estimates */}
       {incomeView === "projected" && (
-        <div className="rounded-xl glass-panel border border-blue-500/20 px-4 py-2.5 text-xs text-themed-muted">
-          <span className="font-semibold text-blue-500">Projection</span>
+        <div className="glass-panel border-l-2 border-l-[var(--color-primary)] px-4 py-2.5 text-body-sm text-themed-muted">
+          <span className="font-semibold text-[var(--color-primary)]">Projection</span>
           {": max posts × base pay for the selected period (bonuses/CPM excluded). "}
           Display only. Payouts always come from real posts.
           {projectionUnavailableHint && (
-            <span className="block mt-1 text-amber-500">{projectionUnavailableHint}</span>
+            <span className="mt-1 block text-[var(--color-warning)]">{projectionUnavailableHint}</span>
           )}
           {/* "All Time" has no period bound, so there is nothing to prorate
               the projected line over — point users at the bounded ranges. */}
           {timePeriod === "all" && projection && (
-            <span className="block mt-1">
+            <span className="mt-1 block">
               The projected line needs a bounded period. Pick a week, month,
               year, or custom range to see it on the chart.
             </span>
@@ -901,28 +955,14 @@ export default function FinancesPage() {
 
       {/* Summary Cards */}
       <div data-tutorial="earnings-summary" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {stats.map((stat, i) => (
-          <motion.div
+        {stats.map((stat) => (
+          <StatCard
             key={stat.label}
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: i * 0.08 }}
-          >
-            <Card className="p-5 min-w-0">
-              <div className="flex items-center gap-3 mb-3 min-w-0">
-                <div className={`p-2 rounded-xl surface-secondary shrink-0 ${stat.color}`}>
-                  <stat.icon className="w-4 h-4" />
-                </div>
-                <span className="text-xs text-themed-dim truncate">{stat.label}</span>
-              </div>
-              <p
-                className="text-xl sm:text-2xl font-bold text-themed truncate tabular-nums"
-                title={stat.value}
-              >
-                {stat.value}
-              </p>
-            </Card>
-          </motion.div>
+            label={stat.label}
+            value={<span title={stat.value}>{stat.value}</span>}
+            icon={stat.icon}
+            className="min-w-0"
+          />
         ))}
       </div>
 
@@ -935,7 +975,7 @@ export default function FinancesPage() {
           weekly chart renders below instead. */}
       {unifiedChartData.length > 0 && (
         <Card className="p-5">
-          <h2 className="text-lg font-semibold text-themed mb-3">Earnings Over Time</h2>
+          <h2 className="mb-3 text-heading-3 text-themed">Earnings Over Time</h2>
           <UnifiedEarningsChart
             data={unifiedChartData}
             view={incomeView}
@@ -947,29 +987,31 @@ export default function FinancesPage() {
       {/* History-only fallback chart — periods without projection buckets. */}
       {unifiedChartData.length === 0 && chartData.length > 0 && (
         <Card className="p-5">
-          <h2 className="text-lg font-semibold text-themed mb-4">Earnings Over Time</h2>
+          <h2 className="mb-4 text-heading-3 text-themed">Earnings Over Time</h2>
           <div className="h-52">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
                 <defs>
+                  {/* Klein-monochrome series tokens (globals.css --chart-*),
+                      not the retired emerald/amber pair. */}
                   <linearGradient id="earningsGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#34d399" stopOpacity={0.4} />
-                    <stop offset="95%" stopColor="#34d399" stopOpacity={0} />
+                    <stop offset="5%" stopColor="var(--chart-1)" stopOpacity={0.4} />
+                    <stop offset="95%" stopColor="var(--chart-1)" stopOpacity={0} />
                   </linearGradient>
                   <linearGradient id="bonusGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#fbbf24" stopOpacity={0.4} />
-                    <stop offset="95%" stopColor="#fbbf24" stopOpacity={0} />
+                    <stop offset="5%" stopColor="var(--chart-3)" stopOpacity={0.4} />
+                    <stop offset="95%" stopColor="var(--chart-3)" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
                 <XAxis
                   dataKey="week"
-                  tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }}
+                  tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
                   axisLine={false}
                   tickLine={false}
                 />
                 <YAxis
-                  tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }}
+                  tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
                   axisLine={false}
                   tickLine={false}
                   tickFormatter={(v) => `$${v}`}
@@ -979,9 +1021,9 @@ export default function FinancesPage() {
                     bonuses (own series, dated at the end of each campaign's
                     contributing window) — together they sum to
                     summary.totalEarned for the window. */}
-                <Area type="monotone" stackId="earned" dataKey="earnings" stroke="#34d399" strokeWidth={2} fill="url(#earningsGrad)" dot={false} />
+                <Area type="monotone" stackId="earned" dataKey="earnings" stroke="var(--chart-1)" strokeWidth={2} fill="url(#earningsGrad)" dot={false} />
                 {chartHasBonus && (
-                  <Area type="monotone" stackId="earned" dataKey="bonus" stroke="#fbbf24" strokeWidth={2} fill="url(#bonusGrad)" dot={false} />
+                  <Area type="monotone" stackId="earned" dataKey="bonus" stroke="var(--chart-3)" strokeWidth={2} fill="url(#bonusGrad)" dot={false} />
                 )}
               </AreaChart>
             </ResponsiveContainer>
@@ -995,18 +1037,16 @@ export default function FinancesPage() {
         <div className="relative">
           <button
             onClick={() => { setShowCampaignDropdown(!showCampaignDropdown); setShowTimeDropdown(false); setShowSortDropdown(false); }}
-            className="flex items-center gap-2 px-4 py-2 rounded-xl glass-panel text-sm text-themed hover:border-blue-600/30 transition-colors"
+            className={FILTER_TRIGGER}
           >
             {selectedCampaignName}
             <ChevronDown className="w-3.5 h-3.5 text-themed-dim" />
           </button>
           {showCampaignDropdown && (
-            <div className="absolute top-full left-0 mt-1 w-56 rounded-xl bg-[var(--surface)] border border-themed shadow-xl z-20 overflow-hidden">
+            <div className={`${FILTER_PANEL} w-56`}>
               <button
                 onClick={() => { setCampaignFilter(""); setShowCampaignDropdown(false); }}
-                className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
-                  !campaignFilter ? "bg-blue-600/10 text-blue-500" : "text-themed hover:bg-black/5 dark:hover:bg-white/5"
-                }`}
+                className={filterItemClass(!campaignFilter)}
               >
                 All Campaigns
               </button>
@@ -1014,9 +1054,7 @@ export default function FinancesPage() {
                 <button
                   key={c.id}
                   onClick={() => { setCampaignFilter(c.id); setShowCampaignDropdown(false); }}
-                  className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
-                    campaignFilter === c.id ? "bg-blue-600/10 text-blue-500" : "text-themed hover:bg-black/5 dark:hover:bg-white/5"
-                  }`}
+                  className={filterItemClass(campaignFilter === c.id)}
                 >
                   {c.name}
                 </button>
@@ -1029,21 +1067,19 @@ export default function FinancesPage() {
         <div className="relative">
           <button
             onClick={() => { setShowTimeDropdown(!showTimeDropdown); setShowCampaignDropdown(false); setShowSortDropdown(false); }}
-            className="flex items-center gap-2 px-4 py-2 rounded-xl glass-panel text-sm text-themed hover:border-blue-600/30 transition-colors"
+            className={FILTER_TRIGGER}
           >
             <Calendar className="w-3.5 h-3.5 text-themed-dim" />
             {selectedTimeName}
             <ChevronDown className="w-3.5 h-3.5 text-themed-dim" />
           </button>
           {showTimeDropdown && (
-            <div className="absolute top-full left-0 mt-1 w-44 rounded-xl bg-[var(--surface)] border border-themed shadow-xl z-20 overflow-hidden">
+            <div className={`${FILTER_PANEL} w-44`}>
               {TIME_OPTIONS.map((opt) => (
                 <button
                   key={opt.value}
                   onClick={() => { setTimePeriod(opt.value); setShowTimeDropdown(false); }}
-                  className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
-                    timePeriod === opt.value ? "bg-blue-600/10 text-blue-500" : "text-themed hover:bg-black/5 dark:hover:bg-white/5"
-                  }`}
+                  className={filterItemClass(timePeriod === opt.value)}
                 >
                   {opt.label}
                 </button>
@@ -1052,11 +1088,17 @@ export default function FinancesPage() {
           )}
         </div>
 
-        {/* Income view — Current | Projected (display only) */}
+        {/* Income view — Current | Projected (display only). The segmented
+            control from the specimen: one load-bearing frame, divided, the
+            active segment carrying the Klein fill with its white label. It
+            keeps `role="group"` + `aria-pressed` rather than moving to
+            ui/Tabs — these buttons switch a display LENS over the same
+            panel, not tab panels, and the per-option `title` copy explaining
+            what each lens means has no slot in the Tabs contract. */}
         <div
           role="group"
           aria-label="Income view"
-          className="flex items-center rounded-xl glass-panel p-1"
+          className="inline-flex divide-x divide-[var(--border-strong)] border border-[var(--border-strong)]"
         >
           {VIEW_OPTIONS.map((opt) => (
             <button
@@ -1068,9 +1110,9 @@ export default function FinancesPage() {
                   ? "Actual earnings: exactly today's numbers"
                   : "Max posts × base pay for the selected period (display only)"
               }
-              className={`px-3 py-1.5 rounded-lg text-sm transition-colors ${
+              className={`px-3.5 py-1.5 font-mono text-micro uppercase transition-colors duration-state ease-state ${
                 incomeView === opt.value
-                  ? "bg-blue-600/15 text-blue-500 font-medium"
+                  ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)]"
                   : "text-themed-muted hover:text-themed"
               }`}
             >
@@ -1091,7 +1133,7 @@ export default function FinancesPage() {
               dateOnly
               allowPast
             />
-            <span className="text-themed-dim text-sm">to</span>
+            <span className="text-body-sm text-themed-dim">to</span>
             <DateTimePicker
               value={customEnd}
               onChange={setCustomEnd}
@@ -1108,21 +1150,19 @@ export default function FinancesPage() {
         <div className="relative">
           <button
             onClick={() => { setShowSortDropdown(!showSortDropdown); setShowCampaignDropdown(false); setShowTimeDropdown(false); }}
-            className="flex items-center gap-2 px-4 py-2 rounded-xl glass-panel text-sm text-themed hover:border-blue-600/30 transition-colors"
+            className={FILTER_TRIGGER}
           >
             <ArrowUpDown className="w-3.5 h-3.5 text-themed-dim" />
             {selectedSortName}
             <ChevronDown className="w-3.5 h-3.5 text-themed-dim" />
           </button>
           {showSortDropdown && (
-            <div className="absolute top-full left-0 mt-1 w-48 rounded-xl bg-[var(--surface)] border border-themed shadow-xl z-20 overflow-hidden">
+            <div className={`${FILTER_PANEL} w-48`}>
               {SORT_OPTIONS.map((opt) => (
                 <button
                   key={opt.value}
                   onClick={() => { setSortBy(opt.value); setShowSortDropdown(false); }}
-                  className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
-                    sortBy === opt.value ? "bg-blue-600/10 text-blue-500" : "text-themed hover:bg-black/5 dark:hover:bg-white/5"
-                  }`}
+                  className={filterItemClass(sortBy === opt.value)}
                 >
                   {opt.label}
                 </button>
@@ -1152,17 +1192,14 @@ export default function FinancesPage() {
 
       {/* Bulk-select summary bar — shows whenever ≥1 row is selected */}
       {selectedIds.size > 0 && (
-        <motion.div
-          initial={{ opacity: 0, y: -8 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0 }}
-          className="sticky top-2 z-30 flex flex-wrap items-center justify-between gap-3 rounded-xl glass-panel border border-blue-500/30 px-4 py-2.5 shadow-lg"
+        <div
+          className="sticky top-2 z-30 flex flex-wrap items-center justify-between gap-3 border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2.5 shadow-[inset_0_2px_0_0_var(--color-primary)]"
           role="region"
           aria-label="Bulk selection actions"
         >
-          <div className="flex items-center gap-2 text-sm text-themed">
-            <CheckSquare className="w-4 h-4 text-blue-500" />
-            <span className="font-semibold">{selectedIds.size}</span>
+          <div className="flex items-center gap-2 text-body-sm text-themed">
+            <CheckSquare className="w-4 h-4 text-[var(--color-primary)]" />
+            <span className="font-mono font-semibold tabular-nums">{selectedIds.size}</span>
             <span className="text-themed-muted">
               payment{selectedIds.size === 1 ? "" : "s"} selected
             </span>
@@ -1218,29 +1255,29 @@ export default function FinancesPage() {
               Clear
             </Button>
           </div>
-        </motion.div>
+        </div>
       )}
 
       {/* Earnings Table */}
       <div data-tutorial="earnings-table">
       {filteredEarnings.length === 0 ? (
-        <Card className="p-12 text-center">
-          <DollarSign className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
-          <p className="text-lg text-themed-dim">No earnings yet.</p>
-          <p className="text-sm text-themed-dim mt-1">Videos posted on accounts linked to campaigns with payment settings will show here.</p>
-        </Card>
+        <EmptyState
+          icon={DollarSign}
+          title="No earnings yet"
+          description="Videos posted on accounts linked to campaigns with payment settings will show here."
+        />
       ) : (
         <Card className="overflow-hidden">
-          <div className="px-4 pt-3 pb-1 text-xs text-themed-dim">
+          <div className="px-4 pb-1 pt-3 text-body-sm text-themed-dim">
             Tip: click a post&apos;s payment amount to set a custom amount or
             ignore it. Use the checkboxes to apply changes to several posts
             at once.
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full border-collapse text-body-sm">
               <thead>
-                <tr className="border-b border-themed">
-                  <th className="text-center px-3 py-3 w-10">
+                <tr className="border-b border-[var(--border-strong)]">
+                  <th className="text-center px-3 py-2.5 w-10">
                     <input
                       type="checkbox"
                       aria-label="Select all visible payments"
@@ -1273,34 +1310,31 @@ export default function FinancesPage() {
                         );
                       }}
                       onClick={(ev) => ev.stopPropagation()}
-                      className="w-3.5 h-3.5 rounded border-themed accent-blue-600 cursor-pointer"
+                      className="w-3.5 h-3.5 rounded-sm border-[var(--border-strong)] accent-[var(--color-primary)] cursor-pointer"
                     />
                   </th>
-                  <th className="text-left px-4 py-3 text-xs text-themed-dim font-medium">Date</th>
-                  <th className="text-left px-4 py-3 text-xs text-themed-dim font-medium">Video</th>
-                  <th className="text-left px-4 py-3 text-xs text-themed-dim font-medium">Campaign</th>
-                  <th className="text-right px-4 py-3 text-xs text-themed-dim font-medium">Views</th>
-                  <th className="text-right px-4 py-3 text-xs text-themed-dim font-medium">Base</th>
-                  <th className="text-right px-4 py-3 text-xs text-themed-dim font-medium">Tier / Bonus</th>
-                  <th className="text-right px-4 py-3 text-xs text-themed-dim font-medium">Payment</th>
-                  <th className="text-center px-4 py-3 text-xs text-themed-dim font-medium">Links</th>
+                  <th className={`text-left ${TH_CLASS}`}>Date</th>
+                  <th className={`text-left ${TH_CLASS}`}>Video</th>
+                  <th className={`text-left ${TH_CLASS}`}>Campaign</th>
+                  <th className={`text-right ${TH_CLASS}`}>Views</th>
+                  <th className={`text-right ${TH_CLASS}`}>Base</th>
+                  <th className={`text-right ${TH_CLASS}`}>Tier / Bonus</th>
+                  <th className={`text-right ${TH_CLASS}`}>Payment</th>
+                  <th className={`text-center ${TH_CLASS}`}>Links</th>
                 </tr>
               </thead>
               <tbody>
-                {filteredEarnings.map((e, i) => {
+                {filteredEarnings.map((e) => {
                   const isOverride = e.isManualOverride;
                   const isIgnored = e.excluded;
                   const isSelected = selectedIds.has(e.id);
                   return (
-                  <motion.tr
+                  <tr
                     key={e.id}
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    transition={{ delay: i * 0.02 }}
                     onClick={() => {
                       router.push(`/posts/${e.scheduledPostId ?? e.id}`);
                     }}
-                    className={`border-b border-themed last:border-0 hover:bg-black/3 dark:hover:bg-white/3 transition-all cursor-pointer ${isIgnored ? "opacity-50" : ""} ${isSelected ? "bg-blue-500/5" : ""}`}
+                    className={`cursor-pointer border-b border-[var(--hairline)] transition-colors duration-state ease-state last:border-0 hover:bg-[var(--surface-hover)] ${isIgnored ? "opacity-50" : ""} ${isSelected ? "bg-[var(--sel)] shadow-[inset_2px_0_0_0_var(--color-primary)]" : ""}`}
                   >
                     <td className="px-3 py-3 text-center">
                       <input
@@ -1323,45 +1357,41 @@ export default function FinancesPage() {
                           });
                         }}
                         onClick={(ev) => ev.stopPropagation()}
-                        className="w-3.5 h-3.5 rounded border-themed accent-blue-600 cursor-pointer"
+                        className="w-3.5 h-3.5 rounded-sm border-[var(--border-strong)] accent-[var(--color-primary)] cursor-pointer"
                       />
                     </td>
-                    <td className={`px-4 py-3 text-themed-muted whitespace-nowrap ${isIgnored ? "line-through" : ""}`}>
+                    <td className={`px-4 py-3 whitespace-nowrap font-mono text-mono-data tabular-nums text-themed-muted ${isIgnored ? "line-through" : ""}`}>
                       {format(new Date(e.postedAt), "MMM d, yyyy")}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
-                        <VideoIcon className="w-3.5 h-3.5 text-blue-500/70 shrink-0" />
-                        <span className={`text-themed truncate max-w-[180px] hover:text-blue-500 transition-colors ${isIgnored ? "line-through" : ""}`}>{e.description}</span>
+                        <VideoIcon className="w-3.5 h-3.5 text-themed-dim shrink-0" />
+                        <span className={`text-themed truncate max-w-[180px] transition-colors duration-state ease-state hover:text-[var(--color-primary)] ${isIgnored ? "line-through" : ""}`}>{e.description}</span>
                         {isOverride && !isIgnored && (
-                          <Badge variant="default" className="!py-0 !px-1.5 text-[10px]">
-                            Custom
-                          </Badge>
+                          <RowTag label="Custom" color="var(--glass-text-muted)" />
                         )}
                         {isIgnored && (
-                          <Badge variant="warning" className="!py-0 !px-1.5 text-[10px]">
-                            Ignored
-                          </Badge>
+                          <RowTag label="Ignored" color="var(--color-warning)" />
                         )}
                       </div>
                     </td>
                     <td className={`px-4 py-3 text-themed-muted ${isIgnored ? "line-through" : ""}`}>{e.campaignName}</td>
-                    <td className="px-4 py-3 text-right text-themed">
+                    <td className="px-4 py-3 text-right font-mono text-mono-data tabular-nums text-themed">
                       <span className="flex items-center justify-end gap-1">
                         <Eye className="w-3 h-3 text-themed-dim" />
                         {fmtViews(e.totalViews)}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right text-themed-muted">
+                    <td className="px-4 py-3 text-right font-mono text-mono-data tabular-nums text-themed-muted">
                       {isOverride ? <span className="text-themed-dim">-</span> : fmtMoney(e.basePay)}
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-4 py-3 text-right font-mono text-mono-data tabular-nums">
                       {isOverride ? (
                         <span className="text-themed-dim">Custom</span>
                       ) : e.bonus > 0 ? (
-                        <span className="text-emerald-400">
+                        <span className="text-[var(--color-success)]">
                           {fmtMoney(e.bonus)}
-                          {e.tier && <span className="text-xs text-themed-dim ml-1">({e.tier})</span>}
+                          {e.tier && <span className="ml-1 text-themed-dim">({e.tier})</span>}
                         </span>
                       ) : (
                         <span className="text-themed-dim">-</span>
@@ -1377,16 +1407,16 @@ export default function FinancesPage() {
                         }}
                         title="Click to set a custom amount or ignore this post"
                         aria-label={`Edit payment for ${e.description}`}
-                        className={`group inline-flex items-center gap-1.5 rounded-lg px-2 py-1 -mr-2 font-semibold transition-colors ${
+                        className={`group -mr-2 inline-flex items-center gap-1.5 px-2 py-1 font-mono text-mono-data font-semibold tabular-nums transition-colors duration-state ease-state ${
                           isIgnored
-                            ? "text-themed-dim hover:bg-amber-500/10"
-                            : "text-themed hover:bg-emerald-500/10 hover:text-emerald-500"
+                            ? "text-themed-dim hover:bg-[var(--surface-hover)]"
+                            : "text-themed hover:bg-[var(--sel)] hover:text-[var(--color-primary)]"
                         }`}
                       >
                         <span className={isIgnored ? "line-through" : ""}>
                           {fmtMoney(e.totalEarned)}
                         </span>
-                        <Pencil className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity text-themed-dim" />
+                        <Pencil className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity duration-state ease-state text-themed-dim" />
                       </button>
                     </td>
                     <td className="px-4 py-3">
@@ -1401,13 +1431,16 @@ export default function FinancesPage() {
                               target="_blank"
                               rel="noopener noreferrer"
                               onClick={(ev) => ev.stopPropagation()}
-                              className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs surface-secondary hover:bg-black/10 dark:hover:bg-white/10 transition-colors text-themed-muted hover:text-themed"
+                              className="flex items-center gap-1 border border-[var(--hairline)] bg-[var(--surface-secondary)] px-2 py-1 font-mono text-mono-data tabular-nums text-themed-muted transition-colors duration-state ease-state hover:border-[var(--border-strong)] hover:text-themed"
                               title={`${t.platform} @${t.username} (${fmtViews(t.viewCount ?? 0)} views)`}
                             >
+                              {/* Platform marks stay in `currentColor` — the
+                                  count beside them is the information; a red
+                                  YouTube glyph in a quiet table is decoration. */}
                               {t.platform === "INSTAGRAM" ? (
                                 <Instagram className="w-3 h-3" />
                               ) : t.platform === "YOUTUBE" ? (
-                                <Youtube className="w-3 h-3 text-red-500" />
+                                <Youtube className="w-3 h-3" />
                               ) : (
                                 <TikTokIcon className="w-3 h-3" />
                               )}
@@ -1417,7 +1450,7 @@ export default function FinancesPage() {
                         })}
                       </div>
                     </td>
-                  </motion.tr>
+                  </tr>
                   );
                 })}
               </tbody>

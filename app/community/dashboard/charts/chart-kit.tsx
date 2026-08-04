@@ -31,6 +31,7 @@ import type {
   KpiDelta,
   MomentumRow,
 } from "@/lib/community/dashboard-types";
+import { Avatar as UiAvatar } from "@/components/ui/Avatar";
 
 // ───────────────────────────── palette ──────────────────────────────────
 //
@@ -355,28 +356,14 @@ interface AvatarProps {
   size?: number;
 }
 
-/** Member avatar with letter fallback — mirrors the table/leaderboard style. */
+/**
+ * Member avatar. This used to be a twelfth hand-rolled copy of the same
+ * "image, else first initial on a grey circle" idiom; it now delegates to the
+ * one `ui/Avatar` primitive (square plate, mono monogram, 1–2 letters). The
+ * prop names stay `name`/`image` so the ~20 chart call sites are untouched.
+ */
 export function Avatar({ name, image, size = 32 }: AvatarProps) {
-  const dim = { width: size, height: size };
-  if (image) {
-    return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
-        src={image}
-        alt={name ?? "Member"}
-        className="rounded-full object-cover shrink-0"
-        style={dim}
-      />
-    );
-  }
-  return (
-    <div
-      className="rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted shrink-0"
-      style={dim}
-    >
-      {(name ?? "?")[0]?.toUpperCase()}
-    </div>
-  );
+  return <UiAvatar name={name} src={image} size={size} />;
 }
 
 // ─────────────────────────────── DeltaPill ──────────────────────────────
@@ -393,31 +380,29 @@ interface DeltaPillProps {
  * down, neutral flat; `null` deltaPct renders a "New" badge (no prior baseline).
  */
 export function DeltaPill({ direction, deltaPct, size = "sm" }: DeltaPillProps) {
-  const pad = size === "md" ? "px-2.5 py-1 text-sm" : "px-2 py-0.5 text-xs";
+  // V2.1 § Status: "Never a filled pill. Tag variant: 1px current-color border,
+  // 2px radius, transparent fill." So the tone drives the TEXT colour and the
+  // border inherits it via `border-current`.
+  const pad = size === "md" ? "px-2 py-0.5 text-body-sm" : "px-1.5 py-px text-micro";
+  const base = `inline-flex items-center gap-1 rounded-sm border border-current bg-transparent font-mono uppercase tabular-nums ${pad}`;
 
   if (deltaPct === null) {
-    return (
-      <span
-        className={`inline-flex items-center gap-1 rounded-full font-medium ${pad} bg-blue-500/10 text-blue-600 dark:text-blue-400`}
-      >
-        New
-      </span>
-    );
+    return <span className={`${base} text-[var(--link)]`}>New</span>;
   }
 
   const isUp = direction === "up";
   const isDown = direction === "down";
+  // --chart-positive / --chart-negative are the SEMANTIC trend tokens (green
+  // up, red down) — deliberately not the Klein accent, which means action.
   const tone = isUp
-    ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+    ? "text-[var(--chart-positive)]"
     : isDown
-      ? "bg-rose-500/10 text-rose-600 dark:text-rose-400"
-      : "bg-[var(--surface-secondary)] text-themed-muted";
+      ? "text-[var(--chart-negative)]"
+      : "text-themed-muted";
   const arrow = isUp ? "▲" : isDown ? "▼" : "-";
 
   return (
-    <span
-      className={`inline-flex items-center gap-1 rounded-full font-medium tabular-nums ${pad} ${tone}`}
-    >
+    <span className={`${base} ${tone}`}>
       <span aria-hidden>{arrow}</span>
       {Math.abs(deltaPct)}%
     </span>
@@ -596,9 +581,10 @@ export function RankedBarList({ items, limit = 8 }: RankedBarListProps) {
                 {row.display}
               </span>
             </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-secondary)]">
+            {/* Square-ended bar: radius 0, no pills (visual spec § edge). */}
+            <div className="h-1.5 w-full overflow-hidden bg-[var(--surface-secondary)]">
               <motion.div
-                className="h-full rounded-full"
+                className="h-full"
                 style={{ background: row.color }}
                 initial={{ width: 0 }}
                 animate={{ width: `${pct}%` }}
@@ -618,7 +604,77 @@ export function RankedBarList({ items, limit = 8 }: RankedBarListProps) {
 
 // ─────────────────────────────── WindowToggle ───────────────────────────
 
-const WINDOW_OPTIONS: { value: DashboardWindow; label: string }[] = [
+export interface SegmentedOption<T extends string> {
+  value: T;
+  label: string;
+  /** Lucide (or any) icon component, leading the label. */
+  icon?: ComponentType<{ className?: string }>;
+}
+
+interface SegmentedGroupProps<T extends string> {
+  label: string;
+  value: T;
+  onChange: (v: T) => void;
+  options: readonly SegmentedOption<T>[];
+  /** Dim + ignore clicks while a refetch is in flight. */
+  disabled?: boolean;
+  className?: string;
+}
+
+/**
+ * The ONE segmented control for the chart bands. Three identical hand-rolled
+ * copies of this existed (the 30d/90d trend range, the Trends cadence
+ * Calendar/Bars switch, and the Campaigns views/earnings re-sort), each with
+ * its own `surface-secondary p-0.5` tray and a `shadow-sm` active chip.
+ *
+ * V2.1: the same control `ui/Tabs variant="segmented"` renders — Klein fill on
+ * the active segment, a load-bearing `--border-strong` frame, radius 0, micro
+ * mono caps, no shadow. It is deliberately NOT built on `ui/Tabs`: these are
+ * toggle BUTTONS (`role="group"` + `aria-pressed`), not a tablist switching
+ * panels, and two of the three need the `disabled` dim that `ui/Tabs` has no
+ * prop for. See the unit report for that primitive gap.
+ */
+export function SegmentedGroup<T extends string>({
+  label,
+  value,
+  onChange,
+  options,
+  disabled,
+  className = "",
+}: SegmentedGroupProps<T>) {
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className={`inline-flex divide-x divide-[var(--border-strong)] border border-[var(--border-strong)] transition-opacity duration-state ease-state ${
+        disabled ? "pointer-events-none opacity-60" : ""
+      } ${className}`}
+    >
+      {options.map((o) => {
+        const Icon = o.icon;
+        const active = o.value === value;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(o.value)}
+            className={`nums inline-flex items-center gap-1.5 px-3.5 py-1.5 font-mono text-micro uppercase transition-colors duration-state ease-state ${
+              active
+                ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)]"
+                : "text-themed-muted hover:text-themed"
+            }`}
+          >
+            {Icon && <Icon className="h-3.5 w-3.5" />}
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+const WINDOW_OPTIONS: readonly SegmentedOption<DashboardWindow>[] = [
   { value: "30d", label: "30d" },
   { value: "90d", label: "90d" },
 ];
@@ -635,31 +691,18 @@ interface WindowToggleProps {
  * Trends section heading (not the page header) so its scope is self-evident — the
  * all-time hero KPIs and the all-time creators/campaigns/content bands are
  * intentionally NOT affected by it.
+ *
+ * Now just `SegmentedGroup` with the range options bound — the bespoke tray it
+ * used to render is gone.
  */
 export function WindowToggle({ value, onChange, disabled }: WindowToggleProps) {
   return (
-    <div
-      role="group"
-      aria-label="Trend range"
-      className={`flex items-center gap-1 rounded-lg surface-secondary p-0.5 transition-opacity ${
-        disabled ? "pointer-events-none opacity-60" : ""
-      }`}
-    >
-      {WINDOW_OPTIONS.map((w) => (
-        <button
-          key={w.value}
-          type="button"
-          aria-pressed={value === w.value}
-          onClick={() => onChange(w.value)}
-          className={`nums rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-            value === w.value
-              ? "bg-[var(--surface)] text-themed shadow-sm"
-              : "text-themed-muted hover:text-themed"
-          }`}
-        >
-          {w.label}
-        </button>
-      ))}
-    </div>
+    <SegmentedGroup
+      label="Trend range"
+      value={value}
+      onChange={onChange}
+      options={WINDOW_OPTIONS}
+      disabled={disabled}
+    />
   );
 }

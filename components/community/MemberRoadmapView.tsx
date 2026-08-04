@@ -47,9 +47,11 @@
  */
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Loader2, Circle, CheckCircle2, PlayCircle, Layers, Lock } from "lucide-react";
+import { Circle, CheckCircle2, PlayCircle, Layers, Lock, Map as MapIcon } from "lucide-react";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { RoadmapJourneyTrack } from "./RoadmapJourneyTrack";
 import { Input } from "@/components/ui/Input";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { OrgResourceAttachmentList } from "@/components/community/OrgResourceAttachmentList";
 
 type Status = "done" | "overdue" | "due" | "upcoming";
@@ -132,7 +134,7 @@ interface Step {
 function LessonThumb({ lesson }: { lesson: StepLesson }) {
   if (lesson.hasVideo && lesson.thumbnailUrl) {
     return (
-      <div className="relative mt-0.5 h-12 w-16 shrink-0 overflow-hidden rounded-lg bg-black/10">
+      <div className="relative mt-0.5 h-12 w-16 shrink-0 overflow-hidden border border-[var(--hairline)] bg-[var(--surface-secondary)]">
         <video
           src={`${lesson.thumbnailUrl}#t=0.1`}
           preload="metadata"
@@ -141,22 +143,23 @@ function LessonThumb({ lesson }: { lesson: StepLesson }) {
           className="h-full w-full object-cover"
         />
         <span className="absolute inset-0 flex items-center justify-center">
-          <PlayCircle className="h-5 w-5 text-white drop-shadow" />
+          <PlayCircle className="h-5 w-5 text-white" />
         </span>
       </div>
     );
   }
   return (
-    <div className="mt-0.5 flex h-12 w-16 shrink-0 items-center justify-center rounded-lg border border-themed surface-card">
+    <div className="mt-0.5 flex h-12 w-16 shrink-0 items-center justify-center border border-[var(--hairline)] bg-[var(--surface-secondary)]">
       <PlayCircle className="h-5 w-5 text-themed-dim" />
     </div>
   );
 }
 
+/** Status is spoken in the semantic tokens, never a raw Tailwind hue. */
 const STATUS_COLOR: Record<Status, string> = {
-  done: "text-emerald-500",
-  overdue: "text-red-500",
-  due: "text-amber-500",
+  done: "text-[var(--color-success)]",
+  overdue: "text-[var(--color-danger)]",
+  due: "text-[var(--color-warning)]",
   upcoming: "text-themed-dim",
 };
 
@@ -270,12 +273,25 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
   if (loading) {
     return (
       <div className="flex min-h-[30vh] items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-themed-dim" />
+        <RippleLoader
+          variant="inline"
+          hideLabel
+          color="current"
+          label="Loading roadmap"
+          size={24}
+          className="text-themed-dim"
+        />
       </div>
     );
   }
   if (!steps || steps.length === 0) {
-    return <p className="text-sm text-themed-muted">No roadmap published yet.</p>;
+    return (
+      <EmptyState
+        icon={MapIcon}
+        title="No roadmap yet"
+        description="Once your community publishes its roadmap, every step lands here with a due date derived from the day you joined."
+      />
+    );
   }
 
   const doneCount = steps.filter((s) => s.completedAt).length;
@@ -296,13 +312,16 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
     <div className="mx-auto max-w-2xl">
       <div className="mb-6">
         <div className="flex items-baseline justify-between gap-3">
-          <h2 className="text-xl font-semibold text-themed">{title}</h2>
-          <span className="text-sm font-semibold tabular-nums text-themed">
+          <h2 className="text-heading-2 text-themed">{title}</h2>
+          <span className="font-mono text-body-sm font-medium tabular-nums text-themed">
             {Math.round((doneCount / steps.length) * 100)}%
           </span>
         </div>
-        <p className="mt-1 text-sm text-themed-muted">
-          {doneCount}/{steps.length} complete
+        <p className="mt-1 text-body-sm text-themed-muted">
+          <span className="font-mono tabular-nums">
+            {doneCount}/{steps.length}
+          </span>{" "}
+          complete
         </p>
         <div className="mt-3">
           <RoadmapJourneyTrack
@@ -317,13 +336,13 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
       <div className="space-y-6">
         {[...byWeek.entries()].map(([week, ws]) => (
           <section key={week}>
-            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-themed-dim">
-              Week {week}
+            <h3 className="mb-2 font-mono text-micro uppercase text-themed-muted">
+              Week <span className="tabular-nums">{week}</span>
               {weekTitle.get(week) && (
-                <span className="text-themed-muted"> · {weekTitle.get(week)}</span>
+                <span className="text-themed-dim"> · {weekTitle.get(week)}</span>
               )}
             </h3>
-            <ul className="space-y-2">
+            <ul className="divide-y divide-[var(--hairline)] border border-[var(--hairline)] bg-[var(--surface)]">
               {ws.map((s) => {
                 // Every step's linked lessons (#79: no longer LESSON-only).
                 const stepLessons = s.lessons;
@@ -353,8 +372,10 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                 return (
                   <li
                     key={s.id}
-                    className={`flex items-start gap-3 rounded-xl surface-card px-4 py-3 ${
-                      linkable ? "cursor-pointer transition hover:brightness-95" : ""
+                    className={`flex items-start gap-3 px-4 py-3 ${
+                      linkable
+                        ? "cursor-pointer transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
+                        : ""
                     }`}
                     onClick={linkable ? () => openLesson(singleLesson!.id) : undefined}
                     role={linkable ? "button" : undefined}
@@ -388,7 +409,7 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                       // visible position or nudging the title/thumbnail over —
                       // the negative margin exactly cancels the padding's
                       // footprint in the flex row.
-                      className={`-m-3 shrink-0 rounded-full p-3 ${
+                      className={`-m-3 shrink-0 p-3 ${
                         lessonAutoCompletes || gateOutstanding || (s.fields.length > 0 && !s.completedAt)
                           ? "cursor-default"
                           : ""
@@ -403,7 +424,7 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                       title={gateOutstanding ? LESSONS_GATE_REASON : undefined}
                     >
                       {s.completedAt ? (
-                        <CheckCircle2 className="h-5 w-5 text-emerald-500" />
+                        <CheckCircle2 className="h-5 w-5 text-[var(--color-success)]" />
                       ) : gateOutstanding ? (
                         <Lock className="h-4 w-4 text-themed-dim" />
                       ) : (
@@ -436,7 +457,7 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                             {s.lessonsTotal === 1 ? "lesson" : "lessons"}
                           </p>
                           {gateOutstanding && (
-                            <p className="mt-0.5 flex items-center gap-1 text-xs text-amber-500">
+                            <p className="mt-0.5 flex items-center gap-1 text-xs text-[var(--color-warning)]">
                               <Lock className="h-3 w-3 shrink-0" />
                               {LESSONS_GATE_REASON}
                             </p>
@@ -461,10 +482,10 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                                     // real tap target well past the 16px line
                                     // height without the checklist looking
                                     // bloated — width was already full-row.
-                                    className="-mx-1.5 flex w-full items-center gap-2 rounded-md px-1.5 py-2.5 text-left hover:bg-black/[0.03] dark:hover:bg-white/[0.05]"
+                                    className="-mx-1.5 flex w-full items-center gap-2 px-1.5 py-2.5 text-left transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
                                   >
                                     {l.finished ? (
-                                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--color-success)]" />
                                     ) : (
                                       <Circle className="h-3.5 w-3.5 shrink-0 text-themed-muted" />
                                     )}
@@ -492,7 +513,7 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                       )}
                       {s.fields.length > 0 && (
                         <div
-                          className="mt-2 space-y-2 rounded-lg border border-themed p-2.5"
+                          className="mt-2 space-y-2 border border-[var(--hairline)] p-2.5"
                           onClick={(e) => e.stopPropagation()}
                         >
                           {s.fields.map((f) => (
@@ -502,7 +523,7 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                                 className="mb-0.5 block text-xs text-themed-muted"
                               >
                                 {f.label}
-                                {f.required && <span className="text-red-500"> *</span>}
+                                {f.required && <span className="text-[var(--color-danger)]"> *</span>}
                               </label>
                               <Input
                                 id={`field-${s.id}-${f.id}`}
@@ -518,7 +539,7 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                                 className="h-9 text-sm"
                               />
                               {fieldErrors[s.id]?.[f.id] && (
-                                <p className="mt-0.5 text-xs text-red-500">{fieldErrors[s.id][f.id]}</p>
+                                <p className="mt-0.5 text-xs text-[var(--color-danger)]">{fieldErrors[s.id][f.id]}</p>
                               )}
                             </div>
                           ))}
@@ -531,7 +552,7 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                               // checkbox above is already disabled against.
                               disabled={submittingStep === s.id || gateOutstanding}
                               title={gateOutstanding ? LESSONS_GATE_REASON : undefined}
-                              className="rounded-md bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                              className="border border-[var(--accent-fill-border)] bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
                             >
                               {submittingStep === s.id
                                 ? "Saving…"
@@ -571,7 +592,7 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                           )}
                         </div>
                       )}
-                      <p className="mt-1 text-xs text-themed-dim">
+                      <p className="mt-1 font-mono text-mono-data tabular-nums text-themed-dim">
                         {s.kind === "LESSON"
                           ? s.lessonsTotal === 0
                             ? "" // no-strand: nothing linked, this is a plain manual checklist item
@@ -584,7 +605,7 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                           ? `${fmtDate(s.startDate)} – ${fmtDate(s.dueDate)}`
                           : `Due ${fmtDate(s.dueDate)}`}
                         {s.status === "overdue" && !s.completedAt && (
-                          <span className="ml-1 font-medium text-red-500">· overdue</span>
+                          <span className="ml-1 uppercase text-[var(--color-danger)]">· overdue</span>
                         )}
                       </p>
                     </div>

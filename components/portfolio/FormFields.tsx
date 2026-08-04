@@ -1,8 +1,21 @@
 "use client";
 
 import { cn } from "@/lib/utils";
+import { Input } from "@/components/ui/Input";
 
-/** Shared styled inputs for the portfolio form. */
+/**
+ * Shared fields for the portfolio form (Ripple V2.1 · Signal · Grid · Klein).
+ *
+ * `TextField` is a thin wrapper over the `ui/Input` primitive now — the
+ * hand-rolled `<input class="rounded-lg border …">` it used to carry is gone,
+ * which also means the label is finally associated with the control (Input
+ * mints an id via useId; the old bare `<label>` had no htmlFor).
+ *
+ * The error MESSAGE is rendered here rather than via Input's own `error` prop:
+ * the primitive prints it in `text-red-400`, which measures ~2.4:1 on the Day
+ * ground and fails the spec's 4.5:1 body floor. `--color-danger` (#BE123C) is
+ * 5.76:1. The border state is still driven through the primitive's className.
+ */
 
 interface TextFieldProps {
   label: string;
@@ -17,6 +30,10 @@ interface TextFieldProps {
   disabled?: boolean;
 }
 
+/** Danger border on the flat input skin. Shared by both text controls. */
+const ERROR_BORDER =
+  "border-[var(--color-danger)] focus:border-[var(--color-danger)] focus:shadow-[0_0_0_1px_var(--color-danger)]";
+
 export function TextField({
   label,
   value,
@@ -30,8 +47,8 @@ export function TextField({
 }: TextFieldProps) {
   return (
     <div>
-      <label className="mb-1.5 block text-sm font-medium">{label}</label>
-      <input
+      <Input
+        label={label}
         type={type}
         value={value}
         maxLength={maxLength}
@@ -39,17 +56,15 @@ export function TextField({
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         className={cn(
-          "w-full rounded-lg border bg-[var(--input-bg)] px-3.5 py-2.5 text-sm outline-none transition",
-          "focus:border-[var(--color-primary)]",
           disabled && "cursor-not-allowed opacity-60",
-          error ? "border-[var(--color-danger)]" : "border-[var(--input-border)]",
+          error && ERROR_BORDER,
         )}
       />
       {hint && !error && (
-        <p className="mt-1 text-xs text-[var(--glass-text-dim)]">{hint}</p>
+        <p className="mt-1.5 text-body-sm text-themed-dim">{hint}</p>
       )}
       {error && (
-        <p className="mt-1 text-xs text-[var(--color-danger)]">{error}</p>
+        <p className="mt-1.5 text-body-sm text-[var(--color-danger)]">{error}</p>
       )}
     </div>
   );
@@ -65,6 +80,11 @@ interface TextAreaFieldProps {
   maxLength?: number;
 }
 
+/**
+ * There is no textarea primitive, so this wears `.glass-input` — the same flat
+ * skin `ui/Input` renders (raised bg, 1px load-bearing border, radius 0, accent
+ * focus ring) — rather than re-deriving one.
+ */
 export function TextAreaField({
   label,
   value,
@@ -76,7 +96,9 @@ export function TextAreaField({
 }: TextAreaFieldProps) {
   return (
     <div>
-      <label className="mb-1.5 block text-sm font-medium">{label}</label>
+      <label className="mb-1.5 block text-sm font-medium text-themed">
+        {label}
+      </label>
       <textarea
         value={value}
         rows={rows}
@@ -84,18 +106,17 @@ export function TextAreaField({
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         className={cn(
-          "w-full resize-y rounded-lg border bg-[var(--input-bg)] px-3.5 py-2.5 text-sm outline-none transition",
-          "focus:border-[var(--color-primary)]",
-          error ? "border-[var(--color-danger)]" : "border-[var(--input-border)]",
+          "glass-input w-full resize-y px-4 py-2.5 text-sm outline-none",
+          error && ERROR_BORDER,
         )}
       />
       {maxLength && (
-        <p className="mt-1 text-right text-xs text-[var(--glass-text-dim)]">
+        <p className="mt-1 text-right font-mono text-mono-data tabular-nums text-themed-dim">
           {value.length}/{maxLength}
         </p>
       )}
       {error && (
-        <p className="mt-1 text-xs text-[var(--color-danger)]">{error}</p>
+        <p className="mt-1.5 text-body-sm text-[var(--color-danger)]">{error}</p>
       )}
     </div>
   );
@@ -110,7 +131,11 @@ interface TagInputProps {
   error?: string;
 }
 
-/** Comma/Enter-separated tag input — used for niches. */
+/**
+ * Comma/Enter-separated tag input — used for niches. Tags follow the spec's
+ * tag variant: 1px current-colour border, 2px radius, transparent fill (never
+ * a filled pill).
+ */
 export function TagInput({
   label,
   values,
@@ -127,18 +152,27 @@ export function TagInput({
 
   return (
     <div>
-      <label className="mb-1.5 block text-sm font-medium">{label}</label>
-      <div className="flex flex-wrap gap-2 rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] p-2">
+      <label className="mb-1.5 block text-sm font-medium text-themed">
+        {label}
+      </label>
+      <div
+        className={cn(
+          "glass-input flex flex-wrap gap-2 p-2",
+          "focus-within:border-[var(--input-focus-border)] focus-within:shadow-[0_0_0_1px_var(--input-focus-border)]",
+          error && ERROR_BORDER,
+        )}
+      >
         {values.map((tag) => (
           <span
             key={tag}
-            className="inline-flex items-center gap-1 rounded-md bg-[var(--surface-secondary)] px-2 py-1 text-xs font-medium"
+            className="inline-flex h-6 items-center gap-1.5 rounded-[2px] border border-current px-2 text-xs font-medium text-themed-muted"
           >
-            {tag}
+            <span className="text-themed">{tag}</span>
             <button
               type="button"
+              aria-label={`Remove ${tag}`}
               onClick={() => onChange(values.filter((t) => t !== tag))}
-              className="text-[var(--glass-text-dim)] hover:text-[var(--color-danger)]"
+              className="transition-colors duration-state ease-state hover:text-[var(--color-danger)]"
             >
               ×
             </button>
@@ -147,8 +181,9 @@ export function TagInput({
         {values.length < max && (
           <input
             type="text"
+            aria-label={label}
             placeholder={placeholder}
-            className="min-w-[120px] flex-1 bg-transparent text-sm outline-none"
+            className="min-w-[120px] flex-1 bg-transparent text-sm text-themed outline-none placeholder:text-[var(--input-placeholder)]"
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === ",") {
                 e.preventDefault();
@@ -163,11 +198,14 @@ export function TagInput({
           />
         )}
       </div>
-      <p className="mt-1 text-xs text-[var(--glass-text-dim)]">
-        {values.length}/{max} · Press Enter or comma to add
+      <p className="mt-1.5 text-body-sm text-themed-dim">
+        <span className="font-mono tabular-nums">
+          {values.length}/{max}
+        </span>{" "}
+        · Press Enter or comma to add
       </p>
       {error && (
-        <p className="mt-1 text-xs text-[var(--color-danger)]">{error}</p>
+        <p className="mt-1.5 text-body-sm text-[var(--color-danger)]">{error}</p>
       )}
     </div>
   );

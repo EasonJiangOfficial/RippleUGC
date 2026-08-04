@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Card } from "@/components/shadcn/card";
 import { MousePointerClick } from "lucide-react";
 
 interface Props {
@@ -32,16 +31,20 @@ export function SponsoredClickStats({ campaignId }: Props) {
   if (!stats?.eligible) return null;
 
   return (
-    <Card className="p-4 flex items-center gap-3">
-      <MousePointerClick className="w-5 h-5 text-blue-500 shrink-0" />
+    <div className="surface-card flex items-center gap-3 p-4">
+      <MousePointerClick className="h-5 w-5 shrink-0 text-themed-muted" />
       <div>
-        <p className="text-sm font-medium text-themed">Sponsored click-through</p>
-        <p className="text-xs text-themed-muted">
-          You opened this campaign {stats.yourClicks} time
-          {stats.yourClicks === 1 ? "" : "s"} · {stats.totalClicks} total opens
-          across creators
+        <p className="font-mono text-micro uppercase text-themed-muted">
+          Sponsored click-through
+        </p>
+        <p className="mt-1 text-body-sm text-themed">
+          You opened this campaign{" "}
+          <span className="font-mono tabular-nums">{stats.yourClicks}</span> time
+          {stats.yourClicks === 1 ? "" : "s"} ·{" "}
+          <span className="font-mono tabular-nums">{stats.totalClicks}</span> total
+          opens across creators
         </p>
       </div>
-    </Card>
+    </div>
   );
 }

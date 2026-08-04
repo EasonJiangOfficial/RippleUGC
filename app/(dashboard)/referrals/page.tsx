@@ -12,10 +12,12 @@ import {
   DollarSign,
   Wallet,
 } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
-import { Badge } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { StatCard } from "@/components/ui/StatCard";
+import { Table, type TableColumn } from "@/components/ui/Table";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { ConnectPayoutsCard } from "@/components/creator/ConnectPayoutsCard";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
@@ -68,54 +70,44 @@ function formatUsd(cents: number): string {
   }).format(cents / 100);
 }
 
-function statusVariant(
-  status: string,
-): "default" | "success" | "warning" | "error" {
+/**
+ * V2.1 status: typographic, never a filled pill — a 7px square dot plus a
+ * micro mono label in the status colour (visual spec § Components → Status).
+ * The old `ui/Badge` pill is the pre-V2.1 shape and stays untouched for the
+ * unit that owns that primitive.
+ */
+function statusColorVar(status: string): string {
   switch (status) {
     case "CONVERTED":
-      return "success";
+      return "var(--color-success)";
     case "SIGNED_UP":
-      return "warning";
+      return "var(--color-warning)";
     case "INVALID":
     case "REVERSED":
-      return "error";
+      return "var(--color-danger)";
     default:
-      return "default";
+      return "var(--glass-text-muted)";
   }
 }
 
-function StatCard({
-  label,
-  value,
-  icon: Icon,
-  sub,
-}: {
-  label: string;
-  value: string;
-  icon: typeof Gift;
-  sub?: string;
-}) {
+function StatusMark({ status, label }: { status: string; label: string }) {
+  const color = statusColorVar(status);
   return (
-    <GlassCard className="p-5">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-xs font-medium uppercase tracking-wide text-themed-dim">
-            {label}
-          </p>
-          <p className="mt-2 text-2xl font-semibold tabular-nums text-themed">
-            {value}
-          </p>
-          {sub ? (
-            <p className="mt-1 text-xs text-themed-muted">{sub}</p>
-          ) : null}
-        </div>
-        <div className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-2.5 text-blue-600 dark:text-blue-400">
-          <Icon className="h-5 w-5" />
-        </div>
-      </div>
-    </GlassCard>
+    <span
+      className="inline-flex items-center gap-[7px] whitespace-nowrap font-mono text-micro uppercase"
+      style={{ color }}
+    >
+      <i
+        aria-hidden="true"
+        className="h-[7px] w-[7px] shrink-0"
+        style={{ background: color }}
+      />
+      {label}
+    </span>
   );
 }
+
+const LABEL_CLASS = "font-mono text-micro uppercase text-themed-muted";
 
 export default function ReferralsPage() {
   const toast = useToast();
@@ -206,9 +198,9 @@ export default function ReferralsPage() {
 
   if (!data) {
     return (
-      <GlassCard className="p-8 text-center">
+      <div className="surface-card p-8 text-center">
         <p className="text-themed-muted">Referrals are not available right now.</p>
-      </GlassCard>
+      </div>
     );
   }
 
@@ -220,48 +212,94 @@ export default function ReferralsPage() {
   const displayName = (row: ReferralAttributionRow) =>
     row.referredName ?? row.referredEmailMasked ?? "Anonymous visitor";
 
+  const columns: TableColumn<ReferralAttributionRow>[] = [
+    {
+      key: "referred",
+      header: "Referred",
+      render: (row) => (
+        <>
+          <p className="font-medium text-themed">{displayName(row)}</p>
+          {row.referredEmailMasked ? (
+            <p className="font-mono text-mono-data text-themed-dim">
+              {row.referredEmailMasked}
+            </p>
+          ) : null}
+        </>
+      ),
+    },
+    {
+      key: "status",
+      header: "Status",
+      render: (row) => <StatusMark status={row.status} label={row.statusLabel} />,
+    },
+    {
+      key: "clicked",
+      header: "Clicked",
+      className: "whitespace-nowrap font-mono text-mono-data text-themed-muted",
+      render: (row) => format(new Date(row.clickedAt), "MMM d, yyyy"),
+    },
+    {
+      key: "signedUp",
+      header: "Signed up",
+      className: "whitespace-nowrap font-mono text-mono-data text-themed-muted",
+      render: (row) =>
+        row.signedUpAt ? format(new Date(row.signedUpAt), "MMM d, yyyy") : "—",
+    },
+    {
+      key: "converted",
+      header: "Converted",
+      className: "whitespace-nowrap font-mono text-mono-data text-themed-muted",
+      render: (row) =>
+        row.convertedAt ? format(new Date(row.convertedAt), "MMM d, yyyy") : "—",
+    },
+    {
+      key: "earned",
+      header: "Earned",
+      align: "right",
+      className: "font-mono text-mono-data font-medium tabular-nums text-themed",
+      render: (row) =>
+        row.commissionCents > 0 ? formatUsd(row.commissionCents) : "—",
+    },
+  ];
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold text-themed flex items-center gap-2">
-            <Gift className="h-7 w-7 text-blue-600 dark:text-blue-400" />
-            Referrals
-          </h1>
-          <p className="mt-1 text-sm text-themed-muted">
+      <PageHeader
+        icon={Gift}
+        title="Referrals"
+        description={
+          <>
             Share your link and earn when referred creators subscribe.
             {data.rewards ? (
               <>
                 {" "}
                 You earn{" "}
-                <span className="font-medium text-themed">
+                <span className="font-mono tabular-nums text-themed">
                   {formatUsd(data.rewards.proCents)}
                 </span>{" "}
                 for Pro and{" "}
-                <span className="font-medium text-themed">
+                <span className="font-mono tabular-nums text-themed">
                   {formatUsd(data.rewards.maxCents)}
                 </span>{" "}
                 for Max.
               </>
             ) : null}
-          </p>
-        </div>
-      </div>
+          </>
+        }
+      />
 
-      <GlassCard className="p-6">
+      <div className="surface-card p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-medium uppercase tracking-wide text-themed-dim">
-              Your referral link
-            </p>
-            <div className="mt-2 flex items-center gap-2 rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2.5">
+            <p className={LABEL_CLASS}>Your referral link</p>
+            <div className="mt-2 flex items-center gap-2 border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2.5">
               <Link2 className="h-4 w-4 shrink-0 text-themed-dim" />
-              <span className="truncate text-sm text-themed font-mono">
+              <span className="truncate font-mono text-mono-data text-themed">
                 {data.referralLink ?? "—"}
               </span>
             </div>
             {data.code ? (
-              <p className="mt-2 text-xs text-themed-dim">
+              <p className="mt-2 text-body-sm text-themed-dim">
                 Code: <span className="font-mono text-themed">{data.code}</span>
               </p>
             ) : null}
@@ -278,40 +316,38 @@ export default function ReferralsPage() {
             Copy link
           </Button>
         </div>
-      </GlassCard>
+      </div>
 
       {data.rewards ? (
-        <GlassCard className="p-6">
-          <p className="text-xs font-medium uppercase tracking-wide text-themed-dim">
-            Your rewards
-          </p>
-          <p className="mt-2 text-sm text-themed-muted">
+        <div className="surface-card p-5">
+          <p className={LABEL_CLASS}>Your rewards</p>
+          <p className="mt-2 text-body text-themed-muted">
             When a referred creator completes their trial and subscribes, you
             earn:
           </p>
           <ul className="mt-4 grid gap-3 sm:grid-cols-2">
-            <li className="rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3">
-              <p className="text-xs font-medium uppercase tracking-wide text-themed-dim">
-                Pro subscription
-              </p>
-              <p className="mt-1 text-xl font-semibold tabular-nums text-themed">
+            <li className="border border-[var(--hairline)] bg-[var(--surface-secondary)] px-4 py-3">
+              <p className={LABEL_CLASS}>Pro subscription</p>
+              <p className="mt-1 font-mono text-[20px] font-semibold leading-none tabular-nums text-themed">
                 {formatUsd(data.rewards.proCents)}
               </p>
             </li>
-            <li className="rounded-xl border border-blue-500/30 bg-blue-500/5 px-4 py-3">
-              <p className="text-xs font-medium uppercase tracking-wide text-blue-600 dark:text-blue-400">
+            {/* The one Klein-tinted tile: Max is the accented tier. Accent =
+                selection/emphasis, spent once here (spec § "one accent"). */}
+            <li className="border border-[var(--color-primary)] bg-[var(--sel)] px-4 py-3">
+              <p className="font-mono text-micro uppercase text-[var(--color-primary)]">
                 Max subscription
               </p>
-              <p className="mt-1 text-xl font-semibold tabular-nums text-themed">
+              <p className="mt-1 font-mono text-[20px] font-semibold leading-none tabular-nums text-themed">
                 {formatUsd(data.rewards.maxCents)}
               </p>
             </li>
           </ul>
-          <p className="mt-3 text-xs text-themed-dim">
+          <p className="mt-3 text-body-sm text-themed-dim">
             Referred creators also receive your referral discount on their first
             paid month at checkout.
           </p>
-        </GlassCard>
+        </div>
       ) : null}
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
@@ -345,13 +381,11 @@ export default function ReferralsPage() {
 
 
       {balance ? (
-        <GlassCard className="p-6">
+        <div className="surface-card p-5">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <p className="text-xs font-medium uppercase tracking-wide text-themed-dim">
-                Withdraw earnings
-              </p>
-              <p className="mt-2 text-sm text-themed-muted">
+              <p className={LABEL_CLASS}>Withdraw earnings</p>
+              <p className="mt-2 text-body text-themed-muted">
                 {balance.pendingCents > 0
                   ? `${formatUsd(balance.pendingCents)} pending · ${formatUsd(balance.paidCents)} paid out`
                   : balance.paidCents > 0
@@ -372,91 +406,41 @@ export default function ReferralsPage() {
             </Button>
           </div>
           {!balance.connectReady ? (
-            <p className="mt-3 text-xs text-themed-dim">
+            <p className="mt-3 text-body-sm text-themed-dim">
               Connect your payout account below before withdrawing.
             </p>
           ) : balance.availableCents < balance.minWithdrawalCents ? (
-            <p className="mt-3 text-xs text-themed-dim">
+            <p className="mt-3 text-body-sm text-themed-dim">
               You need at least {formatUsd(balance.minWithdrawalCents)} available to withdraw.
             </p>
           ) : null}
-        </GlassCard>
+        </div>
       ) : null}
 
       <ConnectPayoutsCard />
 
-      <GlassCard className="overflow-hidden">
-        <div className="border-b border-themed px-6 py-4">
-          <h2 className="text-lg font-semibold text-themed">Referred creators</h2>
-          <p className="text-sm text-themed-muted">
-            Track sign-ups and conversions from your link.
-          </p>
-        </div>
-
-        {data.attributions.length === 0 ? (
-          <div className="px-6 py-12 text-center">
-            <p className="text-themed-muted">No referrals yet.</p>
-            <p className="mt-1 text-sm text-themed-dim">
-              Share your link to start tracking clicks and sign-ups.
+      {data.attributions.length === 0 ? (
+        <EmptyState
+          icon={UserPlus}
+          title="No referrals yet"
+          description="Share your link to start tracking clicks, sign-ups and conversions."
+        />
+      ) : (
+        <section className="space-y-3">
+          <div>
+            <h2 className="text-heading-3 text-themed">Referred creators</h2>
+            <p className="text-body-sm text-themed-muted">
+              Track sign-ups and conversions from your link.
             </p>
           </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-sm">
-              <thead>
-                <tr className="border-b border-themed text-left text-xs uppercase tracking-wide text-themed-dim">
-                  <th className="px-6 py-3 font-medium">Referred</th>
-                  <th className="px-6 py-3 font-medium">Status</th>
-                  <th className="px-6 py-3 font-medium">Clicked</th>
-                  <th className="px-6 py-3 font-medium">Signed up</th>
-                  <th className="px-6 py-3 font-medium">Converted</th>
-                  <th className="px-6 py-3 font-medium text-right">Earned</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.attributions.map((row) => (
-                  <tr
-                    key={row.id}
-                    className="border-b border-themed/60 last:border-0 hover:bg-[var(--surface-hover)]/50"
-                  >
-                    <td className="px-6 py-4">
-                      <p className="font-medium text-themed">{displayName(row)}</p>
-                      {row.referredEmailMasked ? (
-                        <p className="text-xs text-themed-dim">
-                          {row.referredEmailMasked}
-                        </p>
-                      ) : null}
-                    </td>
-                    <td className="px-6 py-4">
-                      <Badge variant={statusVariant(row.status)}>
-                        {row.statusLabel}
-                      </Badge>
-                    </td>
-                    <td className="px-6 py-4 text-themed-muted whitespace-nowrap">
-                      {format(new Date(row.clickedAt), "MMM d, yyyy")}
-                    </td>
-                    <td className="px-6 py-4 text-themed-muted whitespace-nowrap">
-                      {row.signedUpAt
-                        ? format(new Date(row.signedUpAt), "MMM d, yyyy")
-                        : "—"}
-                    </td>
-                    <td className="px-6 py-4 text-themed-muted whitespace-nowrap">
-                      {row.convertedAt
-                        ? format(new Date(row.convertedAt), "MMM d, yyyy")
-                        : "—"}
-                    </td>
-                    <td className="px-6 py-4 text-right font-medium tabular-nums text-themed">
-                      {row.commissionCents > 0
-                        ? formatUsd(row.commissionCents)
-                        : "—"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </GlassCard>
+          <Table
+            columns={columns}
+            rows={data.attributions}
+            rowKey={(row) => row.id}
+            className="min-w-[720px]"
+          />
+        </section>
+      )}
     </div>
   );
 }

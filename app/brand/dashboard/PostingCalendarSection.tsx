@@ -28,6 +28,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertOctagon, RefreshCw } from "lucide-react";
 import { MonthPostingCalendar } from "@/components/charts/MonthPostingCalendar";
+import { cn } from "@/lib/utils";
+import { SECONDARY_BUTTON } from "./card-chrome";
 import {
   clampMonthKey,
   currentUtcMonthKey,
@@ -146,30 +148,34 @@ export function PostingCalendarSection({
           used to repeat — keeping both was redundant AND the biggest single
           contributor to this card's oversized footprint (owner: "the
           calendar component also does not have to be that big"). */}
-      <h4 className="mb-2 text-sm font-semibold text-themed">{title}</h4>
+      <h4 className="mb-2 text-body font-medium text-themed">{title}</h4>
 
       {error ? (
         <div className="flex flex-col items-center justify-center py-10 text-center">
-          <AlertOctagon className="mb-2 h-8 w-8 text-red-400" />
-          <p className="text-sm text-themed-muted">{error}</p>
+          <AlertOctagon
+            className="mb-2 h-8 w-8 text-[var(--color-danger)]"
+            aria-hidden="true"
+          />
+          <p className="text-body-sm text-themed-muted">{error}</p>
           <button
             type="button"
             onClick={() => load(month)}
-            className="mt-3 inline-flex items-center gap-1.5 rounded-lg surface-secondary px-3 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)]"
+            className={cn(SECONDARY_BUTTON, "mt-3")}
           >
-            <RefreshCw className="h-3.5 w-3.5" /> Retry
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /> Retry
           </button>
         </div>
       ) : !data ? (
-        /* First-load skeleton mirroring the grid layout (nav + cells + footer). */
+        /* First-load placeholders mirroring the grid layout (nav + cells +
+           footer). STATIC — no infinite shimmer sweep. */
         <div
           className="space-y-3"
           aria-busy="true"
           aria-label="Loading posting calendar"
         >
-          <div className="skeleton-shimmer h-7 rounded-lg bg-[var(--surface-secondary)]" />
-          <div className="skeleton-shimmer mx-auto h-[170px] w-full max-w-[196px] rounded-lg bg-[var(--surface-secondary)]" />
-          <div className="skeleton-shimmer h-14 rounded-lg bg-[var(--surface-secondary)]" />
+          <div className="h-7 bg-[var(--surface-secondary)]" />
+          <div className="mx-auto h-[170px] w-full max-w-[196px] bg-[var(--surface-secondary)]" />
+          <div className="h-14 bg-[var(--surface-secondary)]" />
         </div>
       ) : (
         /* Month-nav refetches keep the last month visible (no flash); the nav
@@ -179,9 +185,10 @@ export function PostingCalendarSection({
           {navError && (
             <div
               role="alert"
-              className="mb-3 flex flex-wrap items-center justify-center gap-2 rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-2 text-center"
+              // Danger edge on a transparent fill — status is typographic.
+              className="mb-3 flex flex-wrap items-center justify-center gap-2 border border-[var(--color-danger)] px-3 py-2 text-center"
             >
-              <span className="text-xs text-themed-muted">
+              <span className="text-body-sm text-themed-muted">
                 Couldn&apos;t load {formatMonthHeading(navError.month)}:{" "}
                 {navError.message}
               </span>
@@ -192,9 +199,9 @@ export function PostingCalendarSection({
                   setNavError(null);
                   setMonth(target);
                 }}
-                className="inline-flex items-center gap-1 rounded-md surface-secondary px-2 py-1 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)]"
+                className={SECONDARY_BUTTON}
               >
-                <RefreshCw className="h-3 w-3" /> Retry
+                <RefreshCw className="h-3 w-3" aria-hidden="true" /> Retry
               </button>
             </div>
           )}

@@ -107,14 +107,18 @@ describe("CommunityLeaderboard · fetch + window control", () => {
     render(<CommunityLeaderboard apiPath="/api/community/leaderboard" />);
     await screen.findByText("Member 1");
 
-    fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+    // The window control is now the shared `ui/Tabs` segmented primitive, so
+    // each option is a `role="tab"` rather than a bare button. Same behaviour,
+    // same labels, same refetch — one canonical control instead of a fourth
+    // hand-rolled tray.
+    fireEvent.click(screen.getByRole("tab", { name: "7 days" }));
     await waitFor(() =>
       expect(fetchMock).toHaveBeenLastCalledWith(
         "/api/community/leaderboard?window=7d",
       ),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+    fireEvent.click(screen.getByRole("tab", { name: "30 days" }));
     await waitFor(() =>
       expect(fetchMock).toHaveBeenLastCalledWith(
         "/api/community/leaderboard?window=30d",
@@ -125,8 +129,12 @@ describe("CommunityLeaderboard · fetch + window control", () => {
   it("renders the empty state when the window has no published videos", async () => {
     stubFetch([]);
     render(<CommunityLeaderboard apiPath="/api/community/leaderboard" />);
+    // The bespoke centred-icon block was replaced by the shared
+    // `ui/EmptyState` display surface; the assertion follows the copy, it is
+    // not dropped.
+    expect(await screen.findByText("Nothing published yet")).toBeInTheDocument();
     expect(
-      await screen.findByText("No published videos in this window"),
+      screen.getByText(/No member published a video inside this window/),
     ).toBeInTheDocument();
     expect(screen.queryAllByTestId("lb-row")).toHaveLength(0);
   });

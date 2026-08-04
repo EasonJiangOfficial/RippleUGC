@@ -25,9 +25,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
   launchOAuthWithPopupFallback,
   watchPopupClosed,
@@ -243,18 +242,20 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
             aria-label={p.title}
             onClick={() => setPanel(i)}
             className={cn(
-              "h-2 rounded-full transition-all duration-300",
-              i === panel ? "w-8 bg-blue-500" : "w-2 bg-black/15 dark:bg-white/20 hover:bg-black/25 dark:hover:bg-white/30",
+              "h-2 transition-colors duration-state ease-state",
+              i === panel
+                ? "w-8 bg-[var(--color-primary)]"
+                : "w-2 bg-[var(--border-strong)] hover:bg-[var(--color-primary)]",
             )}
           />
         ))}
-        <span className="ml-2 text-xs text-themed-dim">
+        <span className="ml-2 font-mono text-micro uppercase text-themed-muted">
           {panel + 1} of {PANELS.length}
         </span>
       </motion.div>
 
       <motion.div variants={stepItemVariants}>
-        <Card className="p-0 overflow-hidden">
+        <div className="surface-card p-0 overflow-hidden">
           <AnimatePresence mode="wait">
             <motion.div
               key={panel}
@@ -265,26 +266,33 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
               className="p-6 sm:p-8 min-h-[16rem] flex flex-col"
             >
               <div className="flex items-center gap-3 mb-3">
-                <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-500 dark:text-blue-400">
+                <div className="p-2.5 border border-[var(--hairline)] bg-[var(--color-primary)]/10 text-[var(--color-primary)]">
                   <Icon className="h-5 w-5" />
                 </div>
-                <h3 className="text-lg font-semibold text-themed">{active.title}</h3>
+                <h3 className="text-heading-3 text-themed">{active.title}</h3>
               </div>
-              <p className="text-sm text-themed-muted leading-relaxed max-w-xl">{active.body}</p>
+              <p className="text-body text-themed-muted max-w-xl">{active.body}</p>
 
               {/* Drive panel: real connect action */}
               {panel === DRIVE_PANEL_INDEX && (
                 <div className="mt-5">
                   {drive?.linked ? (
-                    <span className="inline-flex items-center gap-2 text-sm text-emerald-500 dark:text-emerald-400 font-medium">
+                    <span className="inline-flex items-center gap-2 text-body-sm text-[var(--color-success)]">
                       <CheckCircle2 className="h-4 w-4" /> Google Drive linked — the planner is unlocked.
                     </span>
                   ) : driveConnecting ? (
-                    <span className="inline-flex items-center gap-2 text-sm text-themed-muted">
-                      <Spinner size="sm" /> Waiting for Google… finish in the popup window.
+                    <span className="inline-flex items-center gap-2 text-body-sm text-themed-muted">
+                      <RippleLoader
+                        variant="inline"
+                        hideLabel
+                        color="current"
+                        label="Waiting for Google"
+                        size={14}
+                      />{" "}
+                      Waiting for Google… finish in the popup window.
                     </span>
                   ) : drive !== null && !drive.canConnect ? (
-                    <p className="text-sm text-themed-dim">
+                    <p className="text-body-sm text-themed-muted">
                       Drive auto-post is a Pro feature — you can link it later from
                       the Auto Poster.
                     </p>
@@ -294,13 +302,15 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
                     </Button>
                   )}
                   {driveError && (
-                    <p className="mt-2 text-sm text-amber-500" role="alert">{driveError}</p>
+                    <p className="mt-2 text-body-sm text-[var(--color-warning)]" role="alert">
+                      {driveError}
+                    </p>
                   )}
                 </div>
               )}
             </motion.div>
           </AnimatePresence>
-        </Card>
+        </div>
       </motion.div>
 
       {/* Navigation */}

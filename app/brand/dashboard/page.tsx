@@ -25,8 +25,8 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { RefreshCw, AlertOctagon, DollarSign } from "lucide-react";
-import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import { WindowedCreatorLeaderboard } from "@/components/leaderboard/WindowedCreatorLeaderboard";
@@ -78,10 +78,10 @@ const DashboardCharts = dynamic(
     ssr: false,
     loading: () => (
       <div className="space-y-5">
-        <div className="chart-card skeleton-shimmer h-[372px]" />
+        <div className="chart-card h-[372px]" />
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           {Array.from({ length: 3 }).map((_, i) => (
-            <div key={i} className="chart-card skeleton-shimmer h-[292px]" />
+            <div key={i} className="chart-card h-[292px]" />
           ))}
         </div>
       </div>
@@ -97,7 +97,7 @@ const CreatorShareSection = dynamic(() => import("./CreatorShareSection"), {
   loading: () => (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
       {Array.from({ length: 4 }).map((_, i) => (
-        <div key={i} className="chart-card skeleton-shimmer h-[320px]" />
+        <div key={i} className="chart-card h-[320px]" />
       ))}
     </div>
   ),
@@ -286,12 +286,16 @@ export default function BrandDashboardPage() {
   if (error) {
     return (
       <div className="flex h-[50vh] items-center justify-center">
-        <Card className="max-w-md p-6 text-center">
-          <AlertOctagon className="mx-auto h-10 w-10 text-red-400 mb-3" />
-          <h2 className="text-lg font-semibold mb-1 text-themed">
+        {/* Flat framed panel, not the shadcn Card — depth is structural. */}
+        <div className="chart-card max-w-md p-6 text-center">
+          <AlertOctagon
+            className="mx-auto mb-3 h-8 w-8 text-[var(--color-danger)]"
+            aria-hidden="true"
+          />
+          <h2 className="text-heading-3 text-themed">
             Could not load dashboard
           </h2>
-          <p className="text-themed-muted text-sm">{error}</p>
+          <p className="mt-1 text-body-sm text-themed-muted">{error}</p>
           <Button
             variant="primary"
             size="sm"
@@ -301,7 +305,7 @@ export default function BrandDashboardPage() {
             <RefreshCw className="h-4 w-4 mr-2" />
             Retry
           </Button>
-        </Card>
+        </div>
       </div>
     );
   }
@@ -314,43 +318,52 @@ export default function BrandDashboardPage() {
 
   return (
     <div className="space-y-10">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
-        <div>
-          <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
-            Brand analytics
-          </p>
-          <h1 className="text-3xl sm:text-4xl font-bold leading-[1.05] tracking-tight text-themed">
-            {data.communityName}{" "}
-            <span className="font-display italic text-blue-600 dark:text-blue-400">
-              analytics
-            </span>
-          </h1>
-          <p className="mt-1.5 text-sm text-themed-muted">
-            {data.hero.totalMembers} creator
-            {data.hero.totalMembers !== 1 ? "s" : ""} on your campaign
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Link href="/brand/payments">
-            <Button variant="ghost" size="sm" className="border border-themed">
-              <DollarSign className="h-4 w-4 mr-2" />
-              Payouts
-            </Button>
-          </Link>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="border border-themed"
-            onClick={handleRefresh}
-            isLoading={isSyncing || isLoading}
-            disabled={isSyncing || isLoading}
-            title="Re-sync every creator's videos & view counts from the platforms (5/day)"
-          >
-            {!(isSyncing || isLoading) && <RefreshCw className="h-4 w-4 mr-2" />}
-            {isSyncing ? "Syncing…" : isLoading ? "Refreshing…" : "Refresh"}
-          </Button>
-        </div>
+      {/* Header — the shared ui/PageHeader primitive (heading-1, muted body,
+          right-aligned actions). The eyebrow sits above it rather than inside
+          the <h1>, so the heading stays one accessible name. */}
+      <div className="space-y-1.5">
+        <p className="font-mono text-micro uppercase text-[var(--color-primary)]">
+          Brand analytics
+        </p>
+        <PageHeader
+          title={
+            <>
+              {data.communityName}{" "}
+              <span className="text-[var(--color-primary)]">analytics</span>
+            </>
+          }
+          description={`${data.hero.totalMembers} creator${
+            data.hero.totalMembers !== 1 ? "s" : ""
+          } on your campaign`}
+          actions={
+            <>
+              <Link href="/brand/payments">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="border border-[var(--border-strong)]"
+                >
+                  <DollarSign className="h-4 w-4 mr-2" />
+                  Payouts
+                </Button>
+              </Link>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="border border-[var(--border-strong)]"
+                onClick={handleRefresh}
+                isLoading={isSyncing || isLoading}
+                disabled={isSyncing || isLoading}
+                title="Re-sync every creator's videos & view counts from the platforms (5/day)"
+              >
+                {!(isSyncing || isLoading) && (
+                  <RefreshCw className="h-4 w-4 mr-2" />
+                )}
+                {isSyncing ? "Syncing…" : isLoading ? "Refreshing…" : "Refresh"}
+              </Button>
+            </>
+          }
+        />
       </div>
 
       {/* Creator trend alerts — renders ONLY when unread alerts exist; fetch
@@ -463,6 +476,10 @@ export default function BrandDashboardPage() {
 /**
  * On-brand loading state mirroring the real layout (header → hero KPI row →
  * lead chart → 3-up grid → table) so the page doesn't jump on hydrate.
+ *
+ * The placeholders are STATIC plates (`--surface-secondary`), not the
+ * `skeleton-shimmer` sweep: that sweep is an `animation-iteration-count:
+ * infinite`, and V2.1 allows no infinite loop outside RippleLoader.
  */
 function DashboardSkeleton() {
   return (
@@ -470,31 +487,31 @@ function DashboardSkeleton() {
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-2">
-          <div className="skeleton-shimmer h-7 w-64 rounded-lg bg-[var(--surface-secondary)]" />
-          <div className="skeleton-shimmer h-4 w-44 rounded bg-[var(--surface-secondary)]" />
+          <div className="h-7 w-64 bg-[var(--surface-secondary)]" />
+          <div className="h-4 w-44 bg-[var(--surface-secondary)]" />
         </div>
-        <div className="skeleton-shimmer h-9 w-40 rounded-lg bg-[var(--surface-secondary)]" />
+        <div className="h-9 w-40 bg-[var(--surface-secondary)]" />
       </div>
 
       {/* Hero KPI row */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="chart-card skeleton-shimmer h-[148px]" />
+          <div key={i} className="chart-card h-[148px]" />
         ))}
       </div>
 
       {/* Lead chart + 3-up */}
       <div className="space-y-5">
-        <div className="chart-card skeleton-shimmer h-[372px]" />
+        <div className="chart-card h-[372px]" />
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           {Array.from({ length: 3 }).map((_, i) => (
-            <div key={i} className="chart-card skeleton-shimmer h-[292px]" />
+            <div key={i} className="chart-card h-[292px]" />
           ))}
         </div>
       </div>
 
       {/* Table */}
-      <div className="chart-card skeleton-shimmer h-[320px]" />
+      <div className="chart-card h-[320px]" />
     </div>
   );
 }

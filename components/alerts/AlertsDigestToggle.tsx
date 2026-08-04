@@ -358,8 +358,8 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
   return (
     <GlassCard>
       <div className="mb-2 flex items-center gap-3 border-b border-themed pb-4">
-        <MessageSquare className="h-5 w-5 text-indigo-500 dark:text-indigo-400" />
-        <h2 className="text-base font-semibold text-themed">Daily Discord digest</h2>
+        <MessageSquare className="h-5 w-5 text-[var(--color-primary)]" />
+        <h2 className="text-heading-3 text-themed">Daily Discord digest</h2>
       </div>
       <Toggle
         checked={allEnabled}
@@ -372,21 +372,21 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
         description="A morning rundown (views, videos, to-dos, roadmap) sent to this creator's Discord channel each day."
       />
       {mixed && (
-        <p className="mt-2 text-xs text-themed-dim" data-testid="alerts-digest-mixed">
+        <p className="mt-2 text-body-sm text-themed-dim" data-testid="alerts-digest-mixed">
           On for {enabledCount} of {totalCount} creators. Turning this on
           applies it to everyone; turning it off applies to everyone too.
         </p>
       )}
       {countsReconcileFailed && (
         <p
-          className="mt-2 flex items-center gap-2 text-xs text-red-500"
+          className="mt-2 flex items-center gap-2 text-body-sm text-[var(--color-danger)]"
           data-testid="alerts-digest-counts-error"
         >
           Couldn&apos;t confirm the latest digest state.
           <button
             type="button"
             onClick={reconcile}
-            className="font-medium text-[var(--color-primary)] hover:underline"
+            className="font-medium text-[var(--link)] hover:underline"
             data-testid="alerts-digest-counts-retry"
           >
             Retry

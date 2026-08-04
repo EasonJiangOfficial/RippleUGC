@@ -366,7 +366,11 @@ describe('BrandPaymentsPage — auto/manual coexistence copy in the modal', () =
 describe('BrandPaymentsPage — Add Payment entry point', () => {
   it('the Payments tab header exposes Add Payment and opens the modal', async () => {
     renderPage();
-    fireEvent.click(await screen.findByRole('button', { name: 'Payments' }));
+    // The tab strip moved from hand-rolled <button>s to components/ui/Tabs,
+    // which sets an explicit role="tab" (+ tablist + aria-selected). Testing
+    // Library matches the EXPLICIT role, so getByRole('button') no longer finds
+    // these — the markup got more accessible, not less. Query the real role.
+    fireEvent.click(await screen.findByRole('tab', { name: 'Payments' }));
 
     const addButtons = await screen.findAllByRole('button', {
       name: /add payment/i,

@@ -29,22 +29,14 @@ export type AdminSectionAccent =
   | "violet"
   | "cyan";
 
-const ACCENT: Record<
-  "blue" | "red",
-  { text: string; iconBg: string; icon: string; dot: string }
-> = {
-  blue: {
-    text: "text-blue-600 dark:text-blue-400",
-    iconBg: "bg-blue-500/10",
-    icon: "text-blue-600 dark:text-blue-400",
-    dot: "bg-blue-500",
-  },
-  red: {
-    text: "text-red-600 dark:text-red-400",
-    iconBg: "bg-red-500/10",
-    icon: "text-red-500 dark:text-red-400",
-    dot: "bg-red-500",
-  },
+/**
+ * V2.1: the whole identity is ONE ink. There is no icon chip and no tinted
+ * plate any more — an eyebrow can be Klein (the section is ordinary) or crimson
+ * (the section is genuinely dangerous), and that is the entire scale.
+ */
+const ACCENT: Record<"blue" | "red", string> = {
+  blue: "text-[var(--color-primary)]",
+  red: "text-[var(--color-danger)]",
 };
 
 /** Remap any accent to its on-palette equivalent (only `red` stays distinct). */
@@ -72,38 +64,25 @@ export function AdminSectionHeader({
   accent,
   meta,
 }: AdminSectionHeaderProps) {
-  const a = ACCENT[resolveAccent(accent)];
+  const ink = ACCENT[resolveAccent(accent)];
   return (
     <div className="flex flex-wrap items-start justify-between gap-4">
-      <div className="flex min-w-0 items-start gap-3.5">
-        <span
-          className={cn(
-            "mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl",
-            a.iconBg,
-          )}
-          aria-hidden
-        >
-          <Icon className={cn("h-5 w-5", a.icon)} />
-        </span>
-        <div className="min-w-0 space-y-1">
-          <p
-            className={cn(
-              "flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em]",
-              a.text,
-            )}
-          >
-            <span className={cn("h-1.5 w-1.5 rounded-full", a.dot)} aria-hidden />
-            {eyebrow}
+      <div className="min-w-0">
+        <p className={cn("flex items-center gap-1.5 font-mono text-micro uppercase", ink)}>
+          <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          {eyebrow}
+        </p>
+        {/* <em> used to buy a serif-italic word. That face is on the V2 kill
+            list, so emphasis is neutralised here rather than at 40 call
+            sites — the title reads as one line of type. */}
+        <h2 className="mt-1.5 text-heading-3 text-themed [&_em]:font-normal [&_em]:not-italic">
+          {title}
+        </h2>
+        {description && (
+          <p className="mt-1 max-w-2xl text-body-sm text-themed-muted">
+            {description}
           </p>
-          <h2 className="text-xl font-semibold leading-tight text-themed [&_em]:font-display [&_em]:italic [&_em]:font-normal [&_em]:text-[1.08em]">
-            {title}
-          </h2>
-          {description && (
-            <p className="max-w-2xl text-sm leading-relaxed text-themed-muted">
-              {description}
-            </p>
-          )}
-        </div>
+        )}
       </div>
       {meta && <div className="shrink-0">{meta}</div>}
     </div>

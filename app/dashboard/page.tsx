@@ -4,14 +4,19 @@ import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
-import { Card } from "@/components/shadcn/card";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import { Button } from "@/components/ui/Button";
+// Wave 0 primitives (plan §3 Wave 0 / unit 3.1): the creator dashboard was
+// THE outlier — its own stat strip, its own title block, its own empty state.
+// All three are now the shared ones.
+import { PageHeader } from "@/components/ui/PageHeader";
+import { StatCard, type StatTone } from "@/components/ui/StatCard";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Confetti } from "@/components/ui/Confetti";
 import { ConsistencyHeatmap } from "@/components/dashboard/ConsistencyHeatmap";
 import { ExpiredTokenBanner } from "@/components/dashboard/ExpiredTokenBanner";
-import { AnimatedNumber, formatCompactNumber } from "@/app/dashboard/animated-number";
+import { AnimatedNumber } from "@/app/dashboard/animated-number";
 import { EngagementCard } from "@/app/dashboard/EngagementCard";
 import { SectionHeading } from "@/app/community/dashboard/charts/TrendsSection";
 import { useToast } from "@/lib/toast-context";
@@ -44,10 +49,14 @@ const CreatorAnalyticsBands = dynamic(
     import("./CreatorAnalyticsBands").then((m) => m.CreatorAnalyticsBands),
   {
     ssr: false,
+    // STATIC placeholder frames. `skeleton-shimmer` is a 1.6s infinite sweep —
+    // ambience, and exactly the `animation-iteration-count: infinite` the
+    // design-language audit fails on outside RippleLoader. A held frame says
+    // "content lands here" just as well and says it without moving.
     loading: () => (
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         {Array.from({ length: 3 }).map((_, i) => (
-          <div key={i} className="chart-card skeleton-shimmer h-[280px]" />
+          <div key={i} className="chart-card h-[280px]" aria-hidden="true" />
         ))}
       </div>
     ),
@@ -65,9 +74,7 @@ const EarningsOverTimeCard = dynamic(
     import("./CreatorAnalyticsBands").then((m) => m.EarningsOverTimeCard),
   {
     ssr: false,
-    loading: () => (
-      <div className="chart-card skeleton-shimmer h-[280px]" />
-    ),
+    loading: () => <div className="chart-card h-[280px]" aria-hidden="true" />,
   },
 );
 import {
@@ -76,7 +83,6 @@ import {
   AlertOctagon,
   Eye,
   Heart,
-  MessageCircle,
   DollarSign,
   TrendingUp,
   RefreshCw,
@@ -241,19 +247,28 @@ function InstagramInsightsWidget() {
     };
   }, []);
 
+  // One header, three states. Was three near-identical copies of the same
+  // icon/title/handle row.
+  const header = (handle?: string) => (
+    <div className="mb-4 flex items-center gap-2">
+      <Instagram className="h-4 w-4 shrink-0 text-themed-muted" />
+      <h2 className="text-heading-3 text-themed">Instagram (last 30 days)</h2>
+      {handle && (
+        <span className="ml-auto font-mono text-mono-data text-themed-muted">
+          @{handle}
+        </span>
+      )}
+    </div>
+  );
+
   if (isLoading) {
     return (
-      <Card className="p-5">
-        <div className="flex items-center gap-2 mb-4">
-          <Instagram className="h-4 w-4 text-blue-400" />
-          <h2 className="text-sm font-semibold text-themed">
-            Instagram (last 30 days)
-          </h2>
-        </div>
+      <div className="surface-card p-5">
+        {header()}
         <div className="flex items-center justify-center py-8">
           <RippleLoader variant="inline" />
         </div>
-      </Card>
+      </div>
     );
   }
 
@@ -268,15 +283,10 @@ function InstagramInsightsWidget() {
   // No IG account connected → connect prompt
   if (!data || data.account === null) {
     return (
-      <Card className="p-5">
-        <div className="flex items-center gap-2 mb-3">
-          <Instagram className="h-4 w-4 text-blue-400" />
-          <h2 className="text-sm font-semibold text-themed">
-            Instagram (last 30 days)
-          </h2>
-        </div>
-        <div className="flex flex-col items-center justify-center py-4 gap-2">
-          <p className="text-xs text-themed-dim text-center">
+      <div className="surface-card p-5">
+        {header()}
+        <div className="flex flex-col items-center justify-center gap-3 py-4">
+          <p className="text-center text-body-sm text-themed-muted">
             Connect an Instagram Business account to see reach, engagement, and follower stats here.
           </p>
           <Link href={ACCOUNTS_SURFACE_PATH}>
@@ -285,27 +295,21 @@ function InstagramInsightsWidget() {
             </Button>
           </Link>
         </div>
-      </Card>
+      </div>
     );
   }
 
   if (errorMessage || data.accountInsights === null) {
     return (
-      <Card className="p-5">
-        <div className="flex items-center gap-2 mb-3">
-          <Instagram className="h-4 w-4 text-blue-400" />
-          <h2 className="text-sm font-semibold text-themed">
-            Instagram (last 30 days)
-          </h2>
-          <span className="text-xs text-themed-dim ml-auto">@{data.account.username}</span>
-        </div>
+      <div className="surface-card p-5">
+        {header(data.account.username)}
         <div className="py-4 text-center">
-          <AlertOctagon className="h-5 w-5 text-amber-400 mx-auto mb-2" />
-          <p className="text-xs text-themed-muted">
+          <AlertOctagon className="mx-auto mb-2 h-5 w-5 text-[var(--color-warning)]" />
+          <p className="text-body-sm text-themed-muted">
             {errorMessage ?? "Insights are temporarily unavailable. Try again in a few minutes."}
           </p>
         </div>
-      </Card>
+      </div>
     );
   }
 
@@ -315,67 +319,58 @@ function InstagramInsightsWidget() {
   const profileTaps = insights.profileLinksTaps ?? 0;
   const netFollowers = insights.netFollowerChange ?? 0;
 
+  // Net followers is the one SEMANTIC figure here: the direction of travel is
+  // the information. It keeps its colour (now on the ok/danger tokens, which
+  // clear 4.5:1 in both themes — emerald-500 measured 2.9:1 on the Day card)
+  // AND its explicit sign, so the signal survives for anyone who can't
+  // resolve the hue.
+  const followerTone: StatTone =
+    netFollowers > 0 ? "ok" : netFollowers < 0 ? "danger" : "neutral";
+  const followerColor =
+    netFollowers > 0
+      ? "text-[var(--color-success)]"
+      : netFollowers < 0
+        ? "text-[var(--color-danger)]"
+        : "text-themed";
+
   return (
-    <Card className="p-5">
-      <div className="flex items-center gap-2 mb-4">
-        <Instagram className="h-4 w-4 text-blue-400" />
-        <h2 className="text-sm font-semibold text-themed">
-          Instagram (last 30 days)
-        </h2>
-        <span className="text-xs text-themed-dim ml-auto">@{data.account.username}</span>
+    <div className="surface-card p-5">
+      {header(data.account.username)}
+
+      {/* One framed, hairline-divided strip of shared StatCards — the same
+          construction the main stat strip below uses, instead of four
+          bordered sub-cards floating inside an already-bordered card. */}
+      <div className="grid grid-cols-2 divide-x divide-y divide-[var(--hairline)] border border-[var(--hairline)] sm:grid-cols-4">
+        <StatCard bare layout="row" icon={Eye} label="Reach" value={fmtCompact(reachTotal)} />
+        <StatCard
+          bare
+          layout="row"
+          icon={Heart}
+          label="Engagement"
+          value={fmtCompact(interactionsTotal)}
+        />
+        <StatCard
+          bare
+          layout="row"
+          icon={MousePointerClick}
+          label="Profile Taps"
+          value={fmtCompact(profileTaps)}
+        />
+        <StatCard
+          bare
+          layout="row"
+          icon={Users}
+          label="Net Followers"
+          tone={followerTone}
+          value={
+            <span className={followerColor}>
+              {netFollowers > 0 ? "+" : ""}
+              {fmtCompact(netFollowers)}
+            </span>
+          }
+        />
       </div>
-
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="surface-secondary border border-themed rounded-xl p-3">
-          <div className="flex items-center gap-1.5 text-themed-dim mb-1">
-            <Eye className="w-3.5 h-3.5" />
-            <span className="text-[10px] font-medium uppercase tracking-wider">Reach</span>
-          </div>
-          <p className="text-lg font-semibold text-themed tabular-nums">
-            {fmtCompact(reachTotal)}
-          </p>
-        </div>
-
-        <div className="surface-secondary border border-themed rounded-xl p-3">
-          <div className="flex items-center gap-1.5 text-themed-dim mb-1">
-            <Heart className="w-3.5 h-3.5" />
-            <span className="text-[10px] font-medium uppercase tracking-wider">Engagement</span>
-          </div>
-          <p className="text-lg font-semibold text-themed tabular-nums">
-            {fmtCompact(interactionsTotal)}
-          </p>
-        </div>
-
-        <div className="surface-secondary border border-themed rounded-xl p-3">
-          <div className="flex items-center gap-1.5 text-themed-dim mb-1">
-            <MousePointerClick className="w-3.5 h-3.5" />
-            <span className="text-[10px] font-medium uppercase tracking-wider">Profile Taps</span>
-          </div>
-          <p className="text-lg font-semibold text-themed tabular-nums">
-            {fmtCompact(profileTaps)}
-          </p>
-        </div>
-
-        <div className="surface-secondary border border-themed rounded-xl p-3">
-          <div className="flex items-center gap-1.5 text-themed-dim mb-1">
-            <Users className="w-3.5 h-3.5" />
-            <span className="text-[10px] font-medium uppercase tracking-wider">Net Followers</span>
-          </div>
-          <p
-            className={`text-lg font-semibold tabular-nums ${
-              netFollowers > 0
-                ? "text-emerald-500"
-                : netFollowers < 0
-                  ? "text-red-500"
-                  : "text-themed"
-            }`}
-          >
-            {netFollowers > 0 ? "+" : ""}
-            {fmtCompact(netFollowers)}
-          </p>
-        </div>
-      </div>
-    </Card>
+    </div>
   );
 }
 
@@ -675,12 +670,12 @@ export default function DashboardPage() {
   if (error) {
     return (
       <div className="flex h-[50vh] items-center justify-center">
-        <Card className="max-w-md p-6 text-center">
-          <AlertOctagon className="mx-auto h-10 w-10 text-red-400 mb-3" />
-          <h2 className="text-lg font-semibold mb-1 text-themed">
+        <div className="surface-card max-w-md p-6 text-center">
+          <AlertOctagon className="mx-auto mb-3 h-10 w-10 text-[var(--color-danger)]" />
+          <h2 className="mb-1 text-heading-3 text-themed">
             Could not load dashboard
           </h2>
-          <p className="text-themed-muted text-sm">{error}</p>
+          <p className="text-body-sm text-themed-muted">{error}</p>
           <Button
             variant="primary"
             size="sm"
@@ -689,7 +684,7 @@ export default function DashboardPage() {
           >
             Try again
           </Button>
-        </Card>
+        </div>
       </div>
     );
   }
@@ -707,118 +702,121 @@ export default function DashboardPage() {
       {/* Expired-token warning — persistent until dismissed */}
       <ExpiredTokenBanner />
 
-      {/* Greeting + Actions */}
-      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
-        <div>
-          <h1 className="text-2xl 2xl:text-3xl font-bold text-themed">
-            {getGreeting()}, <span className="font-display italic text-[1.12em]">{resolveGreetingName(impersonating, impersonatedName, session?.user?.name)}</span>
-          </h1>
-          <p className="mt-1 text-sm text-themed-muted">
+      {/* Greeting + Actions — now the shared `ui/PageHeader` (heading-1 title,
+          muted body description, right-aligned action slot). ONE control row
+          is preserved (owner: "This is too cramped. Move the time selector to
+          the same row as the button"): the page-level analytics range selector
+          and the Refresh Views button share PageHeader's `actions` row —
+          selector first, action button on the trailing edge, wrapping (never
+          stacking) on narrow widths. The range selector drives every windowed
+          card on the page; All time is the default. Hidden in focus mode (the
+          analytics are too) — but NOT while impersonating (the leader sees the
+          creator's full dashboard). */}
+      <PageHeader
+        title={`${getGreeting()}, ${resolveGreetingName(impersonating, impersonatedName, session?.user?.name)}`}
+        description={
+          <>
             {gated
               ? "Complete your roadmap on Auto Poster to unlock your full dashboard."
               : "Here's your content performance overview."}
-          </p>
-          {onboardingIncomplete && (
-            <p className="mt-0.5 text-xs text-themed-dim">
-              Onboarding incomplete ({creatorRoadmap!.pct}%)
+            {onboardingIncomplete && (
+              <span className="mt-1 block text-body-sm text-themed-muted">
+                Onboarding incomplete ({creatorRoadmap!.pct}%)
+              </span>
+            )}
+          </>
+        }
+        actions={
+          showRefreshControls || !gated ? (
+            <>
+              {!gated && (
+                <SegmentedTabs
+                  options={DASHBOARD_RANGE_TABS}
+                  value={rangeKey}
+                  onChange={handleRangeChange}
+                  ariaLabel="Analytics range"
+                  disabled={isRangeLoading}
+                />
+              )}
+              {showRefreshControls && (
+                <div className="flex items-center gap-3">
+                  {/* Bell moved to the global AppLayout header (owner 2026-07-02). */}
+                  <div className="relative">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={handleRefresh}
+                      isLoading={isRefreshing}
+                      // Gray out + block when the plan can't refresh (Free = 0/day) or a
+                      // refresh is in flight. Previously the button had no disabled prop,
+                      // so a Free user could click it and consume a refresh.
+                      disabled={isRefreshing || !data?.canRefresh}
+                      title={!data?.canRefresh ? "Upgrade to Pro to refresh metrics" : undefined}
+                      data-tutorial="refresh-views"
+                    >
+                      {/* isLoading already renders the ripple spinner (Button.tsx) — a
+                          second rotating RefreshCw here was a double-spinner bug. */}
+                      {!isRefreshing && (
+                        <span className="mr-2 inline-flex">
+                          <RefreshCw className="h-4 w-4" />
+                        </span>
+                      )}
+                      Refresh Views
+                    </Button>
+                    {/* THE ECHO (spec § Motif): a one-shot expanding SQUARE
+                        outline in Klein, 600ms on the echo curve. Was a
+                        rounded emerald ring — a colour that means nothing here
+                        and an edge the language doesn't have. */}
+                    {showRefreshPulse && (
+                      <motion.span
+                        className="absolute inset-0 border border-[var(--color-primary)]"
+                        initial={{ opacity: 0.8, scale: 1 }}
+                        animate={{ opacity: 0, scale: 1.5 }}
+                        transition={{ duration: 0.6, ease: [0, 0, 0.2, 1] }}
+                        onAnimationComplete={() => setShowRefreshPulse(false)}
+                      />
+                    )}
+                  </div>
+                  <span className="font-mono text-micro uppercase tabular-nums text-themed-muted">
+                    {data.plan === "ADMIN" ? "unlimited" : `${data.maxRefreshes - data.refreshCount}/${data.maxRefreshes} left`}
+                  </span>
+                </div>
+              )}
+            </>
+          ) : undefined
+        }
+      />
+
+      {/* Custom range picker — its own line under the header, only while the
+          Custom preset is active. */}
+      {!gated && rangeKey === "custom" && (
+        <div className="flex flex-col items-start gap-1.5 sm:items-end">
+          <CustomRangePicker
+            start={customStart}
+            end={customEnd}
+            onStart={(v) =>
+              applyRangeParams({
+                range: "custom",
+                customStart: v,
+                customEnd,
+              })
+            }
+            onEnd={(v) =>
+              applyRangeParams({
+                range: "custom",
+                customStart,
+                customEnd: v,
+              })
+            }
+            disabled={isRangeLoading}
+          />
+          {customPending && (
+            <p className="text-body-sm text-themed-muted">
+              Pick a start and end date to filter your analytics.
             </p>
           )}
         </div>
-        <div className="flex flex-col items-start gap-2 sm:items-end">
-        {/* ONE control row (owner: "This is too cramped. Move the time
-            selector to the same row as the button"): the page-level analytics
-            range selector and the Refresh Views button SHARE the row —
-            selector first, action button on the trailing edge. `flex-wrap`
-            collapses the cluster gracefully on narrow widths. The range
-            selector drives every windowed card on the page; All time is the
-            default. Hidden in focus mode (the analytics are too) — but NOT
-            while impersonating (the leader sees the creator's full
-            dashboard). */}
-        {(showRefreshControls || !gated) && (
-          <div className="flex flex-wrap items-center justify-start gap-3 sm:justify-end">
-            {!gated && (
-              <SegmentedTabs
-                options={DASHBOARD_RANGE_TABS}
-                value={rangeKey}
-                onChange={handleRangeChange}
-                ariaLabel="Analytics range"
-                disabled={isRangeLoading}
-              />
-            )}
-            {showRefreshControls && (
-              <div className="flex items-center gap-3">
-                {/* Bell moved to the global AppLayout header (owner 2026-07-02). */}
-                <div className="relative">
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={handleRefresh}
-                    isLoading={isRefreshing}
-                    // Gray out + block when the plan can't refresh (Free = 0/day) or a
-                    // refresh is in flight. Previously the button had no disabled prop,
-                    // so a Free user could click it and consume a refresh.
-                    disabled={isRefreshing || !data?.canRefresh}
-                    title={!data?.canRefresh ? "Upgrade to Pro to refresh metrics" : undefined}
-                    data-tutorial="refresh-views"
-                  >
-                    {/* isLoading already renders the ripple spinner (Button.tsx) — a
-                        second rotating RefreshCw here was a double-spinner bug. */}
-                    {!isRefreshing && (
-                      <span className="mr-2 inline-flex">
-                        <RefreshCw className="h-4 w-4" />
-                      </span>
-                    )}
-                    Refresh Views
-                  </Button>
-                  {showRefreshPulse && (
-                    <motion.span
-                      className="absolute inset-0 rounded-lg border-2 border-emerald-400"
-                      initial={{ opacity: 0.8, scale: 1 }}
-                      animate={{ opacity: 0, scale: 1.5 }}
-                      transition={{ duration: 0.6 }}
-                      onAnimationComplete={() => setShowRefreshPulse(false)}
-                    />
-                  )}
-                </div>
-                <span className="text-xs text-themed-dim">
-                  {data.plan === "ADMIN" ? "unlimited" : `${data.maxRefreshes - data.refreshCount}/${data.maxRefreshes} left`}
-                </span>
-              </div>
-            )}
-          </div>
-        )}
-        {/* Custom range picker — drops to its own line under the control row
-            only while the Custom preset is active. */}
-        {!gated && rangeKey === "custom" && (
-          <div className="flex flex-col items-start gap-1.5 sm:items-end">
-            <CustomRangePicker
-              start={customStart}
-              end={customEnd}
-              onStart={(v) =>
-                applyRangeParams({
-                  range: "custom",
-                  customStart: v,
-                  customEnd,
-                })
-              }
-              onEnd={(v) =>
-                applyRangeParams({
-                  range: "custom",
-                  customStart,
-                  customEnd: v,
-                })
-              }
-              disabled={isRangeLoading}
-            />
-            {customPending && (
-              <p className="text-xs text-themed-dim">
-                Pick a start and end date to filter your analytics.
-              </p>
-            )}
-          </div>
-        )}
-        </div>
-      </div>
+      )}
 
       <Confetti active={showConfetti} onComplete={() => setShowConfetti(false)} />
 
@@ -828,83 +826,84 @@ export default function DashboardPage() {
       {!gated && (
         <>
 
-      {/* ── Compact Stat Strip ──
-          Earnings kept on the current-palette primary (blue) tint, not the
-          old amber/yellow highlight the owner named as a redesign kill
-          (plan §5.2) — every tile now reads as one coherent row instead of
-          the Earnings cell visually shouting over the rest. "Posted" was the
-          one outlier left on green (owner, blue-hue pass: "too many colors
-          going on... different shades of blue") — it's a plain count, same
-          non-semantic category as Scheduled/Videos/Earnings beside it, not
-          a pass/fail signal like "Failed" (kept red, conditional on >0). */}
-      <Card
+      {/* ── Stat Strip ──
+          THE unit-3.1 consolidation: six hand-rolled tiles (each its own
+          icon/label/figure markup, each on its own hardcoded shade of blue)
+          are now six shared `ui/StatCard`s inside one hairline-divided frame
+          — the same construction the specimen sheet and every other dashboard
+          use. The figures pick up the mono data voice and tabular numerals
+          from the primitive.
+
+          Colour: the blue-hue pass (owner: "too many colors going on...
+          different shades of blue") is honoured by finishing the job. V2.1
+          spends Klein on action, selection, focus and links — NOTHING else —
+          so five decorative blues become one neutral ink and status stays
+          typographic. `Failed` is the only semantic tile and is the only one
+          that tints, on danger, and only when it is non-zero. (The amber/
+          yellow Earnings kill of plan §5.2 stands: nothing here is amber.) */}
+      <div
         data-tutorial="stat-cards"
         // Subtle range-refetch loading state (aria-busy + dimmed, the same
         // opacity treatment the section controls use while loading).
         aria-busy={isRangeLoading || undefined}
-        className={`p-0 overflow-hidden transition-opacity ${
+        className={`grid grid-cols-2 divide-x divide-y divide-[var(--hairline)] border border-[var(--hairline)] bg-[var(--surface)] transition-opacity duration-state ease-state sm:grid-cols-3 lg:grid-cols-6 ${
           isRangeLoading ? "opacity-60" : ""
         }`}
       >
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-x divide-[var(--glass-border)]">
-          {[
-            { label: "Posted", value: data.totalPosted, icon: CheckCircle2, color: "text-blue-800 dark:text-blue-200" },
-            { label: "Scheduled", value: data.scheduledCount, icon: CalendarClock, color: "text-blue-500" },
-            // publishedThisWeek counts posts published THROUGH Ripple (a
-            // scheduling stat), while "Posted" covers the full account
-            // history of every connected platform. The label makes that
-            // scope explicit — and LABEL HONESTY: it reflects the active
-            // page-level range (all-time keeps the historical trailing-7d
-            // semantic, hence "(7d)").
-            { label: viaRippleLabel(rangeKey), value: data.publishedThisWeek, icon: TrendingUp, color: "text-blue-400" },
-            { label: "Videos", value: data.platformPostCount, icon: Video, color: "text-blue-700 dark:text-blue-300" },
-            {
-              label: "Earnings",
-              value: data.totalEarnings,
-              icon: DollarSign,
-              color: "text-blue-600 dark:text-blue-400",
-              prefix: "$",
-              // A retainer accrues per PAY CYCLE, not per video, so it can't
-              // be added into this lifetime/windowed video-pay figure without
-              // making the headline systematically wrong. It rides alongside
-              // as its own labelled line instead.
-              note:
-                (data.retainerPerCycle ?? 0) > 0
-                  ? `+$${(data.retainerPerCycle ?? 0).toLocaleString("en-US", {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })} / cycle retainer`
-                  : null,
-            },
-            { label: "Failed", value: data.failedTotal, icon: AlertOctagon, color: data.failedTotal > 0 ? "text-red-500" : "text-themed-dim" },
-          ].map((stat, i) => {
-            const Icon = stat.icon;
-            return (
-              <motion.div
-                key={stat.label}
-                className="flex items-center gap-3 p-3 2xl:p-4"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ delay: i * 0.04 }}
-              >
-                <Icon className={`h-4 w-4 shrink-0 ${stat.color}`} />
-                <div className="min-w-0">
-                  <p className="text-xs text-themed-dim truncate">{stat.label}</p>
-                  <p className="text-lg 2xl:text-xl font-semibold text-themed tabular-nums">
-                    {stat.prefix ?? ""}
-                    <AnimatedNumber value={stat.value} />
-                  </p>
-                  {stat.note && (
-                    <p className="text-[11px] leading-tight text-violet-600 dark:text-violet-400 truncate">
-                      {stat.note}
-                    </p>
-                  )}
-                </div>
-              </motion.div>
-            );
-          })}
-        </div>
-      </Card>
+        {[
+          { label: "Posted", value: data.totalPosted, icon: CheckCircle2 },
+          { label: "Scheduled", value: data.scheduledCount, icon: CalendarClock },
+          // publishedThisWeek counts posts published THROUGH Ripple (a
+          // scheduling stat), while "Posted" covers the full account
+          // history of every connected platform. The label makes that
+          // scope explicit — and LABEL HONESTY: it reflects the active
+          // page-level range (all-time keeps the historical trailing-7d
+          // semantic, hence "(7d)").
+          { label: viaRippleLabel(rangeKey), value: data.publishedThisWeek, icon: TrendingUp },
+          { label: "Videos", value: data.platformPostCount, icon: Video },
+          {
+            label: "Earnings",
+            value: data.totalEarnings,
+            icon: DollarSign,
+            prefix: "$",
+            // A retainer accrues per PAY CYCLE, not per video, so it can't
+            // be added into this lifetime/windowed video-pay figure without
+            // making the headline systematically wrong. It rides alongside
+            // as its own labelled line instead.
+            note:
+              (data.retainerPerCycle ?? 0) > 0
+                ? `+$${(data.retainerPerCycle ?? 0).toLocaleString("en-US", {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })} / cycle retainer`
+                : null,
+          },
+          {
+            label: "Failed",
+            value: data.failedTotal,
+            icon: AlertOctagon,
+            // Undefined (not "neutral") when zero: StatCard's own fallback is
+            // neutral ink, so this is the same pixel with one less branch.
+            tone: data.failedTotal > 0 ? ("danger" as const) : undefined,
+          },
+        ].map((stat) => (
+          <StatCard
+            key={stat.label}
+            bare
+            layout="row"
+            icon={stat.icon}
+            label={stat.label}
+            tone={stat.tone}
+            sub={stat.note ?? undefined}
+            value={
+              <>
+                {stat.prefix ?? ""}
+                <AnimatedNumber value={stat.value} />
+              </>
+            }
+          />
+        ))}
+      </div>
 
       {/* ── Instagram (last 30 days) widget ── */}
       <InstagramInsightsWidget />
@@ -921,55 +920,39 @@ export default function DashboardPage() {
       {/* Views by Campaign — full-width row. Was squeezed into a 3-of-5
           column sharing a row with a short right-hand stack; a line chart
           reads better with the whole content width anyway. */}
-      <motion.div
-        data-tutorial="views-by-campaign"
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.15 }}
-      >
-        <Card className="p-5">
-          {/* The card's own 7d/30d/90d selector is GONE (owner 2026-07-21):
-              the chart follows the page-level analytics range. All time
-              renders the endpoint's widest 90d grid (see the route doc). */}
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-sm font-semibold text-themed">
-              Views by Campaign
-            </h2>
-          </div>
-          {campaignViewData &&
-          campaignViewData.campaigns.length > 0 &&
-          campaignViewData.data.length > 0 ? (
-            <CampaignViewsChart
-              campaigns={campaignViewData.campaigns}
-              data={campaignViewData.data}
-            />
-          ) : (
-            <div className="h-[220px] flex flex-col items-center justify-center gap-3">
-              <Folders className="h-8 w-8 text-themed-dim" />
-              <p className="text-sm text-themed-dim">
-                No campaign data yet
-              </p>
-              <Link href="/campaigns">
-                <Button variant="primary" size="sm">
-                  Create a campaign
-                </Button>
-              </Link>
-            </div>
-          )}
-        </Card>
-      </motion.div>
+      <div data-tutorial="views-by-campaign" className="surface-card p-5">
+        {/* The card's own 7d/30d/90d selector is GONE (owner 2026-07-21):
+            the chart follows the page-level analytics range. All time
+            renders the endpoint's widest 90d grid (see the route doc). */}
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="text-heading-3 text-themed">Views by Campaign</h2>
+        </div>
+        {campaignViewData &&
+        campaignViewData.campaigns.length > 0 &&
+        campaignViewData.data.length > 0 ? (
+          <CampaignViewsChart
+            campaigns={campaignViewData.campaigns}
+            data={campaignViewData.data}
+          />
+        ) : (
+          // The empty state is the ONE poster moment the spec allows in the
+          // workspace, so it is the shared display surface — graticule,
+          // shielded copy, signal readout band, one Klein primary — instead
+          // of a grey icon and a link.
+          <EmptyState
+            icon={Folders}
+            title="No campaign data yet"
+            description="Views appear here once a campaign has posts publishing through Ripple."
+            action={{ label: "Create a campaign", href: "/campaigns" }}
+          />
+        )}
+      </div>
 
       {/* Posting consistency (GitHub-style heatmap) — also full-width, own
           row. The 52-week grid now gets the whole content width instead of
           squeezing into 3-of-5 columns and relying on its own
           overflow-x-auto scroll on narrower viewports. */}
-      <motion.div
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.2 }}
-      >
-        <ConsistencyHeatmap />
-      </motion.div>
+      <ConsistencyHeatmap />
 
       {/* ── Engagement & earnings — two "totals so far" cards, side by side.
           Engagement already shows an Earnings tile itself, so pairing the
@@ -1044,12 +1027,7 @@ export default function DashboardPage() {
           /api/dashboard/latest-posts). Same side-by-side two-smaller-blocks
           layout as the brand + community dashboards; the wrapper keeps the
           `recent-activity` tutorial anchor (app/onboarding/brand targets it). */}
-      <motion.div
-        data-tutorial="recent-activity"
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.25 }}
-      >
+      <div data-tutorial="recent-activity">
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {/* Top Videos — interactive (brand/community parity): owns its
               Day/Week/Month/All/Custom range tabs, views/recent sort +
@@ -1091,7 +1069,7 @@ export default function DashboardPage() {
             campaignOptions={campaignOptions}
           />
         </div>
-      </motion.div>
+      </div>
         </>
       )}
     </div>

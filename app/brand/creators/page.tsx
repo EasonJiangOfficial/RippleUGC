@@ -3,20 +3,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Users, Eye, Video, DollarSign, RefreshCw } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { StatCard } from "@/components/ui/StatCard";
+import { Tabs } from "@/components/ui/Tabs";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { useToast } from "@/lib/toast-context";
 import { InviteCreatorsCard } from "@/components/brand/InviteCreatorsCard";
 import { BrandCreatorsLeaderboard } from "@/components/brand/BrandCreatorsLeaderboard";
 import { RemoveCreatorDialog } from "@/components/brand/RemoveCreatorDialog";
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import {
-  BrandSectionHeading,
-  BrandKpiRow,
-} from "@/components/brand/BrandSection";
-import type { BrandKpi } from "@/components/brand/BrandSection";
-import {
-  ACCENT,
   fmtCompact,
   fmtCurrency,
 } from "@/app/community/dashboard/charts/chart-kit";
@@ -45,6 +42,12 @@ interface CreatorSummary {
   tracker: TrackerFieldsPayload;
   latestEntry: LatestProgressLogEntryPayload | null;
 }
+
+/** Roster (leaderboard) vs. the traffic-light progress Tracker view. */
+const VIEW_TABS = [
+  { id: "roster", label: "Roster" },
+  { id: "tracker", label: "Tracker" },
+] as const;
 
 export default function BrandCreatorsPage() {
   const router = useRouter();
@@ -260,53 +263,47 @@ export default function BrandCreatorsPage() {
     }
   }, [pendingRemove, removingId, creators, toast, loadCreators]);
 
-  const kpis: BrandKpi[] = [
+  const kpis = [
     {
       label: "Total Creators",
       value: fmtCompact(creators.length),
       icon: Users,
-      accent: ACCENT.members,
     },
     {
       label: "Total Videos",
       value: fmtCompact(creators.reduce((sum, c) => sum + c.videoCount, 0)),
       icon: Video,
-      accent: ACCENT.videos,
     },
     {
       label: "Total Views",
       value: fmtCompact(creators.reduce((sum, c) => sum + c.totalViews, 0)),
       icon: Eye,
-      accent: ACCENT.views,
     },
     {
       label: "Total Paid",
       value: fmtCurrency(creators.reduce((sum, c) => sum + c.totalPaid, 0)),
       icon: DollarSign,
-      accent: ACCENT.earnings,
     },
   ];
 
   return (
-    <div className="space-y-10">
-      {/* Header */}
-      <div>
-        <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
-          Brand roster
-        </p>
-        <h1 className="text-3xl sm:text-4xl font-bold leading-[1.05] tracking-tight text-themed">
-          Your{" "}
-          <span className="font-display italic text-blue-600 dark:text-blue-400">
-            creators
-          </span>
-        </h1>
-        <p className="mt-1.5 text-sm text-themed-muted">
-          Manage the creators in your UGC program.
-        </p>
-      </div>
+    <div className="space-y-12">
+      <PageHeader
+        title="Your creators"
+        description="Manage the creators in your UGC program."
+      />
 
       {/* Hero KPI row — overall program health is the first thing a brand sees. */}
-      <BrandKpiRow kpis={kpis} />
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {kpis.map((kpi) => (
+          <StatCard
+            key={kpi.label}
+            label={kpi.label}
+            value={kpi.value}
+            icon={kpi.icon}
+          />
+        ))}
+      </div>
 
       {/* Creator leaderboard — ONE combined table that merges the old
           "Program performance" leaderboard and the separate "View as a creator"
@@ -319,36 +316,24 @@ export default function BrandCreatorsPage() {
       {creators.length > 0 && (
         <section className="space-y-5">
           <div className="flex flex-wrap items-end justify-between gap-3">
-            <BrandSectionHeading
-              eyebrow={view === "roster" ? "Leaderboard" : "Tracker"}
-              title={
-                view === "roster" ? "Creator performance" : "Progress tracker"
-              }
-            />
+            <div className="min-w-0">
+              <p className="font-mono text-micro uppercase text-themed-muted">
+                {view === "roster" ? "Leaderboard" : "Tracker"}
+              </p>
+              <h2 className="mt-1 text-heading-2 text-themed">
+                {view === "roster" ? "Creator performance" : "Progress tracker"}
+              </h2>
+            </div>
             {/* Roster | Tracker segmented toggle — swaps the view in place; the
                 roster leaderboard behavior is untouched. */}
-            <div
-              role="tablist"
-              aria-label="Creators view"
-              className="inline-flex shrink-0 rounded-lg surface-secondary p-0.5 text-xs font-medium"
-            >
-              {(["roster", "tracker"] as const).map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  role="tab"
-                  aria-selected={view === v}
-                  onClick={() => setView(v)}
-                  className={`rounded-md px-3 py-1.5 capitalize transition-colors ${
-                    view === v
-                      ? "bg-[var(--surface-card)] text-themed shadow-sm"
-                      : "text-themed-muted hover:text-themed"
-                  }`}
-                >
-                  {v}
-                </button>
-              ))}
-            </div>
+            <Tabs
+              items={VIEW_TABS}
+              value={view}
+              onChange={setView}
+              variant="segmented"
+              label="Creators view"
+              className="shrink-0"
+            />
           </div>
           {view === "roster" ? (
             <BrandCreatorsLeaderboard
@@ -390,7 +375,12 @@ export default function BrandCreatorsPage() {
 
       {/* Invite Creators */}
       <section className="space-y-5">
-        <BrandSectionHeading eyebrow="Grow" title="Invite creators" />
+        <div>
+          <p className="font-mono text-micro uppercase text-themed-muted">
+            Grow
+          </p>
+          <h2 className="mt-1 text-heading-2 text-themed">Invite creators</h2>
+        </div>
         <InviteCreatorsCard
           inviteCode={inviteCode}
           onCodeRegenerated={setInviteCode}
@@ -403,32 +393,29 @@ export default function BrandCreatorsPage() {
           we have no roster to display; a failed background refetch keeps the
           previous roster on screen. */}
       {!loading && loadError && creators.length === 0 && (
-        <GlassCard>
-          <div className="flex flex-col items-center justify-center py-12 text-center">
-            <p className="text-sm text-themed-muted mb-3">
-              Failed to load creators
-            </p>
-            <Button variant="secondary" size="sm" onClick={() => loadCreators()}>
-              <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
-              Retry
-            </Button>
-          </div>
-        </GlassCard>
+        <div className="border border-[var(--hairline)] bg-[var(--surface)] px-6 py-12 text-center">
+          <p className="mb-3 text-body text-themed-muted">
+            Failed to load creators
+          </p>
+          <Button variant="secondary" size="sm" onClick={() => loadCreators()}>
+            <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+            Retry
+          </Button>
+        </div>
       )}
 
       {/* Empty state — shown when there are genuinely no creators yet
-          (the combined leaderboard only renders once at least one exists). */}
+          (the combined leaderboard only renders once at least one exists).
+          ui/EmptyState's `action` is href-only, and this affordance is a
+          clipboard write, so the button sits directly under the panel. */}
       {!loading && !loadError && creators.length === 0 && (
-        <GlassCard>
-          <div className="flex flex-col items-center justify-center py-12 text-center">
-            <Users className="h-10 w-10 text-themed-dim mb-3" />
-            <h2 className="text-base font-semibold text-themed mb-1">
-              No creators yet
-            </h2>
-            <p className="text-sm text-themed-muted mb-4 max-w-md">
-              Share the invite code above or send an email invite to bring your
-              first creator into the program.
-            </p>
+        <div className="space-y-4">
+          <EmptyState
+            icon={Users}
+            title="No creators yet"
+            description="Share the invite code above or send an email invite to bring your first creator into the program."
+          />
+          <div className="flex justify-center">
             <Button
               variant="secondary"
               onClick={() => {
@@ -442,7 +429,7 @@ export default function BrandCreatorsPage() {
               Copy Invite Code
             </Button>
           </div>
-        </GlassCard>
+        </div>
       )}
     </div>
   );

@@ -12,6 +12,7 @@ import { MyWeeklyGoalsCard } from "@/components/community/MyWeeklyGoalsCard";
 import { CreatorOnboardingRoadmapCard } from "@/components/creator/CreatorOnboardingRoadmapCard";
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
 import { useDashboardBlockVisibility } from "@/components/creator/useDashboardBlockVisibility";
+import { tabClass } from "@/components/ui/Tabs";
 import { useToast } from "@/lib/toast-context";
 
 type TabId = "roadmap" | "todos" | "weekly-goals";
@@ -311,10 +312,16 @@ export function CreatorWorkspaceHub() {
   if (!focusMode && visibleTabs.length === 0) return null;
 
   return (
-    <div className="rounded-2xl surface-card p-0 overflow-hidden">
+    <div className="surface-card overflow-hidden">
       {visibleTabs.length > 1 && (
+        // The bar borrows `ui/Tabs`' exported `tabClass("underline", …)` — a
+        // 2px Klein rule under the active tab — instead of keeping a fourth
+        // hand-rolled tab look. The PRIMITIVE is not swapped in wholesale:
+        // `Tabs` renders `role="tab"` (which replaces the implicit button
+        // role these tabs are queried by) and has no slot for the count badge
+        // each tab carries. See the report's primitive-gap note.
         <nav
-          className="flex gap-1 border-b border-themed px-2 pt-2"
+          className="flex gap-1 overflow-x-auto whitespace-nowrap border-b border-[var(--hairline)] px-2"
           aria-label="Creator workspace"
         >
           {visibleTabs.map(({ id, label }) => {
@@ -324,15 +331,13 @@ export function CreatorWorkspaceHub() {
                 key={id}
                 type="button"
                 onClick={() => setTab(id)}
-                className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-medium transition ${
-                  activeTab === id
-                    ? "border-[var(--color-primary)] text-themed"
-                    : "border-transparent text-themed-muted hover:text-themed"
-                }`}
+                className={tabClass("underline", activeTab === id)}
               >
                 {label}
+                {/* Tag, not a pill: 1px current-colour border, 2px radius,
+                    transparent fill, mono tabular numeral (spec § Status). */}
                 {badge > 0 && (
-                  <span className="rounded-full bg-[var(--color-primary)]/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[var(--color-primary)]">
+                  <span className="rounded-sm border border-current px-1 font-mono text-[10px] tabular-nums text-[var(--color-primary)]">
                     {badge}
                   </span>
                 )}
@@ -353,7 +358,7 @@ export function CreatorWorkspaceHub() {
                   type="button"
                   onClick={() => hideBlock("hideDashboardRoadmap")}
                   data-testid="hide-roadmap-block"
-                  className="inline-flex items-center gap-1 rounded p-0.5 text-xs text-themed-dim transition hover:text-themed"
+                  className="inline-flex items-center gap-1 p-0.5 font-mono text-micro uppercase text-themed-muted transition-colors duration-state ease-state hover:text-themed"
                 >
                   <EyeOff className="h-3.5 w-3.5" />
                   Hide from my dashboard
@@ -371,7 +376,7 @@ export function CreatorWorkspaceHub() {
                 type="button"
                 onClick={() => hideBlock("hideDashboardTodos")}
                 data-testid="hide-todos-block"
-                className="inline-flex items-center gap-1 rounded p-0.5 text-xs text-themed-dim transition hover:text-themed"
+                className="inline-flex items-center gap-1 p-0.5 font-mono text-micro uppercase text-themed-muted transition-colors duration-state ease-state hover:text-themed"
               >
                 <EyeOff className="h-3.5 w-3.5" />
                 Hide from my dashboard
@@ -389,7 +394,7 @@ export function CreatorWorkspaceHub() {
                 type="button"
                 onClick={() => hideBlock("hideDashboardTodos")}
                 data-testid="hide-weekly-goals-block"
-                className="inline-flex items-center gap-1 rounded p-0.5 text-xs text-themed-dim transition hover:text-themed"
+                className="inline-flex items-center gap-1 p-0.5 font-mono text-micro uppercase text-themed-muted transition-colors duration-state ease-state hover:text-themed"
               >
                 <EyeOff className="h-3.5 w-3.5" />
                 Hide from my dashboard

@@ -5,10 +5,12 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
  * Shared sidebar for the ORG-STAFF workspaces (/editor + /va).
  *
  * It reuses the SAME visual language as the creator {@link Sidebar} — Ripple
- * logo header, the rounded nav items with the framer-motion active pill + blue
- * left-edge indicator, and the bottom profile menu (theme toggle + sign out) —
- * so editors/VAs get the app shell chrome instead of a bare top bar. It is a
- * deliberately SEPARATE component from the creator Sidebar because:
+ * logo header, nav items whose active state is the V2.1 selection mark (the
+ * `--sel` tint plus a 2px Klein inset edge, animated between items by
+ * framer-motion's shared layout), and the bottom profile menu (theme toggle +
+ * sign out) — so editors/VAs get the app shell chrome instead of a bare top
+ * bar. It is a deliberately SEPARATE component from the creator Sidebar
+ * because:
  *
  *   - MONEY-SAFETY: editors/VAs must NEVER see earnings/pay. The creator
  *     Sidebar fetches /api/user/plan, renders Finances, upgrade CTAs and plan
@@ -17,7 +19,7 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
  *     vetted by the /editor + /va layouts (no Finances, no Payments, no
  *     connected-account handles).
  *   - The nav is role-scoped and passed in as `navItems`, with a `roleLabel`
- *     pill acting as the role indicator beside the logo.
+ *     tag acting as the role indicator beside the logo.
  *
  * Auth/role is enforced server-side (middleware.ts + requireEditor/requireVa);
  * this only draws chrome.
@@ -28,6 +30,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
 import { cn } from "@/lib/utils";
+import { Avatar } from "@/components/ui/Avatar";
+import { RippleWordmark } from "./AppShellFrame";
 import {
   ChevronUp,
   Clapperboard,
@@ -70,7 +74,7 @@ export interface WorkspaceNavItem {
 }
 
 interface WorkspaceSidebarContentProps {
-  /** Role indicator shown as a pill beside the logo (e.g. "Editor", "VA"). */
+  /** Role indicator shown as a tag beside the logo (e.g. "Editor", "VA"). */
   roleLabel: string;
   /** Landing route the logo links to (e.g. "/editor", "/va"). */
   homeHref: string;
@@ -109,12 +113,6 @@ export const WorkspaceSidebarContent = ({
     session?.user?.name || session?.user?.email || "Staff";
   const userEmail = session?.user?.email ?? "";
   const userImage = session?.user?.image ?? null;
-  const initials = userName
-    .split(" ")
-    .map((w) => w[0])
-    .join("")
-    .toUpperCase()
-    .slice(0, 2);
 
   // Dual-account: a staffer (editor/VA) who opted INTO a creator account gets a
   // "Creator" switch to their own creator dashboard. Gated on brand access +
@@ -216,29 +214,14 @@ export const WorkspaceSidebarContent = ({
   return (
     <TooltipProvider delayDuration={0}>
       <div className={cn("flex h-16 shrink-0 items-center gap-2", collapsed ? "justify-center px-2" : "px-5")}>
-        {!collapsed && (
-          <Link href={homeHref} className="flex items-center min-w-0">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/logo-black.webp"
-              alt="RippleUGC logo"
-              data-logo-variant="dark"
-              className="h-8 dark:hidden"
-            />
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/logo-white.webp"
-              alt="RippleUGC logo"
-              data-logo-variant="light"
-              className="h-8 hidden dark:block"
-            />
-          </Link>
-        )}
-        {/* Role indicator — mirrors the workspace pill from the old bare header. */}
+        {!collapsed && <RippleWordmark href={homeHref} />}
+        {/* Role indicator — the spec's TAG: 1px current-colour border, 2px
+            radius, transparent fill, micro-caps in the mono data voice. Never a
+            filled pill. */}
         {!collapsed && (
           <span
             data-testid="workspace-role-badge"
-            className="rounded-md bg-[var(--surface-secondary)] px-2 py-0.5 text-[11px] font-medium text-themed-muted"
+            className="shrink-0 rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro uppercase text-themed-muted"
           >
             {roleLabel}
           </span>
@@ -249,7 +232,7 @@ export const WorkspaceSidebarContent = ({
             onClick={onToggleCollapse}
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             className={cn(
-              "hidden lg:inline-flex shrink-0 p-1.5 rounded-lg text-themed-dim hover:bg-[var(--surface-hover)] hover:text-themed transition-colors",
+              "hidden shrink-0 p-1.5 text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed lg:inline-flex",
               !collapsed && "ml-auto",
             )}
           >
@@ -293,39 +276,33 @@ export const WorkspaceSidebarContent = ({
                 aria-current={isActive ? "page" : undefined}
                 aria-label={collapsed ? item.name : undefined}
                 className={cn(
-                  "group relative flex items-center rounded-lg text-sm font-medium transition-colors duration-150",
+                  "group relative flex items-center text-sm font-medium transition-colors duration-state ease-state",
                   collapsed
                     ? "justify-center px-2 py-2"
                     : "gap-x-2.5 px-2.5 py-1.5",
                   isActive
-                    ? "text-blue-700 dark:text-blue-300"
+                    ? "text-[var(--color-primary)]"
                     : "text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed",
                 )}
               >
                 {isActive && (
-                  <>
-                    {/* Soft blue-tinted pill — mirrors Sidebar.tsx's redesigned
-                        active-item treatment (blue scale, item 3/4). */}
-                    <motion.div
-                      layoutId="workspace-active"
-                      className="absolute inset-0 rounded-lg bg-blue-500/10"
-                      transition={{ type: "spring", stiffness: 350, damping: 30 }}
-                    />
-                    {!collapsed && (
-                      <motion.div
-                        layoutId="workspace-active-bar"
-                        className="absolute -left-4 inset-y-1.5 w-[3px] rounded-r-full bg-blue-600 dark:bg-blue-400"
-                        transition={{ type: "spring", stiffness: 350, damping: 30 }}
-                      />
-                    )}
-                  </>
+                  // Selection, the way the spec draws it everywhere else (rows,
+                  // tables): the --sel tint plus a 2px Klein inset edge. Hard
+                  // edge, no radius, no plate. One element instead of two — the
+                  // separate blue bar it replaces was hidden in the icon rail,
+                  // so the rail had no selection mark at all.
+                  <motion.div
+                    layoutId="workspace-active"
+                    className="absolute inset-0 bg-[var(--sel)] shadow-[inset_2px_0_0_var(--color-primary)]"
+                    transition={{ type: "spring", stiffness: 350, damping: 30 }}
+                  />
                 )}
                 <item.icon
                   strokeWidth={1.75}
                   className={cn(
-                    "relative z-10 h-[18px] w-[18px] shrink-0 transition-colors",
+                    "relative z-10 h-[18px] w-[18px] shrink-0 transition-colors duration-state ease-state",
                     isActive
-                      ? "text-blue-600 dark:text-blue-400"
+                      ? "text-[var(--color-primary)]"
                       : "text-themed-dim group-hover:text-themed-muted",
                   )}
                   aria-hidden="true"
@@ -345,7 +322,7 @@ export const WorkspaceSidebarContent = ({
         </LayoutGroup>
 
         {!collapsed && (canEnableCreator || canSwitchToCreator || canDisableCreator) && (
-          <div className="mt-2 border-t border-themed/60 pt-2">
+          <div className="mt-2 border-t border-themed pt-2">
             {/* NOT yet a creator: the opt-in action (GAP A). */}
             {canEnableCreator && (
               <button
@@ -353,7 +330,7 @@ export const WorkspaceSidebarContent = ({
                 onClick={handleEnableCreator}
                 disabled={creatorSaving}
                 data-testid="workspace-creator-enable"
-                className="group relative flex w-full items-center gap-x-2.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="group relative flex w-full items-center gap-x-2.5 px-2.5 py-1.5 text-sm font-medium text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {creatorSaving ? (
                   <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={18} className="relative z-10 shrink-0 text-themed-dim" />
@@ -375,7 +352,7 @@ export const WorkspaceSidebarContent = ({
                 href={CREATOR_WORKSPACE_HOME}
                 onClick={onNavigate}
                 data-testid="workspace-creator-switch"
-                className="group relative flex items-center gap-x-2.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed transition-colors duration-150"
+                className="group relative flex items-center gap-x-2.5 px-2.5 py-1.5 text-sm font-medium text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
               >
                 <Clapperboard
                   className="relative z-10 h-[18px] w-[18px] shrink-0 text-themed-dim group-hover:text-themed-muted transition-colors"
@@ -393,7 +370,7 @@ export const WorkspaceSidebarContent = ({
                 onClick={handleDisableCreator}
                 disabled={creatorSaving}
                 data-testid="workspace-creator-disable"
-                className="group relative flex w-full items-center gap-x-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-themed-dim hover:bg-[var(--surface-hover)] hover:text-themed-muted transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="group relative flex w-full items-center gap-x-2.5 px-2.5 py-1.5 text-xs font-medium text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed-muted disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {creatorSaving && (
                   <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} className="relative z-10 shrink-0" />
@@ -409,25 +386,27 @@ export const WorkspaceSidebarContent = ({
 
       {/* Profile menu — theme toggle + sign out ONLY. No plan / billing /
           settings entries (org-staff accounts have none). */}
-      <div className="relative z-10 shrink-0 border-t border-themed/60 bg-[var(--surface)] p-3" ref={menuRef}>
+      <div className="relative z-10 shrink-0 border-t border-themed bg-[var(--surface)] p-3" ref={menuRef}>
         <AnimatePresence>
           {menuOpen && (
             <motion.div
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 8 }}
-              transition={{ duration: 0.15 }}
-              // Opaque background: --surface is only 6% opacity in dark mode
-              // (a glass token meant to sit over a blurred backdrop), so this
-              // floating menu needs a solid surface in both themes.
+              transition={{ duration: 0.2 }}
+              // Opaque + load-bearing edge. --surface is the sidebar's own fill,
+              // so a floating menu drawn on it would be invisible without one:
+              // Day keeps the raised white, Night lifts to the ink `--elevated`
+              // the spec gives popovers (chalk on it 11.59:1). Depth is the
+              // border, never a blur — `shadow-xl` is off-language.
               className={cn(
-                "absolute bottom-full mb-2 z-50 bg-[var(--surface-solid)] border border-themed p-2 shadow-xl rounded-lg",
+                "absolute bottom-full z-50 mb-2 border border-[var(--border-strong)] bg-[var(--surface-solid)] p-2 dark:bg-[var(--elevated)]",
                 collapsed ? "left-2 min-w-[190px]" : "left-4 right-4",
               )}
             >
               <button
                 onClick={toggle}
-                className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors"
+                className="flex w-full items-center gap-3 px-3 py-2.5 text-sm text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
               >
                 {theme === "dark" ? (
                   <Sun className="h-4 w-4" />
@@ -439,7 +418,7 @@ export const WorkspaceSidebarContent = ({
               <div className="my-1 border-t border-themed" />
               <button
                 onClick={() => signOut({ callbackUrl: "/login" })}
-                className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-red-500 dark:text-red-300/80 hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-300 transition-colors"
+                className="flex w-full items-center gap-3 px-3 py-2.5 text-sm text-[var(--color-danger)] transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
               >
                 <LogOut className="h-4 w-4" />
                 Sign out
@@ -455,33 +434,33 @@ export const WorkspaceSidebarContent = ({
               aria-label="User menu"
               aria-expanded={menuOpen}
               className={cn(
-                "group flex w-full items-center rounded-lg text-sm font-medium text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors duration-150",
+                "group flex w-full items-center text-sm font-medium text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed",
                 collapsed ? "justify-center px-2 py-2" : "gap-2.5 px-2.5 py-1.5",
               )}
             >
-              {userImage ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={userImage}
-                  alt="User profile picture"
-                  className="h-6 w-6 shrink-0 rounded-md object-cover border border-themed"
-                />
-              ) : (
-                <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-blue-600/15 border border-themed text-[10px] font-bold text-themed">
-                  {initials}
-                </div>
-              )}
+              {/* ui/Avatar owns the image-or-initials plate and the initials
+                  helper this file used to re-derive inline (with the `??` bug
+                  that renders a blank plate for an empty name). */}
+              <Avatar
+                name={session?.user?.name}
+                fallback={userEmail}
+                src={userImage}
+                size={24}
+              />
               {!collapsed && (
                 <>
                   <div className="min-w-0 flex-1 text-left leading-tight">
                     <p className="truncate text-sm font-medium text-themed">{userName}</p>
                     {userEmail ? (
-                      <p className="truncate text-[11px] text-themed-dim">{userEmail}</p>
+                      // Identifiers are the mono data voice.
+                      <p className="truncate font-mono text-[11px] text-themed-dim">
+                        {userEmail}
+                      </p>
                     ) : null}
                   </div>
                   <ChevronUp
                     className={cn(
-                      "h-3.5 w-3.5 shrink-0 text-themed-dim transition-transform duration-200",
+                      "h-3.5 w-3.5 shrink-0 text-themed-dim transition-transform duration-reveal ease-state",
                       menuOpen && "rotate-180",
                     )}
                   />
@@ -523,7 +502,7 @@ export const WorkspaceSidebar = ({
   return (
     <aside
       className={cn(
-        "flex h-full flex-col bg-[var(--surface)] border-r border-themed relative z-20 transition-[width] duration-200 ease-out",
+        "relative z-20 flex h-full flex-col border-r border-themed bg-[var(--surface)] transition-[width] duration-reveal ease-state",
         collapsed ? "w-16" : "w-60",
       )}
     >

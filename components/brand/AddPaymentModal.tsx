@@ -52,6 +52,17 @@ const PAYMENT_METHODS = [
 
 const MAX_NOTE_LENGTH = 500;
 
+/**
+ * V2.1 § Space, edge, depth — controls are 36px tall, 1px border, 16px
+ * horizontal padding; § Components → Inputs — "Labels are micro-caps mono in
+ * `muted`." `.glass-input` (app/globals.css) supplies the raised fill, the
+ * load-bearing border and radius 0. Kept local rather than imported from the
+ * payments page: this modal must not depend on a route component.
+ */
+const SELECT_CLASS = "glass-input h-9 w-full px-4 text-body-sm";
+const FIELD_LABEL_CLASS =
+  "mb-1.5 block font-mono text-micro uppercase text-themed-muted";
+
 export function AddPaymentModal({
   isOpen,
   onClose,
@@ -173,20 +184,20 @@ export function AddPaymentModal({
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="Add Payment">
       <div className="space-y-4">
-        <p className="text-xs text-themed-dim">
+        <p className="text-body-sm text-themed-dim">
           Record a payment outside of pay cycles, for example a bonus or a
           payout you already sent elsewhere. This only adds a record; it never
           sends money.
         </p>
 
         <div>
-          <label className="block text-xs font-medium text-themed-muted mb-1.5">
+          <label className={FIELD_LABEL_CLASS}>
             Creator
           </label>
           <select
             value={creatorId}
             onChange={(e) => setCreatorId(e.target.value)}
-            className="glass-input w-full px-4 py-2.5 text-sm rounded-xl"
+            className={SELECT_CLASS}
             aria-label="Creator"
           >
             <option value="">
@@ -201,13 +212,13 @@ export function AddPaymentModal({
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-themed-muted mb-1.5">
+          <label className={FIELD_LABEL_CLASS}>
             Campaign
           </label>
           <select
             value={campaignId}
             onChange={(e) => setCampaignId(e.target.value)}
-            className="glass-input w-full px-4 py-2.5 text-sm rounded-xl"
+            className={SELECT_CLASS}
             aria-label="Campaign"
           >
             <option value="">Select campaign...</option>
@@ -221,7 +232,7 @@ export function AddPaymentModal({
 
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-medium text-themed-muted mb-1.5">
+            <label className={FIELD_LABEL_CLASS}>
               Amount ($)
             </label>
             <Input
@@ -235,13 +246,13 @@ export function AddPaymentModal({
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-themed-muted mb-1.5">
+            <label className={FIELD_LABEL_CLASS}>
               Method
             </label>
             <select
               value={method}
               onChange={(e) => setMethod(e.target.value)}
-              className="glass-input w-full px-4 py-2.5 text-sm rounded-xl"
+              className={SELECT_CLASS}
               aria-label="Payment method"
             >
               {PAYMENT_METHODS.map((m) => (
@@ -254,7 +265,7 @@ export function AddPaymentModal({
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-themed-muted mb-1.5">
+          <label className={FIELD_LABEL_CLASS}>
             Payment date (optional)
           </label>
           <Input
@@ -263,14 +274,14 @@ export function AddPaymentModal({
             aria-label="Payment date"
             onChange={(e) => setDate(e.target.value)}
           />
-          <p className="mt-1 text-[11px] text-themed-dim">
+          <p className="mt-1 text-body-sm text-themed-dim">
             Use this to backdate a payment you already made. Leave empty for
             today.
           </p>
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-themed-muted mb-1.5">
+          <label className={FIELD_LABEL_CLASS}>
             Note (optional)
           </label>
           <Input

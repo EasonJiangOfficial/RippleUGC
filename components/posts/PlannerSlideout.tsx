@@ -13,6 +13,7 @@ import { getPlatformPostUrl } from "@/lib/platform-display";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { StatCard } from "@/components/ui/StatCard";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
@@ -147,7 +148,9 @@ function CaptionDriveHint() {
       aria-label={CAPTION_DRIVE_MATCH_HINT}
     >
       <Info className="w-3 h-3" />
-      <span className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-64 p-2.5 rounded-lg bg-gray-900 text-white text-[11px] leading-relaxed opacity-0 group-hover:opacity-100 group-focus:opacity-100 pointer-events-none transition-opacity z-30 shadow-lg">
+      {/* Tooltip rides the display fill — the same instrument panel in both
+          themes — with a hairline instead of a blurred shadow. */}
+      <span className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-64 p-2.5 bg-[var(--loud)] text-[var(--loud-text)] border border-[var(--loud-hairline)] text-body-sm leading-relaxed opacity-0 group-hover:opacity-100 group-focus:opacity-100 pointer-events-none transition-opacity duration-state ease-state z-30">
         {CAPTION_DRIVE_MATCH_HINT}
       </span>
     </span>
@@ -331,18 +334,26 @@ const TikTokIcon = ({ className }: { className?: string }) => (
   </svg>
 );
 
+/**
+ * Platform glyphs ride the PLATFORM tokens, not raw palette values — the same
+ * source `.text-instagram` / `--chart-*` already use. Two bugs fell out of the
+ * old literals: Instagram was tinted BLUE (it has its own `--color-instagram`),
+ * and TikTok was `fill-white`, i.e. invisible on every light-theme chip. The
+ * TikTok token is `#010101` in Day and `#ffffff` in Night, which is the flip
+ * that mark actually needs.
+ */
 function PlatformGlyph({ platform, className }: { platform: string; className?: string }) {
   const p = platform.toLowerCase();
   if (p === "instagram") {
-    return <Instagram className={`${className ?? ""} text-blue-600 dark:text-blue-400`} />;
+    return <Instagram className={`${className ?? ""} text-[var(--color-instagram)]`} />;
   }
   if (p === "youtube") {
-    return <Youtube className={`${className ?? ""} text-red-500`} />;
+    return <Youtube className={`${className ?? ""} text-[var(--chart-youtube)]`} />;
   }
   if (p === "facebook") {
     return <Facebook className={`${className ?? ""} text-[var(--chart-facebook)]`} />;
   }
-  return <TikTokIcon className={`${className ?? ""} fill-white`} />;
+  return <TikTokIcon className={`${className ?? ""} fill-[var(--color-tiktok)]`} />;
 }
 
 function toLocalDatetimeString(d: Date): string {
@@ -2471,13 +2482,16 @@ export function PlannerSlideout({
             anywhere, and the user transition matrix blocks
             PENDING_APPROVAL → SCHEDULED on the PATCH route. */}
         {selfHeld && (
+          /* Status is TYPOGRAPHIC in V2.1: a 7px square in the status colour
+             plus a micro-caps mono label, on a raised card with a status-tinted
+             border. No filled amber wash, no pill. */
           <div
-            className="rounded-xl bg-amber-500/5 border border-amber-500/30 p-4"
+            className="bg-[var(--surface)] border border-[var(--color-warning)] p-4"
             data-testid="self-held-banner"
           >
             <div className="flex items-center gap-2 mb-1.5">
-              <div className="w-2 h-2 rounded-full bg-amber-500" />
-              <span className="text-xs font-semibold text-amber-600 dark:text-amber-400">
+              <div className="w-[7px] h-[7px] shrink-0 bg-[var(--color-warning)]" />
+              <span className="text-micro font-mono uppercase text-[var(--color-warning)]">
                 Waiting for approval
               </span>
             </div>
@@ -2529,10 +2543,14 @@ export function PlannerSlideout({
 
         {/* Publishing progress */}
         {isPublishing && (
-          <div className="rounded-xl bg-amber-500/5 border border-amber-500/20 p-4">
+          <div className="bg-[var(--surface)] border border-[var(--color-warning)] p-4">
             <div className="flex items-center gap-2 mb-2">
-              <div className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-              <span className="text-xs font-semibold text-themed">Publishing...</span>
+              {/* `animate-pulse` was an infinite decorative loop — motion is an
+                  event, never an ambience (and the design-language audit fails
+                  closed on it). The waiting signal is RippleLoader, which owns
+                  its own timeline and goes static under reduced-motion. */}
+              <RippleLoader variant="inline" hideLabel color="current" label="Publishing" size={14} />
+              <span className="text-micro font-mono uppercase text-themed">Publishing…</span>
             </div>
             {(() => {
               const total = existingPost.targets.length;
@@ -2540,10 +2558,10 @@ export function PlannerSlideout({
               const pct = total > 0 ? Math.round((done / total) * 100) : 0;
               return (
                 <div>
-                  <div className="w-full h-2 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
-                    <div className="h-full bg-amber-400 transition-all duration-500" style={{ width: `${pct}%` }} />
+                  <div className="w-full h-2 bg-[var(--surface-secondary)] overflow-hidden">
+                    <div className="h-full bg-[var(--color-warning)] transition-[width] duration-reveal ease-state" style={{ width: `${pct}%` }} />
                   </div>
-                  <p className="text-[10px] text-themed-dim mt-1">{done}/{total} targets · {pct}%</p>
+                  <p className="text-micro font-mono nums text-themed-dim mt-1">{done}/{total} targets · {pct}%</p>
                 </div>
               );
             })()}
@@ -2552,7 +2570,7 @@ export function PlannerSlideout({
 
         {/* Video preview */}
         {existingPost.video && (
-          <div className="rounded-xl overflow-hidden bg-black/20 dark:bg-white/5">
+          <div className="overflow-hidden border border-[var(--hairline)] bg-[var(--loud)]">
             <div className="aspect-video relative">
               <video
                 src={`/api/videos/${existingPost.video.id}/stream`}
@@ -2562,12 +2580,12 @@ export function PlannerSlideout({
                 preload="metadata"
               />
             </div>
-            <div className="px-3 py-2 border-t border-themed flex items-center justify-between">
-              <p className="text-xs text-themed-dim truncate">{existingPost.video.filename}</p>
+            <div className="px-3 py-2 border-t border-[var(--hairline)] bg-[var(--surface)] flex items-center justify-between">
+              <p className="text-mono-data font-mono text-themed-dim truncate">{existingPost.video.filename}</p>
               {canReplaceVideo && (
                 <button
                   onClick={() => setShowReplace(!showReplace)}
-                  className="text-[10px] text-blue-500 hover:text-blue-400 transition-colors"
+                  className="text-micro font-mono uppercase text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state"
                 >
                   Replace
                 </button>
@@ -2598,8 +2616,10 @@ export function PlannerSlideout({
             className="rounded-xl border border-dashed border-themed p-4 flex flex-col items-start gap-3 sm:flex-row sm:items-center"
           >
             <div className="flex items-start gap-3 min-w-0 flex-1 sm:items-center">
-              <div className="w-9 h-9 rounded-lg bg-blue-500/10 flex items-center justify-center shrink-0">
-                <VideoIcon className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              {/* `.bg-primary-tint` / `.text-primary` — the one on-palette
+                  replacement globals.css already ships for icon chips. */}
+              <div className="w-9 h-9 bg-primary-tint flex items-center justify-center shrink-0">
+                <VideoIcon className="w-4 h-4 text-primary" />
               </div>
               <div className="min-w-0">
                 <p className="text-sm font-medium text-themed">
@@ -2649,7 +2669,7 @@ export function PlannerSlideout({
               <button
                 onClick={() => setReplaceMode("upload")}
                 className={`flex-1 px-2 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                  replaceMode === "upload" ? "bg-blue-600/20 text-blue-500 border border-blue-600/30" : "text-themed-muted"
+                  replaceMode === "upload" ? "bg-[var(--sel)] text-[var(--link)] border border-[var(--color-primary)]" : "border border-transparent text-themed-muted hover:bg-[var(--surface-hover)]"
                 }`}
               >
                 File Upload
@@ -2657,14 +2677,14 @@ export function PlannerSlideout({
               <button
                 onClick={() => setReplaceMode("drive")}
                 className={`flex-1 px-2 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                  replaceMode === "drive" ? "bg-blue-600/20 text-blue-500 border border-blue-600/30" : "text-themed-muted"
+                  replaceMode === "drive" ? "bg-[var(--sel)] text-[var(--link)] border border-[var(--color-primary)]" : "border border-transparent text-themed-muted hover:bg-[var(--surface-hover)]"
                 }`}
               >
                 Google Drive
               </button>
             </div>
             {replaceMode === "upload" ? (
-              <label className="flex flex-col items-center justify-center w-full h-24 border-2 border-dashed border-themed rounded-xl cursor-pointer hover:border-blue-600/50 transition-colors">
+              <label className="flex flex-col items-center justify-center w-full h-24 border border-dashed border-[var(--border-strong)] cursor-pointer hover:border-[var(--color-primary)] transition-colors duration-state ease-state">
                 <UploadCloud className="w-6 h-6 text-themed-dim mb-1" />
                 <span className="text-xs text-themed-muted">Click to select video</span>
                 <input
@@ -2685,7 +2705,7 @@ export function PlannerSlideout({
                   value={replaceDriveUrl}
                   onChange={(e) => setReplaceDriveUrl(e.target.value)}
                   placeholder="https://drive.google.com/..."
-                  className="flex-1 px-3 py-2 rounded-lg surface-secondary border border-themed text-themed text-xs"
+                  className="flex-1 glass-input px-3 py-2 text-body-sm"
                   disabled={isReplacing}
                 />
                 <Button size="sm" onClick={handleReplaceDrive} isLoading={isReplacing} disabled={!replaceDriveUrl.trim()}>
@@ -2694,40 +2714,30 @@ export function PlannerSlideout({
               </div>
             )}
             {isReplacing && replaceProgress > 0 && (
-              <div className="w-full h-1.5 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
-                <div className="h-full bg-blue-500 transition-all duration-300" style={{ width: `${replaceProgress}%` }} />
+              <div className="w-full h-1.5 bg-[var(--surface-secondary)] overflow-hidden">
+                <div className="h-full bg-[var(--color-primary)] transition-[width] duration-reveal ease-state" style={{ width: `${replaceProgress}%` }} />
               </div>
             )}
           </div>
         )}
 
-        {/* Metrics cards (only when there's data) */}
+        {/* Metrics — three hand-rolled tiles retired for ui/StatCard
+            (`layout="row"`: icon beside a micro-caps label over a mono,
+            tabular figure). Same three numbers, one primitive. */}
         {existingPost.totalViews > 0 && (
           <div className="grid grid-cols-3 gap-2">
-            <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
-              <Eye className="w-4 h-4 mx-auto mb-1 text-blue-500" />
-              <p className="text-lg font-bold text-themed">{fmtNumber(existingPost.totalViews)}</p>
-              <p className="text-[10px] text-themed-dim">Views</p>
-            </div>
-            <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
-              <Heart className="w-4 h-4 mx-auto mb-1 text-blue-500" />
-              <p className="text-lg font-bold text-themed">{fmtNumber(totalLikes)}</p>
-              <p className="text-[10px] text-themed-dim">Likes</p>
-            </div>
-            <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
-              <MessageCircle className="w-4 h-4 mx-auto mb-1 text-blue-600 dark:text-blue-400" />
-              <p className="text-lg font-bold text-themed">{fmtNumber(totalComments)}</p>
-              <p className="text-[10px] text-themed-dim">Comments</p>
-            </div>
+            <StatCard layout="row" label="Views" value={fmtNumber(existingPost.totalViews)} icon={Eye} />
+            <StatCard layout="row" label="Likes" value={fmtNumber(totalLikes)} icon={Heart} />
+            <StatCard layout="row" label="Comments" value={fmtNumber(totalComments)} icon={MessageCircle} />
           </div>
         )}
 
         {/* Revenue */}
         {existingPost.revenue && existingPost.revenue.total > 0 && (
-          <div className="rounded-xl bg-emerald-500/5 border border-emerald-500/20 p-4">
+          <div className="surface-card p-4">
             <div className="flex items-center gap-2 mb-3">
-              <DollarSign className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              <span className="text-xs font-semibold text-themed">Revenue</span>
+              <DollarSign className="w-4 h-4 text-[var(--color-success)]" />
+              <span className="text-micro font-mono uppercase text-themed">Revenue</span>
             </div>
             {/* CPM column renders only when the deal has a CPM component, so
                 Base + Bonus (+ CPM) always sum to the Total shown. */}
@@ -2738,23 +2748,26 @@ export function PlannerSlideout({
                   : "grid-cols-3"
               }`}
             >
+              {/* Money is the data voice: mono, tabular, so the four columns
+                  align digit-for-digit. Green stays SEMANTIC (earnings), not
+                  decorative — Base is neutral ink, the earned parts are `ok`. */}
               <div>
-                <p className="text-[10px] text-themed-dim">Base</p>
-                <p className="text-sm font-bold text-themed">{fmtMoney(existingPost.revenue.base)}</p>
+                <p className="text-micro font-mono uppercase text-themed-dim">Base</p>
+                <p className="text-mono-data font-mono nums font-semibold text-themed">{fmtMoney(existingPost.revenue.base)}</p>
               </div>
               <div>
-                <p className="text-[10px] text-themed-dim">Bonus</p>
-                <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400">{fmtMoney(existingPost.revenue.bonus)}</p>
+                <p className="text-micro font-mono uppercase text-themed-dim">Bonus</p>
+                <p className="text-mono-data font-mono nums font-semibold text-[var(--color-success)]">{fmtMoney(existingPost.revenue.bonus)}</p>
               </div>
               {(existingPost.revenue.cpm ?? 0) > 0 && (
                 <div>
-                  <p className="text-[10px] text-themed-dim">CPM</p>
-                  <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400">{fmtMoney(existingPost.revenue.cpm ?? 0)}</p>
+                  <p className="text-micro font-mono uppercase text-themed-dim">CPM</p>
+                  <p className="text-mono-data font-mono nums font-semibold text-[var(--color-success)]">{fmtMoney(existingPost.revenue.cpm ?? 0)}</p>
                 </div>
               )}
               <div>
-                <p className="text-[10px] text-themed-dim">Total</p>
-                <p className="text-sm font-bold text-emerald-500">{fmtMoney(existingPost.revenue.total)}</p>
+                <p className="text-micro font-mono uppercase text-themed-dim">Total</p>
+                <p className="text-mono-data font-mono nums font-semibold text-[var(--color-success)]">{fmtMoney(existingPost.revenue.total)}</p>
               </div>
             </div>
           </div>
@@ -2770,7 +2783,7 @@ export function PlannerSlideout({
             {canEdit && !isEditingCaption && (
               <button
                 onClick={startEditingCaption}
-                className="text-xs text-blue-500 hover:text-blue-400 transition-colors"
+                className="text-body-sm text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state"
               >
                 Edit
               </button>
@@ -2782,7 +2795,7 @@ export function PlannerSlideout({
                 value={editCaption}
                 onChange={(e) => setEditCaption(e.target.value)}
                 rows={3}
-                className="w-full surface-secondary border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
+                className="w-full glass-input px-4 py-2.5 text-body resize-none"
                 placeholder="Write your caption..."
               />
               <div>
@@ -2791,7 +2804,7 @@ export function PlannerSlideout({
                   type="text"
                   value={editHashtags}
                   onChange={(e) => setEditHashtags(e.target.value)}
-                  className="w-full surface-secondary border border-themed rounded-xl px-4 py-2.5 text-sm text-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className="w-full glass-input px-4 py-2.5 text-body font-mono"
                   placeholder="#hashtags #here"
                 />
               </div>
@@ -2799,13 +2812,13 @@ export function PlannerSlideout({
                 <button
                   onClick={handleSaveCaption}
                   disabled={isSavingCaption}
-                  className="px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white hover:bg-blue-500 transition-colors disabled:opacity-50"
+                  className="glass-button-primary px-4 h-9 text-body-sm font-medium"
                 >
                   {isSavingCaption ? "Saving..." : "Save"}
                 </button>
                 <button
                   onClick={() => setIsEditingCaption(false)}
-                  className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed surface-secondary border border-themed transition-colors"
+                  className="glass-button px-4 h-9 text-body-sm text-themed-muted hover:text-themed"
                 >
                   Cancel
                 </button>
@@ -2826,12 +2839,12 @@ export function PlannerSlideout({
                   startEditingCaption();
                 }
               }}
-              className="surface-secondary border border-themed rounded-xl p-4 text-sm text-themed whitespace-pre-wrap cursor-pointer hover:border-blue-500/40 hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+              className="surface-secondary border border-themed p-4 text-body text-themed whitespace-pre-wrap cursor-pointer hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] transition-colors duration-state ease-state"
             >
               {existingPost.description || "No caption"}
             </div>
           ) : (
-            <div className="surface-secondary border border-themed rounded-xl p-4 text-sm text-themed whitespace-pre-wrap">
+            <div className="surface-secondary border border-themed p-4 text-body text-themed whitespace-pre-wrap">
               {existingPost.description || "No caption"}
             </div>
           )}
@@ -2843,7 +2856,7 @@ export function PlannerSlideout({
             <label className="block text-xs font-medium text-themed-dim mb-1.5">
               Script
             </label>
-            <div className="surface-secondary border border-themed rounded-xl p-4 text-sm text-themed whitespace-pre-wrap">
+            <div className="surface-secondary border border-themed p-4 text-body text-themed whitespace-pre-wrap">
               {existingPost.script}
             </div>
           </div>
@@ -2869,12 +2882,12 @@ export function PlannerSlideout({
                     startEditingCaption();
                   }
                 }}
-                className="surface-secondary border border-themed rounded-xl p-4 text-sm text-blue-500 cursor-pointer hover:border-blue-500/40 hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+                className="surface-secondary border border-themed p-4 text-body font-mono text-themed cursor-pointer hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] transition-colors duration-state ease-state"
               >
                 {existingPost.hashtags}
               </div>
             ) : (
-              <div className="surface-secondary border border-themed rounded-xl p-4 text-sm text-blue-500">
+              <div className="surface-secondary border border-themed p-4 text-body font-mono text-themed">
                 {existingPost.hashtags}
               </div>
             )}
@@ -2886,10 +2899,10 @@ export function PlannerSlideout({
             (ScheduledPost.trendingFormatId); null for every other row. */}
         {formatContext && (
           <div
-            className="flex items-start gap-2 rounded-xl surface-secondary border border-themed p-3"
+            className="flex items-start gap-2 surface-secondary border border-themed p-3"
             data-testid="format-context-section"
           >
-            <Sparkles className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" aria-hidden="true" />
+            <Sparkles className="w-4 h-4 text-[var(--link)] shrink-0 mt-0.5" aria-hidden="true" />
             <div className="min-w-0">
               <p className="text-xs font-medium text-themed">{formatContext.name}</p>
               {formatContext.whyThisWorks && (
@@ -2913,9 +2926,9 @@ export function PlannerSlideout({
               <button
                 type="button"
                 onClick={() => setReferenceViewerOpen(true)}
-                className="flex items-center gap-2 flex-1 min-w-0 rounded-xl surface-secondary border border-themed p-2.5 text-left hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+                className="flex items-center gap-2 flex-1 min-w-0 surface-secondary border border-themed p-2.5 text-left hover:bg-[var(--surface-hover)] hover:border-[var(--border-strong)] transition-colors duration-state ease-state"
               >
-                <span className="w-9 h-9 rounded-lg overflow-hidden bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                <span className="w-9 h-9 overflow-hidden bg-[var(--surface-secondary)] flex items-center justify-center shrink-0">
                   {attachedReference.snapshot.thumbnailUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
@@ -2932,7 +2945,7 @@ export function PlannerSlideout({
                   <span className="block text-xs font-medium text-themed truncate">
                     {attachedReference.snapshot.title?.trim() || "Reference video"}
                   </span>
-                  <span className="block text-[10px] text-themed-dim uppercase tracking-wider">
+                  <span className="block text-micro font-mono uppercase text-themed-dim">
                     {attachedReference.snapshot.platform ?? "linked"}
                   </span>
                 </span>
@@ -2940,7 +2953,7 @@ export function PlannerSlideout({
               <button
                 type="button"
                 onClick={() => setReferencePickerOpen(true)}
-                className="text-xs text-blue-500 hover:text-blue-400 transition-colors shrink-0 px-2"
+                className="text-body-sm text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state shrink-0 px-2"
               >
                 Change
               </button>
@@ -2949,7 +2962,7 @@ export function PlannerSlideout({
             <button
               type="button"
               onClick={() => setReferencePickerOpen(true)}
-              className="flex items-center gap-2 w-full rounded-xl surface-secondary border border-dashed border-themed p-2.5 text-sm text-themed-muted hover:text-themed hover:border-blue-500 transition-colors"
+              className="flex items-center gap-2 w-full surface-secondary border border-dashed border-themed p-2.5 text-body text-themed-muted hover:text-themed hover:border-[var(--color-primary)] transition-colors duration-state ease-state"
             >
               <Plus className="w-4 h-4 shrink-0" />
               Browse inspiration · add reference
@@ -2982,7 +2995,7 @@ export function PlannerSlideout({
         {/* Schedule info */}
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 text-sm text-themed-muted">
-            <CalendarDays className="w-4 h-4 text-blue-500" />
+            <CalendarDays className="w-4 h-4 text-themed-dim" />
             <span>{format(new Date(existingPost.scheduledAt), "MMM d, yyyy · h:mm a")}</span>
           </div>
           {existingPost.createdAt && (
@@ -2997,7 +3010,7 @@ export function PlannerSlideout({
                 setRescheduleDate(format(new Date(existingPost.scheduledAt), "yyyy-MM-dd'T'HH:mm"));
                 setShowReschedule(!showReschedule);
               }}
-              className="text-xs text-blue-500 hover:text-blue-400 transition-colors ml-auto"
+              className="text-body-sm text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state ml-auto"
             >
               {existingPost.status === "FAILED" ? "Reschedule" : "Change Time"}
             </button>
@@ -3071,7 +3084,7 @@ export function PlannerSlideout({
                     setEditAccountIds(new Set(existingPost.targets.map((t) => t.connectedAccount.id)));
                     setIsEditingAccounts(true);
                   }}
-                  className="text-xs text-blue-500 hover:text-blue-400 transition-colors"
+                  className="text-body-sm text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state"
                 >
                   Edit
                 </button>
@@ -3084,8 +3097,8 @@ export function PlannerSlideout({
                     key={a.id}
                     className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all ${
                       editAccountIds.has(a.id)
-                        ? "bg-blue-600/10 border-blue-500/30"
-                        : "surface-secondary border-themed"
+                        ? "bg-[var(--sel)] border-[var(--color-primary)]"
+                        : "surface-secondary border-themed hover:bg-[var(--surface-hover)]"
                     }`}
                   >
                     <input
@@ -3097,9 +3110,9 @@ export function PlannerSlideout({
                         else next.add(a.id);
                         setEditAccountIds(next);
                       }}
-                      className="accent-blue-500"
+                      className="accent-[var(--color-primary)]"
                     />
-                    <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                    <div className="w-7 h-7 rounded-full bg-[var(--surface-secondary)] flex items-center justify-center shrink-0">
                       <PlatformGlyph platform={a.platform} className="w-3.5 h-3.5" />
                     </div>
                     <span className="text-sm font-medium text-themed truncate">@{a.username}</span>
@@ -3109,13 +3122,13 @@ export function PlannerSlideout({
                   <button
                     onClick={handleSaveAccounts}
                     disabled={isSavingAccounts || editAccountIds.size === 0}
-                    className="px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white hover:bg-blue-500 transition-colors disabled:opacity-50"
+                    className="glass-button-primary px-4 h-9 text-body-sm font-medium"
                   >
                     {isSavingAccounts ? "Saving..." : "Save"}
                   </button>
                   <button
                     onClick={() => setIsEditingAccounts(false)}
-                    className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed surface-secondary border border-themed transition-colors"
+                    className="glass-button px-4 h-9 text-body-sm text-themed-muted hover:text-themed"
                   >
                     Cancel
                   </button>
@@ -3128,7 +3141,7 @@ export function PlannerSlideout({
                     key={t.id}
                     className="flex items-center gap-3 p-3 rounded-xl surface-secondary border border-themed"
                   >
-                    <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                    <div className="w-7 h-7 rounded-full bg-[var(--surface-secondary)] flex items-center justify-center shrink-0">
                       <PlatformGlyph platform={t.connectedAccount.platform} className="w-3.5 h-3.5" />
                     </div>
                     <div className="flex-1 min-w-0">
@@ -3152,7 +3165,7 @@ export function PlannerSlideout({
                             href={liveUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-sm font-medium text-themed hover:text-blue-500 transition-colors truncate"
+                            className="inline-flex items-center gap-1 text-body font-medium text-themed hover:text-[var(--link)] transition-colors duration-state ease-state truncate"
                           >
                             @{t.connectedAccount.username}
                             <ExternalLink className="w-3 h-3 opacity-70 shrink-0" />
@@ -3186,7 +3199,7 @@ export function PlannerSlideout({
                       <button
                         onClick={() => handleRetryTarget(t.id)}
                         disabled={retryingTargetId === t.id}
-                        className="ml-1 p-1 rounded-md text-amber-500 dark:text-amber-400 hover:bg-amber-500/10 transition-colors disabled:opacity-50 shrink-0"
+                        className="ml-1 p-1 text-[var(--color-warning)] hover:bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] transition-colors duration-state ease-state disabled:opacity-50 shrink-0"
                         title="Retry publishing"
                       >
                         {retryingTargetId === t.id ? (
@@ -3231,7 +3244,7 @@ export function PlannerSlideout({
                       setEditTiktokByAccount(seed);
                       setIsEditingTiktok(true);
                     }}
-                    className="text-xs text-blue-500 hover:text-blue-400 transition-colors"
+                    className="text-body-sm text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state"
                   >
                     Edit
                   </button>
@@ -3260,13 +3273,13 @@ export function PlannerSlideout({
                     <button
                       onClick={handleSaveTikTok}
                       disabled={isSavingTiktok}
-                      className="px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white hover:bg-blue-500 transition-colors disabled:opacity-50"
+                      className="glass-button-primary px-4 h-9 text-body-sm font-medium"
                     >
                       {isSavingTiktok ? "Saving..." : "Save"}
                     </button>
                     <button
                       onClick={() => setIsEditingTiktok(false)}
-                      className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed surface-secondary border border-themed transition-colors"
+                      className="glass-button px-4 h-9 text-body-sm text-themed-muted hover:text-themed"
                     >
                       Cancel
                     </button>
@@ -3327,7 +3340,7 @@ export function PlannerSlideout({
                       setEditInstagramByAccount(seed);
                       setIsEditingInstagram(true);
                     }}
-                    className="text-xs text-blue-500 hover:text-blue-400 transition-colors"
+                    className="text-body-sm text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state"
                     data-testid="instagram-settings-edit"
                   >
                     Edit
@@ -3358,14 +3371,14 @@ export function PlannerSlideout({
                     <button
                       onClick={handleSaveInstagram}
                       disabled={isSavingInstagram}
-                      className="px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white hover:bg-blue-500 transition-colors disabled:opacity-50"
+                      className="glass-button-primary px-4 h-9 text-body-sm font-medium"
                       data-testid="instagram-settings-save"
                     >
                       {isSavingInstagram ? "Saving..." : "Save"}
                     </button>
                     <button
                       onClick={() => setIsEditingInstagram(false)}
-                      className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed surface-secondary border border-themed transition-colors"
+                      className="glass-button px-4 h-9 text-body-sm text-themed-muted hover:text-themed"
                     >
                       Cancel
                     </button>
@@ -3406,11 +3419,11 @@ export function PlannerSlideout({
               {(showAllLogs ? existingPost.logs : existingPost.logs.slice(0, 5)).map((log) => (
                 <div key={log.id} className="flex items-start gap-2 text-xs">
                   {log.level === "ERROR" ? (
-                    <XCircle className="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+                    <XCircle className="w-3.5 h-3.5 text-[var(--color-danger)] shrink-0 mt-0.5" />
                   ) : log.level === "WARN" ? (
-                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                    <AlertTriangle className="w-3.5 h-3.5 text-[var(--color-warning)] shrink-0 mt-0.5" />
                   ) : (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[var(--color-success)] shrink-0 mt-0.5" />
                   )}
                   <div className="flex-1 min-w-0">
                     <p className="text-themed-muted">{log.message}</p>
@@ -3422,7 +3435,7 @@ export function PlannerSlideout({
             {existingPost.logs.length > 5 && (
               <button
                 onClick={() => setShowAllLogs(!showAllLogs)}
-                className="text-[10px] text-blue-500 hover:text-blue-400 mt-1.5 transition-colors"
+                className="text-micro font-mono uppercase text-[var(--link)] hover:text-[var(--color-primary-hover)] mt-1.5 transition-colors duration-state ease-state"
               >
                 {showAllLogs ? "Show less" : `Show all ${existingPost.logs.length} entries`}
               </button>
@@ -3458,7 +3471,11 @@ export function PlannerSlideout({
                 setIsDeleting(false);
               }
             }}
-            className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-red-600 hover:text-red-500 dark:text-red-400 dark:hover:text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 rounded-lg transition-all ml-auto"
+            /* Destructive, but not the page's primary — an outlined danger
+               control, not a crimson fill. `--color-danger` is the LIFTED
+               rose in Night (6.89:1) where the fill crimson would be 3.17:1
+               as bare text. */
+            className="flex items-center gap-1.5 px-4 h-9 text-body-sm font-medium text-[var(--color-danger)] border border-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] transition-colors duration-state ease-state active:translate-y-px ml-auto"
           >
             <Trash2 className="w-3 h-3" />
             {isDeleting ? "Deleting..." : "Delete"}
@@ -3567,9 +3584,12 @@ export function PlannerSlideout({
         {showRestoredBanner && (
           <div
             role="status"
-            className="flex items-start gap-3 rounded-xl border border-blue-500/40 bg-blue-500/10 p-3"
+            /* Informational, so it stays a plain raised card — V2.1 has no
+               "info" pigment and Klein is reserved for action/selection/focus/
+               links. The one Klein here is the Discard control. */
+            className="flex items-start gap-3 surface-card p-3"
           >
-            <RotateCcw className="w-4 h-4 mt-0.5 text-blue-600 dark:text-blue-400 shrink-0" />
+            <RotateCcw className="w-4 h-4 mt-0.5 text-themed-muted shrink-0" />
             <div className="flex-1 text-sm">
               <p className="text-themed font-medium">
                 Restored from your last edit
@@ -3597,7 +3617,7 @@ export function PlannerSlideout({
                 setInstagramSettingsByAccount({});
                 setNeedsReattachVideo(false);
               }}
-              className="text-xs font-medium text-blue-600 hover:text-blue-500 dark:text-blue-400 dark:hover:text-blue-300 transition-colors px-2 py-1"
+              className="text-body-sm font-medium text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state px-2 py-1"
             >
               Discard
             </button>
@@ -3611,9 +3631,11 @@ export function PlannerSlideout({
         {needsReattachVideo && !file && !persistedVideoId && (
           <div
             role="alert"
-            className="flex items-start gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3"
+            /* Warning: a raised card whose BORDER carries the status colour —
+               same treatment as the self-held banner above. No amber wash. */
+            className="flex items-start gap-3 bg-[var(--surface)] border border-[var(--color-warning)] p-3"
           >
-            <AlertTriangle className="w-4 h-4 mt-0.5 text-amber-600 dark:text-amber-400 shrink-0" />
+            <AlertTriangle className="w-4 h-4 mt-0.5 text-[var(--color-warning)] shrink-0" />
             <div className="flex-1 text-sm">
               <p className="text-themed font-medium">
                 Your video upload didn&apos;t finish. Please re-attach.
@@ -3626,7 +3648,7 @@ export function PlannerSlideout({
             <button
               type="button"
               onClick={() => setNeedsReattachVideo(false)}
-              className="text-xs font-medium text-amber-600 hover:text-amber-500 dark:text-amber-400 dark:hover:text-amber-300 transition-colors px-2 py-1"
+              className="text-body-sm font-medium text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state px-2 py-1"
               aria-label="Dismiss"
             >
               Dismiss
@@ -3659,8 +3681,8 @@ export function PlannerSlideout({
                     }}
                     className={`flex items-center gap-3 p-3 rounded-xl border transition-all text-left ${
                       selectedCampaignId === c.id
-                        ? "bg-blue-600/20 border-blue-600/40"
-                        : "surface-secondary border-themed hover:bg-black/10 dark:hover:bg-white/10"
+                        ? "bg-[var(--sel)] border-[var(--color-primary)]"
+                        : "surface-secondary border-themed hover:bg-[var(--surface-hover)]"
                     }`}
                   >
                     <span
@@ -3669,13 +3691,13 @@ export function PlannerSlideout({
                     />
                     <span className="text-sm font-medium text-themed">{c.name}</span>
                     {selectedCampaignId === c.id && (
-                      <CheckCircle2 className="w-4 h-4 text-blue-500 ml-auto" />
+                      <CheckCircle2 className="w-4 h-4 text-[var(--link)] ml-auto" />
                     )}
                   </button>
                 ))}
               </div>
               {!selectedCampaignId && (
-                <p className="text-xs text-amber-600 dark:text-amber-400 mt-2">Select a campaign to continue</p>
+                <p className="text-body-sm text-[var(--color-warning)] mt-2">Select a campaign to continue</p>
               )}
             </div>
           ) : campaignId ? (
@@ -3719,9 +3741,9 @@ export function PlannerSlideout({
                 <button
                   type="button"
                   onClick={() => setReferenceViewerOpen(true)}
-                  className="flex items-center gap-2 flex-1 min-w-0 rounded-xl surface-secondary border border-themed p-2.5 text-left hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+                  className="flex items-center gap-2 flex-1 min-w-0 surface-secondary border border-themed p-2.5 text-left hover:bg-[var(--surface-hover)] hover:border-[var(--border-strong)] transition-colors duration-state ease-state"
                 >
-                  <span className="w-9 h-9 rounded-lg overflow-hidden bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                  <span className="w-9 h-9 overflow-hidden bg-[var(--surface-secondary)] flex items-center justify-center shrink-0">
                     {attachedReference.snapshot.thumbnailUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
@@ -3738,7 +3760,7 @@ export function PlannerSlideout({
                     <span className="block text-xs font-medium text-themed truncate">
                       {attachedReference.snapshot.title?.trim() || "Reference video"}
                     </span>
-                    <span className="block text-[10px] text-themed-dim uppercase tracking-wider">
+                    <span className="block text-micro font-mono uppercase text-themed-dim">
                       {attachedReference.snapshot.platform ?? "linked"}
                     </span>
                   </span>
@@ -3746,7 +3768,7 @@ export function PlannerSlideout({
                 <button
                   type="button"
                   onClick={() => setReferencePickerOpen(true)}
-                  className="text-xs text-blue-500 hover:text-blue-400 transition-colors shrink-0 px-2"
+                  className="text-body-sm text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state shrink-0 px-2"
                 >
                   Change
                 </button>
@@ -3755,7 +3777,7 @@ export function PlannerSlideout({
               <button
                 type="button"
                 onClick={() => setReferencePickerOpen(true)}
-                className="flex items-center gap-2 w-full rounded-xl surface-secondary border border-dashed border-themed p-2.5 text-sm text-themed-muted hover:text-themed hover:border-blue-500 transition-colors"
+                className="flex items-center gap-2 w-full surface-secondary border border-dashed border-themed p-2.5 text-body text-themed-muted hover:text-themed hover:border-[var(--color-primary)] transition-colors duration-state ease-state"
               >
                 <Plus className="w-4 h-4 shrink-0" />
                 Browse inspiration · add reference
@@ -3863,7 +3885,7 @@ export function PlannerSlideout({
           <div
             className={`text-right text-xs mt-1 ${
               description.length > MAX_DESC_LENGTH * 0.9
-                ? "text-amber-600 dark:text-amber-400"
+                ? "text-[var(--color-warning)]"
                 : "text-themed-dim"
             }`}
           >
@@ -3896,7 +3918,7 @@ export function PlannerSlideout({
             <span
               className={
                 (hashtags.match(/#\S+/g) ?? []).length >= MAX_HASHTAGS
-                  ? "text-amber-600 dark:text-amber-400"
+                  ? "text-[var(--color-warning)]"
                   : "text-themed-dim"
               }
             >
@@ -3968,10 +3990,10 @@ export function PlannerSlideout({
             matched a published TrendingFormat; null otherwise. */}
         {formatContext && (
           <div
-            className="flex items-start gap-2 rounded-xl surface-secondary border border-themed p-3"
+            className="flex items-start gap-2 surface-secondary border border-themed p-3"
             data-testid="format-context-section"
           >
-            <Sparkles className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" aria-hidden="true" />
+            <Sparkles className="w-4 h-4 text-[var(--link)] shrink-0 mt-0.5" aria-hidden="true" />
             <div className="min-w-0">
               <p className="text-xs font-medium text-themed">{formatContext.name}</p>
               {formatContext.whyThisWorks && (
@@ -3995,8 +4017,8 @@ export function PlannerSlideout({
               onClick={() => setUploadMode("file")}
               className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
                 uploadMode === "file"
-                  ? "bg-blue-600/20 border border-blue-600/40 text-blue-700 dark:text-blue-300"
-                  : "surface-secondary border border-themed text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
+                  ? "bg-[var(--sel)] border border-[var(--color-primary)] text-[var(--link)]"
+                  : "surface-secondary border border-themed text-themed-muted hover:bg-[var(--surface-hover)]"
               }`}
             >
               <UploadCloud className="w-4 h-4" />
@@ -4007,8 +4029,8 @@ export function PlannerSlideout({
               onClick={() => setUploadMode("drive")}
               className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
                 uploadMode === "drive"
-                  ? "bg-blue-600/20 border border-blue-600/40 text-blue-700 dark:text-blue-300"
-                  : "surface-secondary border border-themed text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
+                  ? "bg-[var(--sel)] border border-[var(--color-primary)] text-[var(--link)]"
+                  : "surface-secondary border border-themed text-themed-muted hover:bg-[var(--surface-hover)]"
               }`}
             >
               <Link className="w-4 h-4" />
@@ -4024,9 +4046,9 @@ export function PlannerSlideout({
                   thumbnail (the binary isn't in localStorage) but the
                   schedule submit reuses the persisted videoId. */}
               {!file && persistedVideoId ? (
-                <div className="rounded-xl bg-black/5 dark:bg-black/40 border border-themed p-3 flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex justify-center items-center border border-themed shrink-0">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-500 dark:text-emerald-400" />
+                <div className="surface-secondary border border-themed p-3 flex items-center gap-3">
+                  <div className="w-8 h-8 flex justify-center items-center border border-[var(--color-success)] shrink-0">
+                    <CheckCircle2 className="w-4 h-4 text-[var(--color-success)]" />
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="text-sm text-themed font-medium truncate">
@@ -4048,14 +4070,14 @@ export function PlannerSlideout({
                 </div>
               ) : !file ? (
                 <div
-                  className={`relative border-2 border-dashed rounded-2xl p-6 text-center transition-all group ${
+                  className={`relative border border-dashed p-6 text-center transition-colors duration-state ease-state group ${
                     isUploading
-                      ? "cursor-not-allowed opacity-50 border-black/20 dark:border-white/20"
+                      ? "cursor-not-allowed opacity-50 border-[var(--hairline)]"
                       : "cursor-pointer"
                   } ${
                     isDragging
-                      ? "border-blue-500 bg-blue-600/10 scale-[1.02]"
-                      : "border-black/20 dark:border-white/20 hover:bg-black/5 dark:hover:bg-white/5 hover:border-blue-500/50"
+                      ? "border-[var(--color-primary)] bg-[var(--sel)]"
+                      : "border-[var(--border-strong)] hover:bg-[var(--surface-hover)] hover:border-[var(--color-primary)]"
                   }`}
                   onDragOver={(e) => {
                     e.preventDefault();
@@ -4079,8 +4101,8 @@ export function PlannerSlideout({
                   <UploadCloud
                     className={`w-8 h-8 mx-auto mb-2 ${
                       isDragging
-                        ? "text-blue-500"
-                        : "text-themed-muted group-hover:text-blue-500"
+                        ? "text-[var(--link)]"
+                        : "text-themed-muted group-hover:text-[var(--link)]"
                     }`}
                   />
                   <p className="text-themed font-medium text-sm mb-1">
@@ -4095,7 +4117,7 @@ export function PlannerSlideout({
               ) : (
                 <div className="space-y-3">
                   {videoPreviewUrl && (
-                    <div className="rounded-xl bg-black mx-auto overflow-hidden" style={{ maxWidth: 200 }}>
+                    <div className="bg-[var(--loud)] border border-[var(--hairline)] mx-auto overflow-hidden" style={{ maxWidth: 200 }}>
                       <video
                         key={videoPreviewUrl}
                         className="w-full rounded-xl"
@@ -4118,8 +4140,8 @@ export function PlannerSlideout({
                     </div>
                   )}
 
-                  <div className="relative rounded-xl bg-black/5 dark:bg-black/40 border border-themed p-3 flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-lg bg-blue-600/10 flex justify-center items-center border border-themed shrink-0">
+                  <div className="relative surface-secondary border border-themed p-3 flex items-center gap-3">
+                    <div className="w-8 h-8 bg-primary-tint flex justify-center items-center border border-primary-tint shrink-0">
                       <VideoIcon className="w-4 h-4 text-themed-muted" />
                     </div>
                     <div className="flex-1 min-w-0">
@@ -4184,13 +4206,13 @@ export function PlannerSlideout({
           {/* Upload progress */}
           {isUploading && (
             <div className="space-y-1.5 mt-2">
-              <div className="h-1.5 w-full bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+              <div className="h-1.5 w-full bg-[var(--surface-secondary)] overflow-hidden">
                 <div
-                  className="h-full bg-blue-600 dark:bg-blue-500 transition-[width] duration-500 ease-out"
+                  className="h-full bg-[var(--color-primary)] transition-[width] duration-reveal ease-state"
                   style={{ width: `${uploadProgress}%` }}
                 />
               </div>
-              <p className="text-xs text-blue-600 dark:text-blue-400 font-medium text-right">
+              <p className="text-micro font-mono nums text-themed-muted text-right">
                 {uploadProgress}%
               </p>
             </div>
@@ -4255,7 +4277,7 @@ export function PlannerSlideout({
                   : undefined
               }
             >
-              <Clock className="w-3 h-3 text-blue-500" />
+              <Clock className="w-3 h-3 text-themed-dim" />
               <span>Post now</span>
               <Toggle
                 id="post-now-switch"
@@ -4379,7 +4401,7 @@ export function PlannerSlideout({
               </p>
               <a
                 href={`/campaigns/${campaignId}`}
-                className="text-xs text-blue-500 hover:text-blue-400 mt-1 inline-block"
+                className="text-body-sm text-[var(--link)] hover:text-[var(--color-primary-hover)] mt-1 inline-block transition-colors duration-state ease-state"
               >
                 Connect accounts
               </a>
@@ -4396,8 +4418,8 @@ export function PlannerSlideout({
                       required ? "cursor-default" : "cursor-pointer"
                     } ${
                       selectedAccounts.has(acc.id)
-                        ? "bg-blue-600/20 border-blue-600/40"
-                        : "surface-secondary border-themed hover:border-black/20 dark:hover:border-white/20 hover:bg-black/10 dark:hover:bg-white/10"
+                        ? "bg-[var(--sel)] border-[var(--color-primary)]"
+                        : "surface-secondary border-themed hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)]"
                     }`}
                   >
                     <input
@@ -4407,7 +4429,7 @@ export function PlannerSlideout({
                       disabled={required}
                       onChange={() => toggleAccount(acc.id)}
                     />
-                    <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                    <div className="w-7 h-7 rounded-full bg-[var(--surface-secondary)] flex items-center justify-center shrink-0">
                       <PlatformGlyph platform={acc.platform} className="w-3.5 h-3.5" />
                     </div>
                     <div className="flex-1 min-w-0">
@@ -4425,13 +4447,13 @@ export function PlannerSlideout({
                     {required ? (
                       <span
                         data-testid={`account-required-badge-${acc.id}`}
-                        className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-600 dark:text-amber-400"
+                        className="shrink-0 rounded-sm border border-current px-2 py-0.5 text-micro font-mono uppercase text-[var(--color-warning)]"
                       >
                         Required
                       </span>
                     ) : (
                       selectedAccounts.has(acc.id) && (
-                        <CheckCircle2 className="w-4 h-4 text-blue-500 shrink-0" />
+                        <CheckCircle2 className="w-4 h-4 text-[var(--link)] shrink-0" />
                       )
                     )}
                   </label>
@@ -4444,7 +4466,7 @@ export function PlannerSlideout({
           {validAccounts.some(
             (a) => selectedAccounts.has(a.id) && a.platform.toLowerCase() === "youtube",
           ) && (
-            <p className="mt-2 text-[11px] text-red-500/90 flex items-center gap-1.5">
+            <p className="mt-2 text-body-sm text-[var(--color-warning)] flex items-center gap-1.5">
               <Youtube className="w-3 h-3" />
               YouTube Shorts only: video must be 60 seconds or less and vertical (9:16).
             </p>

@@ -1,14 +1,13 @@
 "use client";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import {
   LayoutDashboard,
-  Share2,
   ListVideo,
   LogOut,
   Settings,
@@ -29,11 +28,9 @@ import {
   Flame,
   Handshake,
   Trophy,
-  Brain,
   GraduationCap,
   FolderOpen,
   Map,
-  Globe,
   PanelLeftClose,
   PanelLeft,
   Shield,
@@ -43,7 +40,7 @@ import {
 } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";
-import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { useTheme } from "@/lib/theme-context";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { useImpersonationStatus } from "@/lib/community/use-impersonation";
@@ -70,6 +67,79 @@ import {
 } from "@/components/shadcn/tooltip";
 import { HIDEABLE_NAV_KEYS } from "@/lib/org/hideable-nav-items";
 import { CreatorProgramNav } from "@/components/layout/CreatorProgramNav";
+import { Avatar } from "@/components/ui/Avatar";
+
+/**
+ * The Ripple wordmark, light/dark pair — one copy, two call sites (here and
+ * AppLayout's mobile top bar; it was duplicated verbatim in both).
+ *
+ * `data-logo-variant` is LOAD-BEARING, not decoration: lib/brand-theme.ts emits
+ * `img[data-logo-variant=…] { display: … !important }` so a themed org shows the
+ * variant that is readable on ITS background regardless of the page theme.
+ * Keep both attributes and both <img> tags.
+ */
+export const RippleWordmark = ({ className }: { className?: string }) => (
+  <>
+    {/* eslint-disable-next-line @next/next/no-img-element */}
+    <img
+      src="/logo-black.webp"
+      alt="RippleUGC logo"
+      data-logo-variant="dark"
+      className={cn("h-8 dark:hidden", className)}
+    />
+    {/* eslint-disable-next-line @next/next/no-img-element */}
+    <img
+      src="/logo-white.webp"
+      alt="RippleUGC logo"
+      data-logo-variant="light"
+      className={cn("hidden h-8 dark:block", className)}
+    />
+  </>
+);
+
+/**
+ * A footer plate (plan CTAs). V2.1 depth is structural: a hairline frame plus a
+ * 2px inset accent edge — never a tinted pill, never a shadow. Consolidates
+ * three near-identical rounded blue/red-tinted promo blocks.
+ *
+ * (Class-shaped literals are kept out of these comments on purpose: Tailwind's
+ * scanner reads the raw file, so a retired utility named in a comment would be
+ * emitted back into the bundle.)
+ */
+const PlanNote = ({
+  tone = "accent",
+  children,
+}: {
+  tone?: "accent" | "danger";
+  children: ReactNode;
+}) => (
+  <div
+    className={cn(
+      "mx-4 mb-3 border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3",
+      tone === "danger"
+        ? "shadow-[inset_2px_0_0_var(--color-danger)]"
+        : "shadow-[inset_2px_0_0_var(--color-primary)]",
+    )}
+  >
+    {children}
+  </div>
+);
+
+/** Time-remaining meter (trial countdown + Pro expiry). Drains toward empty. */
+const PlanMeter = ({ progress }: { progress: number }) => (
+  <div className="h-1 overflow-hidden bg-[var(--surface-hover)]">
+    <div
+      className="h-full bg-[var(--color-primary)]"
+      style={{ width: `${progress * 100}%` }}
+    />
+  </div>
+);
+
+/** Micro-caps mono readout — the spec's label voice. */
+const PLAN_LABEL = "font-mono text-micro uppercase text-[var(--link)]";
+/** Footer CTA link under a plan note. */
+const PLAN_LINK =
+  "mt-2 flex items-center gap-1 text-body-sm font-medium text-[var(--link)] hover:underline";
 
 type CreatorNavItem = {
   name: string;
@@ -745,13 +815,6 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
         // resolves) — never let it win over the target's identity.
         actingTarget.image
       : avatarUrl ?? session?.user?.image ?? null;
-  const initials = userName
-    .split(" ")
-    .map((w) => w[0])
-    .join("")
-    .toUpperCase()
-    .slice(0, 2);
-
   // Close menu on outside click
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
@@ -784,7 +847,12 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
 
   return (
     <TooltipProvider delayDuration={0}>
-      <div className={cn("flex h-16 shrink-0 items-center gap-2", collapsed ? "justify-center px-2" : "px-5")}>
+      <div
+        className={cn(
+          "flex h-16 shrink-0 items-center gap-2 border-b border-[var(--hairline)]",
+          collapsed ? "justify-center px-2" : "px-5",
+        )}
+      >
         {!collapsed && (
         <Link href={impersonating ? "/dashboard" : coachOnlyNav ? coachOnlyNav[0].href : isCommunity ? "/community/dashboard" : isBrand ? "/brand/dashboard" : "/dashboard"} className="flex items-center min-w-0 flex-1">
           {canShowOrgLogo && brandLogoUrl ? (
@@ -802,22 +870,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               )}
             </>
           ) : (
-            <>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="/logo-black.webp"
-                alt="RippleUGC logo"
-                data-logo-variant="dark"
-                className="h-8 dark:hidden"
-              />
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="/logo-white.webp"
-                alt="RippleUGC logo"
-                data-logo-variant="light"
-                className="h-8 hidden dark:block"
-              />
-            </>
+            <RippleWordmark />
           )}
         </Link>
         )}
@@ -826,7 +879,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
             type="button"
             onClick={onToggleCollapse}
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            className="hidden lg:inline-flex shrink-0 p-1.5 rounded-lg text-themed-dim hover:bg-[var(--surface-hover)] hover:text-themed transition-colors"
+            className="hidden lg:inline-flex shrink-0 p-1.5 text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
           >
             {collapsed ? (
               <PanelLeft className="h-4 w-4" />
@@ -838,8 +891,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
       </div>
 
       <nav data-testid="sidebar-nav" data-tutorial="sidebar-nav" className={cn("relative flex min-h-0 flex-1 flex-col space-y-2 overflow-y-auto pt-4 pb-4", collapsed ? "px-2" : "px-4")}>
-        <LayoutGroup>
-          {navSections.map((section, sIdx) => (
+        {navSections.map((section, sIdx) => (
             <div key={section.label ?? "main"} className="space-y-1">
               {/* Section divider — only hybrids have labeled sections. In the
                   icon rail the text label is suppressed; a plain rule keeps the
@@ -847,8 +899,8 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               {section.label && !collapsed && (
                 <p
                   className={cn(
-                    "px-2.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim",
-                    sIdx > 0 && "mt-4 border-t border-themed pt-4",
+                    "px-2.5 font-mono text-micro uppercase text-themed-dim",
+                    sIdx > 0 && "mt-4 border-t border-[var(--hairline)] pt-4",
                   )}
                 >
                   {section.label}
@@ -856,7 +908,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               )}
               {section.label && collapsed && sIdx > 0 && (
                 <div
-                  className="mx-2 mt-3 mb-1 border-t border-themed"
+                  className="mx-2 mt-3 mb-1 border-t border-[var(--hairline)]"
                   aria-hidden="true"
                 />
               )}
@@ -894,48 +946,26 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                           : undefined
                     }
                     className={cn(
-                      "group relative flex items-center rounded-lg text-sm transition-colors duration-150",
+                      // V2.1 selection: the `--sel` tint plus a 2px inset Klein
+                      // edge — the same idiom the spec gives table selection.
+                      // Replaces the framer-motion sliding pill + rounded left
+                      // bar: a spring animation reduced-motion could not reach,
+                      // painted in off-token Tailwind blues.
+                      "group relative flex items-center text-body-sm font-medium transition-colors duration-state ease-state",
                       collapsed
                         ? "justify-center px-2 py-2"
                         : "gap-x-2.5 px-2.5 py-1.5",
                       locked && "opacity-40 cursor-not-allowed",
                       isActive
-                        ? "font-medium text-blue-700 dark:text-blue-300"
-                        : "font-medium text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed"
+                        ? "bg-[var(--sel)] text-[var(--link)] shadow-[inset_2px_0_0_var(--link)]"
+                        : "text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed"
                     )}
                   >
-                    {isActive && (
-                      <>
-                        {/* Soft blue-tinted pill — the redesign's active-item
-                            treatment (blue scale, item 3/4), replacing the old
-                            neutral surface-secondary fill. */}
-                        <motion.div
-                          layoutId="sidebar-active"
-                          className="absolute inset-0 rounded-lg bg-blue-500/10"
-                          transition={{ type: "spring", stiffness: 350, damping: 30 }}
-                        />
-                        {/* Blue left-edge indicator — slides between items on
-                            click via the shared layoutId. Sits at the sidebar's
-                            inner edge (nav has px-4, so -left-4 reaches it).
-                            Centered via symmetric inset-y (NOT translate-y): a
-                            framer-motion layoutId element gets its transform
-                            overwritten by the layout animation, so a CSS
-                            -translate-y-1/2 was being dropped → misaligned bar.
-                            Suppressed in the icon rail (no room at -left-4). */}
-                        {!collapsed && (
-                          <motion.div
-                            layoutId="sidebar-active-bar"
-                            className="absolute -left-4 inset-y-1.5 w-[3px] rounded-r-full bg-blue-600 dark:bg-blue-400"
-                            transition={{ type: "spring", stiffness: 350, damping: 30 }}
-                          />
-                        )}
-                      </>
-                    )}
                     <item.icon
                       strokeWidth={1.75}
                       className={cn(
-                        "relative z-10 h-[18px] w-[18px] shrink-0 transition-colors",
-                        isActive ? "text-blue-600 dark:text-blue-400" : "text-themed-dim group-hover:text-themed-muted"
+                        "relative z-10 h-[18px] w-[18px] shrink-0 transition-colors duration-state ease-state",
+                        isActive ? "text-[var(--link)]" : "text-themed-dim group-hover:text-themed-muted"
                       )}
                       aria-hidden="true"
                     />
@@ -951,7 +981,10 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                       <span
                         aria-label={`${alertsUnreadByHref[item.href]} unread alerts`}
                         className={cn(
-                          "z-10 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-bold text-white bg-red-500 rounded-full",
+                          // Crimson fill + white label (6.29:1 in both themes).
+                          // 18px tall, so it takes the small-element 2px radius
+                          // (`rounded-sm`) — not the retired pill.
+                          "z-10 inline-flex items-center justify-center min-w-[18px] h-[18px] rounded-sm px-1 font-mono text-[10px] nums bg-[var(--danger-fill)] text-[var(--danger-fill-label)]",
                           collapsed
                             ? "absolute -top-0.5 -right-0.5"
                             : "relative ml-auto"
@@ -975,7 +1008,6 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               })}
             </div>
           ))}
-        </LayoutGroup>
 
         {/* Community program group (leader-UX item 5): a labeled collapsible
             group per community the user has JOINED (deep-linking into that
@@ -995,7 +1027,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
             nav section above appears additively (no page switch). Editors/VAs
             opt in from their own WorkspaceSidebar, never here. */}
         {canAddCreator && (
-          <div className="mt-2 border-t border-themed/60 pt-2">
+          <div className="mt-2 border-t border-[var(--hairline)] pt-2">
             {(() => {
               const addBtn = (
                 <button
@@ -1005,7 +1037,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                   data-testid="sidebar-creator-add"
                   aria-label={collapsed ? "Add creator account" : undefined}
                   className={cn(
-                    "group relative flex w-full items-center rounded-lg text-sm font-medium text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed",
+                    "group relative flex w-full items-center text-body-sm font-medium text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-50 disabled:cursor-not-allowed",
                     collapsed
                       ? "justify-center px-2 py-2"
                       : "gap-x-2.5 px-2.5 py-1.5"
@@ -1015,7 +1047,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                     <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={18} className="relative z-10 shrink-0 text-themed-dim" />
                   ) : (
                     <Clapperboard
-                      className="relative z-10 h-[18px] w-[18px] shrink-0 text-themed-dim group-hover:text-themed-muted transition-colors"
+                      className="relative z-10 h-[18px] w-[18px] shrink-0 text-themed-dim transition-colors duration-state ease-state group-hover:text-themed-muted"
                       aria-hidden="true"
                     />
                   )}
@@ -1054,7 +1086,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
         <div className="mx-4 mb-3">
           <Link
             href="/pricing"
-            className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-medium hover:bg-blue-500 transition-colors"
+            className="glass-button-primary flex items-center justify-center gap-1.5 px-3 py-2 text-body-sm font-medium"
           >
             <Sparkles className="h-3.5 w-3.5" />
             Upgrade to Pro
@@ -1064,72 +1096,47 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
 
       {/* Trial countdown — active trial (PRO plan but no Stripe subscription) */}
       {!isBrand && !coachOnlyNav && planLoaded && isTrialUser && (
-        <div className="mx-4 mb-3 rounded-xl bg-blue-500/10 border border-blue-500/20 p-3">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-blue-600 dark:text-blue-400">
-              {trialDaysLeft} day{trialDaysLeft !== 1 ? "s" : ""} left in free trial
-            </span>
-          </div>
-          <div className="h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
-            <div
-              className="h-full rounded-full bg-blue-500"
-              style={{ width: `${trialProgress * 100}%` }}
-            />
-          </div>
-          <Link
-            href="/pricing"
-            className="mt-2 flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-500 dark:hover:text-blue-300 transition-colors"
-          >
+        <PlanNote>
+          <p className={cn(PLAN_LABEL, "mb-2")}>
+            {trialDaysLeft} day{trialDaysLeft !== 1 ? "s" : ""} left in free trial
+          </p>
+          <PlanMeter progress={trialProgress} />
+          <Link href="/pricing" className={PLAN_LINK}>
             <Sparkles className="h-3 w-3" />
             Stay Max
           </Link>
-        </div>
+        </PlanNote>
       )}
 
       {/* Trial expired — not subscribed */}
       {!isBrand && !coachOnlyNav && planLoaded && userPlan === "FREE" && trialExpired && (
-        <div className="mx-4 mb-3 rounded-xl bg-red-500/10 border border-red-500/20 p-3">
-          <div className="flex items-center gap-1.5 mb-2">
-            <AlertTriangle className="h-3.5 w-3.5 text-red-500" />
-            <span className="text-xs font-medium text-red-600 dark:text-red-400">
-              Trial expired
-            </span>
-          </div>
-          <p className="text-[11px] text-themed-dim mb-2">
+        <PlanNote tone="danger">
+          <p className="mb-2 flex items-center gap-1.5 font-mono text-micro uppercase text-[var(--color-danger)]">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            Trial expired
+          </p>
+          <p className="mb-2 text-body-sm text-themed-muted">
             Choose a plan to continue using RippleUGC.
           </p>
-          <Link
-            href="/pricing/decide"
-            className="flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-500 dark:hover:text-blue-300 transition-colors"
-          >
+          <Link href="/pricing/decide" className={cn(PLAN_LINK, "mt-0")}>
             <Sparkles className="h-3 w-3" />
             Choose your plan
           </Link>
-        </div>
+        </PlanNote>
       )}
 
       {/* Pro expiry countdown */}
       {!isBrand && !coachOnlyNav && planLoaded && isExpiring && (
-        <div className="mx-4 mb-3 rounded-xl bg-blue-600/10 border border-blue-600/20 p-3">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-blue-600 dark:text-blue-400">
-              Pro expires in {daysLeft} day{daysLeft !== 1 ? "s" : ""}
-            </span>
-          </div>
-          <div className="h-1.5 rounded-full bg-blue-600/10 overflow-hidden">
-            <div
-              className="h-full rounded-full bg-[var(--color-primary)] transition-all duration-300"
-              style={{ width: `${expiryProgress * 100}%` }}
-            />
-          </div>
-          <Link
-            href="/pricing"
-            className="mt-2 flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-500 dark:hover:text-blue-300 transition-colors"
-          >
+        <PlanNote>
+          <p className={cn(PLAN_LABEL, "mb-2")}>
+            Pro expires in {daysLeft} day{daysLeft !== 1 ? "s" : ""}
+          </p>
+          <PlanMeter progress={expiryProgress} />
+          <Link href="/pricing" className={PLAN_LINK}>
             <Sparkles className="h-3 w-3" />
             Regain Pro
           </Link>
-        </div>
+        </PlanNote>
       )}
       </>
       )}
@@ -1140,24 +1147,26 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
       {!collapsed && <JoinDiscordCard />}
 
       {/* Profile menu */}
-      <div className="relative border-t border-themed/60 p-3" ref={menuRef}>
+      <div className="relative border-t border-[var(--hairline)] p-3" ref={menuRef}>
         <AnimatePresence>
           {menuOpen && (
             <motion.div
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 8 }}
-              transition={{ duration: 0.15 }}
-              // Opaque background: --surface is only 6% opacity in dark mode
-              // (it's a glass token meant to sit over a blurred backdrop), so
-              // this floating menu was see-through. A dropdown needs a solid
-              // surface in both themes for readability.
-              className="absolute bottom-full left-4 mb-2 z-50 bg-white dark:bg-[#18181b] border border-themed p-2 shadow-xl rounded-lg min-w-[200px] whitespace-nowrap"
+              // V2.1 motion: reveal = 200ms on the state curve.
+              transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }}
+              // Opaque background, in both themes — a floating menu over the
+              // sidebar must not let the page through. V2.1 popovers sit on
+              // `raised` in Day and on the ink `elevated` surface in Night
+              // (chalk 11.59:1, lifted Klein 5.19:1), inside a load-bearing
+              // 1px border. Depth is that border, never a blur shadow.
+              className="absolute bottom-full left-4 mb-2 z-50 min-w-[200px] whitespace-nowrap border border-[var(--border-strong)] bg-[var(--surface)] p-2 dark:bg-[var(--elevated)]"
             >
               <Link
                 href="/settings"
                 onClick={() => setMenuOpen(false)}
-                className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors"
+                className="flex items-center gap-3 px-3 py-2.5 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
               >
                 <Settings className="h-4 w-4" />
                 Settings
@@ -1181,7 +1190,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                   aria-disabled={referralsMenuItem.locked || undefined}
                   title={referralsMenuItem.locked ? referralsMenuItem.lockReason : undefined}
                   className={cn(
-                    "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors",
+                    "flex items-center gap-3 px-3 py-2.5 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed",
                     referralsMenuItem.locked && "opacity-40 cursor-not-allowed",
                   )}
                 >
@@ -1208,7 +1217,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                       alert("Could not open payment portal");
                     }
                   }}
-                  className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors"
+                  className="flex w-full items-center gap-3 px-3 py-2.5 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
                 >
                   <CreditCard className="h-4 w-4" />
                   Manage Subscription
@@ -1217,7 +1226,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                 <Link
                   href="/pricing"
                   onClick={() => setMenuOpen(false)}
-                  className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 hover:text-blue-500 dark:hover:text-blue-300 transition-colors"
+                  className="flex w-full items-center gap-3 px-3 py-2.5 text-body-sm text-[var(--link)] transition-colors duration-state ease-state hover:bg-[var(--sel)]"
                 >
                   <Sparkles className="h-4 w-4" />
                   Regain Pro
@@ -1226,7 +1235,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                 <Link
                   href={trialExpired ? "/pricing/decide" : "/pricing"}
                   onClick={() => setMenuOpen(false)}
-                  className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-blue-500 hover:bg-blue-500/10 hover:text-blue-400 transition-colors"
+                  className="flex w-full items-center gap-3 px-3 py-2.5 text-body-sm text-[var(--link)] transition-colors duration-state ease-state hover:bg-[var(--sel)]"
                 >
                   <Sparkles className="h-4 w-4" />
                   {trialExpired
@@ -1238,7 +1247,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               )}
               <button
                 onClick={toggle}
-                className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors"
+                className="flex w-full items-center gap-3 px-3 py-2.5 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
               >
                 {theme === "dark" ? (
                   <Sun className="h-4 w-4" />
@@ -1247,10 +1256,10 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                 )}
                 {theme === "dark" ? "Light Mode" : "Dark Mode"}
               </button>
-              <div className="my-1 border-t border-themed" />
+              <div className="my-1 border-t border-[var(--hairline)]" />
               <button
                 onClick={() => fullLogout({ callbackUrl: "/" })}
-                className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-red-500 dark:text-red-300/80 hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-300 transition-colors"
+                className="flex w-full items-center gap-3 px-3 py-2.5 text-body-sm text-[var(--color-danger)] transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
               >
                 <LogOut className="h-4 w-4" />
                 Log Out
@@ -1266,32 +1275,24 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               aria-label="User menu"
               aria-expanded={menuOpen}
               className={cn(
-                "group flex w-full items-center rounded-lg text-sm font-medium text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors duration-150",
+                "group flex w-full items-center text-body-sm font-medium text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed",
                 collapsed ? "justify-center px-2 py-2" : "gap-2.5 px-2.5 py-1.5"
               )}
             >
-              {userImage ? (
-                <img
-                  src={userImage}
-                  alt="User profile picture"
-                  className="h-6 w-6 shrink-0 rounded-md object-cover border border-themed"
-                />
-              ) : (
-                <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-blue-600/15 border border-themed text-[10px] font-bold text-themed">
-                  {initials}
-                </div>
-              )}
+              {/* ui/Avatar (Wave 0): the square plate + mono monogram, replacing
+                  the local `initials` helper and the img/initials branch. */}
+              <Avatar name={userName} fallback={userEmail} src={userImage} size={24} />
               {!collapsed && (
                 <>
                   <div className="min-w-0 flex-1 text-left leading-tight">
-                    <p className="truncate text-sm font-medium text-themed">{userName}</p>
+                    <p className="truncate text-body-sm font-medium text-themed">{userName}</p>
                     {userEmail ? (
-                      <p className="truncate text-[11px] text-themed-dim">{userEmail}</p>
+                      <p className="truncate font-mono text-[11px] text-themed-dim">{userEmail}</p>
                     ) : null}
                   </div>
                   <ChevronUp
                     className={cn(
-                      "h-3.5 w-3.5 shrink-0 text-themed-dim transition-transform duration-200",
+                      "h-3.5 w-3.5 shrink-0 text-themed-dim transition-transform duration-reveal ease-state",
                       menuOpen && "rotate-180"
                     )}
                   />
@@ -1323,7 +1324,7 @@ export const Sidebar = ({ onToggleCollapse, collapsed = false }: SidebarProps = 
   return (
     <aside
       className={cn(
-        "flex h-full flex-col bg-[var(--surface)] border-r border-themed relative z-20 transition-[width] duration-200 ease-out",
+        "relative z-20 flex h-full flex-col border-r border-[var(--hairline)] bg-[var(--surface)] transition-[width] duration-reveal ease-state",
         collapsed ? "w-16" : "w-60",
       )}
     >

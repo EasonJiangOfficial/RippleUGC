@@ -36,10 +36,18 @@ interface Progress {
 const fmt = (iso: string) =>
   new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
+/** Labels, statuses, dates — the mono data voice (Ripple V2.1). */
+const MICRO = "font-mono text-micro uppercase text-themed-muted";
+/** The step kind as a typographic label; the emoji tags are retired. */
+const KIND_LABEL: Partial<Record<Step["kind"], string>> = {
+  LESSON: "Lesson",
+  MODULE: "Module",
+};
+
 function StatusIcon({ status, completed }: { status: Status; completed: boolean }) {
-  if (completed) return <CheckCircle2 className="h-4 w-4 text-emerald-500" />;
-  if (status === "overdue") return <AlertCircle className="h-4 w-4 text-red-500" />;
-  if (status === "due") return <Circle className="h-4 w-4 text-amber-500" />;
+  if (completed) return <CheckCircle2 className="h-4 w-4 text-[var(--color-success)]" />;
+  if (status === "overdue") return <AlertCircle className="h-4 w-4 text-[var(--color-danger)]" />;
+  if (status === "due") return <Circle className="h-4 w-4 text-[var(--color-warning)]" />;
   return <Circle className="h-4 w-4 text-themed-dim" />;
 }
 
@@ -74,101 +82,90 @@ export function MemberRoadmapProgressCard({
   // Standalone: hide until loaded / empty. Embedded: quiet empty/loading state.
   if (!loaded) {
     if (!embedded) return null;
-    return <p className="text-sm text-themed-dim">Loading…</p>;
+    return <p className="text-body-sm text-themed-dim">Loading…</p>;
   }
   if (!progress || progress.total === 0) {
     if (!embedded) return null;
     return (
-      <p className="text-sm text-themed-muted">
+      <p className="text-body-sm text-themed-muted">
         No published roadmap for this member yet.
       </p>
     );
   }
 
+  /** done/total + overdue, in the mono data voice. Shared by both headers. */
+  const counts = (
+    <span className={MICRO}>
+      {progress.done}/{progress.total} done
+      {progress.overdue > 0 && (
+        <span className="ml-2 text-[var(--color-danger)]">{progress.overdue} overdue</span>
+      )}
+    </span>
+  );
+
   const body = (
     <>
       {!embedded && (
-        <div className="mb-5 flex items-center justify-between gap-3 border-b border-themed pb-4">
+        <div className="mb-5 flex items-center justify-between gap-3 border-b border-[var(--hairline)] pb-4">
           <div className="flex items-center gap-3">
             <MapIcon className="h-5 w-5 text-[var(--color-primary)]" />
-            <h2 className="text-base font-semibold text-themed">Roadmap progress</h2>
+            <h2 className="text-heading-3 text-themed">Roadmap progress</h2>
           </div>
-          <span className="text-xs text-themed-muted tabular-nums">
-            {progress.done}/{progress.total} done
-            {progress.overdue > 0 && (
-              <span className="ml-2 font-medium text-red-500">
-                {progress.overdue} overdue
-              </span>
-            )}
-          </span>
+          {counts}
         </div>
       )}
 
-      {embedded && (
-        <div className="mb-4 flex items-center justify-end">
-          <span className="text-xs text-themed-muted tabular-nums">
-            {progress.done}/{progress.total} done
-            {progress.overdue > 0 && (
-              <span className="ml-2 font-medium text-red-500">
-                {progress.overdue} overdue
-              </span>
-            )}
-          </span>
-        </div>
-      )}
+      {embedded && <div className="mb-4 flex items-center justify-end">{counts}</div>}
 
-      <div className="mb-5">
-        <div className="mb-1.5 flex items-center justify-between">
-          <span className="text-xs text-themed-dim">{progress.title}</span>
-          <span className="text-sm font-semibold tabular-nums text-themed">
+      <div className="mb-6">
+        <div className="mb-2 flex items-center justify-between gap-3">
+          <span className={MICRO}>{progress.title}</span>
+          <span className="font-mono text-mono-data tabular-nums text-themed">
             {progress.pct}%
           </span>
         </div>
-        <div className="h-2 overflow-hidden rounded-full surface-secondary">
+        {/* Radius 0, no pill: a plotted bar, not a lozenge. */}
+        <div className="h-1.5 bg-[var(--surface-secondary)]">
           <div
-            className="h-full rounded-full bg-[var(--color-primary)] transition-all"
+            className="h-full bg-[var(--color-primary)] transition-[width] duration-state ease-state"
             style={{ width: `${progress.pct}%` }}
           />
         </div>
       </div>
 
       {groupByWeek(progress.steps).map(({ week, weekTitle, steps }) => (
-        <div key={week} className="mt-4 first:mt-0">
-          <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-themed-dim">
+        <div key={week} className="mt-6 first:mt-0">
+          <p className={`mb-2 ${MICRO}`}>
             Week {week}
-            {weekTitle && <span className="text-themed-muted"> · {weekTitle}</span>}
+            {weekTitle && <span className="text-themed-dim"> · {weekTitle}</span>}
           </p>
-          <ul className="space-y-2">
+          <ul className="border border-[var(--hairline)] divide-y divide-[var(--hairline)]">
             {steps.map((s) => (
-          <li
-            key={s.id}
-            className="flex items-start gap-3 rounded-lg surface-secondary px-3 py-2.5"
-          >
-            <span className="mt-0.5 shrink-0">
-              <StatusIcon status={s.status} completed={!!s.completedAt} />
-            </span>
-            <div className="min-w-0 flex-1">
-              <p
-                className={`text-sm ${s.completedAt ? "text-themed-dim line-through" : "text-themed"}`}
-              >
-                {s.title}
-              </p>
-              <p className="mt-0.5 text-xs text-themed-dim">
-                {s.kind === "LESSON" ? "🎬 lesson · " : ""}
-                {s.kind === "MODULE" ? "📦 module · " : ""}
-                {s.startDate
-                  ? `${fmt(s.startDate)} – ${fmt(s.dueDate)}`
-                  : `Due ${fmt(s.dueDate)}`}
-                {s.status === "overdue" && !s.completedAt && (
-                  <span className="ml-1 font-medium text-red-500">· overdue</span>
-                )}
-                {s.completedAt && (
-                  <span className="ml-1 text-emerald-500">
-                    · done {fmt(s.completedAt)}
-                  </span>
-                )}
-              </p>
-            </div>
+              <li key={s.id} className="flex items-start gap-3 px-3 py-2.5">
+                <span className="mt-0.5 shrink-0">
+                  <StatusIcon status={s.status} completed={!!s.completedAt} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p
+                    className={`text-body-sm ${s.completedAt ? "text-themed-dim line-through" : "text-themed"}`}
+                  >
+                    {s.title}
+                  </p>
+                  <p className={`mt-1 ${MICRO}`}>
+                    {KIND_LABEL[s.kind] ? `${KIND_LABEL[s.kind]} · ` : ""}
+                    {s.startDate
+                      ? `${fmt(s.startDate)} – ${fmt(s.dueDate)}`
+                      : `Due ${fmt(s.dueDate)}`}
+                    {s.status === "overdue" && !s.completedAt && (
+                      <span className="ml-1 text-[var(--color-danger)]">· overdue</span>
+                    )}
+                    {s.completedAt && (
+                      <span className="ml-1 text-[var(--color-success)]">
+                        · done {fmt(s.completedAt)}
+                      </span>
+                    )}
+                  </p>
+                </div>
               </li>
             ))}
           </ul>

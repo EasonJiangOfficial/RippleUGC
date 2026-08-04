@@ -128,7 +128,7 @@ export function ChannelMappingTable({
 
   if (creators.length === 0) {
     return (
-      <p className="text-sm text-themed-dim">
+      <p className="text-body-sm text-themed-dim">
         No creators in your roster yet. Once creators join your brand, map each
         one to a channel here.
       </p>
@@ -154,7 +154,7 @@ export function ChannelMappingTable({
             value={current?.channelId ?? NO_CHANNEL}
             disabled={options.length === 0 || savingId === creator.id}
             onChange={(e) => handleSelect(creator, e.target.value, options)}
-            className="glass-input w-full max-w-xs px-3 py-2 text-sm disabled:opacity-50"
+            className="glass-input w-full max-w-xs px-3 py-2 text-body-sm disabled:opacity-50"
           >
             <option value={NO_CHANNEL}>No channel</option>
             {options.map((c) => (
@@ -171,7 +171,7 @@ export function ChannelMappingTable({
   return (
     <div className="space-y-2">
       {pending && (
-        <p className="text-xs text-themed-dim">
+        <p className="text-body-sm text-themed-dim">
           The live channel list will appear once your {platform === "DISCORD" ? "Discord" : "Slack"}{" "}
           integration finishes connecting. Existing mappings are shown below.
         </p>

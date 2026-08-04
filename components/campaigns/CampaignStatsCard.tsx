@@ -1,8 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Image from "next/image";
-import { motion } from "framer-motion";
 import {
   Eye,
   Heart,
@@ -12,11 +10,11 @@ import {
   FileText,
   Instagram,
   Youtube,
-  User as UserIcon,
   AlertOctagon,
 } from "lucide-react";
-import { Card } from "@/components/shadcn/card";
-import { Skeleton } from "@/components/shadcn/skeleton";
+import { StatCard } from "@/components/ui/StatCard";
+import { Avatar } from "@/components/ui/Avatar";
+import { Tabs } from "@/components/ui/Tabs";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import {
   CartesianGrid,
@@ -63,23 +61,32 @@ interface CampaignStatsResponse {
   connectedAccounts: ConnectedAccountSummary[];
 }
 
-// Each line in the engagement chart. Colors chosen to be distinct in
-// both light and dark themes — they sit on the Card surface, so
-// they don't need to match a particular palette; they just need to be
-// visually distinguishable.
+// One line per metric. The five hues are the audited categorical --chart-N
+// ramp (Klein-anchored, measured in both themes) — the old hand-picked
+// blue/red/green/amber/purple set was a second, unaudited palette that read as
+// a different product next to a restyled surface.
 const METRIC_SERIES: ReadonlyArray<{
   key: keyof Omit<TimeseriesPoint, "date">;
   label: string;
   color: string;
 }> = [
-  { key: "views", label: "Views", color: "#3b82f6" }, // blue
-  { key: "likes", label: "Likes", color: "#ef4444" }, // red
-  { key: "comments", label: "Comments", color: "#10b981" }, // green
-  { key: "shares", label: "Shares", color: "#f59e0b" }, // amber
-  { key: "saved", label: "Saved", color: "#a855f7" }, // purple
+  { key: "views", label: "Views", color: "var(--chart-1)" },
+  { key: "likes", label: "Likes", color: "var(--chart-2)" },
+  { key: "comments", label: "Comments", color: "var(--chart-3)" },
+  { key: "shares", label: "Shares", color: "var(--chart-5)" },
+  { key: "saved", label: "Saved", color: "var(--chart-6)" },
 ];
 
-const RANGE_OPTIONS: ReadonlyArray<RangeDays> = [7, 30, 90];
+const RANGE_TABS: readonly { id: "7" | "30" | "90"; label: string }[] = [
+  { id: "7", label: "7d" },
+  { id: "30", label: "30d" },
+  { id: "90", label: "90d" },
+];
+
+/** V2.1 card: raised surface + hairline, radius 0, flat. */
+const CARD = "surface-card";
+const SUBPANEL = "surface-secondary border border-[var(--hairline)]";
+const MICRO = "font-mono text-micro uppercase text-themed-muted";
 
 interface CampaignStatsCardProps {
   campaignId: string;
@@ -93,27 +100,9 @@ function fmtNumber(n: number): string {
   return n.toLocaleString();
 }
 
-interface MetricTileProps {
-  icon: React.ReactNode;
-  label: string;
-  value: number;
-}
-
-function MetricTile({ icon, label, value }: MetricTileProps) {
-  return (
-    <div className="surface-secondary border border-themed rounded-xl p-3">
-      <div className="flex items-center gap-1.5 text-themed-dim mb-1">
-        {icon}
-        <span className="text-[10px] font-medium uppercase tracking-wider">
-          {label}
-        </span>
-      </div>
-      <p className="text-lg font-semibold text-themed tabular-nums">
-        {fmtNumber(value)}
-      </p>
-    </div>
-  );
-}
+// (removed: MetricTile — a sixth hand-rolled stat tile. ui/StatCard is the
+// one metric tile now; `bare` drops its frame for the tiles that sit inside
+// this already-framed card.)
 
 function PlatformGlyph({
   platform,
@@ -122,13 +111,13 @@ function PlatformGlyph({
   platform: Platform;
   className?: string;
 }) {
-  if (platform === "INSTAGRAM") {
-    return <Instagram className={`${className ?? ""} text-blue-400`} />;
-  }
-  if (platform === "YOUTUBE") {
-    return <Youtube className={`${className ?? ""} text-red-500`} />;
-  }
-  return <TikTokIcon className={`${className ?? ""} fill-current text-themed`} />;
+  // Ink, not brand colour: the platform is named in the text right beside
+  // this glyph, so a per-platform hue would be three competing accents in one
+  // list. (It also fixes TikTok, which was invisible in the Day theme.)
+  const cls = `${className ?? ""} text-themed-muted`;
+  if (platform === "INSTAGRAM") return <Instagram className={cls} />;
+  if (platform === "YOUTUBE") return <Youtube className={cls} />;
+  return <TikTokIcon className={`${cls} fill-current`} />;
 }
 
 function platformLabel(platform: Platform): string {
@@ -151,33 +140,21 @@ function AccountRow({ account }: { account: ConnectedAccountSummary }) {
   }
 
   return (
-    <div className="flex items-center gap-3 surface-secondary border border-themed rounded-xl p-3">
-      <div className="relative w-10 h-10 shrink-0 rounded-full overflow-hidden border border-themed bg-white/5 flex items-center justify-center">
-        {account.profilePictureUrl ? (
-          <Image
-            src={account.profilePictureUrl}
-            alt={`@${account.username}`}
-            fill
-            sizes="40px"
-            className="object-cover"
-            unoptimized
-          />
-        ) : (
-          <UserIcon className="w-5 h-5 text-themed-dim" />
-        )}
-      </div>
+    <div className={`flex items-center gap-3 p-3 ${SUBPANEL}`}>
+      {/* ui/Avatar: the square identity plate, image or initials. */}
+      <Avatar src={account.profilePictureUrl} name={account.username} size={40} />
 
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5 text-sm text-themed truncate">
-          <span className="font-medium truncate">@{account.username}</span>
-          <span className="text-themed-dim shrink-0">·</span>
-          <PlatformGlyph platform={account.platform} className="w-3.5 h-3.5 shrink-0" />
-          <span className="text-themed-muted truncate">
+        <div className="flex items-center gap-1.5 truncate text-body-sm text-themed">
+          <span className="truncate font-mono">@{account.username}</span>
+          <span className="shrink-0 text-themed-muted">·</span>
+          <PlatformGlyph platform={account.platform} className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate text-themed-muted">
             {platformLabel(account.platform)}
           </span>
         </div>
         {metaParts.length > 0 && (
-          <div className="text-xs text-themed-dim tabular-nums">
+          <div className="font-mono text-mono-data tabular-nums text-themed-muted">
             {metaParts.join(" · ")}
           </div>
         )}
@@ -186,34 +163,31 @@ function AccountRow({ account }: { account: ConnectedAccountSummary }) {
   );
 }
 
+/**
+ * Loading placeholder. Deliberately STATIC: shadcn's `Skeleton` is
+ * `animate-pulse`, an infinite loop, which the design-language audit fails
+ * outside RippleLoader — and motion is an event, never an ambience.
+ */
 function StatsSkeleton() {
+  const block = "bg-[var(--surface-secondary)]";
   return (
-    <div>
-      <Skeleton className="h-4 w-40 mb-4" />
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3">
+    <div aria-busy="true">
+      <div className={`mb-4 h-4 w-40 ${block}`} />
+      <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
         {Array.from({ length: 4 }).map((_, i) => (
-          <Skeleton
-            key={i}
-            className="border border-themed rounded-xl h-[68px]"
-          />
+          <div key={i} className={`h-[68px] ${block}`} />
         ))}
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
+      <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
         {Array.from({ length: 2 }).map((_, i) => (
-          <Skeleton
-            key={i}
-            className="border border-themed rounded-xl h-[68px]"
-          />
+          <div key={i} className={`h-[68px] ${block}`} />
         ))}
       </div>
-      <Skeleton className="border border-themed rounded-xl mb-5 h-[240px]" />
-      <Skeleton className="h-3 w-32 mb-3" />
+      <div className={`mb-5 h-[240px] ${block}`} />
+      <div className={`mb-3 h-3 w-32 ${block}`} />
       <div className="space-y-2">
         {Array.from({ length: 2 }).map((_, i) => (
-          <Skeleton
-            key={i}
-            className="border border-themed rounded-xl h-[60px]"
-          />
+          <div key={i} className={`h-[60px] ${block}`} />
         ))}
       </div>
     </div>
@@ -256,86 +230,46 @@ export function CampaignStatsCard({ campaignId }: CampaignStatsCardProps) {
   }, [campaignId, range]);
 
   return (
-    <Card className="p-5">
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: 0.3 }}
-      >
-        <h2 className="text-sm font-semibold text-themed mb-4">
-          Campaign performance
-        </h2>
+    <div className={`p-5 ${CARD}`}>
+      <div>
+        <h2 className="mb-4 text-heading-3 text-themed">Campaign performance</h2>
 
         {isLoading ? (
           <StatsSkeleton />
         ) : errorMessage ? (
-          <div className="py-4 flex items-center gap-2">
-            <AlertOctagon className="h-4 w-4 text-themed-dim" />
-            <p className="text-xs text-themed-muted">{errorMessage}</p>
+          <div className="flex items-center gap-2 py-4">
+            <AlertOctagon className="h-4 w-4 text-[var(--color-danger)]" />
+            <p className="text-body-sm text-themed-muted">{errorMessage}</p>
           </div>
         ) : data ? (
           <>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3">
-              <MetricTile
-                icon={<FileText className="w-3.5 h-3.5" />}
-                label="Posts"
-                value={data.postCount}
-              />
-              <MetricTile
-                icon={<Eye className="w-3.5 h-3.5" />}
-                label="Views"
-                value={data.viewCount}
-              />
-              <MetricTile
-                icon={<Heart className="w-3.5 h-3.5" />}
-                label="Likes"
-                value={data.likeCount}
-              />
-              <MetricTile
-                icon={<MessageCircle className="w-3.5 h-3.5" />}
-                label="Comments"
-                value={data.commentCount}
-              />
+            <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <StatCard bare className={SUBPANEL} label="Posts" value={fmtNumber(data.postCount)} icon={FileText} />
+              <StatCard bare className={SUBPANEL} label="Views" value={fmtNumber(data.viewCount)} icon={Eye} />
+              <StatCard bare className={SUBPANEL} label="Likes" value={fmtNumber(data.likeCount)} icon={Heart} />
+              <StatCard bare className={SUBPANEL} label="Comments" value={fmtNumber(data.commentCount)} icon={MessageCircle} />
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
-              <MetricTile
-                icon={<Share2 className="w-3.5 h-3.5" />}
-                label="Shares"
-                value={data.shareCount}
-              />
-              <MetricTile
-                icon={<Bookmark className="w-3.5 h-3.5" />}
-                label="Saved"
-                value={data.savedCount}
-              />
+            <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <StatCard bare className={SUBPANEL} label="Shares" value={fmtNumber(data.shareCount)} icon={Share2} />
+              <StatCard bare className={SUBPANEL} label="Saved" value={fmtNumber(data.savedCount)} icon={Bookmark} />
             </div>
 
             {/* Engagement-over-time chart. Renders even on sparse data
                 because the API zero-fills missing days — the chart shows
                 a continuous x-axis with flat lines instead of an empty
                 placeholder. */}
-            <div className="surface-secondary border border-themed rounded-xl p-3 mb-5">
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-xs font-medium uppercase tracking-wider text-themed-dim">
-                  Engagement over time
-                </h3>
-                <div className="inline-flex items-center gap-0.5 surface-secondary border border-themed rounded-lg p-0.5">
-                  {RANGE_OPTIONS.map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      onClick={() => setRange(r)}
-                      className={`px-2 py-0.5 text-xs rounded-md transition-colors ${
-                        range === r
-                          ? "bg-blue-600/20 text-blue-300"
-                          : "text-themed-dim hover:text-themed"
-                      }`}
-                    >
-                      {r}d
-                    </button>
-                  ))}
-                </div>
+            <div className={`mb-5 p-3 ${SUBPANEL}`}>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h3 className={MICRO}>Engagement over time</h3>
+                {/* ui/Tabs (segmented) — one control, one selected treatment. */}
+                <Tabs
+                  variant="segmented"
+                  label="Engagement range"
+                  value={String(range) as "7" | "30" | "90"}
+                  onChange={(id) => setRange(Number(id) as RangeDays)}
+                  items={RANGE_TABS}
+                />
               </div>
               <ResponsiveContainer width="100%" height={200}>
                 <LineChart
@@ -344,11 +278,11 @@ export function CampaignStatsCard({ campaignId }: CampaignStatsCardProps) {
                 >
                   <CartesianGrid
                     strokeDasharray="3 3"
-                    stroke="var(--glass-border)"
+                    stroke="var(--chart-grid)"
                   />
                   <XAxis
                     dataKey="date"
-                    tick={{ fill: "var(--glass-text-dim)", fontSize: 10 }}
+                    tick={{ fill: "var(--chart-axis)", fontSize: 10 }}
                     axisLine={false}
                     tickLine={false}
                     tickFormatter={(d: string) => {
@@ -362,7 +296,7 @@ export function CampaignStatsCard({ campaignId }: CampaignStatsCardProps) {
                     minTickGap={20}
                   />
                   <YAxis
-                    tick={{ fill: "var(--glass-text-dim)", fontSize: 10 }}
+                    tick={{ fill: "var(--chart-axis)", fontSize: 10 }}
                     axisLine={false}
                     tickLine={false}
                     tickFormatter={(v: number) => fmtNumber(v)}
@@ -370,8 +304,8 @@ export function CampaignStatsCard({ campaignId }: CampaignStatsCardProps) {
                   <Tooltip
                     contentStyle={{
                       background: "var(--surface)",
-                      border: "1px solid var(--glass-border)",
-                      borderRadius: "0.5rem",
+                      border: "1px solid var(--border-strong)",
+                      borderRadius: 0,
                       color: "var(--glass-text)",
                       fontSize: 12,
                     }}
@@ -396,20 +330,18 @@ export function CampaignStatsCard({ campaignId }: CampaignStatsCardProps) {
                       dataKey={series.key}
                       name={series.label}
                       stroke={series.color}
-                      strokeWidth={2}
+                      strokeWidth={1.5}
                       dot={false}
-                      activeDot={{ r: 4 }}
+                      activeDot={{ r: 3 }}
                     />
                   ))}
                 </LineChart>
               </ResponsiveContainer>
             </div>
 
-            <h3 className="text-xs font-medium uppercase tracking-wider text-themed-dim mb-2">
-              Connected accounts
-            </h3>
+            <h3 className={`${MICRO} mb-2`}>Connected accounts</h3>
             {data.connectedAccounts.length === 0 ? (
-              <p className="text-xs text-themed-muted py-2">
+              <p className="py-2 text-body-sm text-themed-muted">
                 No accounts connected yet.
               </p>
             ) : (
@@ -421,7 +353,7 @@ export function CampaignStatsCard({ campaignId }: CampaignStatsCardProps) {
             )}
           </>
         ) : null}
-      </motion.div>
-    </Card>
+      </div>
+    </div>
   );
 }

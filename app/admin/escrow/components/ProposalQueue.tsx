@@ -77,7 +77,7 @@ export function ProposalQueue({
   return (
     <div className="space-y-2">
       {error && (
-        <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-2 text-sm text-red-600">
+        <div className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] p-2 text-sm text-[var(--color-danger)]">
           {error}
         </div>
       )}
@@ -91,7 +91,7 @@ export function ProposalQueue({
             className={`rounded-xl border p-3 ${
               p.expired
                 ? "border-themed/50 opacity-60"
-                : "border-[var(--color-warning)]/40 bg-[var(--color-warning)]/5"
+                : "border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_5%,transparent)]"
             }`}
           >
             <div className="flex flex-wrap items-start justify-between gap-2">
@@ -118,7 +118,7 @@ export function ProposalQueue({
                     </span>
                   )}
                   {p.expired && (
-                    <span className="rounded-full bg-[var(--color-danger)]/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--color-danger)]">
+                    <span className="rounded-full bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--color-danger)]">
                       Expired
                     </span>
                   )}

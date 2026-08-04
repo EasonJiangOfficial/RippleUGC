@@ -52,14 +52,17 @@ async function reachPasswordStep() {
   fetchMock.mockResolvedValueOnce(jsonResponse(200, { message: "sent" }));
   render(<ForgotPasswordPage />);
 
-  await user.type(screen.getByPlaceholderText("Email address"), "jane@example.com");
+  // V2.1 restyle: the fields carry real <label>s now (they were
+  // placeholder-only), so these query by accessible name instead of by
+  // placeholder — same fields, stronger assertion.
+  await user.type(screen.getByLabelText("Email address"), "jane@example.com");
   await user.click(screen.getByRole("button", { name: /send reset code/i }));
 
   const codeInput = await screen.findByPlaceholderText("000000");
   await user.type(codeInput, "111111");
   await user.click(screen.getByRole("button", { name: /^continue$/i }));
 
-  const pwInput = await screen.findByPlaceholderText(/new password/i);
+  const pwInput = await screen.findByLabelText("New password");
   return { user, pwInput };
 }
 

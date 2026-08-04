@@ -1,20 +1,25 @@
 // @vitest-environment jsdom
 /**
- * R3-W2 regression coverage: CampaignStatsCard's GlassCard -> shadcn Card and
- * hand-rolled StatsSkeleton -> shadcn Skeleton swap (redesign plan §5.4/§1
- * "GlassCard retired ... shadcn primitives with our tokens").
+ * Regression coverage for CampaignStatsCard's surface + loading state.
  *
- * These assert REAL rendered markup, not just "doesn't throw":
- *  - While loading, the skeleton placeholders are shadcn `Skeleton` elements
- *    (bg-primary/10 + animate-pulse baked into the primitive itself), NOT the
- *    old hand-rolled `surface-secondary` blocks wrapped in a manual
- *    `animate-pulse` div.
- *  - Once loaded, the card surface is the shadcn `Card` (`rounded-xl border
- *    bg-card` — see components/shadcn/card.tsx), not the retired
- *    `GlassCard`/`surface-card` motion wrapper.
+ * The ASSERTIONS ARE UNCHANGED IN INTENT — "the card is drawn with the design
+ * system, and the loading state is the design system's placeholder, neither
+ * hand-rolled" — only in what the design system IS. Ripple V2.1
+ * (docs/design/ripple-v2-visual-spec.md) moved both:
  *
- * A mutation that reverted either swap (e.g. put GlassCard back, or dropped
- * the Skeleton primitive for a plain animate-pulse div) would turn these red.
+ *  - § Components: the card is "raised bg + hairline ... FLAT ... no lift, no
+ *    shadow" = `app/globals.css`'s `.surface-card`. shadcn's `Card` still
+ *    ships `rounded-xl ... shadow`, exactly the blur shadow the spec kills, so
+ *    the V2.1 restyle drops it.
+ *  - § Motion / § Texture: "motion is an event, never an ambience", and
+ *    `e2e/visual/design-language-audit.mjs` FAILS on any
+ *    `animation-iteration-count: infinite` outside RippleLoader. shadcn's
+ *    `Skeleton` is `animate-pulse` — an infinite loop — so the placeholder is
+ *    static now. That is the stronger assertion: zero pulsing blocks, not
+ *    "at least nine of them".
+ *
+ * A mutation that reintroduced GlassCard, a shadowed/rounded plate, or a
+ * pulsing skeleton would turn these red.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
@@ -39,32 +44,30 @@ describe("CampaignStatsCard — R3-W2 shadcn swap", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders shadcn Skeleton placeholders (not the old animate-pulse divs) while loading", async () => {
+  it("renders STATIC placeholders while loading — never a pulsing (infinite) skeleton", async () => {
     // Never-resolving fetch keeps the component in its loading branch for
     // the duration of this assertion.
     global.fetch = vi.fn(() => new Promise(() => {})) as unknown as typeof fetch;
 
     const { container } = render(<CampaignStatsCard campaignId="camp-1" />);
 
-    // shadcn Skeleton (components/shadcn/skeleton.tsx) always renders
-    // `animate-pulse` + `bg-primary/10` on every placeholder div. The OLD
-    // hand-rolled skeleton wrapped everything in ONE parent animate-pulse
-    // div with `surface-secondary` children that had NO animate-pulse class
-    // of their own — so asserting animate-pulse on every individual block
-    // (not just a shared parent) is the load-bearing check.
-    const pulseBlocks = Array.from(
-      container.querySelectorAll('[class*="animate-pulse"]'),
-    );
-    expect(pulseBlocks.length).toBeGreaterThanOrEqual(9); // 1 title + 8 stat/chart blocks
-    for (const block of pulseBlocks) {
-      expect(block.getAttribute("class") ?? "").toMatch(/bg-primary\/10/);
-    }
+    // The placeholder region is still there, and still block-per-tile (1
+    // title + 8 stat/chart/account blocks) — a loading state that vanished
+    // would be just as much a regression as one that pulses.
+    const region = container.querySelector('[aria-busy="true"]');
+    expect(region).not.toBeNull();
+    expect(region!.querySelectorAll("div").length).toBeGreaterThanOrEqual(9);
+
+    // THE PIN: zero infinite animations. `animate-pulse` is what shadcn's
+    // Skeleton bakes in, and what the design-language audit fails on.
+    expect(container.querySelectorAll('[class*="animate-pulse"]')).toHaveLength(0);
+    expect(container.querySelectorAll('[class*="animate-"]')).toHaveLength(0);
 
     // The retired hand-rolled skeleton background class must be gone.
     expect(container.querySelector(".surface-secondary")).toBeNull();
   });
 
-  it("renders the shadcn Card surface (not GlassCard) once loaded", async () => {
+  it("renders the V2.1 flat card surface (not GlassCard, not a shadowed plate) once loaded", async () => {
     global.fetch = vi.fn(() =>
       Promise.resolve({
         ok: true,
@@ -78,15 +81,19 @@ describe("CampaignStatsCard — R3-W2 shadcn swap", () => {
       expect(screen.getByText("Campaign performance")).toBeTruthy();
     });
 
-    // shadcn Card's own base classes (components/shadcn/card.tsx) — GlassCard
-    // never rendered `bg-card`; it rendered `surface-card` (or `glass-panel`).
-    const cardRoot = container.querySelector(".bg-card");
+    // globals.css `.surface-card` — raised background, 1px hairline,
+    // `border-radius: var(--radius)` (0). GlassCard rendered `glass-panel`;
+    // shadcn Card rendered `bg-card rounded-xl shadow`. Neither may return.
+    const cardRoot = container.querySelector(".surface-card");
     expect(cardRoot).not.toBeNull();
-    expect(cardRoot?.getAttribute("class") ?? "").toMatch(/rounded-xl/);
-    expect(cardRoot?.getAttribute("class") ?? "").toMatch(/border/);
 
-    // The retired wrapper must not reappear.
-    expect(container.querySelector(".surface-card")).toBeNull();
+    // Depth is structural in V2.1 — no blur shadow, no rounded plate.
+    const cls = cardRoot?.getAttribute("class") ?? "";
+    expect(cls).not.toMatch(/shadow/);
+    expect(cls).not.toMatch(/rounded-(?:xl|2xl|3xl|lg)/);
+
+    // The retired wrappers must not reappear.
+    expect(container.querySelector(".bg-card")).toBeNull();
     expect(container.querySelector(".glass-panel")).toBeNull();
   });
 });

@@ -8,13 +8,18 @@
  * Drive folder ids (their session has no creator OAuth creds, so there is no
  * Drive picker here); a typo is caught server-side against the creator's stored
  * credentials.
+ *
+ * V2.1 (Signal · Grid · Klein): a flat `surface-card` panel, radius 0, hairline
+ * sub-frames per campaign, and the auto-import state rendered as a TYPOGRAPHIC
+ * status — a 7px square dot plus a micro-caps mono label in the status token,
+ * never a filled pill. Drive folder ids are identifiers, so the fields keep the
+ * mono data voice via `ui/Input`'s own styling.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FolderInput, HardDrive } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useToast } from "@/lib/toast-context";
 
 interface DriveWatchConfig {
@@ -189,34 +194,34 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
 
   if (loadError) {
     return (
-      <GlassCard>
-        <p className="text-sm text-[var(--color-danger)]">{loadError}</p>
-      </GlassCard>
+      <div className="surface-card p-6 shadow-[inset_2px_0_0_var(--color-danger)]">
+        <p className="text-body-sm text-[var(--color-danger)]">{loadError}</p>
+      </div>
     );
   }
 
   if (configs === null) {
     return (
-      <GlassCard className="flex items-center justify-center py-10">
-        <Spinner />
-      </GlassCard>
+      <div className="surface-card flex items-center justify-center p-6 py-10">
+        <RippleLoader variant="inline" hideLabel label="Loading Drive folders" size={28} />
+      </div>
     );
   }
 
   return (
-    <GlassCard className="space-y-5">
+    <section className="surface-card space-y-5 p-6">
       <div className="flex items-center gap-2">
-        <HardDrive size={18} className="text-themed-muted" />
-        <h2 className="text-lg font-semibold text-themed">Drive folders</h2>
+        <HardDrive size={18} className="text-themed-muted" aria-hidden="true" />
+        <h2 className="text-heading-3 text-themed">Drive folders</h2>
       </div>
-      <p className="text-xs text-[var(--glass-text-muted)]">
+      <p className="max-w-2xl text-body-sm text-themed-muted">
         Change which Google Drive folders the auto-poster watches for this
         creator. The READY folder is the one videos are imported from; the RAW
         folder is never imported.
       </p>
 
       {configs.length === 0 ? (
-        <p className="text-sm text-themed-muted">
+        <p className="text-body-sm text-themed-muted">
           This creator has no Drive-watched campaigns yet.
         </p>
       ) : (
@@ -226,19 +231,43 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
             return (
               <div
                 key={c.campaignId}
-                className="rounded-2xl border border-[var(--glass-border)] p-4"
+                className="border border-[var(--hairline)] p-4"
               >
-                <div className="mb-3 flex items-center justify-between gap-2">
+                <div className="mb-4 flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-themed">
+                    <p className="truncate text-body-sm font-medium text-themed">
                       {c.campaignName}
                     </p>
-                    <p className="text-xs text-themed-muted">
-                      {c.isActive ? "Auto-import active" : "Auto-import paused"}
-                      {!c.driveConnected && " · Drive not connected (saves unverified)"}
+                    {/* Typographic status: a square dot + micro mono label.
+                        Day: ok #077453 5.30:1, warn #8A5A00 5.43:1, faint
+                        #5E6883 5.09:1 on the ground. Night: #3FCFA4 10.12:1,
+                        #E2C14B 11.34:1, #818BA6 5.86:1. All clear 4.5:1. */}
+                    <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-micro uppercase">
+                      <span
+                        className={
+                          c.isActive
+                            ? "inline-flex items-center gap-1.5 text-[var(--color-success)]"
+                            : "inline-flex items-center gap-1.5 text-themed-dim"
+                        }
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="h-[7px] w-[7px] shrink-0 bg-current"
+                        />
+                        {c.isActive ? "Auto-import active" : "Auto-import paused"}
+                      </span>
+                      {!c.driveConnected && (
+                        <span className="inline-flex items-center gap-1.5 text-[var(--color-warning)]">
+                          <span
+                            aria-hidden="true"
+                            className="h-[7px] w-[7px] shrink-0 bg-current"
+                          />
+                          Drive not connected — saves unverified
+                        </span>
+                      )}
                     </p>
                   </div>
-                  <FolderInput size={16} className="shrink-0 text-themed-muted" />
+                  <FolderInput size={16} className="shrink-0 text-themed-muted" aria-hidden="true" />
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -289,6 +318,6 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
           })}
         </div>
       )}
-    </GlassCard>
+    </section>
   );
 }

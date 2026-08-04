@@ -141,9 +141,9 @@ export function ApprovalModeCard() {
 
   return (
     <GlassCard>
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <ShieldCheck className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
-        <h2 className="text-base font-semibold text-themed">Post Approval</h2>
+      <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">
+        <ShieldCheck className="h-5 w-5 text-[var(--color-primary)]" />
+        <h2 className="text-heading-3 text-themed">Post Approval</h2>
       </div>
 
       <div className="space-y-5">
@@ -158,10 +158,10 @@ export function ApprovalModeCard() {
 
         {requireApproval && (
           <div data-testid="approval-mode-picker">
-            <label className="text-sm text-themed-muted mb-2 block">
+            <label className="mb-2 block font-mono text-micro uppercase text-themed-muted">
               Where do you want to review held posts?
             </label>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               {MODE_OPTIONS.map((opt) => {
                 const active = mode === opt.value;
                 const Icon = opt.icon;
@@ -172,10 +172,13 @@ export function ApprovalModeCard() {
                     data-testid={`approval-mode-${opt.value}`}
                     aria-pressed={active}
                     onClick={() => setMode(opt.value)}
-                    className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-medium transition-colors ${
+                    // Selection is a Klein job: the `sel` tint plus a 2px
+                    // inset accent edge — the same selected-row treatment the
+                    // spec gives tables. No tinted fill, no rounded chip.
+                    className={`flex items-center gap-2 border px-3 py-2.5 text-body-sm font-medium transition-colors duration-state ease-state ${
                       active
-                        ? "border-blue-500/60 bg-blue-500/15 text-blue-700 dark:text-blue-300"
-                        : "border-themed text-themed-muted hover:text-themed hover:bg-themed-hover"
+                        ? "border-[var(--color-primary)] bg-[var(--sel)] text-themed shadow-[inset_2px_0_0_var(--color-primary)]"
+                        : "border-[var(--border-strong)] text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed"
                     }`}
                   >
                     <Icon className="h-4 w-4 shrink-0" />
@@ -184,7 +187,7 @@ export function ApprovalModeCard() {
                 );
               })}
             </div>
-            <p className="mt-2 text-xs text-themed-dim">
+            <p className="mt-2 text-body-sm text-themed-dim">
               {MODE_OPTIONS.find((o) => o.value === mode)?.blurb}
               {(mode === "DISCORD" || mode === "SLACK") &&
                 " Connect a workspace and map creators to channels in Messaging below. Held posts still appear in the on-site queue as a backstop."}

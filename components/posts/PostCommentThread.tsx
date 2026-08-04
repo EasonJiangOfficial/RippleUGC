@@ -1,8 +1,16 @@
 "use client";
 
+/**
+ * Post comment thread (Ripple V2.1 · Signal · Grid · Klein).
+ *
+ * V2.1: flat `surface-card` frame instead of shadcn's shadowed Card, the
+ * shared `Avatar` primitive instead of a twelfth local `getInitials` +
+ * blue-tinted circle, `glass-input` for the composer, and names/timestamps in
+ * the mono data voice.
+ */
 import { useEffect, useState, useCallback } from "react";
 import { Button } from "@/components/ui/Button";
-import { Card } from "@/components/shadcn/card";
+import { Avatar } from "@/components/ui/Avatar";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { MessageCircle, Send } from "lucide-react";
 import { timeAgo } from "@/lib/relative-time";
@@ -78,68 +86,56 @@ export function PostCommentThread({ scheduledPostId }: PostCommentThreadProps) {
     }
   };
 
-  function getInitials(author: CommentAuthor): string {
-    const name = author.name ?? author.email ?? "?";
-    return name
-      .split(" ")
-      .slice(0, 2)
-      .map((s) => s[0])
-      .join("")
-      .toUpperCase();
-  }
+  const heading = (
+    <h2 className="mb-4 flex items-center gap-2 text-heading-3 text-themed">
+      <MessageCircle className="h-4 w-4 shrink-0 text-themed-dim" />
+      Comments
+      {comments.length > 0 && (
+        <span className="font-mono text-mono-data tabular-nums text-themed-dim">
+          {comments.length}
+        </span>
+      )}
+    </h2>
+  );
 
   if (loading) {
     return (
-      <Card className="p-5">
-        <div className="flex items-center gap-2 mb-3">
-          <MessageCircle className="w-4 h-4 text-themed-dim" />
-          <h3 className="text-sm font-semibold text-themed">Comments</h3>
-        </div>
+      <section className="surface-card p-5">
+        {heading}
         <div className="flex items-center justify-center py-6">
           <RippleLoader variant="inline" />
         </div>
-      </Card>
+      </section>
     );
   }
 
   return (
-    <Card className="p-5">
-      <div className="flex items-center gap-2 mb-4">
-        <MessageCircle className="w-4 h-4 text-themed-dim" />
-        <h3 className="text-sm font-semibold text-themed">
-          Comments {comments.length > 0 && `(${comments.length})`}
-        </h3>
-      </div>
+    <section className="surface-card p-5">
+      {heading}
 
       {/* Comment list */}
       {comments.length > 0 && (
-        <div className="space-y-3 mb-4">
+        <div className="mb-4 space-y-3">
           {comments.map((comment) => (
             <div key={comment.id} className="flex items-start gap-3">
-              {/* Avatar */}
-              {comment.author.image ? (
-                <img
-                  src={comment.author.image}
-                  alt={comment.author.name ?? ""}
-                  className="w-8 h-8 rounded-full shrink-0 object-cover"
-                />
-              ) : (
-                <div className="w-8 h-8 rounded-full shrink-0 bg-blue-600/20 text-blue-500 flex items-center justify-center text-xs font-semibold">
-                  {getInitials(comment.author)}
-                </div>
-              )}
-              {/* Message bubble */}
-              <div className="flex-1 min-w-0">
-                <div className="rounded-xl surface-secondary border border-themed px-3.5 py-2.5">
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="text-xs font-medium text-themed">
+              <Avatar
+                size={32}
+                src={comment.author.image}
+                name={comment.author.name}
+                fallback={comment.author.email}
+              />
+              {/* Message plate */}
+              <div className="min-w-0 flex-1">
+                <div className="surface-secondary border border-[var(--hairline)] px-3.5 py-2.5">
+                  <div className="mb-1 flex flex-wrap items-baseline gap-x-2">
+                    <span className="text-body-sm font-medium text-themed">
                       {comment.author.name ?? comment.author.email}
                     </span>
-                    <span className="text-[10px] text-themed-dim">
+                    <span className="font-mono text-micro uppercase text-themed-dim">
                       {timeAgo(comment.createdAt)}
                     </span>
                   </div>
-                  <p className="text-sm text-themed-muted leading-relaxed whitespace-pre-wrap">
+                  <p className="whitespace-pre-wrap text-body text-themed-muted">
                     {comment.body}
                   </p>
                 </div>
@@ -157,7 +153,7 @@ export function PostCommentThread({ scheduledPostId }: PostCommentThreadProps) {
           onKeyDown={handleKeyDown}
           placeholder="Write a comment..."
           rows={1}
-          className="flex-1 px-3.5 py-2.5 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-themed text-sm placeholder:text-themed-dim focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
+          className="glass-input flex-1 resize-none px-3.5 py-2.5 text-body focus:outline-none"
           style={{ fieldSizing: "content" } as React.CSSProperties}
         />
         <Button
@@ -166,10 +162,11 @@ export function PostCommentThread({ scheduledPostId }: PostCommentThreadProps) {
           onClick={handleSubmit}
           isLoading={submitting}
           disabled={!newComment.trim()}
+          aria-label="Post comment"
         >
-          <Send className="w-3.5 h-3.5" />
+          <Send className="h-3.5 w-3.5" />
         </Button>
       </div>
-    </Card>
+    </section>
   );
 }

@@ -19,7 +19,6 @@
 import React, { useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { DollarSign } from "lucide-react";
-import { Card } from "@/components/shadcn/card";
 import {
   stepListVariants,
   stepItemVariants,
@@ -106,10 +105,10 @@ export function StepPay({
       />
 
       <motion.div variants={stepItemVariants}>
-        <Card className="p-5 space-y-4">
+        <div className="surface-card p-5 space-y-4">
           {readOnly && (
             <p
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-themed-muted rounded-full border border-themed px-2.5 py-1"
+              className="inline-flex items-center gap-1.5 rounded-sm border border-[var(--border-strong)] px-2 py-0.5 font-mono text-micro uppercase text-themed-muted"
               role="note"
             >
               Set by the brand
@@ -136,7 +135,7 @@ export function StepPay({
               </>
             )}
           />
-        </Card>
+        </div>
       </motion.div>
     </motion.div>
   );

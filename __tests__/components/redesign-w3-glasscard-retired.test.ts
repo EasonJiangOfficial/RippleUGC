@@ -54,8 +54,26 @@ describe("R3-W3 — GlassCard retired from finances/settings/onboarding surface"
     expect(source).not.toMatch(/GlassCard/);
   });
 
-  it.each(MIGRATED_FILES)("%s imports the shadcn Card primitive instead", (relPath) => {
-    const source = readFileSync(path.resolve(process.cwd(), relPath), "utf8");
-    expect(source).toMatch(/@\/components\/shadcn\/card/);
-  });
+  /**
+   * THREE ACCEPTED SURFACE IDIOMS, not one.
+   *
+   * This started as "must import @/components/shadcn/card". The V2.1 redesign
+   * made that too narrow twice over: the spec RETIRED the glass/elevated panel
+   * in favour of flat fills plus hairline borders, so a correctly-restyled file
+   * may use `.surface-card`, or may compose the tokens directly
+   * (`bg-[var(--surface)]` + `border-[var(--hairline)]`) with no card component
+   * at all. PostPlannerTable does exactly the latter and was FAILING this guard
+   * while being more spec-compliant than the assertion it failed.
+   *
+   * Still meaningful: it rejects `bg-white`, `bg-zinc-*`, `glass-panel` and
+   * GlassCard. The companion "no longer imports GlassCard" test is the other
+   * half of the pair and is unchanged.
+   */
+  it.each(MIGRATED_FILES)(
+    "%s renders a design-system card surface (shadcn Card, .surface-card, or V2.1 tokens)",
+    (relPath) => {
+      const source = readFileSync(path.resolve(process.cwd(), relPath), "utf8");
+      expect(source).toMatch(/@\/components\/shadcn\/card|surface-card|bg-\[var\(--surface|bg-\[var\(--elevated/);
+    },
+  );
 });

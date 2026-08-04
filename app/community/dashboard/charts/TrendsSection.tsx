@@ -62,7 +62,15 @@ import {
   fmtDayShort,
   fmtRatePct,
   GRID_STROKE,
+  SegmentedGroup,
 } from "./chart-kit";
+import type { SegmentedOption } from "./chart-kit";
+
+/** The cadence card's Calendar ↔ Bars switch, on the one segmented control. */
+const CADENCE_VIEWS: readonly SegmentedOption<"calendar" | "bars">[] = [
+  { value: "calendar", label: "Calendar", icon: Grid3x3 },
+  { value: "bars", label: "Bars", icon: BarChart3 },
+];
 
 interface TrendsSectionProps {
   trends: TrendsData;
@@ -569,36 +577,12 @@ export function CadenceCard({
       height={cadenceView === "calendar" ? "auto" : 220}
       delay={delay}
       action={
-        <div
-          role="group"
-          aria-label="Cadence view"
-          className="flex items-center gap-1 rounded-lg surface-secondary p-0.5"
-        >
-          <button
-            type="button"
-            aria-pressed={cadenceView === "calendar"}
-            onClick={() => setCadenceView("calendar")}
-            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-              cadenceView === "calendar"
-                ? "bg-[var(--surface)] text-themed shadow-sm"
-                : "text-themed-muted hover:text-themed"
-            }`}
-          >
-            <Grid3x3 className="h-3.5 w-3.5" /> Calendar
-          </button>
-          <button
-            type="button"
-            aria-pressed={cadenceView === "bars"}
-            onClick={() => setCadenceView("bars")}
-            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-              cadenceView === "bars"
-                ? "bg-[var(--surface)] text-themed shadow-sm"
-                : "text-themed-muted hover:text-themed"
-            }`}
-          >
-            <BarChart3 className="h-3.5 w-3.5" /> Bars
-          </button>
-        </div>
+        <SegmentedGroup
+          label="Cadence view"
+          value={cadenceView}
+          onChange={setCadenceView}
+          options={CADENCE_VIEWS}
+        />
       }
     >
       {/* Month-grid calendar — fetches its own per-month data, so it renders
@@ -725,18 +709,18 @@ interface SectionHeadingProps {
 export function SectionHeading({ eyebrow, title, action }: SectionHeadingProps) {
   return (
     <div className="flex items-center gap-3">
+      {/* A square Klein rule, not a rounded chip: radius 0, and the accent is
+          spent on structure rather than decoration. */}
       <span
         aria-hidden
-        className="h-8 w-1 rounded-full"
+        className="h-8 w-1"
         style={{ background: "var(--color-primary)" }}
       />
       <div>
-        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
+        <p className="font-mono text-micro uppercase text-[var(--link)]">
           {eyebrow}
         </p>
-        <h2 className="text-xl font-bold leading-tight tracking-tight text-themed">
-          {title}
-        </h2>
+        <h2 className="text-heading-2 text-themed">{title}</h2>
       </div>
       {action && <div className="ml-auto shrink-0">{action}</div>}
     </div>

@@ -1,5 +1,5 @@
 "use client";
-import { motion } from "framer-motion";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { AssignedPersonCard, type AssignedPersonCardProps } from "./AssignedPersonCard";
 
 export interface AssignedPersonGridProps {
@@ -9,24 +9,33 @@ export interface AssignedPersonGridProps {
   emptyDescription: string;
 }
 
+/**
+ * `components/ui/EmptyState` takes an icon COMPONENT; this prop has always
+ * taken a rendered element, and two of its four call sites belong to another
+ * unit. Bridging is three lines; churning their files is a merge conflict.
+ * The span supplies the display surface's own muted tint for callers that do
+ * not hardcode one.
+ */
+function nodeIcon(node: React.ReactNode) {
+  return function EmptyIcon() {
+    return <span className="mb-5 inline-flex text-[var(--loud-muted)]">{node}</span>;
+  };
+}
+
 export function AssignedPersonGrid({ people, emptyIcon, emptyTitle, emptyDescription }: AssignedPersonGridProps) {
   if (people.length === 0) {
     return (
-      <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-[var(--glass-border)] py-12 text-center">
-        {emptyIcon}
-        <div>
-          <p className="text-base font-semibold text-themed">{emptyTitle}</p>
-          <p className="mt-1 text-sm text-[var(--glass-text-muted)]">{emptyDescription}</p>
-        </div>
-      </div>
+      <EmptyState
+        icon={emptyIcon ? nodeIcon(emptyIcon) : undefined}
+        title={emptyTitle}
+        description={emptyDescription}
+      />
     );
   }
   return (
-    <div className="grid grid-cols-1 items-stretch gap-6 md:grid-cols-2 lg:grid-cols-3">
-      {people.map((person, i) => (
-        <motion.div key={person.id} className="h-full" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: i * 0.05 }}>
-          <AssignedPersonCard {...person} />
-        </motion.div>
+    <div className="grid grid-cols-1 items-stretch gap-4 md:grid-cols-2 lg:grid-cols-3">
+      {people.map((person) => (
+        <AssignedPersonCard key={person.id} {...person} />
       ))}
     </div>
   );

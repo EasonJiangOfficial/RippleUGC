@@ -12,9 +12,9 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { Share2, Instagram, CheckCircle2 } from "lucide-react";
-import { Card } from "@/components/shadcn/card";
-import { Spinner } from "@/components/ui/Spinner";
+import { Share2, Instagram } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { BoundElsewhereCard } from "@/components/accounts/BoundElsewhereCard";
@@ -44,6 +44,19 @@ interface ConnectedAccount {
   readonly platform: string;
   readonly username: string;
 }
+
+/**
+ * The one connect-button treatment. V2.1 kills the Instagram gradient and the
+ * TikTok drop shadow: two equally-weighted actions can't both be the view's
+ * one Klein primary, so both are the hard-edged secondary control and the
+ * platform identity is carried by its icon (the `text-instagram` /
+ * `text-tiktok` tokens) — colour as information, not as decoration.
+ */
+const CONNECT_BUTTON_CLASS =
+  "mt-4 inline-flex items-center justify-center border border-[var(--border-strong)] px-4 py-2.5 text-body-sm font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] active:translate-y-px disabled:opacity-60";
+
+/** 7px square status dot — the spec's status mark. Never a filled pill. */
+const STATUS_DOT_CLASS = "inline-block h-[7px] w-[7px] shrink-0";
 
 const POLL_INTERVAL_MS = 1_500;
 const POLL_MAX_ATTEMPTS = 10;
@@ -388,7 +401,6 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
     platform: WizardPlatform,
     title: string,
     icon: React.ReactNode,
-    buttonClass: string,
   ) => {
     const linked = byPlatform(platform);
     const busy = connecting === platform;
@@ -404,27 +416,34 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
     const boundHere = boundElsewhere[platform];
     return (
       <motion.div variants={stepItemVariants}>
-        <Card className="p-5 h-full flex flex-col">
+        <div className="surface-card p-5 h-full flex flex-col">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl surface-secondary border border-themed">{icon}</div>
-              <h3 className="font-semibold text-themed">{title}</h3>
+              <div className="p-2 surface-secondary border border-[var(--hairline)]">{icon}</div>
+              <h3 className="text-heading-3 text-themed">{title}</h3>
             </div>
             {linked.length > 0 && (
-              <span className="flex items-center gap-1 text-xs text-emerald-500 dark:text-emerald-400 font-medium">
-                <CheckCircle2 className="h-3.5 w-3.5" /> Connected
+              <span className="flex items-center gap-1.5 font-mono text-micro uppercase text-[var(--color-success)]">
+                <span
+                  className={cn(STATUS_DOT_CLASS, "bg-[var(--color-success)]")}
+                  aria-hidden="true"
+                />
+                Connected
               </span>
             )}
           </div>
           <div className="flex-1 space-y-2">
             {linked.map((a) => (
-              <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed flex items-center gap-2">
-                <div className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                <span className="text-sm text-themed-muted">@{a.username}</span>
+              <div key={a.id} className="p-3 surface-secondary border border-[var(--hairline)] flex items-center gap-2">
+                <span
+                  className={cn(STATUS_DOT_CLASS, "bg-[var(--color-success)]")}
+                  aria-hidden="true"
+                />
+                <span className="font-mono text-mono-data text-themed">@{a.username}</span>
               </div>
             ))}
             {linked.length === 0 && !busy && !boundHere && (
-              <p className="text-sm text-themed-dim">
+              <p className="text-body-sm text-themed-muted">
                 Posts in this campaign publish to the accounts you connect.
               </p>
             )}
@@ -436,8 +455,15 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
               />
             )}
             {busy && (
-              <div className="flex items-center gap-2 text-sm text-themed-muted">
-                <Spinner size="sm" /> Connecting… finish in the popup window.
+              <div className="flex items-center gap-2 text-body-sm text-themed-muted">
+                <RippleLoader
+                  variant="inline"
+                  hideLabel
+                  color="current"
+                  label="Connecting"
+                  size={14}
+                />{" "}
+                Connecting… finish in the popup window.
               </div>
             )}
           </div>
@@ -445,14 +471,14 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
             type="button"
             onClick={() => requestConnect(platform)}
             disabled={busy}
-            className={buttonClass}
+            className={CONNECT_BUTTON_CLASS}
           >
             {icon}
             <span className="ml-2">
               {linked.length > 0 ? `Connect another ${title}` : `Connect ${title}`}
             </span>
           </button>
-        </Card>
+        </div>
       </motion.div>
     );
   };
@@ -469,7 +495,7 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
       {requiredPlatforms.length > 0 && (
         <div
           data-testid="required-platforms-banner"
-          className="mb-4 rounded-xl border border-themed bg-themed-hover px-4 py-3 text-sm"
+          className="mb-4 border border-[var(--hairline)] surface-secondary px-4 py-3 text-body-sm"
         >
           <p className="text-themed-muted">
             This campaign requires posting to:{" "}
@@ -486,7 +512,7 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
           {missingRequired.length > 0 && (
             <div
               data-testid="required-platforms-missing"
-              className="mt-2 flex items-start gap-2 text-amber-600 dark:text-amber-400"
+              className="mt-2 flex items-start gap-2 text-[var(--color-warning)]"
             >
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               <p>
@@ -525,14 +551,8 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
           "instagram",
           "Instagram",
           <Instagram className="h-4 w-4 text-instagram" />,
-          "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-gradient-to-tr from-purple-600 via-pink-500 to-orange-400 hover:from-purple-700 hover:via-pink-600 hover:to-orange-500 text-white shadow-md shadow-pink-500/25 transition-all duration-200 disabled:opacity-60",
         )}
-        {renderCard(
-          "tiktok",
-          "TikTok",
-          <TikTokIcon className="h-4 w-4" />,
-          "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-tiktok text-white dark:text-black opacity-95 hover:opacity-100 shadow-md shadow-black/25 transition-all duration-200 disabled:opacity-60",
-        )}
+        {renderCard("tiktok", "TikTok", <TikTokIcon className="h-4 w-4 text-themed" />)}
       </div>
 
       <StepActions

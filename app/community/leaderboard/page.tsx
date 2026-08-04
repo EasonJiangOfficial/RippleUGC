@@ -14,6 +14,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Trophy } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
+import { PageHeader } from "@/components/ui/PageHeader";
 import type { CommunityLeaderboardEntry } from "@/lib/community/types";
 import { CreatorLeaderboard } from "@/components/leaderboard/CreatorLeaderboard";
 import { CommunityLeaderboard } from "../CommunityLeaderboard";
@@ -78,20 +79,15 @@ export default function CommunityLeaderboardPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-3">
-        <Trophy className="h-6 w-6 text-amber-500" />
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-themed">
-            Community{" "}
-            <span className="font-display italic text-blue-600 dark:text-blue-400">
-              leaderboard
-            </span>
-          </h1>
-          <p className="mt-1 text-sm text-themed-muted">
-            Members ranked by total video views across all their campaigns.
-          </p>
-        </div>
-      </div>
+      <PageHeader
+        icon={Trophy}
+        title={
+          <>
+            Community <span className="text-[var(--link)]">leaderboard</span>
+          </>
+        }
+        description="Members ranked by total video views across all their campaigns."
+      />
 
       {/* Hero: the shared top-5 card leaderboard (all-time, re-sortable).
           Cards-only — no "All creators" toggle here, because the fuller

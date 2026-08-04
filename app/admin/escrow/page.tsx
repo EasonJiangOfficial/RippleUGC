@@ -137,7 +137,7 @@ export default function AdminEscrowOverviewPage() {
       </div>
 
       {error && (
-        <div className="mb-4 rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-sm text-red-600">
+        <div className="mb-4 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] p-3 text-sm text-[var(--color-danger)]">
           {error}
         </div>
       )}
@@ -155,7 +155,7 @@ export default function AdminEscrowOverviewPage() {
             </h2>
             <div className="overflow-x-auto rounded-xl border border-themed">
               <table className="w-full text-left text-sm">
-                <thead className="border-b border-themed text-xs uppercase tracking-wider text-themed-dim">
+                <thead className="border-b border-[var(--border-strong)] font-mono text-micro uppercase text-themed-muted">
                   <tr>
                     <th className="px-4 py-3">Brand</th>
                     <th className="px-4 py-3">Escrow</th>
@@ -269,7 +269,7 @@ export default function AdminEscrowOverviewPage() {
             </h2>
             <div className="overflow-x-auto rounded-xl border border-themed">
               <table className="w-full text-left text-sm">
-                <thead className="border-b border-themed text-xs uppercase tracking-wider text-themed-dim">
+                <thead className="border-b border-[var(--border-strong)] font-mono text-micro uppercase text-themed-muted">
                   <tr>
                     <th className="px-4 py-3">Brand</th>
                     <th className="px-4 py-3">Type</th>

@@ -75,7 +75,7 @@ export function PortfolioEditView({
   if (loading) {
     return (
       <div className="flex justify-center py-24">
-        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-[var(--glass-text-dim)]" />
+        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-themed-dim" />
       </div>
     );
   }
@@ -84,12 +84,14 @@ export function PortfolioEditView({
     return (
       <div className="mx-auto max-w-md px-6 py-24 text-center">
         <AlertTriangle className="mx-auto h-10 w-10 text-[var(--color-warning)]" />
-        <h1 className="mt-4 text-xl font-semibold">Can&apos;t edit right now</h1>
-        <p className="mt-2 text-sm text-[var(--glass-text-muted)]">{error}</p>
+        <h1 className="mt-4 text-heading-2 text-themed">
+          Can&apos;t edit right now
+        </h1>
+        <p className="mt-2 text-body text-themed-muted">{error}</p>
         {token && (
           <Link
             href={`/portfolio-maker/status?token=${encodeURIComponent(token)}`}
-            className="mt-6 inline-flex items-center gap-1.5 text-sm font-medium text-[var(--color-primary)]"
+            className="mt-6 inline-flex items-center gap-1.5 text-body-sm font-medium text-[var(--link)] hover:underline"
           >
             <ArrowLeft className="h-4 w-4" /> Back to your portfolio
           </Link>
@@ -103,17 +105,20 @@ export function PortfolioEditView({
       <div className="mx-auto max-w-xl px-6 pt-8">
         <Link
           href={`/portfolio-maker/status?token=${encodeURIComponent(edit.token ?? "")}`}
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--glass-text-muted)] hover:text-[var(--foreground)]"
+          className="inline-flex items-center gap-1.5 text-body-sm font-medium text-themed-muted transition-colors duration-state ease-state hover:text-themed"
         >
           <ArrowLeft className="h-4 w-4" /> Back to your portfolio
         </Link>
-        <p className="mt-4 text-xs uppercase tracking-wide text-[var(--color-primary)]">
-          Editing your portfolio
-        </p>
-        <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
-          Change anything below, then Save &amp; Regenerate to rebuild your
-          site. Your link and subdomain stay the same.
-        </p>
+        {/* Mode banner — an inset Klein edge, not a tinted pill. */}
+        <div className="mt-4 border-l-2 border-[var(--color-primary)] pl-3">
+          <p className="font-mono text-micro uppercase text-[var(--link)]">
+            Editing your portfolio
+          </p>
+          <p className="mt-1 text-body-sm text-themed-muted">
+            Change anything below, then Save &amp; Regenerate to rebuild your
+            site. Your link and subdomain stay the same.
+          </p>
+        </div>
       </div>
       <FormStepper edit={edit} />
     </div>

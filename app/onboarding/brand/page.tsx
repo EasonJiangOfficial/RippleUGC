@@ -22,11 +22,9 @@ import {
   Activity,
   UserPlus,
   Check,
-  X,
   TrendingUp,
   Trophy,
   Instagram,
-  Filter,
   Calendar,
   Send,
   Mail,
@@ -34,7 +32,6 @@ import {
   Share2,
   MessageSquare,
   Save,
-  FileVideo,
   Settings,
   Copy,
   RefreshCw,
@@ -51,7 +48,6 @@ import {
   Trash2,
   Lock,
   Download,
-  Banknote,
   AlertOctagon,
   CheckCircle2,
 } from "lucide-react";
@@ -79,8 +75,11 @@ import { resolveOnboardingHome, type OnboardingSessionUser } from "@/lib/onboard
 import { appendSkipToPopover } from "@/lib/onboarding/popover-skip";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
+import { Avatar } from "@/components/ui/Avatar";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { StatCard, statToneClass, type StatTone } from "@/components/ui/StatCard";
+import { Tabs } from "@/components/ui/Tabs";
 
 // ─── Demo data ────────────────────────────────────────────────────────────
 
@@ -230,6 +229,96 @@ function formatDateTime(iso: string): string {
   return new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
+// ─── Shared demo chrome ────────────────────────────────────────────────────
+// The tour mocked the same three shapes over and over — a compact stat strip
+// (4 copies), a card header rule (20 copies) and a status tag. They are one
+// each now, on the Wave 0 primitives, so the demo can't drift from the real
+// product it is advertising.
+
+interface DemoStat {
+  readonly label: string;
+  readonly value: React.ReactNode;
+  readonly icon: React.ComponentType<React.SVGProps<SVGSVGElement>>;
+  /** Status tint for the icon only — a grid of these stays quiet. */
+  readonly tone?: StatTone;
+}
+
+/**
+ * The compact stat strip. `ui/StatCard` in `layout="row"` + `bare` is exactly
+ * the case that primitive documents: tiles inside an already-framed divided
+ * strip. The per-tile mount stagger is gone with it — motion is an event, not
+ * an ambience, and a strip of five fading in is ambience.
+ */
+function DemoStatStrip({
+  stats,
+  columns,
+  tutorialId,
+}: {
+  readonly stats: readonly DemoStat[];
+  /** Responsive column classes for the strip's grid. */
+  readonly columns: string;
+  readonly tutorialId?: string;
+}) {
+  return (
+    <div data-tutorial={tutorialId} className="surface-card p-0 overflow-hidden">
+      <div className={cn("grid divide-x divide-[var(--hairline)]", columns)}>
+        {stats.map((s) => (
+          <StatCard
+            key={s.label}
+            layout="row"
+            bare
+            label={s.label}
+            value={s.value}
+            icon={s.icon}
+            tone={s.tone}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** The card header: icon in the one pigment, `heading-3` title, hairline rule. */
+function DemoCardHeader({
+  icon: Icon,
+  title,
+  sub,
+  tone = "accent",
+  titleClassName,
+  right,
+}: {
+  readonly icon: React.ComponentType<React.SVGProps<SVGSVGElement>>;
+  readonly title: string;
+  /** Second line under the title — the chart cards' "last 90 days" caption. */
+  readonly sub?: string;
+  readonly tone?: StatTone;
+  /** Only the danger zone overrides the title ink; everything else is `themed`. */
+  readonly titleClassName?: string;
+  readonly right?: React.ReactNode;
+}) {
+  return (
+    <div
+      className={cn(
+        "flex items-center gap-3 pb-4 border-b border-[var(--hairline)]",
+        sub ? "mb-4" : "mb-6",
+      )}
+    >
+      <Icon className={cn("h-5 w-5 shrink-0", statToneClass(tone))} />
+      <div className="min-w-0">
+        <h2 className={cn("text-heading-3 text-themed", titleClassName)}>{title}</h2>
+        {sub && (
+          <p className="mt-0.5 font-mono text-micro uppercase text-themed-muted">{sub}</p>
+        )}
+      </div>
+      {right}
+    </div>
+  );
+}
+
+/** Status: 1px current-colour border, 2px radius, transparent fill. Never a pill. */
+const DEMO_TAG_CLASS =
+  "inline-flex items-center rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase";
+
 // ─── Driver.js steps per phase ─────────────────────────────────────────────
 
 interface BrandDriveStep {
@@ -250,7 +339,11 @@ interface BrandDriveStep {
 function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriveStep[] {
   const progressHtml = (desc: string): string => {
     const pct = ((phaseIndex + 1) / BRAND_TOTAL_PHASES) * 100;
-    return `<div style="margin-bottom:8px">${desc}</div><div style="display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.1)"><div style="flex:1;height:4px;border-radius:2px;background:rgba(255,255,255,0.1);overflow:hidden"><div style="height:100%;border-radius:2px;background:#2563eb;width:${pct}%"></div></div><span style="font-size:11px;color:rgba(255,255,255,0.4);white-space:nowrap">Step ${phaseIndex + 1} of ${BRAND_TOTAL_PHASES}: ${BRAND_PHASE_LABELS[phase]}</span></div>`;
+    // Inline styles, because driver.js injects this HTML into a popover that
+    // lives outside the React tree (and outside Tailwind's scan). The popover
+    // is a display surface, so the fill is lifted Klein — 6.69:1 on it —
+    // and the rail is square like every other edge in the language.
+    return `<div style="margin-bottom:8px">${desc}</div><div style="display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:8px;border-top:1px solid rgba(230,232,238,0.16)"><div style="flex:1;height:4px;background:rgba(230,232,238,0.16);overflow:hidden"><div style="height:100%;background:#7C96FF;width:${pct}%"></div></div><span style="font-family:var(--font-geist-mono),ui-monospace,monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#A3AABF;white-space:nowrap">Step ${phaseIndex + 1} of ${BRAND_TOTAL_PHASES}: ${BRAND_PHASE_LABELS[phase]}</span></div>`;
   };
 
   switch (phase) {
@@ -521,12 +614,11 @@ function BrandDemoSidebar({ currentPhase }: { currentPhase: BrandTutorialPhase }
   return (
     <div
       data-tutorial="brand-demo-sidebar"
-      className="hidden md:flex w-60 flex-col bg-[var(--surface)] border-r border-[var(--glass-border)]"
+      className="hidden md:flex w-60 flex-col bg-[var(--surface)] border-r border-[var(--hairline)]"
     >
-      <div className="flex h-16 shrink-0 items-center gap-2 px-5">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={DEMO_BRAND.logo} alt="Acme Corp logo" className="h-7 w-7 rounded-lg" />
-        <span className="text-sm font-semibold text-themed">{DEMO_BRAND.name}</span>
+      <div className="flex h-16 shrink-0 items-center gap-2 px-5 border-b border-[var(--hairline)]">
+        <Avatar src={DEMO_BRAND.logo} name={DEMO_BRAND.name} size={28} />
+        <span className="text-body-sm font-medium text-themed">{DEMO_BRAND.name}</span>
       </div>
       <nav className="flex-1 px-4 pt-4 pb-8 space-y-1">
         {SIDEBAR_ITEMS.map((item) => {
@@ -535,14 +627,18 @@ function BrandDemoSidebar({ currentPhase }: { currentPhase: BrandTutorialPhase }
             <div
               key={item.name}
               className={cn(
-                "group relative flex items-center gap-x-3 rounded-lg p-2.5 text-sm font-medium transition-colors duration-150 cursor-default",
-                active ? "bg-blue-600/10 text-themed" : "text-themed-muted",
+                // Selection is the spec's row treatment: the `sel` tint plus a
+                // 2px Klein edge inset on the leading side. No pill, no fill.
+                "group relative flex items-center gap-x-3 p-2.5 text-body-sm font-medium transition-colors duration-state ease-state cursor-default",
+                active
+                  ? "bg-[var(--sel)] text-themed shadow-[inset_2px_0_0_var(--color-primary)]"
+                  : "text-themed-muted",
               )}
             >
               <item.icon
                 className={cn(
-                  "h-[18px] w-[18px] shrink-0 transition-colors",
-                  active ? "text-blue-600" : "text-themed-dim",
+                  "h-[18px] w-[18px] shrink-0 transition-colors duration-state ease-state",
+                  active ? "text-[var(--color-primary)]" : "text-themed-dim",
                 )}
               />
               {item.name}
@@ -550,14 +646,14 @@ function BrandDemoSidebar({ currentPhase }: { currentPhase: BrandTutorialPhase }
           );
         })}
       </nav>
-      <div className="p-4 mt-auto">
-        <div className="flex items-center gap-3 rounded-xl p-3">
-          <div className="h-8 w-8 rounded-lg bg-[var(--color-primary)] flex items-center justify-center text-[var(--color-primary-foreground)] text-xs font-bold">
-            A
-          </div>
+      <div className="p-4 mt-auto border-t border-[var(--hairline)]">
+        <div className="flex items-center gap-3 p-3">
+          <Avatar name="Test Brand" size={32} />
           <div className="flex-1 min-w-0">
-            <p className="truncate text-sm font-medium text-themed">Test Brand</p>
-            <p className="truncate text-xs text-themed-dim">testbrand@rippleugc.com</p>
+            <p className="truncate text-body-sm font-medium text-themed">Test Brand</p>
+            <p className="truncate font-mono text-micro text-themed-muted">
+              testbrand@rippleugc.com
+            </p>
           </div>
         </div>
       </div>
@@ -592,69 +688,43 @@ function BrandDashboardView() {
   const sortedByViews = [...DEMO_CREATORS].sort((a, b) => b.views - a.views);
 
   // Matches the real compact-strip stats exactly: Creators / Videos / Views / Spent / Pending
-  const stats = [
-    { label: "Creators", value: String(DEMO_CREATORS.length), icon: Users, color: "text-blue-500" },
-    { label: "Videos", value: String(totalVideos), icon: Video, color: "text-blue-500" },
-    { label: "Views", value: totalViews.toLocaleString(), icon: Eye, color: "text-blue-500" },
-    { label: "Spent", value: formatCurrency(totalSpent), icon: DollarSign, color: "text-emerald-500" },
-    { label: "Pending", value: formatCurrency(pendingPayments), icon: Clock, color: "text-amber-500" },
+  const stats: readonly DemoStat[] = [
+    { label: "Creators", value: String(DEMO_CREATORS.length), icon: Users, tone: "accent" },
+    { label: "Videos", value: String(totalVideos), icon: Video, tone: "accent" },
+    { label: "Views", value: totalViews.toLocaleString(), icon: Eye, tone: "accent" },
+    { label: "Spent", value: formatCurrency(totalSpent), icon: DollarSign, tone: "ok" },
+    { label: "Pending", value: formatCurrency(pendingPayments), icon: Clock, tone: "warn" },
   ];
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-themed">
-            Your <span className="font-display italic text-blue-600 dark:text-blue-400">command center</span>
-          </h1>
-          <p className="mt-1 text-sm text-themed-muted">
-            1 active campaign across {DEMO_CREATORS.length} creators
-          </p>
-        </div>
-        <Button variant="ghost" size="sm" className="border border-themed">
-          <Activity className="h-4 w-4 mr-2" />
-          Refresh
-        </Button>
-      </div>
+      <PageHeader
+        title="Your command center"
+        description={`1 active campaign across ${DEMO_CREATORS.length} creators`}
+        actions={
+          <Button variant="secondary" size="sm">
+            <Activity className="h-4 w-4 mr-2" />
+            Refresh
+          </Button>
+        }
+      />
 
       {/* Compact Stat Strip — matches real surface-card + divide-x */}
-      <div data-tutorial="stat-cards" className="surface-card p-0 overflow-hidden">
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-x divide-[var(--glass-border)]">
-          {stats.map((stat, i) => {
-            const Icon = stat.icon;
-            return (
-              <motion.div
-                key={stat.label}
-                className="flex items-center gap-3 p-4 2xl:p-5"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ delay: i * 0.04 }}
-              >
-                <Icon className={`h-4 w-4 shrink-0 ${stat.color}`} />
-                <div className="min-w-0">
-                  <p className="text-xs text-themed-dim truncate">{stat.label}</p>
-                  <p className="text-lg font-semibold text-themed tabular-nums">
-                    {stat.value}
-                  </p>
-                </div>
-              </motion.div>
-            );
-          })}
-        </div>
-      </div>
+      <DemoStatStrip
+        tutorialId="stat-cards"
+        stats={stats}
+        columns="grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"
+      />
 
       {/* 90-day charts — mirrors the real DashboardCharts (Views / Videos /
           Engagement / Payments), 2-column grid on large screens. */}
       <div data-tutorial="dashboard-charts" className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-4 pb-4 border-b border-themed">
-            <Eye className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-            <div className="min-w-0">
-              <h2 className="text-base font-semibold text-themed">Views over time</h2>
-              <p className="text-xs text-themed-dim mt-0.5">Platform views, last 90 days</p>
-            </div>
-          </div>
+        <div className="surface-card p-5">
+          <DemoCardHeader
+            icon={Eye}
+            title="Views over time"
+            sub="Platform views, last 90 days"
+          />
           <div className="h-[220px]">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={DASHBOARD_TIME_SERIES} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
@@ -664,84 +734,79 @@ function BrandDashboardView() {
                     <stop offset="95%" stopColor="var(--chart-views)" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid stroke="var(--glass-border)" strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="dateLabel" tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }} axisLine={false} tickLine={false} interval={14} />
-                <YAxis tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v: number) => formatNumber(v)} width={44} />
+                <CartesianGrid stroke="var(--chart-grid)" strokeDasharray="3 3" vertical={false} />
+                <XAxis dataKey="dateLabel" tick={{ fill: "var(--chart-axis)", fontSize: 11 }} axisLine={false} tickLine={false} interval={14} />
+                <YAxis tick={{ fill: "var(--chart-axis)", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v: number) => formatNumber(v)} width={44} />
                 <Tooltip contentStyle={chartTooltipStyle} formatter={(v) => [Number(v ?? 0).toLocaleString(), "Views"]} />
                 <Area type="monotone" dataKey="views" stroke="var(--chart-views)" strokeWidth={2} fill="url(#demoViewsFill)" />
               </AreaChart>
             </ResponsiveContainer>
           </div>
-        </Card>
+        </div>
 
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-4 pb-4 border-b border-themed">
-            <Video className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-            <div className="min-w-0">
-              <h2 className="text-base font-semibold text-themed">Videos posted</h2>
-              <p className="text-xs text-themed-dim mt-0.5">New videos per day, last 90 days</p>
-            </div>
-          </div>
+        <div className="surface-card p-5">
+          <DemoCardHeader
+            icon={Video}
+            title="Videos posted"
+            sub="New videos per day, last 90 days"
+          />
           <div className="h-[220px]">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={DASHBOARD_TIME_SERIES} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
-                <CartesianGrid stroke="var(--glass-border)" strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="dateLabel" tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }} axisLine={false} tickLine={false} interval={14} />
-                <YAxis tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }} axisLine={false} tickLine={false} allowDecimals={false} width={30} />
+                <CartesianGrid stroke="var(--chart-grid)" strokeDasharray="3 3" vertical={false} />
+                <XAxis dataKey="dateLabel" tick={{ fill: "var(--chart-axis)", fontSize: 11 }} axisLine={false} tickLine={false} interval={14} />
+                <YAxis tick={{ fill: "var(--chart-axis)", fontSize: 11 }} axisLine={false} tickLine={false} allowDecimals={false} width={30} />
                 <Tooltip contentStyle={chartTooltipStyle} formatter={(v) => [Number(v ?? 0), "Videos"]} />
-                <Bar dataKey="videos" fill="var(--chart-videos)" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="videos" fill="var(--chart-videos)"  />
               </BarChart>
             </ResponsiveContainer>
           </div>
-        </Card>
+        </div>
 
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-4 pb-4 border-b border-themed">
-            <MessageSquare className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-            <div className="min-w-0">
-              <h2 className="text-base font-semibold text-themed">Engagement</h2>
-              <p className="text-xs text-themed-dim mt-0.5">Post comments, last 90 days</p>
-            </div>
-          </div>
+        <div className="surface-card p-5">
+          <DemoCardHeader
+            icon={MessageSquare}
+            title="Engagement"
+            sub="Post comments, last 90 days"
+          />
           <div className="h-[220px]">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={DASHBOARD_TIME_SERIES} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
                 <defs>
                   <linearGradient id="demoEngagementFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#3B82F6" stopOpacity={0.4} />
-                    <stop offset="95%" stopColor="#3B82F6" stopOpacity={0} />
+                    <stop offset="5%" stopColor="var(--chart-1)" stopOpacity={0.4} />
+                    <stop offset="95%" stopColor="var(--chart-1)" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid stroke="var(--glass-border)" strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="dateLabel" tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }} axisLine={false} tickLine={false} interval={14} />
-                <YAxis tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }} axisLine={false} tickLine={false} allowDecimals={false} width={30} />
+                <CartesianGrid stroke="var(--chart-grid)" strokeDasharray="3 3" vertical={false} />
+                <XAxis dataKey="dateLabel" tick={{ fill: "var(--chart-axis)", fontSize: 11 }} axisLine={false} tickLine={false} interval={14} />
+                <YAxis tick={{ fill: "var(--chart-axis)", fontSize: 11 }} axisLine={false} tickLine={false} allowDecimals={false} width={30} />
                 <Tooltip contentStyle={chartTooltipStyle} formatter={(v) => [Number(v ?? 0), "Engagements"]} />
-                <Area type="monotone" dataKey="engagements" stroke="#3B82F6" strokeWidth={2} fill="url(#demoEngagementFill)" />
+                <Area type="monotone" dataKey="engagements" stroke="var(--chart-1)" strokeWidth={2} fill="url(#demoEngagementFill)" />
               </AreaChart>
             </ResponsiveContainer>
           </div>
-        </Card>
+        </div>
 
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-4 pb-4 border-b border-themed">
-            <TrendingUp className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
-            <div className="min-w-0">
-              <h2 className="text-base font-semibold text-themed">Payments sent</h2>
-              <p className="text-xs text-themed-dim mt-0.5">Amount paid per day, last 90 days</p>
-            </div>
-          </div>
+        <div className="surface-card p-5">
+          <DemoCardHeader
+            icon={TrendingUp}
+            title="Payments sent"
+            sub="Amount paid per day, last 90 days"
+            tone="ok"
+          />
           <div className="h-[220px]">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={DASHBOARD_TIME_SERIES} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
-                <CartesianGrid stroke="var(--glass-border)" strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="dateLabel" tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }} axisLine={false} tickLine={false} interval={14} />
-                <YAxis tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v: number) => `$${formatNumber(v)}`} width={50} />
+                <CartesianGrid stroke="var(--chart-grid)" strokeDasharray="3 3" vertical={false} />
+                <XAxis dataKey="dateLabel" tick={{ fill: "var(--chart-axis)", fontSize: 11 }} axisLine={false} tickLine={false} interval={14} />
+                <YAxis tick={{ fill: "var(--chart-axis)", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v: number) => `$${formatNumber(v)}`} width={50} />
                 <Tooltip contentStyle={chartTooltipStyle} formatter={(v) => [formatCurrency(Number(v ?? 0)), "Paid"]} />
-                <Bar dataKey="paymentAmount" fill="#10B981" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="paymentAmount" fill="var(--chart-positive)"  />
               </BarChart>
             </ResponsiveContainer>
           </div>
-        </Card>
+        </div>
       </div>
 
       {/* Creator Performance Table — matches real columns: Creator, Videos, Total Views, Avg Views, Earnings, Payment Status */}
@@ -751,24 +816,24 @@ function BrandDashboardView() {
         transition={{ duration: 0.35, ease: "easeOut", delay: 0.1 }}
         data-tutorial="creator-performance"
       >
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Users className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-            <h2 className="text-base font-semibold text-themed">
-              Creator Performance
-            </h2>
-            <span className="ml-auto inline-flex items-center rounded-full border border-themed bg-themed-hover px-2.5 py-0.5 text-[11px] font-medium text-themed-muted">
-              {DEMO_CREATORS.length} creators
-            </span>
-          </div>
+        <div className="surface-card p-5">
+          <DemoCardHeader
+            icon={Users}
+            title="Creator Performance"
+            right={
+              <span className={cn("ml-auto", DEMO_TAG_CLASS, "text-themed-muted")}>
+                {DEMO_CREATORS.length} creators
+              </span>
+            }
+          />
           <div className="overflow-x-auto -mx-6">
             <table className="w-full min-w-[700px]">
               <thead>
-                <tr className="border-b border-themed">
+                <tr className="border-b border-[var(--hairline)]">
                   {["Creator", "Videos", "Total Views", "Avg Views", "Earnings", "Payment Status"].map((label) => (
                     <th
                       key={label}
-                      className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide"
+                      className="px-4 py-3 text-left font-mono text-micro uppercase text-themed-muted"
                     >
                       {label}
                     </th>
@@ -781,30 +846,30 @@ function BrandDashboardView() {
                   return (
                     <tr
                       key={c.id}
-                      className="border-b border-themed last:border-0 hover:bg-[var(--surface-hover)] transition-colors"
+                      className="border-b border-[var(--hairline)] last:border-0 hover:bg-[var(--surface-hover)] transition-colors"
                     >
                       <td className="px-4 py-3 text-sm">
                         <span className="font-medium text-themed">{c.name}</span>
                       </td>
-                      <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
+                      <td className="px-4 py-3 font-mono text-mono-data tabular-nums text-themed-muted">
                         {c.videos}
                       </td>
-                      <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
+                      <td className="px-4 py-3 font-mono text-mono-data tabular-nums text-themed-muted">
                         {c.views.toLocaleString()}
                       </td>
-                      <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
+                      <td className="px-4 py-3 font-mono text-mono-data tabular-nums text-themed-muted">
                         {avg.toLocaleString()}
                       </td>
-                      <td className="px-4 py-3 text-sm font-medium text-themed tabular-nums">
+                      <td className="px-4 py-3 font-mono text-mono-data tabular-nums text-themed">
                         {formatCurrency(c.earnings)}
                       </td>
                       <td className="px-4 py-3">
                         {c.pendingPayment > 0 ? (
-                          <span className="inline-flex items-center rounded-full bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-300">
+                          <span className={cn(DEMO_TAG_CLASS, "text-[var(--color-warning)]")}>
                             {formatCurrency(c.pendingPayment)} pending
                           </span>
                         ) : (
-                          <span className="inline-flex items-center rounded-full bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-300">
+                          <span className={cn(DEMO_TAG_CLASS, "text-[var(--color-success)]")}>
                             Paid
                           </span>
                         )}
@@ -815,7 +880,7 @@ function BrandDashboardView() {
               </tbody>
             </table>
           </div>
-        </Card>
+        </div>
       </motion.div>
 
       {/* Recent Creator Activity — matches real layout (campaign · time + views) */}
@@ -825,13 +890,8 @@ function BrandDashboardView() {
         transition={{ duration: 0.35, ease: "easeOut", delay: 0.15 }}
         data-tutorial="recent-activity"
       >
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Activity className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-            <h2 className="text-base font-semibold text-themed">
-              Recent Creator Activity
-            </h2>
-          </div>
+        <div className="surface-card p-5">
+          <DemoCardHeader icon={Activity} title="Recent Creator Activity" />
           <div className="space-y-2">
             {[
               { creator: "Sarah Mitchell", campaign: "Acme Corp UGC Program", time: "2 hours ago", views: 12_400 },
@@ -841,17 +901,17 @@ function BrandDashboardView() {
             ].map((item, i) => (
               <div
                 key={i}
-                className="flex items-center justify-between rounded-lg p-4 surface-secondary hover:bg-[var(--surface-hover)] transition-colors"
+                className="flex items-center justify-between border border-[var(--hairline)] p-4 surface-secondary hover:bg-[var(--surface-hover)] transition-colors duration-state ease-state"
               >
                 <div className="flex items-start gap-4 flex-1 min-w-0">
-                  <div className="rounded-lg p-2 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                  <div className="p-2 border border-[var(--hairline)] text-[var(--color-success)]">
                     <Video className="h-4 w-4" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-themed truncate">
+                    <p className="text-body-sm font-medium text-themed truncate">
                       {item.creator}
                     </p>
-                    <div className="mt-1 flex items-center gap-2 text-xs text-themed-dim flex-wrap">
+                    <div className="mt-1 flex items-center gap-2 text-body-sm text-themed-muted flex-wrap">
                       <span>{item.campaign}</span>
                       <span>·</span>
                       <span>{item.time}</span>
@@ -861,19 +921,24 @@ function BrandDashboardView() {
                 {item.views > 0 && (
                   <div className="flex items-center gap-1.5 text-themed-muted">
                     <Eye className="h-4 w-4" />
-                    <span className="text-sm font-medium tabular-nums">{formatNumber(item.views)}</span>
+                    <span className="font-mono text-mono-data tabular-nums">{formatNumber(item.views)}</span>
                   </div>
                 )}
               </div>
             ))}
           </div>
-        </Card>
+        </div>
       </motion.div>
     </div>
   );
 }
 
 // ─── Phase: Creators ───────────────────────────────────────────────────────
+
+const LEADERBOARD_TABS = [
+  { id: "creators", label: "Creators", icon: Users },
+  { id: "videos", label: "Videos", icon: Video },
+] as const;
 
 function BrandCreatorsView() {
   const [leaderboardExpanded, setLeaderboardExpanded] = useState(true);
@@ -886,11 +951,11 @@ function BrandCreatorsView() {
 
   // Matches the compact-stat strip on the real /brand/creators page:
   // Total Creators / Total Videos / Total Views / Total Paid.
-  const stats = [
-    { label: "Total Creators", value: totalCreators, icon: Users, color: "text-blue-500" },
-    { label: "Total Videos", value: totalVideos, icon: Video, color: "text-blue-600" },
-    { label: "Total Views", value: formatNumber(totalViews), icon: Eye, color: "text-blue-500" },
-    { label: "Total Paid", value: formatCurrency(totalPaid), icon: DollarSign, color: "text-emerald-500" },
+  const stats: readonly DemoStat[] = [
+    { label: "Total Creators", value: totalCreators, icon: Users, tone: "accent" },
+    { label: "Total Videos", value: totalVideos, icon: Video, tone: "accent" },
+    { label: "Total Views", value: formatNumber(totalViews), icon: Eye, tone: "accent" },
+    { label: "Total Paid", value: formatCurrency(totalPaid), icon: DollarSign, tone: "ok" },
   ];
 
   const leaderboard = [...DEMO_CREATORS]
@@ -900,43 +965,17 @@ function BrandCreatorsView() {
   return (
     <div className="space-y-6">
       {/* Header — matches real /brand/creators headline */}
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-themed">
-          Your <span className="font-display italic text-blue-600 dark:text-blue-400">creators</span>
-        </h1>
-        <p className="mt-1 text-sm text-themed-muted">
-          Manage the creators in your UGC program.
-        </p>
-      </div>
+      <PageHeader
+        title="Your creators"
+        description="Manage the creators in your UGC program."
+      />
 
       {/* Compact Stat Strip — matches real page exactly (surface-card + divide-x, stats first) */}
-      <div
-        data-tutorial="creators-stat-cards"
-        className="surface-card p-0 overflow-hidden"
-      >
-        <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-[var(--glass-border)]">
-          {stats.map((stat, i) => {
-            const Icon = stat.icon;
-            return (
-              <motion.div
-                key={stat.label}
-                className="flex items-center gap-3 p-4"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ delay: i * 0.04 }}
-              >
-                <Icon className={`h-4 w-4 shrink-0 ${stat.color}`} />
-                <div className="min-w-0">
-                  <p className="text-xs text-themed-dim truncate">{stat.label}</p>
-                  <p className="text-lg font-semibold text-themed tabular-nums">
-                    {stat.value}
-                  </p>
-                </div>
-              </motion.div>
-            );
-          })}
-        </div>
-      </div>
+      <DemoStatStrip
+        tutorialId="creators-stat-cards"
+        stats={stats}
+        columns="grid-cols-2 lg:grid-cols-4"
+      />
 
       {/* Program Leaderboard — 1:1 mirror of CampaignLeaderboard in detailed
           mode. Header with Trophy icon + "Leaderboard" title + expand chevron.
@@ -948,17 +987,15 @@ function BrandCreatorsView() {
         transition={{ type: "spring", damping: 25, stiffness: 300, delay: 0.05 }}
         data-tutorial="creators-leaderboard"
       >
-        <Card className="p-0 overflow-hidden">
+        <div className="surface-card p-0 overflow-hidden">
           <button
             type="button"
             onClick={() => setLeaderboardExpanded((v) => !v)}
-            className="w-full px-5 py-4 border-b border-themed flex items-center gap-2"
+            className="w-full px-5 py-4 border-b border-[var(--hairline)] flex items-center gap-2"
             aria-expanded={leaderboardExpanded}
           >
-            <Trophy className="w-4 h-4 text-amber-500" />
-            <h3 className="text-sm font-semibold text-themed flex-1 text-left">
-              Leaderboard
-            </h3>
+            <Trophy className="w-4 h-4 text-[var(--color-warning)]" />
+            <h3 className="text-heading-3 text-themed flex-1 text-left">Leaderboard</h3>
             <ChevronDown
               className={`w-4 h-4 text-themed-dim transition-transform ${
                 leaderboardExpanded ? "rotate-180" : ""
@@ -970,40 +1007,19 @@ function BrandCreatorsView() {
             <>
               {/* View toggle */}
               <div className="px-5 pt-4 pb-2 flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setLeaderboardView("creators")}
-                  className={
-                    "flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg border transition-colors " +
-                    (leaderboardView === "creators"
-                      ? "bg-themed-hover border-themed text-themed"
-                      : "border-transparent text-themed-muted hover:text-themed")
-                  }
-                  aria-pressed={leaderboardView === "creators"}
-                >
-                  <Users className="w-3.5 h-3.5" />
-                  Creators
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLeaderboardView("videos")}
-                  className={
-                    "flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg border transition-colors " +
-                    (leaderboardView === "videos"
-                      ? "bg-themed-hover border-themed text-themed"
-                      : "border-transparent text-themed-muted hover:text-themed")
-                  }
-                  aria-pressed={leaderboardView === "videos"}
-                >
-                  <Video className="w-3.5 h-3.5" />
-                  Videos
-                </button>
+                <Tabs
+                  items={LEADERBOARD_TABS}
+                  value={leaderboardView}
+                  onChange={setLeaderboardView}
+                  variant="segmented"
+                  label="Leaderboard view"
+                />
               </div>
 
               {leaderboardView === "creators" ? (
                 <div className="overflow-x-auto">
-                  <ul className="divide-y divide-themed">
-                    <li className="min-w-[680px] grid grid-cols-[28px_36px_minmax(160px,1.4fr)_repeat(4,minmax(80px,1fr))] items-center gap-3 px-5 py-2.5 text-[11px] font-medium uppercase tracking-wide text-themed-dim">
+                  <ul className="divide-y divide-[var(--hairline)]">
+                    <li className="min-w-[680px] grid grid-cols-[28px_36px_minmax(160px,1.4fr)_repeat(4,minmax(80px,1fr))] items-center gap-3 px-5 py-2.5 font-mono text-micro uppercase text-themed-muted">
                       <span />
                       <span />
                       <span>Creator</span>
@@ -1025,32 +1041,30 @@ function BrandCreatorsView() {
                             ) : rank === 3 ? (
                               <span className="text-lg" title="3rd">🥉</span>
                             ) : (
-                              <span className="w-7 h-7 rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted">
+                              <span className="w-7 h-7 border border-[var(--hairline)] surface-secondary flex items-center justify-center font-mono text-micro tabular-nums text-themed-muted">
                                 {rank}
                               </span>
                             )}
-                            <div className="w-9 h-9 rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted">
-                              {c.name.charAt(0).toUpperCase()}
-                            </div>
+                            <Avatar name={c.name} size={36} />
                             <div className="min-w-0">
-                              <p className="text-sm font-medium text-themed truncate">
+                              <p className="text-body-sm font-medium text-themed truncate">
                                 {c.name}
                               </p>
                             </div>
-                            <div className="flex items-center gap-1.5 text-xs text-themed-muted tabular-nums">
+                            <div className="flex items-center gap-1.5 font-mono text-mono-data tabular-nums text-themed-muted">
                               <Users className="w-3 h-3 text-themed-dim" />
                               {accountCount}
                             </div>
-                            <div className="flex items-center gap-1.5 text-sm text-themed tabular-nums">
+                            <div className="flex items-center gap-1.5 font-mono text-mono-data tabular-nums text-themed">
                               <Video className="w-3.5 h-3.5 text-themed-dim" />
                               {c.videos}
                             </div>
-                            <div className="flex items-center gap-1.5 text-sm font-semibold text-themed tabular-nums">
+                            <div className="flex items-center gap-1.5 font-mono text-mono-data font-semibold tabular-nums text-themed">
                               <Eye className="w-3.5 h-3.5 text-themed-dim" />
                               {formatNumber(c.views)}
                             </div>
-                            <div className="flex items-center gap-1.5 text-sm text-themed tabular-nums">
-                              <DollarSign className="w-3.5 h-3.5 text-emerald-500" />
+                            <div className="flex items-center gap-1.5 font-mono text-mono-data tabular-nums text-themed">
+                              <DollarSign className="w-3.5 h-3.5 text-[var(--color-success)]" />
                               {formatCurrency(c.earnings)}
                             </div>
                           </div>
@@ -1061,7 +1075,7 @@ function BrandCreatorsView() {
                 </div>
               ) : (
                 /* Videos tab — top individual videos across creators */
-                <ul className="divide-y divide-themed">
+                <ul className="divide-y divide-[var(--hairline)]">
                   {[
                     { rank: 1, creator: DEMO_CREATORS[0], caption: "Unboxing the new summer drop: honest review", platform: "INSTAGRAM" as const, views: 185_400, date: "Apr 2" },
                     { rank: 2, creator: DEMO_CREATORS[1], caption: "3 ways to style this bag for under $50", platform: "TIKTOK" as const, views: 142_800, date: "Apr 5" },
@@ -1078,13 +1092,13 @@ function BrandCreatorsView() {
                         ) : v.rank === 3 ? (
                           <span className="text-lg" title="3rd">🥉</span>
                         ) : (
-                          <span className="w-7 h-7 rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted">
+                          <span className="w-7 h-7 border border-[var(--hairline)] surface-secondary flex items-center justify-center font-mono text-micro tabular-nums text-themed-muted">
                             {v.rank}
                           </span>
                         )}
-                        <div className="relative h-14 w-20 shrink-0 overflow-hidden rounded-lg border border-themed surface-secondary flex items-center justify-center">
+                        <div className="relative h-14 w-20 shrink-0 overflow-hidden border border-[var(--hairline)] surface-secondary flex items-center justify-center">
                           <Video className="h-5 w-5 text-themed-dim" />
-                          <div className="absolute bottom-1 right-1 rounded-md bg-black/70 px-1 py-0.5 text-white">
+                          <div className="absolute bottom-1 right-1 bg-[var(--loud)] px-1 py-0.5 text-[var(--loud-text)]">
                             {v.platform === "TIKTOK" ? (
                               <TikTokIcon className="w-3 h-3" />
                             ) : (
@@ -1093,12 +1107,12 @@ function BrandCreatorsView() {
                           </div>
                         </div>
                         <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-themed line-clamp-2">{v.caption}</p>
-                          <p className="mt-0.5 text-[11px] text-themed-dim truncate">
+                          <p className="text-body-sm font-medium text-themed line-clamp-2">{v.caption}</p>
+                          <p className="mt-0.5 font-mono text-micro text-themed-muted truncate">
                             {v.creator.name} · {v.creator.username} · {v.date}
                           </p>
                         </div>
-                        <div className="flex items-center gap-1 text-sm font-semibold text-themed shrink-0">
+                        <div className="flex items-center gap-1 font-mono text-mono-data font-semibold text-themed shrink-0">
                           <Eye className="w-3.5 h-3.5 text-themed-dim" />
                           {formatNumber(v.views)}
                         </div>
@@ -1109,7 +1123,7 @@ function BrandCreatorsView() {
               )}
             </>
           )}
-        </Card>
+        </div>
       </motion.div>
 
       {/* Invite Creators Card — 1:1 mirror of InviteCreatorsCard: collapsed
@@ -1121,15 +1135,15 @@ function BrandCreatorsView() {
         transition={{ type: "spring", damping: 25, stiffness: 300, delay: 0.1 }}
         data-tutorial="invite-creators-card"
       >
-        <Card className="p-5">
+        <div className="surface-card p-5">
           <button
             type="button"
             onClick={() => setInviteExpanded((v) => !v)}
             className="flex items-center gap-3 w-full text-left"
             aria-expanded={inviteExpanded}
           >
-            <Mail className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-            <h2 className="text-base font-semibold text-themed flex-1">
+            <Mail className="h-5 w-5 text-[var(--color-primary)]" />
+            <h2 className="text-heading-3 text-themed flex-1">
               Invite Creators
             </h2>
             <ChevronDown
@@ -1139,13 +1153,13 @@ function BrandCreatorsView() {
             />
           </button>
           {inviteExpanded && (
-            <div className="pt-4 mt-4 border-t border-themed space-y-4">
+            <div className="pt-4 mt-4 border-t border-[var(--hairline)] space-y-4">
               <div>
-                <label className="block text-sm font-medium text-themed-muted mb-1.5">
+                <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">
                   Invite Code
                 </label>
                 <div className="flex items-center gap-2">
-                  <code className="flex-1 rounded-lg bg-black/5 dark:bg-white/5 px-4 py-2.5 font-mono text-sm text-blue-600 dark:text-blue-400 border border-themed">
+                  <code className="flex-1 surface-secondary border border-[var(--hairline)] px-4 py-2.5 font-mono text-body-sm text-[var(--color-primary)]">
                     ACME-SUMMER-2026
                   </code>
                   <Button size="sm" variant="secondary">
@@ -1157,18 +1171,18 @@ function BrandCreatorsView() {
                     Regenerate
                   </Button>
                 </div>
-                <p className="mt-1.5 text-xs text-themed-dim">
+                <p className="mt-1.5 text-body-sm text-themed-muted">
                   Regenerating will invalidate the current code. Creators with the
                   old code won&apos;t be able to join.
                 </p>
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-themed-muted mb-1.5">
+                <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">
                   Invite Link
                 </label>
                 <div className="flex items-center gap-2">
-                  <div className="flex-1 truncate rounded-lg bg-black/5 dark:bg-white/5 px-4 py-2.5 text-sm text-themed-muted font-mono border border-themed">
+                  <div className="flex-1 truncate surface-secondary border border-[var(--hairline)] px-4 py-2.5 font-mono text-body-sm text-themed-muted">
                     https://rippleugc.com/invite/ACME-SUMMER-2026
                   </div>
                   <Button size="sm" variant="ghost">
@@ -1185,7 +1199,7 @@ function BrandCreatorsView() {
               </div>
             </div>
           )}
-        </Card>
+        </div>
       </motion.div>
     </div>
   );
@@ -1243,11 +1257,11 @@ function BrandCreatorDetailView() {
 
   const topVideoDates = ["Apr 3, 2026", "Mar 28, 2026", "Mar 21, 2026", "Mar 14, 2026"];
 
-  const stats = [
-    { label: "Total Views", value: formatNumber(creator.totalViews), icon: Eye, color: "text-blue-500" },
-    { label: "Total Videos", value: formatNumber(creator.videoCount), icon: Video, color: "text-blue-500" },
-    { label: "Total Paid", value: formatCurrency(creator.totalPaid), icon: DollarSign, color: "text-emerald-500" },
-    { label: "Platforms", value: String(creator.platforms.length), icon: Share2, color: "text-blue-500" },
+  const stats: readonly DemoStat[] = [
+    { label: "Total Views", value: formatNumber(creator.totalViews), icon: Eye, tone: "accent" },
+    { label: "Total Videos", value: formatNumber(creator.videoCount), icon: Video, tone: "accent" },
+    { label: "Total Paid", value: formatCurrency(creator.totalPaid), icon: DollarSign, tone: "ok" },
+    { label: "Platforms", value: String(creator.platforms.length), icon: Share2, tone: "accent" },
   ];
 
   return (
@@ -1255,26 +1269,22 @@ function BrandCreatorDetailView() {
       {/* Back button */}
       <button
         type="button"
-        className="flex items-center gap-2 text-sm text-themed-muted hover:text-themed transition-colors"
+        className="flex items-center gap-2 text-body-sm text-themed-muted hover:text-themed transition-colors"
       >
         <ArrowLeft size={16} />
         Back to Creators
       </button>
 
       {/* Creator header */}
-      <Card className="p-5">
+      <div className="surface-card p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-4">
-            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--color-primary)]/15 border border-themed text-lg font-bold text-themed">
-              SM
-            </div>
+            <Avatar name={creator.name} size={64} />
             <div>
-              <h1 className="text-2xl font-bold tracking-tight text-themed">
-                {creator.name}
-              </h1>
-              <p className="mt-1 text-sm text-themed-muted">
+              <h1 className="text-heading-2 text-themed">{creator.name}</h1>
+              <p className="mt-1 font-mono text-mono-data text-themed-muted">
                 @{creator.username}
-                <span className="mx-2 text-themed-dim">•</span>
+                <span className="mx-2">·</span>
                 Joined {creator.joinedAt}
               </p>
             </div>
@@ -1285,51 +1295,29 @@ function BrandCreatorDetailView() {
             <TikTokIcon className="h-5 w-5 text-themed" />
           </div>
         </div>
-      </Card>
+      </div>
 
       {/* Payout Info */}
       <div data-tutorial="creator-payout">
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <DollarSign className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
-            <h2 className="text-base font-semibold text-themed">Payout Info</h2>
-          </div>
+        <div className="surface-card p-5">
+          <DemoCardHeader
+            icon={DollarSign}
+            title="Payout Info"
+            tone="ok"
+          />
           <div className="space-y-2">
             <div className="flex items-center gap-2">
-              <span className="inline-flex items-center rounded-full bg-[var(--surface-secondary)] px-2.5 py-0.5 text-xs font-medium text-themed">
+              <span className={cn(DEMO_TAG_CLASS, "text-themed-muted")}>
                 PayPal
               </span>
             </div>
-            <p className="text-sm text-themed-muted">s••••@gmail.com</p>
+            <p className="text-body-sm text-themed-muted">s••••@gmail.com</p>
           </div>
-        </Card>
+        </div>
       </div>
 
       {/* Compact Stat Strip */}
-      <div className="surface-card p-0 overflow-hidden">
-        <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-[var(--glass-border)]">
-          {stats.map((stat, i) => {
-            const Icon = stat.icon;
-            return (
-              <motion.div
-                key={stat.label}
-                className="flex items-center gap-3 p-4"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ delay: i * 0.04 }}
-              >
-                <Icon className={cn("h-4 w-4 shrink-0", stat.color)} />
-                <div className="min-w-0">
-                  <p className="text-xs text-themed-dim truncate">{stat.label}</p>
-                  <p className="text-lg font-semibold text-themed tabular-nums">
-                    {stat.value}
-                  </p>
-                </div>
-              </motion.div>
-            );
-          })}
-        </div>
-      </div>
+      <DemoStatStrip stats={stats} columns="grid-cols-2 lg:grid-cols-4" />
 
       {/* Performance charts — single tutorial step covers all 4 */}
       <div data-tutorial="creator-charts" className="space-y-6">
@@ -1339,27 +1327,27 @@ function BrandCreatorDetailView() {
         animate={{ opacity: 1, y: 0 }}
         transition={{ type: "spring", damping: 25, stiffness: 300, delay: 0.1 }}
       >
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <BarChart3 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-            <h2 className="text-base font-semibold text-themed">Views Over Time (last 90 days)</h2>
-          </div>
+        <div className="surface-card p-5">
+          <DemoCardHeader
+            icon={BarChart3}
+            title="Views Over Time (last 90 days)"
+          />
           <ResponsiveContainer width="100%" height={280}>
             <AreaChart data={viewsOverTime90d}>
               <defs>
                 <linearGradient id="demoCreatorViewsGradient" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                  <stop offset="5%" stopColor="var(--chart-views)" stopOpacity={0.3} />
+                  <stop offset="95%" stopColor="var(--chart-views)" stopOpacity={0} />
                 </linearGradient>
               </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
               <XAxis
                 dataKey="date"
-                tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+                tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
                 tickFormatter={(v: string) => v.slice(5)}
               />
               <YAxis
-                tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+                tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
                 tickFormatter={(v: number) => formatNumber(v)}
               />
               <Tooltip
@@ -1369,13 +1357,13 @@ function BrandCreatorDetailView() {
               <Area
                 type="monotone"
                 dataKey="views"
-                stroke="#3b82f6"
+                stroke="var(--chart-views)"
                 fill="url(#demoCreatorViewsGradient)"
                 strokeWidth={2}
               />
             </AreaChart>
           </ResponsiveContainer>
-        </Card>
+        </div>
       </motion.div>
 
       {/* Chart 2: Views Per Platform */}
@@ -1384,30 +1372,30 @@ function BrandCreatorDetailView() {
         animate={{ opacity: 1, y: 0 }}
         transition={{ type: "spring", damping: 25, stiffness: 300, delay: 0.15 }}
       >
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Share2 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-            <h2 className="text-base font-semibold text-themed">Views Per Platform</h2>
-          </div>
+        <div className="surface-card p-5">
+          <DemoCardHeader
+            icon={Share2}
+            title="Views Per Platform"
+          />
           <ResponsiveContainer width="100%" height={240}>
             <BarChart data={platformViews}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
               <XAxis
                 dataKey="name"
-                tick={{ fill: "var(--glass-text-dim)", fontSize: 12 }}
+                tick={{ fill: "var(--chart-axis)", fontSize: 12 }}
               />
               <YAxis
-                tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+                tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
                 tickFormatter={(v: number) => formatNumber(v)}
               />
               <Tooltip
                 contentStyle={chartTooltipStyle}
                 formatter={(value) => [formatNumber(Number(value ?? 0)), "Views"]}
               />
-              <Bar dataKey="views" radius={[8, 8, 0, 0]} />
+              <Bar dataKey="views"  />
             </BarChart>
           </ResponsiveContainer>
-        </Card>
+        </div>
       </motion.div>
 
       {/* Chart 3: Earnings Per Month (last 12 months) */}
@@ -1416,30 +1404,31 @@ function BrandCreatorDetailView() {
         animate={{ opacity: 1, y: 0 }}
         transition={{ type: "spring", damping: 25, stiffness: 300, delay: 0.2 }}
       >
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <TrendingUp className="h-5 w-5 text-amber-500 dark:text-amber-400" />
-            <h2 className="text-base font-semibold text-themed">Earnings Per Month (last 12 months)</h2>
-          </div>
+        <div className="surface-card p-5">
+          <DemoCardHeader
+            icon={TrendingUp}
+            title="Earnings Per Month (last 12 months)"
+            tone="warn"
+          />
           <ResponsiveContainer width="100%" height={280}>
             <BarChart data={earnings12m}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
               <XAxis
                 dataKey="month"
-                tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+                tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
               />
               <YAxis
-                tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+                tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
                 tickFormatter={(v: number) => `$${formatNumber(v)}`}
               />
               <Tooltip
                 contentStyle={chartTooltipStyle}
                 formatter={(value) => [formatCurrency(Number(value ?? 0)), "Earnings"]}
               />
-              <Bar dataKey="earnings" fill="#f59e0b" radius={[8, 8, 0, 0]} />
+              <Bar dataKey="earnings" fill="var(--chart-earnings)"  />
             </BarChart>
           </ResponsiveContainer>
-        </Card>
+        </div>
       </motion.div>
 
       {/* Chart 4: Post Frequency (last 90 days) */}
@@ -1448,31 +1437,32 @@ function BrandCreatorDetailView() {
         animate={{ opacity: 1, y: 0 }}
         transition={{ type: "spring", damping: 25, stiffness: 300, delay: 0.25 }}
       >
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Calendar className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
-            <h2 className="text-base font-semibold text-themed">Post Frequency (last 90 days)</h2>
-          </div>
+        <div className="surface-card p-5">
+          <DemoCardHeader
+            icon={Calendar}
+            title="Post Frequency (last 90 days)"
+            tone="ok"
+          />
           <ResponsiveContainer width="100%" height={240}>
             <BarChart data={postFrequency90d}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
               <XAxis
                 dataKey="date"
-                tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+                tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
                 tickFormatter={(v: string) => v.slice(5)}
               />
               <YAxis
                 allowDecimals={false}
-                tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+                tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
               />
               <Tooltip
                 contentStyle={chartTooltipStyle}
                 formatter={(value) => [String(value ?? 0), "Posts"]}
               />
-              <Bar dataKey="posts" fill="#10b981" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="posts" fill="var(--chart-2)"  />
             </BarChart>
           </ResponsiveContainer>
-        </Card>
+        </div>
       </motion.div>
       </div>
 
@@ -1483,25 +1473,26 @@ function BrandCreatorDetailView() {
         transition={{ type: "spring", damping: 25, stiffness: 300, delay: 0.3 }}
         data-tutorial="top-videos"
       >
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Video className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
-            <h2 className="text-base font-semibold text-themed">Top Videos</h2>
-          </div>
+        <div className="surface-card p-5">
+          <DemoCardHeader
+            icon={Video}
+            title="Top Videos"
+            tone="ok"
+          />
           <div className="overflow-x-auto -mx-6">
             <table className="w-full">
               <thead>
-                <tr className="border-b border-themed">
-                  <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
+                <tr className="border-b border-[var(--hairline)]">
+                  <th className="px-4 py-3 text-left font-mono text-micro uppercase text-themed-muted">
                     Video
                   </th>
-                  <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
+                  <th className="px-4 py-3 text-left font-mono text-micro uppercase text-themed-muted">
                     Platform
                   </th>
-                  <th className="px-4 py-3 text-right text-xs font-medium text-themed-dim uppercase tracking-wide">
+                  <th className="px-4 py-3 text-right font-mono text-micro uppercase text-themed-muted">
                     Views
                   </th>
-                  <th className="px-4 py-3 text-right text-xs font-medium text-themed-dim uppercase tracking-wide">
+                  <th className="px-4 py-3 text-right font-mono text-micro uppercase text-themed-muted">
                     Published
                   </th>
                 </tr>
@@ -1510,17 +1501,17 @@ function BrandCreatorDetailView() {
                 {DEMO_TOP_VIDEOS.map((v, i) => (
                   <tr
                     key={v.postId}
-                    className="border-b border-themed last:border-b-0 hover:bg-[var(--surface-hover)] transition-colors"
+                    className="border-b border-[var(--hairline)] last:border-b-0 hover:bg-[var(--surface-hover)] transition-colors"
                   >
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-3">
-                        <span className="text-xs text-themed-dim w-6 text-right font-mono">
+                        <span className="text-body-sm text-themed-muted w-6 text-right font-mono">
                           #{i + 1}
                         </span>
-                        <div className="w-10 h-10 rounded-lg surface-secondary flex items-center justify-center overflow-hidden shrink-0">
+                        <div className="w-10 h-10 border border-[var(--hairline)] surface-secondary flex items-center justify-center overflow-hidden shrink-0">
                           <Video className="w-4 h-4 text-themed-dim" />
                         </div>
-                        <span className="text-sm text-themed truncate max-w-[240px]">
+                        <span className="text-body-sm text-themed truncate max-w-[240px]">
                           {v.caption}
                         </span>
                       </div>
@@ -1532,10 +1523,10 @@ function BrandCreatorDetailView() {
                         <TikTokIcon className="h-4 w-4 text-themed" />
                       )}
                     </td>
-                    <td className="px-4 py-3 text-right text-sm text-themed tabular-nums">
+                    <td className="px-4 py-3 text-right font-mono text-mono-data tabular-nums text-themed">
                       {formatNumber(v.views)}
                     </td>
-                    <td className="px-4 py-3 text-right text-xs text-themed-dim tabular-nums">
+                    <td className="px-4 py-3 text-right font-mono text-mono-data tabular-nums text-themed-muted">
                       {topVideoDates[i] ?? ""}
                     </td>
                   </tr>
@@ -1543,7 +1534,7 @@ function BrandCreatorDetailView() {
               </tbody>
             </table>
           </div>
-        </Card>
+        </div>
       </motion.div>
     </div>
   );
@@ -1556,14 +1547,10 @@ function BrandTeamView() {
   return (
     <div className="space-y-6">
       {/* Header — matches real /brand/team headline + copy */}
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-themed">
-          Your <span className="font-display italic text-blue-600 dark:text-blue-400">team</span>
-        </h1>
-        <p className="text-sm text-themed-muted mt-1">
-          Manage who has access to your brand account.
-        </p>
-      </div>
+      <PageHeader
+        title="Your team"
+        description="Manage who has access to your brand account."
+      />
 
       {/* Invite Team Member — mirrors the real page: single email input + Invite button */}
       <motion.div
@@ -1571,19 +1558,19 @@ function BrandTeamView() {
         animate={{ opacity: 1, y: 0 }}
         data-tutorial="team-invite"
       >
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <UserPlus className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-            <h2 className="text-base font-semibold text-themed">Invite Team Member</h2>
-          </div>
+        <div className="surface-card p-5">
+          <DemoCardHeader
+            icon={UserPlus}
+            title="Invite Team Member"
+          />
           <div className="flex gap-3">
-            <div className="flex-1 flex items-center gap-2 px-3 h-10 rounded-lg surface-secondary border border-themed">
+            <div className="flex-1 flex items-center gap-2 px-3 h-10 surface-secondary border border-[var(--border-strong)]">
               <Mail className="h-4 w-4 text-themed-dim shrink-0" />
-              <span className="text-sm text-themed-dim flex-1">team@example.com</span>
+              <span className="text-body-sm text-themed-muted flex-1">team@example.com</span>
             </div>
             <Button size="sm">Invite</Button>
           </div>
-        </Card>
+        </div>
       </motion.div>
 
       {/* Team Members — mirrors real list-row layout with role pill + remove action */}
@@ -1593,30 +1580,29 @@ function BrandTeamView() {
         transition={{ delay: 0.15 }}
         data-tutorial="team-list"
       >
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Users className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-            <h2 className="text-base font-semibold text-themed">Team Members</h2>
-          </div>
+        <div className="surface-card p-5">
+          <DemoCardHeader
+            icon={Users}
+            title="Team Members"
+          />
           <div className="space-y-2">
             {DEMO_TEAM.map((member) => (
               <div
                 key={member.id}
-                className="flex items-center gap-4 p-3 rounded-lg surface-secondary"
+                className="flex items-center gap-4 border border-[var(--hairline)] p-3 surface-secondary"
               >
-                <div className="w-10 h-10 rounded-full bg-[var(--color-primary)]/15 border border-themed flex items-center justify-center text-sm font-medium text-themed shrink-0">
-                  {member.name.charAt(0).toUpperCase()}
-                </div>
+                <Avatar name={member.name} fallback={member.email} size={40} />
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-themed truncate">{member.name}</p>
-                  <p className="text-xs text-themed-muted truncate">{member.email}</p>
+                  <p className="text-body-sm font-medium text-themed truncate">{member.name}</p>
+                  <p className="font-mono text-micro text-themed-muted truncate">{member.email}</p>
                 </div>
                 <span
                   className={cn(
-                    "px-2.5 py-1 rounded-full text-xs font-semibold shrink-0",
-                    member.role === "OWNER" && "bg-amber-500/10 text-amber-600 dark:text-amber-400",
-                    member.role === "MANAGER" && "bg-blue-500/10 text-blue-600 dark:text-blue-400",
-                    member.role === "VIEWER" && "bg-slate-500/10 text-slate-600 dark:text-slate-400",
+                    DEMO_TAG_CLASS,
+                    "shrink-0",
+                    member.role === "OWNER" && "text-[var(--color-warning)]",
+                    member.role === "MANAGER" && "text-[var(--color-primary)]",
+                    member.role === "VIEWER" && "text-themed-muted",
                   )}
                 >
                   {member.role}
@@ -1624,7 +1610,7 @@ function BrandTeamView() {
               </div>
             ))}
           </div>
-        </Card>
+        </div>
       </motion.div>
     </div>
   );
@@ -1679,6 +1665,11 @@ const DEMO_PAY_CYCLES: readonly DemoPayCycle[] = [
   },
 ];
 
+const PAYMENTS_TABS = [
+  { id: "cycles", label: "Pay Cycles" },
+  { id: "payments", label: "Payments" },
+] as const;
+
 function BrandPaymentsView() {
   const [expandedId, setExpandedId] = useState<string | null>("pc1");
   const [activeTab, setActiveTab] = useState<"cycles" | "payments">("cycles");
@@ -1688,187 +1679,167 @@ function BrandPaymentsView() {
   const totalFailed = 0;
   const openCyclesCount = DEMO_PAY_CYCLES.filter((c) => c.status === "OPEN").length;
 
-  const stats = [
-    { label: "Total Paid", value: formatCurrency(totalPaid), icon: DollarSign, color: "text-emerald-500" },
-    { label: "Total Pending", value: formatCurrency(totalPending), icon: Clock, color: "text-amber-500" },
-    { label: "Total Failed", value: formatCurrency(totalFailed), icon: AlertOctagon, color: "text-themed-dim" },
-    { label: "Open Cycles", value: String(openCyclesCount), icon: Calendar, color: "text-blue-500" },
+  const stats: readonly DemoStat[] = [
+    { label: "Total Paid", value: formatCurrency(totalPaid), icon: DollarSign, tone: "ok" },
+    { label: "Total Pending", value: formatCurrency(totalPending), icon: Clock, tone: "warn" },
+    { label: "Total Failed", value: formatCurrency(totalFailed), icon: AlertOctagon, tone: "neutral" },
+    { label: "Open Cycles", value: String(openCyclesCount), icon: Calendar, tone: "accent" },
   ];
 
   return (
     <div className="space-y-6">
       {/* Header — matches real /brand/payments headline */}
-      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-themed">
-            Creator <span className="font-display italic text-blue-600 dark:text-blue-400">payments</span>
-          </h1>
-          <p className="mt-1 text-sm text-themed-muted">
-            Manage pay cycles and creator payouts.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button size="sm">
-            <Plus className="w-4 h-4 mr-2" />
-            New Pay Cycle
-          </Button>
-          <Button variant="ghost" size="sm" className="border border-themed">
-            <RefreshCw className="h-4 w-4 mr-2" />
-            Refresh
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        title="Creator payments"
+        description="Manage pay cycles and creator payouts."
+        actions={
+          <>
+            <Button size="sm">
+              <Plus className="w-4 h-4 mr-2" />
+              New Pay Cycle
+            </Button>
+            <Button variant="secondary" size="sm">
+              <RefreshCw className="h-4 w-4 mr-2" />
+              Refresh
+            </Button>
+          </>
+        }
+      />
 
       {/* Payment Integrations Card — mirrors PaymentIntegrationsCard */}
       <div data-tutorial="payment-integrations">
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <CreditCard className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-            <h2 className="text-base font-semibold text-themed">Payment Integrations</h2>
-            <span className="ml-auto text-xs text-themed-dim">Connect your payout providers</span>
-          </div>
+        <div className="surface-card p-5">
+          <DemoCardHeader
+            icon={CreditCard}
+            title="Payment Integrations"
+            right={
+              <span className="ml-auto text-body-sm text-themed-muted">Connect your payout providers</span>
+            }
+          />
           <div className="grid gap-4 sm:grid-cols-2">
-            <div className="rounded-xl border border-themed surface-secondary p-4 flex items-start gap-3">
-              <div className="h-10 w-10 rounded-lg bg-blue-500/10 flex items-center justify-center shrink-0">
-                <CreditCard className="h-5 w-5 text-blue-500" />
+            <div className="border border-[var(--hairline)] surface-secondary p-4 flex items-start gap-3">
+              <div className="h-10 w-10 border border-[var(--hairline)] bg-[var(--color-primary)]/10 flex items-center justify-center shrink-0">
+                <CreditCard className="h-5 w-5 text-[var(--color-primary)]" />
               </div>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
-                  <p className="text-sm font-semibold text-themed">PayPal</p>
-                  <span className="inline-flex items-center rounded-full bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-300">
+                  <p className="text-body-sm font-medium text-themed">PayPal</p>
+                  <span className={cn(DEMO_TAG_CLASS, "text-[var(--color-success)]")}>
                     Connected
                   </span>
                 </div>
-                <p className="text-xs text-themed-dim mt-0.5">
+                <p className="text-body-sm text-themed-muted mt-0.5">
                   finance@acme.com
                 </p>
-                <Button variant="ghost" size="sm" className="mt-3 border border-themed">Manage</Button>
+                <Button variant="ghost" size="sm" className="mt-3 border border-[var(--hairline)]">Manage</Button>
               </div>
             </div>
-            <div className="rounded-xl border border-themed surface-secondary p-4 flex items-start gap-3">
-              <div className="h-10 w-10 rounded-lg bg-blue-500/10 flex items-center justify-center shrink-0">
-                <ArrowRightLeft className="h-5 w-5 text-blue-500" />
+            <div className="border border-[var(--hairline)] surface-secondary p-4 flex items-start gap-3">
+              <div className="h-10 w-10 border border-[var(--hairline)] bg-[var(--color-primary)]/10 flex items-center justify-center shrink-0">
+                <ArrowRightLeft className="h-5 w-5 text-[var(--color-primary)]" />
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-sm font-semibold text-themed">Wise</p>
-                <p className="text-xs text-themed-dim mt-0.5">
+                <p className="text-body-sm font-medium text-themed">Wise</p>
+                <p className="text-body-sm text-themed-muted mt-0.5">
                   Not connected. International payouts require Wise.
                 </p>
                 <Button variant="secondary" size="sm" className="mt-3">Connect Wise</Button>
               </div>
             </div>
           </div>
-        </Card>
+        </div>
       </div>
 
       {/* Compact Stat Strip — 4 stats: Paid / Pending / Failed / Open Cycles */}
-      <div data-tutorial="payments-stats" className="surface-card p-0 overflow-hidden">
-        <div className="grid grid-cols-2 md:grid-cols-4 divide-x divide-[var(--glass-border)]">
-          {stats.map((stat, i) => {
-            const Icon = stat.icon;
-            return (
-              <motion.div
-                key={stat.label}
-                className="flex items-center gap-3 p-4"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ delay: i * 0.04 }}
-              >
-                <Icon className={`h-4 w-4 shrink-0 ${stat.color}`} />
-                <div className="min-w-0">
-                  <p className="text-xs text-themed-dim truncate">{stat.label}</p>
-                  <p className="text-lg font-semibold text-themed tabular-nums">
-                    {stat.value}
-                  </p>
-                </div>
-              </motion.div>
-            );
-          })}
-        </div>
-      </div>
+      <DemoStatStrip
+        tutorialId="payments-stats"
+        stats={stats}
+        columns="grid-cols-2 md:grid-cols-4"
+      />
 
       {/* Payment Settings — Pay Cycle + Payment Structure side-by-side */}
       <div data-tutorial="payment-settings" className="space-y-4">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <Card className="p-5">
-            <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-              <Calendar className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-              <h2 className="text-base font-semibold text-themed">Pay Cycle</h2>
-            </div>
+          <div className="surface-card p-5">
+            <DemoCardHeader
+              icon={Calendar}
+              title="Pay Cycle"
+            />
             <div className="space-y-4">
               <div>
-                <label className="block text-sm font-medium text-themed-muted mb-1.5">
+                <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">
                   Frequency
                 </label>
-                <div className="glass-input w-full px-4 py-2.5 text-sm rounded-xl flex items-center justify-between">
+                <div className="glass-input w-full px-4 py-2.5 text-sm flex items-center justify-between">
                   <span className="text-themed">Monthly</span>
                   <ChevronDown className="h-3 w-3 text-themed-dim" />
                 </div>
               </div>
-              <p className="text-xs text-themed-dim">
+              <p className="text-body-sm text-themed-muted">
                 Auto pay cycles aggregate each creator&apos;s earnings into periodic payouts.
               </p>
             </div>
-          </Card>
+          </div>
 
-          <Card className="p-5">
-            <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-              <DollarSign className="h-5 w-5 text-amber-500 dark:text-amber-400" />
-              <h2 className="text-base font-semibold text-themed">Payment Structure</h2>
-            </div>
+          <div className="surface-card p-5">
+            <DemoCardHeader
+              icon={DollarSign}
+              title="Payment Structure"
+              tone="warn"
+            />
             <div className="space-y-5">
               <div className="grid gap-4 md:grid-cols-2">
                 <div>
-                  <label className="block text-sm font-medium text-themed-muted mb-1.5">
+                  <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">
                     Base Pay per Video ($)
                   </label>
-                  <div className="glass-input w-full px-4 py-2.5 text-sm rounded-xl text-themed">
+                  <div className="glass-input w-full px-4 py-2.5 text-sm text-themed">
                     50.00
                   </div>
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-themed-muted mb-1.5">
+                  <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">
                     Min Views for Base Pay
                   </label>
-                  <div className="glass-input w-full px-4 py-2.5 text-sm rounded-xl text-themed">
+                  <div className="glass-input w-full px-4 py-2.5 text-sm text-themed">
                     1000
                   </div>
                 </div>
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-themed-muted mb-2">
+                <label className="block font-mono text-micro uppercase text-themed-muted mb-2">
                   View Bonus Mode
                 </label>
                 <div className="flex flex-wrap gap-3">
                   <label className="flex items-center gap-2">
-                    <input type="radio" name="demo-bonus-mode" readOnly className="accent-blue-500" />
+                    <input type="radio" name="demo-bonus-mode" readOnly className="accent-[var(--color-primary)]" />
                     <span className="text-sm text-themed">Replace base pay</span>
                   </label>
                   <label className="flex items-center gap-2">
-                    <input type="radio" name="demo-bonus-mode" defaultChecked readOnly className="accent-blue-500" />
+                    <input type="radio" name="demo-bonus-mode" defaultChecked readOnly className="accent-[var(--color-primary)]" />
                     <span className="text-sm text-themed">Add onto base pay</span>
                   </label>
                 </div>
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-themed-muted mb-2">
+                <label className="block font-mono text-micro uppercase text-themed-muted mb-2">
                   View Bonus Tiers
                 </label>
                 <div className="flex flex-col gap-2">
                   <div className="flex items-center gap-2">
-                    <div className="flex-1 glass-input px-3 py-2 text-sm rounded-xl text-themed">10,000 views</div>
-                    <div className="flex-1 glass-input px-3 py-2 text-sm rounded-xl text-themed">$25 bonus</div>
+                    <div className="flex-1 glass-input px-3 py-2 text-sm text-themed">10,000 views</div>
+                    <div className="flex-1 glass-input px-3 py-2 text-sm text-themed">$25 bonus</div>
                     <Button size="icon" variant="ghost" aria-label="Remove tier">
-                      <Trash2 size={16} className="text-red-400" />
+                      <Trash2 size={16} className="text-[var(--color-danger)]" />
                     </Button>
                   </div>
                   <div className="flex items-center gap-2">
-                    <div className="flex-1 glass-input px-3 py-2 text-sm rounded-xl text-themed">50,000 views</div>
-                    <div className="flex-1 glass-input px-3 py-2 text-sm rounded-xl text-themed">$75 bonus</div>
+                    <div className="flex-1 glass-input px-3 py-2 text-sm text-themed">50,000 views</div>
+                    <div className="flex-1 glass-input px-3 py-2 text-sm text-themed">$75 bonus</div>
                     <Button size="icon" variant="ghost" aria-label="Remove tier">
-                      <Trash2 size={16} className="text-red-400" />
+                      <Trash2 size={16} className="text-[var(--color-danger)]" />
                     </Button>
                   </div>
                   <Button size="sm" variant="ghost" className="self-start">
@@ -1878,7 +1849,7 @@ function BrandPaymentsView() {
                 </div>
               </div>
             </div>
-          </Card>
+          </div>
         </div>
         <div className="flex justify-end">
           <Button>
@@ -1889,33 +1860,13 @@ function BrandPaymentsView() {
       </div>
 
       {/* Tab navigation — Pay Cycles / Payments */}
-      <div data-tutorial="payments-tabs" className="border-b border-themed">
-        <div className="flex gap-6">
-          <button
-            type="button"
-            onClick={() => setActiveTab("cycles")}
-            className={cn(
-              "pb-3 text-sm font-medium transition-colors",
-              activeTab === "cycles"
-                ? "text-themed border-b-2 border-blue-500 -mb-px"
-                : "text-themed-muted hover:text-themed",
-            )}
-          >
-            Pay Cycles
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("payments")}
-            className={cn(
-              "pb-3 text-sm font-medium transition-colors",
-              activeTab === "payments"
-                ? "text-themed border-b-2 border-blue-500 -mb-px"
-                : "text-themed-muted hover:text-themed",
-            )}
-          >
-            Payments
-          </button>
-        </div>
+      <div data-tutorial="payments-tabs">
+        <Tabs
+          items={PAYMENTS_TABS}
+          value={activeTab}
+          onChange={setActiveTab}
+          label="Payments view"
+        />
       </div>
 
       {/* Pay Cycles tab content — expandable accordion rows */}
@@ -1928,7 +1879,7 @@ function BrandPaymentsView() {
             );
             const expanded = expandedId === cycle.id;
             return (
-              <Card key={cycle.id} className="p-0 overflow-hidden">
+              <div key={cycle.id} className="surface-card p-0 overflow-hidden">
                 <button
                   type="button"
                   onClick={() => setExpandedId(expanded ? null : cycle.id)}
@@ -1936,14 +1887,14 @@ function BrandPaymentsView() {
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div
-                      className="w-3 h-3 rounded-full shrink-0"
+                      className="h-[7px] w-[7px] shrink-0"
                       style={{ backgroundColor: cycle.color }}
                     />
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-themed truncate">
+                      <p className="text-body-sm font-medium text-themed truncate">
                         {cycle.campaign}
                       </p>
-                      <p className="text-xs text-themed-muted">
+                      <p className="font-mono text-micro text-themed-muted">
                         {cycle.start} to {cycle.end}
                       </p>
                     </div>
@@ -1951,18 +1902,18 @@ function BrandPaymentsView() {
                   <div className="flex items-center gap-3">
                     <span
                       className={cn(
-                        "inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium",
-                        cycle.status === "OPEN" && "bg-amber-500/10 text-amber-600 dark:text-amber-300",
-                        cycle.status === "CLOSED" && "bg-blue-500/10 text-blue-600 dark:text-blue-400",
-                        cycle.status === "PAID" && "bg-emerald-500/10 text-emerald-600 dark:text-emerald-300",
+                        DEMO_TAG_CLASS,
+                        cycle.status === "OPEN" && "text-[var(--color-warning)]",
+                        cycle.status === "CLOSED" && "text-[var(--color-primary)]",
+                        cycle.status === "PAID" && "text-[var(--color-success)]",
                       )}
                     >
                       {cycle.status === "OPEN" ? "Open" : cycle.status === "CLOSED" ? "Closed" : "Paid"}
                     </span>
-                    <span className="text-sm font-semibold text-themed">
+                    <span className="font-mono text-mono-data font-semibold tabular-nums text-themed">
                       {formatCurrency(totalAmount)}
                     </span>
-                    <span className="flex items-center gap-1 text-xs text-themed-muted">
+                    <span className="flex items-center gap-1 font-mono text-micro text-themed-muted">
                       <Users className="w-3 h-3" />
                       {cycle.entries.length}
                     </span>
@@ -1975,10 +1926,10 @@ function BrandPaymentsView() {
                 </button>
 
                 {expanded && (
-                  <div className="overflow-x-auto border-t border-themed">
-                    <table className="w-full text-sm">
+                  <div className="overflow-x-auto border-t border-[var(--hairline)]">
+                    <table className="w-full text-body-sm">
                       <thead>
-                        <tr className="border-b border-themed text-xs font-medium text-themed-dim uppercase tracking-wide">
+                        <tr className="border-b border-[var(--hairline)] font-mono text-micro uppercase text-themed-muted">
                           <th className="text-left px-4 py-3">Creator</th>
                           <th className="text-right px-4 py-3">Videos</th>
                           <th className="text-right px-4 py-3">Views</th>
@@ -1991,36 +1942,34 @@ function BrandPaymentsView() {
                         {cycle.entries.map((entry) => (
                           <tr
                             key={entry.id}
-                            className="border-b border-themed last:border-0"
+                            className="border-b border-[var(--hairline)] last:border-0"
                           >
                             <td className="px-4 py-3">
                               <div className="flex items-center gap-2">
-                                <div className="w-6 h-6 rounded-full surface-secondary flex items-center justify-center text-[10px] font-bold text-themed-muted">
-                                  {entry.creator.charAt(0)}
-                                </div>
+                                <Avatar name={entry.creator} size={24} />
                                 <span className="text-themed">{entry.creator}</span>
                               </div>
                             </td>
-                            <td className="px-4 py-3 text-right text-themed-muted">
+                            <td className="px-4 py-3 text-right font-mono tabular-nums text-themed-muted">
                               {entry.videos}
                             </td>
-                            <td className="px-4 py-3 text-right text-themed">
+                            <td className="px-4 py-3 text-right font-mono tabular-nums text-themed">
                               {formatNumber(entry.views)}
                             </td>
-                            <td className="px-4 py-3 text-right text-themed-muted">
+                            <td className="px-4 py-3 text-right font-mono tabular-nums text-themed-muted">
                               {formatCurrency(entry.basePay)}
                             </td>
-                            <td className="px-4 py-3 text-right text-emerald-400">
+                            <td className="px-4 py-3 text-right font-mono tabular-nums text-[var(--color-success)]">
                               {formatCurrency(entry.bonusPay)}
                             </td>
-                            <td className="px-4 py-3 text-right font-semibold text-themed">
+                            <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-themed">
                               {formatCurrency(entry.basePay + entry.bonusPay)}
                             </td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
-                    <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-themed">
+                    <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-[var(--hairline)]">
                       {cycle.status === "OPEN" && (
                         <Button size="sm" variant="secondary">
                           <Lock className="w-3.5 h-3.5 mr-1.5" />
@@ -2034,29 +1983,31 @@ function BrandPaymentsView() {
                     </div>
                   </div>
                 )}
-              </Card>
+              </div>
             );
           })}
         </div>
       )}
 
       {activeTab === "payments" && (
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <DollarSign className="text-blue-500 dark:text-blue-400 h-5 w-5" />
-            <h2 className="text-base font-semibold text-themed">All Payments</h2>
-            <span className="ml-auto inline-flex items-center rounded-full border border-themed bg-themed-hover px-2.5 py-0.5 text-[11px] font-medium text-themed-muted">
-              2 payments
-            </span>
-          </div>
+        <div className="surface-card p-5">
+          <DemoCardHeader
+            icon={DollarSign}
+            title="All Payments"
+            right={
+              <span className={cn("ml-auto", DEMO_TAG_CLASS, "text-themed-muted")}>
+                2 payments
+              </span>
+            }
+          />
           <div className="overflow-x-auto -mx-6">
             <table className="w-full min-w-[900px]">
               <thead>
-                <tr className="border-b border-themed">
+                <tr className="border-b border-[var(--hairline)]">
                   {["Creator", "Campaign", "Amount", "Method", "Status", "Date", "Actions"].map((h) => (
                     <th
                       key={h}
-                      className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide"
+                      className="px-4 py-3 text-left font-mono text-micro uppercase text-themed-muted"
                     >
                       {h}
                     </th>
@@ -2070,31 +2021,31 @@ function BrandPaymentsView() {
                 ].map((p) => (
                   <tr
                     key={p.creator}
-                    className="border-b border-themed last:border-0 hover:bg-[var(--surface-hover)] transition-colors"
+                    className="border-b border-[var(--hairline)] last:border-0 hover:bg-[var(--surface-hover)] transition-colors"
                   >
-                    <td className="px-4 py-3 text-sm font-medium text-themed">{p.creator}</td>
-                    <td className="px-4 py-3 text-sm text-themed-muted">Acme Corp UGC Program</td>
-                    <td className="px-4 py-3 text-sm font-semibold text-themed tabular-nums">
+                    <td className="px-4 py-3 text-body-sm font-medium text-themed">{p.creator}</td>
+                    <td className="px-4 py-3 text-body-sm text-themed-muted">Acme Corp UGC Program</td>
+                    <td className="px-4 py-3 font-mono text-mono-data font-semibold tabular-nums text-themed">
                       {formatCurrency(p.amount)}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2 text-themed-muted">
                         <CreditCard className="h-4 w-4" />
-                        <span className="text-sm">{p.method}</span>
+                        <span className="text-body-sm">{p.method}</span>
                       </div>
                     </td>
                     <td className="px-4 py-3">
                       <span
                         className={cn(
-                          "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium",
-                          p.status === "SENT" && "bg-emerald-500/10 text-emerald-600 dark:text-emerald-300",
-                          p.status === "PENDING" && "bg-amber-500/10 text-amber-600 dark:text-amber-300",
+                          DEMO_TAG_CLASS,
+                          p.status === "SENT" && "text-[var(--color-success)]",
+                          p.status === "PENDING" && "text-[var(--color-warning)]",
                         )}
                       >
                         {p.status}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-sm text-themed-muted">{p.date}</td>
+                    <td className="px-4 py-3 text-body-sm text-themed-muted">{p.date}</td>
                     <td className="px-4 py-3">
                       {p.status === "PENDING" ? (
                         <div className="flex items-center gap-2">
@@ -2108,7 +2059,7 @@ function BrandPaymentsView() {
                           </Button>
                         </div>
                       ) : (
-                        <span className="text-xs text-emerald-500 dark:text-emerald-400 font-medium">
+                        <span className="font-mono text-micro uppercase text-[var(--color-success)]">
                           Complete
                         </span>
                       )}
@@ -2118,7 +2069,7 @@ function BrandPaymentsView() {
               </tbody>
             </table>
           </div>
-        </Card>
+        </div>
       )}
     </div>
   );
@@ -2130,40 +2081,36 @@ function BrandSettingsView() {
   return (
     <div className="space-y-6">
       {/* Header — matches real /brand/settings headline */}
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-themed">
-          Brand <span className="font-display italic text-blue-600 dark:text-blue-400">settings</span>
-        </h1>
-        <p className="mt-1 text-sm text-themed-muted">
-          Manage your brand profile and colors.
-        </p>
-      </div>
+      <PageHeader
+        title="Brand settings"
+        description="Manage your brand profile and colors."
+      />
 
       {/* Program Details — mirrors Program Details card on real page */}
       <div data-tutorial="settings-program">
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Building2 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-            <h2 className="text-base font-semibold text-themed">Program Details</h2>
-          </div>
+        <div className="surface-card p-5">
+          <DemoCardHeader
+            icon={Building2}
+            title="Program Details"
+          />
           <div className="space-y-4">
             <div>
-              <label className="text-sm text-themed-muted mb-1.5 block">Brand Name</label>
-              <div className="glass-input w-full px-4 py-2.5 text-sm rounded-xl flex items-center gap-2 text-themed">
+              <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">Brand Name</label>
+              <div className="glass-input w-full px-4 py-2.5 text-sm flex items-center gap-2 text-themed">
                 <Building2 className="h-4 w-4 text-themed-dim" />
                 Acme Corp
               </div>
             </div>
             <div>
-              <label className="text-sm text-themed-muted mb-1.5 block">Contact Name</label>
-              <div className="glass-input w-full px-4 py-2.5 text-sm rounded-xl flex items-center gap-2 text-themed">
+              <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">Contact Name</label>
+              <div className="glass-input w-full px-4 py-2.5 text-sm flex items-center gap-2 text-themed">
                 <User className="h-4 w-4 text-themed-dim" />
                 Jane Doe
               </div>
             </div>
             <div>
-              <label className="text-sm text-themed-muted mb-1.5 block">Website URL</label>
-              <div className="glass-input w-full px-4 py-2.5 text-sm rounded-xl flex items-center gap-2 text-themed">
+              <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">Website URL</label>
+              <div className="glass-input w-full px-4 py-2.5 text-sm flex items-center gap-2 text-themed">
                 <Globe className="h-4 w-4 text-themed-dim" />
                 https://acme.example.com
               </div>
@@ -2171,16 +2118,16 @@ function BrandSettingsView() {
 
             {/* Logo Upload */}
             <div>
-              <label className="block text-sm text-themed-muted mb-1.5">Brand Logo</label>
+              <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">Brand Logo</label>
               <div className="flex items-center gap-4">
-                <div className="h-20 w-20 rounded-xl overflow-hidden surface-card border border-themed flex items-center justify-center">
+                <div className="h-20 w-20 overflow-hidden border border-[var(--hairline)] surface-secondary flex items-center justify-center">
                   <ImageIcon className="h-8 w-8 text-themed-dim" />
                 </div>
                 <div className="flex-1">
-                  <p className="text-sm text-themed-muted">
+                  <p className="text-body-sm text-themed-muted">
                     JPEG, PNG, or WebP. Transparent PNG recommended.
                   </p>
-                  <p className="text-xs text-themed-dim mt-1">
+                  <p className="text-body-sm text-themed-muted mt-1">
                     Recommended: at least 256px on the longest side. Max 10 MB.
                   </p>
                 </div>
@@ -2188,26 +2135,26 @@ function BrandSettingsView() {
             </div>
 
             <div>
-              <label className="text-sm text-themed-muted mb-1.5 block">Description</label>
-              <div className="glass-input w-full rounded-xl px-4 py-3 text-sm text-themed min-h-[80px]">
+              <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">Description</label>
+              <div className="glass-input w-full px-4 py-3 text-sm text-themed min-h-[80px]">
                 Acme Corp is building clean, reef-safe skincare for outdoor people. We want real creators making real reviews: no scripts, just your honest take.
               </div>
             </div>
 
             <div>
-              <label className="text-sm text-themed-muted mb-1.5 block">Default Hashtags</label>
-              <div className="glass-input w-full px-4 py-2.5 text-sm rounded-xl flex items-center gap-2 text-themed">
+              <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">Default Hashtags</label>
+              <div className="glass-input w-full px-4 py-2.5 text-sm flex items-center gap-2 text-themed">
                 <Hash className="h-4 w-4 text-themed-dim" />
                 #acme #ugc #skincare
               </div>
-              <p className="mt-1 text-xs text-themed-dim">
+              <p className="mt-1 text-body-sm text-themed-muted">
                 3/5 hashtags · used on every creator post in this program
               </p>
             </div>
 
             <div>
-              <label className="text-sm text-themed-muted mb-1.5 block">Daily Video Target</label>
-              <div className="glass-input w-full px-4 py-2.5 text-sm rounded-xl text-themed">
+              <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">Daily Video Target</label>
+              <div className="glass-input w-full px-4 py-2.5 text-sm text-themed">
                 1
               </div>
             </div>
@@ -2219,56 +2166,56 @@ function BrandSettingsView() {
               </Button>
             </div>
           </div>
-        </Card>
+        </div>
       </div>
 
       {/* Brand Colors — mirrors Brand Colors card on real page */}
       <div data-tutorial="settings-colors">
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Palette className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-            <h2 className="text-base font-semibold text-themed">Brand Colors</h2>
-          </div>
+        <div className="surface-card p-5">
+          <DemoCardHeader
+            icon={Palette}
+            title="Brand Colors"
+          />
           <div className="space-y-5">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="text-sm text-themed-muted mb-1.5 block">Primary Color</label>
+                <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">Primary Color</label>
                 <div className="flex items-center gap-3">
                   <div
-                    className="h-12 w-12 rounded-xl border border-themed"
+                    className="h-12 w-12 border border-[var(--border-strong)]"
                     style={{ backgroundColor: DEMO_BRAND.colors.primary }}
                   />
-                  <div className="glass-input flex-1 px-3 py-2.5 text-sm rounded-xl font-mono text-themed">
+                  <div className="glass-input flex-1 px-3 py-2.5 text-sm font-mono text-themed">
                     {DEMO_BRAND.colors.primary}
                   </div>
                 </div>
               </div>
               <div>
-                <label className="text-sm text-themed-muted mb-1.5 block">Secondary Color</label>
+                <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">Secondary Color</label>
                 <div className="flex items-center gap-3">
                   <div
-                    className="h-12 w-12 rounded-xl border border-themed"
+                    className="h-12 w-12 border border-[var(--border-strong)]"
                     style={{ backgroundColor: DEMO_BRAND.colors.secondary }}
                   />
-                  <div className="glass-input flex-1 px-3 py-2.5 text-sm rounded-xl font-mono text-themed">
+                  <div className="glass-input flex-1 px-3 py-2.5 text-sm font-mono text-themed">
                     {DEMO_BRAND.colors.secondary}
                   </div>
                 </div>
               </div>
             </div>
             <div>
-              <label className="text-sm text-themed-muted mb-2 block">Preview</label>
-              <div className="flex items-center gap-4 p-4 rounded-lg surface-card">
+              <label className="block font-mono text-micro uppercase text-themed-muted mb-2">Preview</label>
+              <div className="flex items-center gap-4 p-4 border border-[var(--hairline)] surface-secondary">
                 <div
-                  className="h-10 w-10 rounded-lg shadow-md border border-white/20"
+                  className="h-10 w-10 border border-[var(--border-strong)]"
                   style={{ backgroundColor: DEMO_BRAND.colors.primary }}
                 />
                 <div
-                  className="h-10 w-10 rounded-lg shadow-md border border-white/20"
+                  className="h-10 w-10 border border-[var(--border-strong)]"
                   style={{ backgroundColor: DEMO_BRAND.colors.secondary }}
                 />
                 <div
-                  className="h-10 flex-1 rounded-lg shadow-md border border-white/20"
+                  className="h-10 flex-1 border border-[var(--border-strong)]"
                   style={{
                     background: `linear-gradient(135deg, ${DEMO_BRAND.colors.primary}, ${DEMO_BRAND.colors.secondary})`,
                   }}
@@ -2282,23 +2229,25 @@ function BrandSettingsView() {
               </Button>
             </div>
           </div>
-        </Card>
+        </div>
       </div>
 
       {/* Danger Zone — mirrors the red-outlined delete card */}
       <div data-tutorial="settings-danger">
-        <Card className="p-5 border-red-500/20">
-          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Shield className="h-5 w-5 text-red-500 dark:text-red-400" />
-            <h2 className="text-base font-semibold text-red-500 dark:text-red-300/90">Danger Zone</h2>
-          </div>
-          <p className="text-sm text-themed-muted mb-4">
+        <div className="surface-card p-5 border-[var(--color-danger)]/40">
+          <DemoCardHeader
+            icon={Shield}
+            title="Danger Zone"
+            tone="danger"
+            titleClassName="text-[var(--color-danger)]"
+          />
+          <p className="text-body-sm text-themed-muted mb-4">
             Permanently delete your brand account and all associated data including
             campaigns, payment history, and creator relationships. This action cannot
             be undone.
           </p>
           <div className="flex gap-3">
-            <div className="glass-input flex-1 px-4 py-2.5 text-sm rounded-xl text-themed-dim">
+            <div className="glass-input flex-1 px-4 py-2.5 text-body-sm text-themed-muted">
               Type &quot;DELETE&quot; to confirm
             </div>
             <Button variant="danger" size="sm" className="shrink-0 h-12">
@@ -2306,7 +2255,7 @@ function BrandSettingsView() {
               Delete Account
             </Button>
           </div>
-        </Card>
+        </div>
       </div>
     </div>
   );
@@ -2437,9 +2386,11 @@ export default function BrandOnboardingPage() {
         showProgress: true,
         animate: true,
         allowClose: false,
-        overlayColor: "rgba(0, 0, 0, 0.75)",
+        // The spec's modal scrim, and a square highlight cutout — the tour
+        // must not be the last place in the product with a 12px radius.
+        overlayColor: "rgba(0, 0, 0, 0.6)",
         stagePadding: 8,
-        stageRadius: 12,
+        stageRadius: 0,
         popoverClass: "tutorial-popover tutorial-popover-multi",
         showButtons: ["next", "previous"],
         nextBtnText: "Next",
@@ -2489,7 +2440,7 @@ export default function BrandOnboardingPage() {
 
   if (status === "loading") {
     return (
-      <div className="relative min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)]">
+      <div className="relative min-h-screen flex items-center justify-center bg-[var(--background)]">
         <RippleLoader variant="drop" label="Preparing your brand demo…" className="absolute" />
       </div>
     );
@@ -2504,7 +2455,7 @@ export default function BrandOnboardingPage() {
   const isLastPhase = currentPhaseIndex === BRAND_TOTAL_PHASES - 1;
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-[var(--background)] flex">
+    <div className="min-h-screen bg-[var(--background)] flex">
       {/* Demo sidebar */}
       <BrandDemoSidebar currentPhase={currentPhase} />
 
@@ -2514,34 +2465,33 @@ export default function BrandOnboardingPage() {
             its skip control) clickable + above driver.js's dimming overlay
             while a tour step is active (see app/tutorial.css); the per-step
             popover button is the primary skip affordance. */}
-        <div
-          className="onboarding-skip-chrome sticky top-0 z-[50] flex items-center justify-between px-4 sm:px-6 py-3 border-b border-white/5"
-          style={{
-            background: "var(--color-primary)",
-          }}
-        >
+        {/* The tour's own chrome is a DISPLAY SURFACE (`--loud`), not a wash of
+            the accent: Klein is action/selection/focus, and a full-bleed
+            accent bar spends it on neither. Chalk on the display fill measures
+            14.95:1, the readout 7.90:1, the progress fill 6.69:1. */}
+        <div className="onboarding-skip-chrome surface-display sticky top-0 z-[50] flex items-center justify-between px-4 sm:px-6 py-3 border-b border-[var(--loud-hairline)]">
           <div className="flex items-center gap-4 flex-1 min-w-0">
             {/* Brand badge */}
             <div className="hidden sm:flex items-center gap-2 shrink-0">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={DEMO_BRAND.logo} alt="" className="h-6 w-6 rounded" />
-              <span className="text-[var(--color-primary-foreground)] text-sm font-semibold">
+              <img src={DEMO_BRAND.logo} alt="" className="h-6 w-6" />
+              <span className="text-body-sm font-medium text-[var(--loud-text)]">
                 Brand Demo - {DEMO_BRAND.name}
               </span>
             </div>
 
             {/* Progress */}
             <div className="flex-1 max-w-md flex items-center gap-3">
-              <div className="flex-1 h-1.5 rounded-full bg-white/20 overflow-hidden">
+              <div className="flex-1 h-1.5 bg-[var(--loud-hairline)] overflow-hidden">
                 <motion.div
-                  className="h-full rounded-full bg-white origin-left"
+                  className="h-full origin-left bg-[#7C96FF]"
                   initial={false}
                   animate={{ scaleX: progressPct / 100 }}
                   transition={{ type: "spring", stiffness: 120, damping: 20 }}
                   style={{ transformOrigin: "left" }}
                 />
               </div>
-              <span className="text-[var(--color-primary-foreground)] text-xs font-medium whitespace-nowrap opacity-90">
+              <span className="font-mono text-micro uppercase whitespace-nowrap text-[var(--loud-muted)]">
                 {currentPhaseIndex + 1} / {BRAND_TOTAL_PHASES} - {BRAND_PHASE_LABELS[currentPhase]}
               </span>
             </div>
@@ -2552,8 +2502,8 @@ export default function BrandOnboardingPage() {
             onClick={handleSkip}
             disabled={isSkipping || isFinishing}
             className={cn(
-              "shrink-0 ml-4 px-3 py-1.5 rounded-full text-xs font-medium transition-all",
-              "text-[var(--color-primary-foreground)] opacity-80 hover:opacity-100 hover:bg-white/10",
+              "shrink-0 ml-4 px-3 py-1.5 font-mono text-micro uppercase transition-colors duration-state ease-state",
+              "border border-[var(--loud-hairline)] text-[var(--loud-muted)] hover:text-[var(--loud-text)]",
               (isSkipping || isFinishing) && "opacity-50 cursor-not-allowed",
             )}
           >
@@ -2579,18 +2529,17 @@ export default function BrandOnboardingPage() {
         </div>
 
         {/* Bottom nav — manual prev/next in case user wants to skip driver popover */}
-        <div className="sticky bottom-0 z-[40] flex items-center justify-between gap-3 px-4 sm:px-6 py-3 border-t border-themed bg-[var(--surface)]/80 backdrop-blur-md">
+        <div className="sticky bottom-0 z-[40] flex items-center justify-between gap-3 px-4 sm:px-6 py-3 border-t border-[var(--hairline)] bg-[var(--surface)]">
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
             onClick={goToPreviousPhase}
             disabled={isFirstPhase || isFinishing}
-            className="border border-themed"
           >
             <ChevronLeft className="h-4 w-4 mr-1" />
             Previous
           </Button>
-          <span className="text-xs text-themed-dim hidden sm:inline">
+          <span className="font-mono text-micro uppercase text-themed-muted hidden sm:inline">
             Use the popover below to walk through each section
           </span>
           <Button

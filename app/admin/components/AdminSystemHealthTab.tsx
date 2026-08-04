@@ -60,7 +60,8 @@ import {
 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import { StatCard, chartTooltipStyle } from "./AdminUI";
+import { StatCard } from "@/components/ui/StatCard";
+import { chartTooltipStyle } from "./AdminUI";
 import { AdminSubViewTabs, AdminSegmented } from "./AdminPrimitives";
 import type { SubViewItem, SegmentedOption } from "./AdminPrimitives";
 import AdminDebugArchive from "./AdminDebugArchive";
@@ -133,34 +134,34 @@ const SEVERITY_META: Record<
   // CRITICAL is deliberately the ONLY filled chip in the scale. Everything else
   // is a soft tint of its hue, so the eye lands on a critical row first.
   //
-  // It used to be byte-identical to ERROR (same icon, same `text-red-600
-  // bg-red-500/10`), which made the two indistinguishable in the feed. That is
+  // It used to be byte-identical to ERROR (same icon, same danger tint),
+  // which made the two indistinguishable in the feed. That is
   // load-bearing now that rows are GROUPED: a group reports the WORST severity
   // it folds and the list sorts worst-first, so if CRITICAL renders like ERROR
   // the entire ranking is invisible and the owner has to read every line.
   CRITICAL: {
     label: "Critical",
     icon: AlertOctagon,
-    tone: "text-white bg-red-600 dark:bg-red-500",
-    ringTone: "ring-red-500/40",
+    tone: "bg-[var(--danger-fill)] text-[var(--danger-fill-label)]",
+    ringTone: "ring-[color-mix(in_srgb,var(--color-danger)_40%,transparent)]",
   },
   ERROR: {
     label: "Error",
     icon: AlertCircle,
-    tone: "text-red-600 dark:text-red-400 bg-red-500/10",
-    ringTone: "ring-red-500/20",
+    tone: "text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)]",
+    ringTone: "ring-[color-mix(in_srgb,var(--color-danger)_20%,transparent)]",
   },
   WARN: {
     label: "Warn",
     icon: AlertTriangle,
-    tone: "text-amber-600 dark:text-amber-400 bg-amber-500/10",
-    ringTone: "ring-amber-500/20",
+    tone: "text-[var(--color-warning)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)]",
+    ringTone: "ring-[color-mix(in_srgb,var(--color-warning)_20%,transparent)]",
   },
   INFO: {
     label: "Info",
     icon: Info,
-    tone: "text-blue-600 dark:text-blue-400 bg-blue-500/10",
-    ringTone: "ring-blue-500/20",
+    tone: "text-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]",
+    ringTone: "ring-[color-mix(in_srgb,var(--color-primary)_20%,transparent)]",
   },
 };
 
@@ -436,7 +437,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
       </div>
 
       {error && (
-        <div className="rounded-xl border border-themed bg-[var(--surface)] p-4 text-xs text-red-500">
+        <div className="rounded-xl border border-themed bg-[var(--surface)] p-4 text-xs text-[var(--color-danger)]">
           {error}
         </div>
       )}
@@ -452,8 +453,8 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
             <span
               className={`inline-flex items-center justify-center h-8 w-8 rounded-md ${
                 hasRed
-                  ? "bg-red-500/10 text-red-600 dark:text-red-400"
-                  : "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                  ? "bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] text-[var(--color-danger)]"
+                  : "bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-[var(--color-warning)]"
               }`}
             >
               <Flame className="h-4 w-4" />
@@ -475,7 +476,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
                   onClick={() =>
                     onDrill({ severity: ["CRITICAL"], sources: [], state: "open" })
                   }
-                  className="text-[11px] inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-500/20 transition font-mono tabular-nums"
+                  className="text-[11px] inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] transition font-mono tabular-nums"
                 >
                   <AlertOctagon className="h-3 w-3" />
                   {summary.openCritical} open critical
@@ -488,7 +489,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
                       state: "open",
                     })
                   }
-                  className="text-[11px] inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 transition font-mono tabular-nums"
+                  className="text-[11px] inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-[var(--color-warning)] hover:bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] transition font-mono tabular-nums"
                 >
                   <Activity className="h-3 w-3" />
                   {summary.activeAnomalyCount} active{" "}
@@ -507,26 +508,26 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
             label="Open Critical"
             value={summary.openCritical}
             icon={AlertOctagon}
-            color="red"
+            tone="danger"
           />
           <StatCard
             label="Open Error"
             value={summary.openError}
             icon={AlertOctagon}
-            color="red"
+            tone="danger"
           />
           <StatCard
             label="Open Warn"
             value={summary.openWarn}
             icon={AlertTriangle}
-            color="amber"
+            tone="warn"
           />
           <StatCard label="New (24h)" value={summary.new24h} icon={Activity} />
           <StatCard
             label="Resolved (24h)"
             value={summary.resolved24h}
             icon={CheckCircle2}
-            color="green"
+            tone="ok"
           />
         </div>
       )}
@@ -534,7 +535,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
       {/* Error RATE over time */}
       <Card className="p-5">
         <div className="flex items-center gap-2 mb-4">
-          <Activity className="h-4 w-4 text-red-500" />
+          <Activity className="h-4 w-4 text-[var(--color-danger)]" />
           <h3 className="text-sm font-semibold text-themed">Error rate</h3>
           <span className="text-[11px] text-themed-dim">occurrences / hour</span>
         </div>
@@ -580,7 +581,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
           </ResponsiveContainer>
         ) : (
           <div className="flex flex-col items-center justify-center py-12 text-xs text-themed-dim gap-2">
-            <ShieldCheck className="h-6 w-6 text-emerald-500" />
+            <ShieldCheck className="h-6 w-6 text-[var(--color-success)]" />
             No occurrences recorded in this window yet.
           </div>
         )}
@@ -770,12 +771,12 @@ function AlertRowCard({
               </span>
             )}
             {r.reopenCount > 0 && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 font-mono tabular-nums">
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-[var(--color-warning)] font-mono tabular-nums">
                 reopened ×{r.reopenCount}
               </span>
             )}
             {isResolved && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-[var(--color-success)]">
                 resolved
               </span>
             )}
@@ -803,7 +804,7 @@ function AlertRowCard({
       {expanded && (
         <div className="border-t border-[var(--glass-border)] px-3 py-3 space-y-3 bg-[var(--surface-secondary)]">
           {r.contextTruncated && (
-            <div className="text-[10px] text-amber-600 dark:text-amber-400 flex items-center gap-1">
+            <div className="text-[10px] text-[var(--color-warning)] flex items-center gap-1">
               <AlertTriangle className="h-3 w-3" />
               Context was redacted + truncated for size: original payload exceeded the 16 KB cap.
             </div>
@@ -837,7 +838,7 @@ function AlertRowCard({
               <button
                 onClick={() => void onResolve(r.id)}
                 disabled={resolvingId === r.id}
-                className="text-xs inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 transition disabled:opacity-50"
+                className="text-xs inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-[var(--color-success)] hover:bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] transition disabled:opacity-50"
               >
                 {resolvingId === r.id ? (
                   <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
@@ -959,13 +960,13 @@ export function AlertGroupCard({
               ×{group.occurrenceCount.toLocaleString()}
             </span>
             {fullyResolved ? (
-              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-[var(--color-success)]">
                 resolved
               </span>
             ) : (
               stateFilter === "all" &&
               group.openCount < group.alertCount && (
-                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 font-mono tabular-nums">
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-[var(--color-warning)] font-mono tabular-nums">
                   {group.openCount} open
                 </span>
               )
@@ -986,7 +987,7 @@ export function AlertGroupCard({
       {expanded && (
         <div className="border-t border-[var(--glass-border)] p-3 space-y-1.5 bg-[var(--surface-secondary)]">
           {membersError ? (
-            <div className="text-xs text-red-500 py-2">{membersError}</div>
+            <div className="text-xs text-[var(--color-danger)] py-2">{membersError}</div>
           ) : members === null ? (
             <div className="flex items-center gap-2 py-2 text-xs text-themed-dim">
               <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
@@ -1197,7 +1198,7 @@ export default function AdminSystemHealthTab() {
         <div className="flex items-start justify-between gap-3 mb-4 flex-wrap">
           <div>
             <h2 className="text-base font-semibold text-themed flex items-center gap-2">
-              <AlertOctagon className="h-4 w-4 text-red-500" />
+              <AlertOctagon className="h-4 w-4 text-[var(--color-danger)]" />
               System Health
             </h2>
             <p className="text-xs text-themed-muted mt-1">
@@ -1341,10 +1342,10 @@ export default function AdminSystemHealthTab() {
             <RippleLoader variant="inline" />
           </div>
         ) : error ? (
-          <div className="text-center py-10 text-xs text-red-500">{error}</div>
+          <div className="text-center py-10 text-xs text-[var(--color-danger)]">{error}</div>
         ) : (grouped ? groups.length : rows.length) === 0 ? (
           <div className="text-center py-12 text-sm text-themed-dim flex flex-col items-center gap-2">
-            <ShieldCheck className="h-6 w-6 text-emerald-500" />
+            <ShieldCheck className="h-6 w-6 text-[var(--color-success)]" />
             <div>No {stateFilter === "open" ? "open" : ""} alerts.</div>
           </div>
         ) : grouped ? (
@@ -1412,7 +1413,7 @@ export default function AdminSystemHealthTab() {
       {/* ── Feedback (merged from the retired standalone Feedback tab) ─── */}
       <div className="border-t border-[var(--glass-border)] pt-6 mt-2">
         <h2 className="text-base font-semibold text-themed flex items-center gap-2 mb-4">
-          <MessageSquare className="h-4 w-4 text-blue-500" />
+          <MessageSquare className="h-4 w-4 text-[var(--color-primary)]" />
           Feedback
         </h2>
         <AdminFeedbackTab />

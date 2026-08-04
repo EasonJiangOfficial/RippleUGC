@@ -1,8 +1,13 @@
 "use client";
 
 /**
- * Recharts area chart for workspace dashboard trends.
+ * Recharts area chart for workspace dashboard trends (V2.1 · Signal · Grid · Klein).
  * Lazy-loaded from dashboard views via next/dynamic (ssr: false).
+ *
+ * A trace over a grid: the Klein data-viz anchor (`--chart-1`, themed — 9.80:1
+ * in Day, 7.26:1 in Night), the graticule's own gridline for chrome, mono
+ * numerals on the axes, and a hard-edged tooltip. Callers no longer pass a
+ * bespoke hex; `color` stays for the odd chart that needs a second series.
  */
 import {
   Area,
@@ -13,7 +18,6 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { GlassCard } from "@/components/ui/GlassCard";
 import type { WorkspaceTrendPoint } from "./types";
 import { formatDayLabel, formatDayTick } from "./format";
 
@@ -24,10 +28,16 @@ export interface WorkspaceTrendChartProps {
   loading?: boolean;
 }
 
+const TICK = {
+  fill: "var(--chart-axis)",
+  fontSize: 11,
+  fontFamily: "var(--font-geist-mono), ui-monospace, monospace",
+};
+
 export function WorkspaceTrendChart({
   data,
   label,
-  color = "var(--color-primary)",
+  color = "var(--chart-1)",
   loading,
 }: WorkspaceTrendChartProps) {
   const chartData = data.map((d) => ({
@@ -36,14 +46,12 @@ export function WorkspaceTrendChart({
   }));
 
   return (
-    <GlassCard className="p-5">
-      <h2 className="mb-4 text-sm font-semibold text-themed">{label}</h2>
+    <section className="surface-card p-5">
+      <h2 className="mb-4 text-heading-3 text-themed">{label}</h2>
       {loading ? (
-        <div className="flex h-[220px] items-center justify-center">
-          <div className="h-full w-full animate-pulse rounded-lg bg-[var(--surface-secondary)]" />
-        </div>
+        <div className="h-[220px] bg-[var(--surface-secondary)]" aria-busy="true" />
       ) : chartData.length === 0 ? (
-        <div className="flex h-[220px] items-center justify-center text-sm text-[var(--glass-text-muted)]">
+        <div className="flex h-[220px] items-center justify-center text-body-sm text-themed-muted">
           No data for this period
         </div>
       ) : (
@@ -51,29 +59,30 @@ export function WorkspaceTrendChart({
           <AreaChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
             <defs>
               <linearGradient id="workspaceTrendFill" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={color} stopOpacity={0.35} />
+                <stop offset="0%" stopColor={color} stopOpacity={0.28} />
                 <stop offset="100%" stopColor={color} stopOpacity={0.02} />
               </linearGradient>
             </defs>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
+            <CartesianGrid stroke="var(--chart-grid)" />
             <XAxis
               dataKey="tick"
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+              tick={TICK}
               axisLine={false}
               tickLine={false}
               interval="preserveStartEnd"
             />
             <YAxis
               allowDecimals={false}
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+              tick={TICK}
               axisLine={false}
               tickLine={false}
             />
             <Tooltip
+              cursor={{ stroke: "var(--border-strong)", strokeWidth: 1 }}
               contentStyle={{
                 background: "var(--surface)",
-                border: "1px solid var(--glass-border)",
-                borderRadius: "0.5rem",
+                border: "1px solid var(--border-strong)",
+                borderRadius: 0,
                 color: "var(--glass-text)",
                 fontSize: 12,
               }}
@@ -87,13 +96,13 @@ export function WorkspaceTrendChart({
               type="monotone"
               dataKey="count"
               stroke={color}
-              strokeWidth={2}
+              strokeWidth={1.5}
               fill="url(#workspaceTrendFill)"
               dot={false}
             />
           </AreaChart>
         </ResponsiveContainer>
       )}
-    </GlassCard>
+    </section>
   );
 }

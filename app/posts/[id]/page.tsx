@@ -1,16 +1,47 @@
 "use client";
 
+/**
+ * /posts/[id] — the creator's own post detail page (Ripple V2.1 · Signal ·
+ * Grid · Klein).
+ *
+ * WHY THIS IS NOT `components/posts/ReadOnlyPostDetail` (redesign plan unit
+ * 3.7 asked the question; this is the reasoned answer, not a skipped one):
+ * that component is a MODAL, is money-free by construction, and is driven
+ * entirely by a `ViewerPlannerPost` value the caller already holds — it never
+ * fetches. This page is the opposite on all three axes. It is a route, it
+ * fetches `GET /api/posts/[id]` (revenue, CPM, connected accounts, logs) and
+ * polls it on two cadences, and essentially all of it is WRITE surface:
+ * caption/hashtag editing, reschedule, video replacement (upload + Drive),
+ * per-target retry, resubmit-for-review, delete, comments, transcription.
+ * The only genuinely shared shape is "video + caption + script", ~15% of this
+ * file, and ReadOnlyPostDetail's own docblock records that it was deliberately
+ * built money-free BECAUSE the money-coupled viewer was unsafe to reuse
+ * read-only. Folding a mutating, money-bearing page into it would re-introduce
+ * exactly the coupling it exists to avoid. Restyled in place instead.
+ *
+ * V2.1 notes: chrome is Wave-0 primitives (PageHeader / StatCard / Tabs /
+ * EmptyState); surfaces are `surface-card` (flat, hairline, radius 0 — the
+ * shadcn `Card` still carries a drop `shadow`, which the spec kills); status
+ * is TYPOGRAPHIC (7px square dot + micro mono label in the status colour),
+ * never a filled pill; every figure is mono + tabular; framer-motion is gone
+ * (motion is an event, not an ambience) and with it the `animate-pulse`
+ * publishing dot, which was an infinite loop the design-language audit fails.
+ */
+
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { Card } from "@/components/shadcn/card";
-import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { StatCard } from "@/components/ui/StatCard";
+import { Tabs } from "@/components/ui/Tabs";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import { useToast } from "@/lib/toast-context";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
-import { motion } from "framer-motion";
 import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
 import { PostCommentThread } from "@/components/posts/PostCommentThread";
 import { PostTranscriptCard } from "@/components/posts/PostTranscriptCard";
@@ -24,7 +55,6 @@ import { getPlatformPostUrl } from "@/lib/platform-display";
 import {
   isTargetlessIncomplete,
   targetlessIncompleteReason,
-  targetlessIncompletePillClasses,
   TARGETLESS_INCOMPLETE_LABEL,
 } from "@/lib/posts/targetless-status";
 import {
@@ -216,13 +246,98 @@ interface PostData {
   readonly referenceVideoId?: string | null;
 }
 
-// ─── Icons ──────────────────────────────────────────────────────────────────
+// ─── Chrome ─────────────────────────────────────────────────────────────────
 
-const TikTokIcon = ({ className }: { className?: string }) => (
-  <svg className={className} viewBox="0 0 448 512" fill="currentColor">
-    <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
-  </svg>
-);
+/** One framed panel: flat `--surface`, hairline, radius 0. Replaces eight
+ *  hand-rolled `<Card className="p-5">` blocks (shadcn's Card still ships a
+ *  drop shadow, which the V2.1 spec kills outright). */
+function Panel({
+  title,
+  icon: Icon,
+  action,
+  className,
+  bodyClassName,
+  children,
+}: {
+  readonly title?: string;
+  readonly icon?: React.ComponentType<{ className?: string }>;
+  readonly action?: React.ReactNode;
+  readonly className?: string;
+  readonly bodyClassName?: string;
+  readonly children: React.ReactNode;
+}) {
+  return (
+    <section className={`surface-card p-5 ${className ?? ""}`}>
+      {title && (
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <h2 className="flex items-center gap-2 text-heading-3 text-themed">
+            {Icon && <Icon className="h-4 w-4 shrink-0 text-themed-dim" />}
+            {title}
+          </h2>
+          {action}
+        </div>
+      )}
+      <div className={bodyClassName}>{children}</div>
+    </section>
+  );
+}
+
+/**
+ * Status, typographic — a 7px square dot plus a micro mono caps label in the
+ * status colour. The spec is explicit that status is information, never
+ * decoration, so this replaces every filled `Badge` pill on the page (the
+ * shared Badge is still stadium-shaped and spends raw emerald/amber/red).
+ *
+ * Contrast: every colour below is a measured token — success 5.30:1 (Day) /
+ * 10.12:1 (Night), warning 5.43 / 11.34, danger 5.76 / 6.89, Klein 9.80 /
+ * 7.26, muted 6.35 / 8.59. All clear the 4.5:1 body floor on `bg`, and lose
+ * <7% of that on the slightly-lighter Night `raised` these sit on.
+ */
+function statusColorVar(status: string): string {
+  switch (status) {
+    case "PUBLISHED":
+      return "var(--color-success)";
+    case "FAILED":
+    case "REJECTED":
+      return "var(--color-danger)";
+    case "PUBLISHING":
+    case "PARTIALLY_PUBLISHED":
+    case "PENDING_APPROVAL":
+      return "var(--color-warning)";
+    case "SCHEDULED":
+      return "var(--color-primary)";
+    default:
+      return "var(--glass-text-muted)";
+  }
+}
+
+function StatusMark({
+  status,
+  className,
+  title,
+  color = statusColorVar(status),
+}: {
+  readonly status: string;
+  readonly className?: string;
+  readonly title?: string;
+  /** Override for a label that is not a `ScheduledPost.status` value. */
+  readonly color?: string;
+}) {
+  return (
+    <span
+      title={title}
+      className={`inline-flex shrink-0 items-center gap-2 whitespace-nowrap font-mono text-micro uppercase ${className ?? ""}`}
+      style={{ color }}
+    >
+      <i
+        aria-hidden="true"
+        className="h-[7px] w-[7px] shrink-0"
+        style={{ background: color }}
+      />
+      {status}
+    </span>
+  );
+}
 
 function PlatformIcon({ platform, className }: { platform: string; className?: string }) {
   const p = platform.toLowerCase();
@@ -290,22 +405,14 @@ function fmtBytes(bytes: number): string {
   return `${(bytes / 1_000).toFixed(1)} KB`;
 }
 
-function getStatusBadgeVariant(status: string) {
-  switch (status) {
-    case "PUBLISHED": return "success" as const;
-    case "FAILED": return "error" as const;
-    case "REJECTED": return "error" as const;
-    case "SCHEDULED": return "default" as const;
-    case "PUBLISHING": return "warning" as const;
-    default: return "glass" as const;
-  }
-}
-
 function getLogIcon(level: string) {
   switch (level) {
-    case "ERROR": return <XCircle className="w-4 h-4 text-red-400 shrink-0" />;
-    case "WARN": return <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />;
-    default: return <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />;
+    case "ERROR":
+      return <XCircle className="w-4 h-4 shrink-0 text-[var(--color-danger)]" />;
+    case "WARN":
+      return <AlertTriangle className="w-4 h-4 shrink-0 text-[var(--color-warning)]" />;
+    default:
+      return <CheckCircle2 className="w-4 h-4 shrink-0 text-[var(--color-success)]" />;
   }
 }
 
@@ -361,82 +468,67 @@ function InstagramInsightsSection({ postId, hasReel }: InstagramInsightsSectionP
   })();
 
   const fmt = (n: number | null): string => {
-    if (n === null) return "-";
+    if (n === null) return "—";
     if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
     if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
     return n.toLocaleString();
   };
 
   return (
-    <Card className="p-5">
-      <div className="flex items-center gap-2 mb-4">
-        <Instagram className="w-4 h-4 text-blue-400" />
-        <h3 className="text-sm font-semibold text-themed">Instagram Insights</h3>
-      </div>
-
+    <Panel title="Instagram insights" icon={Instagram}>
       {isLoading ? (
         <div className="flex items-center justify-center py-8">
           <RippleLoader variant="inline" />
         </div>
       ) : errorMessage ? (
         <div className="py-6 text-center">
-          <AlertTriangle className="w-5 h-5 text-amber-400 mx-auto mb-2" />
-          <p className="text-sm text-themed-muted">{errorMessage}</p>
+          <AlertTriangle className="mx-auto mb-2 h-5 w-5 text-[var(--color-warning)]" />
+          <p className="text-body text-themed-muted">{errorMessage}</p>
         </div>
       ) : insights === null ? (
         <div className="py-6 text-center">
-          <Clock className="w-5 h-5 text-themed-dim mx-auto mb-2" />
-          <p className="text-sm text-themed-muted">
+          <Clock className="mx-auto mb-2 h-5 w-5 text-themed-dim" />
+          <p className="text-body text-themed-muted">
             Insights are populating. Check back in a few minutes after publishing.
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <InsightStat icon={<Eye className="w-4 h-4" />} label="Reach" value={fmt(insights.reach)} />
-          <InsightStat icon={<TrendingUp className="w-4 h-4" />} label="Views" value={fmt(insights.views)} />
-          <InsightStat icon={<Heart className="w-4 h-4" />} label="Likes" value={fmt(insights.likes)} />
-          <InsightStat icon={<MessageCircle className="w-4 h-4" />} label="Comments" value={fmt(insights.comments)} />
-          <InsightStat icon={<Bookmark className="w-4 h-4" />} label="Saves" value={fmt(insights.saved)} />
-          <InsightStat icon={<Share2 className="w-4 h-4" />} label="Shares" value={fmt(insights.shares)} />
-          <InsightStat
-            icon={<TrendingUp className="w-4 h-4" />}
+        // A divided grid of bare tiles: one frame, 1px rules BOTH ways, rather
+        // than eight nested boxes inside an already-framed panel. `gap-px` over
+        // the hairline fill (not `divide-y`, which in a grid draws a rule above
+        // every cell of the first row too).
+        <div className="grid grid-cols-2 gap-px border border-[var(--hairline)] bg-[var(--hairline)] sm:grid-cols-4">
+          <StatCard bare className="bg-[var(--surface)]" layout="row" icon={Eye} label="Reach" value={fmt(insights.reach)} />
+          <StatCard bare className="bg-[var(--surface)]" layout="row" icon={TrendingUp} label="Views" value={fmt(insights.views)} />
+          <StatCard bare className="bg-[var(--surface)]" layout="row" icon={Heart} label="Likes" value={fmt(insights.likes)} />
+          <StatCard bare className="bg-[var(--surface)]" layout="row" icon={MessageCircle} label="Comments" value={fmt(insights.comments)} />
+          <StatCard bare className="bg-[var(--surface)]" layout="row" icon={Bookmark} label="Saves" value={fmt(insights.saved)} />
+          <StatCard bare className="bg-[var(--surface)]" layout="row" icon={Share2} label="Shares" value={fmt(insights.shares)} />
+          <StatCard
+            bare
+            className="bg-[var(--surface)]"
+            layout="row"
+            icon={TrendingUp}
             label="Engagement"
-            value={engagementRate !== null ? `${engagementRate.toFixed(1)}%` : "-"}
+            value={engagementRate !== null ? `${engagementRate.toFixed(1)}%` : "—"}
           />
           {hasReel && (
-            <InsightStat
-              icon={<Timer className="w-4 h-4" />}
-              label="Avg Watch"
+            <StatCard
+              bare
+              className="bg-[var(--surface)]"
+              layout="row"
+              icon={Timer}
+              label="Avg watch"
               value={
                 insights.avgWatchTimeMs !== null
                   ? `${(insights.avgWatchTimeMs / 1000).toFixed(1)}s`
-                  : "-"
+                  : "—"
               }
             />
           )}
         </div>
       )}
-    </Card>
-  );
-}
-
-function InsightStat({
-  icon,
-  label,
-  value,
-}: {
-  readonly icon: React.ReactNode;
-  readonly label: string;
-  readonly value: string;
-}) {
-  return (
-    <div className="surface-secondary border border-themed rounded-xl p-3">
-      <div className="flex items-center gap-1.5 text-themed-dim mb-1">
-        {icon}
-        <span className="text-[10px] font-medium uppercase tracking-wider">{label}</span>
-      </div>
-      <p className="text-lg font-semibold text-themed tabular-nums">{value}</p>
-    </div>
+    </Panel>
   );
 }
 
@@ -890,60 +982,64 @@ export default function PostDetailPage() {
   const targetlessIncomplete = isTargetlessIncomplete(targetlessStatusArgs);
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      {/* Back + Header */}
-      <div className="flex items-center justify-between">
-        <button
-          onClick={() => router.back()}
-          className="flex items-center gap-2 text-themed-muted hover:text-themed transition-colors"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span className="text-sm">Back</span>
-        </button>
-        <div className="flex items-center gap-2">
-          {targetlessIncomplete ? (
-            // Task #129 — actionable "why" + "fix", visible without a hover.
-            <span
-              className={targetlessIncompletePillClasses("md")}
-              title={targetlessIncompleteReason(targetlessStatusArgs)}
-            >
-              <AlertTriangle className="w-3 h-3" aria-hidden="true" />
-              {TARGETLESS_INCOMPLETE_LABEL}
-            </span>
-          ) : (
-            <Badge variant={getStatusBadgeVariant(post.status)}>
-              {post.status}
-            </Badge>
-          )}
-          <button
-            disabled={isDeleting}
-            onClick={async () => {
-              if (!confirm("Are you sure you want to delete this post? This will remove the video and all data permanently.")) return;
-              setIsDeleting(true);
-              try {
-                const res = await fetch(`/api/posts/${post.id}`, { method: "DELETE" });
-                const data = await res.json();
-                if (res.ok) {
-                  deletedRef.current = true;
-                  toast.success("Post deleted");
-                  router.replace("/posts/create");
-                  router.refresh();
-                } else {
-                  toast.error(data.error || "Failed to delete");
+    <div className="mx-auto max-w-4xl space-y-6">
+      {/* Back link sits ABOVE the header — PageHeader owns the title row only. */}
+      <button
+        onClick={() => router.back()}
+        className="inline-flex items-center gap-2 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:text-themed"
+      >
+        <ArrowLeft className="h-4 w-4" />
+        Back
+      </button>
+
+      {/* No `description`: the schedule/created line already lives in the
+          caption card below, next to the control that changes it. */}
+      <PageHeader
+        title="Post"
+        actions={
+          <>
+            {targetlessIncomplete ? (
+              // Task #129 — actionable "why" + "fix", visible without a hover.
+              <StatusMark
+                status={TARGETLESS_INCOMPLETE_LABEL}
+                color="var(--color-danger)"
+                title={targetlessIncompleteReason(targetlessStatusArgs)}
+              />
+            ) : (
+              <StatusMark status={post.status} />
+            )}
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={isDeleting}
+              className="text-[var(--color-danger)] hover:text-[var(--color-danger)]"
+              onClick={async () => {
+                if (!confirm("Are you sure you want to delete this post? This will remove the video and all data permanently.")) return;
+                setIsDeleting(true);
+                try {
+                  const res = await fetch(`/api/posts/${post.id}`, { method: "DELETE" });
+                  const data = await res.json();
+                  if (res.ok) {
+                    deletedRef.current = true;
+                    toast.success("Post deleted");
+                    router.replace("/posts/create");
+                    router.refresh();
+                  } else {
+                    toast.error(data.error || "Failed to delete");
+                  }
+                } catch {
+                  toast.error("Failed to delete post");
+                } finally {
+                  setIsDeleting(false);
                 }
-              } catch {
-                toast.error("Failed to delete post");
-              } finally {
-                setIsDeleting(false);
-              }
-            }}
-            className="flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-red-400 hover:text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 rounded-lg transition-all"
-          >
-            <Trash2 className="w-3 h-3" />
-            {isDeleting ? "Deleting..." : "Delete"}
-          </button>
-        </div>
-      </div>
+              }}
+            >
+              <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+              {isDeleting ? "Deleting…" : "Delete"}
+            </Button>
+          </>
+        }
+      />
 
       {/* ─── Review outcome: decision + feedback + the way forward ──────────
           ABOVE THE FOLD, and the position is the fix.
@@ -972,8 +1068,10 @@ export default function PostDetailPage() {
       {/* ─── Top section: Video + Info ─────────────────────────────────────── */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Video preview */}
-        <Card className="p-0 overflow-hidden md:col-span-1">
-          <div className="aspect-[9/16] bg-black/20 dark:bg-white/5 relative">
+        <div className="surface-card overflow-hidden p-0 md:col-span-1">
+          {/* The video well is an instrument screen — the display fill, the
+              same in both themes. */}
+          <div className="relative aspect-[9/16] bg-[var(--loud)]">
             {post.videoUrl ? (
               <video
                 src={post.videoUrl}
@@ -1006,194 +1104,186 @@ export default function PostDetailPage() {
               return thumbUrl ? (
                 <img src={thumbUrl} alt="Video thumbnail" className="w-full h-full object-cover" />
               ) : (
-                <div className="flex items-center justify-center h-full">
-                  <Video className="w-12 h-12 text-themed-dim" />
+                <div className="flex h-full items-center justify-center">
+                  <Video className="h-12 w-12 text-[var(--loud-muted)]" />
                 </div>
               );
             })()}
           </div>
           {post.video && (
-            <div className="p-3 border-t border-themed">
-              <p className="text-xs text-themed-dim truncate">{post.video.filename}</p>
-              <p className="text-[10px] text-themed-dim mt-0.5">
+            <div className="border-t border-[var(--hairline)] p-3">
+              <p className="truncate font-mono text-mono-data text-themed-muted">
+                {post.video.filename}
+              </p>
+              <p className="mt-1 font-mono text-micro uppercase text-themed-dim">
                 {fmtBytes(Number(post.video.sizeBytes))} · {post.video.mimeType}
               </p>
             </div>
           )}
           {canReplaceVideo && (
-            <div className="p-3 border-t border-themed">
+            <div className="border-t border-[var(--hairline)] p-3">
               <button
                 onClick={() => setShowReplace(!showReplace)}
-                className="w-full flex items-center justify-center gap-2 text-xs text-blue-500 hover:text-blue-400 transition-colors py-1.5"
+                className="flex w-full items-center justify-center gap-2 py-1.5 text-body-sm font-medium text-[var(--color-primary)] transition-opacity duration-state ease-state hover:opacity-80"
               >
-                <Upload className="w-3.5 h-3.5" />
+                <Upload className="h-3.5 w-3.5" />
                 Replace Video
               </button>
             </div>
           )}
-        </Card>
+        </div>
 
         {/* Post info */}
         <div className="md:col-span-2 space-y-4">
           {/* Caption & Script */}
-          <Card className="p-5">
-            <div className="space-y-3">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex-1">
-                  <div className="flex items-center justify-between mb-1.5">
-                    <p className="text-xs font-medium text-themed-muted uppercase tracking-wider">Caption</p>
-                    {canEdit && !isEditingCaption && (
-                      <button
-                        onClick={() => {
-                          setEditCaption(post.description ?? "");
-                          setEditHashtags(post.hashtags ?? "");
-                          setIsEditingCaption(true);
-                        }}
-                        className="flex items-center gap-1 text-xs text-themed-dim hover:text-blue-500 transition-colors"
-                      >
-                        <Pencil className="w-3 h-3" />
-                        Edit
-                      </button>
-                    )}
-                  </div>
-                  {isEditingCaption ? (
-                    <div className="space-y-3">
-                      <textarea
-                        value={editCaption}
-                        onChange={(e) => setEditCaption(e.target.value)}
-                        rows={3}
-                        className="w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
-                        placeholder="Write your caption..."
-                      />
-                      <input
-                        type="text"
-                        value={editHashtags}
-                        onChange={(e) => setEditHashtags(e.target.value)}
-                        className="w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-sm text-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                        placeholder="#hashtags #here"
-                      />
-                      <div className="flex items-center gap-2">
-                        <Button size="sm" variant="primary" onClick={handleSaveCaption} isLoading={isSavingCaption}>
-                          <Save className="w-3 h-3 mr-1" />
-                          Save
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={() => setIsEditingCaption(false)}>
-                          <X className="w-3 h-3 mr-1" />
-                          Cancel
-                        </Button>
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <p className="text-themed leading-relaxed">
-                        {post.description || <span className="text-themed-dim italic">No caption</span>}
-                      </p>
-                      {post.hashtags && (
-                        <p className="mt-2 text-sm text-blue-500">{post.hashtags}</p>
-                      )}
-                    </>
-                  )}
-                  {post.firstComment && (
-                    <div className="mt-3 p-2.5 rounded-lg surface-secondary border border-themed">
-                      <p className="text-xs text-themed-dim mb-1">First Comment</p>
-                      <p className="text-sm text-themed-muted">{post.firstComment}</p>
-                    </div>
-                  )}
-                  {post.script && (
-                    <div className="mt-3 p-2.5 rounded-lg surface-secondary border border-themed">
-                      <p className="text-xs font-medium text-themed-muted uppercase tracking-wider mb-1.5">Script</p>
-                      <p className="text-sm text-themed leading-relaxed whitespace-pre-wrap">{post.script}</p>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Time info */}
-              <div className="flex flex-wrap items-center gap-4 pt-3 border-t border-themed">
-                <div className="flex items-center gap-2 text-sm text-themed-muted">
-                  <CalendarDays className="w-4 h-4 text-blue-500" />
-                  <span>Scheduled: {format(new Date(post.scheduledAt), "MMM d, yyyy · h:mm a")}</span>
-                </div>
-                <div className="flex items-center gap-2 text-sm text-themed-muted">
-                  <Clock className="w-4 h-4 text-themed-dim" />
-                  <span>Created: {timeAgo(post.createdAt)}</span>
-                </div>
-                {canReschedule && (
+          <section className="surface-card space-y-3 p-5">
+            <div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <p className="font-mono text-micro uppercase text-themed-muted">Caption</p>
+                {canEdit && !isEditingCaption && (
                   <button
                     onClick={() => {
-                      setRescheduleDate(format(new Date(post.scheduledAt), "yyyy-MM-dd'T'HH:mm"));
-                      setShowReschedule(!showReschedule);
+                      setEditCaption(post.description ?? "");
+                      setEditHashtags(post.hashtags ?? "");
+                      setIsEditingCaption(true);
                     }}
-                    className="flex items-center gap-1.5 text-xs text-blue-500 hover:text-blue-400 transition-colors ml-auto"
+                    className="flex items-center gap-1 text-body-sm text-themed-dim transition-colors duration-state ease-state hover:text-[var(--color-primary)]"
                   >
-                    <CalendarDays className="w-3.5 h-3.5" />
-                    {post.status === "FAILED" ? "Reschedule" : "Change Time"}
+                    <Pencil className="h-3 w-3" />
+                    Edit
                   </button>
                 )}
               </div>
-
-              {/* Reschedule panel */}
-              {showReschedule && canReschedule && (
-                <div className="flex items-center gap-3 pt-3 border-t border-themed">
-                  <DateTimePicker
-                    value={rescheduleDate}
-                    onChange={(v) => setRescheduleDate(v)}
-                    min={format(new Date(), "yyyy-MM-dd'T'HH:mm")}
-                    size="sm"
-                    className="flex-1"
+              {isEditingCaption ? (
+                <div className="space-y-3">
+                  <textarea
+                    value={editCaption}
+                    onChange={(e) => setEditCaption(e.target.value)}
+                    rows={3}
+                    className="glass-input w-full resize-none px-4 py-2.5 text-body focus:outline-none"
+                    placeholder="Write your caption..."
                   />
-                  <Button
-                    size="sm"
-                    onClick={handleReschedule}
-                    isLoading={isRescheduling}
-                    disabled={!rescheduleDate}
-                  >
-                    {post.status === "FAILED" ? "Reschedule" : "Update"}
-                  </Button>
-                  <button
-                    onClick={() => setShowReschedule(false)}
-                    className="text-xs text-themed-dim hover:text-themed transition-colors"
-                  >
-                    Cancel
-                  </button>
+                  <input
+                    type="text"
+                    value={editHashtags}
+                    onChange={(e) => setEditHashtags(e.target.value)}
+                    className="glass-input w-full px-4 py-2.5 font-mono text-body-sm focus:outline-none"
+                    placeholder="#hashtags #here"
+                  />
+                  <div className="flex items-center gap-2">
+                    <Button size="sm" variant="primary" onClick={handleSaveCaption} isLoading={isSavingCaption}>
+                      <Save className="mr-1 h-3 w-3" />
+                      Save
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setIsEditingCaption(false)}>
+                      <X className="mr-1 h-3 w-3" />
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <p className="text-body text-themed">
+                    {post.description || <span className="italic text-themed-dim">No caption</span>}
+                  </p>
+                  {post.hashtags && (
+                    // Handles, tags and tokens are the data voice, not links —
+                    // Klein is reserved for action, selection, focus and links.
+                    <p className="mt-2 font-mono text-mono-data text-themed-muted">{post.hashtags}</p>
+                  )}
+                </>
+              )}
+              {post.firstComment && (
+                <div className="surface-secondary mt-3 border border-[var(--hairline)] p-2.5">
+                  <p className="mb-1 font-mono text-micro uppercase text-themed-dim">First comment</p>
+                  <p className="text-body-sm text-themed-muted">{post.firstComment}</p>
                 </div>
               )}
-
-              {/* Campaign */}
-              {post.campaign && (
-                <div className="flex items-center gap-2 pt-2">
-                  <div
-                    className="w-3 h-3 rounded-full"
-                    style={{ backgroundColor: post.campaign.color }}
-                  />
-                  <Link
-                    href={`/campaigns/${post.campaign.id}`}
-                    className="text-sm text-themed-muted hover:text-themed transition-colors"
-                  >
-                    {post.campaign.name}
-                  </Link>
+              {post.script && (
+                <div className="surface-secondary mt-3 border border-[var(--hairline)] p-2.5">
+                  <p className="mb-1.5 font-mono text-micro uppercase text-themed-muted">Script</p>
+                  <p className="whitespace-pre-wrap text-body-sm text-themed">{post.script}</p>
                 </div>
               )}
             </div>
-          </Card>
 
-          {/* Stats overview */}
-          <div className="grid grid-cols-3 gap-3">
-            <Card className="p-4 text-center">
-              <Eye className="w-5 h-5 mx-auto mb-1.5 text-blue-500" />
-              <p className="text-2xl font-bold text-themed">{fmtNumber(post.totalViews)}</p>
-              <p className="text-xs text-themed-dim mt-0.5">Views</p>
-            </Card>
-            <Card className="p-4 text-center">
-              <Heart className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
-              <p className="text-2xl font-bold text-themed">{fmtNumber(totalLikes)}</p>
-              <p className="text-xs text-themed-dim mt-0.5">Likes</p>
-            </Card>
-            <Card className="p-4 text-center">
-              <MessageCircle className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
-              <p className="text-2xl font-bold text-themed">{fmtNumber(totalComments)}</p>
-              <p className="text-xs text-themed-dim mt-0.5">Comments</p>
-            </Card>
+            {/* Time info */}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[var(--hairline)] pt-3">
+              <div className="flex items-center gap-2 text-themed-muted">
+                <CalendarDays className="h-4 w-4 shrink-0 text-themed-dim" />
+                <span className="font-mono text-mono-data">
+                  Scheduled {format(new Date(post.scheduledAt), "MMM d, yyyy · h:mm a")}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 text-themed-muted">
+                <Clock className="h-4 w-4 shrink-0 text-themed-dim" />
+                <span className="font-mono text-mono-data">Created {timeAgo(post.createdAt)}</span>
+              </div>
+              {canReschedule && (
+                <button
+                  onClick={() => {
+                    setRescheduleDate(format(new Date(post.scheduledAt), "yyyy-MM-dd'T'HH:mm"));
+                    setShowReschedule(!showReschedule);
+                  }}
+                  className="ml-auto flex items-center gap-1.5 text-body-sm font-medium text-[var(--color-primary)] transition-opacity duration-state ease-state hover:opacity-80"
+                >
+                  <CalendarDays className="h-3.5 w-3.5" />
+                  {post.status === "FAILED" ? "Reschedule" : "Change Time"}
+                </button>
+              )}
+            </div>
+
+            {/* Reschedule panel */}
+            {showReschedule && canReschedule && (
+              <div className="flex items-center gap-3 border-t border-[var(--hairline)] pt-3">
+                <DateTimePicker
+                  value={rescheduleDate}
+                  onChange={(v) => setRescheduleDate(v)}
+                  min={format(new Date(), "yyyy-MM-dd'T'HH:mm")}
+                  size="sm"
+                  className="flex-1"
+                />
+                <Button
+                  size="sm"
+                  onClick={handleReschedule}
+                  isLoading={isRescheduling}
+                  disabled={!rescheduleDate}
+                >
+                  {post.status === "FAILED" ? "Reschedule" : "Update"}
+                </Button>
+                <button
+                  onClick={() => setShowReschedule(false)}
+                  className="text-body-sm text-themed-dim transition-colors duration-state ease-state hover:text-themed"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+
+            {/* Campaign */}
+            {post.campaign && (
+              <div className="flex items-center gap-2 pt-2">
+                {/* rounded-full is a SHAPE here (a colour dot), not an edge step. */}
+                <span
+                  aria-hidden="true"
+                  className="h-2.5 w-2.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: post.campaign.color }}
+                />
+                <Link
+                  href={`/campaigns/${post.campaign.id}`}
+                  className="text-body-sm text-themed-muted transition-colors duration-state ease-state hover:text-themed"
+                >
+                  {post.campaign.name}
+                </Link>
+              </div>
+            )}
+          </section>
+
+          {/* Stats overview — one framed strip, hairline-divided. */}
+          <div className="grid grid-cols-3 divide-x divide-[var(--hairline)] border border-[var(--hairline)] bg-[var(--surface)]">
+            <StatCard bare icon={Eye} label="Views" value={fmtNumber(post.totalViews)} />
+            <StatCard bare icon={Heart} label="Likes" value={fmtNumber(totalLikes)} />
+            <StatCard bare icon={MessageCircle} label="Comments" value={fmtNumber(totalComments)} />
           </div>
         </div>
       </div>
@@ -1214,155 +1304,142 @@ export default function PostDetailPage() {
 
       {/* ─── Video replacement panel ──────────────────────────────────────── */}
       {showReplace && canReplaceVideo && (
-        <motion.div
-          initial={{ opacity: 0, height: 0 }}
-          animate={{ opacity: 1, height: "auto" }}
-          exit={{ opacity: 0, height: 0 }}
+        <Panel
+          title="Replace video"
+          icon={Upload}
+          action={
+            <Tabs
+              variant="segmented"
+              label="Replacement source"
+              value={replaceMode}
+              onChange={(m) => setReplaceMode(m)}
+              items={[
+                { id: "upload" as const, label: "File upload" },
+                { id: "drive" as const, label: "Google Drive" },
+              ]}
+            />
+          }
         >
-          <Card className="p-5">
-            <h3 className="text-sm font-semibold text-themed mb-4">Replace Video</h3>
-
-            {/* Mode tabs */}
-            <div className="flex gap-2 mb-4">
-              <button
-                onClick={() => setReplaceMode("upload")}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                  replaceMode === "upload"
-                    ? "bg-blue-600/20 text-blue-500 border border-blue-600/30"
-                    : "text-themed-muted hover:text-themed"
-                }`}
-              >
-                <Upload className="w-3.5 h-3.5" />
-                File Upload
-              </button>
-              <button
-                onClick={() => setReplaceMode("drive")}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                  replaceMode === "drive"
-                    ? "bg-blue-600/20 text-blue-500 border border-blue-600/30"
-                    : "text-themed-muted hover:text-themed"
-                }`}
-              >
-                <Link2 className="w-3.5 h-3.5" />
-                Google Drive
-              </button>
-            </div>
-
-            {replaceMode === "upload" ? (
-              <div>
-                <label className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-themed rounded-xl cursor-pointer hover:border-blue-600/50 transition-colors">
-                  <Upload className="w-8 h-8 text-themed-dim mb-2" />
-                  <span className="text-sm text-themed-muted">Click to select video</span>
-                  <span className="text-xs text-themed-dim mt-1">MP4, MOV, AVI, WebM (max 500 MB)</span>
-                  <input
-                    type="file"
-                    className="hidden"
-                    accept="video/mp4,video/quicktime,video/x-msvideo,video/webm"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) handleFileUpload(file);
-                    }}
-                    disabled={isReplacing}
-                  />
-                </label>
-                {/* Shown for the whole upload, not only once progress > 0 —
-                    the cancel affordance has to exist from the first moment,
-                    which is exactly when a user realises the file is huge. */}
-                {isReplacing && (
-                  <div className="mt-3">
-                    <div className="flex items-center justify-between text-xs text-themed-dim mb-1">
-                      <span>Uploading...</span>
-                      <div className="flex items-center gap-2">
-                        <span>{uploadProgress}%</span>
-                        <button
-                          type="button"
-                          onClick={() => uploadAbortRef.current?.abort()}
-                          aria-label="Cancel upload"
-                          className="rounded-full p-1 text-themed-dim hover:text-themed transition-colors"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                    <div className="w-full h-2 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-[var(--color-primary)] transition-all duration-300"
-                        style={{ width: `${uploadProgress}%` }}
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="flex gap-2">
+          {replaceMode === "upload" ? (
+            <div>
+              <label className="flex h-32 w-full cursor-pointer flex-col items-center justify-center border border-dashed border-[var(--border-strong)] transition-colors duration-state ease-state hover:border-[var(--color-primary)]">
+                <Upload className="mb-2 h-8 w-8 text-themed-dim" />
+                <span className="text-body text-themed-muted">Click to select video</span>
+                <span className="mt-1 font-mono text-micro uppercase text-themed-dim">
+                  MP4, MOV, AVI, WebM · max 500 MB
+                </span>
                 <input
-                  type="url"
-                  value={driveUrl}
-                  onChange={(e) => setDriveUrl(e.target.value)}
-                  placeholder="https://drive.google.com/file/d/..."
-                  className="flex-1 px-3 py-2 rounded-lg bg-black/5 dark:bg-white/5 border border-themed text-themed text-sm placeholder:text-themed-dim focus:outline-none focus:border-blue-600/50"
+                  type="file"
+                  className="hidden"
+                  accept="video/mp4,video/quicktime,video/x-msvideo,video/webm"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) handleFileUpload(file);
+                  }}
                   disabled={isReplacing}
                 />
-                <Button
-                  size="sm"
-                  onClick={handleDriveReplace}
-                  isLoading={isReplacing}
-                  disabled={!driveUrl.trim()}
-                >
-                  Replace
-                </Button>
-              </div>
-            )}
-          </Card>
-        </motion.div>
+              </label>
+              {/* Shown for the whole upload, not only once progress > 0 —
+                  the cancel affordance has to exist from the first moment,
+                  which is exactly when a user realises the file is huge. */}
+              {isReplacing && (
+                <div className="mt-3">
+                  <div className="mb-1 flex items-center justify-between font-mono text-micro uppercase text-themed-muted">
+                    <span className="inline-flex items-center gap-2">
+                      <RippleLoader
+                        variant="inline"
+                        hideLabel
+                        color="current"
+                        label="Uploading"
+                        size={12}
+                      />
+                      Uploading
+                    </span>
+                    <span className="flex items-center gap-2">
+                      <span className="tabular-nums">{uploadProgress}%</span>
+                      <button
+                        type="button"
+                        onClick={() => uploadAbortRef.current?.abort()}
+                        aria-label="Cancel upload"
+                        className="p-1 text-themed-dim transition-colors duration-state ease-state hover:text-themed"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden bg-[var(--surface-hover)]">
+                    <div
+                      className="h-full bg-[var(--color-primary)] transition-[width] duration-state ease-state"
+                      style={{ width: `${uploadProgress}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex gap-2">
+              <input
+                type="url"
+                value={driveUrl}
+                onChange={(e) => setDriveUrl(e.target.value)}
+                placeholder="https://drive.google.com/file/d/..."
+                className="glass-input h-9 flex-1 px-3 font-mono text-body-sm focus:outline-none"
+                disabled={isReplacing}
+              />
+              <Button
+                size="sm"
+                onClick={handleDriveReplace}
+                isLoading={isReplacing}
+                disabled={!driveUrl.trim()}
+              >
+                Replace
+              </Button>
+            </div>
+          )}
+        </Panel>
       )}
 
       {/* ─── Revenue card ─────────────────────────────────────────────────── */}
       {post.revenue && post.revenue.total > 0 && (
-        <Card className="p-5">
-          <div className="flex items-center gap-2 mb-4">
-            <DollarSign className="w-5 h-5 text-emerald-400" />
-            <h3 className="text-sm font-semibold text-themed">Estimated Revenue</h3>
-          </div>
+        <Panel title="Estimated revenue" icon={DollarSign}>
           {/* CPM column renders only when the deal has a CPM component, so
               Base + Bonus (+ CPM) always sum to the Total shown. */}
           <div
-            className={`grid gap-4 ${
+            className={`grid divide-x divide-[var(--hairline)] border border-[var(--hairline)] ${
               (post.revenue.cpm ?? 0) > 0 ? "grid-cols-4" : "grid-cols-3"
             }`}
           >
-            <div>
-              <p className="text-xs text-themed-dim">Base Payment</p>
-              <p className="text-lg font-bold text-themed">{fmtMoney(post.revenue.base)}</p>
-            </div>
-            <div>
-              <p className="text-xs text-themed-dim">View Bonus</p>
-              <p className="text-lg font-bold text-emerald-400">{fmtMoney(post.revenue.bonus)}</p>
-            </div>
+            <StatCard bare label="Base payment" value={fmtMoney(post.revenue.base)} />
+            <StatCard bare label="View bonus" value={fmtMoney(post.revenue.bonus)} />
             {(post.revenue.cpm ?? 0) > 0 && (
-              <div>
-                <p className="text-xs text-themed-dim">CPM</p>
-                <p className="text-lg font-bold text-emerald-400">
-                  {fmtMoney(post.revenue.cpm ?? 0)}
-                </p>
-              </div>
+              <StatCard bare label="CPM" value={fmtMoney(post.revenue.cpm ?? 0)} />
             )}
-            <div>
-              <p className="text-xs text-themed-dim">Total</p>
-              <p className="text-2xl font-bold text-emerald-500 dark:text-emerald-400">
-                {fmtMoney(post.revenue.total)}
-              </p>
-            </div>
+            <StatCard
+              bare
+              label="Total"
+              value={
+                <span className="text-[var(--color-success)]">{fmtMoney(post.revenue.total)}</span>
+              }
+            />
           </div>
-        </Card>
+        </Panel>
       )}
 
       {/* ─── Publishing progress bar ─────────────────────────────────────── */}
       {post.status === "PUBLISHING" && (
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-            <h3 className="text-sm font-semibold text-themed">Publishing in progress...</h3>
+        <Panel>
+          <div className="mb-3 flex items-center gap-2.5">
+            {/* Was an `animate-pulse` dot — an infinite loop the design-language
+                audit fails. RippleLoader is the one sanctioned waiting mark and
+                it already honours prefers-reduced-motion. */}
+            <RippleLoader
+              variant="inline"
+              hideLabel
+              color="current"
+              label="Publishing"
+              size={14}
+            />
+            <h2 className="text-heading-3 text-themed">Publishing in progress</h2>
           </div>
           {(() => {
             const total = post.targets.length;
@@ -1372,25 +1449,23 @@ export default function PostDetailPage() {
             const pct = total > 0 ? Math.round((done / total) * 100) : 0;
             return (
               <div>
-                <div className="flex justify-between text-xs text-themed-muted mb-1.5">
+                <div className="mb-1.5 flex justify-between font-mono text-micro uppercase text-themed-muted">
                   <span>{done} of {total} targets complete</span>
-                  <span>{pct}%</span>
+                  <span className="tabular-nums">{pct}%</span>
                 </div>
-                <div className="w-full h-2.5 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
-                  <motion.div
-                    className="h-full bg-[var(--color-primary)] rounded-full"
-                    initial={false}
-                    animate={{ width: `${pct}%` }}
-                    transition={{ duration: 0.6, ease: "easeOut" }}
+                <div className="h-1.5 w-full overflow-hidden bg-[var(--surface-hover)]">
+                  <div
+                    className="h-full bg-[var(--color-primary)] transition-[width] duration-reveal ease-state"
+                    style={{ width: `${pct}%` }}
                   />
                 </div>
-                <p className="text-xs text-themed-dim mt-2">
+                <p className="mt-2 text-body-sm text-themed-dim">
                   Updating live. You can leave this page and come back anytime.
                 </p>
               </div>
             );
           })()}
-        </Card>
+        </Panel>
       )}
 
       {/* Reflect CURRENT state, not log history: once the post is fully
@@ -1404,9 +1479,19 @@ export default function PostDetailPage() {
       )}
 
       {/* ─── Platform breakdown ───────────────────────────────────────────── */}
-      <Card className="p-5">
-        <h3 className="text-sm font-semibold text-themed mb-4">Platform Performance</h3>
-        <div className="space-y-3">
+      {post.targets.length === 0 ? (
+        // A post with zero targets can never publish (the worker's
+        // `targets.length > 0` precondition) — the same defect the status mark
+        // above flags. Say so where the platforms would have been, and point at
+        // the fix rather than rendering an empty frame.
+        <EmptyState
+          icon={Link2}
+          title="No platforms yet"
+          description="This post has no destination accounts, so it can't publish. Connect an account and add it to the post."
+          action={{ label: "Go to Accounts", href: ACCOUNTS_SURFACE_PATH }}
+        />
+      ) : (
+        <Panel title="Platform performance" bodyClassName="space-y-3">
           {post.targets.map((target) => {
             const views = target.metrics?.viewCount ?? target.viewCount ?? 0;
             const likes = target.metrics?.likeCount ?? 0;
@@ -1420,7 +1505,7 @@ export default function PostDetailPage() {
                 // clipping the Retry button and pushing the view/like counts
                 // off the card edge, excess items reflow onto a second line.
                 // Desktop stays single-row because everything still fits.
-                className="flex flex-wrap items-center gap-x-4 gap-y-2 p-4 rounded-xl surface-secondary border border-themed"
+                className="surface-secondary flex flex-wrap items-center gap-x-4 gap-y-2 border border-[var(--hairline)] p-4"
               >
                 {/* Platform icon + username. min-w-0 on mobile lets this
                     block (and the truncating handle inside it) shrink below
@@ -1430,22 +1515,6 @@ export default function PostDetailPage() {
                 <div className="flex items-center gap-2.5 min-w-0 sm:min-w-[160px]">
                   {(() => {
                     const platform = target.connectedAccount.platform.toUpperCase();
-                    const containerClass =
-                      platform === "INSTAGRAM"
-                        ? "bg-blue-500/10 border border-blue-500/20"
-                        : platform === "YOUTUBE"
-                          ? "bg-red-500/10 border border-red-500/20"
-                          : platform === "FACEBOOK"
-                            ? "bg-[var(--chart-facebook)]/10 border border-[var(--chart-facebook)]/20"
-                            : "bg-white/10 border border-white/20";
-                    const iconClass =
-                      platform === "INSTAGRAM"
-                        ? "text-blue-400"
-                        : platform === "YOUTUBE"
-                          ? "text-red-500"
-                          : platform === "FACEBOOK"
-                            ? "text-[var(--chart-facebook)]"
-                            : "text-themed-muted";
                     // Click-through to the live post — shared URL builder
                     // (lib/platform-display) covers IG / TikTok / YT / FB.
                     // Only PUBLISHED targets with a platformPostId link out;
@@ -1463,10 +1532,14 @@ export default function PostDetailPage() {
                         : null;
                     return (
                       <>
-                        <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${containerClass}`}>
+                        {/* Neutral plate in every theme, for every platform:
+                            identity is carried by the GLYPH (structure), not by
+                            four hand-mixed brand tints (decoration) — and it
+                            retires the last `bg-white/10`, invisible on Day. */}
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center border border-[var(--hairline)] bg-[var(--surface)]">
                           <PlatformIcon
                             platform={target.connectedAccount.platform}
-                            className={`w-4 h-4 ${iconClass}`}
+                            className="h-4 w-4 text-themed-muted"
                           />
                         </div>
                         <div className="min-w-0">
@@ -1475,17 +1548,17 @@ export default function PostDetailPage() {
                               href={postUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="text-sm font-medium text-themed hover:text-blue-500 transition-colors inline-flex items-center gap-1 min-w-0 max-w-full"
+                              className="inline-flex min-w-0 max-w-full items-center gap-1 font-mono text-mono-data text-themed transition-colors duration-state ease-state hover:text-[var(--color-primary)]"
                             >
                               <span className="truncate">@{target.connectedAccount.username}</span>
-                              <ExternalLink className="w-3 h-3 opacity-70 shrink-0" />
+                              <ExternalLink className="h-3 w-3 shrink-0 opacity-70" />
                             </a>
                           ) : (
-                            <p className="text-sm font-medium text-themed truncate">
+                            <p className="truncate font-mono text-mono-data text-themed">
                               @{target.connectedAccount.username}
                             </p>
                           )}
-                          <p className="text-[10px] text-themed-dim capitalize truncate">
+                          <p className="truncate font-mono text-micro uppercase text-themed-dim">
                             {target.connectedAccount.platform.toLowerCase()}
                           </p>
                         </div>
@@ -1494,10 +1567,8 @@ export default function PostDetailPage() {
                   })()}
                 </div>
 
-                {/* Per-target status badge */}
-                <Badge variant={getStatusBadgeVariant(target.status)} className="shrink-0">
-                  {target.status}
-                </Badge>
+                {/* Per-target status — typographic, never a filled pill. */}
+                <StatusMark status={target.status} />
 
                 {/* A FAILED target with a scheduled cap auto-retry (TikTok's
                     daily limit) shows the next attempt time INSTEAD of a manual
@@ -1509,10 +1580,10 @@ export default function PostDetailPage() {
                   (target.autoRetryAt &&
                   new Date(target.autoRetryAt).getTime() > Date.now() ? (
                     <span
-                      className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-600 dark:text-amber-400 shrink-0"
+                      className="inline-flex shrink-0 items-center gap-1.5 font-mono text-micro uppercase text-[var(--color-warning)]"
                       title="TikTok hit its daily posting limit — we'll retry automatically when it resets. No action needed."
                     >
-                      <Clock className="w-3.5 h-3.5" />
+                      <Clock className="h-3.5 w-3.5" />
                       Auto-retry {format(new Date(target.autoRetryAt), "MMM d, h:mm a")}
                     </span>
                   ) : (
@@ -1535,24 +1606,24 @@ export default function PostDetailPage() {
                 {/* Metrics — flex-wrap lets views/likes/comments break onto
                     their own line rather than overflow the card; ml-auto
                     (desktop only) keeps them flush right exactly as before. */}
-                <div className="flex items-center flex-wrap gap-3 sm:gap-5 sm:ml-auto">
-                  <div className="flex items-center gap-1 text-sm text-themed-muted">
-                    <Eye className="w-3.5 h-3.5 text-blue-500" />
-                    <span>{fmtNumber(views)}</span>
-                  </div>
-                  <div className="flex items-center gap-1 text-sm text-themed-muted">
-                    <Heart className="w-3.5 h-3.5 text-blue-400" />
-                    <span>{fmtNumber(likes)}</span>
-                  </div>
-                  <div className="flex items-center gap-1 text-sm text-themed-muted">
-                    <MessageCircle className="w-3.5 h-3.5 text-blue-400" />
-                    <span>{fmtNumber(comments)}</span>
-                  </div>
+                <div className="flex flex-wrap items-center gap-3 font-mono text-mono-data tabular-nums text-themed-muted sm:ml-auto sm:gap-5">
+                  <span className="flex items-center gap-1.5">
+                    <Eye className="h-3.5 w-3.5 text-themed-dim" />
+                    {fmtNumber(views)}
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <Heart className="h-3.5 w-3.5 text-themed-dim" />
+                    {fmtNumber(likes)}
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <MessageCircle className="h-3.5 w-3.5 text-themed-dim" />
+                    {fmtNumber(comments)}
+                  </span>
                 </div>
 
                 {/* Published time */}
                 {target.publishedAt && (
-                  <div className="text-xs text-themed-dim shrink-0">
+                  <div className="shrink-0 font-mono text-micro uppercase text-themed-dim">
                     {format(new Date(target.publishedAt), "MMM d, h:mm a")}
                   </div>
                 )}
@@ -1568,8 +1639,8 @@ export default function PostDetailPage() {
               </div>
             );
           })}
-        </div>
-      </Card>
+        </Panel>
+      )}
 
       {/* ─── Instagram Insights ──────────────────────────────────────────── */}
       {post.status === "PUBLISHED" &&
@@ -1589,32 +1660,25 @@ export default function PostDetailPage() {
 
       {/* ─── Warmup Recordings ─────────────────────────────────────────────── */}
       {post.engagementSessions && post.engagementSessions.length > 0 && (
-        <Card className="p-5">
-          <h3 className="text-sm font-semibold text-themed mb-3">Warmup Recordings</h3>
-          <div className="space-y-3">
-            {post.engagementSessions.map((session) => (
-              <div key={session.id} className="rounded-lg border border-themed overflow-hidden">
-                <div className="flex items-center gap-2 px-3 py-2 bg-black/5 dark:bg-white/5">
-                  <span className="text-xs text-themed-muted">
-                    @{session.connectedAccount.username}
-                  </span>
-                  <Badge variant="default" className="text-[10px]">
-                    {session.sessionType === "pre-post" ? "Pre-post" : "Post-post"}
-                  </Badge>
-                  <Badge variant="default" className="text-[10px]">
-                    {session.platform}
-                  </Badge>
-                </div>
-                <video
-                  src={session.recordingUrl}
-                  controls
-                  className="w-full max-h-[400px]"
-                  preload="metadata"
-                />
+        <Panel title="Warmup recordings" bodyClassName="space-y-3">
+          {post.engagementSessions.map((session) => (
+            <div key={session.id} className="overflow-hidden border border-[var(--hairline)]">
+              <div className="surface-secondary flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 font-mono text-micro uppercase text-themed-muted">
+                <span className="text-themed">@{session.connectedAccount.username}</span>
+                <span aria-hidden="true" className="text-themed-dim">·</span>
+                <span>{session.sessionType === "pre-post" ? "Pre-post" : "Post-post"}</span>
+                <span aria-hidden="true" className="text-themed-dim">·</span>
+                <span>{session.platform}</span>
               </div>
-            ))}
-          </div>
-        </Card>
+              <video
+                src={session.recordingUrl}
+                controls
+                className="max-h-[400px] w-full bg-[var(--loud)]"
+                preload="metadata"
+              />
+            </div>
+          ))}
+        </Panel>
       )}
 
       {/* ─── Comment thread ───────────────────────────────────────────────── */}
@@ -1622,28 +1686,23 @@ export default function PostDetailPage() {
 
       {/* ─── Activity log ──────────────────────────────────────────────────── */}
       {post.logs.length > 0 && (
-        <Card className="p-5">
-          <div className="flex items-center gap-2 mb-4">
-            <FileText className="w-4 h-4 text-themed-dim" />
-            <h3 className="text-sm font-semibold text-themed">Activity Log</h3>
-          </div>
-          <div className="space-y-2">
-            {post.logs.map((log) => (
-              <div
-                key={log.id}
-                className="flex items-start gap-3 text-sm p-2.5 rounded-lg bg-black/3 dark:bg-white/3"
-              >
-                {getLogIcon(log.level)}
-                <div className="flex-1 min-w-0">
-                  <p className="text-themed-muted">{log.message}</p>
-                  <p className="text-[10px] text-themed-dim mt-0.5">
-                    {format(new Date(log.createdAt), "MMM d, h:mm:ss a")}
-                  </p>
-                </div>
+        <Panel
+          title="Activity log"
+          icon={FileText}
+          bodyClassName="divide-y divide-[var(--hairline)] border-y border-[var(--hairline)]"
+        >
+          {post.logs.map((log) => (
+            <div key={log.id} className="flex items-start gap-3 py-2.5">
+              {getLogIcon(log.level)}
+              <div className="min-w-0 flex-1">
+                <p className="text-body-sm text-themed-muted">{log.message}</p>
+                <p className="mt-0.5 font-mono text-micro uppercase text-themed-dim">
+                  {format(new Date(log.createdAt), "MMM d, h:mm:ss a")}
+                </p>
               </div>
-            ))}
-          </div>
-        </Card>
+            </div>
+          ))}
+        </Panel>
       )}
     </div>
   );

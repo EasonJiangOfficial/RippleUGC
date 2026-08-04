@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { motion } from "framer-motion";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { tabClass } from "@/components/ui/Tabs";
 import type { AdminTab } from "@/lib/admin/admin-tabs";
 
 /**
@@ -16,18 +16,22 @@ import type { AdminTab } from "@/lib/admin/admin-tabs";
  * tab activated to a different accent color (blue / red / purple / amber /
  * emerald), with no shared rhythm.
  *
- * New design (matches the brand design system):
- * - Single horizontal pill row.
- * - Below md (≤768px), an edge-faded horizontal scroller — no clipping, no
- *   wrap. Gradient masks at both ends signal scrollability. The active tab
- *   auto-scrolls into view on selection.
- * - At md+, fits the full row inside a `surface-secondary` track with the
- *   active pill rendered as a `layoutId` motion element so flipping between
- *   tabs glides instead of snapping.
- * - One accent color across all tabs (brand primary blue). The Debug tab
- *   keeps a count badge for open requests, but no separate accent.
- * - Active state uses the brand `surface` background + themed text, giving
- *   the same contrast in light and dark mode.
+ * V2.1 (redesign unit 6.1): a single underline strip, not a pill track. The
+ * button styling is `tabClass("underline", …)` imported from the canonical
+ * `components/ui/Tabs` — a 14th tab implementation with its own hover and
+ * active rules is exactly what that primitive exists to prevent, and this way
+ * admin can never drift from the rest of the product.
+ *
+ * What survives, because ui/Tabs does not do it and admin needs it:
+ * - The edge-faded horizontal scroller (13 tabs never fit): gradient masks at
+ *   both ends, shown only when there IS content off-screen in that direction.
+ * - Auto-scrolling the active tab into view, so a URL/back-forward navigation
+ *   on mobile can't leave the active tab off-screen.
+ * - The System Health count badge.
+ *
+ * What went: the `layoutId` spring pill, its drop shadow and its ring. Active
+ * is now a 2px Klein underline — accent means selection, and depth is
+ * structural (visual spec § Space, edge, depth).
  */
 
 export interface AdminNavItem {
@@ -112,7 +116,7 @@ export function AdminNav({ items, activeTab, onSelect }: AdminNavProps) {
         ref={scrollerRef}
         role="tablist"
         aria-label="Admin sections"
-        className="surface-secondary -mx-1 flex w-full snap-x snap-mandatory items-center gap-1 overflow-x-auto rounded-2xl border border-themed p-1 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+        className="flex w-full snap-x snap-mandatory items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-[var(--hairline)] [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
       >
         {items.map((item) => {
           const isActive = item.id === activeTab;
@@ -126,30 +130,19 @@ export function AdminNav({ items, activeTab, onSelect }: AdminNavProps) {
               type="button"
               onClick={() => onSelect(item.id)}
               className={cn(
-                "relative inline-flex shrink-0 snap-start items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-medium transition-colors",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
-                isActive
-                  ? "text-themed"
-                  : "text-themed-muted hover:text-themed",
+                tabClass("underline", isActive),
+                "shrink-0 snap-start",
               )}
             >
-              {/* Layout-shared active pill — animates between tabs. */}
-              {isActive && (
-                <motion.span
-                  layoutId="admin-nav-active-pill"
-                  className="absolute inset-0 -z-10 rounded-xl bg-[var(--surface)] shadow-[0_1px_2px_rgba(0,0,0,0.04)] ring-1 ring-[var(--glass-border)]"
-                  transition={{ type: "spring", stiffness: 350, damping: 30 }}
-                />
-              )}
               <Icon className="h-4 w-4 shrink-0" aria-hidden />
               <span className="whitespace-nowrap">{item.label}</span>
               {typeof item.badge === "number" && item.badge > 0 && (
                 <span
                   className={cn(
-                    "ml-0.5 inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1 text-[10px] font-bold tabular-nums",
+                    "ml-0.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-sm px-1 font-mono text-[10px] font-medium tabular-nums",
                     item.badgeTone === "muted"
                       ? "bg-[var(--surface-secondary)] text-themed-muted"
-                      : "bg-red-500 text-white",
+                      : "bg-[var(--danger-fill)] text-[var(--danger-fill-label)]",
                   )}
                   aria-label={`${item.badge} open`}
                 >

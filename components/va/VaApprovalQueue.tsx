@@ -9,7 +9,9 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { Inbox, AlertCircle } from "lucide-react";
+import { Inbox, AlertCircle, ClipboardCheck } from "lucide-react";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { Spinner } from "@/components/ui/Spinner";
 import { VaBrandApprovalCard } from "@/components/va/VaBrandApprovalCard";
 import type { VaApprovalQueueRow } from "@/lib/va/approval-queue";
@@ -100,19 +102,17 @@ export function VaApprovalQueue() {
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6">
-      <header className="mb-5">
-        <h1 className="text-xl font-semibold text-themed">Approvals</h1>
-        <p className="mt-1 text-sm text-themed-muted">
-          Review each day&apos;s cut from your creators. Approving schedules the
-          post; needs-changes sends it back to the editor. For brand-sponsored
-          posts you can also share the cut to the brand first.
-        </p>
-      </header>
+      <PageHeader
+        className="mb-5"
+        icon={ClipboardCheck}
+        title="Approvals"
+        description="Review each day's cut from your creators. Approving schedules the post; needs-changes sends it back to the editor. For brand-sponsored posts you can also share the cut to the brand first."
+      />
 
       {actionError && (
         <div
           role="alert"
-          className="mb-4 flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-300"
+          className="mb-4 flex items-start gap-2 border border-[var(--color-danger)] bg-[var(--color-danger)]/10 px-3 py-2 text-body-sm text-[var(--color-danger)]"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{actionError}</span>
@@ -128,11 +128,11 @@ export function VaApprovalQueue() {
       {state === "error" && (
         <div className="flex flex-col items-center gap-3 py-16 text-center text-themed-muted">
           <AlertCircle className="h-8 w-8 text-themed-dim" />
-          <p className="text-sm">Couldn&apos;t load the approval queue.</p>
+          <p className="text-body-sm">Couldn&apos;t load the approval queue.</p>
           <button
             type="button"
             onClick={() => void load()}
-            className="text-sm font-medium text-blue-600 hover:underline dark:text-blue-400"
+            className="text-body-sm font-medium text-[var(--link)] hover:underline"
           >
             Try again
           </button>
@@ -140,10 +140,11 @@ export function VaApprovalQueue() {
       )}
 
       {state === "ready" && rows.length === 0 && (
-        <div className="flex flex-col items-center gap-3 py-16 text-center text-themed-muted">
-          <Inbox className="h-8 w-8 text-themed-dim" />
-          <p className="text-sm">No videos waiting for brand approval right now.</p>
-        </div>
+        <EmptyState
+          icon={Inbox}
+          title="Nothing waiting on you"
+          description="No videos waiting for brand approval right now."
+        />
       )}
 
       {state === "ready" && rows.length > 0 && (

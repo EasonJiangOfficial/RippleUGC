@@ -21,9 +21,9 @@ import {
 import type { OpsCreatorRow } from "@/lib/ultra/ops-panel";
 
 const TASK_CHIP: Record<string, string> = {
-  PENDING: "bg-amber-500/15 text-amber-400 border-amber-500/30",
-  DONE: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
-  MISSED: "bg-red-500/15 text-red-400 border-red-500/30",
+  PENDING: "bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] text-[var(--color-warning)] border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)]",
+  DONE: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)] border-[color-mix(in_srgb,var(--color-success)_30%,transparent)]",
+  MISSED: "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)] border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)]",
 };
 
 function formatNextPost(iso: string | null): string {
@@ -90,7 +90,7 @@ export function AdminUltraOpsPanel() {
       {error && (
         <p
           role="alert"
-          className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-300"
+          className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-3 py-2 text-sm text-[var(--color-danger)]"
         >
           {error}
         </p>
@@ -151,7 +151,7 @@ export function AdminUltraOpsPanel() {
               {row.warnings.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5">
                   <AlertTriangle
-                    className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400"
+                    className="h-3.5 w-3.5 text-[var(--color-warning)]"
                     aria-hidden
                   />
                   {/* Key includes the index: two same-named campaigns emit

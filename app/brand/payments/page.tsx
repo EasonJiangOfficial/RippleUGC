@@ -8,6 +8,11 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { Spinner } from "@/components/ui/Spinner";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { StatCard, type StatTone } from "@/components/ui/StatCard";
+import { Tabs } from "@/components/ui/Tabs";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { Table, type TableColumn } from "@/components/ui/Table";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   DollarSign,
@@ -28,7 +33,6 @@ import {
   Lock,
   Plus,
   Save,
-  Trash2,
   Info,
   TrendingUp,
 } from "lucide-react";
@@ -54,7 +58,7 @@ import { BrandFundingSection } from "@/components/brand/BrandFundingSection";
 // per-creator payout table (PaymentsCreatorRoster) is now the only rail control.
 import { PaymentsCreatorRoster } from "@/components/brand/PaymentsCreatorRoster";
 import { AddPaymentModal } from "@/components/brand/AddPaymentModal";
-import { DaysOfMonthPicker } from "@/components/brand/DaysOfMonthPicker";
+import { DaysOfMonthPicker, ordinalOf } from "@/components/brand/DaysOfMonthPicker";
 import {
   deriveConnectAutoPay,
   closeCycleButtonLabel,
@@ -75,15 +79,9 @@ const WEEKDAY_LABELS = [
 ] as const;
 const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
 
-/** Ordinal day-of-month label, e.g. 1 -> "1st", 22 -> "22nd". */
-function ordinalDay(day: number): string {
-  const mod10 = day % 10;
-  const mod100 = day % 100;
-  if (mod10 === 1 && mod100 !== 11) return `${day}st`;
-  if (mod10 === 2 && mod100 !== 12) return `${day}nd`;
-  if (mod10 === 3 && mod100 !== 13) return `${day}rd`;
-  return `${day}th`;
-}
+// (The ordinal day-of-month label helper lived here as a second, byte-identical
+// implementation of DaysOfMonthPicker's `ordinalOf`. One of them is enough —
+// the picker's is now exported and imported above.)
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -358,7 +356,25 @@ interface PaymentSettings {
 
 type ActiveTab = "cycles" | "payments";
 
+const TAB_ITEMS = [
+  { id: "cycles" as const, label: "Pay Cycles" },
+  { id: "payments" as const, label: "Payments" },
+];
+
 // ─── Helpers ────────────────────────────────────────────────────────────────
+
+/**
+ * V2.1 § Space, edge, depth — "Controls: 36px height, 1px borders, 16px
+ * horizontal padding." `.glass-input` (app/globals.css) already carries the
+ * raised fill, the load-bearing 1px border and radius 0; this is the geometry
+ * every native <select> on the page shares, declared once instead of six times
+ * with three different paddings.
+ */
+const SELECT_CLASS = "glass-input h-9 w-full px-4 text-body-sm";
+
+/** V2.1 § Components → Inputs — "Labels are micro-caps mono in `muted`." */
+const FIELD_LABEL_CLASS =
+  "mb-1.5 block font-mono text-micro uppercase text-themed-muted";
 
 function formatCurrency(amount: number, currency: string = "USD"): string {
   return new Intl.NumberFormat("en-US", {
@@ -1586,30 +1602,38 @@ export default function BrandCreatorPaymentsPage() {
   const totalOwed = payCycles
     .filter((c) => c.status !== "PAID")
     .reduce((sum, c) => sum + (c.totalOwed ?? 0), 0);
-  const stats = [
+  // `tone` tints ONLY the icon (ui/StatCard), and only where the figure carries
+  // real status meaning — a zero owed/pending figure stays neutral so the strip
+  // reads quiet until there is something to act on.
+  const stats: {
+    label: string;
+    value: string;
+    icon: typeof Banknote;
+    tone: StatTone;
+  }[] = [
     {
       label: "Total Owed",
       value: formatCurrency(totalOwed),
       icon: Banknote,
-      color: totalOwed > 0 ? "text-amber-500" : "text-themed-dim",
+      tone: totalOwed > 0 ? "warn" : "neutral",
     },
     {
       label: "Total Paid",
       value: formatCurrency(summary.totalPaid),
       icon: DollarSign,
-      color: "text-emerald-500",
+      tone: "ok",
     },
     {
       label: "Total Pending",
       value: formatCurrency(summary.totalPending),
       icon: Clock,
-      color: summary.totalPending > 0 ? "text-amber-500" : "text-themed-dim",
+      tone: summary.totalPending > 0 ? "warn" : "neutral",
     },
     {
       label: "Open Cycles",
       value: openCyclesCount.toString(),
       icon: Calendar,
-      color: openCyclesCount > 0 ? "text-blue-500" : "text-themed-dim",
+      tone: openCyclesCount > 0 ? "accent" : "neutral",
     },
   ];
 
@@ -1637,53 +1661,215 @@ export default function BrandCreatorPaymentsPage() {
     (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
   );
 
+  // "All Payments" columns for ui/Table — the V2.1 table frame (one header rule
+  // at `border` weight, hairline row rules, no zebra, its own horizontal
+  // scroll). Declared here rather than at module scope because every action
+  // cell closes over this component's handlers and in-flight ids.
+  const paymentColumns: TableColumn<AllPaymentRow>[] = [
+    {
+      key: "creator",
+      header: "Creator",
+      render: (row) => {
+        const isMaturity = row.rowKind === "MATURITY_PAYMENT";
+        return (
+          <>
+            <span className="font-medium text-themed">
+              {row.creator?.name ??
+                row.creator?.email ??
+                row.deletedCreatorName ??
+                row.deletedCreatorEmail ??
+                "Deleted creator"}
+            </span>
+            {isMaturity && (
+              <Badge
+                variant="glass"
+                className="ml-2 align-middle font-mono text-micro uppercase"
+              >
+                Maturity
+              </Badge>
+            )}
+            {isMaturity && row.originCycle && (
+              <p className="mt-0.5 flex items-center gap-1 font-mono text-micro text-themed-muted">
+                <TrendingUp className="w-3 h-3 shrink-0" />
+                Extra from{" "}
+                {format(new Date(row.originCycle.periodStart), "MMM d")} –{" "}
+                {format(new Date(row.originCycle.periodEnd), "MMM d")}
+              </p>
+            )}
+            {row.note && (
+              <p
+                className="max-w-[220px] truncate text-body-sm text-themed-dim"
+                title={row.note}
+              >
+                {row.note}
+              </p>
+            )}
+          </>
+        );
+      },
+    },
+    {
+      key: "campaign",
+      header: "Campaign",
+      className: "text-themed-muted",
+      render: (row) => row.campaign?.name ?? "Deleted campaign",
+    },
+    {
+      key: "amount",
+      header: "Amount",
+      align: "right",
+      render: (row) => (
+        <span className="font-mono font-semibold tabular-nums text-themed">
+          {formatCurrency(row.amount, row.currency)}
+        </span>
+      ),
+    },
+    {
+      key: "method",
+      header: "Method",
+      render: (row) => {
+        const MethodIcon = getMethodIcon(row.method ?? "");
+        return (
+          <div className="flex items-center gap-2 text-themed-muted">
+            <MethodIcon className="h-4 w-4" />
+            <span className="font-mono">{row.provider ?? row.method ?? "—"}</span>
+          </div>
+        );
+      },
+    },
+    {
+      key: "status",
+      header: "Status",
+      render: (row) => (
+        <Badge variant={getStatusBadgeVariant(row.status)}>{row.status}</Badge>
+      ),
+    },
+    {
+      key: "date",
+      header: "Date",
+      className: "font-mono tabular-nums text-themed-muted",
+      render: (row) => format(new Date(row.createdAt), "MMM d, yyyy"),
+    },
+    {
+      key: "actions",
+      header: "Actions",
+      render: (row) => {
+        const isMaturity = row.rowKind === "MATURITY_PAYMENT";
+        const isActionLoading = actionLoadingId === row.id;
+        const rowDisabled = disabledReason(row);
+        // PayNowModal target — construct the payout record (its
+        // creatorId/method are non-null; a maturity row may carry null,
+        // coerced to "" so a detached row degrades to the modal's
+        // no-creator-info state rather than crashing).
+        const payNowRecord: PayNowPaymentRecord = {
+          id: row.id,
+          creatorId: row.creatorId ?? "",
+          amount: row.amount,
+          currency: row.currency,
+          method: row.method ?? "",
+          status: row.status,
+          creator: row.creator,
+          deletedCreatorName: row.deletedCreatorName,
+          deletedCreatorEmail: row.deletedCreatorEmail,
+          campaign: row.campaign,
+        };
+        return (
+          <div className="flex items-center gap-2">
+            {/* Approve / Mark Sent are the per-Payment manual lane only —
+                maturity payouts have no such routes (they go PENDING →
+                dispatch → SENT). */}
+            {!isMaturity && row.status === "PENDING" && (
+              <Button
+                variant="secondary"
+                size="sm"
+                isLoading={isActionLoading}
+                onClick={() => handleApprove(row.id)}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" />
+                Approve
+              </Button>
+            )}
+            {(row.status === "PENDING" ||
+              row.status === "APPROVED" ||
+              row.status === "FAILED") && (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() =>
+                  setPayNowTarget({
+                    record: payNowRecord,
+                    kind: isMaturity ? "MATURITY_PAYMENT" : "PAYMENT",
+                  })
+                }
+                disabled={rowDisabled !== null}
+                title={rowDisabled ?? undefined}
+              >
+                <Send className="h-3 w-3 mr-1" />
+                Pay Now
+              </Button>
+            )}
+            {!isMaturity && row.status === "APPROVED" && (
+              <Button
+                variant="ghost"
+                size="sm"
+                isLoading={isActionLoading}
+                onClick={() => handleMarkSent(row.id)}
+                title="Mark as sent without running a payout"
+              >
+                Mark Sent
+              </Button>
+            )}
+            {(row.status === "SENT" || row.status === "CONFIRMED") && (
+              <span className="font-mono text-micro uppercase text-[var(--color-success)]">
+                Complete
+              </span>
+            )}
+          </div>
+        );
+      },
+    },
+  ];
+
   // ── Render ──────────────────────────────────────────────────────────────
 
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-themed">
-            Creator{" "}
-            <span className="font-display italic text-blue-600 dark:text-blue-400">
-              payments
-            </span>
-          </h1>
-          <p className="mt-1 text-sm text-themed-muted">
-            Manage pay cycles and creator payouts.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {activeTab === "cycles" && (
-            <Button size="sm" onClick={() => setShowCreateModal(true)}>
-              <Plus className="w-4 h-4 mr-2" />
-              New Pay Cycle
+      <PageHeader
+        title="Creator payments"
+        description="Manage pay cycles and creator payouts."
+        actions={
+          <>
+            {activeTab === "cycles" && (
+              <Button size="sm" onClick={() => setShowCreateModal(true)}>
+                <Plus className="w-4 h-4 mr-2" />
+                New Pay Cycle
+              </Button>
+            )}
+            {activeTab === "payments" && (
+              <Button size="sm" onClick={() => setShowAddPaymentModal(true)}>
+                <Plus className="w-4 h-4 mr-2" />
+                Add Payment
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="border border-[var(--border-strong)]"
+              onClick={() => {
+                if (activeTab === "cycles") fetchPayCycles();
+                else {
+                  fetchPayments();
+                  fetchMaturityPayments();
+                }
+              }}
+            >
+              <RefreshCw className="h-4 w-4 mr-2" />
+              Refresh
             </Button>
-          )}
-          {activeTab === "payments" && (
-            <Button size="sm" onClick={() => setShowAddPaymentModal(true)}>
-              <Plus className="w-4 h-4 mr-2" />
-              Add Payment
-            </Button>
-          )}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="border border-themed"
-            onClick={() => {
-              if (activeTab === "cycles") fetchPayCycles();
-              else {
-                fetchPayments();
-                fetchMaturityPayments();
-              }
-            }}
-          >
-            <RefreshCw className="h-4 w-4 mr-2" />
-            Refresh
-          </Button>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {/* Funding source — respects the brand's chosen rail: WISE brands see the
           Wise/PayPal integrations card; STRIPE_CONNECT brands see the ACH bank card
@@ -1709,34 +1895,26 @@ export default function BrandCreatorPaymentsPage() {
 
       {/* Inline payment error banner */}
       {paymentsError && payments.length > 0 && (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-300">
+        <div className="border border-[var(--color-danger)] bg-[var(--surface)] px-4 py-3 text-body-sm text-[var(--color-danger)]">
           {paymentsError}
         </div>
       )}
 
-      {/* Compact Stat Strip */}
-      <div className="surface-card p-0 overflow-hidden">
-        <div className="grid grid-cols-2 md:grid-cols-4 divide-x divide-[var(--glass-border)]">
-          {stats.map((stat, i) => {
-            const Icon = stat.icon;
-            return (
-              <motion.div
-                key={stat.label}
-                className="flex items-center gap-3 p-4"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ delay: i * 0.04 }}
-              >
-                <Icon className={`h-4 w-4 shrink-0 ${stat.color}`} />
-                <div className="min-w-0">
-                  <p className="text-xs text-themed-dim truncate">{stat.label}</p>
-                  <p className="text-lg font-semibold text-themed tabular-nums">
-                    {stat.value}
-                  </p>
-                </div>
-              </motion.div>
-            );
-          })}
+      {/* Compact Stat Strip — ui/StatCard in its `bare` row layout, inside one
+          framed divided strip (the primitive's own frame would double it). */}
+      <div className="surface-card overflow-hidden">
+        <div className="grid grid-cols-2 divide-x divide-[var(--hairline)] md:grid-cols-4">
+          {stats.map((stat) => (
+            <StatCard
+              key={stat.label}
+              bare
+              layout="row"
+              label={stat.label}
+              value={stat.value}
+              icon={stat.icon}
+              tone={stat.tone}
+            />
+          ))}
         </div>
       </div>
 
@@ -1746,13 +1924,13 @@ export default function BrandCreatorPaymentsPage() {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Pay Cycle */}
             <GlassCard className="p-4">
-              <div className="flex items-center gap-2 mb-4 pb-3 border-b border-themed">
-                <Calendar className="h-4 w-4 text-pink-500 dark:text-pink-400" />
-                <h2 className="text-base font-semibold text-themed">Pay Cycle</h2>
+              <div className="mb-4 flex items-center gap-2 border-b border-[var(--hairline)] pb-3">
+                <Calendar className="h-4 w-4 text-themed-muted" />
+                <h2 className="text-heading-3 text-themed">Pay Cycle</h2>
               </div>
               <div className="space-y-3">
                 <div>
-                  <label className="block text-sm font-medium text-themed-muted mb-1.5">
+                  <label className={FIELD_LABEL_CLASS}>
                     Frequency
                   </label>
                   <select
@@ -1763,7 +1941,7 @@ export default function BrandCreatorPaymentsPage() {
                         e.target.value as PayCycleFrequency,
                       )
                     }
-                    className="glass-input w-full h-9 px-3 py-1 text-sm rounded-xl"
+                    className={SELECT_CLASS}
                   >
                     <option value="NONE">None</option>
                     <option value="WEEKLY">Weekly</option>
@@ -1783,7 +1961,7 @@ export default function BrandCreatorPaymentsPage() {
                 )}
                 {paymentSettings.payCycleFrequency === "MONTHLY" && (
                   <div>
-                    <label className="block text-sm font-medium text-themed-muted mb-1.5">
+                    <label className={FIELD_LABEL_CLASS}>
                       Cycle starts on
                     </label>
                     <select
@@ -1794,18 +1972,18 @@ export default function BrandCreatorPaymentsPage() {
                           parseInt(e.target.value, 10),
                         )
                       }
-                      className="glass-input w-full h-9 px-3 py-1 text-sm rounded-xl"
+                      className={SELECT_CLASS}
                       aria-label="Monthly cycle start day"
                     >
                       {Array.from({ length: 28 }, (_, i) => i + 1).map(
                         (day) => (
                           <option key={day} value={day}>
-                            The {ordinalDay(day)} of each month
+                            The {ordinalOf(day)} of each month
                           </option>
                         ),
                       )}
                     </select>
-                    <p className="mt-1.5 text-xs text-themed-dim">
+                    <p className="mt-1.5 text-body-sm text-themed-dim">
                       Each cycle starts on this day and ends the day before
                       the next one begins. Changing it only affects future
                       cycles.
@@ -1815,7 +1993,7 @@ export default function BrandCreatorPaymentsPage() {
                 {(paymentSettings.payCycleFrequency === "WEEKLY" ||
                   paymentSettings.payCycleFrequency === "BIWEEKLY") && (
                   <div>
-                    <label className="block text-sm font-medium text-themed-muted mb-1.5">
+                    <label className={FIELD_LABEL_CLASS}>
                       Cycle starts on
                     </label>
                     <select
@@ -1826,7 +2004,7 @@ export default function BrandCreatorPaymentsPage() {
                           parseInt(e.target.value, 10),
                         )
                       }
-                      className="glass-input w-full h-9 px-3 py-1 text-sm rounded-xl"
+                      className={SELECT_CLASS}
                       aria-label="Weekly cycle start day"
                     >
                       {WEEKDAY_ORDER.map((weekday) => (
@@ -1835,7 +2013,7 @@ export default function BrandCreatorPaymentsPage() {
                         </option>
                       ))}
                     </select>
-                    <p className="mt-1.5 text-xs text-themed-dim">
+                    <p className="mt-1.5 text-body-sm text-themed-dim">
                       Cycles start on this weekday and run{" "}
                       {paymentSettings.payCycleFrequency === "BIWEEKLY"
                         ? "two weeks"
@@ -1844,7 +2022,7 @@ export default function BrandCreatorPaymentsPage() {
                     </p>
                   </div>
                 )}
-                <p className="text-xs text-themed-dim">
+                <p className="text-body-sm text-themed-dim">
                   Pay cycles are created automatically on this schedule and
                   aggregate each creator&apos;s earnings into periodic payouts.
                   Closing a cycle and paying out stays in your hands.
@@ -1854,14 +2032,14 @@ export default function BrandCreatorPaymentsPage() {
 
             {/* Payment Structure */}
             <GlassCard className="p-4">
-              <div className="flex items-center gap-2 mb-4 pb-3 border-b border-themed">
-                <DollarSign className="h-4 w-4 text-amber-500 dark:text-amber-400" />
-                <h2 className="text-base font-semibold text-themed">
+              <div className="mb-4 flex items-center gap-2 border-b border-[var(--hairline)] pb-3">
+                <DollarSign className="h-4 w-4 text-themed-muted" />
+                <h2 className="text-heading-3 text-themed">
                   Payment Structure
                 </h2>
               </div>
               <div className="space-y-3">
-                <div className="flex items-start gap-2 text-xs text-themed-dim">
+                <div className="flex items-start gap-2 text-body-sm text-themed-dim">
                   <Info className="w-3.5 h-3.5 mt-0.5 shrink-0" />
                   <p>
                     New rates apply only to videos posted from this point
@@ -1906,11 +2084,11 @@ export default function BrandCreatorPaymentsPage() {
                 {/* Cycle Payout Maturity Window — kept as its own control
                     (pay-cycle frequency/anchors + maturity window are
                     untouched by the shared-component swap). */}
-                <div className="border-t border-themed pt-4">
-                  <label className="block text-sm font-medium text-themed-muted mb-1.5">
+                <div className="border-t border-[var(--hairline)] pt-4">
+                  <label className={FIELD_LABEL_CLASS}>
                     Cycle Payout Maturity Window
                   </label>
-                  <p className="text-xs text-themed-dim mb-2">
+                  <p className="mb-2 text-body-sm text-themed-dim">
                     When a pay cycle closes, choose whether a post keeps
                     earning bonus/CPM pay for a further window, or stops
                     cold the moment the cycle closes.
@@ -1946,14 +2124,18 @@ export default function BrandCreatorPaymentsPage() {
                           updateSettingsField("cyclePayoutMode", value)
                         }
                         aria-pressed={paymentSettings.cyclePayoutMode === value}
-                        className={`text-left text-xs px-3 py-2 rounded-lg border transition-colors ${
+                        className={`border px-3 py-2 text-left text-body-sm transition-colors duration-state ease-state ${
                           paymentSettings.cyclePayoutMode === value
-                            ? "border-blue-500/60 bg-blue-500/15 text-blue-600 dark:text-blue-300"
-                            : "border-themed text-themed-muted hover:text-themed"
+                            ? // Klein = selection. The tint is `--sel` (ink text
+                              // on it measures 11.27:1); the edge carries the
+                              // accent so the chosen mode is unmistakable
+                              // without spending a filled accent on a chooser.
+                              "border-[var(--color-primary)] bg-[var(--sel)] text-themed"
+                            : "border-[var(--border-strong)] text-themed-muted hover:text-themed"
                         }`}
                       >
                         <span className="font-medium">{label}</span>
-                        <span className="block text-themed-dim mt-0.5">
+                        <span className="mt-0.5 block text-themed-dim">
                           {help}
                         </span>
                       </button>
@@ -1961,7 +2143,7 @@ export default function BrandCreatorPaymentsPage() {
                   </div>
                   {paymentSettings.cyclePayoutMode === "MATURITY_WINDOW" && (
                     <div className="mt-3 max-w-[220px]">
-                      <label className="block text-xs text-themed-muted mb-1.5">
+                      <label className={FIELD_LABEL_CLASS}>
                         Maturity window (days after close)
                       </label>
                       <Input
@@ -1983,7 +2165,7 @@ export default function BrandCreatorPaymentsPage() {
                           );
                         }}
                       />
-                      <p className="text-xs text-themed-dim mt-1.5">
+                      <p className="mt-1.5 text-body-sm text-themed-dim">
                         Leave blank to use the platform default (14 days
                         unless an admin changed it).
                       </p>
@@ -2004,30 +2186,12 @@ export default function BrandCreatorPaymentsPage() {
       )}
 
       {/* Tab navigation */}
-      <div className="border-b border-themed">
-        <div className="flex gap-6">
-          <button
-            onClick={() => setActiveTab("cycles")}
-            className={`pb-3 text-sm font-medium transition-colors ${
-              activeTab === "cycles"
-                ? "text-themed border-b-2 border-blue-500 -mb-px"
-                : "text-themed-muted hover:text-themed"
-            }`}
-          >
-            Pay Cycles
-          </button>
-          <button
-            onClick={() => setActiveTab("payments")}
-            className={`pb-3 text-sm font-medium transition-colors ${
-              activeTab === "payments"
-                ? "text-themed border-b-2 border-blue-500 -mb-px"
-                : "text-themed-muted hover:text-themed"
-            }`}
-          >
-            Payments
-          </button>
-        </div>
-      </div>
+      <Tabs<ActiveTab>
+        items={TAB_ITEMS}
+        value={activeTab}
+        onChange={setActiveTab}
+        label="Payments view"
+      />
 
       {/* Tab content */}
       {activeTab === "cycles" ? (
@@ -2040,8 +2204,8 @@ export default function BrandCreatorPaymentsPage() {
         >
           {/* Cycle date-range filter */}
           {payCycles.length > 1 && (
-            <div className="flex flex-col gap-1.5 sm:max-w-xs">
-              <label className="text-xs font-medium text-themed-dim">
+            <div className="flex flex-col sm:max-w-xs">
+              <label className={FIELD_LABEL_CLASS}>
                 Pay cycle
               </label>
               <select
@@ -2051,7 +2215,7 @@ export default function BrandCreatorPaymentsPage() {
                   setCycleFilter(next);
                   if (next) setExpandedId(next);
                 }}
-                className="glass-input px-4 py-2 text-sm rounded-xl"
+                className={SELECT_CLASS}
                 aria-label="Select pay-cycle date range"
               >
                 <option value="">All date ranges</option>
@@ -2070,21 +2234,23 @@ export default function BrandCreatorPaymentsPage() {
               <Spinner size="md" />
             </div>
           ) : payCycles.length === 0 ? (
-            <GlassCard>
-              <div className="flex flex-col items-center justify-center py-12 text-center">
-                <Calendar className="h-10 w-10 text-themed-dim mb-3" />
-                <p className="text-sm text-themed-muted mb-1">
-                  No pay cycles yet.
-                </p>
-                <p className="text-xs text-themed-dim mb-4">
-                  Create a pay cycle to start tracking creator payments.
-                </p>
+            /* ui/EmptyState is the display surface (the one poster moment in
+               the workspace). Its CTA takes an href only, and this one opens a
+               modal — so the primary sits directly under the panel rather than
+               inside it. See the report: EmptyState needs an onClick action. */
+            <div>
+              <EmptyState
+                icon={Calendar}
+                title="No pay cycles yet"
+                description="Create a pay cycle to start tracking creator payments."
+              />
+              <div className="mt-4 flex justify-center">
                 <Button size="sm" onClick={() => setShowCreateModal(true)}>
                   <Plus className="w-4 h-4 mr-2" />
                   New Pay Cycle
                 </Button>
               </div>
-            </GlassCard>
+            </div>
           ) : (
             <div className="space-y-4">
               {displayedPayCycles.map((cycle) => (
@@ -2101,10 +2267,12 @@ export default function BrandCreatorPaymentsPage() {
                         style={{ backgroundColor: cycle.campaign.color }}
                       />
                       <div className="min-w-0">
-                        <p className="text-sm font-semibold text-themed truncate">
+                        {/* A date range is data — mono voice, like every other
+                            date/figure in the language. */}
+                        <p className="truncate font-mono text-body-sm font-medium text-themed">
                           {formatCycleRange(cycle)}
                         </p>
-                        <p className="text-xs text-themed-muted">
+                        <p className="text-body-sm text-themed-muted">
                           {cycle.status === "OPEN"
                             ? "Live accrued owed"
                             : "Locked owed"}
@@ -2114,10 +2282,10 @@ export default function BrandCreatorPaymentsPage() {
                     <div className="flex items-center gap-3">
                       {cycleStatusBadge(cycle.status)}
                       <div className="text-right">
-                        <span className="text-sm font-semibold text-themed">
+                        <span className="font-mono text-body-sm font-semibold tabular-nums text-themed">
                           {fmtMoneyShort(cycle.totalOwed ?? 0)}
                         </span>
-                        <p className="text-[11px] text-themed-dim leading-tight">
+                        <p className="font-mono text-micro uppercase leading-tight text-themed-dim">
                           owed
                         </p>
                       </div>
@@ -2136,36 +2304,40 @@ export default function BrandCreatorPaymentsPage() {
                         animate={{ height: "auto", opacity: 1 }}
                         exit={{ height: 0, opacity: 0 }}
                         transition={{ duration: 0.2 }}
-                        className="overflow-hidden border-t border-themed"
+                        className="overflow-hidden border-t border-[var(--hairline)]"
                       >
                         <PaymentsCreatorRoster cycle={cycle} />
 
                         {/* Pay stack 3 — cycle payout maturity window. Only present
                             on a CLOSED cycle whose campaign was on MATURITY_WINDOW
                             mode at close time. PENDING/PARTIAL = window still open (a
-                            rolling top-up may already be accruing, shown in the violet
+                            rolling top-up may already be accruing, shown in the
                             "still earning" box below); READY/HELD get an actionable
                             confirm/retry button; SETTLED/SKIPPED are terminal, shown
                             for the record only. */}
                         {cycle.maturitySettlement && (
+                          /* V2.1 depth is STRUCTURAL, never a wash: the
+                             settlement state is carried by an inset left edge
+                             in the status colour instead of the old tinted
+                             backgrounds (red/emerald/violet). */
                           <div
-                            className={`flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-t border-themed ${
+                            className={`flex flex-wrap items-center justify-between gap-2 border-t border-[var(--hairline)] px-5 py-3 ${
                               cycle.maturitySettlement.status === "HELD"
-                                ? "bg-red-500/5"
+                                ? "border-l-2 border-l-[var(--color-danger)]"
                                 : cycle.maturitySettlement.status === "READY"
-                                  ? "bg-emerald-500/5"
+                                  ? "border-l-2 border-l-[var(--color-success)]"
                                   : cycle.maturityAccrual
-                                    ? "bg-violet-500/[0.06] dark:bg-violet-400/[0.05]"
+                                    ? "border-l-2 border-l-[var(--border-strong)]"
                                     : ""
                             }`}
                           >
-                            <div className="flex items-center gap-2 text-[11px]">
+                            <div className="flex items-center gap-2 text-body-sm">
                               {cycle.maturitySettlement.status === "PENDING" && (
                                 <>
                                   <Clock className="w-3.5 h-3.5 text-themed-dim shrink-0" />
                                   <span className="text-themed-dim">
                                     Maturity window open until{" "}
-                                    <span className="font-medium text-themed-muted">
+                                    <span className="font-mono tabular-nums text-themed-muted">
                                       {format(
                                         new Date(cycle.maturitySettlement.windowEndsAt),
                                         "MMM d, yyyy",
@@ -2177,10 +2349,10 @@ export default function BrandCreatorPaymentsPage() {
                               )}
                               {cycle.maturitySettlement.status === "PARTIAL" && (
                                 <>
-                                  <TrendingUp className="w-3.5 h-3.5 text-violet-500 shrink-0" />
+                                  <TrendingUp className="w-3.5 h-3.5 text-themed-muted shrink-0" />
                                   <span className="text-themed-muted">
                                     Rolling top-ups active — window open until{" "}
-                                    <span className="font-medium text-themed">
+                                    <span className="font-mono tabular-nums text-themed">
                                       {format(
                                         new Date(cycle.maturitySettlement.windowEndsAt),
                                         "MMM d, yyyy",
@@ -2192,10 +2364,10 @@ export default function BrandCreatorPaymentsPage() {
                               )}
                               {cycle.maturitySettlement.status === "READY" && (
                                 <>
-                                  <DollarSign className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                                  <DollarSign className="w-3.5 h-3.5 text-[var(--color-success)] shrink-0" />
                                   <span className="text-themed-muted">
                                     Maturity top-up ready:{" "}
-                                    <span className="font-semibold text-themed">
+                                    <span className="font-mono font-semibold tabular-nums text-themed">
                                       {fmtMoneyShort(
                                         (cycle.maturitySettlement.totalDeltaCents ?? 0) / 100,
                                       )}
@@ -2239,7 +2411,7 @@ export default function BrandCreatorPaymentsPage() {
                               {cycle.maturitySettlement.status === "SETTLED" && (
                                 <>
                                   {cycle.maturitySettlement.failedCents > 0 ? (
-                                    <AlertOctagon className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                                    <AlertOctagon className="w-3.5 h-3.5 text-[var(--color-danger)] shrink-0" />
                                   ) : cycle.maturitySettlement.reconcilingCents > 0 ? (
                                     /* Not a green check: some of this money was
                                        dispatched and the provider never
@@ -2247,15 +2419,15 @@ export default function BrandCreatorPaymentsPage() {
                                        tick over an unconfirmed transfer is the
                                        exact false reassurance this bucket
                                        exists to remove. */
-                                    <Clock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                                    <Clock className="w-3.5 h-3.5 text-[var(--color-warning)] shrink-0" />
                                   ) : (
-                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-[var(--color-success)] shrink-0" />
                                   )}
                                   <span className="text-themed-dim">
                                     {cycle.maturitySettlement.paidOutCents > 0 && (
                                       <>
                                         Maturity top-up paid out:{" "}
-                                        <span className="font-medium text-themed-muted">
+                                        <span className="font-mono tabular-nums text-themed-muted">
                                           {fmtMoneyShort(
                                             cycle.maturitySettlement.paidOutCents / 100,
                                           )}
@@ -2265,7 +2437,7 @@ export default function BrandCreatorPaymentsPage() {
                                     )}
                                     {cycle.maturitySettlement.reconcilingCents > 0 && (
                                       <>
-                                        <span className="font-medium text-themed-muted">
+                                        <span className="font-mono tabular-nums text-themed-muted">
                                           {fmtMoneyShort(
                                             cycle.maturitySettlement.reconcilingCents /
                                               100,
@@ -2277,7 +2449,7 @@ export default function BrandCreatorPaymentsPage() {
                                     )}
                                     {cycle.maturitySettlement.awaitingPayoutCents > 0 && (
                                       <>
-                                        <span className="font-medium text-themed-muted">
+                                        <span className="font-mono tabular-nums text-themed-muted">
                                           {fmtMoneyShort(
                                             cycle.maturitySettlement.awaitingPayoutCents /
                                               100,
@@ -2341,18 +2513,18 @@ export default function BrandCreatorPaymentsPage() {
                                 palette, and it names the action rather than just
                                 reporting a number. */}
                             {cycle.maturitySettlement.failedCents > 0 && (
-                              <div className="w-full mt-1 rounded-lg border border-red-500/30 dark:border-red-400/25 bg-red-500/[0.07] dark:bg-red-400/[0.06] px-3.5 py-3">
+                              <div className="mt-1 w-full border border-[var(--color-danger)] bg-[var(--surface-secondary)] px-3.5 py-3">
                                 <div className="flex items-start gap-2">
-                                  <AlertOctagon className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+                                  <AlertOctagon className="w-4 h-4 text-[var(--color-danger)] shrink-0 mt-0.5" />
                                   <div className="min-w-0 flex-1">
-                                    <p className="text-xs font-semibold text-red-700 dark:text-red-300">
+                                    <p className="text-body-sm font-semibold text-[var(--color-danger)]">
                                       {fmtMoneyShort(
                                         cycle.maturitySettlement.failedCents / 100,
                                       )}{" "}
                                       of maturity top-ups failed to pay out — creators
                                       are still owed it
                                     </p>
-                                    <p className="text-[11px] text-themed-muted mt-0.5">
+                                    <p className="mt-0.5 text-body-sm text-themed-muted">
                                       These payouts were reversed, so the money never
                                       reached the creator. Open the payment below and
                                       use Retry to send it again.
@@ -2364,24 +2536,32 @@ export default function BrandCreatorPaymentsPage() {
                             {/* Rolling live-accrual — owner ruling: an old post that
                                 keeps earning (view bonus / CPM) after close must SHOW
                                 how much extra it has accrued and that it pays out with
-                                the current cycle. Visually distinct (violet, TrendingUp)
-                                so it never reads as a normal current-cycle payout. Only
+                                the current cycle. Visually distinct (its own frame +
+                                inset edge + TrendingUp mark, per V2.1 — the old violet
+                                wash is gone) so it never reads as a normal
+                                current-cycle payout. Only
                                 on an open window (PENDING/PARTIAL) with a positive
                                 delta — maturityAccrual is omitted server-side otherwise. */}
                             {cycle.maturityAccrual &&
                               cycle.maturityAccrual.totalDeltaCents > 0 && (
-                                <div className="w-full mt-1 rounded-lg border border-violet-500/25 dark:border-violet-400/20 bg-violet-500/[0.07] dark:bg-violet-400/[0.06] px-3.5 py-3">
+                                /* The "still earning" block used violet — a
+                                   fifth hue V2.1 does not carry. The owner
+                                   ruling it answers is that it must never read
+                                   as a normal current-cycle payout; that is now
+                                   done structurally (its own inset edge + frame
+                                   + the TrendingUp mark), not chromatically. */
+                                <div className="mt-1 w-full border border-[var(--border-strong)] bg-[var(--surface-secondary)] px-3.5 py-3">
                                   <div className="flex items-start gap-2">
-                                    <TrendingUp className="w-4 h-4 text-violet-500 shrink-0 mt-0.5" />
+                                    <TrendingUp className="w-4 h-4 text-themed-muted shrink-0 mt-0.5" />
                                     <div className="min-w-0 flex-1">
-                                      <p className="text-xs font-semibold text-violet-700 dark:text-violet-300">
+                                      <p className="text-body-sm font-semibold text-themed">
                                         Still earning:{" "}
                                         {fmtMoneyShort(
                                           cycle.maturityAccrual.totalDeltaCents / 100,
                                         )}{" "}
                                         extra since this cycle closed
                                       </p>
-                                      <p className="text-[11px] text-themed-dim mt-0.5">
+                                      <p className="mt-0.5 text-body-sm text-themed-dim">
                                         Bonus &amp; CPM this post kept earning after close
                                         {cycle.maturityAccrual.originCycle && (
                                           <>
@@ -2409,12 +2589,12 @@ export default function BrandCreatorPaymentsPage() {
                                         {cycle.maturityAccrual.entries.map((e) => (
                                           <li
                                             key={e.creatorId}
-                                            className="flex items-center justify-between text-[11px]"
+                                            className="flex items-center justify-between text-body-sm"
                                           >
                                             <span className="text-themed-muted truncate pr-2">
                                               {e.name ?? "Creator"}
                                             </span>
-                                            <span className="font-medium text-violet-600 dark:text-violet-300 shrink-0">
+                                            <span className="shrink-0 font-mono tabular-nums text-themed">
                                               +{fmtMoneyShort(e.deltaCents / 100)}
                                             </span>
                                           </li>
@@ -2427,15 +2607,15 @@ export default function BrandCreatorPaymentsPage() {
                           </div>
                         )}
 
-                        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-t border-themed">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--hairline)] px-5 py-3">
                           {/* Proof-of-count: when the brand last froze the views
                               for this cycle. Left side = the audit line; right =
                               actions. capturedAt is a real instant → local time. */}
-                          <p className="text-[11px] text-themed-dim">
+                          <p className="text-body-sm text-themed-dim">
                             {cycle.latestViewSnapshot ? (
                               <>
                                 Views counted{" "}
-                                <span className="font-medium text-themed-muted">
+                                <span className="font-mono tabular-nums text-themed-muted">
                                   {format(
                                     new Date(cycle.latestViewSnapshot.capturedAt),
                                     "MMM d, yyyy 'at' h:mm a",
@@ -2452,7 +2632,7 @@ export default function BrandCreatorPaymentsPage() {
                             {cycle.status === "OPEN" &&
                               isPayCyclePayday(cycle) && (
                                 <label
-                                  className="flex items-center gap-1.5 text-[11px] text-themed-muted cursor-pointer select-none"
+                                  className="flex cursor-pointer select-none items-center gap-1.5 text-body-sm text-themed-muted"
                                   title="Counts views through the moment you snapshot — including today's posts up to now. Anything posted after this snapshot rolls into the next cycle."
                                 >
                                   <input
@@ -2464,7 +2644,7 @@ export default function BrandCreatorPaymentsPage() {
                                         [cycle.id]: e.target.checked,
                                       }))
                                     }
-                                    className="h-3.5 w-3.5 rounded border-themed accent-blue-500"
+                                    className="h-3.5 w-3.5 rounded-sm border-[var(--border-strong)] accent-[var(--color-primary)]"
                                   />
                                   Count views through now
                                 </label>
@@ -2518,11 +2698,11 @@ export default function BrandCreatorPaymentsPage() {
         >
           {paymentsError && payments.length === 0 ? (
             <GlassCard className="max-w-md text-center mx-auto">
-              <AlertOctagon className="mx-auto h-12 w-12 text-red-400 mb-4" />
-              <h2 className="text-xl font-semibold mb-2 text-themed">
+              <AlertOctagon className="mx-auto mb-4 h-12 w-12 text-[var(--color-danger)]" />
+              <h2 className="mb-2 text-heading-2 text-themed">
                 Error Loading Payments
               </h2>
-              <p className="text-themed-muted mb-4">{paymentsError}</p>
+              <p className="mb-4 text-body text-themed-muted">{paymentsError}</p>
               <Button variant="secondary" size="sm" onClick={fetchPayments}>
                 <RefreshCw className="h-4 w-4 mr-2" />
                 Retry
@@ -2530,232 +2710,58 @@ export default function BrandCreatorPaymentsPage() {
             </GlassCard>
           ) : (
             <GlassCard>
-              <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-                <DollarSign className="text-blue-500 dark:text-blue-400 h-5 w-5" />
-                <h2 className="text-base font-semibold text-themed">
+              <div className="mb-6 flex items-center gap-3 border-b border-[var(--hairline)] pb-4">
+                <DollarSign className="h-5 w-5 text-themed-muted" />
+                <h2 className="text-heading-3 text-themed">
                   All Payments
                 </h2>
-                <Badge variant="glass" className="ml-auto">
+                <Badge variant="glass" className="ml-auto font-mono tabular-nums">
                   {allPaymentRows.length} payment
                   {allPaymentRows.length !== 1 ? "s" : ""}
                 </Badge>
               </div>
 
               {allPaymentRows.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-10 text-center">
-                  <DollarSign className="h-10 w-10 text-themed-dim mb-3" />
-                  <p className="text-sm text-themed-muted mb-1">
-                    No payments yet. Close a pay cycle to generate payments.
-                  </p>
-                  <p className="text-xs text-themed-dim mb-4">
-                    You can also record a one-off payment manually.
-                  </p>
-                  <Button
-                    size="sm"
-                    onClick={() => setShowAddPaymentModal(true)}
-                  >
-                    <Plus className="w-4 h-4 mr-2" />
-                    Add Payment
-                  </Button>
-                </div>
+                <>
+                  {/* Bled to the card's side edges so the display surface reads
+                      as one panel rather than a plate floating inside a plate;
+                      the card's border stays the outer frame. */}
+                  <EmptyState
+                    className="-mx-6 border-x-0"
+                    icon={DollarSign}
+                    title="No payments yet"
+                    description="Close a pay cycle to generate payments, or record a one-off payment manually."
+                  />
+                  <div className="mt-4 flex justify-center">
+                    <Button
+                      size="sm"
+                      onClick={() => setShowAddPaymentModal(true)}
+                    >
+                      <Plus className="w-4 h-4 mr-2" />
+                      Add Payment
+                    </Button>
+                  </div>
+                </>
               ) : (
-                <div className="overflow-x-auto -mx-6">
-                  <table className="w-full min-w-[900px]">
-                    <thead>
-                      <tr className="border-b border-themed">
-                        <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
-                          Creator
-                        </th>
-                        <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
-                          Campaign
-                        </th>
-                        <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
-                          Amount
-                        </th>
-                        <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
-                          Method
-                        </th>
-                        <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
-                          Status
-                        </th>
-                        <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
-                          Date
-                        </th>
-                        <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
-                          Actions
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {allPaymentRows.map((row) => {
-                        const isMaturity = row.rowKind === "MATURITY_PAYMENT";
-                        const MethodIcon = getMethodIcon(row.method ?? "");
-                        const isActionLoading = actionLoadingId === row.id;
-                        const rowDisabled = disabledReason(row);
-                        // PayNowModal target — construct the payout record (its
-                        // creatorId/method are non-null; a maturity row may carry
-                        // null, coerced to "" so a detached row degrades to the
-                        // modal's no-creator-info state rather than crashing).
-                        const payNowRecord: PayNowPaymentRecord = {
-                          id: row.id,
-                          creatorId: row.creatorId ?? "",
-                          amount: row.amount,
-                          currency: row.currency,
-                          method: row.method ?? "",
-                          status: row.status,
-                          creator: row.creator,
-                          deletedCreatorName: row.deletedCreatorName,
-                          deletedCreatorEmail: row.deletedCreatorEmail,
-                          campaign: row.campaign,
-                        };
-
-                        return (
-                          <tr
-                            key={`${row.rowKind}-${row.id}`}
-                            className={`border-b border-themed last:border-0 transition-colors ${
-                              isMaturity
-                                ? "bg-violet-500/[0.05] dark:bg-violet-400/[0.04] hover:bg-violet-500/[0.09] dark:hover:bg-violet-400/[0.07]"
-                                : "hover:bg-[var(--surface-hover)]"
-                            }`}
-                          >
-                            {/* Maturity top-ups get a violet left rail + tint so an
-                                old post's extra earnings never read as a normal
-                                current-cycle payout (owner ruling: must look
-                                different). Rail lives on the leftmost cell. */}
-                            <td
-                              className={`px-4 py-3 text-sm ${
-                                isMaturity
-                                  ? "border-l-2 border-l-violet-400/70 dark:border-l-violet-400/50"
-                                  : ""
-                              }`}
-                            >
-                              <span className="font-medium text-themed">
-                                {row.creator?.name ??
-                                  row.creator?.email ??
-                                  row.deletedCreatorName ??
-                                  row.deletedCreatorEmail ??
-                                  "Deleted creator"}
-                              </span>
-                              {isMaturity && (
-                                <Badge
-                                  variant="glass"
-                                  className="ml-2 align-middle text-[10px] uppercase tracking-wide border-violet-400/40 text-violet-600 dark:text-violet-300"
-                                >
-                                  Maturity
-                                </Badge>
-                              )}
-                              {isMaturity && row.originCycle && (
-                                <p className="mt-0.5 flex items-center gap-1 text-[11px] text-violet-600/90 dark:text-violet-300/90">
-                                  <TrendingUp className="w-3 h-3 shrink-0" />
-                                  Extra from{" "}
-                                  {format(
-                                    new Date(row.originCycle.periodStart),
-                                    "MMM d",
-                                  )}{" "}
-                                  –{" "}
-                                  {format(
-                                    new Date(row.originCycle.periodEnd),
-                                    "MMM d",
-                                  )}
-                                </p>
-                              )}
-                              {row.note && (
-                                <p
-                                  className="text-xs text-themed-dim truncate max-w-[220px]"
-                                  title={row.note}
-                                >
-                                  {row.note}
-                                </p>
-                              )}
-                            </td>
-                            <td className="px-4 py-3 text-sm text-themed-muted">
-                              {row.campaign?.name ?? "Deleted campaign"}
-                            </td>
-                            <td className="px-4 py-3 text-sm">
-                              <span className="font-semibold text-themed tabular-nums">
-                                {formatCurrency(row.amount, row.currency)}
-                              </span>
-                            </td>
-                            <td className="px-4 py-3">
-                              <div className="flex items-center gap-2 text-themed-muted">
-                                <MethodIcon className="h-4 w-4" />
-                                <span className="text-sm">
-                                  {row.provider ?? row.method ?? "—"}
-                                </span>
-                              </div>
-                            </td>
-                            <td className="px-4 py-3">
-                              <Badge
-                                variant={getStatusBadgeVariant(row.status)}
-                              >
-                                {row.status}
-                              </Badge>
-                            </td>
-                            <td className="px-4 py-3 text-sm text-themed-muted">
-                              {format(new Date(row.createdAt), "MMM d, yyyy")}
-                            </td>
-                            <td className="px-4 py-3">
-                              <div className="flex items-center gap-2">
-                                {/* Approve / Mark Sent are the per-Payment manual
-                                    lane only — maturity payouts have no such
-                                    routes (they go PENDING → dispatch → SENT). */}
-                                {!isMaturity && row.status === "PENDING" && (
-                                  <Button
-                                    variant="secondary"
-                                    size="sm"
-                                    isLoading={isActionLoading}
-                                    onClick={() => handleApprove(row.id)}
-                                  >
-                                    <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" />
-                                    Approve
-                                  </Button>
-                                )}
-                                {(row.status === "PENDING" ||
-                                  row.status === "APPROVED" ||
-                                  row.status === "FAILED") && (
-                                  <Button
-                                    variant="primary"
-                                    size="sm"
-                                    onClick={() =>
-                                      setPayNowTarget({
-                                        record: payNowRecord,
-                                        kind: isMaturity
-                                          ? "MATURITY_PAYMENT"
-                                          : "PAYMENT",
-                                      })
-                                    }
-                                    disabled={rowDisabled !== null}
-                                    title={rowDisabled ?? undefined}
-                                  >
-                                    <Send className="h-3 w-3 mr-1" />
-                                    Pay Now
-                                  </Button>
-                                )}
-                                {!isMaturity && row.status === "APPROVED" && (
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    isLoading={isActionLoading}
-                                    onClick={() => handleMarkSent(row.id)}
-                                    title="Mark as sent without running a payout"
-                                  >
-                                    Mark Sent
-                                  </Button>
-                                )}
-                                {(row.status === "SENT" ||
-                                  row.status === "CONFIRMED") && (
-                                  <span className="text-xs text-emerald-500 dark:text-emerald-400 font-medium">
-                                    Complete
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                <Table<AllPaymentRow>
+                  columns={paymentColumns}
+                  rows={allPaymentRows}
+                  rowKey={(row) => `${row.rowKind}-${row.id}`}
+                  className="min-w-[900px]"
+                  // Maturity top-ups keep their own read (owner ruling: an old
+                  // post's extra earnings must never look like a normal
+                  // current-cycle payout). V2.1 does that structurally — a
+                  // 2px inset left edge on the row plus the secondary surface
+                  // tint — instead of the violet hue the palette does not have.
+                  rowProps={(row) =>
+                    row.rowKind === "MATURITY_PAYMENT"
+                      ? {
+                          className:
+                            "bg-[var(--surface-secondary)] [&>td:first-child]:border-l-2 [&>td:first-child]:border-l-[var(--border-strong)]",
+                        }
+                      : {}
+                  }
+                />
               )}
             </GlassCard>
           )}
@@ -2770,13 +2776,13 @@ export default function BrandCreatorPaymentsPage() {
       >
         <div className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-themed-muted mb-1.5">
+            <label className={FIELD_LABEL_CLASS}>
               Campaign
             </label>
             <select
               value={newCampaignId}
               onChange={(e) => setNewCampaignId(e.target.value)}
-              className="glass-input w-full px-4 py-2.5 text-sm rounded-xl"
+              className={SELECT_CLASS}
             >
               <option value="">Select campaign...</option>
               {campaigns.map((c) => (
@@ -2786,7 +2792,7 @@ export default function BrandCreatorPaymentsPage() {
               ))}
             </select>
             {showAutoCycleHelper && (
-              <p className="mt-1.5 text-xs text-themed-dim">
+              <p className="mt-1.5 text-body-sm text-themed-dim">
                 Cycles are created automatically for this campaign; manual
                 cycles are for one-off windows.
               </p>
@@ -2794,7 +2800,7 @@ export default function BrandCreatorPaymentsPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-themed-muted mb-1.5">
+            <label className={FIELD_LABEL_CLASS}>
               Frequency
             </label>
             <select
@@ -2804,7 +2810,7 @@ export default function BrandCreatorPaymentsPage() {
                   e.target.value as PayCycleCreateFrequency,
                 )
               }
-              className="glass-input w-full px-4 py-2.5 text-sm rounded-xl"
+              className={SELECT_CLASS}
             >
               <option value="WEEKLY">Weekly</option>
               <option value="BIWEEKLY">Bi-weekly</option>
@@ -2815,7 +2821,7 @@ export default function BrandCreatorPaymentsPage() {
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-themed-muted mb-1.5">
+              <label className={FIELD_LABEL_CLASS}>
                 Start Date
               </label>
               <Input
@@ -2825,7 +2831,7 @@ export default function BrandCreatorPaymentsPage() {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-themed-muted mb-1.5">
+              <label className={FIELD_LABEL_CLASS}>
                 End Date
               </label>
               <Input
@@ -2837,7 +2843,7 @@ export default function BrandCreatorPaymentsPage() {
           </div>
 
           {newFrequency === "CUSTOM" && (
-            <p className="text-xs text-themed-dim">
+            <p className="text-body-sm text-themed-dim">
               Pick the exact start and end dates, up to{" "}
               {CUSTOM_CYCLE_MAX_DAYS} days. A custom cycle runs once and does
               not repeat: create the next one whenever you need it.
@@ -2887,11 +2893,13 @@ export default function BrandCreatorPaymentsPage() {
         {wrongCycleWarning && (
           <div className="space-y-5">
             <div className="flex gap-3">
-              <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-500">
+              {/* A square plate, not a circle: radius is 0 in this language and
+                  this is a status mark, not an avatar. */}
+              <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center border border-[var(--color-warning)] text-[var(--color-warning)]">
                 <AlertOctagon className="h-5 w-5" />
               </div>
-              <p className="text-sm leading-relaxed text-themed-muted">
-                <span className="font-semibold text-themed">
+              <p className="text-body leading-relaxed text-themed-muted">
+                <span className="font-mono font-semibold tabular-nums text-themed">
                   {formatCycleRange(wrongCycleWarning.target)}
                 </span>{" "}
                 started{" "}
@@ -2900,7 +2908,7 @@ export default function BrandCreatorPaymentsPage() {
                   "MMM d, yyyy",
                 )}{" "}
                 — but the completed cycle{" "}
-                <span className="font-semibold text-themed">
+                <span className="font-mono font-semibold tabular-nums text-themed">
                   {formatCycleRange(wrongCycleWarning.suggested)}
                 </span>{" "}
                 is still open. Which one did you mean?

@@ -10,6 +10,9 @@ import Link from "next/link";
 import { Map as MapIcon, AlertCircle } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 
+/** Labels, statuses, figures — the mono data voice (Ripple V2.1). */
+const MICRO = "font-mono text-micro uppercase text-themed-muted";
+
 interface BehindMember {
   memberId: string;
   name: string | null;
@@ -50,35 +53,36 @@ export function CommunityRoadmapOverview() {
 
   return (
     <Card className="p-5">
-      <div className="mb-4 flex items-center justify-between gap-3 border-b border-themed pb-4">
+      <div className="mb-4 flex items-center justify-between gap-3 border-b border-[var(--hairline)] pb-4">
         <div className="flex items-center gap-3">
           <MapIcon className="h-5 w-5 text-[var(--color-primary)]" />
-          <h2 className="text-base font-semibold text-themed">Roadmap</h2>
+          <h2 className="text-heading-3 text-themed">Roadmap</h2>
         </div>
-        <span className="text-xs text-themed-muted">
+        <span className={MICRO}>
           {overview.onTrack} on track
           {overview.behindCount > 0 && (
-            <span className="ml-2 font-medium text-red-500">
+            <span className="ml-2 text-[var(--color-danger)]">
               {overview.behindCount} behind
             </span>
           )}
         </span>
       </div>
 
-      <div className="mb-5">
-        <div className="mb-1.5 flex items-center justify-between">
-          <span className="text-xs text-themed-dim">
+      <div className="mb-6">
+        <div className="mb-2 flex items-center justify-between gap-3">
+          <span className={MICRO}>
             {overview.title} · {overview.memberCount} member
             {overview.memberCount !== 1 ? "s" : ""} · {overview.stepCount} step
             {overview.stepCount !== 1 ? "s" : ""}
           </span>
-          <span className="text-sm font-semibold tabular-nums text-themed">
+          <span className="font-mono text-mono-data tabular-nums text-themed">
             {overview.overallPct}%
           </span>
         </div>
-        <div className="h-2 overflow-hidden rounded-full surface-secondary">
+        {/* Radius 0, no pill: a plotted bar, not a lozenge. */}
+        <div className="h-1.5 bg-[var(--surface-secondary)]">
           <div
-            className="h-full rounded-full bg-[var(--color-primary)]"
+            className="h-full bg-[var(--color-primary)]"
             style={{ width: `${overview.overallPct}%` }}
           />
         </div>
@@ -86,24 +90,24 @@ export function CommunityRoadmapOverview() {
 
       {overview.behind.length > 0 ? (
         <div>
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-themed-dim">
-            Behind
-          </p>
-          <ul className="space-y-2">
+          <p className={`mb-2 ${MICRO}`}>Behind</p>
+          {/* One framed list with hairline rules — no zebra, figures in mono,
+              hover is the spec's low-percentage row tint. */}
+          <ul className="border border-[var(--hairline)] divide-y divide-[var(--hairline)]">
             {overview.behind.map((m) => (
               <li key={m.memberId}>
                 <Link
                   href={`/community/creators/${m.memberId}`}
-                  className="flex items-center gap-3 rounded-lg surface-secondary px-3 py-2.5 transition hover:border-[var(--color-primary)]/40"
+                  className="flex items-center gap-3 px-3 py-2.5 transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
                 >
-                  <AlertCircle className="h-4 w-4 shrink-0 text-red-500" />
-                  <span className="min-w-0 flex-1 truncate text-sm text-themed">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-[var(--color-danger)]" />
+                  <span className="min-w-0 flex-1 truncate text-body-sm text-themed">
                     {m.name ?? "Member"}
                   </span>
-                  <span className="text-xs tabular-nums text-themed-muted">
+                  <span className="font-mono text-mono-data tabular-nums text-themed-muted">
                     {m.pct}%
                   </span>
-                  <span className="text-xs font-medium text-red-500">
+                  <span className="shrink-0 font-mono text-micro uppercase text-[var(--color-danger)]">
                     {m.overdue} overdue
                   </span>
                 </Link>
@@ -112,7 +116,7 @@ export function CommunityRoadmapOverview() {
           </ul>
         </div>
       ) : (
-        <p className="text-sm text-themed-muted">Everyone&apos;s on track. 🎉</p>
+        <p className="text-body-sm text-themed-muted">Everyone&apos;s on track.</p>
       )}
     </Card>
   );

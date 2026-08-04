@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Sidebar, SidebarContent } from "./Sidebar";
+import { Sidebar, SidebarContent, RippleWordmark } from "./Sidebar";
 import { TrialGate } from "./TrialGate";
 import { ReconcileGate } from "./ReconcileGate";
 import { useSession } from "next-auth/react";
@@ -308,31 +308,20 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
         {/* Global notification bell — see GlobalNotificationBell.tsx for the
             visibility gate (org showNotificationBell preference). */}
         <GlobalNotificationBell />
-        {/* Mobile top bar — visible below lg */}
-        <div className="flex items-center gap-3 px-4 h-14 shrink-0 glass-panel border-b border-themed lg:hidden">
+        {/* Mobile top bar — visible below lg. `glass-panel` drew a full 1px box
+            AND a border-b; V2.1 wants one hairline where the bar meets the
+            page, nothing else. */}
+        <div className="flex h-14 shrink-0 items-center gap-3 border-b border-[var(--hairline)] bg-[var(--surface)] px-4 lg:hidden">
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
-            className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors"
+            className="inline-flex h-11 w-11 items-center justify-center text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
             aria-label="Open menu"
           >
             <Menu className="h-5 w-5" />
           </button>
           <Link href="/dashboard" className="flex items-center">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/logo-black.webp"
-              alt="RippleUGC logo"
-              data-logo-variant="dark"
-              className="h-8 dark:hidden"
-            />
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/logo-white.webp"
-              alt="RippleUGC logo"
-              data-logo-variant="light"
-              className="h-8 hidden dark:block"
-            />
+            <RippleWordmark />
           </Link>
         </div>
 
@@ -342,7 +331,7 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
         <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
           <SheetContent
             side="left"
-            className="w-60 max-w-[80vw] flex flex-col gap-0 p-0 bg-[var(--surface)] border-r border-themed lg:hidden"
+            className="w-60 max-w-[80vw] flex flex-col gap-0 p-0 bg-[var(--surface)] border-r border-[var(--hairline)] lg:hidden"
           >
             <SheetTitle className="sr-only">Navigation menu</SheetTitle>
             <SidebarContent onNavigate={closeMobile} />
@@ -355,7 +344,7 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
               every nav item as an icon+tooltip (see Sidebar collapsed mode). */}
           <div
             className={cn(
-              "hidden lg:flex shrink-0 transition-[width] duration-200 ease-out",
+              "hidden lg:flex shrink-0 transition-[width] duration-reveal ease-state",
               sidebarCollapsed ? "w-16" : "w-60",
             )}
           >

@@ -11,8 +11,9 @@ import React, { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { Folders, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
+import { Avatar } from "@/components/ui/Avatar";
+import { Tabs } from "@/components/ui/Tabs";
 import {
   stepListVariants,
   stepItemVariants,
@@ -25,8 +26,13 @@ import {
   parseWizardCampaign,
   type WizardCampaign,
 } from "@/components/onboarding/wizard-core";
-import { readableForeground } from "@/lib/brand-theme";
 import { PLATFORM_LABELS } from "@/lib/campaign/required-platforms";
+
+/** The two sources a first campaign can come from. */
+const SOURCE_TABS = [
+  { id: "join", label: "Join a campaign" },
+  { id: "create", label: "Create your own" },
+] as const;
 
 interface JoinableCampaign {
   id: string;
@@ -194,32 +200,17 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
       />
 
       <motion.div variants={stepItemVariants}>
-        <Card className="p-5 space-y-5">
-          <div className="flex gap-1 p-1 rounded-xl bg-black/5 dark:bg-white/5">
-            {(
-              [
-                ["join", "Join a campaign"],
-                ["create", "Create your own"],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => {
-                  setTab(key);
-                  setError(null);
-                }}
-                className={cn(
-                  "flex-1 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors",
-                  tab === key
-                    ? "bg-[var(--surface)] text-themed shadow-sm"
-                    : "text-themed-dim hover:text-themed",
-                )}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+        <div className="surface-card p-5 space-y-5">
+          <Tabs
+            items={SOURCE_TABS}
+            value={tab}
+            onChange={(key) => {
+              setTab(key);
+              setError(null);
+            }}
+            variant="segmented"
+            label="Where your first campaign comes from"
+          />
 
           {tab === "join" ? (
             <div className="space-y-3">
@@ -229,64 +220,49 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
                   value={joinSearch}
                   onChange={(e) => setJoinSearch(e.target.value)}
                   placeholder="Search by campaign, brand, or niche…"
-                  className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:border-blue-500/50"
+                  className="glass-input w-full px-3 py-2 text-body-sm focus:outline-none"
                 />
               )}
               {joinableLoading ? (
-                <p className="text-sm text-themed-dim text-center py-6">
+                <p className="text-body-sm text-themed-muted text-center py-6">
                   Loading open campaigns…
                 </p>
               ) : joinable.length === 0 ? (
                 <div className="text-center py-6 space-y-2">
-                  <p className="text-sm text-themed-muted">
+                  <p className="text-body-sm text-themed-muted">
                     No open campaigns right now.
                   </p>
-                  <p className="text-xs text-themed-dim">
+                  <p className="text-body-sm text-themed-dim">
                     Switch to &ldquo;Create your own&rdquo; to start a personal campaign, or
                     ask your brand for an invite code from the campaigns page later.
                   </p>
                 </div>
               ) : filteredJoinable.length === 0 ? (
-                <p className="text-sm text-themed-dim text-center py-6">
+                <p className="text-body-sm text-themed-muted text-center py-6">
                   No campaigns match &ldquo;{joinSearch.trim()}&rdquo;.
                 </p>
               ) : (
                 filteredJoinable.map((j) => (
                   <div
                     key={j.id}
-                    className="p-3 rounded-xl border border-themed hover:border-blue-500/40 transition-colors space-y-2.5"
+                    className="p-3 border border-[var(--hairline)] space-y-2.5 transition-colors duration-state ease-state hover:border-[var(--border-strong)]"
                   >
                     <div className="flex items-center gap-3">
-                      {j.logoUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={j.logoUrl}
-                          alt=""
-                          className="w-9 h-9 rounded-lg object-cover shrink-0 border border-themed"
-                        />
-                      ) : (
-                        <span
-                          className="w-9 h-9 rounded-lg shrink-0 flex items-center justify-center text-sm font-semibold"
-                          style={{
-                            backgroundColor: j.color,
-                            color: readableForeground(j.color),
-                          }}
-                        >
-                          {j.name.charAt(0).toUpperCase()}
-                        </span>
-                      )}
+                      <Avatar src={j.logoUrl} name={j.name} size={36} />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                          <p className="text-sm font-medium text-themed truncate">
+                          <p className="text-body-sm font-medium text-themed truncate">
                             {j.name}
                           </p>
                           {j.niche && (
-                            <span className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-emerald-500/15 text-emerald-500">
+                            <span className="shrink-0 rounded-sm border border-current px-1.5 font-mono text-micro uppercase text-themed-muted">
                               {j.niche}
                             </span>
                           )}
                         </div>
-                        <p className="text-xs text-themed-dim truncate">{j.brandLabel}</p>
+                        <p className="font-mono text-micro text-themed-muted truncate">
+                          {j.brandLabel}
+                        </p>
                       </div>
                       <Button
                         type="button"
@@ -299,39 +275,41 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
                       </Button>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <div className="rounded-lg border border-themed px-2.5 py-1.5">
-                        <p className="text-[10px] uppercase tracking-wide text-themed-dim">
+                      <div className="border border-[var(--hairline)] px-2.5 py-1.5">
+                        <p className="font-mono text-micro uppercase text-themed-muted">
                           Payment
                         </p>
-                        <p className="text-xs text-themed">{joinPaySummary(j)}</p>
+                        <p className="font-mono text-mono-data tabular-nums text-themed">
+                          {joinPaySummary(j)}
+                        </p>
                       </div>
-                      <div className="rounded-lg border border-themed px-2.5 py-1.5">
-                        <p className="text-[10px] uppercase tracking-wide text-themed-dim">
+                      <div className="border border-[var(--hairline)] px-2.5 py-1.5">
+                        <p className="font-mono text-micro uppercase text-themed-muted">
                           View bonuses
                         </p>
                         {j.viewBonuses.length > 0 ? (
-                          <p className="text-xs text-themed">
+                          <p className="font-mono text-mono-data tabular-nums text-themed">
                             {j.viewBonuses
                               .map((b) => `${fmtJoinViews(b.views)} → +$${b.bonus}`)
                               .join(" · ")}
                           </p>
                         ) : (
-                          <p className="text-xs text-themed-dim">None</p>
+                          <p className="font-mono text-mono-data text-themed-muted">None</p>
                         )}
                       </div>
                     </div>
                     {(j.requiredPlatforms?.length ?? 0) > 0 && (
                       <div
                         data-testid={`joinable-required-platforms-${j.id}`}
-                        className="flex flex-wrap items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/5 px-2.5 py-1.5"
+                        className="flex flex-wrap items-center gap-1.5 border border-[var(--color-warning)]/40 bg-[var(--color-warning)]/5 px-2.5 py-1.5"
                       >
-                        <span className="text-[10px] uppercase tracking-wide text-amber-600 dark:text-amber-400">
+                        <span className="font-mono text-micro uppercase text-[var(--color-warning)]">
                           Requires
                         </span>
                         {j.requiredPlatforms!.map((p) => (
                           <span
                             key={p}
-                            className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+                            className="rounded-sm border border-current px-1.5 font-mono text-micro uppercase text-[var(--color-warning)]"
                           >
                             {requiredPlatformLabel(p)}
                           </span>
@@ -347,7 +325,7 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
               <div>
                 <label
                   htmlFor="wizard-campaign-name"
-                  className="block text-sm font-medium text-themed-muted mb-2"
+                  className="block font-mono text-micro uppercase text-themed-muted mb-2"
                 >
                   Campaign name
                 </label>
@@ -361,13 +339,13 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
                     if (e.key === "Enter") void handleCreate();
                   }}
                   placeholder="e.g. Study Content, Fitness Clips…"
-                  className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-500/50 rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all"
+                  className="glass-input w-full px-4 py-3 text-body focus:outline-none"
                   autoFocus
                 />
               </div>
 
               <div>
-                <span className="block text-sm font-medium text-themed-muted mb-2">
+                <span className="block font-mono text-micro uppercase text-themed-muted mb-2">
                   Color
                 </span>
                 <div className="flex flex-wrap gap-3">
@@ -378,10 +356,10 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
                       aria-label={`Use color ${c}`}
                       onClick={() => setColor(c)}
                       className={cn(
-                        "h-9 w-9 rounded-full flex items-center justify-center transition-transform",
+                        "h-9 w-9 flex items-center justify-center transition-colors duration-state ease-state",
                         color === c
-                          ? "ring-2 ring-offset-2 ring-blue-500 ring-offset-white dark:ring-offset-black scale-110"
-                          : "hover:scale-105",
+                          ? "ring-2 ring-offset-2 ring-[var(--color-primary)] ring-offset-[var(--surface)]"
+                          : "",
                       )}
                       style={{ backgroundColor: c }}
                     >
@@ -392,7 +370,7 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
               </div>
             </>
           )}
-        </Card>
+        </div>
       </motion.div>
 
       <StepError message={error} />

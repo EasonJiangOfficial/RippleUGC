@@ -94,11 +94,15 @@ export function ExpiredTokenBanner() {
         : `${platforms.slice(0, -1).join(", ")}, and ${platforms[platforms.length - 1]}`;
 
   return (
+    // Depth is structural: a hairline frame with a load-bearing danger edge on
+    // the leading side, over an 8% tint. Body copy stays `text-themed`
+    // (13.04:1 on the ground) rather than tinting red — the spec puts the
+    // status in the mark and the edge, never in the paragraph.
     <div
       role="alert"
-      className="flex items-start gap-3 rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm"
+      className="flex items-start gap-3 border border-[var(--hairline)] border-l-2 border-l-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)] px-4 py-3 text-body-sm"
     >
-      <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+      <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-danger)]" />
       <div className="flex-1">
         <p className="font-medium text-themed">
           {expired.length === 1
@@ -109,7 +113,7 @@ export function ExpiredTokenBanner() {
           Posting will fail until you reconnect.{" "}
           <Link
             href={ACCOUNTS_SURFACE_PATH}
-            className="underline underline-offset-2 hover:text-themed"
+            className="text-[var(--color-primary)] underline underline-offset-2 hover:text-[var(--color-primary-hover)]"
           >
             Reconnect now →
           </Link>
@@ -118,7 +122,7 @@ export function ExpiredTokenBanner() {
       <button
         onClick={handleDismiss}
         aria-label="Dismiss"
-        className="-mr-1 -mt-1 rounded-md p-1 text-themed-muted hover:bg-white/5 hover:text-themed"
+        className="-mr-1 -mt-1 p-1 text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
       >
         <X className="h-4 w-4" />
       </button>
