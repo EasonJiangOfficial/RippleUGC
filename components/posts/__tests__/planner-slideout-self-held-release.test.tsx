@@ -180,10 +180,16 @@ describe("PlannerSlideout — a SELF-held post can be released", () => {
     // assert on every one of them rather than picking one.
     const badges = await screen.findAllByText("PENDING APPROVAL");
     expect(badges.length).toBeGreaterThan(0);
-    // The Badge component's "warning" variant is amber; "default" is neutral
-    // grey. Assert on the painted class rather than on the variant name so a
-    // silent fallback to `default` fails here.
-    for (const badge of badges) expect(badge.className).toMatch(/amber/);
+    // The Badge component's "warning" variant now paints the --color-warning
+    // TOKEN (it was a hand-paired amber literal until components/ui/Badge.tsx
+    // moved onto the semantic tokens). Still asserted on the painted class
+    // rather than the variant name, so a silent fallback to `default` fails
+    // here — which is the whole point of this test.
+    for (const badge of badges) {
+      expect(badge.className).toContain("--color-warning");
+      // …and explicitly NOT the neutral default it used to fall back to.
+      expect(badge.className).not.toContain("--surface-hover");
+    }
   });
 });
 

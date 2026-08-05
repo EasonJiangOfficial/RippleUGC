@@ -28,11 +28,11 @@ export type AffiliationTone =
  * extraction: `deep` was Community, `accent` was Brand, `warn` was Staff.
  */
 const TONES: Record<AffiliationTone, string> = {
-  deep: "bg-blue-700/15 text-blue-700 dark:text-blue-300",
-  accent: "bg-blue-500/15 text-blue-600 dark:text-blue-300",
-  warn: "bg-amber-500/15 text-amber-600 dark:text-amber-300",
-  danger: "bg-red-500/15 text-red-600 dark:text-red-300",
-  neutral: "bg-zinc-500/15 text-themed-muted",
+  deep: "bg-[color-mix(in_srgb,var(--link)_15%,transparent)] text-[var(--link)]",
+  accent: "bg-[color-mix(in_srgb,var(--link)_15%,transparent)] text-[var(--link)]",
+  warn: "bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] text-[var(--color-warning)]",
+  danger: "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)]",
+  neutral: "bg-[var(--surface-hover)] text-themed-muted",
 };
 
 export interface AffiliationTagProps

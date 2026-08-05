@@ -86,6 +86,21 @@ export interface ToggleProps {
   testId?: string;
 }
 
+/**
+ * ⚠️ SOLID track fills, deliberately NOT converted to the semantic tokens
+ * while Toast/Badge/AffiliationTag were.
+ *
+ * Those three colour TEXT and low-alpha tints, where a theme-flipping token is
+ * strictly better. A toggle track is a solid fill carrying a WHITE KNOB, so the
+ * contrast that matters is knob-against-track. `--color-success` is #077453 in
+ * Day but #3FCFA4 in Night — a white knob on the Night value is a contrast
+ * failure, so swapping the literal for the token would trade a palette
+ * inconsistency for an accessibility regression in one theme.
+ *
+ * Converting these needs a knob colour that flips with the track (or a
+ * dedicated on-fill token pair). That is a spec decision, not a rename — the
+ * same reason the sweep left every other solid `bg-` fill alone.
+ */
 const TONE_BG: Record<ToggleTone, string> = {
   emerald: "bg-emerald-500",
   blue: "bg-blue-600",
