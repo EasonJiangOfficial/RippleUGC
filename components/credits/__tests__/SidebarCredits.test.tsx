@@ -119,13 +119,19 @@ describe("metered (PRO/MAX)", () => {
 describe("unlimited (ADMIN)", () => {
   const UNLIMITED: CreditBalanceView = { metered: false, unlimited: true, plan: "ADMIN" };
 
-  it("says Unlimited, invents NO number, and sells nothing", () => {
+  // This used to assert the admin readout "sells nothing". The owner reversed
+  // that: *"there should be a buy credits button that goes to a page where I
+  // can buy credits"* — an admin runs the marketplace and still buys packages,
+  // even though their own posting is never charged. What has NOT changed is
+  // the no-synthesised-number rule: the API sends no numeric field here.
+  it("says Unlimited, invents NO number, and offers a top-up", () => {
     const { container } = render(<SidebarCredits balance={UNLIMITED} />);
     expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("Unlimited");
-    // The API sends no numeric field for this case; none may be synthesised.
     expect(container.textContent ?? "").not.toMatch(/\d/);
-    expect(screen.queryByTestId("sidebar-credits-topup")).toBeNull();
+    expect(screen.getByTestId("sidebar-credits-topup")).toBeInTheDocument();
+    // A FULL bar, not the metered progressbar — there is no max to plot.
     expect(screen.queryByTestId("sidebar-credits-meter")).toBeNull();
+    expect(screen.getByTestId("sidebar-credits-meter-unlimited")).toBeInTheDocument();
   });
 });
 

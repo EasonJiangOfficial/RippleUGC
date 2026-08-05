@@ -231,7 +231,11 @@ describe("Q8 — a LITE user NEVER reaches a credit check", () => {
     // FREE is what `effectivePlan` collapses a LAPSED MAX TRIAL to — 135 of 139
     // production MAX users are trial-created, so this is the common case, not an
     // edge case. A gate on the STORED column would let every one of them through.
-    for (const plan of ["FREE", "ADMIN"] as const) {
+    // ADMIN was here until the owner asked for admin access to the
+    // marketplace; it is now an eligible plan alongside PRO/MAX, so refusing
+    // it would contradict the gate. FREE remains the case that matters: it is
+    // what effectivePlan collapses a lapsed MAX trial to.
+    for (const plan of ["FREE"] as const) {
       fake.reset();
       fake.seedUser({ id: CREATOR, plan });
       const res = await submitRequest({ plan });

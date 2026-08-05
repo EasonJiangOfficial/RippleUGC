@@ -52,7 +52,7 @@ export interface SidebarCreditsProps {
 
 /** Shared frame: a hairline rule separating the readout from the nav above. */
 const FRAME = "border-t border-[var(--hairline)]";
-const LABEL = "font-mono text-micro uppercase text-themed-dim";
+const LABEL = "text-[11px] font-semibold text-themed-dim";
 
 export function SidebarCredits({
   balance: provided,
@@ -61,6 +61,39 @@ export function SidebarCredits({
 }: SidebarCreditsProps) {
   const { balance } = useCreditBalance(provided);
   const [busy, setBusy] = useState(false);
+
+  // Defined ABOVE the plan branches because both the metered and the unlimited
+  // readouts offer it — an admin can still top up (owner: "there should be a
+  // buy credits button that goes to a page where I can buy credits"), even
+  // though an admin is never charged for their own posting.
+  const buy = async () => {
+    if (busy) return;
+    setBusy(true);
+    // "create" is the closed-table token for /posts/create — where the creator
+    // spends credits, and the sanest landing after checkout. The route owns the
+    // URL; adding a "sidebar" token would mean touching the money route for a
+    // return path that is already right.
+    const res = await startCreditTopup("create");
+    if (!res.ok) {
+      setBusy(false);
+      onError?.(res.error);
+    }
+    // On success the browser is already navigating to Stripe — leave `busy` set
+    // so a second press cannot open a second checkout session mid-redirect.
+  };
+
+  const topUpButton = (
+    <button
+      type="button"
+      onClick={() => void buy()}
+      disabled={busy}
+      data-testid="sidebar-credits-topup"
+      className="mt-2 flex items-center gap-1 text-body-sm font-medium text-[var(--link)] transition-colors duration-state ease-state hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      <Plus className="h-3 w-3 shrink-0" aria-hidden="true" />
+      Get more credits
+    </button>
+  );
 
   // Loading and failed both render nothing — see the header. `balance` is null
   // in both cases, so one guard covers them.
@@ -89,6 +122,21 @@ export function SidebarCredits({
         >
           Unlimited
         </p>
+        {/* A FULL bar, not a missing one. The owner asked for a usage bar in
+            the nav; rendering the metered branch's bar only would leave admin
+            accounts with a bare word and an empty gap where every other plan
+            shows a meter. Full is also the honest reading — an unlimited
+            account is never depleted. It is deliberately NOT a progressbar
+            role: there is no max to announce, so a screen reader gets the
+            "Unlimited" text above instead of a meaningless 100%. */}
+        <div
+          className="mt-2 h-1 w-full overflow-hidden bg-[var(--surface-hover)]"
+          aria-hidden="true"
+          data-testid="sidebar-credits-meter-unlimited"
+        >
+          <div className="h-full w-full bg-[var(--link)]" />
+        </div>
+        {topUpButton}
       </div>
     );
   }
@@ -141,22 +189,6 @@ export function SidebarCredits({
     );
   }
 
-  const buy = async () => {
-    if (busy) return;
-    setBusy(true);
-    // "create" is the closed-table token for /posts/create — where the creator
-    // spends credits, and the sanest landing after checkout. The route owns the
-    // URL; adding a "sidebar" token would mean touching the money route for a
-    // return path that is already right.
-    const res = await startCreditTopup("create");
-    if (!res.ok) {
-      setBusy(false);
-      onError?.(res.error);
-    }
-    // On success the browser is already navigating to Stripe — leave `busy` set
-    // so a second press cannot open a second checkout session mid-redirect.
-  };
-
   return (
     <div className={cn(FRAME, "px-4 py-3")} data-testid="sidebar-credits">
       <div className="flex items-center justify-between gap-2">
@@ -208,16 +240,7 @@ export function SidebarCredits({
           Nothing can be scheduled while this account is on hold.
         </p>
       ) : (
-        <button
-          type="button"
-          onClick={() => void buy()}
-          disabled={busy}
-          data-testid="sidebar-credits-topup"
-          className="mt-2 flex items-center gap-1 text-body-sm font-medium text-[var(--link)] transition-colors duration-state ease-state hover:underline disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <Plus className="h-3 w-3 shrink-0" aria-hidden="true" />
-          Get more credits
-        </button>
+        topUpButton
       )}
     </div>
   );

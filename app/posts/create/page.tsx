@@ -362,20 +362,15 @@ function AutoPosterPageInner() {
         </Button>
       </div>
 
-      {/* Hyper Credits balance — owner spec Q6: visible BEFORE composing,
-          not only when Schedule is pressed. Credit-metered (PRO/MAX) only;
-          skipping the mount for LITE/FREE also spares them the
-          /api/credits/balance request. */}
-      {(creditMetered || creditUnlimited) && (
-        <CreditBalanceCard
-          className="max-w-md"
-          onBuyCredits={async () => {
-            const res = await startCreditTopup("create");
-            if (!res.ok) toast.error(res.error);
-          }}
-        />
-      )}
-
+      {/* Credits used to render as a CARD here (owner spec Q6: "visible before
+          composing"). The owner has since ruled twice that credits belong in
+          the nav and nowhere else — "theres no such thing as a card, it should
+          be a usage bar in the nav bar" — so the card is gone and
+          `components/credits/SidebarCredits` is the single surface. It is
+          persistent chrome, so the balance is visible before composing on THIS
+          page and every other one, which is strictly more of what Q6 asked
+          for. Guarded by app/posts/create/__tests__ — do not re-add a
+          page-level balance card here. */}
       {/* ─── Three tabs. Campaigns came back 2026-08-02 by owner request. ───
           It wraps at 390px rather than scrolling sideways, so nothing is
           reachable only by a horizontal drag. */}

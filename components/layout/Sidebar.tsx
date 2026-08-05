@@ -908,7 +908,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               {section.label && !collapsed && (
                 <p
                   className={cn(
-                    "px-2.5 font-mono text-micro uppercase text-themed-dim",
+                    "px-2.5 text-[21px] font-semibold tracking-normal text-themed",
                     sIdx > 0 && "mt-4 border-t border-[var(--hairline)] pt-4",
                   )}
                 >
@@ -960,7 +960,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                       // Replaces the framer-motion sliding pill + rounded left
                       // bar: a spring animation reduced-motion could not reach,
                       // painted in off-token Tailwind blues.
-                      "group relative flex items-center text-body-sm font-medium transition-colors duration-state ease-state",
+                      "group relative flex items-center text-[18.75px] leading-[1.35] font-normal transition-colors duration-state ease-state",
                       collapsed
                         ? "justify-center px-2 py-2"
                         : "gap-x-2.5 px-2.5 py-1.5",
@@ -973,7 +973,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                     <item.icon
                       strokeWidth={1.75}
                       className={cn(
-                        "relative z-10 h-[18px] w-[18px] shrink-0 transition-colors duration-state ease-state",
+                        "relative z-10 h-[26px] w-[26px] shrink-0 transition-colors duration-state ease-state",
                         isActive ? "text-[var(--link)]" : "text-themed-dim group-hover:text-themed-muted"
                       )}
                       aria-hidden="true"
@@ -1046,7 +1046,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                   data-testid="sidebar-creator-add"
                   aria-label={collapsed ? "Add creator account" : undefined}
                   className={cn(
-                    "group relative flex w-full items-center text-body-sm font-medium text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-50 disabled:cursor-not-allowed",
+                    "group relative flex w-full items-center text-[18.75px] leading-[1.35] font-normal text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-50 disabled:cursor-not-allowed",
                     collapsed
                       ? "justify-center px-2 py-2"
                       : "gap-x-2.5 px-2.5 py-1.5"

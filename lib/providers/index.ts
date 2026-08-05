@@ -6,6 +6,7 @@
  * `account.provider`. No call site should hard-code a provider name.
  */
 import type { ConnectedAccount } from "@prisma/client";
+import { assertRealPublishAllowed } from "@/lib/publish-kill-switch";
 import { getProvider } from "./registry";
 import type {
   PostingProvider,
@@ -50,6 +51,12 @@ export async function publishForAccount(
   account: ConnectedAccount,
   options: PublishOptions,
 ): Promise<PublishResult> {
+  // Kill switch, checked BEFORE the provider is resolved so a blocked attempt
+  // costs nothing and cannot partially execute. This is one of exactly TWO
+  // edges that create a post on a real platform; the other is
+  // publishBatchPostForMe. Keep them in sync — publish-kill-switch.test.ts
+  // fails if a third appears.
+  assertRealPublishAllowed(`publishForAccount:${account.provider}`);
   const provider = await getProviderForAccount(account);
   return provider.publish(account, options);
 }

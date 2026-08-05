@@ -56,6 +56,7 @@ import type {
   SyncOptions,
   SyncResult,
 } from "./types";
+import { assertRealPublishAllowed } from "@/lib/publish-kill-switch";
 import { pfmRequest } from "./pfm-request";
 import {
   mirrorThumbnails,
@@ -1199,6 +1200,12 @@ export async function publishBatchPostForMe(params: {
   externalId: string;
   onProviderPostCreated?: (providerPostId: string) => Promise<void>;
 }): Promise<BatchPublishResult> {
+  // The SECOND real-publish edge. This function does NOT go through
+  // `publishForAccount` (lib/posting/batch-publish.ts imports it directly), so
+  // the kill switch has to be repeated here — guarding only the provider seam
+  // would leave batch/Drive posting live. Checked before the body is built so
+  // a blocked attempt does no work.
+  assertRealPublishAllowed("publishBatchPostForMe");
   const body = buildBatchPublishBody(
     params.targets,
     params.caption,

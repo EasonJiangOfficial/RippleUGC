@@ -108,7 +108,16 @@ export const EDIT_REQUEST_CANCEL_REASON = {
  * first; `poolEligibleCreatorPreFilter` below exists to make the DB half of that
  * safe as well.
  */
-export const EDIT_REQUEST_ELIGIBLE_PLANS = ["PRO", "MAX"] as const;
+// ADMIN is here so the owner's own account can use the marketplace it runs
+// (owner: "as an admin I should get access too"). Before this, the sidebar
+// offered Editing — its `proOnly` flag maps to hasProAccess, which INCLUDES
+// ADMIN — and the page then refused with "Editing requests are a Pro and Max
+// feature". The nav and the gate now agree.
+//
+// Admins are outside the credit system (CREDIT_METERED_PLANS is PRO/MAX), so
+// an admin request is placed without a charge, matching every other admin
+// action. Access ≠ billing.
+export const EDIT_REQUEST_ELIGIBLE_PLANS = ["PRO", "MAX", "ADMIN"] as const;
 
 export type EditRequestEligiblePlan =
   (typeof EDIT_REQUEST_ELIGIBLE_PLANS)[number];
