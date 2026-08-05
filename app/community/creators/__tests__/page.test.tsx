@@ -299,7 +299,8 @@ describe("CommunityCreatorsPage · CreatorCard progress-log freshness", () => {
     ]);
     render(<CommunityCreatorsPage />);
     const chip = await screen.findByText(/Last update 5d ago/i);
-    expect(chip.className).toMatch(/amber/);
+    // Stale = the warning token (theme-flipping), not a literal amber.
+    expect(chip.className).toContain("--color-warning");
   });
 
   it("shows 'No updates yet' when the member has never posted", async () => {

@@ -304,7 +304,7 @@ export default function AdminUltraTab() {
   if (loading) {
     return (
       <div className="flex items-center justify-center py-16 text-themed-muted">
-        <RippleLoader variant="inline" label="Loading Ultra management" />
+        <RippleLoader variant="inline" label="Loading managed creators" />
       </div>
     );
   }
@@ -329,7 +329,7 @@ export default function AdminUltraTab() {
       {/* Applications queue */}
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6 space-y-4">
         <AdminSectionHeader
-          eyebrow="Ultra managed"
+          eyebrow="Managed creators"
           title={<><em>Application</em> queue</>}
           description="Review creator applications. Capacity is the sum of open VA slots (3 per VA minus current assignments)."
           icon={ClipboardList}
@@ -410,16 +410,16 @@ export default function AdminUltraTab() {
       {/* Brand assignment */}
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6 space-y-4">
         <AdminSectionHeader
-          eyebrow="Ultra managed"
+          eyebrow="Managed creators"
           title={<>Assign <em>brand</em></>}
-          description="Group an Ultra creator under a brand org. Suggestions are ranked by campaign-name overlap — confirm manually."
+          description="Group a managed creator under a brand org. Suggestions are ranked by campaign-name overlap — confirm manually."
           icon={Building2}
           accent="blue"
         />
 
         <div className="grid gap-4 md:grid-cols-2">
           <label className="block space-y-1">
-            <span className="text-xs font-medium text-themed-muted">Ultra creator</span>
+            <span className="text-xs font-medium text-themed-muted">Managed creator</span>
             <select
               value={selectedCreatorId}
               onChange={(e) => {
@@ -501,14 +501,14 @@ export default function AdminUltraTab() {
 
       {/* In-house staff creation moved to the admin Manage tab (staff are minted
           org-free under the Ripple platform org, then assigned to campaigns/
-          brands or to Ultra creators). See AdminManageTab. */}
+          brands or to managed creators). See AdminManageTab. */}
 
       {/* VA assignments */}
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6 space-y-4">
         <AdminSectionHeader
-          eyebrow="Ultra managed"
+          eyebrow="Managed creators"
           title={<>VA <em>assignments</em></>}
-          description="Pair a VA staff seat with Ultra creators. Each VA manages at most three creators."
+          description="Pair a VA staff seat with managed creators. Each VA manages at most three creators."
           icon={Users}
           accent="emerald"
           meta={
@@ -542,7 +542,7 @@ export default function AdminUltraTab() {
               </label>
 
               <label className="block space-y-1">
-                <span className="text-xs font-medium text-themed-muted">Ultra creator</span>
+                <span className="text-xs font-medium text-themed-muted">Managed creator</span>
                 <select
                   value={selectedVaCreatorId}
                   onChange={(e) => setSelectedVaCreatorId(e.target.value)}
@@ -634,7 +634,7 @@ export default function AdminUltraTab() {
                         type="button"
                         disabled={vaAssigning}
                         onClick={() => void handleVaUnassign(a.creatorUserId)}
-                        className="text-xs text-[var(--color-danger)] hover:text-[var(--color-danger)] disabled:opacity-50"
+                        className="text-xs text-[var(--color-danger)] disabled:opacity-50"
                       >
                         Unassign
                       </button>

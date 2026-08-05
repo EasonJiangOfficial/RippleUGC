@@ -31,9 +31,9 @@ export function RequiredPlatformsNudge({
   return (
     <div
       data-testid="required-platforms-nudge"
-      className="mb-5 flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4"
+      className="mb-5 flex items-start gap-3 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_5%,transparent)] p-4"
     >
-      <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
+      <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-warning)]" />
       <div>
         <p className="text-sm font-medium text-themed">
           This campaign requires posting to{" "}

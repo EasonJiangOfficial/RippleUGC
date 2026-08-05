@@ -246,7 +246,7 @@ export function NotificationInbox() {
               {unreadCount > 0 && (
                 <button
                   onClick={handleMarkAllRead}
-                  className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 transition-colors"
+                  className="flex items-center gap-1 text-xs text-[var(--color-primary)] hover:text-[var(--color-primary-hover)] transition-colors"
                 >
                   <Check className="w-3 h-3" />
                   Mark all read
@@ -271,7 +271,7 @@ export function NotificationInbox() {
                     key={notification.id}
                     onClick={() => handleClickNotification(notification)}
                     className={`w-full text-left px-4 py-3 border-b border-themed/50 hover:bg-[var(--surface-hover)] transition-colors ${
-                      !notification.read ? "bg-blue-500/5" : ""
+                      !notification.read ? "bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)]" : ""
                     }`}
                   >
                     <div className="flex items-start gap-3">

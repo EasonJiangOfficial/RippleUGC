@@ -2,7 +2,7 @@
 /**
  * AdminInHouseStaffCard — the org selector is GONE.
  *
- * Ultra staff work for Ripple (the platform org is invisible plumbing), so the
+ * In-house staff work for Ripple (the platform org is invisible plumbing), so the
  * card no longer asks the admin to pick an org: there is no Organization
  * dropdown, no "No org named Ripple" nag, submit no longer requires an org, and
  * the POST body carries NO brandId. The rendered copy mentions no org concept at

@@ -181,7 +181,7 @@ export default function ReconcilePage() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4, ease: "easeOut" }}
         >
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/25 text-amber-600 dark:text-amber-400 text-xs font-semibold mb-5 tracking-wide">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 border border-[color-mix(in_srgb,var(--color-warning)_25%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-micro font-semibold uppercase text-[var(--color-warning)] mb-5">
             <AlertTriangle className="w-3.5 h-3.5" />
             Your plan changed: choose what to keep
           </div>
@@ -206,7 +206,7 @@ export default function ReconcilePage() {
         <div className="flex items-center justify-between mb-4 px-1">
           <span className="text-sm font-medium text-themed-muted">
             Keeping{" "}
-            <span className={overLimit ? "text-red-500" : "text-themed"}>
+            <span className={overLimit ? "text-[var(--color-danger)]" : "text-themed"}>
               {keepCount}
             </span>{" "}
             / {limit}
@@ -218,7 +218,7 @@ export default function ReconcilePage() {
         </div>
 
         {submitError && (
-          <div className="mb-4 rounded-xl bg-red-500/10 border border-red-500/20 px-4 py-3 text-sm text-red-600 dark:text-red-400 text-center">
+          <div className="mb-4 border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-4 py-3 text-body-sm text-[var(--color-danger)] text-center">
             {submitError}
           </div>
         )}
@@ -238,7 +238,7 @@ export default function ReconcilePage() {
                 className={[
                   "w-full text-left rounded-2xl border p-4 flex items-center gap-4 transition-all",
                   selected
-                    ? "border-blue-500/60 bg-blue-500/[0.06] shadow-[0_0_18px_rgba(59,130,246,0.12)]"
+                    ? "border-[var(--color-primary)] bg-[var(--sel)] shadow-[inset_2px_0_0_var(--color-primary)]"
                     : atCap
                       ? "border-themed opacity-50 cursor-not-allowed"
                       : "border-themed hover:border-themed-strong hover:bg-[var(--surface-hover)]",
@@ -249,11 +249,11 @@ export default function ReconcilePage() {
                   className={[
                     "shrink-0 w-6 h-6 rounded-md border-2 flex items-center justify-center",
                     selected
-                      ? "bg-blue-600 border-blue-600"
+                      ? "bg-[var(--accent-fill)] border-[var(--accent-fill)] text-[var(--accent-fill-label)]"
                       : "border-themed",
                   ].join(" ")}
                 >
-                  {selected && <Check className="w-4 h-4 text-white" />}
+                  {selected && <Check className="w-4 h-4" />}
                 </span>
 
                 {/* Color dot */}
@@ -279,7 +279,7 @@ export default function ReconcilePage() {
                   className={[
                     "shrink-0 text-xs font-semibold px-2.5 py-1 rounded-full",
                     selected
-                      ? "bg-blue-500/15 text-blue-600 dark:text-blue-300"
+                      ? "bg-[var(--sel)] text-[var(--color-primary)]"
                       : "bg-[var(--surface-secondary)] text-themed-dim",
                   ].join(" ")}
                 >

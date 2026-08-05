@@ -92,7 +92,7 @@ describe("AdminUltraOpsPanel", () => {
     expect(screen.queryByText(/missed$/)).not.toBeInTheDocument();
   });
 
-  it("renders the empty state when there are no Ultra creators", async () => {
+  it("renders the empty state when there are no managed creators", async () => {
     fetchMock.mockResolvedValue(
       jsonResponse({ generatedAt: new Date().toISOString(), creators: [] }),
     );
@@ -100,7 +100,7 @@ describe("AdminUltraOpsPanel", () => {
     render(<AdminUltraOpsPanel />);
 
     await waitFor(() => {
-      expect(screen.getByText("No Ultra creators yet.")).toBeInTheDocument();
+      expect(screen.getByText("No managed creators yet.")).toBeInTheDocument();
     });
   });
 

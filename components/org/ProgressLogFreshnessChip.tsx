@@ -40,7 +40,7 @@ export function ProgressLogFreshnessChip({
     <span
       className={`text-xs ${
         freshness.kind === "stale"
-          ? "font-medium text-amber-600 dark:text-amber-400"
+          ? "font-medium text-[var(--color-warning)]"
           : "text-themed-dim"
       }`}
     >

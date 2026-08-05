@@ -53,7 +53,7 @@ export default function FinancesError({
         <h2 className="mb-2 text-heading-3 text-themed">
           {chunk ? "A new version is available" : "Something went wrong"}
         </h2>
-        <p className="mb-6 text-body-sm text-themed-muted">
+        <p className="mb-6 text-body text-themed-muted">
           {chunk
             ? "The app was updated in the background. Reload to get the latest version."
             : "This glitch was reported to us automatically — there's nothing you need to do. Try again, or head back to your dashboard."}

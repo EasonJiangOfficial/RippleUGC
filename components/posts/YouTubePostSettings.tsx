@@ -120,7 +120,7 @@ export function YouTubePostSettings({
     >
       {/* Account identification */}
       <div className="flex items-center gap-3 pb-2 border-b border-themed">
-        <div className="w-9 h-9 rounded-full bg-red-600/15 flex items-center justify-center">
+        <div className="w-9 h-9 rounded-full bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] flex items-center justify-center">
           <svg
             viewBox="0 0 24 24"
             className="w-5 h-5 fill-red-500"
@@ -142,7 +142,7 @@ export function YouTubePostSettings({
       {showTitle && (
         <div>
           <label className="block text-sm font-medium text-themed mb-1">
-            Title <span className="text-red-400">*</span>
+            Title <span className="text-[var(--color-danger)]">*</span>
           </label>
           <input
             type="text"
@@ -150,7 +150,7 @@ export function YouTubePostSettings({
             maxLength={TITLE_MAX_LEN + 20 /* allow overrun so the warning shows */}
             onChange={(e) => update({ title: e.target.value })}
             placeholder="Video title for YouTube"
-            className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
+            className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-[var(--color-primary)]"
             data-testid={`youtube-title-${accountId}`}
           />
           <div className="flex items-center justify-between mt-1">
@@ -163,7 +163,7 @@ export function YouTubePostSettings({
             </span>
             <span
               className={`text-xs ${
-                titleTooLong ? "text-red-400" : "text-themed-dim"
+                titleTooLong ? "text-[var(--color-danger)]" : "text-themed-dim"
               }`}
             >
               {title.length}/{TITLE_MAX_LEN}
@@ -182,7 +182,7 @@ export function YouTubePostSettings({
           onChange={(e) =>
             update({ privacy: e.target.value as YouTubePrivacy })
           }
-          className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
+          className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-[var(--color-primary)]"
           data-testid={`youtube-privacy-${accountId}`}
         >
           {(Object.keys(PRIVACY_LABEL) as YouTubePrivacy[]).map((p) => (
@@ -206,7 +206,7 @@ export function YouTubePostSettings({
           <select
             value={settings.categoryId}
             onChange={(e) => update({ categoryId: e.target.value })}
-            className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
+            className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-[var(--color-primary)]"
             data-testid={`youtube-category-${accountId}`}
           >
             {YOUTUBE_CATEGORIES.map((c) => (
@@ -221,7 +221,7 @@ export function YouTubePostSettings({
       {/* Made for kids (COPPA) — required choice, no default */}
       <div>
         <div className="text-sm font-medium text-themed mb-1">
-          Is this video made for kids? <span className="text-red-400">*</span>
+          Is this video made for kids? <span className="text-[var(--color-danger)]">*</span>
         </div>
         <p className="text-xs text-themed-dim mb-2">
           Required by law (COPPA). Regardless of your location, you must
@@ -254,7 +254,7 @@ export function YouTubePostSettings({
           </label>
         </div>
         {settings.madeForKids === null && (
-          <p className="text-xs text-amber-400 bg-amber-500/5 border border-amber-500/40 rounded-lg p-2 mt-2">
+          <p className="text-xs text-[var(--color-warning)] bg-[color-mix(in_srgb,var(--color-warning)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] rounded-lg p-2 mt-2">
             You must pick whether this video is made for kids before posting.
           </p>
         )}

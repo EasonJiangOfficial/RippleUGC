@@ -11,7 +11,23 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: path.join(__dirname),
   },
-  allowedDevOrigins: ["*.ngrok-free.dev"],
+  // Dev-only allowlist. Next 16 blocks /_next/* asset + HMR requests from any
+  // origin not listed here, and the failure mode is SILENT and very
+  // misleading: the page still server-renders (HTML looks perfect, curl of the
+  // route returns 200 with every field present) but React never hydrates, so
+  // every button is inert. On /login that reads as "my password doesn't work"
+  // — the Sign In click falls through to a native form submit and the browser
+  // reloads to /login?, blank, with no error shown anywhere.
+  //
+  // The private LAN ranges are here so the dev server can be opened from a
+  // phone on the same Wi-Fi (http://<your-lan-ip>:3200), which is the only way
+  // to exercise the mobile layouts against real data.
+  allowedDevOrigins: [
+    "*.ngrok-free.dev",
+    "192.168.*.*",
+    "10.*.*.*",
+    "172.16.*.*",
+  ],
   serverExternalPackages: ["sharp", "@resvg/resvg-js"],
   experimental: {
     serverActions: {

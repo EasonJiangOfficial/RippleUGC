@@ -83,7 +83,7 @@ function WorkTile({ video }: { video: MarketplaceVideo }) {
       href={video.permalinkUrl}
       target="_blank"
       rel="noopener noreferrer nofollow"
-      className="block rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+      className="block rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
     >
       {inner}
     </a>
@@ -125,7 +125,7 @@ function AccountCard({ account }: { account: MarketplaceAccount }) {
       href={account.profileUrl}
       target="_blank"
       rel="noopener noreferrer nofollow"
-      className="block rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+      className="block rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
     >
       {body}
     </a>

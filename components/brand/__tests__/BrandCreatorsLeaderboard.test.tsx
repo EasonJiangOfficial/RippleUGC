@@ -828,7 +828,8 @@ describe("BrandCreatorsLeaderboard · progress-log freshness", () => {
       />,
     );
     const chip = screen.getByText(/Last update 4d ago/i);
-    expect(chip.className).toMatch(/amber/);
+    // Stale = the warning token (theme-flipping), not a literal amber.
+    expect(chip.className).toContain("--color-warning");
   });
 
   it("shows 'No updates yet' when the creator has never posted (latestEntry absent)", () => {

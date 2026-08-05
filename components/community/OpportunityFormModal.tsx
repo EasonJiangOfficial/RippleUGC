@@ -44,7 +44,7 @@ function minDeadline(): string {
 }
 
 const textareaClass =
-  "w-full rounded-lg border border-themed surface-card px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/50";
+  "w-full rounded-lg border border-themed surface-card px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]";
 
 export function OpportunityFormModal({
   isOpen,

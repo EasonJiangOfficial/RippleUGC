@@ -1,0 +1,209 @@
+// @vitest-environment jsdom
+/**
+ * SidebarCredits — the credit readout pinned in the creator nav.
+ *
+ * It is chrome on EVERY page, which raises the stakes on the two states that
+ * must show no figure: a LITE/FREE creator (owner spec Q8 — outside the credit
+ * system entirely) and an ADMIN (never charged; the API deliberately sends no
+ * numeric field). A wrong number here follows the creator around the whole app.
+ *
+ * The Q8 assertions query the RENDERED TEXT rather than the branch, for the
+ * same reason CreditBalanceCard's do: "the component returned null" and "no
+ * credit figure is on screen" are different claims, and only the second is the
+ * requirement.
+ */
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import { render, screen, waitFor, cleanup, fireEvent } from "@testing-library/react";
+import { SidebarCredits } from "@/components/credits/SidebarCredits";
+import type { CreditBalanceView } from "@/components/credits/use-credit-balance";
+
+const METERED: CreditBalanceView = {
+  metered: true,
+  plan: "PRO",
+  balanceCredits: 142,
+  monthlyAllotmentCredits: 500,
+  postCostCredits: 1,
+  editCostCredits: 4,
+  accountStatus: "ACTIVE",
+  currentCycleKey: "2026-08",
+  lowBalance: false,
+};
+
+const originalLocation = window.location;
+
+beforeEach(() => {
+  Object.defineProperty(window, "location", {
+    configurable: true,
+    writable: true,
+    value: { href: "https://app.test/dashboard" },
+  });
+});
+
+afterEach(() => {
+  Object.defineProperty(window, "location", {
+    configurable: true,
+    writable: true,
+    value: originalLocation,
+  });
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("metered (PRO/MAX)", () => {
+  it("shows the balance, the allotment and the top-up action", () => {
+    render(<SidebarCredits balance={METERED} />);
+    expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("142 credits");
+    expect(screen.getByText("/ 500")).toBeTruthy();
+    expect(screen.getByTestId("sidebar-credits-topup")).toBeTruthy();
+  });
+
+  it("plots the balance against the monthly allotment", () => {
+    render(<SidebarCredits balance={METERED} />);
+    const meter = screen.getByTestId("sidebar-credits-meter");
+    expect(meter.getAttribute("aria-valuenow")).toBe("142");
+    expect(meter.getAttribute("aria-valuemax")).toBe("500");
+    // 142/500 ≈ 28%.
+    expect((meter.firstElementChild as HTMLElement).style.width).toBe("28%");
+  });
+
+  it("CLAMPS a rolled-over balance at full instead of overflowing the meter", () => {
+    // Credits roll over (spec Q2, reversed 2026-07-31), so a balance ABOVE the
+    // month's allotment is normal, not a bug — the bar must not run past 100%.
+    render(<SidebarCredits balance={{ ...METERED, balanceCredits: 900 }} />);
+    const meter = screen.getByTestId("sidebar-credits-meter");
+    expect((meter.firstElementChild as HTMLElement).style.width).toBe("100%");
+  });
+
+  it("uses the singular for exactly one credit", () => {
+    render(<SidebarCredits balance={{ ...METERED, balanceCredits: 1, lowBalance: true }} />);
+    expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("1 credit");
+  });
+
+  it("marks a low balance without hiding the top-up", () => {
+    render(<SidebarCredits balance={{ ...METERED, balanceCredits: 3, lowBalance: true }} />);
+    expect(screen.getByTestId("sidebar-credits-status").textContent).toBe("Low");
+    expect(screen.getByTestId("sidebar-credits-topup")).toBeTruthy();
+  });
+
+  it("a FROZEN account is told the truth and is NOT sold credits", () => {
+    // An operator freeze is not a shortfall: a top-up here would take money for
+    // work that still could not be scheduled. Same rule as CreditBalanceCard.
+    render(<SidebarCredits balance={{ ...METERED, accountStatus: "FROZEN" }} />);
+    expect(screen.getByTestId("sidebar-credits-status").textContent).toBe("On hold");
+    expect(screen.queryByTestId("sidebar-credits-topup")).toBeNull();
+  });
+
+  it("starts a real top-up and reports the server's refusal instead of failing silently", async () => {
+    const onError = vi.fn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: false,
+        json: async () => ({ error: "Credit top-ups aren't available yet." }),
+      })),
+    );
+
+    render(<SidebarCredits balance={METERED} onError={onError} />);
+    fireEvent.click(screen.getByTestId("sidebar-credits-topup"));
+
+    await waitFor(() =>
+      expect(onError).toHaveBeenCalledWith("Credit top-ups aren't available yet."),
+    );
+    expect(global.fetch).toHaveBeenCalledWith(
+      "/api/credits/topup",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+});
+
+describe("unlimited (ADMIN)", () => {
+  const UNLIMITED: CreditBalanceView = { metered: false, unlimited: true, plan: "ADMIN" };
+
+  it("says Unlimited, invents NO number, and sells nothing", () => {
+    const { container } = render(<SidebarCredits balance={UNLIMITED} />);
+    expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("Unlimited");
+    // The API sends no numeric field for this case; none may be synthesised.
+    expect(container.textContent ?? "").not.toMatch(/\d/);
+    expect(screen.queryByTestId("sidebar-credits-topup")).toBeNull();
+    expect(screen.queryByTestId("sidebar-credits-meter")).toBeNull();
+  });
+});
+
+describe("OWNER SPEC Q8 — a non-metered creator sees NOTHING", () => {
+  const LITE: CreditBalanceView = { metered: false, plan: "LITE" };
+
+  it("renders no DOM at all", () => {
+    const { container } = render(<SidebarCredits balance={LITE} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it.each([/credit/i, /top.?up/i, /unlimited/i])("never renders %s", (pattern) => {
+    render(<SidebarCredits balance={LITE} />);
+    expect(screen.queryByText(pattern)).toBeNull();
+  });
+
+  it("renders NO NUMBER of any kind — not even a zero", () => {
+    const { container } = render(<SidebarCredits balance={LITE} />);
+    expect(container.textContent ?? "").not.toMatch(/\d/);
+  });
+
+  it("stays silent in the collapsed rail too", () => {
+    const { container } = render(<SidebarCredits balance={LITE} collapsed />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("PROVES THE ASSERTIONS ARE NOT VACUOUS: the same queries find a metered creator", () => {
+    // Without this, every assertion above would still pass if the component
+    // were deleted outright.
+    render(<SidebarCredits balance={METERED} />);
+    expect(screen.getByTestId("sidebar-credits")).toBeTruthy();
+    expect(screen.queryAllByText(/credit/i).length).toBeGreaterThan(0);
+  });
+});
+
+describe("the collapsed icon rail", () => {
+  it("keeps the figure and drops the meter and the button — not a clipped bar", () => {
+    render(<SidebarCredits balance={METERED} collapsed />);
+    expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("142");
+    expect(screen.queryByTestId("sidebar-credits-meter")).toBeNull();
+    expect(screen.queryByTestId("sidebar-credits-topup")).toBeNull();
+    // The full readout survives for screen readers and the hover title.
+    expect(screen.getByText("142 credits of 500 this month")).toBeTruthy();
+  });
+});
+
+describe("the fetch path", () => {
+  it("loads the balance from /api/credits/balance", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify(METERED), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<SidebarCredits />);
+    await waitFor(() => expect(screen.getByTestId("sidebar-credits-amount")).toBeTruthy());
+    expect(fetchMock).toHaveBeenCalledWith("/api/credits/balance");
+  });
+
+  it("FAILS QUIET, NOT FAILS ZERO — a failed fetch shows nothing, never a zero", async () => {
+    // Persistent chrome: a permanent "your balance didn't load" strip above the
+    // profile row would follow the creator around the app for one flaky
+    // request. Rendering "0 credits" would be worse still — it would tell a
+    // creator with a full balance that they cannot post.
+    // (Not vacuous: the test above proves the SAME render path DOES paint a
+    // figure when the fetch succeeds.)
+    const fetchMock = vi.fn().mockRejectedValue(new Error("offline"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { container } = render(<SidebarCredits />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(container.textContent ?? "").not.toMatch(/\d/);
+  });
+
+  it("does not fetch at all when a balance was supplied", () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SidebarCredits balance={METERED} />);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

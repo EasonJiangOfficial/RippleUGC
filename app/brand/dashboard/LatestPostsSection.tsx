@@ -313,7 +313,7 @@ function PlatformHandle({
   // colour (3.76:1 on the light card) and fails the 4.5:1 body floor, so this
   // TEXT keeps the measured red pair (4.83:1 light / 6.80:1 dark).
   return (
-    <span className="inline-flex min-w-0 items-center gap-1 font-medium text-red-600 dark:text-red-400">
+    <span className="inline-flex min-w-0 items-center gap-1 font-medium text-[var(--color-danger)]">
       <YouTubeIcon className={cls} />
       <span className="truncate">{text}</span>
     </span>

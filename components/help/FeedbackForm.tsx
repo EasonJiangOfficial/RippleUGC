@@ -136,7 +136,7 @@ export function FeedbackForm({ onSwitchToHelp }: FeedbackFormProps) {
   if (submitted) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center">
-        <CheckCircle className="h-10 w-10 text-emerald-500" />
+        <CheckCircle className="h-10 w-10 text-[var(--color-success)]" />
         <div>
           <p className="text-sm font-semibold text-[var(--glass-text)]">
             Thanks for your feedback!
@@ -235,7 +235,7 @@ export function FeedbackForm({ onSwitchToHelp }: FeedbackFormProps) {
             <button
               type="button"
               onClick={removeImage}
-              className="shrink-0 rounded-md p-1 text-[var(--glass-text-dim)] hover:bg-[var(--surface-hover)] hover:text-red-500 transition-colors"
+              className="shrink-0 rounded-md p-1 text-[var(--glass-text-dim)] hover:bg-[var(--surface-hover)] hover:text-[var(--color-danger)] transition-colors"
               aria-label="Remove image"
             >
               <X className="h-3.5 w-3.5" />
@@ -254,7 +254,7 @@ export function FeedbackForm({ onSwitchToHelp }: FeedbackFormProps) {
       </div>
 
       {error && (
-        <p className="mb-2 text-xs text-red-500">{error}</p>
+        <p className="mb-2 text-xs text-[var(--color-danger)]">{error}</p>
       )}
 
       {/* Submit */}

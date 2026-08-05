@@ -88,13 +88,14 @@ export default function AdminManageTab({
 
       {/* ── Create in-house staff (editors + VAs) ─────────────── */}
       {/* Neutral, org-free creation: staff are minted under the Ripple platform
-          org and later assigned to campaigns/brands or to Ultra creators. Lives
-          here on Manage (not the Ultra tab) so staff creation is central. */}
+          org and later assigned to campaigns/brands or to managed creators. Lives
+          here on Manage (not the managed-creators tab) so staff creation is
+          central. */}
       <AdminInHouseStaffCard onStaffChange={onLoadStats} />
 
-      {/* ── Assign in-house staff to Ultra creators ───────────── */}
+      {/* ── Assign in-house staff to managed creators ─────────── */}
       {/* Per-staff-member assignment management (Task #27): pair a created VA or
-          editor with the Ultra creators they manage. Brand-CAMPAIGN assignment
+          editor with the managed creators they cover. Brand-CAMPAIGN assignment
           for normal brand staff is intentionally deferred — a platform-seated
           staffer can't hold a second confined brand seat (lib/team/seat-conflict.ts). */}
       <AdminStaffAssignmentsCard />
@@ -128,7 +129,7 @@ export default function AdminManageTab({
                     b.adminRole === "ADMIN" ||
                     b.id === currentUserId
                   }
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[var(--color-primary)] hover:text-[var(--color-primary)] hover:bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[var(--color-primary)] hover:text-[var(--color-primary-hover)] hover:bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   title={
                     b.id === currentUserId
                       ? "This is your own account"
@@ -153,7 +154,7 @@ export default function AdminManageTab({
                 <button
                   onClick={() => onDeleteBrand(b.id)}
                   disabled={deletingId === b.id}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[var(--color-danger)] hover:text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] text-xs font-medium transition-colors disabled:opacity-50"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] text-xs font-medium transition-colors disabled:opacity-50"
                 >
                   {deletingId === b.id ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} /> : <Trash2 className="w-3.5 h-3.5" />}
                   Delete
@@ -309,7 +310,7 @@ export default function AdminManageTab({
                     u.adminRole === "ADMIN" ||
                     u.id === currentUserId
                   }
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[var(--color-primary)] hover:text-[var(--color-primary)] hover:bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[var(--color-primary)] hover:text-[var(--color-primary-hover)] hover:bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   title={
                     u.id === currentUserId
                       ? "This is your own account"
@@ -324,7 +325,7 @@ export default function AdminManageTab({
                 <button
                   onClick={() => onRestoreTrial(u.id)}
                   title="Undo a false-positive trial-recycle drop: restore this user's MAX trial and re-point their social fingerprints to them"
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[var(--color-success)] hover:text-[var(--color-success)] hover:bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-xs font-medium transition-colors"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[var(--color-success)] hover:bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-xs font-medium transition-colors"
                 >
                   <RotateCcw className="w-3 h-3" />
                   Restore trial
@@ -332,7 +333,7 @@ export default function AdminManageTab({
                 <button
                   onClick={() => onDeleteUser(u.id)}
                   disabled={deletingId === u.id}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[var(--color-danger)] hover:text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] text-xs font-medium transition-colors disabled:opacity-50"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] text-xs font-medium transition-colors disabled:opacity-50"
                 >
                   {deletingId === u.id ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Trash2 className="w-3 h-3" />}
                   Delete

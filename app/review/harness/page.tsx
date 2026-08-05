@@ -272,7 +272,7 @@ export default function HarnessIndex() {
           <li key={p.href}>
             <Link
               href={p.href}
-              className="text-sm text-blue-500 hover:text-blue-400 underline"
+              className="text-sm text-[var(--color-primary)] hover:text-[var(--color-primary-hover)] underline"
             >
               {p.label}
             </Link>

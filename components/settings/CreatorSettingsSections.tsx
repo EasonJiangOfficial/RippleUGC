@@ -407,7 +407,7 @@ export function CreatorSettingsSections() {
       {/* ── Profile ─────────────────────────────────────────── */}
       <Card className="p-5" data-tutorial="settings-profile">
         <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-blue-600/10 border border-themed text-blue-600 dark:text-blue-500">
+          <div className="p-2.5 rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border border-themed text-[var(--color-primary)]">
             <User className="h-5 w-5" />
           </div>
           <h2 className="text-lg font-semibold text-themed">Profile</h2>
@@ -426,7 +426,7 @@ export function CreatorSettingsSections() {
                     className="h-16 w-16 rounded-full object-cover border-2 border-themed"
                   />
                 ) : (
-                  <div className="flex h-16 w-16 items-center justify-center rounded-full bg-blue-600/20 dark:bg-blue-500/20 border-2 border-themed text-lg font-bold text-themed">
+                  <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] dark:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] border-2 border-themed text-lg font-bold text-themed">
                     {(profile?.name ?? profile?.email ?? "U")
                       .split(" ")
                       .map((w) => w[0])
@@ -457,7 +457,7 @@ export function CreatorSettingsSections() {
                 {profile?.image && (
                   <button
                     onClick={handleRemoveAvatar}
-                    className="flex items-center gap-1 text-xs text-red-500 hover:text-red-400 transition-colors"
+                    className="flex items-center gap-1 text-xs text-[var(--color-danger)] transition-colors"
                   >
                     <X className="h-3 w-3" />
                     Remove
@@ -516,7 +516,7 @@ export function CreatorSettingsSections() {
       <Card className="p-5">
         <div className="mb-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="rounded-xl border border-themed bg-blue-600/10 p-2.5 text-blue-600 dark:text-blue-500">
+            <div className="rounded-xl border border-themed bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] p-2.5 text-[var(--color-primary)]">
               <Pencil className="h-5 w-5" />
             </div>
             <div>
@@ -531,7 +531,7 @@ export function CreatorSettingsSections() {
               <button
                 type="button"
                 onClick={handleUseMarketplaceBio}
-                className="shrink-0 text-xs font-medium text-blue-600 transition hover:underline dark:text-blue-400"
+                className="shrink-0 text-xs font-medium text-[var(--color-primary)] transition hover:underline"
               >
                 Use my marketplace bio
               </button>
@@ -598,7 +598,7 @@ export function CreatorSettingsSections() {
       {/* ── Appearance ──────────────────────────────────────── */}
       <Card className="p-5" data-tutorial="settings-appearance">
         <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-500 dark:text-blue-400">
+          <div className="p-2.5 rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border border-themed text-[var(--color-primary)]">
             {theme === "dark" ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}
           </div>
           <h2 className="text-lg font-semibold text-themed">Appearance</h2>
@@ -613,7 +613,7 @@ export function CreatorSettingsSections() {
           </div>
           <button
             onClick={toggle}
-            className="relative flex h-10 w-20 items-center rounded-full border border-themed bg-blue-600/10 p-1 transition-colors"
+            className="relative flex h-10 w-20 items-center rounded-full border border-themed bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] p-1 transition-colors"
           >
             <div
               className={`flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 dark:bg-blue-500 shadow-md transition-transform duration-300 ${
@@ -652,7 +652,7 @@ export function CreatorSettingsSections() {
       {/* ── Plan & Billing ──────────────────────────────────── */}
       <Card className="p-5">
         <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-blue-800/10 border border-themed text-blue-800 dark:text-blue-300">
+          <div className="p-2.5 rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border border-themed text-[var(--color-primary)]">
             <Crown className="h-5 w-5" />
           </div>
           <h2 className="text-lg font-semibold text-themed">
@@ -745,7 +745,7 @@ export function CreatorSettingsSections() {
       {/* ── Connected Accounts ──────────────────────────────── */}
       <Card className="p-5">
         <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-600 dark:text-blue-400">
+          <div className="p-2.5 rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border border-themed text-[var(--color-primary)]">
             <Share2 className="h-5 w-5" />
           </div>
           <h2 className="text-lg font-semibold text-themed">
@@ -756,7 +756,7 @@ export function CreatorSettingsSections() {
         {accounts.length === 0 ? (
           <p className="text-sm text-themed-dim">
             No accounts connected yet.{" "}
-            <a href={ACCOUNTS_SURFACE_PATH} className="text-blue-600 dark:text-blue-500 hover:underline">
+            <a href={ACCOUNTS_SURFACE_PATH} className="text-[var(--color-primary)] hover:underline">
               Connect one
             </a>
             .
@@ -772,7 +772,7 @@ export function CreatorSettingsSections() {
                   <div
                     className={`p-2 rounded-lg ${
                       account.platform.toUpperCase() === "INSTAGRAM"
-                        ? "text-blue-500 bg-blue-500/10"
+                        ? "text-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]"
                         : "text-themed bg-black/5 dark:bg-white/10"
                     }`}
                   >
@@ -822,7 +822,7 @@ export function CreatorSettingsSections() {
       {/* ── Setup guide ─────────────────────────────────────── */}
       <Card className="p-5" data-tutorial="replay-tutorial">
         <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-500 dark:text-blue-400">
+          <div className="p-2.5 rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border border-themed text-[var(--color-primary)]">
             <RotateCcw className="h-5 w-5" />
           </div>
           <h2 className="text-lg font-semibold text-themed">Setup Guide</h2>
@@ -855,12 +855,12 @@ export function CreatorSettingsSections() {
       </Card>
 
       {/* ── Danger Zone ─────────────────────────────────────── */}
-      <Card className="p-5 border-red-500/20">
+      <Card className="p-5 border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)]">
         <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-500 dark:text-red-400">
+          <div className="p-2.5 rounded-xl bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] text-[var(--color-danger)]">
             <Shield className="h-5 w-5" />
           </div>
-          <h2 className="text-lg font-semibold text-red-500 dark:text-red-300/90">
+          <h2 className="text-lg font-semibold text-[var(--color-danger)] dark:text-[color-mix(in_srgb,var(--color-danger)_90%,transparent)]">
             Danger Zone
           </h2>
         </div>

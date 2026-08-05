@@ -184,7 +184,7 @@ export function PopularCreatorsSection({
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Search by handle or name…"
-                  className="w-full rounded-xl border border-themed surface-secondary py-2 pl-9 pr-3 text-sm text-themed placeholder:text-themed-dim focus:border-blue-500/50 focus:outline-none"
+                  className="w-full rounded-xl border border-themed surface-secondary py-2 pl-9 pr-3 text-sm text-themed placeholder:text-themed-dim focus:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] focus:outline-none"
                 />
               </label>
               <label className="flex items-center gap-2 text-xs text-themed-muted">
@@ -196,7 +196,7 @@ export function PopularCreatorsSection({
                     setSort(e.target.value as PopularCreatorSortKey)
                   }
                   title={POPULAR_CREATOR_SORTS.find((s) => s.key === sort)?.hint}
-                  className="rounded-xl border border-themed surface-secondary px-2.5 py-2 text-sm text-themed focus:border-blue-500/50 focus:outline-none"
+                  className="rounded-xl border border-themed surface-secondary px-2.5 py-2 text-sm text-themed focus:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] focus:outline-none"
                 >
                   {POPULAR_CREATOR_SORTS.map((option) => (
                     <option key={option.key} value={option.key}>

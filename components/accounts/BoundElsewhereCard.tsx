@@ -54,13 +54,13 @@ export function BoundElsewhereCard({
     return (
       <div
         role="status"
-        className="p-3 rounded-xl border border-amber-400/40 bg-amber-50 dark:bg-amber-500/10 text-sm text-amber-700 dark:text-amber-300 space-y-1"
+        className="p-3 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-amber-50 dark:bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-sm text-[var(--color-warning)] space-y-1"
       >
         <p className="font-medium">
           This {platformLabel} account is connected but not attached to “
           {campaignName}”.
         </p>
-        <p className="text-amber-700/80 dark:text-amber-300/80">
+        <p className="text-[var(--color-warning)]/80">
           This campaign already has a {platformLabel} account. Assign the new
           one from the Accounts page, or move the existing one off first.
         </p>
@@ -70,12 +70,12 @@ export function BoundElsewhereCard({
   return (
     <div
       role="status"
-      className="p-3 rounded-xl border border-amber-400/40 bg-amber-50 dark:bg-amber-500/10 text-sm text-amber-700 dark:text-amber-300 space-y-1"
+      className="p-3 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-amber-50 dark:bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-sm text-[var(--color-warning)] space-y-1"
     >
       <p className="font-medium">
         This {platformLabel} account is already connected to “{campaignName}”.
       </p>
-      <p className="text-amber-700/80 dark:text-amber-300/80">
+      <p className="text-[var(--color-warning)]/80">
         An account can post for one campaign at a time. Move it from the
         Accounts page, or connect a different {platformLabel} account.
       </p>

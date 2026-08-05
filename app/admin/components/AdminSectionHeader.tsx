@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 /**
  * Palette consolidation (redesign finishing round item 3): every DECORATIVE
  * section identity is a shade of the brand blue. `amber`/`emerald` were only
- * ever used as decorative per-section labels ("Ultra managed" cards picking
+ * ever used as decorative per-section labels ("Managed creators" cards picking
  * a different color for variety, never an actual warning/success message),
  * so both now remap to blue alongside the legacy `violet`/`cyan` values.
  * `red` stays reserved as the genuine semantic-danger slot. The legacy union

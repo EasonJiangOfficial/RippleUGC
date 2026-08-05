@@ -94,7 +94,7 @@ export function VisibilitySettingsCard({
   return (
     <Card className="p-5">
       <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <Eye className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+        <Eye className="h-5 w-5 text-[var(--color-primary)]" />
         <h2 className="text-base font-semibold text-themed">Visibility</h2>
         {disabled && <OwnerOnlyBadge className="ml-auto" />}
       </div>

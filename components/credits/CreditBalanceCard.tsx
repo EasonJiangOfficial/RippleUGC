@@ -33,32 +33,25 @@
  * built on it would either lie or duplicate the server's rule. This is a
  * display, and the server refuses.
  */
-import { useCallback, useEffect, useState } from "react";
 import { Coins, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { cn } from "@/lib/utils";
+import {
+  credits,
+  useCreditBalance,
+  type CreditBalanceView,
+} from "@/components/credits/use-credit-balance";
 
-/** Mirrors `CreditBalanceResponse` in app/api/credits/balance/route.ts. */
-export type CreditBalanceView =
-  | { metered: false; plan: string }
-  | {
-      metered: true;
-      plan: string;
-      balanceCredits: number;
-      monthlyAllotmentCredits: number;
-      postCostCredits: number;
-      editCostCredits: number;
-      accountStatus: "ACTIVE" | "FROZEN";
-      currentCycleKey: string | null;
-      lowBalance: boolean;
-    };
-
-/** `1 credit` / `4 credits`. A hard-coded plural reads as a bug to the person
- *  who has exactly one left — the same helper the edit-request board uses. */
-export function credits(n: number): string {
-  return `${n} ${n === 1 ? "credit" : "credits"}`;
-}
+// The view type, the pluraliser and the fetch now live in
+// `use-credit-balance.ts` — the sidebar's compact block reads the same
+// endpoint and must not carry a second copy of the fail-quiet rule. Re-exported
+// here because every existing importer (tests, the visual fixtures, the pages)
+// takes them from this module.
+export {
+  credits,
+  type CreditBalanceView,
+} from "@/components/credits/use-credit-balance";
 
 export interface CreditBalanceCardProps {
   /**
@@ -77,34 +70,10 @@ export function CreditBalanceCard({
   onBuyCredits,
   className,
 }: CreditBalanceCardProps) {
-  const [balance, setBalance] = useState<CreditBalanceView | null>(provided ?? null);
-  const [loading, setLoading] = useState(provided === undefined);
-  const [failed, setFailed] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setFailed(false);
-    try {
-      const res = await fetch("/api/credits/balance");
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      setBalance((await res.json()) as CreditBalanceView);
-    } catch {
-      // ⚠️ FAIL QUIET, NOT FAIL ZERO. Rendering "0 credits" on a failed fetch
-      // would tell a creator with a full balance that they cannot post — a
-      // worse lie than saying nothing. The server is the authority either way.
-      setFailed(true);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (provided === undefined) void load();
-  }, [provided, load]);
-
-  useEffect(() => {
-    if (provided !== undefined) setBalance(provided);
-  }, [provided]);
+  // ⚠️ FAIL QUIET, NOT FAIL ZERO (enforced in the hook): rendering "0 credits"
+  // on a failed fetch would tell a creator with a full balance that they cannot
+  // post — a worse lie than saying nothing. The server is the authority anyway.
+  const { balance, loading, failed, reload: load } = useCreditBalance(provided);
 
   if (loading) {
     return (

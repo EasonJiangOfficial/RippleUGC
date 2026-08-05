@@ -207,10 +207,11 @@ describe.each(BRANCHES)("denied post — %s", (_label, withTargets) => {
     render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
 
     const panel = await screen.findByTestId("review-outcome-feedback");
-    // The owner asked for "yellow or something"; amber-500 is this app's
-    // existing warning tone (the self-held banner uses the same border).
-    expect(panel.className).toContain("amber-500");
-    expect(panel.className).not.toContain("red-500");
+    // The owner asked for "yellow or something". That tone is now the
+    // --color-warning token rather than a literal amber-500; the assertion
+    // that matters is unchanged — warning, NOT the denial's red.
+    expect(panel.className).toContain("--color-warning");
+    expect(panel.className).not.toContain("--color-danger");
   });
 
   it("says so explicitly when a denial carried NO feedback", async () => {

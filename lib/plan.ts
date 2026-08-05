@@ -33,7 +33,7 @@ import {
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { planForPriceId, stripe } from "@/lib/stripe";
-import { needsTrialDecision } from "@/lib/trial-gate";
+import { needsTrialDecision, TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 import { isCreditMeteredPlan } from "@/lib/credits/plans";
 
 /**
@@ -304,8 +304,39 @@ export async function canCreateWarmupSession(
   return { allowed: true };
 }
 
-/** Legacy no-op: post limits are counted from ScheduledPost.createdAt. */
-export async function incrementPostUsage(_userId: string): Promise<void> {}
+/**
+ * DAILY post limits are still counted from `ScheduledPost.createdAt` — this
+ * function does not maintain them and never did.
+ *
+ * What it now maintains is the TRIAL post budget: the V2 trial is 5 free videos
+ * OR 7 days, whichever runs out first (`TRIAL_FREE_POSTS`, lib/trial-gate.ts),
+ * and `User.trialPostsUsed` is the counter that trigger reads. It had NO writer
+ * anywhere in the repo before this, which would have made the usage trigger
+ * permanently inert. Both live call sites (POST /api/posts and the Drive batch
+ * import) already call this exactly once per created post, so this is where the
+ * count belongs rather than a third call site.
+ *
+ * ⚠️ STILL NOT A CREDIT DEBIT. Credits are charged by the scheduling seam
+ * (lib/scheduling/hooks.ts → lib/credits/debit.ts) and must not be wired here —
+ * see the warnings in lib/credits/debit.ts and lib/credits/index.ts.
+ *
+ * The WHERE clause is the policy: only posts made during an UNDECIDED TRIAL
+ * count. That keeps the counter from accumulating over a paying subscriber's
+ * lifetime and then instantly gating them if they are ever handed a fresh trial
+ * (lib/plan/creator-trial-grant.ts). `updateMany` so a missing/ineligible row is
+ * a no-op instead of a P2025 throw on a path where the post is already committed.
+ */
+export async function incrementPostUsage(userId: string): Promise<void> {
+  await prisma.user.updateMany({
+    where: {
+      id: userId,
+      trialEndsAt: { not: null },
+      trialDecisionMade: false,
+      stripeSubscriptionId: null,
+    },
+    data: { trialPostsUsed: { increment: 1 } },
+  });
+}
 
 /** Legacy no-op: campaign limits are counted from Campaign rows. */
 export async function incrementCampaignUsage(_userId: string): Promise<void> {}
@@ -814,6 +845,10 @@ export async function getPlanStatus(userId: string) {
       stripeSubscriptionId: user.stripeSubscriptionId,
       trialEndsAt: user.trialEndsAt,
       trialDecisionMade: user.trialDecisionMade,
+      // The USAGE half of the trial (5 free videos). This status object is what
+      // the client TrialGate reads, so passing the count here is what makes
+      // "used your 5" force the decide page as well as "ran out of days".
+      trialPostsUsed: user.trialPostsUsed,
     },
     new Date(now),
   );
@@ -849,8 +884,15 @@ export async function getPlanStatus(userId: string) {
       trialExpired: !isPro && trialExpired,
       daysLeft,
       trialEndsAt: user.trialEndsAt,
+      // ═══ THE TRIAL POST BUDGET — all three numbers name the SAME thing ═════
+      // `postsLimit` used to be `limits.postsPerDay`, a DAILY cap paired with a
+      // LIFETIME counter: "3 / 30" for a creator who had used 3 of their 5 free
+      // videos. The decide page has to be able to say "you have used your 5", so
+      // the cap here is the trial's own budget and `postsRemaining` is derived
+      // from it rather than recomputed by each client.
       postsUsed: user.trialPostsUsed,
-      postsLimit: limits.postsPerDay,
+      postsLimit: TRIAL_FREE_POSTS,
+      postsRemaining: Math.max(0, TRIAL_FREE_POSTS - user.trialPostsUsed),
       campaignsUsed: user.trialCampaignsUsed,
       campaignsLimit: limits.campaigns,
     },
@@ -935,8 +977,13 @@ export function impersonationViewPlanStatus() {
       trialExpired: false,
       daysLeft: 0,
       trialEndsAt: null,
+      // Same three fields, same meaning as the real getPlanStatus above — an
+      // impersonation view is not on a trial, so nothing is used and the whole
+      // budget reads as remaining. Shape parity matters: a consumer reading
+      // `postsRemaining` must not get `undefined` here.
       postsUsed: 0,
-      postsLimit: limits.postsPerDay,
+      postsLimit: TRIAL_FREE_POSTS,
+      postsRemaining: TRIAL_FREE_POSTS,
       campaignsUsed: 0,
       campaignsLimit: limits.campaigns,
     },

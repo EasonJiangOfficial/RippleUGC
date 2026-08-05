@@ -152,13 +152,21 @@ describe("ConnectWarmupWarningModal", () => {
     expect(text).not.toMatch(/[–—]/);
   });
 
-  it("uses theme-adaptive emphasis colors readable on the amber callout", () => {
+  // The two emphasis words used to carry hand-paired light/dark literals
+  // (text-amber-800 / dark:text-amber-300). They now carry ONE token each,
+  // because the token itself flips per theme — --color-warning is #8A5A00 in
+  // Day (5.43:1) and #E2C14B in Night (11.34:1). So the theme-adaptive
+  // contract this test guards is still enforced, by a single source of truth
+  // instead of two literals that could drift apart.
+  it("uses theme-adaptive emphasis tokens, warning distinct from danger", () => {
     setup({ platformLabel: "YouTube" });
     const warm = screen.getByText("warmed-up");
-    expect(warm.className).toContain("text-amber-800");
-    expect(warm.className).toContain("dark:text-amber-300");
+    expect(warm.className).toContain("text-[var(--color-warning)]");
     const risk = screen.getByText("suspension or ban");
-    expect(risk.className).toContain("text-red-700");
-    expect(risk.className).toContain("dark:text-red-300");
+    expect(risk.className).toContain("text-[var(--color-danger)]");
+    // The point of the pair: "connect a warmed-up account" is advice, the ban
+    // is the consequence. They must never collapse to the same hue.
+    expect(warm.className).not.toContain("--color-danger");
+    expect(risk.className).not.toContain("--color-warning");
   });
 });

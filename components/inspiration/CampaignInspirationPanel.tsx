@@ -67,7 +67,7 @@ export function CampaignInspirationPanel() {
                 id="campaign-picker"
                 value={selectedId}
                 onChange={(e) => setSelectedId(e.target.value)}
-                className="appearance-none rounded-xl border border-themed surface-secondary py-2 pl-3 pr-9 text-sm font-medium text-themed transition-colors hover:bg-themed-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+                className="appearance-none rounded-xl border border-themed surface-secondary py-2 pl-3 pr-9 text-sm font-medium text-themed transition-colors hover:bg-themed-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
               >
                 {campaigns.map((c) => (
                   <option key={c.id} value={c.id}>

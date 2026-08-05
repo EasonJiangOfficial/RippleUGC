@@ -185,7 +185,7 @@ export function AdminVaShiftCard({ vaUserId, vaLabel }: AdminVaShiftCardProps) {
   return (
     <Card className="p-5 space-y-4">
       <AdminSectionHeader
-        eyebrow="Ultra managed"
+        eyebrow="Managed creators"
         title={<><em>Shift</em> &amp; capacity</>}
         description={`Set ${vaLabel}'s timezone + working hours. Dispatch reads this fresh on every approval — changing a shift changes all future grids.`}
         icon={Clock}
@@ -265,7 +265,7 @@ export function AdminVaShiftCard({ vaUserId, vaLabel }: AdminVaShiftCardProps) {
                   <button
                     type="button"
                     onClick={() => setBreaks([...breaks, { start: "", end: "" }])}
-                    className="inline-flex items-center gap-1 text-xs text-[var(--color-primary)] hover:text-[var(--color-primary)]"
+                    className="inline-flex items-center gap-1 text-xs text-[var(--color-primary)] hover:text-[var(--color-primary-hover)]"
                   >
                     <Plus className="h-3.5 w-3.5" /> Add break
                   </button>
@@ -294,7 +294,7 @@ export function AdminVaShiftCard({ vaUserId, vaLabel }: AdminVaShiftCardProps) {
                     <button
                       type="button"
                       onClick={() => setBreaks(breaks.filter((_, j) => j !== i))}
-                      className="text-[var(--color-danger)] hover:text-[var(--color-danger)]"
+                      className="text-[var(--color-danger)]"
                       aria-label="Remove break"
                     >
                       <Trash2 className="h-4 w-4" />

@@ -1,0 +1,90 @@
+"use client";
+
+/**
+ * The one client-side reader of `GET /api/credits/balance`.
+ *
+ * Extracted from `CreditBalanceCard` when the sidebar grew its own compact
+ * credit block (owner: *"in the nav bar add the credits bar and also getting
+ * more credits"*). Two surfaces, one fetch/parse/branch path — a second copy
+ * of "fetch, and on failure do NOT render a zero" is exactly the kind of
+ * duplicate that drifts apart and starts telling one of the two surfaces that
+ * a creator with a full balance is broke.
+ *
+ * ⚠️ FAIL QUIET, NOT FAIL ZERO. `failed` is a distinct state from
+ * `balance === null`; neither is ever coerced to 0. Callers decide how loud to
+ * be about it (the card offers Retry, the sidebar renders nothing) but neither
+ * may invent a number.
+ */
+import { useCallback, useEffect, useState } from "react";
+
+/** Mirrors `CreditBalanceResponse` in app/api/credits/balance/route.ts. */
+export type CreditBalanceView =
+  /** Owner spec Q8 — outside the credit system. No numbers, on purpose. */
+  | { metered: false; plan: string }
+  /**
+   * ADMIN — never charged. Deliberately carries NO numeric field: "Unlimited"
+   * is a word, not a balance, and there is no `balanceCredits: Infinity` to
+   * render. Distinguished from the Q8 case by the presence of this key.
+   */
+  | { metered: false; unlimited: true; plan: string }
+  | {
+      metered: true;
+      plan: string;
+      balanceCredits: number;
+      monthlyAllotmentCredits: number;
+      postCostCredits: number;
+      editCostCredits: number;
+      accountStatus: "ACTIVE" | "FROZEN";
+      currentCycleKey: string | null;
+      lowBalance: boolean;
+    };
+
+/** `1 credit` / `4 credits`. A hard-coded plural reads as a bug to the person
+ *  who has exactly one left — the same helper the edit-request board uses. */
+export function credits(n: number): string {
+  return `${n} ${n === 1 ? "credit" : "credits"}`;
+}
+
+export interface CreditBalanceState {
+  balance: CreditBalanceView | null;
+  loading: boolean;
+  failed: boolean;
+  reload: () => Promise<void>;
+}
+
+/**
+ * @param provided Pre-fetched balance. Supply it to render synchronously (a
+ * server component that already has the data, a test, the visual harness);
+ * pass `undefined` and the hook fetches `/api/credits/balance` itself.
+ */
+export function useCreditBalance(
+  provided?: CreditBalanceView | null,
+): CreditBalanceState {
+  const [balance, setBalance] = useState<CreditBalanceView | null>(provided ?? null);
+  const [loading, setLoading] = useState(provided === undefined);
+  const [failed, setFailed] = useState(false);
+
+  const reload = useCallback(async () => {
+    setLoading(true);
+    setFailed(false);
+    try {
+      const res = await fetch("/api/credits/balance");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setBalance((await res.json()) as CreditBalanceView);
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (provided === undefined) void reload();
+  }, [provided, reload]);
+
+  useEffect(() => {
+    if (provided !== undefined) setBalance(provided);
+  }, [provided]);
+
+  return { balance, loading, failed, reload };
+}

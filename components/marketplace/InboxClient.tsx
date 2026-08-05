@@ -115,14 +115,14 @@ export function InboxClient() {
                       <span className="text-sm text-themed/60">· {inq.fromBrand}</span>
                     )}
                     {inq.status === "NEW" && (
-                      <span className="rounded-full bg-blue-500/20 px-2 py-0.5 text-xs text-blue-300">
+                      <span className="rounded-full bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] px-2 py-0.5 text-xs text-[var(--color-primary)]">
                         New
                       </span>
                     )}
                   </div>
                   <a
                     href={`mailto:${inq.fromEmail}`}
-                    className="text-sm text-blue-400 hover:text-blue-300"
+                    className="text-sm text-[var(--color-primary)] hover:text-[var(--color-primary-hover)]"
                   >
                     {inq.fromEmail}
                   </a>

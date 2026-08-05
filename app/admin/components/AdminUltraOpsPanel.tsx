@@ -3,7 +3,7 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * AdminUltraOpsPanel — the admin "Today's operations" card (Inc 9, plan §299).
- * Pilot-minimal: one row per Ultra creator with next post time, assigned VA,
+ * Pilot-minimal: one row per managed creator with next post time, assigned VA,
  * today's PRE/POST warmup chips, missed-count badge, and amber config
  * warnings (incl. "READY folder not configured"). Mounted at the top of
  * AdminUltraTab (ops is the daily surface); follows the Inc 5
@@ -65,9 +65,9 @@ export function AdminUltraOpsPanel() {
   return (
     <Card className="p-5 space-y-4">
       <AdminSectionHeader
-        eyebrow="Ultra managed"
+        eyebrow="Managed creators"
         title={<><em>Today&rsquo;s</em> operations</>}
-        description="Per Ultra creator: next post, assigned VA, today's warmup tasks, and config gaps that would hold imports or dispatch."
+        description="Per managed creator: next post, assigned VA, today's warmup tasks, and config gaps that would hold imports or dispatch."
         icon={Activity}
         accent="blue"
         meta={
@@ -99,7 +99,7 @@ export function AdminUltraOpsPanel() {
       {loading && rows.length === 0 ? (
         <p className="text-sm text-themed-muted">Loading operations…</p>
       ) : rows.length === 0 && !error ? (
-        <p className="text-sm text-themed-muted">No Ultra creators yet.</p>
+        <p className="text-sm text-themed-muted">No managed creators yet.</p>
       ) : (
         <div className="space-y-2">
           {rows.map((row) => (

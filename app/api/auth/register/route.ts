@@ -8,6 +8,7 @@ import { randomInt } from "crypto";
 import { TRIAL_DURATION_MS } from "@/lib/stripe";
 import { attributeSignup } from "@/lib/referral/attribution";
 import { hashIp, readReferralCodeFromRequest } from "@/lib/referral/cookie";
+import { grantTrialCredits } from "@/lib/credits/trial-grant";
 
 
 // Control chars U+0000..U+001F plus DEL (U+007F). Built via RegExp so only ASCII
@@ -149,6 +150,25 @@ export async function POST(req: NextRequest) {
         },
       });
       userId = created.id;
+    }
+
+    // FUND THE TRIAL. `registrationDefaults` above hands out MAX + a 7-day
+    // trial; MAX is credit-metered, so without credits the creator's very first
+    // post is refused INSUFFICIENT_CREDITS and the "5 free videos" trial is a
+    // paywall. Grants exactly 5 posts + 5 edits' worth (lib/credits/trial-grant.ts).
+    //
+    // Idempotent on the USER ID, which is what makes it safe on the re-register
+    // branch above (a repeat POST over an unverified row is a supported flow) and
+    // on any retry — credits roll over, so a double grant would never wash out.
+    //
+    // Best-effort, exactly like the referral + verification-email steps below: the
+    // User row is already committed, and failing the whole signup over a credit
+    // grant would cost the account. The nightly cycle driver re-grants this
+    // creator's allotment on its next tick regardless.
+    try {
+      await grantTrialCredits(userId);
+    } catch (grantErr) {
+      console.error("[register] trial credit grant failed:", grantErr);
     }
 
     const refCode = readReferralCodeFromRequest(req);

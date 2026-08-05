@@ -2,8 +2,9 @@
 
 /**
  * AdminRevisionStatsCard — "Revision iterations" rollup (owner directive
- * 2026-07-10; amended same day — Ultra is Ripple's own creator offer, not
- * brand-exclusive, so this shows BOTH a by-brand and a by-creator table).
+ * 2026-07-10; amended same day — the managed service is Ripple's own creator
+ * offer, not brand-exclusive, so this shows BOTH a by-brand and a by-creator
+ * table).
  *
  * Self-contained: fetches its own data from GET /api/admin/ultra/revision-stats
  * and manages its own loading/error state, so mounting it into AdminUltraTab
@@ -11,7 +12,7 @@
  *
  * Card copy deliberately avoids baking "brand" into the title — the source
  * values (VA_BRAND / BRAND_DIRECT) describe the CODE PATH, which is accurate
- * today, but the feature applies to every Ultra creator, brand-sponsored or
+ * today, but the feature applies to every managed creator, brand-sponsored or
  * not.
  */
 import { useCallback, useEffect, useState } from "react";
@@ -111,7 +112,7 @@ export function AdminRevisionStatsCard() {
   return (
     <Card className="p-5 space-y-4">
       <AdminSectionHeader
-        eyebrow="Ultra managed"
+        eyebrow="Managed creators"
         title={<>Revision <em>iterations</em></>}
         description="How many times a cut got sent back for changes — since counts here started tracking."
         icon={RotateCcw}

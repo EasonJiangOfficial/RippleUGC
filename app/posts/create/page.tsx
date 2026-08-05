@@ -83,11 +83,6 @@ import {
 } from "@/components/posts/PlannerEmptyState";
 import { CreatorWorkspaceHub } from "@/components/creator/CreatorWorkspaceHub";
 import { CampaignsPageContent } from "@/components/campaigns/CampaignsPageContent";
-import {
-  deriveCounterView,
-  shouldShowLegacyUploadMeter,
-  type UploadLimit,
-} from "@/lib/planner/upload-counter";
 import { CreditBalanceCard } from "@/components/credits/CreditBalanceCard";
 import { startCreditTopup } from "@/components/credits/start-topup";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
@@ -186,17 +181,18 @@ function AutoPosterPageInner() {
     useSpotlightTarget<HTMLButtonElement>("connect-posting-source");
 
   // ─── Plan status ──────────────────────────────────────────────────────────
-  const [uploadLimit, setUploadLimit] = useState<UploadLimit | null>(null);
   // Hyper Credits gate (lib/credits/plans.ts `isCreditMeteredPlan`, surfaced
-  // on `getPlanStatus` as `creditMetered`) — PRO/MAX show the credit balance
-  // card instead of the legacy daily-quota meter; LITE/FREE keep the meter.
+  // on `getPlanStatus` as `creditMetered`) — drives the credit balance card.
+  // There is no daily video cap any more (owner, V2: "for video counter theres
+  // no max limit anymore so remove it"), so `uploads.today/limit` is no longer
+  // read here at all; the credit balance is the only "how much can I post"
+  // number on this page.
   const [creditMetered, setCreditMetered] = useState(false);
   const [creditUnlimited, setCreditUnlimited] = useState(false);
   useEffect(() => {
     fetch("/api/user/plan")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (data?.uploads) setUploadLimit(data.uploads);
         setCreditMetered(Boolean(data?.creditMetered));
         setCreditUnlimited(Boolean(data?.creditUnlimited));
       })
@@ -340,74 +336,30 @@ function AutoPosterPageInner() {
 
   return (
     <div className="max-w-7xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      {/* Header — a title, a quiet counter, one button. No subtitle. */}
+      {/* Header — a title and one button. No subtitle, and no daily counter:
+          there is no max limit any more, so the meter measured nothing. The
+          credit balance card below is the only posting-budget number here. */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold text-themed">Auto Poster</h1>
 
-        {/* WRAPS. Adding the Drive button made this group 475px wide, which
-            overflowed a 390px viewport and put the whole page into a sideways
-            scroll — the counter plus two buttons cannot share one line on a
-            phone. `justify-end` keeps the buttons hanging off the right edge
-            once they drop to their own row. */}
-        <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-4 gap-y-2">
-          {/* Videos today — KEPT, but quiet: small grey text, and the bar only
-              appears once the creator is actually near a limit (§4/Q5). An
-              unlimited (ADMIN) plan has no cap, so there is nothing to fill
-              and it must never render as a maxed-out red bar. */}
-          {/* Credit-metered creators (PRO/MAX) see the balance card instead —
-              two different "how much can I post" numbers on one page is the
-              contradiction the V2 audit flagged. */}
-          {shouldShowLegacyUploadMeter(creditMetered, uploadLimit) && (() => {
-            const counter = deriveCounterView(uploadLimit!);
-            const nearLimit =
-              !counter.unlimited &&
-              (counter.atOrOverLimit ||
-                counter.barColor === "amber" ||
-                counter.barColor === "red");
-            return (
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-themed-dim whitespace-nowrap">
-                  Videos today
-                </span>
-                {nearLimit && (
-                  <div className="w-20 h-1 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all duration-300 ${
-                        counter.barColor === "red" ? "bg-red-500" : "bg-amber-500"
-                      }`}
-                      style={{ width: `${counter.barWidthPct ?? 0}%` }}
-                    />
-                  </div>
-                )}
-                <span
-                  className={`text-xs tabular-nums whitespace-nowrap ${
-                    counter.atOrOverLimit
-                      ? "font-semibold text-red-500"
-                      : "text-themed-dim"
-                  }`}
-                >
-                  {counter.label}
-                </span>
-              </div>
-            );
-          })()}
-
-          {/* Accounts AND Google Drive auto-posting — ONE button (D13, owner:
-              "combine these two buttons... put the Google Drive thing as part
-              of the Connect Accounts button"). Drive setup/edit lives inside
-              the modal this opens, behind its collapsed "Posting source" row
-              — see components/posts/AccountsModal.tsx. */}
-          <Button
-            ref={accountsSpotlightRef}
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={openAccounts}
-          >
-            <Share2 className="w-4 h-4 mr-1.5" />
-            Your accounts
-          </Button>
-        </div>
+        {/* Accounts AND Google Drive auto-posting — ONE button (D13, owner:
+            "combine these two buttons... put the Google Drive thing as part
+            of the Connect Accounts button"). Drive setup/edit lives inside
+            the modal this opens, behind its collapsed "Posting source" row
+            — see components/posts/AccountsModal.tsx.
+            The old wrapper existed because the counter plus two buttons blew
+            past a 390px viewport and pushed the page into a sideways scroll;
+            with one control left, `flex-wrap` on the header row covers it. */}
+        <Button
+          ref={accountsSpotlightRef}
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={openAccounts}
+        >
+          <Share2 className="w-4 h-4 mr-1.5" />
+          Your accounts
+        </Button>
       </div>
 
       {/* Hyper Credits balance — owner spec Q6: visible BEFORE composing,

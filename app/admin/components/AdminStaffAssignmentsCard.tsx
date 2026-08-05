@@ -12,9 +12,9 @@ import {
 
 /**
  * AdminStaffAssignmentsCard — per-staff-member assignment management on the
- * admin Manage tab (Task #27). Assign an in-house VA or editor to ULTRA
- * creators (the "assign to the Ultra tier" half of the owner directive), reusing
- * the existing admin APIs:
+ * admin Manage tab (Task #27). Assign an in-house VA or editor to the creators
+ * they manage (the "assign to the managed roster" half of the owner directive),
+ * reusing the existing admin APIs:
  *   - VA → creator:     /api/admin/ultra/va-assignments   (1:1; creatorUserId @unique)
  *   - editor → creator: /api/admin/ultra/editor-assignments (many↔many)
  *
@@ -28,7 +28,7 @@ import {
  * normal brand staff is intentionally NOT here — a platform-seated staffer can't
  * hold a second confined (VA/editor) seat on a brand org (lib/team/seat-conflict.ts),
  * so "brand-assign an in-house staffer" needs a product decision (re-seat vs new
- * model). This card ships only the unambiguous Ultra-creator half.
+ * model). This card ships only the unambiguous managed-creator half.
  */
 
 interface StaffRow {
@@ -212,7 +212,7 @@ export function AdminStaffAssignmentsCard() {
       await loadAll();
     } catch (err) {
       // (B3) Readable inline message — the server's { error } text (VA cap 409,
-      // cross-org 409, non-ULTRA 404), NOT a raw-JSON toast.
+      // cross-org 409, off-roster 404), NOT a raw-JSON toast.
       setError(describeAdminApiError(err));
     } finally {
       setAssigning(false);
@@ -253,13 +253,13 @@ export function AdminStaffAssignmentsCard() {
   return (
     <Card className="p-5 space-y-4">
       <AdminSectionHeader
-        eyebrow="Ultra managed"
+        eyebrow="Managed creators"
         title={
           <>
             Staff <em>assignments</em>
           </>
         }
-        description="Assign an in-house VA or editor to the Ultra creators they manage. VAs manage a capped roster; editors can share many creators."
+        description="Assign an in-house VA or editor to the creators they manage. VAs manage a capped roster; editors can share many creators."
         icon={Users}
         accent="emerald"
       />
@@ -309,7 +309,7 @@ export function AdminStaffAssignmentsCard() {
 
             <label className="block space-y-1">
               <span className="text-xs font-medium text-themed-muted">
-                Ultra creator
+                Managed creator
               </span>
               <select
                 value={selectedCreatorId}
@@ -381,7 +381,7 @@ export function AdminStaffAssignmentsCard() {
                       type="button"
                       disabled={assigning}
                       onClick={() => void handleUnassign(creatorUserId)}
-                      className="inline-flex items-center gap-1 text-xs text-[var(--color-danger)] hover:text-[var(--color-danger)] disabled:opacity-50"
+                      className="inline-flex items-center gap-1 text-xs text-[var(--color-danger)] disabled:opacity-50"
                     >
                       <Unlink className="h-3.5 w-3.5" />
                       Unassign

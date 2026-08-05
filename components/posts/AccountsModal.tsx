@@ -134,7 +134,7 @@ export function AccountsModal({
                   aria-expanded={sourceOpen}
                   aria-controls="drive-source-panel"
                   data-state={sourceOpen ? "open" : "closed"}
-                  className="inline-flex items-center gap-2 rounded-xl border border-themed px-4 py-2 text-sm font-medium text-themed transition-colors hover:bg-black/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40 data-[state=open]:bg-black/10 dark:hover:bg-white/5 dark:data-[state=open]:bg-white/10"
+                  className="inline-flex items-center gap-2 rounded-xl border border-themed px-4 py-2 text-sm font-medium text-themed transition-colors hover:bg-black/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] data-[state=open]:bg-black/10 dark:hover:bg-white/5 dark:data-[state=open]:bg-white/10"
                 >
                   <HardDrive className="h-4 w-4 shrink-0 text-themed-muted" aria-hidden />
                   Google Drive

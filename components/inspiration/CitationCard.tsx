@@ -39,9 +39,9 @@ interface CitationCardProps {
  */
 export function CitationCard({ citation, flash }: CitationCardProps) {
   const baseClasses =
-    "group relative flex flex-col gap-2.5 rounded-xl border border-themed surface-secondary p-3 text-left transition-colors hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60";
+    "group relative flex flex-col gap-2.5 rounded-xl border border-themed surface-secondary p-3 text-left transition-colors hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]";
   const flashClass = flash
-    ? " ring-2 ring-blue-500/60 [transition:box-shadow_0.25s_ease-out]"
+    ? " ring-2 ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] [transition:box-shadow_0.25s_ease-out]"
     : "";
   const cls = baseClasses + flashClass;
 
@@ -288,7 +288,7 @@ function CreatorCitationCard({
             // 390px, light and dark.
             <Badge
               variant="default"
-              className="!px-2 !py-0 !text-[10px] max-w-full min-w-0 gap-1 border-blue-500/30 bg-blue-500/15 text-blue-700 dark:text-blue-300"
+              className="!px-2 !py-0 !text-[10px] max-w-full min-w-0 gap-1 border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--color-primary)]"
               title={`Attached to the ${citation.campaignName} campaign`}
             >
               <Megaphone className="h-2.5 w-2.5 shrink-0" />
@@ -413,7 +413,7 @@ function FormatExampleThumb({
       href={video.postUrl}
       target="_blank"
       rel="noopener noreferrer"
-      className="group/thumb relative block aspect-[9/16] overflow-hidden rounded-md surface-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+      className="group/thumb relative block aspect-[9/16] overflow-hidden rounded-md surface-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
       aria-label={`Open example video with ${formatCompact(video.viewCount)} views`}
     >
       {proxied && !broken ? (

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * AdminStaffAssignmentsCard (Task #27) — the Manage-tab per-staff Ultra-creator
+ * AdminStaffAssignmentsCard (Task #27) — the Manage-tab per-staff managed-creator
  * assignment surface. Fetch is stubbed at the network boundary (real
  * lib/admin/api-fetch parsing) so the tests exercise the true error-surfacing
  * pipeline: a server { error } 409/404 body must render as a READABLE inline

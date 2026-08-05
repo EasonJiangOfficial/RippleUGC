@@ -36,7 +36,7 @@ export function CreatorPayoutInfoCard({ creatorId }: { creatorId: string }) {
   return (
     <GlassCard>
       <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <DollarSign className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
+        <DollarSign className="h-5 w-5 text-[var(--color-success)]" />
         <h2 className="text-base font-semibold text-themed">Payout Info</h2>
       </div>
       {info?.method ? (

@@ -296,7 +296,7 @@ function accountChipParts(platform: TopCreatorAccount["platform"]): {
   // The tint colours TEXT as well as the glyph, so it can't be
   // `--chart-youtube` (a series colour, 3.76:1 on the light card — under the
   // 4.5:1 body floor). Measured pair: 4.83:1 light, 6.80:1 dark.
-  return { Icon: YouTubeIcon, tint: "text-red-600 dark:text-red-400" };
+  return { Icon: YouTubeIcon, tint: "text-[var(--color-danger)]" };
 }
 
 /**

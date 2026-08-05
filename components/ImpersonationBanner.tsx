@@ -143,7 +143,7 @@ export function ImpersonationBanner({
         <div
           role="status"
           aria-live="polite"
-          className="fixed inset-x-0 top-0 z-[60] flex items-center justify-center gap-3 border-b border-amber-500/40 bg-amber-500 px-4 py-2 text-sm font-medium text-amber-950 shadow-md"
+          className="fixed inset-x-0 top-0 z-[60] flex items-center justify-center gap-3 border-b border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-amber-500 px-4 py-2 text-sm font-medium text-[var(--color-warning)] shadow-md"
         >
           <Eye className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span className="truncate">

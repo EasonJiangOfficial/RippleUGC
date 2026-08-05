@@ -66,7 +66,7 @@ export function InquiryForm({
 
   if (status === "sent") {
     return (
-      <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-6 text-center">
+      <div className="rounded-2xl border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] p-6 text-center">
         <p className="text-xl font-semibold text-themed">Message sent</p>
         <p className="mt-1 text-sm text-themed-muted">
           {creatorName.split(" ")[0]} will get back to you by email.
@@ -76,7 +76,7 @@ export function InquiryForm({
   }
 
   const inputClass =
-    "w-full rounded-xl border border-themed surface-card px-4 py-2.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/50";
+    "w-full rounded-xl border border-themed surface-card px-4 py-2.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]";
 
   return (
     <form onSubmit={submit} className="space-y-3" noValidate>

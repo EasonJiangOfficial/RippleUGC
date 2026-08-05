@@ -159,20 +159,20 @@ function EngagementTile({
   return (
     <div
       className={`surface-secondary p-3 rounded-lg min-w-0 flex flex-col ${
-        highlight ? "border border-blue-500/20" : ""
+        highlight ? "border border-[color-mix(in_srgb,var(--color-primary)_20%,transparent)]" : ""
       }`}
     >
       <div className="flex items-center justify-between gap-1.5 mb-1">
         <div className="flex items-center gap-1.5 min-w-0">
           <Icon
             className={`h-3.5 w-3.5 shrink-0 ${
-              highlight ? "text-blue-500" : "text-themed-dim"
+              highlight ? "text-[var(--color-primary)]" : "text-themed-dim"
             }`}
           />
           <span
             className={`text-xs truncate ${
               highlight
-                ? "text-blue-600 dark:text-blue-400"
+                ? "text-[var(--color-primary)]"
                 : "text-themed-dim"
             }`}
           >
@@ -189,7 +189,7 @@ function EngagementTile({
       </div>
       <p
         className={`text-lg sm:text-xl 2xl:text-2xl font-semibold tabular-nums truncate ${
-          highlight ? "text-blue-600 dark:text-blue-400" : "text-themed"
+          highlight ? "text-[var(--color-primary)]" : "text-themed"
         }`}
         title={`${prefix ?? ""}${value.toLocaleString()}`}
       >

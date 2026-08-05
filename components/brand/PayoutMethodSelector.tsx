@@ -48,7 +48,7 @@ const CHIP_BASE = "text-xs px-3 py-1.5 rounded-lg border transition-colors";
 
 function chipClass(selected: boolean, disabled: boolean): string {
   if (selected) {
-    return `${CHIP_BASE} border-emerald-500/60 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 font-medium`;
+    return `${CHIP_BASE} border-[color-mix(in_srgb,var(--color-success)_60%,transparent)] bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)] font-medium`;
   }
   if (disabled) {
     return `${CHIP_BASE} border-themed text-themed-dim opacity-50 cursor-not-allowed`;
@@ -85,7 +85,7 @@ export function PayoutMethodSelector({
   return (
     <GlassCard>
       <div className="flex items-center gap-3 mb-4 pb-4 border-b border-themed">
-        <DollarSign className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
+        <DollarSign className="h-5 w-5 text-[var(--color-success)]" />
         <h2 className="text-base font-semibold text-themed">Payout method</h2>
       </div>
       <p className="text-xs text-themed-dim mb-3">
@@ -95,7 +95,7 @@ export function PayoutMethodSelector({
         from each transfer).
       </p>
       {error && (
-        <div className="mb-3 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-300">
+        <div className="mb-3 rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-danger)]">
           {error}
         </div>
       )}
@@ -103,14 +103,14 @@ export function PayoutMethodSelector({
           its prerequisite is unmet OR its admin kill switch is off. A close would
           silently fall to manual payout, so say so on the card. */}
       {wiseSelected && (!hasConnectedWise || !wisePayoutsEnabled) && (
-        <div className="mb-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+        <div className="mb-3 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-warning)]">
           {!hasConnectedWise
             ? "Connect your Wise account above to enable batch payouts. Until then, closing a cycle will leave payments for manual payout."
             : "Wise payouts are temporarily disabled. Closing a cycle will leave payments for manual payout until they're re-enabled."}
         </div>
       )}
       {stripeSelected && (!hasActiveConnectFunding || !stripeConnectEnabled) && (
-        <div className="mb-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+        <div className="mb-3 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-warning)]">
           {!hasActiveConnectFunding
             ? "Stripe is your selected payout method, but you have no active bank funding source. Closing a cycle will leave payments for manual payout until you connect a bank."
             : "Stripe auto-debit is temporarily disabled. Closing a cycle will leave payments for manual payout until it's re-enabled."}

@@ -185,7 +185,7 @@ export function MyProgressLogCard() {
             {todayEntry ? "Update" : "Post"}
           </button>
         </div>
-        {err && <p className="text-xs text-red-500">{err}</p>}
+        {err && <p className="text-xs text-[var(--color-danger)]">{err}</p>}
       </div>
 
       {recent.length > 0 && (

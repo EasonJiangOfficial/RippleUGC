@@ -19,15 +19,15 @@ const ACCENT: Record<
   { text: string; iconBg: string; icon: string; dot: string }
 > = {
   blue: {
-    text: "text-blue-600 dark:text-blue-400",
-    iconBg: "bg-blue-500/10",
-    icon: "text-blue-600 dark:text-blue-400",
+    text: "text-[var(--color-primary)]",
+    iconBg: "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]",
+    icon: "text-[var(--color-primary)]",
     dot: "bg-blue-500",
   },
   red: {
-    text: "text-red-600 dark:text-red-400",
-    iconBg: "bg-red-500/10",
-    icon: "text-red-500 dark:text-red-400",
+    text: "text-[var(--color-danger)]",
+    iconBg: "bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)]",
+    icon: "text-[var(--color-danger)]",
     dot: "bg-red-500",
   },
 };

@@ -714,7 +714,10 @@ export default function AdminPage() {
     { id: "invoices", label: "Invoices", icon: FileText },
     { id: "inspiration-content", label: "Inspiration", icon: Sparkles },
     { id: "portfolio-builder", label: "Portfolio Builder", icon: LayoutTemplate },
-    { id: "ultra-managed", label: "Ultra Managed", icon: Crown },
+    // Slug stays `ultra-managed` — it is the persisted tab key shared with
+    // lib/admin/admin-tabs.ts; only the LABEL changed (the ULTRA plan is gone,
+    // the roster it named is not).
+    { id: "ultra-managed", label: "Managed Creators", icon: Crown },
     { id: "editors", label: "Editors", icon: Film },
     {
       id: "system-health",

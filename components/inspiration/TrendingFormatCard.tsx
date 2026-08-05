@@ -88,7 +88,7 @@ export function TrendingFormatCard({
         {trendSignal && (
           <div className="flex shrink-0 flex-col items-end gap-1.5">
             <Badge variant="glass" className="!px-2 !py-0.5 !text-[10px]">
-              <Flame className="mr-0.5 h-3 w-3 text-blue-500" />
+              <Flame className="mr-0.5 h-3 w-3 text-[var(--color-primary)]" />
               {formatCompact(trendSignal.trendScore)}
             </Badge>
             {trendSignal.direction === "rising" && (
@@ -231,7 +231,7 @@ function ExampleVideoThumb({
           postUrl: video.postUrl,
         })
       }
-      className="group relative block aspect-[9/16] w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+      className="group relative block aspect-[9/16] w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
       aria-label={`Play example video with ${formatCompact(video.viewCount)} views`}
     >
       {thumbBody}
@@ -241,7 +241,7 @@ function ExampleVideoThumb({
       href={video.postUrl}
       target="_blank"
       rel="noopener noreferrer"
-      className="group relative block aspect-[9/16] w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+      className="group relative block aspect-[9/16] w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
       aria-label={`Open example video with ${formatCompact(video.viewCount)} views`}
     >
       {thumbBody}

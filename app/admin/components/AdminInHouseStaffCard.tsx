@@ -64,10 +64,11 @@ interface AdminInHouseStaffCardProps {
 }
 
 /**
- * In-house staff provisioning card (Ultra). Mint an EDITOR / HEAD_EDITOR / VA
- * account with a chosen email + password. Staff are ALWAYS created under the
- * Ripple PLATFORM org — Ultra is a done-for-you tier Ripple runs, so staff work
- * for Ripple, not for any external brand — so there is NO org selector. The
+ * In-house staff provisioning card (managed creators). Mint an EDITOR /
+ * HEAD_EDITOR / VA account with a chosen email + password. Staff are ALWAYS
+ * created under the Ripple PLATFORM org — the managed service is done-for-you
+ * and run by Ripple, so staff work for Ripple, not for any external brand,
+ * and there is NO org selector. The
  * password is `type="password"` with `autoComplete="new-password"` and is NEVER
  * rendered back, logged, or put in a URL.
  */
@@ -203,7 +204,7 @@ export function AdminInHouseStaffCard({
   return (
     <Card className="p-5 space-y-4">
       <AdminSectionHeader
-        eyebrow="Ultra managed"
+        eyebrow="Managed creators"
         title={<>In-house <em>staff</em></>}
         description="Create in-house editor and VA accounts with a custom email + password."
         icon={UserPlus}
@@ -387,7 +388,7 @@ export function AdminInHouseStaffCard({
                 type="button"
                 disabled={revokingId === s.userId}
                 onClick={() => void handleRevoke(s.userId)}
-                className="inline-flex items-center gap-1 text-xs text-[var(--color-danger)] hover:text-[var(--color-danger)] disabled:opacity-50"
+                className="inline-flex items-center gap-1 text-xs text-[var(--color-danger)] disabled:opacity-50"
               >
                 {revokingId === s.userId ? (
                   <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />

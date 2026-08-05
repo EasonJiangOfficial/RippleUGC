@@ -2,9 +2,10 @@
 /**
  * AdminManageTab — the In-house staff card now mounts HERE.
  *
- * Per owner directive, staff creation moved OFF the Ultra tab to the neutral
- * admin Manage surface (where org creation lives): create staff centrally, then
- * assign them to campaigns/brands or to Ultra creators. This pins the mount
+ * Per owner directive, staff creation moved OFF the managed-creators tab to the
+ * neutral admin Manage surface (where org creation lives): create staff
+ * centrally, then assign them to campaigns/brands or to managed creators.
+ * This pins the mount
  * point; the card's own behavior is covered by admin-in-house-staff-card.test.tsx.
  * Children are mocked to inert sentinels so this file asserts ONLY placement.
  */

@@ -335,7 +335,7 @@ export function CommunityOpportunitiesBoard() {
                         href={o.externalLink}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline dark:text-blue-300"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-[var(--color-primary)] hover:underline"
                       >
                         View brief <ExternalLink className="h-3 w-3" />
                       </a>
@@ -413,7 +413,7 @@ export function CommunityOpportunitiesBoard() {
                         type="button"
                         onClick={() => setPendingDelete(o)}
                         aria-label="Delete"
-                        className="rounded-lg p-1.5 text-themed-dim transition hover:bg-red-500/15 hover:text-red-500"
+                        className="rounded-lg p-1.5 text-themed-dim transition hover:bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] hover:text-[var(--color-danger)]"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>

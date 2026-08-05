@@ -84,7 +84,7 @@ export const InviteCreatorModal = ({
             >
               <div className="flex items-start justify-between mb-4">
                 <div className="flex items-center gap-3">
-                  <div className="rounded-lg p-2 bg-blue-500/10 text-blue-500">
+                  <div className="rounded-lg p-2 bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]">
                     <Mail className="h-5 w-5" />
                   </div>
                   <div>

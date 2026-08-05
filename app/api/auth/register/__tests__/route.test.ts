@@ -47,6 +47,12 @@ vi.mock("@/lib/referral/cookie", () => ({
   hashIp: () => "hashed-ip",
   readReferralCodeFromRequest: () => null,
 }));
+// The trial credit grant (funds the 5 free videos) needs the credit tables; this
+// suite's Prisma fake models only `user`. Its own behaviour is covered by
+// __tests__/trial-credit-grant.test.ts.
+vi.mock("@/lib/credits/trial-grant", () => ({
+  grantTrialCredits: vi.fn().mockResolvedValue({ skipped: false, duplicate: false }),
+}));
 
 import { POST } from "@/app/api/auth/register/route";
 

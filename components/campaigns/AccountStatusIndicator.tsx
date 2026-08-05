@@ -43,7 +43,7 @@ export function AccountStatusIndicator({
       />
       <span className="text-sm text-themed-muted">{usernameLabel}</span>
       {expired && (
-        <div className="flex items-center gap-1 text-xs text-red-400">
+        <div className="flex items-center gap-1 text-xs text-[var(--color-danger)]">
           <ShieldAlert className="w-3 h-3" />
           {reconnectBadgeLabel(provider)}
         </div>

@@ -50,7 +50,7 @@ export function RemoveCreatorDialog({
     >
       <div className="space-y-5">
         <div className="flex gap-3">
-          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-red-500/15 text-red-500">
+          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)]">
             <AlertTriangle className="h-5 w-5" />
           </div>
           <p className="text-sm leading-relaxed text-themed-muted">

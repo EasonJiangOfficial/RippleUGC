@@ -38,11 +38,16 @@ const COL_CLASS: Record<NonNullable<WorkspaceOverviewTilesProps["columns"]>, str
  * editing files unit 4.1 owns. Anything unrecognised falls through to neutral,
  * which is the right answer for an off-brand hue.
  */
+// ⚠️ These strings are LOOKUP KEYS matched against what callers pass, not
+// classes this file renders. A palette sweep must not rewrite them to new
+// tokens unless every caller is rewritten in the same change — otherwise the
+// lookup silently misses and the tile loses its tint with nothing failing.
+// (A sweep did exactly that here: it rewrote a dead "text-emerald-500" entry
+// onto the live success token, which tsc caught only because it collided.)
 const TONE_FROM_COLOR_CLASS: Record<string, StatTone> = {
   "text-[var(--color-warning)]": "warn",
   "text-[var(--color-success)]": "ok",
   "text-[var(--color-danger)]": "danger",
-  "text-emerald-500": "ok",
 };
 
 function toneOf(tile: WorkspaceOverviewTile): StatTone | undefined {

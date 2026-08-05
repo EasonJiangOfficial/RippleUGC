@@ -313,7 +313,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
       {/* ── Community Profile ──────────────────────────────────────── */}
       <Card className="p-5">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Building2 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+          <Building2 className="h-5 w-5 text-[var(--color-primary)]" />
           <h2 className="text-base font-semibold text-themed">
             Community Profile
           </h2>
@@ -417,7 +417,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                     onClick={handleLogoDelete}
                     disabled={disabled}
                     title={disabled ? OWNER_ONLY_TITLE : undefined}
-                    className="mt-2 text-xs text-red-500 hover:text-red-400 disabled:opacity-50 disabled:hover:text-red-500 disabled:cursor-not-allowed"
+                    className="mt-2 text-xs text-[var(--color-danger)] disabled:opacity-50 disabled:hover:text-[var(--color-danger)] disabled:cursor-not-allowed"
                   >
                     Remove logo
                   </button>
@@ -445,7 +445,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
       {/* ── Brand Colors ───────────────────────────────────────────── */}
       <Card className="p-5">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Palette className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+          <Palette className="h-5 w-5 text-[var(--color-primary)]" />
           <h2 className="text-base font-semibold text-themed">Brand Colors</h2>
         </div>
 
@@ -542,7 +542,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
               <button
                 type="button"
                 onClick={() => setColors({ ...colors, background: "#0B1020" })}
-                className="w-full rounded-xl border border-dashed border-themed px-4 py-3 text-sm text-themed-muted hover:text-themed hover:border-blue-500/50 transition-colors"
+                className="w-full rounded-xl border border-dashed border-themed px-4 py-3 text-sm text-themed-muted hover:text-themed hover:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] transition-colors"
               >
                 + Use a custom background
               </button>

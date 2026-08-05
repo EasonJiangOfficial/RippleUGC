@@ -419,7 +419,7 @@ function AddToPlannerBody({
               Campaign
             </label>
             {campaignsError ? (
-              <div className="flex items-center gap-2 text-xs text-red-700 dark:text-red-300">
+              <div className="flex items-center gap-2 text-xs text-[var(--color-danger)]">
                 <span>{campaignsError}</span>
                 <button
                   type="button"
@@ -436,7 +436,7 @@ function AddToPlannerBody({
                   value={campaignId}
                   onChange={(e) => setCampaignId(e.target.value)}
                   disabled={campaignsLoading || campaigns.length === 0}
-                  className="w-full appearance-none rounded-xl border border-themed surface-secondary py-2 pl-3 pr-9 text-sm font-medium text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="w-full appearance-none rounded-xl border border-themed surface-secondary py-2 pl-3 pr-9 text-sm font-medium text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {campaignsLoading ? (
                     <option value="">Loading campaigns…</option>
@@ -561,7 +561,7 @@ function AddToPlannerBody({
               </span>
             )}
             {transcriptError && (
-              <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-xs text-red-700 dark:text-red-300">
+              <div className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] p-3 text-xs text-[var(--color-danger)]">
                 {transcriptError}
               </div>
             )}

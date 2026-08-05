@@ -21,7 +21,12 @@ const { prismaMock } = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/session", () => ({ requireSession: vi.fn() }));
 vi.mock("@/lib/stripe", () => ({ stripe: {}, planForPriceId: vi.fn() }));
-vi.mock("@/lib/trial-gate", () => ({ needsTrialDecision: () => false }));
+// TRIAL_FREE_POSTS is the trial post budget getPlanStatus reports; a partial
+// mock would leave `trial.postsLimit` undefined here.
+vi.mock("@/lib/trial-gate", () => ({
+  needsTrialDecision: () => false,
+  TRIAL_FREE_POSTS: 5,
+}));
 
 import { canCreateCampaign, getCampaignLimit, getPlanStatus } from "@/lib/plan";
 

@@ -545,7 +545,7 @@ function PlatformInline({ platform }: { platform: DashboardPlatform }) {
   // 4.83:1 (light, on --surface) and 6.80:1 (dark, on raised). The palette has
   // no AA-passing YouTube TEXT token yet; reported as a token gap.
   return (
-    <span className="inline-flex items-center gap-1 font-medium text-red-600 dark:text-red-400">
+    <span className="inline-flex items-center gap-1 font-medium text-[var(--color-danger)]">
       <YouTubeIcon className={cls} /> YouTube
     </span>
   );

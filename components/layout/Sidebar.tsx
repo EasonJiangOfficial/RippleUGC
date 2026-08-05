@@ -67,6 +67,7 @@ import {
 } from "@/components/shadcn/tooltip";
 import { HIDEABLE_NAV_KEYS } from "@/lib/org/hideable-nav-items";
 import { CreatorProgramNav } from "@/components/layout/CreatorProgramNav";
+import { SidebarCredits } from "@/components/credits/SidebarCredits";
 import { Avatar } from "@/components/ui/Avatar";
 
 /**
@@ -891,8 +892,16 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
       </div>
 
       <nav data-testid="sidebar-nav" data-tutorial="sidebar-nav" className={cn("relative flex min-h-0 flex-1 flex-col space-y-2 overflow-y-auto pt-4 pb-4", collapsed ? "px-2" : "px-4")}>
+        {/* Keyed by index, not label: an admin on a single-section layout
+            (e.g. a brand account that is not creator-enabled) gets a SECOND
+            label:null section pushed for the Admin link, so
+            `section.label ?? "main"` collided and React could drop one.
+            (The comment lives HERE, not inside the arrow's parenthesised
+            return: a braced comment there parses as an empty object literal
+            followed by an element with no operator between them, which is a
+            syntax error.) */}
         {navSections.map((section, sIdx) => (
-            <div key={section.label ?? "main"} className="space-y-1">
+            <div key={sIdx} className="space-y-1">
               {/* Section divider — only hybrids have labeled sections. In the
                   icon rail the text label is suppressed; a plain rule keeps the
                   grouping between sections. */}
@@ -1073,6 +1082,22 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           nav so a long hybrid nav (Creator + Brand + Community + Admin) never
           paints over the account menu. */}
       <div className="relative z-10 shrink-0 bg-[var(--surface)]">
+      {/* Hyper Credits readout (owner: "in the nav bar add the credits bar and
+          also getting more credits") — directly below the nav, above the plan
+          CTAs and the profile row.
+
+          MOUNTED ONLY FOR AN ACCOUNT THAT COULD BE METERED. `hasCreatorIdentity`
+          is the same predicate that decides whether creator nav items render at
+          all (a coach-only session has no creator life; a brand owner needs the
+          opt-in), and `hasProAccess` (PRO/MAX/ADMIN/trialing) is a superset of
+          the credit-metered plans — so a FREE/LITE creator never even issues the
+          /api/credits/balance request. The component ALSO returns null on a
+          non-metered payload, which is the enforcement that matters (owner spec
+          Q8); this gate is only there to save the fetch. */}
+      {hasCreatorIdentity && hasProAccess && (
+        <SidebarCredits collapsed={collapsed} onError={(m) => toast.error(m)} />
+      )}
+
       {/* Plan CTAs — hidden in the icon rail (no room for the promo cards). */}
       {!collapsed && (
       <>

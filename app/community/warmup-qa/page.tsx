@@ -155,7 +155,7 @@ export default function WarmupQaPage() {
         {entitlement?.active ? (
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-2">
-              <ShieldCheck className="h-5 w-5 text-emerald-500" />
+              <ShieldCheck className="h-5 w-5 text-[var(--color-success)]" />
               <span className="text-sm font-medium">
                 Warmup add-on active
               </span>
@@ -213,11 +213,11 @@ export default function WarmupQaPage() {
 
                 <div className="flex items-center gap-2">
                   {t.status === "QA_PASSED" ? (
-                    <span className="text-xs font-medium text-emerald-500">
+                    <span className="text-xs font-medium text-[var(--color-success)]">
                       Passed
                     </span>
                   ) : t.status === "QA_FAILED" ? (
-                    <span className="text-xs font-medium text-red-500">
+                    <span className="text-xs font-medium text-[var(--color-danger)]">
                       Flagged
                     </span>
                   ) : (
@@ -232,7 +232,7 @@ export default function WarmupQaPage() {
                     onClick={() => void review(t.id, "QA_PASSED")}
                     aria-label="Pass"
                   >
-                    <Check className="h-4 w-4 text-emerald-500" />
+                    <Check className="h-4 w-4 text-[var(--color-success)]" />
                   </Button>
                   <Button
                     variant="ghost"
@@ -241,7 +241,7 @@ export default function WarmupQaPage() {
                     onClick={() => void review(t.id, "QA_FAILED")}
                     aria-label="Flag"
                   >
-                    <X className="h-4 w-4 text-red-500" />
+                    <X className="h-4 w-4 text-[var(--color-danger)]" />
                   </Button>
                 </div>
               </div>

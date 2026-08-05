@@ -169,7 +169,9 @@ describe("post detail page — a denied post shows its feedback and a way forwar
 
     const panel = await screen.findByTestId("review-outcome-feedback");
     expect(panel).toHaveTextContent("Re-shoot in landscape please");
-    expect(panel.className).toContain("amber-500");
+    // Warning tone is the --color-warning token now, not a literal amber.
+    expect(panel.className).toContain("--color-warning");
+    expect(panel.className).not.toContain("--color-danger");
   });
 
   it("offers BOTH re-upload and resubmit on a denied post", async () => {

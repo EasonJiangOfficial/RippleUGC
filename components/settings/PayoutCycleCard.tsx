@@ -99,7 +99,7 @@ export function PayoutCycleCard() {
   return (
     <Card className="p-5">
       <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <CalendarClock className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+        <CalendarClock className="h-5 w-5 text-[var(--color-primary)]" />
         <h2 className="text-base font-semibold text-themed">Payout Cycle</h2>
       </div>
 

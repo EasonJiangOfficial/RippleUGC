@@ -992,7 +992,7 @@ export function AccountsContent({
               <button
                 type="button"
                 data-testid="connect-account-trigger"
-                className="group/connect inline-flex items-center gap-2 rounded-xl border border-themed px-4 py-2 text-sm font-medium text-themed transition-colors hover:bg-black/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40 data-[state=open]:bg-black/10 dark:hover:bg-white/5 dark:data-[state=open]:bg-white/10"
+                className="group/connect inline-flex items-center gap-2 rounded-xl border border-themed px-4 py-2 text-sm font-medium text-themed transition-colors hover:bg-black/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] data-[state=open]:bg-black/10 dark:hover:bg-white/5 dark:data-[state=open]:bg-white/10"
               >
                 Connect account
                 <ChevronDown
@@ -1288,7 +1288,7 @@ export function AccountsContent({
                   <select
                     value={account.campaignId ?? ""}
                     onChange={(e) => handleCampaignChange(account.id, e.target.value)}
-                    className="w-full h-8 px-2 text-sm rounded-md surface-secondary border border-themed text-themed focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    className="w-full h-8 px-2 text-sm rounded-md surface-secondary border border-themed text-themed focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
                   >
                     <option value="">No campaign</option>
                     {campaigns.map((c) => (

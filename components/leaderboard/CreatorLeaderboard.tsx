@@ -80,13 +80,20 @@ const DISPLAY_COUNT = 5;
 
 /** Distinct initial-avatar hue per rank — #1 gold ("top"), the rest neutral
  *  blue (off-palette sky/violet/orange/emerald rank tints collapsed to the
- *  single blue identity accent). */
+ *  single blue identity accent).
+ *
+ *  ⚠️ The #1 gold is a MEDAL hue and is deliberately exempt from the
+ *  semantic-token palette. It is not `--color-warning`: nothing is wrong with
+ *  placing first, and binding it to the warning token means any future retune
+ *  of warnings silently restyles the podium. Gold stays literal amber here and
+ *  in `rankChipClass` / `cardClass` / the crown / the #1 ring — all five must
+ *  agree, so change them together or not at all. */
 const RANK_AVATAR_HUES = [
   "bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300",
-  "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300",
-  "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300",
-  "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300",
-  "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300",
+  "bg-blue-100 text-[var(--color-primary)] dark:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)]",
+  "bg-blue-100 text-[var(--color-primary)] dark:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)]",
+  "bg-blue-100 text-[var(--color-primary)] dark:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)]",
+  "bg-blue-100 text-[var(--color-primary)] dark:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)]",
 ] as const;
 
 /** Rank-chip treatment — gold #1 ("top"), neutral otherwise. */
@@ -174,7 +181,7 @@ function LeaderCard({
 
       {/* Big metric — the blue identity accent. */}
       <span className="mt-auto flex flex-col items-center pt-2">
-        <span className="text-2xl font-bold leading-tight tabular-nums text-blue-600 dark:text-blue-400">
+        <span className="text-2xl font-bold leading-tight tabular-nums text-[var(--color-primary)]">
           {metric === "earnings"
             ? fmtMoney(entry.totalEarnings ?? 0)
             : metric === "views"
@@ -191,7 +198,7 @@ function LeaderCard({
         {/* Leader-only money line: always visible when the payload carries
             earnings and money is not already the big metric. */}
         {metric !== "earnings" && entry.totalEarnings != null && (
-          <span className="mt-0.5 text-xs font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+          <span className="mt-0.5 text-xs font-semibold tabular-nums text-[var(--color-success)]">
             {fmtMoney(entry.totalEarnings)} earned
           </span>
         )}

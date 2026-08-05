@@ -196,8 +196,8 @@ export function InspirationCard({
         }
         className={`rounded-xl border transition-colors group cursor-pointer ${
           usedAsInspiration
-            ? "border-emerald-400 bg-emerald-50 dark:bg-emerald-900/20 ring-1 ring-emerald-400/30"
-            : "surface-secondary border-themed hover:border-blue-600/30 dark:hover:border-blue-600/30"
+            ? "border-[var(--color-success)] bg-emerald-50 dark:bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] ring-1 ring-[color-mix(in_srgb,var(--color-success)_30%,transparent)]"
+            : "surface-secondary border-themed hover:border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] dark:hover:border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]"
         }`}
       >
         <div className="flex gap-4 p-4">
@@ -217,7 +217,7 @@ export function InspirationCard({
               />
             ) : (
               <div className="w-full h-full flex items-center justify-center surface-secondary border border-themed">
-                <Eye className="w-5 h-5 text-blue-500/70" />
+                <Eye className="w-5 h-5 text-[color-mix(in_srgb,var(--color-primary)_70%,transparent)]" />
               </div>
             )}
             <div className="absolute inset-0 flex items-center justify-center bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -329,7 +329,7 @@ export function InspirationCard({
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center">
-                      <Eye className="w-10 h-10 text-blue-500/50" />
+                      <Eye className="w-10 h-10 text-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]" />
                     </div>
                   )}
                   <div className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 group-hover/thumb:opacity-100 transition-opacity">
@@ -366,11 +366,11 @@ export function InspirationCard({
                   <button
                     type="button"
                     onClick={handleCopyLink}
-                    className="w-full flex items-center justify-center gap-2 surface-secondary border border-themed text-themed hover:border-blue-600/40 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors"
+                    className="w-full flex items-center justify-center gap-2 surface-secondary border border-themed text-themed hover:border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] px-4 py-2.5 rounded-xl text-sm font-medium transition-colors"
                   >
                     {linkCopied ? (
                       <>
-                        <Check className="w-4 h-4 text-emerald-500" />
+                        <Check className="w-4 h-4 text-[var(--color-success)]" />
                         Link copied
                       </>
                     ) : (
@@ -386,7 +386,7 @@ export function InspirationCard({
                 <div className="grid grid-cols-3 gap-3">
                   {viewCount > 0 && (
                     <div className="flex flex-col items-center gap-1 surface-secondary rounded-xl p-3">
-                      <Eye className="w-5 h-5 text-blue-400" />
+                      <Eye className="w-5 h-5 text-[var(--color-primary)]" />
                       <span className="text-lg font-semibold text-themed">
                         {fmtCount(viewCount)}
                       </span>
@@ -396,7 +396,7 @@ export function InspirationCard({
                     </div>
                   )}
                   <div className="flex flex-col items-center gap-1 surface-secondary rounded-xl p-3">
-                    <Heart className="w-5 h-5 text-red-400" />
+                    <Heart className="w-5 h-5 text-[var(--color-danger)]" />
                     <span className="text-lg font-semibold text-themed">
                       {fmtCount(likeCount)}
                     </span>
@@ -405,7 +405,7 @@ export function InspirationCard({
                     </span>
                   </div>
                   <div className="flex flex-col items-center gap-1 surface-secondary rounded-xl p-3">
-                    <MessageCircle className="w-5 h-5 text-blue-400" />
+                    <MessageCircle className="w-5 h-5 text-[var(--color-primary)]" />
                     <span className="text-lg font-semibold text-themed">
                       {fmtCount(commentCount)}
                     </span>
@@ -443,7 +443,7 @@ export function InspirationCard({
                               setDetailOpen(false);
                               toast.success("Transcript added to script field");
                             }}
-                            className="flex items-center gap-1 text-xs font-medium text-emerald-500 hover:text-emerald-400 transition-colors"
+                            className="flex items-center gap-1 text-xs font-medium text-[var(--color-success)] transition-colors"
                           >
                             <FileText className="w-3.5 h-3.5" />
                             Use Transcript
@@ -451,7 +451,7 @@ export function InspirationCard({
                         )}
                         <button
                           onClick={handleCopy}
-                          className="flex items-center gap-1 text-xs font-medium text-blue-500 hover:text-blue-400 transition-colors"
+                          className="flex items-center gap-1 text-xs font-medium text-[var(--color-primary)] hover:text-[var(--color-primary-hover)] transition-colors"
                         >
                           {copied ? (
                             <>

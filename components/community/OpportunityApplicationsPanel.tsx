@@ -19,8 +19,8 @@ import {
 } from "./opportunities-shared";
 
 const STATUS_PILL: Record<ApplicationStatus, string> = {
-  PENDING: "bg-amber-500/15 text-amber-600 dark:text-amber-300",
-  ACCEPTED: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300",
+  PENDING: "bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] text-[var(--color-warning)]",
+  ACCEPTED: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]",
   DECLINED: "bg-themed-hover text-themed-dim",
 };
 
@@ -163,7 +163,7 @@ export function OpportunityApplicationsPanel({
                         onClick={() => void decide(a, "DECLINED")}
                         disabled={deciding === a.id}
                         aria-label="Decline applicant"
-                        className="rounded-lg p-1.5 text-themed-dim transition hover:bg-red-500/15 hover:text-red-500 disabled:opacity-50"
+                        className="rounded-lg p-1.5 text-themed-dim transition hover:bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] hover:text-[var(--color-danger)] disabled:opacity-50"
                       >
                         <X className="h-4 w-4" />
                       </button>
@@ -172,7 +172,7 @@ export function OpportunityApplicationsPanel({
                         onClick={() => void decide(a, "ACCEPTED")}
                         disabled={deciding === a.id}
                         aria-label="Accept applicant"
-                        className="rounded-lg p-1.5 text-themed-dim transition hover:bg-emerald-500/15 hover:text-emerald-500 disabled:opacity-50"
+                        className="rounded-lg p-1.5 text-themed-dim transition hover:bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] hover:text-[var(--color-success)] disabled:opacity-50"
                       >
                         <Check className="h-4 w-4" />
                       </button>

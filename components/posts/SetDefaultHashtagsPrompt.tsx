@@ -81,7 +81,7 @@ export function SetDefaultHashtagsPrompt({
           setValue(suggestedValue?.trim() ?? "");
           setOpen(true);
         }}
-        className="inline-flex items-center gap-1.5 text-xs text-blue-500 hover:text-blue-400 transition-colors"
+        className="inline-flex items-center gap-1.5 text-xs text-[var(--color-primary)] hover:text-[var(--color-primary-hover)] transition-colors"
         data-testid="set-default-hashtags-prompt"
       >
         <Hash className="w-3 h-3" />
@@ -91,7 +91,7 @@ export function SetDefaultHashtagsPrompt({
   }
 
   return (
-    <div className="rounded-xl border border-blue-500/30 bg-blue-500/5 p-3 space-y-2">
+    <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] p-3 space-y-2">
       <p className="text-xs text-themed-muted">
         These hashtags pre-fill every new post you plan for{" "}
         <span className="font-medium text-themed">{campaignName}</span>.
@@ -114,7 +114,7 @@ export function SetDefaultHashtagsPrompt({
         <span
           className={`text-xs ${
             countHashtags(value) >= MAX_HASHTAGS
-              ? "text-amber-400"
+              ? "text-[var(--color-warning)]"
               : "text-themed-dim"
           }`}
         >

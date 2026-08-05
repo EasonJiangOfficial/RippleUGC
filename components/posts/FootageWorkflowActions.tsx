@@ -69,12 +69,12 @@ export function FootageWorkflowActions({
           type="button"
           disabled={pending !== null}
           onClick={() => void run("HAND_OFF")}
-          className="inline-flex items-center gap-1 rounded-md bg-blue-500/15 px-2 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-500/25 disabled:opacity-50 dark:text-blue-300"
+          className="inline-flex items-center gap-1 rounded-md bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] px-2 py-1 text-[11px] font-medium text-[var(--color-primary)] hover:bg-[color-mix(in_srgb,var(--color-primary)_25%,transparent)] disabled:opacity-50"
         >
           <Send className="h-3 w-3" />
           {pending === "HAND_OFF" ? "Sending…" : "Hand off for editing"}
         </button>
-        {error ? <span className="text-[10px] text-red-600">{error}</span> : null}
+        {error ? <span className="text-[10px] text-[var(--color-danger)]">{error}</span> : null}
       </div>
     );
   }
@@ -90,12 +90,12 @@ export function FootageWorkflowActions({
           type="button"
           disabled={pending !== null}
           onClick={() => void run("APPROVE")}
-          className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/25 disabled:opacity-50 dark:text-emerald-300"
+          className="inline-flex items-center gap-1 rounded-md bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] px-2 py-1 text-[11px] font-medium text-[var(--color-success)] hover:bg-[color-mix(in_srgb,var(--color-success)_25%,transparent)] disabled:opacity-50"
         >
           <Check className="h-3 w-3" />
           {pending === "APPROVE" ? "Saving…" : "Approve video"}
         </button>
-        {error ? <span className="text-[10px] text-red-600">{error}</span> : null}
+        {error ? <span className="text-[10px] text-[var(--color-danger)]">{error}</span> : null}
       </div>
     );
   }

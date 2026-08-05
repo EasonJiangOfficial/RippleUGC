@@ -147,7 +147,7 @@ function RowBody({
             : `${fmtCompact(entry.totalViews)} views`}
         </span>
         {metric !== "earnings" && entry.totalEarnings != null && (
-          <span className="mt-0.5 block text-[11px] font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+          <span className="mt-0.5 block text-[11px] font-semibold tabular-nums text-[var(--color-success)]">
             {fmtMoney(entry.totalEarnings)} earned
           </span>
         )}

@@ -18,10 +18,11 @@
  * No chart/recharts usage on this page (payout table + modal only), so no
  * chart-specific boundary question applies here.
  *
- * ⚠️ The raw gray/blue/red Tailwind this used to share with app/error.tsx is
- * gone — it is on the V2.1 tokens now (this file is inside the unit's owned
- * paths, app/error.tsx is not). Apply the same swap to app/error.tsx when that
- * file's unit runs, or the two boundaries will read as different products.
+ * The raw gray/blue/red Tailwind this used to share with app/error.tsx is gone —
+ * it is on the V2.1 tokens now. app/error.tsx, app/global-error.tsx and
+ * app/posts/create/error.tsx have since had the same swap applied, so all six
+ * error cards are structurally identical and differ only in copy and in where
+ * the secondary action goes.
  */
 import { useEffect } from "react";
 import { reportClientError } from "@/lib/client-report";
@@ -43,7 +44,7 @@ export default function BrandPaymentsError({
 
   return (
     <div className="flex min-h-[60vh] items-center justify-center p-6">
-      <div className="w-full max-w-md border border-[var(--border-strong)] bg-[var(--surface)] p-8 text-center">
+      <div className="w-full max-w-md border border-[var(--border-strong)] bg-[var(--surface)] p-8 text-center outline outline-1 outline-offset-[5px] outline-[var(--hairline)]">
         <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center border border-[var(--color-danger)] text-[var(--color-danger)]">
           <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
@@ -64,13 +65,13 @@ export default function BrandPaymentsError({
               can render outside the providers ui/Button consumes. */}
           <button
             onClick={chunk ? () => window.location.reload() : reset}
-            className="glass-button-primary h-9 px-4 text-body-sm font-semibold"
+            className="glass-button-primary h-9 px-6 text-body-sm font-semibold"
           >
             {chunk ? "Reload" : "Try Again"}
           </button>
           <button
             onClick={() => (window.location.href = "/brand/dashboard")}
-            className="glass-button h-9 px-4 text-body-sm font-medium text-themed"
+            className="glass-button h-9 px-6 text-body-sm font-medium text-themed"
           >
             Go to Dashboard
           </button>

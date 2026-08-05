@@ -75,7 +75,7 @@ function ColorHexField({
           "h-9 w-9 shrink-0 rounded-lg",
           valid
             ? "border border-themed"
-            : "border-2 border-dashed border-red-400/70 dark:border-red-500/60",
+            : "border-2 border-dashed border-[color-mix(in_srgb,var(--color-danger)_70%,transparent)] dark:border-[color-mix(in_srgb,var(--color-danger)_60%,transparent)]",
         )}
         style={valid ? { backgroundColor: normalized } : undefined}
       />
@@ -282,7 +282,7 @@ export function MemberStatusSettings({
   return (
     <Card className="p-5">
       <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <Tags className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+        <Tags className="h-5 w-5 text-[var(--color-primary)]" />
         <div>
           <h2 className="text-base font-semibold text-themed">
             Member statuses

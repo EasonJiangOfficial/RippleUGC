@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * /admin/leads — Ultra application leads. Admin-gated by middleware (/admin/*).
- * Lists submissions from the "Apply for Ultra" modal, newest first, with a
+ * /admin/leads — managed-service application leads. Admin-gated by middleware
+ * (/admin/*). Lists submissions from the apply modal, newest first, with a
  * qualified badge so the team can prioritise follow-up.
  */
 import { useEffect, useState } from "react";
@@ -94,8 +94,8 @@ export default function AdminLeadsPage() {
     <div className="mx-auto max-w-5xl px-4 py-8">
       <PageHeader
         className="mb-6"
-        title="Ultra Leads"
-        description={`Applications from the "Apply for Ultra" modal.${
+        title="Managed Creator Leads"
+        description={`Applications to the managed creator service.${
           leads ? ` ${qualifiedCount} of ${leads.length} qualified.` : ""
         }`}
       />

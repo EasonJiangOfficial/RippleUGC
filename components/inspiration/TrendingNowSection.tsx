@@ -165,7 +165,7 @@ export function TrendingNowSection({
               onClick={() => setRecencyRange(opt.id)}
               className={
                 active
-                  ? "rounded-full bg-blue-500/10 px-3 py-1 text-blue-600"
+                  ? "rounded-full bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] px-3 py-1 text-[var(--color-primary)]"
                   : "rounded-full px-3 py-1 text-themed-muted transition-colors hover:text-themed"
               }
             >
@@ -281,7 +281,7 @@ function TrendingVideoCard({
         <CopyLinkButton
           postUrl={item.postUrl}
           platform={item.platform}
-          className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-0 pointer-events-none backdrop-blur-sm transition-opacity hover:bg-black/80 focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 group-hover:opacity-100 group-hover:pointer-events-auto"
+          className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-0 pointer-events-none backdrop-blur-sm transition-opacity hover:bg-black/80 focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] group-hover:opacity-100 group-hover:pointer-events-auto"
         />
       </div>
       {/* The tile opens the in-app add-to-planner slide-out (preview /
@@ -290,7 +290,7 @@ function TrendingVideoCard({
       <button
         type="button"
         onClick={() => onSelect(item)}
-        className="relative block w-full aspect-[9/16] surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+        className="relative block w-full aspect-[9/16] surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
         aria-label={`Preview ${item.hook ?? item.caption ?? "trending video"} by @${item.creatorHandle}`}
       >
         {proxied && !broken ? (
@@ -333,7 +333,7 @@ function TrendingVideoCard({
             <Eye className="h-3 w-3" />
             {formatCompact(item.viewCount)}
           </span>
-          <span className="flex items-center gap-0.5 text-[10px] font-semibold text-blue-300">
+          <span className="flex items-center gap-0.5 text-[10px] font-semibold text-[var(--color-primary)]">
             <Flame className="h-3 w-3" />
             {formatVelocity(item.velocity)}
           </span>

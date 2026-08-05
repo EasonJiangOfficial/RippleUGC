@@ -128,7 +128,7 @@ function CommunityCard({ summary: s }: { summary: Summary }) {
       <RoadmapJourneyTrack trail={s.trail} />
 
       {complete ? (
-        <p className="mt-4 text-sm font-medium text-emerald-500">
+        <p className="mt-4 text-sm font-medium text-[var(--color-success)]">
           🎉 Roadmap complete — nice work!
         </p>
       ) : (
@@ -139,7 +139,7 @@ function CommunityCard({ summary: s }: { summary: Summary }) {
               <span className="truncate text-themed">{step.title}</span>
               <span className="ml-auto shrink-0 text-xs text-themed-dim">
                 {step.status === "overdue" ? (
-                  <span className="font-medium text-red-500">overdue</span>
+                  <span className="font-medium text-[var(--color-danger)]">overdue</span>
                 ) : (
                   `due ${fmtDate(step.dueDate)}`
                 )}
@@ -161,12 +161,12 @@ function CommunityCard({ summary: s }: { summary: Summary }) {
 
 function StepGlyph({ status }: { status: Status }) {
   if (status === "overdue")
-    return <AlertCircle className="h-4 w-4 shrink-0 text-red-500" />;
+    return <AlertCircle className="h-4 w-4 shrink-0 text-[var(--color-danger)]" />;
   if (status === "done")
-    return <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />;
+    return <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--color-success)]" />;
   return (
     <Circle
-      className={`h-4 w-4 shrink-0 ${status === "due" ? "text-amber-500" : "text-themed-dim"}`}
+      className={`h-4 w-4 shrink-0 ${status === "due" ? "text-[var(--color-warning)]" : "text-themed-dim"}`}
     />
   );
 }

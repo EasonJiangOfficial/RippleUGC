@@ -81,7 +81,7 @@ function OrgWeeklyGoalsCard({
       </div>
 
       {complete ? (
-        <p className="text-sm font-medium text-emerald-500">✓ All weekly goals done — nice work!</p>
+        <p className="text-sm font-medium text-[var(--color-success)]">✓ All weekly goals done — nice work!</p>
       ) : (
         <ul className="space-y-1.5">
           {openGoals.map((g) => (
@@ -90,7 +90,7 @@ function OrgWeeklyGoalsCard({
                 <GoalGlyph status={g.status} completed={!!g.completedAt} />
               </button>
               <span className="truncate text-themed">{g.title}</span>
-              {g.status === "overdue" && <span className="ml-auto shrink-0 text-xs font-medium text-red-500">overdue</span>}
+              {g.status === "overdue" && <span className="ml-auto shrink-0 text-xs font-medium text-[var(--color-danger)]">overdue</span>}
             </li>
           ))}
         </ul>
@@ -109,7 +109,7 @@ function OrgWeeklyGoalsCard({
 }
 
 function GoalGlyph({ status, completed }: { status: Status; completed: boolean }) {
-  if (completed) return <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />;
-  if (status === "overdue") return <AlertCircle className="h-4 w-4 shrink-0 text-red-500" />;
-  return <Circle className={`h-4 w-4 shrink-0 ${status === "due" ? "text-amber-500" : "text-themed-dim"}`} />;
+  if (completed) return <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--color-success)]" />;
+  if (status === "overdue") return <AlertCircle className="h-4 w-4 shrink-0 text-[var(--color-danger)]" />;
+  return <Circle className={`h-4 w-4 shrink-0 ${status === "due" ? "text-[var(--color-warning)]" : "text-themed-dim"}`} />;
 }

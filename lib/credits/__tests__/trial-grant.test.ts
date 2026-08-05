@@ -1,0 +1,141 @@
+/**
+ * `grantTrialCredits` (lib/credits/trial-grant.ts) — the credits that make the
+ * V2 trial's "5 free videos" actually free.
+ *
+ * Two properties matter and nothing else does:
+ *
+ *   1. THE AMOUNT IS DERIVED FROM THE RATE TABLE — 5 posts + 5 edits. A literal
+ *      would under-fund the trial silently the day EDIT is repriced, and the
+ *      creator would hit a paywall mid-flow.
+ *   2. IT IS IDEMPOTENT PER USER. Registration is retried (re-POSTing over an
+ *      unverified row is a supported flow), and credits ROLL OVER — there is no
+ *      end-of-cycle sweep left to wash a double grant away, so a duplicate is
+ *      PERMANENT free money.
+ */
+import { describe, it, expect, beforeEach, vi } from "vitest";
+
+// Same hoisted-holder + Proxy pattern as cycle.test.ts: vi.mock is hoisted above
+// every top-level const, so the factory cannot close over `fp` directly.
+const holder = vi.hoisted(() => ({ current: null as unknown }));
+vi.mock("@/lib/prisma", () => ({
+  prisma: new Proxy(
+    {},
+    { get: (_t, prop) => (holder.current as Record<string, unknown>)[prop as string] },
+  ),
+}));
+
+import { createFakePrisma } from "@/lib/credits/__tests__/fake-prisma";
+
+const fp = createFakePrisma();
+holder.current = fp.client;
+
+import {
+  grantTrialCredits,
+  TRIAL_CYCLE_KEY,
+  TRIAL_GRANT_CREDITS,
+} from "@/lib/credits/trial-grant";
+import { getCreditBalance } from "@/lib/credits/account";
+import { priceCredits } from "@/lib/credits/rates";
+import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
+
+beforeEach(() => {
+  fp.reset();
+});
+
+describe("TRIAL_GRANT_CREDITS — derived from the rate table, not typed", () => {
+  it("is exactly 5 posts + 5 edits at current prices", () => {
+    expect(TRIAL_GRANT_CREDITS).toBe(
+      priceCredits("POST", TRIAL_FREE_POSTS) + priceCredits("EDIT", TRIAL_FREE_POSTS),
+    );
+  });
+
+  it("is 25 today (POST 1, EDIT 4, 5 videos)", () => {
+    // The concrete number the owner asked for. If a repricing moves it, this
+    // assertion should be UPDATED to the new derived figure — never deleted, and
+    // never satisfied by hardcoding the old one back into the source.
+    expect(TRIAL_GRANT_CREDITS).toBe(25);
+  });
+
+  it("covers posting AND editing every trial video", () => {
+    expect(TRIAL_GRANT_CREDITS).toBeGreaterThanOrEqual(
+      TRIAL_FREE_POSTS * (priceCredits("POST", 1) + priceCredits("EDIT", 1)),
+    );
+  });
+});
+
+describe("grantTrialCredits — the grant", () => {
+  it("loads the trial credits into a brand-new creator's account", async () => {
+    const result = await grantTrialCredits("u_new");
+
+    expect(result.skipped).toBe(false);
+    expect(result).toMatchObject({ duplicate: false, grantedCredits: TRIAL_GRANT_CREDITS });
+    expect(result.balanceCredits).toBe(TRIAL_GRANT_CREDITS);
+
+    const balance = await getCreditBalance("u_new");
+    expect(balance.balanceCredits).toBe(TRIAL_GRANT_CREDITS);
+  });
+
+  it("books it under the TRIAL cycle key, not a billing period", async () => {
+    // A billing-period key would occupy the slot the nightly cron needs and cap
+    // the creator at the trial's credits for their whole first month.
+    await grantTrialCredits("u_new");
+    const events = [...fp.cycleEvents.values()];
+    expect(events).toHaveLength(1);
+    expect(events[0].cycleKey).toBe(TRIAL_CYCLE_KEY);
+    expect(events[0].kind).toBe("GRANT");
+    expect(events[0].creditsApplied).toBe(TRIAL_GRANT_CREDITS);
+  });
+
+  it("posts a real ledger entry (the balance is derivable, never hand-written)", async () => {
+    await grantTrialCredits("u_new");
+    const entries = [...fp.ledgerEntries.values()];
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      type: "GRANT",
+      amountCredits: TRIAL_GRANT_CREDITS,
+      idempotencyKey: "credit-trial-grant:u_new",
+    });
+  });
+});
+
+describe("grantTrialCredits — IDEMPOTENCY (a retried registration must not double-grant)", () => {
+  it("a second call grants NOTHING and leaves the balance untouched", async () => {
+    const first = await grantTrialCredits("u_retry");
+    const second = await grantTrialCredits("u_retry");
+
+    expect(first).toMatchObject({ duplicate: false, grantedCredits: TRIAL_GRANT_CREDITS });
+    // `duplicate` reports the ORIGINAL grant's size — the number that changed is
+    // the balance, and it did not.
+    expect(second).toMatchObject({ duplicate: true, grantedCredits: TRIAL_GRANT_CREDITS });
+
+    const balance = await getCreditBalance("u_retry");
+    expect(balance.balanceCredits).toBe(TRIAL_GRANT_CREDITS);
+    expect(balance.balanceCredits).not.toBe(TRIAL_GRANT_CREDITS * 2);
+  });
+
+  it("five calls post exactly ONE ledger entry and ONE cycle event", async () => {
+    for (let i = 0; i < 5; i += 1) await grantTrialCredits("u_storm");
+
+    expect([...fp.ledgerEntries.values()]).toHaveLength(1);
+    expect([...fp.cycleEvents.values()]).toHaveLength(1);
+    expect((await getCreditBalance("u_storm")).balanceCredits).toBe(TRIAL_GRANT_CREDITS);
+  });
+
+  // ⚠️ NO TRUE-CONCURRENCY TEST HERE, deliberately. Two OVERLAPPING (not merely
+  // repeated) grants are serialized in production by the `credit-account:<id>`
+  // advisory lock plus the `version` CAS, and a loser's transaction ROLLS BACK.
+  // The in-memory fake models the unique constraints and the CAS but has no
+  // rollback, so an interleaved second call leaves its balance write behind after
+  // its ledger insert throws — a fake artifact that would fail an honest
+  // assertion for a reason production does not have. Overlap is covered where it
+  // can be modelled: lib/credits/__tests__/cycle.test.ts.
+
+  it("keys idempotency on the USER, so two creators each get their own grant", async () => {
+    await grantTrialCredits("u_a");
+    await grantTrialCredits("u_b");
+
+    expect((await getCreditBalance("u_a")).balanceCredits).toBe(TRIAL_GRANT_CREDITS);
+    expect((await getCreditBalance("u_b")).balanceCredits).toBe(TRIAL_GRANT_CREDITS);
+    expect([...fp.ledgerEntries.values()]).toHaveLength(2);
+  });
+});

@@ -352,7 +352,7 @@ export default function CreateCampaignWizardPage() {
             </div>
             {discardError && (
               <p
-                className="text-sm text-red-500 dark:text-red-400 text-center"
+                className="text-sm text-[var(--color-danger)] text-center"
                 role="alert"
               >
                 {discardError}

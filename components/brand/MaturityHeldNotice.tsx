@@ -39,7 +39,7 @@ export function MaturityHeldNotice({
   return (
     <>
       <AlertOctagon
-        className={`w-3.5 h-3.5 shrink-0 ${unknown ? "text-amber-500" : "text-red-500"}`}
+        className={`w-3.5 h-3.5 shrink-0 ${unknown ? "text-[var(--color-warning)]" : "text-[var(--color-danger)]"}`}
         aria-hidden="true"
       />
       <span className="text-themed-muted">
@@ -49,7 +49,7 @@ export function MaturityHeldNotice({
         </span>{" "}
         HELD — <span className="font-medium text-themed">{held.label}</span>. {held.action}
         {held.requiresOperator && (
-          <span className="ml-1 inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide bg-red-500/10 text-red-600 dark:bg-red-400/10 dark:text-red-400">
+          <span className="ml-1 inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] text-[var(--color-danger)] dark:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)]">
             Needs Ripple
           </span>
         )}

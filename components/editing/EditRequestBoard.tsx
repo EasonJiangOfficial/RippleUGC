@@ -164,7 +164,7 @@ const STATE_META: Record<
 > = {
   AVAILABLE: {
     label: "Waiting for an editor",
-    tone: "bg-blue-500/15 text-blue-600 dark:text-blue-300 border-blue-500/30",
+    tone: "bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--color-primary)] border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]",
     note: (r) => `Open to the editor pool since ${shortDate(r.createdAt)}.`,
   },
   CLAIMED: {
@@ -177,7 +177,7 @@ const STATE_META: Record<
   },
   DELIVERED: {
     label: "Delivered",
-    tone: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border-emerald-500/30",
+    tone: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)] border-[color-mix(in_srgb,var(--color-success)_30%,transparent)]",
     note: (r) =>
       r.deliveredAt
         ? `Your edit came back on ${shortDate(r.deliveredAt)}.`
@@ -187,7 +187,7 @@ const STATE_META: Record<
   // as the same thing. Each names what happened AND what became of the money.
   TIMED_OUT_UNCLAIMED: {
     label: "Refunded — nobody claimed it",
-    tone: "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30",
+    tone: "bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] text-[var(--color-warning)] border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)]",
     note: (r) =>
       r.creditsCharged > 0
         ? `No editor picked this up in time, so it was cancelled and ${credits(r.creditsCharged)} went back to your balance.`
@@ -195,7 +195,7 @@ const STATE_META: Record<
   },
   TIMED_OUT_UNDELIVERED: {
     label: "Refunded — editor didn't deliver",
-    tone: "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30",
+    tone: "bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] text-[var(--color-warning)] border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)]",
     note: (r) =>
       r.creditsCharged > 0
         ? `The editor who claimed this didn't deliver in time. It was cancelled and ${credits(r.creditsCharged)} went back to your balance.`
@@ -203,7 +203,7 @@ const STATE_META: Record<
   },
   WITHDRAWN: {
     label: "Withdrawn",
-    tone: "bg-zinc-500/15 text-zinc-600 dark:text-zinc-300 border-zinc-500/30",
+    tone: "bg-zinc-500/15 text-themed-muted border-zinc-500/30",
     note: (r) =>
       r.creditsCharged > 0
         ? `You withdrew this request. ${credits(r.creditsCharged)} went back to your balance.`
@@ -211,7 +211,7 @@ const STATE_META: Record<
   },
   CANCELLED: {
     label: "Cancelled",
-    tone: "bg-zinc-500/15 text-zinc-600 dark:text-zinc-300 border-zinc-500/30",
+    tone: "bg-zinc-500/15 text-themed-muted border-zinc-500/30",
     note: () => "This request was cancelled.",
   },
 };
@@ -357,8 +357,8 @@ export function EditRequestBoard({
       <div className="mx-auto w-full max-w-3xl px-4 py-16" data-testid="edit-request-plan-gate">
         <PageHeader gate={gate} />
         <div className="glass-panel mt-8 rounded-2xl border border-themed p-8 text-center">
-          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-blue-500/15">
-            <Sparkles className="h-6 w-6 text-blue-500" />
+          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)]">
+            <Sparkles className="h-6 w-6 text-[var(--color-primary)]" />
           </div>
           <h2 className="text-xl font-semibold text-themed">
             Editing requests are a Pro and Max feature
@@ -399,12 +399,12 @@ export function EditRequestBoard({
             // Schedule." A creator who cannot pay should never assemble a
             // request and then be told.
             <div
-              className="glass-panel rounded-2xl border border-amber-500/40 p-6"
+              className="glass-panel rounded-2xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] p-6"
               data-testid="edit-request-credit-block"
             >
               <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-500/15">
-                  <Coins className="h-5 w-5 text-amber-500" />
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)]">
+                  <Coins className="h-5 w-5 text-[var(--color-warning)]" />
                 </div>
                 <div className="min-w-0">
                   <h2 className="text-base font-semibold text-themed">
@@ -452,7 +452,7 @@ export function EditRequestBoard({
                   "glass-panel rounded-2xl border p-5 transition-colors",
                   hasReference
                     ? "border-themed"
-                    : "border-blue-500/50 ring-1 ring-blue-500/20",
+                    : "border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] ring-1 ring-[color-mix(in_srgb,var(--color-primary)_20%,transparent)]",
                 )}
                 data-testid="edit-request-reference-step"
               >
@@ -476,14 +476,14 @@ export function EditRequestBoard({
                     aria-label="Reference video link"
                   />
                   {hasReference && (
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15">
-                      <CheckCircle2 className="h-5 w-5 text-emerald-500" />
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)]">
+                      <CheckCircle2 className="h-5 w-5 text-[var(--color-success)]" />
                     </span>
                   )}
                 </div>
                 {!hasReference && (
                   <p
-                    className="mt-3 flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-300"
+                    className="mt-3 flex items-center gap-1.5 text-xs font-medium text-[var(--color-primary)]"
                     data-testid="edit-request-reference-hint"
                   >
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -527,7 +527,7 @@ export function EditRequestBoard({
                   className={cn(
                     "mt-4 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-8 text-center transition-colors",
                     dragging
-                      ? "border-blue-500 bg-blue-500/10"
+                      ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]"
                       : "border-themed bg-black/[0.02] hover:bg-black/[0.04] dark:bg-white/[0.02] dark:hover:bg-white/[0.04]",
                   )}
                   data-testid="edit-request-dropzone"
@@ -586,7 +586,7 @@ export function EditRequestBoard({
                           <button
                             type="button"
                             onClick={() => void removeIngredient(ing.storagePath)}
-                            className="shrink-0 rounded-lg p-1 text-themed-dim hover:text-red-500"
+                            className="shrink-0 rounded-lg p-1 text-themed-dim hover:text-[var(--color-danger)]"
                             aria-label={`Remove ${ing.filename}`}
                           >
                             <X className="h-4 w-4" />
@@ -652,7 +652,7 @@ export function EditRequestBoard({
 
               {error && (
                 <div
-                  className="flex items-start gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-300"
+                  className="flex items-start gap-2 rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-4 py-3 text-sm text-[var(--color-danger)]"
                   data-testid="edit-request-error"
                 >
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -730,7 +730,7 @@ function PageHeader({ gate }: { gate: EditRequestGateDto }) {
           className="flex items-center gap-2 rounded-xl border border-themed px-3 py-2"
           data-testid="edit-request-balance"
         >
-          <Coins className="h-4 w-4 text-amber-500" />
+          <Coins className="h-4 w-4 text-[var(--color-warning)]" />
           <span className="text-sm font-semibold text-themed">
             {gate.balanceCredits}
           </span>
@@ -761,7 +761,7 @@ function StepHeading({
         className={cn(
           "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold",
           done
-            ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-300"
+            ? "bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)]"
             : "bg-black/10 text-themed-muted dark:bg-white/10",
         )}
       >
@@ -769,7 +769,7 @@ function StepHeading({
       </span>
       <h2 className="text-sm font-semibold text-themed">{title}</h2>
       {required && (
-        <span className="rounded-md border border-blue-500/40 bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-blue-600 dark:text-blue-300">
+        <span className="rounded-md border border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--color-primary)]">
           Required
         </span>
       )}
@@ -903,13 +903,13 @@ function RequestRow({
           </span>
         )}
         {request.reclaimCount > 0 && (
-          <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-300">
+          <span className="inline-flex items-center gap-1 text-[var(--color-warning)]">
             <RotateCcw className="h-3 w-3" />
             Re-offered once after being abandoned
           </span>
         )}
         {request.refundedAt && (
-          <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-300">
+          <span className="inline-flex items-center gap-1 text-[var(--color-success)]">
             <Coins className="h-3 w-3" />
             Refunded
           </span>
@@ -922,7 +922,7 @@ function RequestRow({
             type="button"
             onClick={() => void onWithdraw(request.id)}
             disabled={busy}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-themed-dim hover:text-red-500 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-themed-dim hover:text-[var(--color-danger)] disabled:opacity-50"
           >
             <Trash2 className="h-3.5 w-3.5" />
             Withdraw and refund
@@ -933,11 +933,11 @@ function RequestRow({
       {/* ── Q12.6: THE RETURN PATH ─────────────────────────────────────── */}
       {request.state === "DELIVERED" && request.hasDelivery && (
         <div
-          className="mt-4 rounded-xl border border-emerald-500/30 bg-emerald-500/[0.07] p-3"
+          className="mt-4 rounded-xl border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] bg-emerald-500/[0.07] p-3"
           data-testid="edit-request-add-to-planner"
         >
           {added ? (
-            <p className="flex items-center gap-2 text-sm font-medium text-emerald-600 dark:text-emerald-300">
+            <p className="flex items-center gap-2 text-sm font-medium text-[var(--color-success)]">
               <CheckCircle2 className="h-4 w-4" />
               Added to your Post Planner
             </p>
@@ -979,7 +979,7 @@ function RequestRow({
             </>
           )}
           {rowError && (
-            <p className="mt-2 text-xs text-red-500">{rowError}</p>
+            <p className="mt-2 text-xs text-[var(--color-danger)]">{rowError}</p>
           )}
         </div>
       )}

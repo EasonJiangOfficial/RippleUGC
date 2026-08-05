@@ -1,8 +1,9 @@
 /**
  * `getPlanStatus().creditMetered` (lib/plan.ts) — THE gate the client reads
- * to choose between the Hyper Credits balance card and the legacy
- * daily-quota pill on /posts/create (see lib/planner/upload-counter.ts
- * `shouldShowLegacyUploadMeter`).
+ * to decide whether /posts/create mounts the Hyper Credits balance card. (It
+ * used to pick between that card and a legacy daily-quota pill; the pill and
+ * lib/planner/upload-counter.ts are gone — there is no daily cap any more —
+ * so this flag now gates the credit surface alone.)
  *
  * Must be `true` for PRO/MAX and `false` for FREE/LITE — mirrors
  * lib/credits/plans.ts `isCreditMeteredPlan` exactly, computed from the same
@@ -22,7 +23,12 @@ const { prismaMock } = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/session", () => ({ requireSession: vi.fn() }));
 vi.mock("@/lib/stripe", () => ({ stripe: {}, planForPriceId: vi.fn() }));
-vi.mock("@/lib/trial-gate", () => ({ needsTrialDecision: () => false }));
+// TRIAL_FREE_POSTS is the trial post budget getPlanStatus reports; a partial
+// mock would leave `trial.postsLimit` undefined here.
+vi.mock("@/lib/trial-gate", () => ({
+  needsTrialDecision: () => false,
+  TRIAL_FREE_POSTS: 5,
+}));
 
 import { getPlanStatus } from "@/lib/plan";
 

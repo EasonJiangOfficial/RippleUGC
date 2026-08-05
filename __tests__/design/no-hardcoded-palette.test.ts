@@ -1,0 +1,343 @@
+/**
+ * Hardcoded-palette guard — Ripple V2.1 (Signal · Grid · Klein).
+ *
+ * Owner, 2026-08-04: "theres places in the ui where colors are inconstant."
+ * The spec (docs/design/ripple-v2-visual-spec.md) was not the problem;
+ * ADOPTION was. The 25-agent redesign covered PAGES and missed everything that
+ * renders INSTEAD of a page — error boundaries, gates, interstitials — which is
+ * precisely where the drift was visible. The screenshotted example was
+ * app/error.tsx: a `bg-blue-600` "Try Again" (the pre-V2 palette) sitting next
+ * to a correctly-outlined secondary, a half-migrated pair.
+ *
+ * This scan is what stops that from recurring. It walks every source file under
+ * app/ and components/ and flags raw Tailwind palette classes — `bg-blue-600`,
+ * `text-gray-500`, `border-amber-500/40` and friends — which by definition
+ * cannot respond to the theme, because the V2.1 tokens are what flip between
+ * Day and Night. The replacements are the tokens in app/globals.css:
+ *
+ *   --color-primary / --color-primary-hover   accent, links, focus, selection
+ *   --color-danger / --color-success / --color-warning        status
+ *   --glass-text / --glass-text-muted / --glass-text-dim      type
+ *      (via the .text-themed / .text-themed-muted / .text-themed-dim utilities)
+ *   --hairline / --border-strong              decorative vs load-bearing edges
+ *   --surface / --elevated / --loud           surfaces
+ *   --sel / --link / --focus                  selection, links, focus ring
+ *
+ * Tailwind cannot apply a slash-alpha to a `var()` colour, so a tinted token is
+ * written with color-mix — the idiom this repo already uses:
+ *   bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]
+ *
+ * ── THE ALLOWLIST IS A CEILING, NEVER A FLOOR ─────────────────────────────
+ * Every entry below is a file this sweep did NOT convert, and every one is a
+ * debt, not a decision. Entries come OFF as surfaces migrate; an entry may
+ * never be ADDED to make a red test green. A new offender is a bug in the new
+ * code, not a gap in this list. The "no stale entry" test at the bottom
+ * enforces the one-way ratchet: the moment a file stops offending, its entry
+ * must be deleted or the suite goes red.
+ *
+ * Modelled on app/__tests__/boot-path-ripple-loader.test.tsx, including its two
+ * hard-won guards: a >500-file precondition so the walker can never pass
+ * vacuously, and comment-stripping before matching — a docblock naming a banned
+ * class is documentation, not a violation, and that guard shipped with exactly
+ * that bug (it punished the files explaining the rule they were obeying).
+ */
+import { describe, expect, it } from "vitest";
+import { readFileSync, readdirSync, statSync } from "fs";
+import path from "path";
+
+const SCAN_ROOTS = ["app", "components"];
+const REPO_ROOT = path.resolve(process.cwd());
+
+const PALETTE = [
+  "slate", "gray", "zinc", "neutral", "stone", "red", "orange", "amber",
+  "yellow", "lime", "green", "emerald", "teal", "cyan", "sky", "blue",
+  "indigo", "violet", "purple", "fuchsia", "pink", "rose",
+].join("|");
+
+const PROPERTY = [
+  "bg", "text", "border", "ring", "ring-offset", "from", "via", "to", "fill",
+  "stroke", "divide", "placeholder", "decoration", "outline", "shadow",
+  "accent", "caret",
+].join("|");
+
+/** e.g. `bg-blue-600`, `text-gray-500`, `border-amber-500/40`. */
+const HARDCODED_PALETTE = new RegExp(`\\b(?:${PROPERTY})-(?:${PALETTE})-(?:50|\\d{3})\\b`);
+
+/**
+ * Files this sweep deliberately left on raw palette classes. Grouped by WHY,
+ * because "why" is what tells the next person whether they may delete the entry.
+ *
+ * Nothing here is blessed. See the ceiling note in the file docblock.
+ */
+const NOT_YET_CONVERTED = [
+  // ── Owned by another unit of the V2.1 redesign, mid-flight ──────────────
+  // components/ui/** was reserved for a different unit while this sweep ran;
+  // editing it here would have clobbered in-flight work. These are the single
+  // biggest remaining cluster (~136 hits) and the highest-leverage next target,
+  // since every one is a shared primitive with hundreds of consumers.
+  "components/ui/AffiliationTag.tsx",
+  "components/ui/Badge.tsx",
+  "components/ui/Button.tsx",
+  "components/ui/DateTimePicker.tsx",
+  "components/ui/HexColorInput.tsx",
+  "components/ui/Input.tsx",
+  "components/ui/Modal.tsx",
+  "components/ui/Toast.tsx",
+  "components/ui/Toggle.tsx",
+  "components/ui/VideoLinks.tsx",
+  "components/credits/CreditBalanceCard.tsx",
+  "app/admin/plan-cycle.ts",
+  "app/posts/create/page.tsx",
+
+  // ── Solid `bg-` fills whose label colour is a contrast decision ─────────
+  // A tinted background (alpha ≤ 25%) is a safe mechanical rename; a SOLID
+  // fill is half of a pair with whatever label sits on it. The blocker is a
+  // missing token: --accent-fill is fixed Klein in both themes, but there is
+  // no --accent-fill-hover, and --color-primary-hover lifts to #96ABFF in
+  // Night — hovering a white-labelled Klein button would make it unreadable.
+  // Converting these needs a globals.css token first, then one pass.
+  "app/campaigns/join/page.tsx",
+  "app/campaigns/new/page.tsx",
+  "components/accounts/AccountsContent.tsx",
+  "components/accounts/BoundElsewhereCard.tsx",
+  "components/brand/EscrowAutoTopupCard.tsx",
+  "components/campaigns/AccountStatusIndicator.tsx",
+  "components/campaigns/CampaignFeedbackFeed.tsx",
+  "components/campaigns/InspirationCard.tsx",
+  "components/campaigns/InspirationSection.tsx",
+  "components/campaigns/ManualMatchPanel.tsx",
+  "components/campaigns/PayStructureForm.tsx",
+  "components/campaigns/wizard/CreateWizardChrome.tsx",
+  "components/community/RoadmapJourneyTrack.tsx",
+  "components/engagement/BatchLinkCookiesModal.tsx",
+  "components/inspiration/AskPanel.tsx",
+  "components/inspiration/CitationCard.tsx",
+  "components/inspiration/InspirationCreatorsPage.tsx",
+  "components/inspiration/InspirationThumb.tsx",
+  "components/inspiration/SectionHeader.tsx",
+  "components/inspiration/ask-shared.tsx",
+  "components/leaderboard/CreatorLeaderboard.tsx",
+  "components/leaderboard/RankedCreatorRows.tsx",
+  "components/notifications/NotificationInbox.tsx",
+  "components/org/ProgressLogFreshnessChip.tsx",
+  "components/posts/PostCard.tsx",
+  "components/posts/ReviewOutcomePanel.tsx",
+  "components/posts/ScheduledPostsPagination.tsx",
+  "components/posts/SetDefaultHashtagsPrompt.tsx",
+  "components/posts/composer/NewVideoComposer.tsx",
+  "components/sapient/VideoFeedback.tsx",
+  "components/settings/CreatorSettingsSections.tsx",
+
+  // ── Hues with no token at all ──────────────────────────────────────────
+  // violet / purple / sky / teal / cyan / orange / pink. The V2.1 palette is
+  // one pigment plus ok/warn/danger; there is deliberately no token for a
+  // fifth or sixth decorative hue. Inventing one to clear this scan would be
+  // the opposite of the fix. Each of these needs a design call — collapse onto
+  // an existing token, or accept the hue and add it to the spec.
+  "app/brand/creators/[id]/page.tsx",
+  "app/community/warmup-qa/page.tsx",
+  "components/accounts/ConnectWarmupWarningModal.tsx",
+  "components/brand/DocumentList.tsx",
+  "components/brand/DocumentUpload.tsx",
+  "components/brand/EscrowPointerCard.tsx",
+  "components/brand/PaymentIntegrationsCard.tsx",
+  "components/editing/EditRequestBoard.tsx",
+  "components/campaigns/wizard/JoinStepConnect.tsx",
+
+  // ── The four session-mode banners ──────────────────────────────────────
+  // StudentView (teal) / Impersonation (amber) / AdminImpersonation (rose) /
+  // PreviewRole (indigo) are a colour-CODED system: the hue is how you tell at
+  // a glance which abnormal session you are in, which is a safety signal, not
+  // decoration. Four distinguishable identities need four theme-stable filled
+  // surfaces; the token set provides two (--accent-fill, --danger-fill) plus
+  // --loud and --elevated, and the status tokens fail contrast on --loud in
+  // Day. Converting a subset would leave the SYSTEM half-migrated, which is
+  // the exact complaint this sweep exists to fix — so all four are deferred
+  // together, pending a spec decision on session-mode chrome.
+  "components/AdminImpersonationBanner.tsx",
+  "components/ImpersonationBanner.tsx",
+  "components/PreviewRoleBanner.tsx",
+  "components/StudentViewBanner.tsx",
+
+  // ── Platform brand colours, plus the files that mix them with real debt ──
+  // A platform glyph's colour is NOT a token: YouTube red and Instagram pink
+  // are those companies' brands. The sweep froze every line rendering a
+  // platform glyph. These files still appear because they hold OTHER debt on
+  // non-glyph lines; note that --color-instagram and --color-tiktok exist but
+  // there is no --color-youtube, so YouTube's red has nowhere to go yet.
+  "components/posts/DriveAutoPostSettings.tsx",
+  "components/posts/InstagramPostSettings.tsx",
+  "components/posts/PostCalendar.tsx",
+  "components/posts/ReferenceVideoViewer.tsx",
+  "components/posts/YouTubePostSettings.tsx",
+
+  // ── Standalone surfaces on their own local palette ──────────────────────
+  // app/review/[token]/** is the public, unauthenticated review page and is
+  // built on a self-contained slate scale rather than the app tokens; /terms,
+  // /privacy and /data-deletion-status are static legal pages. Each is a
+  // single-surface migration, independent of everything above.
+  "app/data-deletion-status/page.tsx",
+  "app/privacy/page.tsx",
+  "app/review/[token]/link-details-hint.tsx",
+  "app/review/[token]/page.tsx",
+  "app/terms/page.tsx",
+  "app/creators/[slug]/page.tsx",
+
+  // ── Non-UI / dev-only ──────────────────────────────────────────────────
+  // A route handler returning class-name strings as data, a design-lab page,
+  // a form-control accent, and a debug scan view.
+  "app/api/va/dashboard/route.ts",
+  "app/design-lab/loader/page.tsx",
+  "components/brand/ConnectBankCard.tsx",
+  "components/brand/CreatorPaymentCustomizeCard.tsx",
+  "components/sapient/ScanResults.tsx",
+  "components/settings/EmailNotificationsCard.tsx",
+];
+
+const EXCLUDED_DIR_SEGMENTS = new Set([
+  "node_modules",
+  "__tests__",
+  ".next",
+  ".claude",
+]);
+
+function listSourceFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir)) {
+    if (EXCLUDED_DIR_SEGMENTS.has(entry)) continue;
+    const full = path.join(dir, entry);
+    const st = statSync(full);
+    if (st.isDirectory()) {
+      out.push(...listSourceFiles(full));
+    } else if (/\.(ts|tsx)$/.test(entry) && !/\.test\.(ts|tsx)$/.test(entry)) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+/**
+ * Strip comments before matching.
+ *
+ * ⚠️ WHY THIS EXISTS. The scan matches raw strings against whole-file source, so
+ * a docblock saying "`bg-blue-600` is banned — use --color-primary" counts as a
+ * VIOLATION unless comments are removed first. That is backwards: writing the
+ * rule down is the behaviour we want. The sibling guard
+ * (app/__tests__/boot-path-ripple-loader.test.tsx) shipped with exactly this bug
+ * and two files tripped it, both explaining the ban they were obeying.
+ *
+ * Deliberately crude (block + line comments, no string-literal awareness). A
+ * class name lives in a JSX/TSX attribute, never inside a comment, so removing
+ * comments cannot hide a real offender — only stop a false one.
+ */
+function codeOnly(source: string): string {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:])\/\/.*$/gm, "$1");
+}
+
+const allFiles = SCAN_ROOTS.flatMap((root) => listSourceFiles(path.join(REPO_ROOT, root)));
+
+function relPathOf(full: string): string {
+  return path.relative(REPO_ROOT, full).split(path.sep).join("/");
+}
+
+function offends(relOrFull: string): boolean {
+  return HARDCODED_PALETTE.test(codeOnly(readFileSync(relOrFull, "utf8")));
+}
+
+describe("V2.1 palette adoption — no hardcoded Tailwind colors outside the frozen allowlist", () => {
+  it("found source files to scan (the walker itself isn't silently empty)", () => {
+    expect(allFiles.length).toBeGreaterThan(500);
+  });
+
+  it("no file uses a raw Tailwind palette class outside the allowlist", () => {
+    const offenders = allFiles
+      .filter((full) => offends(full))
+      .map(relPathOf)
+      .filter((rel) => !NOT_YET_CONVERTED.includes(rel))
+      .sort();
+
+    // A failure here means NEW code introduced a raw palette class. Fix the
+    // code — do not add the file to NOT_YET_CONVERTED. That list only shrinks.
+    expect(offenders).toEqual([]);
+  });
+
+  it("every allowlist entry still exists and still offends (the list can only shrink)", () => {
+    const stale = NOT_YET_CONVERTED.filter((rel) => {
+      const full = path.join(REPO_ROOT, rel);
+      try {
+        return !offends(full);
+      } catch {
+        return true; // file is gone — the entry is stale either way
+      }
+    }).sort();
+
+    // Delete these entries: the files are converted (or deleted), and a stale
+    // ceiling is how the ratchet silently stops ratcheting.
+    expect(stale).toEqual([]);
+  });
+
+  it("the allowlist has no duplicate entries", () => {
+    const dupes = NOT_YET_CONVERTED.filter((rel, i) => NOT_YET_CONVERTED.indexOf(rel) !== i);
+    expect(dupes).toEqual([]);
+  });
+});
+
+describe("V2.1 palette adoption — the fallback surfaces stay converted", () => {
+  /**
+   * The owner's complaint was specifically about what renders INSTEAD of a
+   * page. These are the surfaces the page-by-page redesign structurally could
+   * not reach, so they get a named check rather than relying on the repo-wide
+   * scan above: if one of them is ever rewritten from scratch, this says why it
+   * matters before the diff lands.
+   */
+  const FALLBACK_SURFACES = [
+    "app/error.tsx",
+    "app/global-error.tsx",
+    "app/posts/create/error.tsx",
+    "app/campaigns/[id]/error.tsx",
+    "app/finances/error.tsx",
+    "app/brand/payments/error.tsx",
+    "components/layout/TrialGate.tsx",
+    "components/layout/ReconcileGate.tsx",
+    "components/access/ImpersonationGuardStates.tsx",
+    "components/posts/EmptyStatusRow.tsx",
+    "components/posts/PlannerEmptyState.tsx",
+    "app/reconcile/page.tsx",
+    "app/enable-creator/page.tsx",
+    "app/preview/layout.tsx",
+  ] as const;
+
+  it.each(FALLBACK_SURFACES)("%s uses no raw palette class", (rel) => {
+    expect(offends(path.join(REPO_ROOT, rel))).toBe(false);
+  });
+
+  /**
+   * All six error boundaries render the same card. They used to render three
+   * different ones — two on `glass-button-primary`, one hand-rolling the
+   * accent fill with a raw `#7C96FF` hover, three still on `bg-blue-600` — and
+   * a user who hit two of them saw two different products. The primary action
+   * is the app's canonical primary button in every one of them.
+   */
+  const ERROR_BOUNDARIES = [
+    "app/error.tsx",
+    "app/global-error.tsx",
+    "app/posts/create/error.tsx",
+    "app/campaigns/[id]/error.tsx",
+    "app/finances/error.tsx",
+    "app/brand/payments/error.tsx",
+  ] as const;
+
+  it.each(ERROR_BOUNDARIES)("%s renders the canonical primary button", (rel) => {
+    const source = readFileSync(path.join(REPO_ROOT, rel), "utf8");
+    expect(source).toMatch(/glass-button-primary/);
+  });
+
+  it.each(ERROR_BOUNDARIES)("%s wears the V2.1 frame, not a plate shadow", (rel) => {
+    const source = codeOnly(readFileSync(path.join(REPO_ROOT, rel), "utf8"));
+    expect(source).toMatch(/border-\[var\(--border-strong\)\]/);
+    expect(source).toMatch(/outline-\[var\(--hairline\)\]/);
+    expect(source).not.toMatch(/shadow-lg/);
+  });
+});
