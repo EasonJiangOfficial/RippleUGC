@@ -121,7 +121,22 @@ export type EditorPayoutRefusal =
    * was (NOT marked FAILED, NOT marked PAID) because both would be a lie, and
    * a human must reconcile against the provider before anything else happens.
    */
-  | "PROVIDER_UNRESOLVED";
+  | "PROVIDER_UNRESOLVED"
+  /**
+   * A concurrent caller stamped this row with a DIFFERENT provider reference
+   * while this call's send was in flight. Both sends went out, so TWO PAYMENTS
+   * MAY EXIST for one job and a human must claw one back.
+   *
+   * Distinct from ALREADY_PAID on purpose: that one means "we refused before
+   * sending anything" and is benign. This one means "we already sent, and so
+   * did somebody else" — the opposite of benign, and it must not be swallowed
+   * into the same bucket a caller is likely to treat as a no-op.
+   *
+   * Reachable when two admins choose DIFFERENT RAILS for the same earning: the
+   * provider-side idempotency key is derived per rail from the earning id, so
+   * Wise and PayPal will each honour it independently.
+   */
+  | "CONCURRENT_SEND_MISMATCH";
 
 export type EditorPayoutResult =
   | {
@@ -243,7 +258,7 @@ export async function sendEditorPayout(
   // (`EditorEarning_paid_requires_provenance`) refuses a PAID row missing any
   // of the three columns, so a partial write is impossible rather than merely
   // discouraged. CAS on RECORDED so a concurrent caller cannot double-stamp.
-  await prisma.editorEarning.updateMany({
+  const stamped = await prisma.editorEarning.updateMany({
     where: { id: earningId, status: "RECORDED", payoutProviderId: null },
     data: {
       status: "PAID",
@@ -252,6 +267,48 @@ export async function sendEditorPayout(
       paidAt: new Date(),
     },
   });
+
+  // ═══ THE CAS LOST. DO NOT REPORT SUCCESS FOR A WRITE THAT DID NOT HAPPEN ══
+  // `count === 0` means another caller stamped this row between GATE 2 and
+  // here. The old code discarded `count` and returned ok:true regardless — so
+  // the losing caller told the admin "paid, ref X" while the row said ref Y,
+  // and the surface showed a successful payment that this call never recorded.
+  // On a money path that is the one thing this module must never do.
+  if (stamped.count === 0) {
+    const current = await prisma.editorEarning.findUnique({
+      where: { id: earningId },
+      select: { status: true, payoutProviderId: true, payoutRail: true },
+    });
+
+    // Same provider reference ⇒ this was OUR OWN send, deduplicated. Both rails
+    // derive a deterministic client reference from the earning id, so a retry
+    // (or a genuine race on the same rail) reaches the same transfer. Exactly
+    // one payment exists and the stored provenance matches what we return, so
+    // ok:true is the truth here rather than a convenient assumption.
+    if (
+      current?.status === "PAID" &&
+      current.payoutProviderId === result.providerPayoutId
+    ) {
+      return result;
+    }
+
+    // DIFFERENT reference ⇒ two sends exist. This is reachable when two admins
+    // pick DIFFERENT RAILS for the same earning: the provider-side idempotency
+    // key is per-rail, so Wise and PayPal each accept it and Ripple pays twice.
+    // Refuse loudly and name both references — a human must reconcile and claw
+    // one back. Silence here is a double payment nobody is told about.
+    return {
+      ok: false,
+      refusal: "CONCURRENT_SEND_MISMATCH",
+      error:
+        `EditorEarning ${earningId} was stamped by a concurrent caller as ` +
+        `${current?.status ?? "unknown"} with provider ref ` +
+        `${current?.payoutProviderId ?? "none"} (rail ${current?.payoutRail ?? "unknown"}), ` +
+        `but THIS call already sent ${result.providerPayoutId} via ${result.rail}. ` +
+        `TWO PAYMENTS MAY EXIST for one job. Reconcile both references with the ` +
+        `providers before doing anything else; nothing was written by this call.`,
+    };
+  }
 
   return result;
 }

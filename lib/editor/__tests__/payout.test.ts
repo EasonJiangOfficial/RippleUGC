@@ -306,3 +306,80 @@ describe("editor pay is NOT escrow, structurally", () => {
     expect(code).toMatch(/from "\.\/payout-flag"/);
   });
 });
+
+/**
+ * ═══ THE CAS LOSER MUST NOT REPORT SUCCESS (task #156) ═════════════════════
+ *
+ * `sendEditorPayout` stamps PAID with
+ * `updateMany({ where: { status: "RECORDED", payoutProviderId: null } })` — a
+ * compare-and-set. The original code DISCARDED the returned `count` and
+ * returned `ok: true` unconditionally, so a caller that lost the race told the
+ * admin "paid, ref X" while the row carried ref Y. It reported a payment it
+ * never recorded.
+ *
+ * Both branches below matter, and they are NOT the same outcome:
+ *   - same reference  ⇒ our own send, deduplicated provider-side. One payment
+ *                       exists and the stored provenance matches. ok:true.
+ *   - different ref   ⇒ two sends exist. Ripple paid twice. Refuse loudly.
+ */
+describe("concurrent stamp — the losing caller tells the truth", () => {
+  it("still reports success when the winner stored OUR reference", async () => {
+    // Same rail ⇒ both callers derive the same deterministic client reference,
+    // the provider dedupes, and exactly one payment exists.
+    db.editorEarning.updateMany.mockResolvedValue({ count: 0 });
+    db.editorEarning.findUnique
+      .mockResolvedValueOnce(RECORDED_EARNING) // gate 2 read
+      .mockResolvedValueOnce({
+        status: "PAID",
+        payoutProviderId: "wise-transfer-1",
+        payoutRail: "WISE",
+      });
+    rails.wise.mockResolvedValue({ ok: true, transferId: "wise-transfer-1" });
+
+    const res = await sendEditorPayout("earn-1", DESTINATION, ENABLED);
+
+    expect(res.ok).toBe(true);
+    if (res.ok) expect(res.providerPayoutId).toBe("wise-transfer-1");
+  });
+
+  it("REFUSES when the winner stored a DIFFERENT reference — two payments exist", async () => {
+    // Reachable when two admins pick different RAILS: the provider idempotency
+    // key is per-rail, so Wise and PayPal each accept the same earning.
+    db.editorEarning.updateMany.mockResolvedValue({ count: 0 });
+    db.editorEarning.findUnique
+      .mockResolvedValueOnce(RECORDED_EARNING)
+      .mockResolvedValueOnce({
+        status: "PAID",
+        payoutProviderId: "paypal-batch-9",
+        payoutRail: "PAYPAL",
+      });
+    rails.wise.mockResolvedValue({ ok: true, transferId: "wise-transfer-1" });
+
+    const res = await sendEditorPayout("earn-1", DESTINATION, ENABLED);
+
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.refusal).toBe("CONCURRENT_SEND_MISMATCH");
+      // The message must carry BOTH references or a human cannot reconcile.
+      expect(res.error).toContain("paypal-batch-9");
+      expect(res.error).toContain("wise-transfer-1");
+      expect(res.error).toMatch(/TWO PAYMENTS MAY EXIST/);
+    }
+  });
+
+  it("does not conflate the mismatch with the benign ALREADY_PAID refusal", async () => {
+    // ALREADY_PAID means "refused BEFORE sending" — nothing left the building.
+    // A caller that treats them alike would silently ignore a double payment.
+    db.editorEarning.findUnique.mockResolvedValueOnce({
+      ...RECORDED_EARNING,
+      status: "PAID",
+      payoutProviderId: "wise-transfer-existing",
+    });
+
+    const res = await sendEditorPayout("earn-1", DESTINATION, ENABLED);
+
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.refusal).toBe("ALREADY_PAID");
+    expect(rails.wise).not.toHaveBeenCalled();
+  });
+});
