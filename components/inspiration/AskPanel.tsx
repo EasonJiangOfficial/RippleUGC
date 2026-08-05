@@ -680,12 +680,6 @@ export function AskPanel() {
       {/* Hero console — accent-edged surface that sets it apart from the
           standard content sections below. */}
       <div className="relative overflow-hidden rounded-2xl border border-themed surface-card">
-        {/* Soft top accent wash */}
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-blue-500/[0.07] to-transparent"
-        />
-
         <div className="relative p-6 sm:p-7">
           {/* Header — stacks below `sm`. Side by side at 390px the title was
               squeezed to ~150px and broke over three lines ("Ask the /

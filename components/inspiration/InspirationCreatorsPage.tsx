@@ -224,12 +224,6 @@ function ResearchAgentMaxGate() {
   return (
     <section aria-labelledby="ask-heading-locked">
       <div className="relative overflow-hidden rounded-2xl border border-themed surface-card">
-        {/* Same soft accent wash as the live AskPanel */}
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-blue-500/[0.07] to-transparent"
-        />
-
         <div className="relative p-6 sm:p-7">
           <div className="flex items-start gap-3.5">
             <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]">

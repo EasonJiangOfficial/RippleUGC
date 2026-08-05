@@ -101,12 +101,6 @@ export function BrandKpiRow({
               className="absolute inset-x-0 top-0 h-[3px]"
               style={{ background: kpi.accent }}
             />
-            <span
-              aria-hidden
-              className="pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full opacity-[0.10] blur-2xl"
-              style={{ background: kpi.accent }}
-            />
-
             <div className="flex items-start justify-between">
               <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
                 {kpi.label}
