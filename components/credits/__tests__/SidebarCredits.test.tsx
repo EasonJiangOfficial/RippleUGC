@@ -93,26 +93,21 @@ describe("metered (PRO/MAX)", () => {
     expect(screen.queryByTestId("sidebar-credits-topup")).toBeNull();
   });
 
-  it("starts a real top-up and reports the server's refusal instead of failing silently", async () => {
-    const onError = vi.fn();
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => ({
-        ok: false,
-        json: async () => ({ error: "Credit top-ups aren't available yet." }),
-      })),
-    );
-
-    render(<SidebarCredits balance={METERED} onError={onError} />);
-    fireEvent.click(screen.getByTestId("sidebar-credits-topup"));
-
-    await waitFor(() =>
-      expect(onError).toHaveBeenCalledWith("Credit top-ups aren't available yet."),
-    );
-    expect(global.fetch).toHaveBeenCalledWith(
-      "/api/credits/topup",
-      expect.objectContaining({ method: "POST" }),
-    );
+  /**
+   * This used to assert the button POSTed straight to /api/credits/topup and
+   * surfaced the server's refusal. It now NAVIGATES to /credits instead, where
+   * the packs and the sizing slider live.
+   *
+   * The intent behind the old test — "this button is not a dead end" — is what
+   * still matters, and it is now stronger: the direct-to-Stripe version WAS a
+   * dead end for any non-metered plan, which 403s with "Your plan doesn't use
+   * credits". A link cannot 403.
+   */
+  it("links to the credits page rather than firing a checkout from the sidebar", () => {
+    render(<SidebarCredits balance={METERED} />);
+    const link = screen.getByTestId("sidebar-credits-topup");
+    expect(link.tagName).toBe("A");
+    expect(link.getAttribute("href")).toBe("/credits");
   });
 });
 

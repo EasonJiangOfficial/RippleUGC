@@ -1,0 +1,116 @@
+/**
+ * Sizing maths for the credit-packs page.
+ *
+ * The assertion that matters is `prices through the ledger's own table`: the
+ * quote a creator is sold against MUST come from the same frozen rate table the
+ * meter charges against. If this file hard-coded 1 and 4, appending a rate
+ * version would leave the page quoting last year's prices with nothing failing.
+ */
+import { describe, it, expect } from "vitest";
+
+import { priceCredits } from "@/lib/credits/rates";
+import {
+  CREDIT_PACKS,
+  MAX_VIDEOS_PER_MONTH,
+  allActionsPriced,
+  estimateCredits,
+  recommendPack,
+  sellablePacks,
+} from "@/lib/credits/packs";
+
+describe("estimateCredits", () => {
+  it("prices through the ledger's own table, not a copy", () => {
+    const post = priceCredits("POST");
+    const edit = priceCredits("EDIT");
+    const e = estimateCredits(10, 4);
+    expect(e.postCredits).toBe(10 * post);
+    expect(e.editCredits).toBe(4 * edit);
+    expect(e.totalCredits).toBe(10 * post + 4 * edit);
+  });
+
+  it("charges warmup NOTHING extra — POST already covers it", () => {
+    // rates.ts: "POST covers the post AND its warmup, across ALL posting
+    // platforms." A separate warmup line would quote every creator high.
+    expect(estimateCredits(5, 0).totalCredits).toBe(5 * priceCredits("POST"));
+  });
+
+  it("clamps edited to videos — you cannot edit what you never post", () => {
+    const e = estimateCredits(3, 99);
+    expect(e.edited).toBe(3);
+    expect(e.totalCredits).toBe(3 * priceCredits("POST") + 3 * priceCredits("EDIT"));
+  });
+
+  it("clamps to the slider ceiling and to non-negative integers", () => {
+    expect(estimateCredits(999, 999).videos).toBe(MAX_VIDEOS_PER_MONTH);
+    expect(estimateCredits(-5, -5).videos).toBe(0);
+    expect(estimateCredits(-5, -5).totalCredits).toBe(0);
+    expect(estimateCredits(2.7, 1.9).videos).toBe(2);
+    expect(estimateCredits(2.7, 1.9).edited).toBe(1);
+  });
+
+  it("survives NaN / undefined rather than quoting NaN credits", () => {
+    const e = estimateCredits(Number.NaN, Number.NaN);
+    expect(e.totalCredits).toBe(0);
+    expect(Number.isNaN(e.totalCredits)).toBe(false);
+  });
+
+  it("zero videos costs zero", () => {
+    expect(estimateCredits(0, 0).totalCredits).toBe(0);
+  });
+});
+
+describe("recommendPack", () => {
+  it("picks the SMALLEST pack that covers the estimate", () => {
+    expect(recommendPack(50)?.id).toBe("starter");
+    expect(recommendPack(100)?.id).toBe("starter");
+    expect(recommendPack(101)?.id).toBe("creator");
+    expect(recommendPack(300)?.id).toBe("creator");
+    expect(recommendPack(301)?.id).toBe("studio");
+  });
+
+  it("falls back to the LARGEST when nothing covers it, never to nothing", () => {
+    // 30 videos all edited = 150 credits at v1; a bigger month can exceed even
+    // Studio. "We can't help you" is the wrong answer — packs stack.
+    expect(recommendPack(10_000)?.id).toBe("studio");
+  });
+
+  it("returns null only when there is genuinely nothing to sell", () => {
+    expect(recommendPack(10, [])).toBeNull();
+  });
+
+  it("recommends from the packs it is GIVEN, so an unsellable pack is never offered", () => {
+    const onlyStarter = CREDIT_PACKS.filter((p) => p.id === "starter");
+    expect(recommendPack(9999, onlyStarter)?.id).toBe("starter");
+  });
+});
+
+describe("sellablePacks", () => {
+  it("is empty when no Stripe price is configured — the page must not lie", () => {
+    expect(sellablePacks({})).toHaveLength(0);
+  });
+
+  it("counts a pack only when its price id is set and non-blank", () => {
+    expect(sellablePacks({ STRIPE_CREDIT_TOPUP_PRICE_ID: "price_123" })).toHaveLength(1);
+    expect(sellablePacks({ STRIPE_CREDIT_TOPUP_PRICE_ID: "   " })).toHaveLength(0);
+  });
+
+  it("the starter pack matches the pack the topup route already sells", async () => {
+    // CREDIT_TOPUP_PACK_CREDITS and this entry are two halves of one number.
+    const { CREDIT_TOPUP_PACK_CREDITS } = await import("@/lib/stripe/credit-topup");
+    const starter = CREDIT_PACKS.find((p) => p.id === "starter")!;
+    expect(starter.credits).toBe(CREDIT_TOPUP_PACK_CREDITS);
+    expect(starter.priceEnvVar).toBe("STRIPE_CREDIT_TOPUP_PRICE_ID");
+  });
+});
+
+describe("rate-table integrity", () => {
+  it("every billable action is priced", () => {
+    expect(allActionsPriced()).toBe(true);
+  });
+
+  it("pack sizes ascend, so 'smallest that covers' is well defined", () => {
+    const sizes = CREDIT_PACKS.map((p) => p.credits);
+    expect([...sizes].sort((a, b) => a - b)).toEqual(sizes);
+    expect(new Set(sizes).size).toBe(sizes.length);
+  });
+});

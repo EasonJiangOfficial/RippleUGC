@@ -25,6 +25,7 @@ import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { isCreditMeteredPlan } from "@/lib/credits/plans";
+import { CREDIT_PACKS } from "@/lib/credits/packs";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 import { prisma } from "@/lib/prisma";
 import { stripe } from "@/lib/stripe";
@@ -52,6 +53,29 @@ type ReturnKey = keyof typeof RETURN_PATHS;
 
 function returnPath(raw: unknown): string {
   return RETURN_PATHS[raw as ReturnKey] ?? RETURN_PATHS.create;
+}
+
+/**
+ * Which pack the creator picked on /credits.
+ *
+ * Same rule as RETURN_PATHS and for the same reason: the client sends a TOKEN
+ * and the SERVER resolves the Stripe price and the credit count. A route that
+ * accepted a price id — or worse an amount — from the browser would let anyone
+ * mint credits at a price of their choosing. Both halves (what Stripe charges,
+ * what the webhook credits) are resolved here, together, from the same entry.
+ *
+ * A pack whose env var is unset is NOT sellable and falls through to null, so
+ * an unconfigured pack 503s exactly like an unconfigured default rather than
+ * charging for one pack and crediting another.
+ */
+function resolvePack(
+  raw: unknown,
+): { credits: number; priceId: string } | null {
+  const pack = CREDIT_PACKS.find((p) => p.id === raw);
+  if (!pack) return null;
+  const priceId = process.env[pack.priceEnvVar]?.trim();
+  if (!priceId) return null;
+  return { credits: pack.credits, priceId };
 }
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
@@ -85,8 +109,17 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     );
   }
 
-  const body = (await req.json().catch(() => null)) as { from?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as
+    | { from?: unknown; pack?: unknown }
+    | null;
   const back = returnPath(body?.from);
+
+  // A named pack from /credits overrides the single default pack. Unknown or
+  // unconfigured tokens fall back to the default rather than erroring, so an
+  // older client that sends no `pack` keeps working unchanged.
+  const picked = body?.pack === undefined ? null : resolvePack(body.pack);
+  const packCredits = picked?.credits ?? CREDIT_TOPUP_PACK_CREDITS;
+  const packPriceId = picked?.priceId ?? priceId;
 
   try {
     const user = await prisma.user.findUnique({
@@ -105,13 +138,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       // Quantity 1 of a fixed pack, and NO `adjustable_quantity`: the metadata
       // below is what the webhook credits, so the amount charged and the amount
       // credited must not be separately variable.
-      line_items: [{ price: priceId, quantity: 1 }],
+      line_items: [{ price: packPriceId, quantity: 1 }],
       // The ONLY linkage the webhook trusts — set here, server-side, never by
       // the browser (same rule as the portfolio payment's metadata.portfolioId).
       metadata: {
         kind: CREDIT_TOPUP_KIND,
         userId: user.id,
-        credits: String(CREDIT_TOPUP_PACK_CREDITS),
+        credits: String(packCredits),
       },
       payment_intent_data: {
         metadata: { kind: CREDIT_TOPUP_KIND, userId: user.id },
@@ -120,7 +153,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       cancel_url: `${process.env.NEXTAUTH_URL}${back}?topup=cancelled`,
     });
 
-    return NextResponse.json({ url: session.url, credits: CREDIT_TOPUP_PACK_CREDITS });
+    return NextResponse.json({ url: session.url, credits: packCredits });
   } catch (err) {
     console.error("[credits/topup] failed to start top-up checkout:", err);
     await recordAlert({

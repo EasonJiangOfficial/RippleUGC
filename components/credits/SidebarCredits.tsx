@@ -31,10 +31,9 @@
  * CreditBalanceCard: money does not lift an operator freeze, so selling credits
  * there would take payment for work that still cannot be scheduled.
  */
-import { useState } from "react";
+import Link from "next/link";
 import { Coins, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { startCreditTopup } from "@/components/credits/start-topup";
 import {
   credits,
   useCreditBalance,
@@ -60,39 +59,21 @@ export function SidebarCredits({
   onError,
 }: SidebarCreditsProps) {
   const { balance } = useCreditBalance(provided);
-  const [busy, setBusy] = useState(false);
 
-  // Defined ABOVE the plan branches because both the metered and the unlimited
-  // readouts offer it — an admin can still top up (owner: "there should be a
-  // buy credits button that goes to a page where I can buy credits"), even
-  // though an admin is never charged for their own posting.
-  const buy = async () => {
-    if (busy) return;
-    setBusy(true);
-    // "create" is the closed-table token for /posts/create — where the creator
-    // spends credits, and the sanest landing after checkout. The route owns the
-    // URL; adding a "sidebar" token would mean touching the money route for a
-    // return path that is already right.
-    const res = await startCreditTopup("create");
-    if (!res.ok) {
-      setBusy(false);
-      onError?.(res.error);
-    }
-    // On success the browser is already navigating to Stripe — leave `busy` set
-    // so a second press cannot open a second checkout session mid-redirect.
-  };
 
+  // A LINK to /credits, not a checkout call. It used to open Stripe directly
+  // for one fixed pack, which for a non-metered plan 403'd with "Your plan
+  // doesn't use credits" — a button to nowhere. /credits shows the packs and
+  // the sizing slider, and is reachable by every plan.
   const topUpButton = (
-    <button
-      type="button"
-      onClick={() => void buy()}
-      disabled={busy}
+    <Link
+      href="/credits"
       data-testid="sidebar-credits-topup"
-      className="mt-2 flex items-center gap-1 text-body-sm font-medium text-[var(--link)] transition-colors duration-state ease-state hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+      className="mt-2 flex items-center gap-1 text-body-sm font-medium text-[var(--link)] transition-colors duration-state ease-state hover:underline"
     >
       <Plus className="h-3 w-3 shrink-0" aria-hidden="true" />
       Get more credits
-    </button>
+    </Link>
   );
 
   // Loading and failed both render nothing — see the header. `balance` is null
