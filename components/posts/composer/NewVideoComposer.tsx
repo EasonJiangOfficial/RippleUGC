@@ -1225,8 +1225,28 @@ function PlatformsStep({
               aria-hidden
             />
           </button>
-          {advancedOpen && (
-            <div className="space-y-5 border-t border-themed px-4 py-4">
+          {/* ⚠️ MOUNTED ALWAYS, HIDDEN WHEN COLLAPSED — not `{advancedOpen && …}`.
+              This panel is collapsed by default, and TikTokPostSettings owns
+              the effect that mirrors the account's creator_info
+              privacyLevelOptions onto `settings`. The submit gate
+              (isTikTokSettingsValid) requires that mirror. While the panel was
+              conditionally rendered, collapsed meant UNMOUNTED, the effect
+              never ran, the mirror stayed [] — and Schedule was refused with
+              "pick who can view this post" for a post whose privacy was
+              already Public. Opening the panel then showed Public, because the
+              <select> reads the live creator_info, so the message pointed at a
+              control that was visibly already set. Verified against the live
+              endpoint: it answers privacyLevelOptions
+              ["PUBLIC_TO_EVERYONE","SELF_ONLY"] for a Post-for-Me account, so
+              the data was never the problem — the mount was.
+              `hidden` keeps the children mounted (unlike a conditional), so
+              every per-platform effect runs from first render. */}
+          {(tiktokSelected.length > 0 ||
+            youtubeSelected.length > 0 ||
+            instagramSelected.length > 0) && (
+            <div
+              hidden={!advancedOpen}
+              className="space-y-5 border-t border-themed px-4 py-4">
               {tiktokSelected.map((a) => (
                 <TikTokPostSettings
                   key={a.id}
