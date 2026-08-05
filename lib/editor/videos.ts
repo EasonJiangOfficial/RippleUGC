@@ -7,7 +7,7 @@
  * query here is scoped to the caller's assigned `creatorUserIds`.
  */
 import { prisma } from "@/lib/prisma";
-import { getPublicUrl } from "@/lib/storage";
+import { getPublicUrlSafe } from "@/lib/media/safe-url";
 
 export interface EditorVideoRow {
   id: string;
@@ -35,16 +35,6 @@ export interface EditorStudent {
   email: string;
   image: string | null;
   videos: EditorVideoRow[];
-}
-
-/** Safely derive a public URL for a storage path (never throws). */
-function safePublicUrl(path: string | null | undefined): string | null {
-  if (!path) return null;
-  try {
-    return getPublicUrl(path);
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -107,8 +97,8 @@ export async function getEditorStudents(
             id: p.video.id,
             filename: p.video.filename,
             durationSec: p.video.durationSec,
-            url: safePublicUrl(p.video.storagePath),
-            thumbnailUrl: safePublicUrl(p.video.thumbnailPath),
+            url: getPublicUrlSafe(p.video.storagePath),
+            thumbnailUrl: getPublicUrlSafe(p.video.thumbnailPath),
           }
         : null,
     };
@@ -187,8 +177,8 @@ export async function getEditorStudentVideos(
           id: p.video.id,
           filename: p.video.filename,
           durationSec: p.video.durationSec,
-          url: safePublicUrl(p.video.storagePath),
-          thumbnailUrl: safePublicUrl(p.video.thumbnailPath),
+          url: getPublicUrlSafe(p.video.storagePath),
+          thumbnailUrl: getPublicUrlSafe(p.video.thumbnailPath),
         }
       : null,
   }));

@@ -69,23 +69,52 @@ describe("getPublicUrlSafe", () => {
   });
 });
 
-describe("list-render routes do not use the throwing variant for thumbnails", () => {
-  // These three map over MANY rows. One bad row must degrade to "no
-  // thumbnail", never fail the response.
-  const LIST_ROUTES = [
+describe("per-row read paths degrade instead of failing the whole response", () => {
+  // Each of these resolves media ONCE PER ROW while building a list. A raw
+  // getPublicUrl there means one bad row takes the entire response down —
+  // the planner bug, which was NOT unique to the planner: the marketplace
+  // directory had the identical shape (one creator whose avatar is a bare
+  // storage path would fail the whole listing).
+  const PER_ROW_SITES = [
     "app/api/posts/route.ts",
     "app/api/dashboard/route.ts",
     "app/api/campaigns/[id]/route.ts",
+    "lib/marketplace/profile.ts",
+    "lib/editor/videos.ts",
+    "lib/planner/viewer-projection.ts",
   ];
 
-  for (const route of LIST_ROUTES) {
-    it(`${route} resolves thumbnails safely`, () => {
-      const src = readFileSync(join(process.cwd(), route), "utf8")
-        .replace(/\/\*[\s\S]*?\*\//g, "")
-        .replace(/^\s*\/\/.*$/gm, "");
-      // No raw getPublicUrl( on a thumbnailPath anywhere in the file.
-      expect(src).not.toMatch(/[^e]getPublicUrl\([^)]*thumbnailPath/);
-      expect(src).toMatch(/getPublicUrlSafe\([^)]*thumbnailPath/);
+  const codeOf = (f: string) =>
+    readFileSync(join(process.cwd(), f), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "");
+
+  for (const site of PER_ROW_SITES) {
+    it(`${site} resolves media safely`, () => {
+      const src = codeOf(site);
+      // No raw call at all — the safe variant is the only way media is
+      // resolved in these files. `[^e]` keeps getPublicUrlSafe from matching.
+      expect(src).not.toMatch(/[^e]getPublicUrl\(/);
+      expect(src).toMatch(/getPublicUrlSafe\(/);
     });
   }
+
+  it("the helper is imported from the MOCKED barrel, not the definition site", () => {
+    // Load-bearing: ~130 test files vi.mock("@/lib/storage"). Pointing
+    // lib/media/safe-url.ts at "@/lib/storage-url" instead silently escapes
+    // every one of them — the real function then runs with no env, returns
+    // null, and ~30 unrelated tests fail asserting a URL. Learned the hard way.
+    const helper = codeOf("lib/media/safe-url.ts");
+    expect(helper).toContain('from "@/lib/storage"');
+    expect(helper).not.toContain('from "@/lib/storage-url"');
+  });
+
+  it("publish paths still THROW — they must fail loudly, not post without media", () => {
+    // The safe variant must never spread into publishing. Posting a video
+    // with a null URL is worse than refusing to post.
+    for (const publishPath of ["lib/posting/youtube.ts", "lib/posts/retry-publish.ts"]) {
+      expect(codeOf(publishPath)).not.toMatch(/getPublicUrlSafe\(/);
+    }
+  });
 });
+
