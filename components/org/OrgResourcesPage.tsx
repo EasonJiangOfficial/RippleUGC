@@ -11,7 +11,6 @@ import {
   FileText,
   Image as ImageIcon,
   Link2,
-  Loader2,
   Pencil,
   Plus,
   Trash2,
@@ -20,6 +19,7 @@ import {
   ExternalLink,
   ChevronRight,
 } from "lucide-react";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 type ResourceKind = "IMAGE" | "PDF" | "VIDEO" | "LINK";
 
@@ -509,7 +509,16 @@ export default function OrgResourcesPage() {
 
       {loading ? (
         <div className="flex items-center gap-2 py-16 text-sm text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" />
+          {/* The repo bans `animate-spin` outright — the ripple mark is the
+              loading motif everywhere else. This site predated (or slipped
+              past) that sweep; it was the last live violation in the repo. */}
+          <RippleLoader
+            variant="inline"
+            hideLabel
+            color="current"
+            label="Loading resources"
+            size={14}
+          />
           Loading…
         </div>
       ) : !contents ? null : (
