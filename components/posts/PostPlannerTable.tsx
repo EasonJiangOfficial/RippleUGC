@@ -46,6 +46,7 @@ import {
   CalendarDays,
   Plus,
   Search,
+  AlertTriangle,
   Inbox,
   Image as ImageIcon,
   Layers,
@@ -328,6 +329,11 @@ export function PostPlannerTable({
   const toast = useToast();
   const [campaigns, setCampaigns] = useState<ApiCampaign[]>([]);
   const [posts, setPosts] = useState<ApiPost[]>([]);
+  // A FAILED LOAD IS NOT AN EMPTY PLANNER. The poll used to `return` silently
+  // on a non-ok response, leaving `posts` at [] — so a 500 from /api/posts
+  // rendered "Nothing planned yet" over a planner holding thousands of rows.
+  // The owner hit exactly that and reasonably read it as a design problem.
+  const [loadFailed, setLoadFailed] = useState(false);
   // Rows the server's window could not return (`X-Ripple-Planner-Hidden`).
   // A silent truncation is what made a capacity limit look like a wrong
   // scheduled count; the planner says so out loud now.
@@ -516,10 +522,17 @@ export function PostPlannerTable({
         fetch("/api/campaigns"),
         fetch("/api/posts"),
       ]);
-      if (!campaignsRes.ok || !postsRes.ok) return;
+      if (!campaignsRes.ok || !postsRes.ok) {
+        // Only claim failure for THIS poll if it is still the current one, and
+        // never wipe rows already on screen — a transient blip mid-session
+        // should leave the planner usable and let the next poll recover.
+        if (mySeq === fetchSeq.current) setLoadFailed(true);
+        return;
+      }
       const campaignsData = (await campaignsRes.json()) as ApiCampaign[];
       const postsData = (await postsRes.json()) as ApiPost[];
       if (mySeq !== fetchSeq.current) return;
+      setLoadFailed(false);
       // `headers?.` — a Response is guaranteed to have them, a hand-rolled
       // fetch stub in a component test is not, and a missing header must read
       // as "nothing hidden" rather than throw inside the poll.
@@ -2229,7 +2242,32 @@ export function PostPlannerTable({
           );
         })}
 
-      {groupMode === "none" && dateSections.length === 0 && !query.trim() && (
+      {/* The load FAILED and we have nothing on screen. Distinct from an empty
+          planner and it must stay distinct: telling someone with 5,000 posts
+          that they have none is worse than telling them the request broke,
+          because it invites them to start re-creating work that already
+          exists. Only shown when there is genuinely nothing to render —
+          rows already on screen survive a blip and the next poll recovers. */}
+      {loadFailed && posts.length === 0 && (
+        <div data-testid="planner-load-failed">
+          <EmptyState
+            icon={AlertTriangle}
+            title="Couldn't load your planner"
+            description="This is a loading problem, not an empty planner — your posts are safe. Retry, and if it keeps failing the server is returning an error."
+          />
+          <div className="mt-4 flex justify-center">
+            <button
+              type="button"
+              onClick={() => void fetchData()}
+              className="glass-button-primary px-3 py-2 text-body-sm font-medium"
+            >
+              Try again
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!loadFailed && groupMode === "none" && dateSections.length === 0 && !query.trim() && (
         /* The one poster moment in the workspace (visual spec § Components →
            Empty states): the display surface, the graticule and the signal
            readout band, via ui/EmptyState. Its own CTA slot takes an <a href>

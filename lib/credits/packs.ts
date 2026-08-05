@@ -36,8 +36,17 @@ export interface UsageEstimate {
   totalCredits: number;
 }
 
-/** Slider bounds. 30/mo is one video a day — the ceiling most creators plan to. */
-export const MAX_VIDEOS_PER_MONTH = 30;
+/**
+ * Slider ceiling. 1,000/mo, not 30: agencies and multi-account operators run
+ * far past one-a-day, and a ceiling that stops at 30 quietly refuses to quote
+ * the customers with the biggest bill. The edited slider is clamped to this
+ * one rather than carrying its own maximum, so raising the ceiling raises both.
+ *
+ * At the top end (1,000 posted, all edited) the month costs 5,000 credits —
+ * more than any single pack, which is why `recommendPack` falls back to the
+ * largest instead of returning nothing.
+ */
+export const MAX_VIDEOS_PER_MONTH = 1000;
 
 /**
  * Price a month of intended usage.

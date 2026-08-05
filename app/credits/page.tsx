@@ -66,6 +66,11 @@ function Row({
         type="range"
         min={0}
         max={max}
+        // Coarse drag, exact keyboard: at a 1,000 ceiling a step of 1 is
+        // roughly two videos per pixel, so dragging cannot land on a round
+        // number. Stepping by 5 makes the drag land cleanly; arrow keys still
+        // move one step at a time for precision.
+        step={max > 100 ? 5 : 1}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
         className={SLIDER}

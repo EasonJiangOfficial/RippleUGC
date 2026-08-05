@@ -41,7 +41,14 @@ describe("estimateCredits", () => {
   });
 
   it("clamps to the slider ceiling and to non-negative integers", () => {
-    expect(estimateCredits(999, 999).videos).toBe(MAX_VIDEOS_PER_MONTH);
+    // Derived from the constant, never a literal: the ceiling moved 30 -> 1000
+    // and a hard-coded 999 silently stopped testing the clamp at all.
+    expect(estimateCredits(MAX_VIDEOS_PER_MONTH + 1, 0).videos).toBe(
+      MAX_VIDEOS_PER_MONTH,
+    );
+    expect(estimateCredits(Number.MAX_SAFE_INTEGER, 0).videos).toBe(
+      MAX_VIDEOS_PER_MONTH,
+    );
     expect(estimateCredits(-5, -5).videos).toBe(0);
     expect(estimateCredits(-5, -5).totalCredits).toBe(0);
     expect(estimateCredits(2.7, 1.9).videos).toBe(2);
