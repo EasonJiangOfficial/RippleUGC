@@ -75,13 +75,8 @@ const NOT_YET_CONVERTED = [
   // editing it here would have clobbered in-flight work. These are the single
   // biggest remaining cluster (~136 hits) and the highest-leverage next target,
   // since every one is a shared primitive with hundreds of consumers.
-  "components/ui/Button.tsx",
   "components/ui/DateTimePicker.tsx",
-  "components/ui/HexColorInput.tsx",
-  "components/ui/Input.tsx",
-  "components/ui/Modal.tsx",
   "components/ui/Toggle.tsx",
-  "components/ui/VideoLinks.tsx",
   "components/credits/CreditBalanceCard.tsx",
   "app/admin/plan-cycle.ts",
   "app/posts/create/page.tsx",

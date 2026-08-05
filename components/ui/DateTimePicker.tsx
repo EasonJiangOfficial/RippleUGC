@@ -1,5 +1,22 @@
 "use client";
 
+/**
+ * ⚠️ STILL ON THE FROZEN PALETTE ALLOWLIST, DELIBERATELY.
+ *
+ * Every other components/ui primitive has moved onto the semantic tokens. This
+ * one has not, and it is not an oversight: it hand-rolls its own theming with
+ * ~32 `isLight ? … : …` ternaries instead of letting the tokens flip. The raw
+ * palette classes here are the two BRANCHES of that manual switch, so
+ * search-and-replacing them to tokens would leave the switch in place and
+ * produce a component that picks between two identical values — the appearance
+ * of a conversion with none of the benefit.
+ *
+ * Converting it properly means deleting the `isLight` plumbing and letting the
+ * `.light` / `.dark` root class drive the tokens, which is a refactor of the
+ * component's structure rather than a rename, and one worth doing with the
+ * picker open in both themes. Left whole rather than half-migrated.
+ */
+
 import React, { useState, useRef, useEffect, useCallback, useId, useMemo } from "react";
 import { createPortal } from "react-dom";
 import {

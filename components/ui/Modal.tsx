@@ -115,9 +115,11 @@ export const Modal = ({
             // makes any over-tall content scroll internally instead.
             className={`modal-panel relative flex w-full flex-col ${SIZE_CLASS[size]} glass-panel overflow-hidden shadow-2xl`}
           >
-            {/* Liquid blob in modal background */}
-            <div className="absolute top-0 right-0 -mr-16 -mt-16 w-32 h-32 rounded-full bg-blue-600/20 blur-3xl pointer-events-none" />
-            <div className="absolute bottom-0 left-0 -ml-16 -mb-16 w-32 h-32 rounded-full bg-blue-500/20 blur-3xl pointer-events-none" />
+            {/* The two blurred "liquid blob" glows that used to sit in these
+                corners are GONE, not recoloured. They were the liquid-glass
+                idiom the V2.1 language replaced: depth here is structural (the
+                panel's own frame), never a coloured glow. Tinting them to a
+                token would have kept the glow and just changed its hue. */}
 
             {/* `min-h-0` lets this flex child shrink below its content's
                 natural size so `overflow-y-auto` actually gets to scroll
