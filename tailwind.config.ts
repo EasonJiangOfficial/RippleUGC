@@ -13,7 +13,36 @@ const config: Config = {
   // either string and silently purges both custom classes (app/globals.css)
   // from the production build otherwise. Caught via visual verification: the
   // hook added the class correctly, but the class had no styling at all.
-  safelist: ["spotlight-flash", "spotlight-ring-static"],
+  //
+  // Same root cause, second instance: lib/editor/queue.ts's EDITOR_QUEUE_META
+  // holds the editor-queue swatch colours, and app/api/editor/dashboard reads
+  // them through a RUNTIME lookup (`EDITOR_QUEUE_META[state].colorClass`), so
+  // neither class is ever a literal in a scanned file.
+  //
+  // These two are NOT currently missing from the bundle — but only by
+  // accident, which is worse than missing, because it fails later and
+  // silently. Verified in a live browser (probing computed backgroundColor):
+  //   bg-slate-400  -> rgb(148,163,184)   emitted ONLY because a TEST fixture
+  //                                       names it, app/api/editor/dashboard/
+  //                                       __tests__/route.test.ts:99, which
+  //                                       the ./app/**/*.ts glob happens to
+  //                                       scan. Rewrite that assertion to
+  //                                       reference EDITOR_QUEUE_META — the
+  //                                       obvious cleanup — and the swatch
+  //                                       loses its colour in production.
+  //   bg-indigo-500 -> rgb(99,102,241)    emitted ONLY because one unrelated
+  //                                       line in app/api/va/dashboard/route
+  //                                       .ts uses the same hue.
+  //
+  // Safelisting makes both deterministic. Guarded by
+  // __tests__/design/editor-queue-swatches-safelisted.test.ts, which fails if
+  // a queue state is added without its colour being safelisted.
+  safelist: [
+    "spotlight-flash",
+    "spotlight-ring-static",
+    "bg-slate-400",
+    "bg-indigo-500",
+  ],
   theme: {
   	extend: {
   		fontFamily: {
