@@ -60,17 +60,30 @@ function Row({
     <div>
       <div className="flex items-baseline justify-between gap-3">
         <label className="text-body-sm font-medium text-themed">{label}</label>
-        <span className="font-mono text-[17px] nums text-themed">{value}</span>
+        {/* A TYPEABLE number, not a read-only span. On a 0-1000 track the range
+            most creators actually live in (single digits to ~30) occupies the
+            first 3% — the default of 8 sits visually pinned to the left rail
+            and is fiddly to hit by dragging. Typing is the only precise input
+            at this scale, so the readout doubles as the field. */}
+        <input
+          type="number"
+          min={0}
+          max={max}
+          value={value}
+          onChange={(e) => onChange(Number(e.target.value))}
+          aria-label={`${label} (exact)`}
+          className="w-20 border border-themed bg-transparent px-2 py-0.5 text-right font-mono text-[17px] nums text-themed focus:outline-none focus:border-[var(--link)]"
+        />
       </div>
       <input
         type="range"
         min={0}
         max={max}
-        // Coarse drag, exact keyboard: at a 1,000 ceiling a step of 1 is
-        // roughly two videos per pixel, so dragging cannot land on a round
-        // number. Stepping by 5 makes the drag land cleanly; arrow keys still
-        // move one step at a time for precision.
-        step={max > 100 ? 5 : 1}
+        // step=1, deliberately. A coarser step was tried and was worse: at
+        // step 5 the page's own default of 8 is not on the grid, so arrow keys
+        // jump 5 -> 10 and the value the page loads with cannot be returned to.
+        // Precision comes from the number field above, not from the step.
+        step={1}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
         className={SLIDER}
