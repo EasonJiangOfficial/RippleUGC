@@ -43,14 +43,13 @@ import {
   CheckCircle2,
   Eye,
   AlertCircle,
-  Building2,
   Library,
   // Brain, // (disabled: AI Video Feedback landing section commented out)
   // ArrowRight, // (disabled: AI Video Feedback landing section commented out)
 } from "lucide-react";
 import { useInView } from "framer-motion";
 import { Toggle } from "@/components/ui/Toggle";
-import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, UGC_VIDEO_RATE, vidsForPrice, formatPrice, ANNUAL_MONTHS_FREE, PLAN_LANDING_INCLUDED, PLAN_CARD_TAGLINES } from "@/lib/pricing-display";
+import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, vidsForPrice, formatPrice, ANNUAL_MONTHS_FREE, PLAN_LANDING_INCLUDED, PLAN_CARD_TAGLINES } from "@/lib/pricing-display";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 
 /* ─── Animation helpers ─────────────────────────────────────────── */
@@ -2534,15 +2533,15 @@ export default function LandingPage() {
                 UGC videos<span className="text-sm font-medium text-themed-dim"> /mo</span>
               </span>
             </div>
-            <p className="text-sm text-themed-muted mt-2">
-              ${formatPrice(yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly)}/mo — the price of{" "}
-              {vidsForPrice(yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
+            <p className="text-sm mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span className="text-themed-muted">${formatPrice(yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly)}/mo</span>
+              <span className="text-themed-dim" aria-hidden="true">&middot;</span>
+              {yearly ? (
+                <span className="text-[var(--color-success)]">${PRICING.pro.yearlyTotal.toLocaleString("en-US")}/year billed annually</span>
+              ) : (
+                <span className="text-themed-dim">Billed monthly</span>
+              )}
             </p>
-            {yearly ? (
-              <p className="text-sm text-[var(--color-success)] mt-1">${PRICING.pro.yearlyTotal.toLocaleString("en-US")}/year billed annually</p>
-            ) : (
-              <p className="text-sm text-themed-dim mt-1">Billed monthly</p>
-            )}
             <PlanEarningsBadge plan="pro" className="mt-3" />
 
             <ul className="flex flex-col gap-3 text-sm text-themed mt-8">
@@ -2584,15 +2583,15 @@ export default function LandingPage() {
                 UGC videos<span className="text-sm font-medium text-themed-dim"> /mo</span>
               </span>
             </div>
-            <p className="text-sm text-themed-muted mt-2">
-              ${formatPrice(yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly)}/mo — the price of{" "}
-              {vidsForPrice(yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
+            <p className="text-sm mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span className="text-themed-muted">${formatPrice(yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly)}/mo</span>
+              <span className="text-themed-dim" aria-hidden="true">&middot;</span>
+              {yearly ? (
+                <span className="text-[var(--color-success)]">${PRICING.max.yearlyTotal.toLocaleString("en-US")}/year billed annually</span>
+              ) : (
+                <span className="text-themed-dim">Billed monthly</span>
+              )}
             </p>
-            {yearly ? (
-              <p className="text-sm text-[var(--color-success)] mt-1">${PRICING.max.yearlyTotal.toLocaleString("en-US")}/year billed annually</p>
-            ) : (
-              <p className="text-sm text-themed-dim mt-1">Billed monthly</p>
-            )}
             <PlanEarningsBadge plan="max" className="mt-3" />
 
             <ul className="flex flex-col gap-3 text-sm text-themed mt-8">
@@ -2625,40 +2624,6 @@ export default function LandingPage() {
             </div>
           </motion.div>
 
-        </div>
-
-        {/* Brand / enterprise band */}
-        <div className="max-w-5xl mx-auto mt-6">
-          <motion.div
-            initial={mounted && !isMobile ? "hidden" : false}
-            whileInView="visible"
-            viewport={{ once: true, amount: 0.2 }}
-            variants={fadeUp}
-            className="relative border border-[var(--hairline)] bg-[var(--surface)] p-6 md:p-8 flex flex-col md:flex-row md:items-center gap-5 md:gap-8"
-          >
-            <div className="flex-1">
-              <div
-                className="inline-flex items-center gap-1.5 bg-[var(--accent-fill)] text-white font-mono text-micro uppercase px-3 py-1 mb-3"
-              >
-                <Building2 className="w-3 h-3" />
-                FOR BRANDS
-              </div>
-              <h3 className="text-heading-2 text-themed">Brand: Custom Pricing</h3>
-              <p className="text-sm text-themed-muted mt-1 max-w-2xl">
-                Per-seat pricing for your team: campaign management, creator payments, content
-                approval, analytics dashboard, pay cycles, team management, leaderboards &amp;
-                content briefs.
-              </p>
-            </div>
-            <a
-              href={process.env.NEXT_PUBLIC_CALENDLY_URL ?? "#pricing"}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="shrink-0 border border-[var(--border-strong)] px-6 py-3 text-center text-sm font-semibold text-themed transition-colors duration-state ease-state hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"
-            >
-              Contact Sales
-            </a>
-          </motion.div>
         </div>
       </section>
 

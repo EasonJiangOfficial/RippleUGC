@@ -37,7 +37,11 @@ const source = readFileSync(new URL("../page.tsx", import.meta.url), "utf8");
 // cannot make these assertions pass or fail for the wrong reason.
 const pricingSection = source.slice(
   source.indexOf("{/* ── Pricing ─"),
-  source.indexOf("{/* Brand / enterprise band */}"),
+  // The "Brand / enterprise band" (FOR BRANDS / "Brand: Custom Pricing") that
+  // used to close this section was removed outright 2026-08-04 (owner: "get
+  // rid of this") — not just its copy, the whole band. The boundary marker
+  // moves to the next stable comment right after the section's closing tag.
+  source.indexOf('{/* (removed: "How we stack up"'),
 );
 
 describe("landing pricing section renders three SOLD tiers", () => {
@@ -105,6 +109,17 @@ describe("landing pricing section renders three SOLD tiers", () => {
     expect(pricingSection).not.toContain("Save up to 29%");
     expect(pricingSection).toContain("ANNUAL_MONTHS_FREE");
     expect(pricingSection).toContain("months free");
+  });
+
+  it("does not render the removed brand/enterprise custom-pricing band (2026-08-04)", () => {
+    // Owner, verbatim: "get rid of this." The whole band — chip, heading, body
+    // copy, "Contact Sales" link — was deleted, not just reworded. Inverted
+    // from an earlier version of this guard that treated the band's own
+    // comment as a slice boundary (see pricingSection above); assert the band
+    // can't silently come back.
+    expect(pricingSection).not.toContain("FOR BRANDS");
+    expect(pricingSection).not.toContain("Brand: Custom Pricing");
+    expect(pricingSection).not.toContain("Per-seat pricing for your team");
   });
 
   it("no entry-tier bullet lists are still wired into the page", () => {
