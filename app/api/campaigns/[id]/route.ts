@@ -14,6 +14,7 @@ import {
 } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { getPublicUrl } from "@/lib/storage";
+import { getPublicUrlSafe } from "@/lib/media/safe-url";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { toNumOrNull } from "@/lib/money";
 import { dissolveCampaign, CampaignDeleteBlockedError } from "@/lib/campaign-delete";
@@ -356,7 +357,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
   // Use public proxy URLs for video thumbnails (bucket is public, no signed URLs needed)
   const postsWithThumbnails = windowedPosts.map((post) => {
     const thumbnailUrl = post.video?.thumbnailPath
-      ? getPublicUrl(post.video.thumbnailPath)
+      ? getPublicUrlSafe(post.video.thumbnailPath)
       : null;
     return {
       ...post,
