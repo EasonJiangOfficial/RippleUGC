@@ -11,6 +11,14 @@
  * suites and by AlertsPageClient.test.tsx; this test only asserts
  * composition/wiring. AlertsDigestToggle itself is NOT mocked — its own
  * fetch/toggle behavior is covered by AlertsDigestToggle.test.tsx.
+ *
+ * PARITY (2026-08): the community lens used to render a BESPOKE GlassCard with
+ * only <MessagingIntegrationCard platform="DISCORD" /> — different chrome AND
+ * no Slack. It now renders the SAME shared MessagingSettingsCard as the brand
+ * lens (both platforms' endpoints share one `requireBrandSession` guard and no
+ * community gate, so Slack cannot 403 a community leader). The old
+ * "community renders the integration card directly" assertion is INVERTED
+ * below rather than deleted: the bespoke fork must stay gone.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
@@ -78,9 +86,14 @@ describe("AlertsDiscordCard · brand variant", () => {
 });
 
 describe("AlertsDiscordCard · community variant", () => {
-  it("renders the community Discord card, the digest bulk toggle, and AlertRoutingMatrix", async () => {
+  it("renders the SAME shared MessagingSettingsCard as the brand lens (not the retired Discord-only fork)", async () => {
     render(<AlertsDiscordCard variant="community" />);
-    expect(screen.getByTestId("messaging-integration-card")).toBeTruthy();
+    expect(screen.getByTestId("messaging-settings-card")).toBeTruthy();
+    // INVERTED: this used to assert `messaging-integration-card`, i.e. the
+    // bespoke community GlassCard that mounted ONLY the Discord integration.
+    // The shared card owns both integrations now, so a bare integration card
+    // here means the fork came back.
+    expect(screen.queryByTestId("messaging-integration-card")).toBeNull();
     expect(await screen.findByTestId("alerts-digest-toggle")).toBeTruthy();
     expect(screen.getByTestId("alert-routing-matrix")).toBeTruthy();
     // Workspace-aware: the community variant hits the COMMUNITY bulk endpoint

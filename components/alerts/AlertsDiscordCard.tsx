@@ -4,10 +4,22 @@
  * AlertsDiscordCard — the org's messaging connection + Discord alert routing on
  * the Alerts page (relocated here from Settings).
  *
- * Brand: the full Messaging Integrations card (Discord + Slack) so the
- * post-approval routing UI travels intact — nothing regresses, it just lives on
- * the surface that shows the alerts now.
- * Community: the Discord connection card (its per-member digest routing).
+ * BOTH LENSES render the SAME shared <MessagingSettingsCard /> (Discord +
+ * Slack). The community lens used to hand-roll its own GlassCard — a
+ * MessageSquare glyph, an <h2>Discord</h2>, bespoke copy, and ONLY the Discord
+ * integration — so it had different chrome AND no route to Slack at all.
+ *
+ * Checked before converging (2026-08): every endpoint behind these cards —
+ * GET/PUT/DELETE /api/brand/messaging/[platform]/{channels,available-channels,
+ * feedback-channel} and GET /api/oauth/{discord,slack} — is guarded by the same
+ * `requireBrandSession` for BOTH platforms and none of them call
+ * `blockIfCommunityOrg`. `requireBrandSession` is `requireOrgSession()` with no
+ * org-kind filter, so a COMMUNITY org resolves exactly as it already does for
+ * the Discord card this lens has always rendered. There is therefore no
+ * server-side gate that would 403 a community leader on Slack, and no reason to
+ * withhold it from the card. Only the intro sentence differs (community orgs
+ * are metrics-only and have no Post Approval card, so the brand's "review held
+ * posts" wording would be untrue there).
  *
  * Both variants also get:
  *  - AlertsDigestToggle — the brand/community-WIDE "Daily Discord digest" bulk
@@ -20,10 +32,7 @@
  *    shared Wins channel picker (self-hiding until Discord is connected). The
  *    per-alert manual "Ping Discord" lives on each AlertCard.
  */
-import { MessageSquare } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
 import { MessagingSettingsCard } from "@/components/brand/messaging/MessagingSettingsCard";
-import { MessagingIntegrationCard } from "@/components/brand/messaging/MessagingIntegrationCard";
 import { AlertsDigestToggle } from "./AlertsDigestToggle";
 import { AlertRoutingMatrix } from "./AlertRoutingMatrix";
 import type { AlertsVariant } from "./useUnreadAlerts";
@@ -32,25 +41,26 @@ interface AlertsDiscordCardProps {
   readonly variant: AlertsVariant;
 }
 
+/**
+ * Community intro copy. A COMMUNITY org is metrics-only (no Post Approval
+ * card), so the shared card's default "review held posts" sentence would be
+ * untrue here — this describes what a community leader actually connects a
+ * workspace FOR.
+ */
+const COMMUNITY_DESCRIPTION = (
+  <>
+    Connect your community&apos;s Discord or Slack to send members their{" "}
+    <span className="font-medium text-themed">daily digest</span> and to route
+    alerts. Map each member to their own channel below.
+  </>
+);
+
 export function AlertsDiscordCard({ variant }: AlertsDiscordCardProps) {
   return (
     <div className="space-y-6">
-      {variant === "brand" ? (
-        <MessagingSettingsCard />
-      ) : (
-        <GlassCard>
-          <div className="mb-2 flex items-center gap-3 border-b border-themed pb-4">
-            <MessageSquare className="h-5 w-5 text-indigo-500 dark:text-indigo-400" />
-            <h2 className="text-base font-semibold text-themed">Discord</h2>
-          </div>
-          <p className="mb-4 text-sm text-themed-muted">
-            Connect your community&apos;s Discord to send members their{" "}
-            <span className="font-medium text-themed">daily digest</span> and to
-            route alerts. Map each member to their own channel below.
-          </p>
-          <MessagingIntegrationCard platform="DISCORD" />
-        </GlassCard>
-      )}
+      <MessagingSettingsCard
+        description={variant === "brand" ? undefined : COMMUNITY_DESCRIPTION}
+      />
 
       <AlertsDigestToggle variant={variant} />
 
