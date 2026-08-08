@@ -11,6 +11,16 @@
  * `/api/community/creators` would 403 for a brand leader (the community routes
  * are `requireCommunityLeader`-guarded) — invisible in a community-only test.
  * Children are stubbed (they have their own suites) but ECHO their props.
+ *
+ * TEMPORARY OWNER HIDE (2026-08-08): the To-dos + Weekly-goals TABS are
+ * withheld by the one switch in `lib/community/hidden-tabs.ts`, so this suite
+ * exercises the two tabs that remain (Roadmap · Notes) and asserts the hidden
+ * two are gone. The threading/read-only coverage for the hidden panes is NOT
+ * lost — it moved to
+ * `components/community/__tests__/temporarily-hidden-tabs.test.tsx` (same card,
+ * switch mocked OFF) and `components/community/__tests__/member-ops-readonly.test.tsx`
+ * (the panes rendered directly). Restore the assertions here when the switch
+ * flips back.
  */
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -78,21 +88,14 @@ describe.each(ORGS)("CreatorMemberOpsCard [$orgLabel]", ({ apiPrefix, orgLabel }
       "true",
     );
     expect(screen.getByTestId("pane-roadmap")).toBeTruthy();
-    expect(screen.queryByTestId("pane-todos")).toBeNull();
-
-    await user.click(screen.getByRole("tab", { name: /to-dos/i }));
-    expect(screen.getByTestId("pane-todos")).toBeTruthy();
-    expect(screen.queryByTestId("pane-roadmap")).toBeNull();
-
-    await user.click(screen.getByRole("tab", { name: /weekly goals/i }));
-    expect(screen.getByTestId("pane-weekly-goals")).toBeTruthy();
+    expect(screen.queryByTestId("pane-notes")).toBeNull();
 
     await user.click(screen.getByRole("tab", { name: /^notes$/i }));
     expect(screen.getByTestId("pane-notes")).toBeTruthy();
-    expect(screen.queryByTestId("pane-weekly-goals")).toBeNull();
+    expect(screen.queryByTestId("pane-roadmap")).toBeNull();
   });
 
-  it("renders all four tab labels", () => {
+  it("renders the VISIBLE tab labels — To-dos + Weekly goals are hidden on BOTH lenses", () => {
     render(
       <CreatorMemberOpsCard
         memberId="m-1"
@@ -101,9 +104,14 @@ describe.each(ORGS)("CreatorMemberOpsCard [$orgLabel]", ({ apiPrefix, orgLabel }
       />,
     );
     expect(screen.getByRole("tab", { name: /roadmap/i })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: /to-dos/i })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: /weekly goals/i })).toBeTruthy();
     expect(screen.getByRole("tab", { name: /^notes$/i })).toBeTruthy();
+    // Temporary owner hide — applied to the community AND brand lens (this
+    // suite runs describe.each over both apiPrefixes), and the panes are never
+    // mounted either.
+    expect(screen.queryByRole("tab", { name: /to-dos/i })).toBeNull();
+    expect(screen.queryByRole("tab", { name: /weekly goals/i })).toBeNull();
+    expect(screen.queryByTestId("pane-todos")).toBeNull();
+    expect(screen.queryByTestId("pane-weekly-goals")).toBeNull();
   });
 
   it("threads this org's apiPrefix (and `embedded`) into EVERY pane", async () => {
@@ -116,10 +124,10 @@ describe.each(ORGS)("CreatorMemberOpsCard [$orgLabel]", ({ apiPrefix, orgLabel }
       />,
     );
 
+    // Only the VISIBLE tabs (the hidden two are covered with the switch mocked
+    // off in temporarily-hidden-tabs.test.tsx).
     const panes: [RegExp, string][] = [
       [/roadmap/i, "pane-roadmap"],
-      [/to-dos/i, "pane-todos"],
-      [/weekly goals/i, "pane-weekly-goals"],
       [/^notes$/i, "pane-notes"],
     ];
     for (const [tabName, testid] of panes) {
@@ -135,9 +143,11 @@ describe.each(ORGS)("CreatorMemberOpsCard [$orgLabel]", ({ apiPrefix, orgLabel }
 
   // Read-only "View as": the impersonation middleware 403s every non-GET, so
   // the mutating panes must be told. The roadmap pane is deliberately excluded
-  // — it has no write path at all — which is why the assertion below names the
-  // three mutating panes explicitly instead of "every pane".
-  it("threads readOnly into the three MUTATING panes", async () => {
+  // — it has no write path at all. While the temporary owner hide is on, Notes
+  // is the only REACHABLE mutating pane here; the to-dos/weekly-goals threading
+  // is pinned with the switch mocked off in temporarily-hidden-tabs.test.tsx
+  // (and those panes' own read-only behavior in member-ops-readonly.test.tsx).
+  it("threads readOnly into the reachable MUTATING pane(s)", async () => {
     const user = userEvent.setup();
     render(
       <CreatorMemberOpsCard
@@ -148,11 +158,7 @@ describe.each(ORGS)("CreatorMemberOpsCard [$orgLabel]", ({ apiPrefix, orgLabel }
       />,
     );
 
-    const mutatingPanes: [RegExp, string][] = [
-      [/to-dos/i, "pane-todos"],
-      [/weekly goals/i, "pane-weekly-goals"],
-      [/^notes$/i, "pane-notes"],
-    ];
+    const mutatingPanes: [RegExp, string][] = [[/^notes$/i, "pane-notes"]];
     for (const [tabName, testid] of mutatingPanes) {
       await user.click(screen.getByRole("tab", { name: tabName }));
       expect(screen.getByTestId(testid).getAttribute("data-read-only")).toBe("true");
@@ -169,29 +175,10 @@ describe.each(ORGS)("CreatorMemberOpsCard [$orgLabel]", ({ apiPrefix, orgLabel }
       />,
     );
 
-    const mutatingPanes: [RegExp, string][] = [
-      [/to-dos/i, "pane-todos"],
-      [/weekly goals/i, "pane-weekly-goals"],
-      [/^notes$/i, "pane-notes"],
-    ];
+    const mutatingPanes: [RegExp, string][] = [[/^notes$/i, "pane-notes"]];
     for (const [tabName, testid] of mutatingPanes) {
       await user.click(screen.getByRole("tab", { name: tabName }));
       expect(screen.getByTestId(testid).getAttribute("data-read-only")).toBe("false");
     }
-  });
-
-  it("passes this org's label to the weekly-goal composer", async () => {
-    const user = userEvent.setup();
-    render(
-      <CreatorMemberOpsCard
-        memberId="m-1"
-        apiPrefix={apiPrefix}
-        orgLabel={orgLabel}
-      />,
-    );
-    await user.click(screen.getByRole("tab", { name: /weekly goals/i }));
-    expect(
-      screen.getByTestId("pane-weekly-goals").getAttribute("data-org-label"),
-    ).toBe(orgLabel);
   });
 });
