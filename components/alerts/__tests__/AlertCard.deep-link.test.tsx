@@ -12,10 +12,16 @@
  * already linked to it.
  *
  * WHY THIS GUARD CAN ACTUALLY FAIL (the point of it):
- *  - The set of subject kinds is DERIVED from the `OrgTrendSubjectKind` union
- *    in lib/alerts/org-trend-feed.ts, not hardcoded here. Add a 5th kind and
- *    both the branch-coverage test and the fixture-coverage test go red until
- *    someone gives it a deep link and a fixture.
+ *  - The set of subject kinds is DERIVED from `OrgTrendAlertDTO` in
+ *    lib/alerts/org-trend-feed.ts — the union that TYPES AlertCard's `alert`
+ *    prop and carries the `subjectKind` literal the component switches on.
+ *    Add a 5th arm and both the branch-coverage test and the fixture-coverage
+ *    test go red until someone gives it a deep link and a fixture.
+ *    (The first cut of this guard read the `OrgTrendSubjectKind` ALIAS
+ *    instead. That alias is not referenced by the DTO — the DTO repeats the
+ *    union independently — so a new DTO arm would have left this file GREEN:
+ *    a guard that could not fail. The alias is now cross-checked AGAINST the
+ *    DTO rather than trusted as the source.)
  *  - The switch branches are DERIVED from AlertCard.tsx's own source (comments
  *    stripped first — prose about this bug must not satisfy a regex), so a new
  *    branch that hardcodes a roster path instead of interpolating an id is
@@ -45,24 +51,47 @@ function stripComments(source: string): string {
     .replace(/(^|[^:])\/\/.*$/gm, "$1");
 }
 
+/** The source text of one `export type X = …;` declaration. */
+function unionDeclaration(source: string, typeName: string, relPath: string): string {
+  const decl = new RegExp(`export type ${typeName}\\s*=\\s*([^;]+);`).exec(source);
+  if (!decl) {
+    throw new Error(
+      `Could not find the ${typeName} declaration in ${relPath} — this guard's derivation is broken, fix it rather than deleting it.`,
+    );
+  }
+  return decl[1];
+}
+
 /**
- * The subject kinds AlertCard must handle, DERIVED from the discriminator
- * union that types its `alert` prop. Never hardcoded — that is what makes the
- * coverage assertions below capable of failing.
+ * The subject kinds AlertCard must handle, DERIVED FROM `OrgTrendAlertDTO` —
+ * the union that actually TYPES AlertCard's `alert` prop, whose arms carry the
+ * `subjectKind: "…"` literal the component's switch discriminates on.
+ *
+ * Deliberately NOT read off the `OrgTrendSubjectKind` alias: nothing in the
+ * DTO references that alias (the DTO spells its arms out again), so a new DTO
+ * arm would not change it and every coverage assertion below would stay green
+ * while AlertCard silently fell through to `default`. The alias is instead
+ * cross-checked against this set further down.
  */
 const SUBJECT_KINDS: readonly string[] = (() => {
   const src = stripComments(read(ORG_FEED_PATH));
-  const decl = /export type OrgTrendSubjectKind\s*=\s*([^;]+);/.exec(src);
-  if (!decl) {
+  const union = unionDeclaration(src, "OrgTrendAlertDTO", ORG_FEED_PATH);
+  const kinds = [...union.matchAll(/subjectKind:\s*"([a-zA-Z]+)"/g)].map(
+    (m) => m[1],
+  );
+  if (kinds.length === 0) {
     throw new Error(
-      `Could not find the OrgTrendSubjectKind union in ${ORG_FEED_PATH} — this guard's derivation is broken, fix it rather than deleting it.`,
+      `OrgTrendAlertDTO in ${ORG_FEED_PATH} yielded no subjectKind literals — this guard's derivation is broken, fix it rather than deleting it.`,
     );
   }
-  const kinds = [...decl[1].matchAll(/"([a-zA-Z]+)"/g)].map((m) => m[1]);
-  if (kinds.length === 0) {
-    throw new Error("OrgTrendSubjectKind parsed to zero members");
-  }
-  return kinds;
+  return [...new Set(kinds)];
+})();
+
+/** The alias that CLAIMS to name the same set. Cross-checked, not trusted. */
+const ALIASED_SUBJECT_KINDS: readonly string[] = (() => {
+  const src = stripComments(read(ORG_FEED_PATH));
+  const union = unionDeclaration(src, "OrgTrendSubjectKind", ORG_FEED_PATH);
+  return [...union.matchAll(/"([a-zA-Z]+)"/g)].map((m) => m[1]);
 })();
 
 /** One `case`/`default` arm of AlertCard's `subject` switch, with its source. */
@@ -113,10 +142,29 @@ function pathLiterals(source: string): string[] {
   ].map((m) => m[2]);
 }
 
-describe("AlertCard · subject switch covers every OrgTrendSubjectKind", () => {
+describe("AlertCard · the derivation reads the type that actually discriminates", () => {
   it("derives a non-empty subject-kind union and a non-empty branch list", () => {
     expect(SUBJECT_KINDS.length).toBeGreaterThan(1);
     expect(BRANCHES.length).toBeGreaterThan(1);
+  });
+
+  it("AlertCard's `alert` prop really is typed by the union we parsed", () => {
+    const src = stripComments(read(ALERT_CARD_PATH));
+    expect(
+      src,
+      `AlertCard no longer declares \`alert: OrgTrendAlertDTO\` — this guard derives its coverage set from that union, so re-point the derivation at whatever types the prop now.`,
+    ).toMatch(/alert:\s*OrgTrendAlertDTO/);
+    expect(src).toMatch(/switch \(alert\.subjectKind\)/);
+  });
+
+  it("the OrgTrendSubjectKind alias agrees with the DTO union it claims to name", () => {
+    // The alias is NOT this guard's source (nothing in the DTO references it,
+    // so it can silently fall behind). It is asserted here instead, which is
+    // the only way a drifted alias becomes visible.
+    expect(
+      [...ALIASED_SUBJECT_KINDS].sort(),
+      "OrgTrendSubjectKind and OrgTrendAlertDTO no longer describe the same set of subject kinds — one of them was extended without the other.",
+    ).toEqual([...SUBJECT_KINDS].sort());
   });
 
   it("every subject kind is served by exactly one branch (default covers the residual)", () => {
