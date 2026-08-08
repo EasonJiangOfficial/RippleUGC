@@ -165,7 +165,7 @@ const DARK_GROUND_LUMINANCE = 0.45;
  * and fails if these three stop matching `--background` (Day), `--background`
  * (Night) and `--accent-fill`.
  */
-export const DEFAULT_DAY_GROUND = "#F8F5F0";
+export const DEFAULT_DAY_GROUND = "#FAF9F7";
 export const DEFAULT_NIGHT_GROUND = "#0B0905";
 export const DEFAULT_ACCENT_PIGMENT = "#002FA7";
 

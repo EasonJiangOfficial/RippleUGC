@@ -12,14 +12,14 @@ warm background. The vibe… should be more like lively, techno, modern, minimal
 Two measured causes, both fixed here; nothing else about V2.1 changes.
 
 1. **The ground was literally a cool grey.** `#F4F5F7` was described in `globals.css` as a "cool
-   neutral ground" — that IS the complaint. It moves to **`#F8F5F0` (warm bone)**. Every ratio
-   improves slightly (ink 13.04→13.08, muted 6.35→6.37, faint 5.09→5.10, link 9.80→9.83), so the
+   neutral ground" — that IS the complaint. It moves to **`#FAF9F7` (off-white)**. Every ratio
+   improves slightly (ink 13.04→13.52, muted 6.35→6.59, faint 5.09→5.27, link 9.80→10.16), so the
    warming costs no legibility.
 2. **Every dashboard rendered monochrome.** `--chart-1..8` were eight lightness steps of one navy.
    They become eight genuine hues — see *Data-viz series* below. This was the bigger half.
 
 Consequence: every alpha tint had to be re-keyed. The tints were `rgba(27,42,74,α)` — COOL ink.
-Over warm bone that decays to R−B +5 → 0 → −23 as α rises, i.e. the hairline goes dead grey and
+Over off-white that decays to R−B +5 → 0 → −23 as α rises, i.e. the hairline goes dead grey and
 the load-bearing border goes actively BLUE on warm paper. The new base is **`rgba(47,41,31,α)`**
 (`#2F291F`), whose hue is 37.5° — exactly the ground's own hue — so shading reads as "less light
 on the same paper". It lands on the same structural ratios (3.38 / 3.47), so this is also free.
@@ -43,7 +43,7 @@ radius 0, mono numerals, WCAG-measured pairs) and swaps the metaphor: a **precis
 instrument**, not a craft object.
 
 - Warm paper `#F2F1EE` → cool neutral ground `#F4F5F7`. "Paper" theme renamed **Day**.
-  (V2.2 has since moved the ground back to a warm bone `#F8F5F0` — see above.)
+  (V2.2 has since moved the ground back to a off-white `#FAF9F7` — see above.)
 - Grain (feTurbulence film) → the **graticule**: a 28px hairline grid, on instrument
   panels only. Texture is structure, never noise.
 - Concentric water rings → the **signal**: the ripple cross-sectioned — one impulse, a
@@ -74,29 +74,29 @@ near-black instrument panels — empty states, onboarding moments, marketing, th
 Klein is **true International Klein Blue `#002FA7`**, not `#2B2BE8`. The brighter blue is
 a gradient color — adjacent to every 2026 SaaS. IKB is a fixed reference point, a pigment
 with a patent; on a cool neutral ground it reads as a plotted signal, not a wash. It also
-measures better: 10.69:1 under white button labels, 9.83:1 as link text on the Day ground.
+measures better: 10.69:1 under white button labels, 10.16:1 as link text on the Day ground.
 In the dark, the pigment does not change — only its *readable* uses lift to `#7C96FF`.
 
 ### Day (light) — `:root` scope
 
 | Token | Value | Use | Measured contrast |
 | --- | --- | --- | --- |
-| `bg` | `#F8F5F0` | ground (warm bone) | — |
+| `bg` | `#FAF9F7` | ground (off-white) | — |
 | `raised` | `#FFFFFF` | cards, table frames | — |
-| `text` | `#1B2A4A` | body/headings (ink — the secondary voice) | 13.08:1 on bg, 14.22:1 on raised |
-| `muted` | `#4E5A72` | secondary text | 6.37:1 on bg, 6.93:1 on raised |
-| `faint` | `#5E6883` | captions, specs | 5.10:1 on bg |
-| `accent` | `#002FA7` | primary fill, links, focus, active nav, selection | link 9.83:1 on bg; white label on fill 10.69:1 |
+| `text` | `#1B2A4A` | body/headings (ink — the secondary voice) | 13.52:1 on bg, 14.22:1 on raised |
+| `muted` | `#4E5A72` | secondary text | 6.59:1 on bg, 6.93:1 on raised |
+| `faint` | `#5E6883` | captions, specs | 5.27:1 on bg |
+| `accent` | `#002FA7` | primary fill, links, focus, active nav, selection | link 10.16:1 on bg; white label on fill 10.69:1 |
 | `accent-hover` | `#00278C` | primary hover | white label 12.58:1 |
 | `hairline` | `rgba(47,41,31,0.14)` | table rules, card borders (decorative) | intentionally sub-3:1; never load-bearing |
-| `border` | `rgba(47,41,31,0.55)` | input/button borders (load-bearing) | 3.38:1 on bg (≥3:1 non-text) |
+| `border` | `rgba(47,41,31,0.55)` | input/button borders (load-bearing) | 3.41:1 on bg (≥3:1 non-text) |
 | `sel` | `rgba(0,47,167,0.08)` | selected row tint | ink text on tint 11.31:1 |
-| `loud` | `#0C1428` | display surfaces: scope panels, empty states, footer bar | chalk `#E6E8EE` on it 14.95:1; `#A3AABF` 7.90:1; `#7C96FF` 6.69:1 |
+| `loud` | `#0C1428` | display surfaces: scope panels, empty states, footer bar | chalk `#E6E8EE` on it 14.95:1; `#A3AABF` 7.90:1; `#7C96FF` 6.91:1 |
 | `elevated` | `#1B2A4A` | ink as a surface (used by Night modals) | chalk 11.59:1 |
 | `gridline` | `rgba(47,41,31,0.10)` | the graticule on light panels | decorative |
-| `ok` | `#077453` | posted / paid | 5.32:1 on bg; white label 5.78:1 |
-| `warn` | `#8A5A00` | review / expiring | 5.45:1 on bg; white label 5.93:1 |
-| `danger` | `#BE123C` | failed / destructive | text 5.78:1 on bg; white label on fill 6.29:1 |
+| `ok` | `#077453` | posted / paid | 5.49:1 on bg; white label 5.97:1 |
+| `warn` | `#8A5A00` | review / expiring | 5.63:1 on bg; white label 5.93:1 |
+| `danger` | `#BE123C` | failed / destructive | text 5.97:1 on bg; white label on fill 6.29:1 |
 | `scrim` | `rgba(31,26,19,0.45)` | modal scrim | — |
 
 ### Night (dark) — `.dark` scope. Its own identity, not a dimmed light theme.
@@ -131,19 +131,19 @@ themes — an instrument screen does not change with the room lights.
 
 V2.1 spent all eight slots on lightness steps of ONE navy, so every dashboard rendered
 monochrome — the owner's "unsaturated" complaint (2026-08-08). V2.2 keeps Klein as the anchor
-and gives the other seven genuine hues. Day ratios are measured on the warm bone ground
-`#F8F5F0`; Night ratios on the warm near-black `#0B0905`.
+and gives the other seven genuine hues. Day ratios are measured on the off-white ground
+`#FAF9F7`; Night ratios on the warm near-black `#0B0905`.
 
 | Slot | Day | Day ratio | Night | Night ratio | Note |
 | --- | --- | --- | --- | --- | --- |
-| `--chart-1` | `#002FA7` Klein | 9.83:1 | `#7C96FF` | 7.26:1 | brand anchor; Night = the lifted Klein, same as `link` |
-| `--chart-2` | `#0F7C86` teal | 4.55:1 | `#10ACBB` | 7.24:1 | |
-| `--chart-3` | `#D6455C` coral | 3.97:1 | `#E57D8E` | 7.25:1 | **graphic only** in Day (<4.5:1) |
-| `--chart-4` | `#B4690E` amber | 3.89:1 | `#E6840C` | 7.27:1 | **graphic only** in Day (<4.5:1) |
-| `--chart-5` | `#3B3FD8` indigo | 6.69:1 | `#9294EC` | 7.27:1 | |
-| `--chart-6` | `#7C3AED` violet | 5.24:1 | `#B087F7` | 7.25:1 | |
-| `--chart-7` | `#0B62C4` deep sky | 5.43:1 | `#4F9FF9` | 7.26:1 | |
-| `--chart-8` | `#B32E7A` magenta | 5.38:1 | `#E07BB5` | 7.27:1 | |
+| `--chart-1` | `#002FA7` Klein | 10.16:1 | `#7C96FF` | 7.26:1 | brand anchor; Night = the lifted Klein, same as `link` |
+| `--chart-2` | `#0F7C86` teal | 4.70:1 | `#10ACBB` | 7.24:1 | |
+| `--chart-3` | `#D6455C` coral | 4.10:1 | `#E57D8E` | 7.25:1 | **graphic only** in Day (<4.5:1) |
+| `--chart-4` | `#B4690E` amber | 4.02:1 | `#E6840C` | 7.27:1 | **graphic only** in Day (<4.5:1) |
+| `--chart-5` | `#3B3FD8` indigo | 6.91:1 | `#9294EC` | 7.27:1 | |
+| `--chart-6` | `#7C3AED` violet | 5.42:1 | `#B087F7` | 7.25:1 | |
+| `--chart-7` | `#0B62C4` deep sky | 5.61:1 | `#4F9FF9` | 7.26:1 | |
+| `--chart-8` | `#B32E7A` magenta | 5.56:1 | `#E07BB5` | 7.27:1 | |
 
 Every slot clears the 3:1 non-text floor in both themes, so all eight are legal as graphic
 marks. The two marked **graphic only** may fill a bar or a segment but must never carry small
@@ -155,13 +155,13 @@ are already spent as text (e.g. `CostPerDownloadTile` colours a figure with `--c
 
 | Slot | Day | Day ratio | Night | Night ratio |
 | --- | --- | --- | --- | --- |
-| `--chart-members` | `#002FA7` Klein | 9.83:1 | `#7C96FF` | 7.26:1 |
-| `--chart-views` | `#0B62C4` deep sky | 5.43:1 | `#4F9FF9` | 7.26:1 |
-| `--chart-videos` | `#7C3AED` violet | 5.24:1 | `#B087F7` | 7.25:1 |
-| `--chart-earnings` | `#0F7C86` teal | 4.55:1 | `#10ACBB` | 7.24:1 |
-| `--chart-positive` | `#077453` green | 5.32:1 | `#3FCFA4` | 10.11:1 |
-| `--chart-negative` | `#BE123C` red | 5.78:1 | `#F26D7E` | 6.88:1 |
-| `--chart-neutral` | `#5E6883` | 5.10:1 | `#948A7A` | 5.85:1 |
+| `--chart-members` | `#002FA7` Klein | 10.16:1 | `#7C96FF` | 7.26:1 |
+| `--chart-views` | `#0B62C4` deep sky | 5.61:1 | `#4F9FF9` | 7.26:1 |
+| `--chart-videos` | `#7C3AED` violet | 5.42:1 | `#B087F7` | 7.25:1 |
+| `--chart-earnings` | `#0F7C86` teal | 4.70:1 | `#10ACBB` | 7.24:1 |
+| `--chart-positive` | `#077453` green | 5.49:1 | `#3FCFA4` | 10.11:1 |
+| `--chart-negative` | `#BE123C` red | 5.97:1 | `#F26D7E` | 6.88:1 |
+| `--chart-neutral` | `#5E6883` | 5.27:1 | `#948A7A` | 5.85:1 |
 
 `--chart-positive`/`--chart-negative` are SEMANTIC (trend up/down), never decorative — coral is
 deliberately not used for a neutral metric. The platform hues (`instagram` `#e1306c`, `tiktok`
