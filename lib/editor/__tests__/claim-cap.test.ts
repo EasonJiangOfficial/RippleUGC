@@ -129,6 +129,9 @@ function seedClaimed(n: number, editorUserId = EDITOR, brandId: string | null = 
       scheduledPostId: null,
       autoEdit: false,
       autoEditStage: null,
+      // This creator is a plain funded MAX account, not a trial — the column
+      // default, and what the submit path would have stamped.
+      trialSubsidised: false,
       createdAt: new Date(),
       updatedAt: new Date(),
     });

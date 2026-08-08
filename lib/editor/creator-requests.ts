@@ -21,6 +21,7 @@ import {
   EDIT_REQUEST_STATUS,
   isEditRequestEligiblePlan,
 } from "@/lib/editor/requests";
+import { remainingTrialEdits } from "@/lib/editor/trial-subsidy";
 import { excludeCommunityCampaigns } from "@/lib/campaign-categories";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import { createScheduledPostRow } from "@/lib/scheduling/create";
@@ -56,6 +57,21 @@ export interface CreatorEditRequestGate {
   requiredCredits: number;
   /** ACTIVE | FROZEN, straight from the credit account. */
   accountStatus: "ACTIVE" | "FROZEN" | null;
+  /**
+   * How many of the free trial's SUBSIDISED edits are left, or `null` when this
+   * creator is not trial-funded and the subsidy does not apply.
+   *
+   * Owner, 2026-08-08: posting and warm-up are covered by the partnership,
+   * "auto-editing is not. I'm going to have to subsidize that." Each delivered
+   * edit accrues real cash to a human editor, so the trial gets a fixed number
+   * of them (`TRIAL_FREE_EDITS`) and this is what is left of it.
+   *
+   * ⚠️ ADVISORY, EXACTLY LIKE `balanceCredits`. It tells the page what to
+   * render; the AUTHORITY is `assertTrialEditBudget` inside
+   * `createEditRequest`'s transaction, under an advisory lock. A creator can
+   * submit between this read and that one.
+   */
+  trialEditsRemaining: number | null;
 }
 
 /**
@@ -82,10 +98,18 @@ export async function resolveCreatorEditRequestGate(
       balanceCredits: 0,
       requiredCredits: EDIT_REQUEST_CREDIT_COST,
       accountStatus: null,
+      // A non-metered plan (LITE / FREE / ADMIN) is never trial-funded in the
+      // sense that matters here: the trial resolves a creator to MAX, which IS
+      // metered. Returned WITHOUT a query, in the same spirit as the balance
+      // read below — a LITE user's gate touches nothing it does not need.
+      trialEditsRemaining: null,
     };
   }
 
-  const balance = await getCreditBalance(userId);
+  const [balance, trialEditsRemaining] = await Promise.all([
+    getCreditBalance(userId),
+    remainingTrialEdits(userId),
+  ]);
   return {
     plan,
     planEligible,
@@ -93,6 +117,7 @@ export async function resolveCreatorEditRequestGate(
     balanceCredits: balance.balanceCredits,
     requiredCredits: EDIT_REQUEST_CREDIT_COST,
     accountStatus: balance.status,
+    trialEditsRemaining,
   };
 }
 

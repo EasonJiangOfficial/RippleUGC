@@ -6837,6 +6837,28 @@ model EditRequest {
   /// the transition table and the full argument against a fifth `status`.
   autoEditStage String?
 
+  /// ─── WAS THIS EDIT SUBSIDISED BY THE FREE TRIAL? (owner, 2026-08-08) ────
+  /// "For the posting and warm up, that's already included with my partnership
+  /// but auto-editing is not. I'm going to have to subsidize that."
+  ///
+  /// Stamped at SUBMIT from `isTrialFunded(creator)` (lib/trial-gate.ts) — the
+  /// same call that enforces the 5-edit trial cap — and NEVER updated
+  /// afterwards. A delivered request with this set means Ripple paid a human
+  /// editor `EDITOR_PAY_RATE_CENTS_V3` for a $0-revenue account.
+  ///
+  /// ⚠️ A COLUMN RATHER THAN A JOIN, DELIBERATELY. "Was the creator trialing?"
+  /// is NOT derivable after the fact: `User.trialEndsAt` is NULLED by the
+  /// trial-recycle guard (lib/connected-account/trial-fingerprint.ts) and by
+  /// `deactivatePro`, and OVERWRITTEN by trial-restore.ts — so a join would
+  /// report the abuse cohort, the churn cohort and any restored account as
+  /// $0 of subsidy. Whether they held a paid subscription at the time is not
+  /// recorded historically at all. The fact is stamped where it is decided.
+  ///
+  /// `EditorEarning` derives its own subsidy status through the FK (which is
+  /// @unique and onDelete: Restrict, so it cannot move) rather than carrying a
+  /// second copy that could disagree.
+  trialSubsidised Boolean @default(false)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -6871,6 +6893,10 @@ model EditRequest {
   @@index([scheduledPostId])
   /// A future auto-edit worker's PENDING queue read, oldest first.
   @@index([autoEditStage, createdAt])
+  /// "How many trial-subsidised requests were raised, and when" — the admin
+  /// subsidy report. Partial-index-shaped (the true rows are the small
+  /// minority), and `createdAt` second so the month buckets are a range scan.
+  @@index([trialSubsidised, createdAt])
 }
 
 /// ONE INGREDIENT FILE belonging to one EditRequest (spec Q11/Q12: "images,

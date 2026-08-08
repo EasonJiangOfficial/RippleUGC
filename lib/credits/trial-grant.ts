@@ -41,7 +41,7 @@
  * WORKER BOUNDARY: Prisma + sibling credit modules + the PURE `@/lib/trial-gate`
  * (same single exception `effective-plan.ts` takes). Enforced by boundary.test.ts.
  */
-import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
+import { TRIAL_FREE_EDITS, TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 import { grantCycleCredits, type GrantCycleCreditsResult } from "./cycle";
 import { priceCredits } from "./rates";
 
@@ -53,12 +53,26 @@ import { priceCredits } from "./rates";
 export const TRIAL_CYCLE_KEY = "trial";
 
 /**
- * Credits loaded at registration: enough to post AND edit all
- * {@link TRIAL_FREE_POSTS} trial videos. Derived from the rate table — do not
- * replace with a literal.
+ * Credits loaded at registration: enough to post all {@link TRIAL_FREE_POSTS}
+ * trial videos AND edit all {@link TRIAL_FREE_EDITS} of them. Derived from the
+ * rate table — do not replace with a literal.
+ *
+ * ⚠️ THE TWO QUANTITIES ARE NOW NAMED SEPARATELY, and the arithmetic is
+ * unchanged (both are 5, so this is still 5x1 + 5x4 = 25). It used to read
+ * `priceCredits("EDIT", TRIAL_FREE_POSTS)` — the number was right and the
+ * SENTENCE was wrong: it said the edit budget follows the POST budget. It does
+ * not. Posting is covered by the owner's partnership and costs nothing; each
+ * edit accrues real cash to a human editor. Re-pricing the free-post budget
+ * must never silently move the amount of money the owner subsidises, so the
+ * subsidised quantity has its own name (see `TRIAL_FREE_EDITS`).
+ *
+ * ⚠️ AND THIS NUMBER IS NOT THE SUBSIDY CAP. Credits are fungible: 25 credits
+ * buys SIX edits (24 credits) if the creator never posts, and the balance can
+ * exceed 25 anyway because credits roll over. The cap on the EXPENSIVE action
+ * is enforced in units of edits by lib/editor/trial-subsidy.ts.
  */
 export const TRIAL_GRANT_CREDITS =
-  priceCredits("POST", TRIAL_FREE_POSTS) + priceCredits("EDIT", TRIAL_FREE_POSTS);
+  priceCredits("POST", TRIAL_FREE_POSTS) + priceCredits("EDIT", TRIAL_FREE_EDITS);
 
 /**
  * Load a fresh creator's trial credits. Safe to call on every registration and
@@ -81,6 +95,6 @@ export async function grantTrialCredits(
     cycleKey: TRIAL_CYCLE_KEY,
     credits: TRIAL_GRANT_CREDITS,
     idempotencyKey: `credit-trial-grant:${userId}`,
-    memo: `trial grant: ${TRIAL_FREE_POSTS} posts + ${TRIAL_FREE_POSTS} edits`,
+    memo: `trial grant: ${TRIAL_FREE_POSTS} posts + ${TRIAL_FREE_EDITS} edits`,
   });
 }

@@ -47,6 +47,23 @@
  * answer — WHICH credits die first — and that is the dated-bucket schema change
  * cycle.ts's header warns about.
  *
+ * ═══ A FREE TRIAL IS NOT A PAID MONTH ═════════════════════════════════════
+ * ⚠️ 2026-08-08. A TRIAL-FUNDED user (no `stripeSubscriptionId` of any kind and
+ * a trial still running) is granted `TRIAL_GRANT_CREDITS` under the `"trial"`
+ * cycle key, NOT their plan's paid allotment under a billing key. Before this,
+ * `resolveEffectivePlan`'s (correct) "an active trial is MAX" combined with
+ * `candidateWhere`'s (correct) trial disjunct to hand every trialing signup 500
+ * credits on the first nightly tick — ON TOP of the 25 registration had already
+ * granted under a different key, so nothing collided and nothing noticed.
+ *
+ * That mattered because of ONE line item: an EDIT costs 4 credits and accrues
+ * REAL CASH to a human editor. 500 extra credits is 125 extra edits, i.e. the
+ * owner's intended $17.50 subsidy per trial signup against a possible $458.50.
+ * And under rollover the surplus never expires, so it survived the trial.
+ *
+ * See `rollUserCycle` for why nobody is starved by this and why it makes the
+ * driver KEEP the promise `lib/credits/trial-grant.ts` makes on its behalf.
+ *
  * ═══ IDEMPOTENCY IS STRUCTURAL, AND THE CADENCE LEANS ON IT ════════════════
  * The grant is guarded by `CreditCycleEvent`'s UNIQUE (account, cycleKey, kind),
  * and `cycleKey` comes from the user's BILLING PERIOD (./billing-cycle.ts) — not
@@ -74,8 +91,9 @@
  * See `CREDIT_CYCLE_PAGE_SIZE` / `CREDIT_CYCLE_CONCURRENCY` /
  * `CREDIT_CYCLE_MAX_USERS` below — each carries its own reason.
  *
- * WORKER BOUNDARY: Prisma + sibling credit modules only. Runs in the Railway
- * worker process; enforced by `__tests__/boundary.test.ts`.
+ * WORKER BOUNDARY: Prisma + sibling credit modules + the PURE `@/lib/trial-gate`
+ * (the same single exception `effective-plan.ts` and `trial-grant.ts` take).
+ * Runs in the Railway worker process; enforced by `__tests__/boundary.test.ts`.
  */
 import type { Plan } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -86,7 +104,12 @@ import { billingCycleKey } from "./billing-cycle";
 import { grantCycleCreditsInTx } from "./cycle";
 import { CREDIT_EFFECTIVE_PLAN_SELECT, resolveEffectivePlan } from "./effective-plan";
 import { CREDIT_METERED_PLANS } from "./plans";
+import { TRIAL_CYCLE_KEY, TRIAL_GRANT_CREDITS } from "./trial-grant";
 import { CREDIT_TX_OPTIONS } from "./tx";
+// PURE (zero imports) — the same single exception `effective-plan.ts` and
+// `trial-grant.ts` already take. See the worker-boundary note at the foot of
+// this header.
+import { isTrialFunded } from "@/lib/trial-gate";
 
 /**
  * Rows fetched per cursor page.
@@ -228,8 +251,59 @@ function candidateWhere(now: Date) {
  * something, you are re-adding cycle expiry. Read the file header.
  */
 async function rollUserCycle(user: CycleDriverUser, now: Date) {
-  const openingKey = billingCycleKey(user, now);
   const plan = resolveEffectivePlan(user, now);
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // ⚠️ A FREE TRIAL IS NOT A PAID MONTH. IT IS FUNDED BY THE TRIAL GRANT.
+  //
+  // `resolveEffectivePlan` returns MAX for an ACTIVE trial regardless of the
+  // stored column, and `candidateWhere`'s trial disjunct deliberately finds
+  // those users — both correct, and together they used to hand every trialing
+  // signup MAX's FULL PAID ALLOTMENT (500 credits) on the first nightly tick
+  // after registration. Registration had already granted 25
+  // (`TRIAL_GRANT_CREDITS` — exactly 5 posts + 5 edits) under a DIFFERENT cycle
+  // key, so the two never collided and the trial silently ran on 525.
+  //
+  // That is not a rounding error, it is the trial's entire premise:
+  //   · owner (2026-08-08) "they get five posts autoposted for free … I'm going
+  //     to have to subsidize [the auto-editing]". 500 extra credits is 125 more
+  //     edits, and every delivered edit accrues REAL CASH to a human editor
+  //     (EDITOR_PAY_RATE_CENTS_V3 = 350). $17.50 of intended subsidy became
+  //     $458.50 of possible liability per signup;
+  //   · credits ROLL OVER and nothing sweeps them, so a trialing user who never
+  //     paid a cent could bank 500 credits and spend them after converting.
+  //
+  // So a TRIAL-FUNDED user (no subscription id of any kind, trial still
+  // running) is granted THEIR OWN allotment under THEIR OWN cycle key. Three
+  // consequences, all deliberate:
+  //   1. IT IS THE RIGHT AMOUNT. `TRIAL_GRANT_CREDITS`, the same number
+  //      registration hands out, derived from the same rate table.
+  //   2. IT IS A NO-OP FOR AN ORDINARY SIGNUP. Registration already posted the
+  //      (account, "trial", GRANT) event, so this is a duplicate ack that
+  //      writes nothing — counted in `grantDuplicates`, like every other
+  //      steady-state user.
+  //   3. IT KEEPS THE DRIVER'S PROMISE INSTEAD OF BREAKING IT.
+  //      `lib/credits/trial-grant.ts` tells its caller a failed registration
+  //      grant is survivable because "the nightly cycle driver re-grants this
+  //      creator's allotment on its next tick". It did — at 20x the intended
+  //      amount. Now it re-grants the ACTUAL trial allotment, so a creator whose
+  //      registration grant threw (and a creator handed a fresh trial by
+  //      `lib/connected-account/trial-restore.ts`, which writes no credits at
+  //      all) is still funded, and funded correctly.
+  //
+  // ⚠️ ANY truthy `stripeSubscriptionId` disqualifies — a real `sub_`, the
+  // `admin-override` sentinel, `dual-account-max`. A comped or operator-granted
+  // account is somebody's deliberate decision, not a free trial, and keeps the
+  // full paid allotment. Same truthiness test `needsTrialDecision` uses, on
+  // purpose (lib/trial-gate.ts#isTrialFunded).
+  //
+  // ⚠️ NOBODY IS STARVED BY THIS. A trial that ENDS undecided resolves to FREE
+  // and was never granted anyway; a trial that converts gets its paid allotment
+  // from `grantCreditsOnPlanActivation` on the day it converts (the Stripe
+  // webhook + checkout route), not from this cron.
+  // ══════════════════════════════════════════════════════════════════════════
+  const trialFunded = isTrialFunded(user, now);
+  const openingKey = trialFunded ? TRIAL_CYCLE_KEY : billingCycleKey(user, now);
 
   return prisma.$transaction(async (tx) => {
     // OPEN the new period. Idempotent per (account, cycleKey, GRANT) — and that
@@ -239,6 +313,9 @@ async function rollUserCycle(user: CycleDriverUser, now: Date) {
       userId: user.id,
       plan,
       cycleKey: openingKey,
+      // Omitted for a paying seat, so the allotment still comes from the
+      // owner's table (Q7: PRO 100, MAX 500) and this driver never restates it.
+      ...(trialFunded ? { credits: TRIAL_GRANT_CREDITS } : {}),
     });
 
     return { grant };
@@ -342,7 +419,9 @@ export async function runCreditCycle(
         summary.failed += 1;
         console.error(
           `[credit-cycle] roll-over FAILED for user ${user.id} ` +
-            `(cycle ${billingCycleKey(user, now)}): ` +
+            // The key this user was ACTUALLY rolled under, so a trial-funded
+            // failure is not logged against a billing period it never touched.
+            `(cycle ${isTrialFunded(user, now) ? TRIAL_CYCLE_KEY : billingCycleKey(user, now)}): ` +
             `${err instanceof Error ? err.message : String(err)} — ` +
             `continuing; this user retries on the next tick.`,
           err,

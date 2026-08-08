@@ -9,7 +9,9 @@
  */
 import { describe, it, expect } from "vitest";
 import {
+  isTrialFunded,
   needsTrialDecision,
+  TRIAL_FREE_EDITS,
   TRIAL_FREE_POSTS,
   type TrialGateUser,
 } from "@/lib/trial-gate";
@@ -204,5 +206,108 @@ describe("needsTrialDecision — decision precedence", () => {
       stripeSubscriptionId: "sub_paid",
     });
     expect(needsTrialDecision(subbed, NOW)).toBe(false);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// isTrialFunded — "is this account running on RIPPLE'S money right now?"
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// A DIFFERENT question from `needsTrialDecision`, which asks whether the trial
+// is OVER. This one decides who the owner is SUBSIDISING, and it is what the
+// nightly cycle driver reads to grant the trial allotment instead of a paid
+// month, and what the editing marketplace reads to cap the 5 subsidised edits.
+// Getting it wrong in the permissive direction costs $3.50 a job; getting it
+// wrong in the strict direction blocks a paying customer, which is worse.
+describe("isTrialFunded — TRUE only while Ripple is paying", () => {
+  const funded = { stripeSubscriptionId: null, trialEndsAt: FUTURE };
+
+  it("an active trial with no subscription is trial-funded", () => {
+    expect(isTrialFunded(funded, NOW)).toBe(true);
+  });
+
+  it("an EXPIRED trial is not — there is nothing left to fund", () => {
+    expect(
+      isTrialFunded({ stripeSubscriptionId: null, trialEndsAt: PAST }, NOW),
+    ).toBe(false);
+  });
+
+  it("the boundary instant is NOT funded (same `<=` sense as the gate)", () => {
+    expect(
+      isTrialFunded({ stripeSubscriptionId: null, trialEndsAt: NOW }, NOW),
+    ).toBe(false);
+  });
+
+  it("no trial date at all is not — an operator-provisioned seat is not a trial", () => {
+    // lib/team/provision.ts writes exactly this shape: stored MAX, no trial.
+    expect(
+      isTrialFunded({ stripeSubscriptionId: null, trialEndsAt: null }, NOW),
+    ).toBe(false);
+  });
+});
+
+describe("isTrialFunded — ANY subscription id means committed, not trialing", () => {
+  it("a real sub_ id is not trial-funded even mid-trial", () => {
+    // ⚠️ THE FALSE POSITIVE THAT WOULD HURT MOST. Converting mid-trial does NOT
+    // clear `trialEndsAt` (only `deactivatePro` does), so a paying subscriber
+    // routinely carries a future trial date for days. A date-only rule would
+    // cut their monthly allotment to the trial's 25 and cap their editing at 5.
+    expect(
+      isTrialFunded(
+        { stripeSubscriptionId: "sub_live_123", trialEndsAt: FUTURE },
+        NOW,
+      ),
+    ).toBe(false);
+  });
+
+  it("the admin-override sentinel is not trial-funded", () => {
+    expect(
+      isTrialFunded(
+        { stripeSubscriptionId: "admin-override", trialEndsAt: FUTURE },
+        NOW,
+      ),
+    ).toBe(false);
+  });
+
+  it("the dual-account-max sentinel is not trial-funded either", () => {
+    // Truthiness, not a `sub_` prefix test — the same rule `needsTrialDecision`
+    // applies two functions up. A comped seat is a deliberate decision.
+    expect(
+      isTrialFunded(
+        { stripeSubscriptionId: "dual-account-max", trialEndsAt: FUTURE },
+        NOW,
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("isTrialFunded — trialDecisionMade is DELIBERATELY not read", () => {
+  it("a creator who downgraded to FREE mid-trial is STILL on Ripple's money", () => {
+    // POST /api/pricing/decision/free sets trialDecisionMade = true and leaves
+    // `trialEndsAt` alone, so `resolveEffectivePlan` keeps returning MAX for the
+    // rest of the window. Reading the decision flag here would exempt precisely
+    // the cohort that has already said it will never pay — the one most worth
+    // metering. `isTrialFunded` takes no such field, so this is asserted as
+    // behaviour: same inputs, same answer, decision or not.
+    expect(isTrialFunded({ stripeSubscriptionId: null, trialEndsAt: FUTURE }, NOW)).toBe(
+      true,
+    );
+  });
+});
+
+describe("TRIAL_FREE_EDITS — the SUBSIDISED quantity", () => {
+  it("is 5, matching the owner's sentence", () => {
+    expect(TRIAL_FREE_EDITS).toBe(5);
+  });
+
+  it("is a SEPARATE constant from the post budget, even though both are 5", () => {
+    // ⚠️ MUTATION SENTINEL against re-collapsing them. They are the same NUMBER
+    // and not the same FACT: posting is covered by the owner's partnership and
+    // costs nothing, while each edit accrues real cash to a human editor. A
+    // future re-pricing of the free-post budget must not silently move the
+    // amount of money the owner subsidises, so the two must stay nameable
+    // apart. This asserts BOTH names resolve, which is what a collapse breaks.
+    expect(TRIAL_FREE_EDITS).toBe(5);
+    expect(TRIAL_FREE_POSTS).toBe(5);
   });
 });

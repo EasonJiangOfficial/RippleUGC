@@ -86,6 +86,7 @@ import {
   MAX_INGREDIENTS_PER_REQUEST,
   evaluateEditRequestReadiness,
 } from "@/lib/editor/ingredients";
+import { TRIAL_FREE_EDITS } from "@/lib/trial-gate";
 
 const bodySchema = z.object({
   /**
@@ -187,6 +188,10 @@ async function postHandler(req: NextRequest) {
     balanceCredits: gate.balanceCredits,
     requiredCredits: gate.requiredCredits,
     hasReferenceVideo: parsed.data.referenceVideoId.trim().length > 0,
+    // The free trial's subsidised-edit budget, so a creator who has spent it is
+    // refused HERE — before the HEAD calls, before the transaction — with the
+    // right sentence, rather than being told to buy credits they already have.
+    trialEditsRemaining: gate.trialEditsRemaining,
     ingredientCount: storagePaths.length,
     // Byte totals are re-derived from S3 below; at this point we only know the
     // count, so pass 0 and let `verifyIngredientObjects` own the size verdict.
@@ -196,7 +201,12 @@ async function postHandler(req: NextRequest) {
   if (!readiness.canSubmit) {
     const blocker = readiness.blockers[0]!;
     const status =
-      blocker === "PLAN_NOT_ELIGIBLE"
+      // TRIAL_EDIT_LIMIT is an ENTITLEMENT refusal, not a payment one, so it
+      // shares PLAN_NOT_ELIGIBLE's 403 and NOT the 402 that drives the
+      // buy-top-ups upsell — a trialing creator who has spent their 5
+      // subsidised edits usually still has credits, and selling them more would
+      // not unblock anything. Same status `createEditRequest` returns for it.
+      blocker === "PLAN_NOT_ELIGIBLE" || blocker === "TRIAL_EDIT_LIMIT"
         ? 403
         : blocker === "INSUFFICIENT_CREDITS"
           ? 402
@@ -315,6 +325,11 @@ function blockerMessage(blocker: string): string {
   switch (blocker) {
     case "PLAN_NOT_ELIGIBLE":
       return "Editing requests are available on the Pro and Max plans.";
+    case "TRIAL_EDIT_LIMIT":
+      return (
+        `Your free trial includes ${TRIAL_FREE_EDITS} edited videos and you have used ` +
+        `all ${TRIAL_FREE_EDITS}. Choose a plan to keep sending videos to the editors.`
+      );
     case "INSUFFICIENT_CREDITS":
       return "You don't have enough credits to send this request.";
     case "NO_REFERENCE_VIDEO":

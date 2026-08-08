@@ -354,6 +354,36 @@ interface EarningRow {
 }
 
 /**
+ * The free trial's auto-edit subsidy, as `GET /api/admin/editor-earnings`
+ * serialises it (`TrialSubsidySummary`, lib/editor/trial-subsidy.ts).
+ *
+ * Re-declared here rather than imported because a Next route module may only
+ * export handlers, and the lib module that owns the type imports Prisma — the
+ * same reason `EarningRow` above is a local shape. The route annotates its
+ * response with the real type, so a shape change fails THERE.
+ */
+interface TrialSubsidyBucketDto {
+  totalCents: number;
+  totalCredits: string;
+  jobCount: number;
+}
+
+interface TrialSubsidyDto {
+  allTime: TrialSubsidyBucketDto;
+  thisMonth: TrialSubsidyBucketDto;
+  lastMonth: TrialSubsidyBucketDto;
+  thisMonthKey: string;
+  lastMonthKey: string;
+  centsPerEdit: number;
+  editsPerTrial: number;
+  maxPerTrialCents: number;
+}
+
+function usd(cents: number): string {
+  return `$${(cents / 100).toFixed(2)}`;
+}
+
+/**
  * The payout wiring's admin surface. No destination is stored anywhere (see
  * the route docblock) — rail/email/name are entered per send, exactly what
  * `sendEditorPayout` takes as its `destination` argument.
@@ -361,6 +391,7 @@ interface EarningRow {
 function EditorEarningsSection() {
   const [earnings, setEarnings] = useState<EarningRow[] | null>(null);
   const [payoutsEnabled, setPayoutsEnabled] = useState(false);
+  const [trialSubsidy, setTrialSubsidy] = useState<TrialSubsidyDto | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
   const [openRowId, setOpenRowId] = useState<string | null>(null);
   const [rail, setRail] = useState<"WISE" | "PAYPAL">("WISE");
@@ -375,6 +406,9 @@ function EditorEarningsSection() {
         const data = await res.json();
         setEarnings(data.earnings);
         setPayoutsEnabled(Boolean(data.payoutsEnabled));
+        // `?? null` so an older/partial response renders the card without the
+        // subsidy block rather than crashing the whole earnings section.
+        setTrialSubsidy((data.trialSubsidy as TrialSubsidyDto | undefined) ?? null);
       }
     } catch {
       // leave whatever was there (or the loading state) in place
@@ -446,6 +480,8 @@ function EditorEarningsSection() {
         . Turning it off during an incident stops sends immediately (no restart
         needed) — that flag is the kill switch.
       </p>
+
+      <TrialSubsidyPanel summary={trialSubsidy} />
 
       {banner && (
         <div
@@ -600,5 +636,88 @@ function EditorEarningsSection() {
         </div>
       )}
     </Card>
+  );
+}
+
+/**
+ * ═══ WHAT THE FREE TRIAL COST — the owner's question, answered on screen ═══
+ *
+ * Owner, 2026-08-08, verbatim: *"they get five posts autoposted for free and
+ * auto-warm up and auto-edited. For the posting and warm up, that's already
+ * included with my partnership but auto-editing is not. I'm going to have to
+ * subsidize that."*
+ *
+ * Posting and warm-up cost nothing. A DELIVERED edit accrues real cash to a
+ * human editor, so the trial is the one signup that can put money on Ripple's
+ * books with $0 of revenue behind it. This panel is where that money is
+ * visible, and it lives in the earnings card because that is the surface an
+ * admin already opens to look at editor money.
+ *
+ * ⚠️ IT SHOWS "LAST MONTH" FIRST BECAUSE THAT IS THE QUESTION. Not a running
+ * total, not a 30-day window — the previous CALENDAR month, which is what
+ * someone reconciling a month actually asks for.
+ */
+function TrialSubsidyPanel({ summary }: { summary: TrialSubsidyDto | null }) {
+  if (!summary) return null;
+
+  return (
+    <div
+      data-testid="trial-subsidy"
+      className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4"
+    >
+      <h3 className="text-sm font-semibold text-themed">
+        Free-trial auto-edit subsidy
+      </h3>
+      <p className="mt-1 text-xs text-themed-muted">
+        Editor pay accrued on edits submitted by accounts running on a free
+        trial — $0 revenue, real cost. Posting and warm-up are covered by the
+        posting partnership and are not counted here.
+      </p>
+
+      <dl className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div>
+          <dt className="text-xs text-themed-dim">
+            Last month ({summary.lastMonthKey})
+          </dt>
+          <dd className="text-lg font-semibold text-themed">
+            {usd(summary.lastMonth.totalCents)}
+          </dd>
+          <dd className="text-xs text-themed-dim">
+            {summary.lastMonth.jobCount} edit
+            {summary.lastMonth.jobCount === 1 ? "" : "s"}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-xs text-themed-dim">
+            This month ({summary.thisMonthKey})
+          </dt>
+          <dd className="text-lg font-semibold text-themed">
+            {usd(summary.thisMonth.totalCents)}
+          </dd>
+          <dd className="text-xs text-themed-dim">
+            {summary.thisMonth.jobCount} edit
+            {summary.thisMonth.jobCount === 1 ? "" : "s"}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-xs text-themed-dim">All time</dt>
+          <dd className="text-lg font-semibold text-themed">
+            {usd(summary.allTime.totalCents)}
+          </dd>
+          <dd className="text-xs text-themed-dim">
+            {summary.allTime.jobCount} edit
+            {summary.allTime.jobCount === 1 ? "" : "s"}
+          </dd>
+        </div>
+      </dl>
+
+      <p className="mt-3 text-xs text-themed-dim">
+        Each trial account is capped at {summary.editsPerTrial} subsidised edits
+        at {usd(summary.centsPerEdit)} each, so the most any ONE trial signup can
+        ever cost is <strong>{usd(summary.maxPerTrialCents)}</strong>. Figures
+        count requests submitted after the trial stamp shipped; earlier rows are
+        not attributable and read as $0.
+      </p>
+    </div>
   );
 }

@@ -253,6 +253,7 @@ export function admitIngredientUpload(input: {
  */
 export type EditRequestBlocker =
   | "PLAN_NOT_ELIGIBLE"
+  | "TRIAL_EDIT_LIMIT"
   | "INSUFFICIENT_CREDITS"
   | "NO_REFERENCE_VIDEO"
   | "TOO_MANY_INGREDIENTS"
@@ -275,6 +276,24 @@ export interface EditRequestReadinessInput {
   creditMetered: boolean;
   balanceCredits: number;
   requiredCredits: number;
+  /**
+   * How many of the FREE TRIAL's subsidised edits this creator has left, or
+   * `null` when they are not trial-funded (a paying subscriber, a comped
+   * account, an operator-provisioned seat) and the subsidy does not apply.
+   *
+   * ⚠️ OPTIONAL, AND ABSENT MEANS "NOT KNOWN, DO NOT BLOCK" — the same trade
+   * `TrialGateUser.trialPostsUsed` documents in lib/trial-gate.ts. Three
+   * call sites build this input (the create route and two client components)
+   * and a REQUIRED field would not make an un-migrated one correct, only
+   * un-compilable. Absent reads exactly like today's behaviour: no trial
+   * blocker here, and the SERVER's own cap inside `createEditRequest` — which
+   * is the authority and holds regardless of what any client believes —
+   * refuses on submit. Opt a caller in by threading `gate.trialEditsRemaining`.
+   *
+   * Owner, 2026-08-08: posting and warm-up are covered by the partnership,
+   * "auto-editing is not. I'm going to have to subsidize that."
+   */
+  trialEditsRemaining?: number | null;
   hasReferenceVideo: boolean;
   ingredientCount: number;
   ingredientBytes: number;
@@ -298,11 +317,15 @@ export interface EditRequestReadiness {
  *      reaches a credit check" true of the UI as well as of the server, and it
  *      mirrors `createEditRequest`'s own check order exactly
  *      (lib/editor/requests.ts: plan gate, then reference video, then debit).
- *   2. CREDITS — reported BEFORE the reference-video blocker so the page can put
+ *   2. THE FREE TRIAL'S SUBSIDISED-EDIT CAP — before credits, because a
+ *      trialing creator who has used all 5 usually still HAS credits, so the
+ *      credit branch would say nothing and the page would offer a Submit the
+ *      server refuses. See the comment at the check.
+ *   3. CREDITS — reported BEFORE the reference-video blocker so the page can put
  *      the buy-top-ups upsell in front of the creator BEFORE they assemble a
  *      request (owner spec Q6: "the block must be visible BEFORE the user
  *      composes a post, not only when they press Schedule").
- *   3. Then the assembly blockers.
+ *   4. Then the assembly blockers.
  *
  * This function NEVER charges, reads, or writes anything. A `canSubmit: true`
  * is permission to ATTEMPT — the server still re-runs the real gate inside
@@ -320,6 +343,21 @@ export function evaluateEditRequestReadiness(
   }
 
   const blockers: EditRequestBlocker[] = [];
+
+  // ⚠️ THE TRIAL SUBSIDY CAP IS REPORTED **BEFORE** CREDITS, AND THAT ORDER IS
+  // THE WHOLE POINT. A trialing creator who has spent their 5 subsidised edits
+  // very often still HAS credits (they roll over, and the nightly cycle driver
+  // tops metered accounts up), so the credit branch would report nothing and
+  // the page would offer a live Submit that the server then 403s. And when they
+  // are ALSO short of credits, leading with the upsell would sell them
+  // something that does not unblock them. The honest first sentence is "your
+  // trial's edits are used up — choose a plan".
+  if (
+    typeof input.trialEditsRemaining === "number" &&
+    input.trialEditsRemaining <= 0
+  ) {
+    blockers.push("TRIAL_EDIT_LIMIT");
+  }
 
   // Q8: only a metered plan is ever compared against a balance.
   const shortfall = input.creditMetered

@@ -66,6 +66,10 @@ import {
   acquireEditorClaimLock,
   countActiveClaims,
 } from "@/lib/editor/capacity";
+import {
+  acquireTrialSubsidyLock,
+  assertTrialEditBudget,
+} from "@/lib/editor/trial-subsidy";
 
 /** The request lifecycle. CHECK-constrained in the DB to exactly these four. */
 export const EDIT_REQUEST_STATUS = {
@@ -375,11 +379,18 @@ export type CreateEditRequestResult =
       status: 400 | 402 | 403;
       /** NO_REFERENCE_VIDEO — Q12.3's server-side precondition.
        *  PLAN_NOT_ELIGIBLE — LITE/FREE/ADMIN (and expired trials).
+       *  TRIAL_EDIT_LIMIT — the free trial's SUBSIDISED edits are spent. A
+       *    DIFFERENT refusal from INSUFFICIENT_CREDITS on purpose: the creator
+       *    may well have credits (they roll over, and the nightly driver tops
+       *    metered accounts up), and telling them to buy more would be a lie
+       *    that also sells them something that would not unblock them. The
+       *    action is "choose a plan", not "buy credits".
        *  INSUFFICIENT_CREDITS / CREDITS_HALTED / ACCOUNT_FROZEN — from the engine. */
       reason:
         | "NO_REFERENCE_VIDEO"
         | "INVALID_ASSET_PATH"
         | "PLAN_NOT_ELIGIBLE"
+        | "TRIAL_EDIT_LIMIT"
         | "INSUFFICIENT_CREDITS"
         | "CREDITS_HALTED"
         | "ACCOUNT_FROZEN";
@@ -453,7 +464,55 @@ export async function createEditRequest(
 
   const outcome = await prisma.$transaction<CreateEditRequestResult>(
     async (tx) => {
-      // ── (3) CHARGE, in the SAME transaction as the create. ──────────────
+      // ── (3) THE FREE TRIAL'S SUBSIDISED-EDIT CAP. ───────────────────────
+      //
+      // Owner, 2026-08-08: posting and warm-up are covered by the partnership,
+      // "auto-editing is not. I'm going to have to subsidize that." A DELIVERED
+      // edit accrues real cash to a human editor, so a $0-revenue trial account
+      // is the one kind of account that can put money on Ripple's books. This
+      // is the bound on how much.
+      //
+      // ⚠️ IT IS NOT THE CREDIT GATE, AND THE CREDIT GATE CANNOT REPLACE IT.
+      // `TRIAL_GRANT_CREDITS` (25 = 5 posts + 5 edits) is not a cap on edits:
+      // credits are fungible (25 buys SIX edits at 4 apiece if the creator
+      // never posts), they ROLL OVER, the nightly cycle driver tops metered
+      // accounts up, and both Q14 timeout sweeps refund spend so it can be
+      // re-spent. The bound has to be counted in EDITS. See
+      // lib/editor/trial-subsidy.ts.
+      //
+      // ORDER IS LOAD-BEARING, THREE TIMES OVER:
+      //   · the LOCK is the FIRST statement in the transaction, before the read
+      //     it protects — a lock taken after its read is as good as no lock;
+      //   · the check is BEFORE the debit, because this function RETURNS
+      //     refusals rather than throwing and a return COMMITS. Checking after
+      //     the charge would refuse the request and keep the creator's 4
+      //     credits;
+      //   · the trial columns are read in THIS transaction, so the trial state
+      //     and the count come from one snapshot.
+      await acquireTrialSubsidyLock(tx, input.creatorUserId);
+      const creator = await tx.user.findUnique({
+        where: { id: input.creatorUserId },
+        select: { stripeSubscriptionId: true, trialEndsAt: true },
+      });
+      const budget = await assertTrialEditBudget(
+        tx,
+        input.creatorUserId,
+        creator,
+        now,
+      );
+      if (!budget.allowed) {
+        return {
+          ok: false as const,
+          // 403, matching PLAN_NOT_ELIGIBLE: this is an ENTITLEMENT refusal,
+          // not a payment one. A 402 would push the client into the
+          // buy-top-ups upsell, and buying credits does not unblock it.
+          status: 403 as const,
+          reason: "TRIAL_EDIT_LIMIT" as const,
+          message: budget.message,
+        };
+      }
+
+      // ── (4) CHARGE, in the SAME transaction as the create. ──────────────
       const debit = await debitCreditsInTx(tx, {
         userId: input.creatorUserId,
         plan: input.plan,
@@ -511,6 +570,15 @@ export async function createEditRequest(
           // sit forever with the creator's 4 credits spent.
           autoEdit: input.autoEdit === true,
           autoEditStage: initialAutoEditStage(input.autoEdit),
+          // ── THE SUBSIDY STAMP. Written from the SAME verdict that enforced
+          // the cap four statements up, so the stamp and the bound can never
+          // disagree about who is trial-funded. Written ONCE, never updated:
+          // "was this creator on Ripple's money when they were charged" is a
+          // fact about a moment, and every column a later join could read
+          // (`User.trialEndsAt`) is nulled by the trial-recycle guard, nulled
+          // by `deactivatePro`, and overwritten by trial-restore. See
+          // lib/editor/trial-subsidy.ts#summariseTrialSubsidy.
+          trialSubsidised: budget.subsidised,
           status: EDIT_REQUEST_STATUS.AVAILABLE,
           creditsCharged,
           claimDeadlineAt,

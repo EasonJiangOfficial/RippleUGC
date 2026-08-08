@@ -25,6 +25,22 @@ export interface EditRequestGateDto {
   balanceCredits: number;
   requiredCredits: number;
   accountStatus: "ACTIVE" | "FROZEN" | null;
+  /**
+   * How many of the free trial's SUBSIDISED edits are left, or `null` when the
+   * creator is not trial-funded and the subsidy does not apply.
+   *
+   * Owner, 2026-08-08: posting and warm-up are covered by the partnership,
+   * "auto-editing is not. I'm going to have to subsidize that." A delivered
+   * edit accrues real cash to a human editor, so the trial includes a fixed
+   * number of them.
+   *
+   * ⚠️ OPTIONAL ON THE WIRE, because an OLDER CLIENT bundle is served for the
+   * life of an open tab across a deploy and would parse a response without the
+   * field. Absent reads as "unknown", which the shared predicate treats as
+   * "do not block" — i.e. exactly today's behaviour, with the server's own cap
+   * still refusing on submit. Never absent from a current server.
+   */
+  trialEditsRemaining?: number | null;
 }
 
 /**

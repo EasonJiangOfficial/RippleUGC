@@ -70,6 +70,9 @@ function stubFetch(opts: {
   listEditors: () => EditorRow[];
   listEarnings?: () => EarningRow[];
   payoutsEnabled?: boolean;
+  /** The free-trial auto-edit subsidy block. Omitted = an older/partial
+   *  response, which the card must survive rather than crash on. */
+  trialSubsidy?: Record<string, unknown> | null;
   postResponse?: { status: number; body: Record<string, unknown> };
   patchResponse?: { status: number; body: Record<string, unknown> };
   deleteResponse?: { status: number; body: Record<string, unknown> };
@@ -88,6 +91,9 @@ function stubFetch(opts: {
           Promise.resolve({
             earnings: opts.listEarnings ? opts.listEarnings() : [],
             payoutsEnabled: opts.payoutsEnabled ?? false,
+            ...(opts.trialSubsidy === undefined
+              ? {}
+              : { trialSubsidy: opts.trialSubsidy }),
           }),
       });
     }
@@ -299,5 +305,80 @@ describe("AdminEditorsTab — editor earnings payout wiring", () => {
     fireEvent.click(await screen.findByRole("button", { name: /send payout/i }));
 
     expect(await screen.findByText("Error: Editor payouts are disabled.")).toBeTruthy();
+  });
+});
+
+describe("AdminEditorsTab — the free trial's auto-edit subsidy", () => {
+  // Owner, 2026-08-08, verbatim: "they get five posts autoposted for free and
+  // auto-warm up and auto-edited. For the posting and warm up, that's already
+  // included with my partnership but auto-editing is not. I'm going to have to
+  // subsidize that." Posting and warm-up are free to Ripple; a delivered edit
+  // accrues real cash to a human editor. This panel is where that money is
+  // visible without a SQL prompt.
+  const SUBSIDY = {
+    allTime: { totalCents: 5250, totalCredits: "52.50", jobCount: 15 },
+    thisMonth: { totalCents: 1400, totalCredits: "14.00", jobCount: 4 },
+    lastMonth: { totalCents: 3850, totalCredits: "38.50", jobCount: 11 },
+    thisMonthKey: "2026-08",
+    lastMonthKey: "2026-07",
+    centsPerEdit: 350,
+    editsPerTrial: 5,
+    maxPerTrialCents: 1750,
+  };
+
+  it("shows LAST MONTH's subsidy — the owner's literal question", async () => {
+    stubFetch({ listEditors: () => [], trialSubsidy: SUBSIDY });
+    render(createElement(AdminEditorsTab));
+
+    const panel = await screen.findByTestId("trial-subsidy");
+    expect(panel).toHaveTextContent("Last month (2026-07)");
+    expect(panel).toHaveTextContent("$38.50");
+    expect(panel).toHaveTextContent("11 edits");
+  });
+
+  it("shows this month and all time alongside it", async () => {
+    stubFetch({ listEditors: () => [], trialSubsidy: SUBSIDY });
+    render(createElement(AdminEditorsTab));
+
+    const panel = await screen.findByTestId("trial-subsidy");
+    expect(panel).toHaveTextContent("This month (2026-08)");
+    expect(panel).toHaveTextContent("$14.00");
+    expect(panel).toHaveTextContent("$52.50");
+  });
+
+  it("states the per-account CEILING, so the exposure is a number and not a worry", async () => {
+    // The bound `assertTrialEditBudget` actually enforces: 5 edits x $3.50.
+    stubFetch({ listEditors: () => [], trialSubsidy: SUBSIDY });
+    render(createElement(AdminEditorsTab));
+
+    const panel = await screen.findByTestId("trial-subsidy");
+    expect(panel).toHaveTextContent("5 subsidised edits");
+    expect(panel).toHaveTextContent("$3.50");
+    expect(panel).toHaveTextContent("$17.50");
+  });
+
+  it("renders NOTHING (and does not crash) when the response carries no subsidy block", async () => {
+    // An older/partial response must degrade to no panel, not to a blank
+    // earnings card — the payout wiring above it is the operational surface.
+    stubFetch({ listEditors: () => [], listEarnings: () => [makeEarning()] });
+    render(createElement(AdminEditorsTab));
+
+    await screen.findByText("Editor earnings");
+    expect(screen.queryByTestId("trial-subsidy")).toBeNull();
+  });
+
+  it("renders zeros honestly rather than hiding an empty month", async () => {
+    stubFetch({
+      listEditors: () => [],
+      trialSubsidy: {
+        ...SUBSIDY,
+        lastMonth: { totalCents: 0, totalCredits: "0.00", jobCount: 0 },
+      },
+    });
+    render(createElement(AdminEditorsTab));
+
+    const panel = await screen.findByTestId("trial-subsidy");
+    expect(panel).toHaveTextContent("$0.00");
+    expect(panel).toHaveTextContent("0 edits");
   });
 });

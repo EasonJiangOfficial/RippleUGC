@@ -75,6 +75,14 @@ export interface FakeEditRequestRow {
   autoEdit: boolean;
   /** PENDING | RUNNING | COMPLETE | FAILED | SKIPPED, or null. */
   autoEditStage: string | null;
+  /**
+   * Was this request's edit paid for by the FREE TRIAL? Stamped at submit from
+   * `isTrialFunded(creator)` and never updated. Mirrors the column default
+   * (`false`) so a test that omits it exercises the same not-subsidised state a
+   * real insert would produce — and so the subsidy total can never be inflated
+   * by a fake that defaulted the other way.
+   */
+  trialSubsidised: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -330,6 +338,10 @@ export function createFakeMarketplacePrisma() {
         // here instead would hide a caller passing a truthy non-boolean.
         autoEdit: (data.autoEdit as boolean | undefined) ?? false,
         autoEditStage: (data.autoEditStage as string | null | undefined) ?? null,
+        // Same discipline: mirrors the column default (`false`), and is NOT
+        // coerced with `Boolean(...)` so a caller writing a truthy non-boolean
+        // shows up rather than being laundered into a subsidy count.
+        trialSubsidised: (data.trialSubsidised as boolean | undefined) ?? false,
         createdAt: now,
         updatedAt: now,
       };
@@ -515,9 +527,34 @@ export function createFakeMarketplacePrisma() {
       return { ...row };
     },
     async findMany({ where = {} }: { where?: Record<string, unknown> } = {}) {
+      // `request: { trialSubsidised: true }` is a RELATION filter — resolved
+      // EXPLICITLY here rather than left to matches(), for the same reason
+      // brandTeamMember.findMany resolves its own: a silently-ignored relation
+      // filter would make "the free trial's subsidy total excludes a paying
+      // customer's edits" pass while the join did nothing, which is the single
+      // assertion that whole report rests on. matches() would throw instead of
+      // matching silently, and that throw is what led here.
+      const { request: requestFilter, ...flat } = where as {
+        request?: { trialSubsidised?: boolean };
+      } & Record<string, unknown>;
       const out: FakeEditorEarningRow[] = [];
       for (const row of editorEarnings.values()) {
-        if (matches(row as unknown as Record<string, unknown>, where)) out.push({ ...row });
+        if (!matches(row as unknown as Record<string, unknown>, flat)) continue;
+        if (requestFilter && typeof requestFilter.trialSubsidised === "boolean") {
+          // The FK is @unique and ON DELETE RESTRICT, so an earning ALWAYS has
+          // a request. A missing one is a broken fixture, not a "no match" —
+          // skipping silently would hide it.
+          const req = editRequests.get(row.editRequestId);
+          if (!req) {
+            throw new Error(
+              `fake-marketplace-prisma: EditorEarning ${row.id} references ` +
+                `missing EditRequest ${row.editRequestId} — the FK is RESTRICT, ` +
+                `so this can only be a bad fixture.`,
+            );
+          }
+          if (req.trialSubsidised !== requestFilter.trialSubsidised) continue;
+        }
+        out.push({ ...row });
       }
       return out;
     },
