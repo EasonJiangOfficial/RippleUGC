@@ -46,6 +46,14 @@ vi.mock("@/components/settings/CommunitySettingsSections", () => ({
 vi.mock("@/components/settings/CreatorAccountCard", () => ({
   CreatorAccountCard: () => <div data-testid="creator-account-card" />,
 }));
+// The Discord identity-link card is mounted by the PAGE and is UNGATED — the
+// OAuth callback redirects every authenticated session to /settings?discord=…,
+// so it is deliberately not a facet. Stubbed to a marker like the groups; its
+// own behaviour lives in
+// components/settings/__tests__/DiscordConnectionCard.test.tsx.
+vi.mock("@/components/settings/DiscordConnectionCard", () => ({
+  DiscordConnectionCard: () => <div data-testid="discord-connection-card" />,
+}));
 
 import SettingsPage from "@/app/settings/page";
 
@@ -75,6 +83,8 @@ const managesCommunity = {
   orgType: "COMMUNITY",
 };
 const card = () => !!screen.queryByTestId("creator-account-card");
+/** The Discord card is NOT a facet — it must render once for every session. */
+const discordCards = () => screen.queryAllByTestId("discord-connection-card").length;
 
 describe("/settings facet groups — visibility keys on ownership", () => {
   beforeEach(() => {
@@ -322,5 +332,67 @@ describe("/settings facet groups — isOwner prop (authorization-UX fix, 2026-07
     render(<SettingsPage />);
     expect(isOwnerOf("group-brand")).toBe("true");
     expect(isOwnerOf("group-community")).toBe("false");
+  });
+});
+
+describe("/settings — the Discord identity-link card is NOT a facet", () => {
+  /**
+   * `app/api/oauth/discord/link/callback` requires only a session and lands
+   * EVERY outcome on /settings?discord=<status>. So the card that explains
+   * those statuses has to render for a session shape that has no creator
+   * group at all — a pure brand owner, a VA — or those creators complete a
+   * flow and are told nothing.
+   *
+   * MUTATION-SMOKE (verified red, then restored): gate the mount on
+   * `showCreator` and rows 2/3 below go to 0 → RED.
+   */
+  beforeEach(() => {
+    cleanup();
+    sessionState = { status: "authenticated", data: null };
+  });
+
+  it("1. renders for a pure creator", () => {
+    sessionState = authed({ role: "CREATOR", teamMemberships: [] });
+    render(<SettingsPage />);
+    expect(discordCards()).toBe(1);
+  });
+
+  it("2. renders for a BRAND owner who has NO creator group", () => {
+    sessionState = authed({
+      role: "BRAND",
+      orgType: "BRAND",
+      isCreatorEnabled: false,
+    });
+    render(<SettingsPage />);
+    expect(groups().creator).toBe(false);
+    expect(discordCards()).toBe(1);
+  });
+
+  it("3. renders for a VA staff seat (confined, but still a linkable account)", () => {
+    sessionState = authed({
+      role: "CREATOR",
+      isCreatorEnabled: true,
+      teamMemberships: [vaOfCommunity],
+    });
+    render(<SettingsPage />);
+    expect(groups().community).toBe(false);
+    expect(discordCards()).toBe(1);
+  });
+
+  it("4. renders EXACTLY ONCE on a dual account (never twice)", () => {
+    sessionState = authed({
+      role: "CREATOR",
+      isCreatorEnabled: true,
+      teamMemberships: [ownsBrand, ownsCommunity],
+    });
+    render(<SettingsPage />);
+    expect(groups()).toEqual({ creator: true, brand: true, community: true });
+    expect(discordCards()).toBe(1);
+  });
+
+  it("5. does NOT render while the session is loading", () => {
+    sessionState = { status: "loading", data: null };
+    render(<SettingsPage />);
+    expect(discordCards()).toBe(0);
   });
 });

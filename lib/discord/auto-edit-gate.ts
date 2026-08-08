@@ -57,8 +57,15 @@ export interface AutoEditGateResult {
   readonly userActionable: boolean;
 }
 
-/** The path a creator visits to link their Discord account (identify-only). */
-export const DISCORD_LINK_PATH = "/api/oauth/discord/link";
+/**
+ * The path a creator visits to link their Discord account (identify-only).
+ *
+ * Re-exported from the CLIENT-SAFE `./link-status` rather than declared here:
+ * this module reaches prisma through `./membership`, so a React component that
+ * needed the path would drag the database client into the browser bundle. One
+ * literal, two importers, no drift.
+ */
+export { DISCORD_LINK_START_PATH as DISCORD_LINK_PATH } from "./link-status";
 
 /**
  * Copy per outcome. Written to be true in every case — none of these blame the

@@ -49,6 +49,13 @@ vi.mock("@/components/settings/CommunitySettingsSections", () => ({
 vi.mock("@/components/settings/CreatorAccountCard", () => ({
   CreatorAccountCard: () => <div data-testid="creator-account-card" />,
 }));
+// The Discord link card is mounted by the PAGE, ungated, so it is mocked to a
+// marker like the facet groups. Its own behaviour (the nine callback statuses,
+// linked state, disconnect) is covered in
+// components/settings/__tests__/DiscordConnectionCard.test.tsx.
+vi.mock("@/components/settings/DiscordConnectionCard", () => ({
+  DiscordConnectionCard: () => <div data-testid="discord-connection-card" />,
+}));
 
 import SettingsPage from "@/app/settings/page";
 
@@ -77,6 +84,11 @@ function visibleGroups() {
     brand: screen.queryByTestId("brand-group") !== null,
     community: screen.queryByTestId("community-group") !== null,
   };
+}
+
+/** How many Discord cards the page rendered. Exactly one, or it is a bug. */
+function discordCardCount() {
+  return screen.queryAllByTestId("discord-connection-card").length;
 }
 
 beforeEach(() => {
@@ -259,5 +271,61 @@ describe("unified settings — order, growth, and loading", () => {
       brand: false,
       community: false,
     });
+  });
+});
+
+describe("unified settings — the Discord link card (the callback's landing pad)", () => {
+  /**
+   * app/api/oauth/discord/link/callback redirects to /settings?discord=<status>
+   * on ALL NINE of its outcomes, and requires only a session — not a creator
+   * facet. So the card that explains those statuses must be mounted for EVERY
+   * authenticated session shape, and exactly once (a second mount would be the
+   * duplicate-heading bug this repo has shipped before).
+   *
+   * MUTATION-SMOKE anchors (verified red, then restored):
+   *   (a) move <DiscordConnectionCard /> inside `showCreator && …` → the pure
+   *       brand-owner and community-leader rows go to 0 → RED.
+   *   (b) mount it a second time inside a facet group → the dual-account rows
+   *       go to 2 → RED.
+   */
+  const EVERY_SESSION_SHAPE: [string, SessionUserShape][] = [
+    ["pure creator", { role: "CREATOR", isCreatorEnabled: false, teamMemberships: [] }],
+    ["brand owner, not creator-enabled", { role: "BRAND", orgType: "BRAND", isCreatorEnabled: false }],
+    ["community leader, not enabled", { role: "BRAND", orgType: "COMMUNITY", isCreatorEnabled: false }],
+    ["creator-enabled brand owner", { role: "BRAND", orgType: "BRAND", isCreatorEnabled: true }],
+    ["creator-enabled community leader", { role: "BRAND", orgType: "COMMUNITY", isCreatorEnabled: true }],
+    [
+      "manager of a brand org",
+      { role: "CREATOR", isCreatorEnabled: false, teamMemberships: [{ role: "MANAGER", orgType: "BRAND" }] },
+    ],
+    [
+      "flagged VA on a brand org",
+      { role: "CREATOR", isCreatorEnabled: true, teamMemberships: [{ role: "VA", orgType: "BRAND" }] },
+    ],
+  ];
+
+  for (const [label, user] of EVERY_SESSION_SHAPE) {
+    it(`renders EXACTLY ONE Discord card for: ${label}`, () => {
+      stubSession(user);
+      render(<SettingsPage />);
+      expect(discordCardCount()).toBe(1);
+    });
+  }
+
+  it("renders NO Discord card while the session is still loading", () => {
+    // The loading branch returns early — nothing but the ripple loader.
+    stubSession(undefined, "loading");
+    render(<SettingsPage />);
+    expect(discordCardCount()).toBe(0);
+  });
+
+  it("sits ABOVE the creator group, so a post-redirect status needs no scrolling", () => {
+    stubSession({ role: "CREATOR", isCreatorEnabled: false, teamMemberships: [] });
+    render(<SettingsPage />);
+    const markers = screen.getAllByTestId(/discord-connection-card|creator-group/);
+    expect(markers.map((m) => m.getAttribute("data-testid"))).toEqual([
+      "discord-connection-card",
+      "creator-group",
+    ]);
   });
 });
