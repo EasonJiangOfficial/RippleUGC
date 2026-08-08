@@ -954,7 +954,26 @@ export async function enqueueVideoMirror(
 
     const timedOut = new Promise<boolean>((resolve) => {
       const timer = setTimeout(
-        () => resolve(false),
+        () => {
+          // THE SILENT DROP. Until this log existed, losing this race left NO
+          // trace anywhere. `.add()` only REJECTS when Redis actively refuses;
+          // the producer connection deliberately leaves ioredis's offline queue
+          // enabled and sets no `maxRetriesPerRequest` (lib/redis-connection.ts),
+          // so an UNREACHABLE Redis leaves `add()` PENDING rather than
+          // rejecting. The `.catch` above therefore never fires, this timer
+          // wins, and the caller receives a bare `false` that the play route
+          // does not inspect — while the user is told "preparing" and polls for
+          // 58 s against a job that was never queued. That failure mode is
+          // invisible in the logs AND in the DB (no `videoMirrorAttemptedAt` is
+          // stamped, because no worker ever saw a job), which is precisely the
+          // shape of "N mirrored rows and zero mirror attempts in 7 days, with
+          // nothing anywhere to look at". Warn, never throw: playback is the
+          // product, the mirror is a side-effect.
+          console.warn(
+            `[video-mirror] enqueue NOT CONFIRMED within ${VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS}ms for ${data.source}/${data.videoId} — Redis unreachable or saturated; playback will report "preparing" but no worker may ever see this job`,
+          );
+          resolve(false);
+        },
         VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS,
       );
       // Don't hold the process (or a serverless invocation) open on this timer
@@ -1088,7 +1107,15 @@ export async function enqueueVideoMirrorWarm(
 
     const timedOut = new Promise<boolean>((resolve) => {
       const timer = setTimeout(
-        () => resolve(false),
+        () => {
+          // Same silent drop as the live queue above, same reasoning — a warm
+          // job that Redis never confirmed is the one that leaves a row
+          // unmirrored with nothing in the logs to explain why.
+          console.warn(
+            `[video-mirror-warm] enqueue NOT CONFIRMED within ${VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS}ms for ${data.source}/${data.videoId} — Redis unreachable or saturated; this row may never be mirrored`,
+          );
+          resolve(false);
+        },
         VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS,
       );
       if (typeof timer === "object" && typeof timer.unref === "function") {
