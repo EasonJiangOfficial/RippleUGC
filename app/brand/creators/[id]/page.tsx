@@ -36,7 +36,8 @@ import type {
 import { BrandMatchingLibrary } from "@/components/brand/BrandVideoMatchingSection";
 import { CreatorPayoutInfoCard } from "@/components/brand/CreatorPayoutInfoCard";
 import { CreatorPaymentCustomizeCard } from "@/components/brand/CreatorPaymentCustomizeCard";
-import { CreatorWeeklyGoalEditor } from "@/components/community/CreatorWeeklyGoalEditor";
+import { CreatorMemberOpsCard } from "@/components/community/CreatorMemberOpsCard";
+import { ViewProfileButton } from "@/components/marketplace/ViewProfileButton";
 import { useToast } from "@/lib/toast-context";
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import { ProgressLogTimeline } from "@/components/org/ProgressLogTimeline";
@@ -53,6 +54,7 @@ interface CreatorDetail {
   totalPaid: number;
   platforms: string[];
   connectedAccountCount: number;
+  publicProfileUrl: string | null;
   /** Connected social accounts (platform + handle) for clickable profile links.
    *  `profileUrl` is server-resolved (YouTube channel id / TikTok permalink
    *  handle) since the bare username 404s for YT/TikTok. */
@@ -272,9 +274,17 @@ export default function BrandCreatorDetailPage({
 
   const { creator } = data;
 
+  // Stat strip. Per-SURFACE accent differences are sanctioned (owner, quoted in
+  // __tests__/components/DashboardWidgetParity.component.test.tsx: "The only
+  // difference should be the colors"), but this strip had no per-surface accent
+  // — it had a different arbitrary hue per STAT (views cyan, videos violet)
+  // that the community twin renders blue, and that this page's OWN onboarding
+  // mock (app/onboarding/brand/page.tsx) also renders blue. So the semantic is:
+  // count/metric stats take the blue metric hue on BOTH sides; only the
+  // money stat keeps its own (emerald) hue, because money means something.
   const stats = [
-    { label: "Total Views", value: formatNumber(creator.totalViews), icon: Eye, color: "text-cyan-500" },
-    { label: "Total Videos", value: formatNumber(creator.videoCount), icon: Video, color: "text-violet-500" },
+    { label: "Total Views", value: formatNumber(creator.totalViews), icon: Eye, color: "text-blue-500" },
+    { label: "Total Videos", value: formatNumber(creator.videoCount), icon: Video, color: "text-blue-500" },
     { label: "Total Paid", value: formatMoney(creator.totalPaid), icon: DollarSign, color: "text-emerald-500" },
     { label: "Platforms", value: String(creator.platforms.length), icon: Share2, color: "text-blue-500" },
   ];
@@ -303,7 +313,7 @@ export default function BrandCreatorDetailPage({
                 className="h-16 w-16 rounded-full object-cover border border-themed"
               />
             ) : (
-              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-blue-600/15 border border-themed text-lg font-bold text-themed">
+              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--color-primary)]/15 border border-themed text-lg font-bold text-themed">
                 {initials(creator.name, creator.email)}
               </div>
             )}
@@ -323,11 +333,17 @@ export default function BrandCreatorDetailPage({
 
           {/* Connected accounts block — one glyph per connected platform.
               Rendered from the payload's platforms array (exhaustive), so a
-              YouTube or Facebook account shows up exactly like IG/TikTok. */}
-          <div className="flex items-center gap-2">
-            {creator.platforms.map((p) => (
-              <PlatformGlyph key={p} platform={p} className="h-5 w-5" />
-            ))}
+              YouTube or Facebook account shows up exactly like IG/TikTok.
+              Laid out exactly like the community twin: the public-profile link
+              sits beside the glyph row. */}
+          <div className="flex items-center gap-3">
+            {/* Public marketplace profile link (when listed). */}
+            <ViewProfileButton href={creator.publicProfileUrl} />
+            <div className="flex items-center gap-2">
+              {creator.platforms.map((p) => (
+                <PlatformGlyph key={p} platform={p} className="h-5 w-5" />
+              ))}
+            </div>
           </div>
         </div>
 
@@ -371,6 +387,65 @@ export default function BrandCreatorDetailPage({
         )}
       </GlassCard>
 
+      {/* Compact Stat Strip.
+          SECTION ORDER IS SHARED WITH THE COMMUNITY TWIN
+          (app/community/creators/[id]/page.tsx): header → stat strip →
+          member-ops → progress log → this side's EXCLUSIVE cards → chart band
+          → top videos/latest posts. The strip used to sit way down the page
+          here (below the Videos library) while community put it directly under
+          the header, so the same two pages read in a different order. */}
+      <div className="surface-card p-0 overflow-hidden">
+        <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-[var(--glass-border)]">
+          {stats.map((stat, i) => {
+            const Icon = stat.icon;
+            return (
+              <motion.div
+                key={stat.label}
+                className="flex items-center gap-3 p-4"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ delay: i * 0.04 }}
+              >
+                <Icon className={`h-4 w-4 shrink-0 ${stat.color}`} />
+                <div className="min-w-0">
+                  <p className="text-xs text-themed-dim truncate">{stat.label}</p>
+                  <p className="text-lg font-semibold text-themed tabular-nums">
+                    {stat.value}
+                  </p>
+                </div>
+              </motion.div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Roadmap / to-dos / weekly goals / notes — one tabbed card, the SAME
+          one the community twin mounts. This page used to render only the bare
+          CreatorWeeklyGoalEditor (one of the four tabs) with no `embedded`
+          prop, so a brand leader got a stray standalone "Weekly goals" header
+          and had no access to roadmap progress, per-member to-dos or notes at
+          all — even though /brand/roadmap already lets them BUILD a roadmap.
+          Each tab reads this org's own route family under requireBrandSession.
+          `readOnly` comes from the same View-as hook the progress log below
+          already uses: under impersonation the middleware 403s every mutation
+          these panes fire, so their controls must not render at all. */}
+      <CreatorMemberOpsCard
+        memberId={creatorId}
+        apiPrefix="/api/brand/creators"
+        orgLabel="brand"
+        readOnly={readOnly}
+      />
+
+      {/* Daily progress log — the creator's own dated check-ins, plus any
+          leader notes added alongside them. */}
+      <ProgressLogTimeline orgKind="brand" creatorId={creatorId} readOnly={readOnly} />
+
+      {/* ── BRAND-EXCLUSIVE cards ────────────────────────────────────────────
+          Money (payout info, payment customise) and the matching library stay
+          brand-only, and sit in the SAME slot the community twin gives its own
+          exclusive card (Brands & Campaigns): after the progress log, before
+          the chart band. */}
+
       {/* Payout Info */}
       <CreatorPayoutInfoCard creatorId={creatorId} />
 
@@ -380,12 +455,6 @@ export default function BrandCreatorDetailPage({
 
       {/* Daily Discord digest — relocated to the Alerts page's per-creator
           list (owner decision 2026-07-16); CreatorDigestToggleCard removed. */}
-
-      <CreatorWeeklyGoalEditor memberId={creatorId} apiPrefix="/api/brand/creators" orgLabel="brand" />
-
-      {/* Daily progress log — the creator's own dated check-ins, plus any
-          leader notes added alongside them. */}
-      <ProgressLogTimeline orgKind="brand" creatorId={creatorId} readOnly={readOnly} />
 
       {/* Videos — the matching library IS the whole surface (owner: "the
           matching library should just be that"; the old per-video ledger
@@ -416,32 +485,6 @@ export default function BrandCreatorDetailPage({
           onChanged={() => setMatchVersion((v) => v + 1)}
         />
       </GlassCard>
-
-      {/* Compact Stat Strip */}
-      <div className="surface-card p-0 overflow-hidden">
-        <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-[var(--glass-border)]">
-          {stats.map((stat, i) => {
-            const Icon = stat.icon;
-            return (
-              <motion.div
-                key={stat.label}
-                className="flex items-center gap-3 p-4"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ delay: i * 0.04 }}
-              >
-                <Icon className={`h-4 w-4 shrink-0 ${stat.color}`} />
-                <div className="min-w-0">
-                  <p className="text-xs text-themed-dim truncate">{stat.label}</p>
-                  <p className="text-lg font-semibold text-themed tabular-nums">
-                    {stat.value}
-                  </p>
-                </div>
-              </motion.div>
-            );
-          })}
-        </div>
-      </div>
 
       {/* Compact chart band — shared ChartCard/Donut primitives (dashboard kit)
           instead of three stacked full-width GlassCard charts. */}

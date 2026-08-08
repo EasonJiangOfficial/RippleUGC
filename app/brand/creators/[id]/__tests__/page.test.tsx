@@ -27,6 +27,8 @@ import { render, screen, fireEvent, waitFor, within } from "@testing-library/rea
 const state = vi.hoisted(() => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
   cadenceMounts: { count: 0 },
+  // Mutable so a case can put the page into a read-only "View as" session.
+  impersonation: { readOnly: false },
 }));
 
 // framer-motion → plain elements. The passthrough is CACHED per tag — a new
@@ -92,7 +94,22 @@ vi.mock("@/lib/toast-context", () => ({
 }));
 
 vi.mock("@/components/ImpersonationBanner", () => ({
-  useImpersonation: () => ({ readOnly: false, viewingName: null }),
+  useImpersonation: () => ({
+    readOnly: state.impersonation.readOnly,
+    viewingName: null,
+  }),
+}));
+
+// The tabbed member-ops card self-fetches four route families and has its own
+// suites — stub it, but ECHO the props this page is responsible for wiring.
+const memberOpsProps = vi.hoisted(
+  () => ({ current: null as Record<string, unknown> | null }),
+);
+vi.mock("@/components/community/CreatorMemberOpsCard", () => ({
+  CreatorMemberOpsCard: (props: Record<string, unknown>) => {
+    memberOpsProps.current = props;
+    return null;
+  },
 }));
 
 // Heavy, separately-tested children → stubs. The cadence stub counts mounts
@@ -284,8 +301,10 @@ function detailGetCount(calls: { url: string; method: string }[]) {
 beforeEach(() => {
   vi.clearAllMocks();
   state.cadenceMounts.count = 0;
+  state.impersonation.readOnly = false;
   topVideosProps.current = null;
   latestPostsProps.current = null;
+  memberOpsProps.current = null;
 });
 
 describe("BrandCreatorDetailPage — connected accounts block", () => {
@@ -368,6 +387,29 @@ describe("BrandCreatorDetailPage — Latest posts block (owner: recent posts alo
     ) => string;
     expect(tvHeal("db-heal-1")).toBe("/api/brand/posts/db-heal-1/thumbnail");
     expect(lpHeal("db-heal-1")).toBe("/api/brand/posts/db-heal-1/thumbnail");
+  });
+});
+
+describe("BrandCreatorDetailPage — View-as threads readOnly into the member-ops card", () => {
+  // The card mounts To-dos / Weekly goals / Notes, all of which POST/PATCH/
+  // DELETE. Under impersonation the middleware 403s every one of them, so the
+  // page must hand the card the SAME readOnly flag it already hands the
+  // progress log — the community twin does the identical thing.
+  it("passes readOnly=true during a read-only View-as session", async () => {
+    state.impersonation.readOnly = true;
+    installFetch();
+    renderPage();
+    expect(await screen.findByText("12.0K")).toBeInTheDocument();
+    expect(memberOpsProps.current?.readOnly).toBe(true);
+  });
+
+  it("passes readOnly=false in a normal leader session (the guard can fail)", async () => {
+    installFetch();
+    renderPage();
+    expect(await screen.findByText("12.0K")).toBeInTheDocument();
+    expect(memberOpsProps.current?.readOnly).toBe(false);
+    // Still this org's own route family, not the community twin's.
+    expect(memberOpsProps.current?.apiPrefix).toBe("/api/brand/creators");
   });
 });
 
