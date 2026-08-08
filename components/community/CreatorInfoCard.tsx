@@ -12,8 +12,14 @@
  * per-creator list (owner decision 2026-07-16, see
  * components/alerts/AlertsDigestCreatorList.tsx). The PATCH payload below no
  * longer sends `discordDigestEnabled` — the API contract stays backward
- * compatible (that field is `.optional()` on the info route's schema, so
- * omitting it is a no-op, not a breaking change).
+ * compatible: the info route no longer accepts that field AT ALL (it moved to
+ * the dedicated `${apiPrefix}/[id]/digest` endpoint), and zod strips unknown
+ * keys, so a stale client that still sent it would get a harmless no-op.
+ *
+ * `readOnly` (read-only "View as") renders the stored values as STATIC text —
+ * every control here is a write path and the impersonation middleware 403s the
+ * PATCH, so showing an enabled Save button would only mislead. Same prop name
+ * and treatment as CreatorTracker / ProgressLogTimeline on the same pages.
  */
 import { useEffect, useState } from "react";
 import { IdCard, Sparkles, Check } from "lucide-react";
@@ -41,14 +47,25 @@ const inputCls =
   "w-full rounded-lg border border-themed surface-secondary px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:border-[var(--color-primary)] focus:outline-none";
 const labelCls = "block text-xs font-medium text-themed-muted mb-1";
 
+/** The weekly-meeting slot as one static line (read-only "View as"). */
+function meetingSummary(day: string, time: string): string {
+  const dayLabel = day === "" ? null : (DAYS[Number(day)] ?? null);
+  if (!dayLabel && !time) return "—";
+  if (!dayLabel) return time;
+  return time ? `${dayLabel} at ${time}` : dayLabel;
+}
+
 export function CreatorInfoCard({
   memberId,
   apiPrefix,
+  /** Read-only "View as": render the stored values as STATIC text. */
+  readOnly = false,
   /** When true (tab pane): skip GlassCard shell + title header. */
   embedded = false,
 }: {
   memberId: string;
   apiPrefix: MemberOpsApiPrefix;
+  readOnly?: boolean;
   embedded?: boolean;
 }) {
   const [loaded, setLoaded] = useState(false);
@@ -137,87 +154,116 @@ export function CreatorInfoCard({
             </p>
           </div>
 
-          <div>
-            <label className={labelCls} htmlFor="ci-phone">
-              Phone
-            </label>
-            <input
-              id="ci-phone"
-              type="tel"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="(555) 123-4567"
-              className={inputCls}
-            />
-          </div>
+          {readOnly ? (
+            <>
+              {/* Read-only "View as": the SAME fields as static text. Every
+                  control below is a write path (the PATCH is 403'd by the
+                  impersonation middleware), so none of them are rendered —
+                  same treatment CreatorTracker gives its own cells. */}
+              <div>
+                <span className={labelCls}>Phone</span>
+                <p className="text-sm text-themed-muted">{phone || "—"}</p>
+              </div>
 
-          <div>
-            <span className={labelCls}>Weekly meeting</span>
-            <div className="flex gap-2">
-              <select
-                aria-label="Meeting day of week"
-                value={day}
-                onChange={(e) => setDay(e.target.value)}
-                className={inputCls}
-              >
-                <option value="">No set day</option>
-                {DAYS.map((d, i) => (
-                  <option key={i} value={String(i)}>
-                    {d}
-                  </option>
-                ))}
-              </select>
-              <input
-                aria-label="Meeting time"
-                type="time"
-                value={time}
-                onChange={(e) => setTime(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-          </div>
+              <div>
+                <span className={labelCls}>Weekly meeting</span>
+                <p className="text-sm text-themed-muted">
+                  {meetingSummary(day, time)}
+                </p>
+              </div>
 
-          <div>
-            <div className="mb-1 flex items-center justify-between">
-              <label className={labelCls} htmlFor="ci-portfolio">
-                Portfolio link
-              </label>
-              {suggestedUrl && suggestedUrl !== portfolioUrl && (
+              <div>
+                <span className={labelCls}>Portfolio link</span>
+                <p className="text-sm text-themed-muted break-all">
+                  {portfolioUrl || "—"}
+                </p>
+              </div>
+            </>
+          ) : (
+            <>
+              <div>
+                <label className={labelCls} htmlFor="ci-phone">
+                  Phone
+                </label>
+                <input
+                  id="ci-phone"
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="(555) 123-4567"
+                  className={inputCls}
+                />
+              </div>
+
+              <div>
+                <span className={labelCls}>Weekly meeting</span>
+                <div className="flex gap-2">
+                  <select
+                    aria-label="Meeting day of week"
+                    value={day}
+                    onChange={(e) => setDay(e.target.value)}
+                    className={inputCls}
+                  >
+                    <option value="">No set day</option>
+                    {DAYS.map((d, i) => (
+                      <option key={i} value={String(i)}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    aria-label="Meeting time"
+                    type="time"
+                    value={time}
+                    onChange={(e) => setTime(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className={labelCls} htmlFor="ci-portfolio">
+                    Portfolio link
+                  </label>
+                  {suggestedUrl && suggestedUrl !== portfolioUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setPortfolioUrl(suggestedUrl)}
+                      className="flex items-center gap-1 text-xs font-medium text-[var(--color-primary)] hover:underline"
+                    >
+                      <Sparkles className="h-3 w-3" /> Auto-fill from Ripple
+                    </button>
+                  )}
+                </div>
+                <input
+                  id="ci-portfolio"
+                  type="url"
+                  value={portfolioUrl}
+                  onChange={(e) => setPortfolioUrl(e.target.value)}
+                  placeholder="https://…"
+                  className={inputCls}
+                />
+              </div>
+
+              <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => setPortfolioUrl(suggestedUrl)}
-                  className="flex items-center gap-1 text-xs font-medium text-[var(--color-primary)] hover:underline"
+                  onClick={save}
+                  disabled={busy}
+                  className="rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-[var(--color-primary-foreground)] hover:opacity-90 disabled:opacity-50"
                 >
-                  <Sparkles className="h-3 w-3" /> Auto-fill from Ripple
+                  {busy ? "Saving…" : "Save"}
                 </button>
-              )}
-            </div>
-            <input
-              id="ci-portfolio"
-              type="url"
-              value={portfolioUrl}
-              onChange={(e) => setPortfolioUrl(e.target.value)}
-              placeholder="https://…"
-              className={inputCls}
-            />
-          </div>
-
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={save}
-              disabled={busy}
-              className="rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-[var(--color-primary-foreground)] hover:opacity-90 disabled:opacity-50"
-            >
-              {busy ? "Saving…" : "Save"}
-            </button>
-            {saved && (
-              <span className="flex items-center gap-1 text-sm text-emerald-500">
-                <Check className="h-4 w-4" /> Saved
-              </span>
-            )}
-            {err && <span className="text-sm text-red-500">{err}</span>}
-          </div>
+                {saved && (
+                  <span className="flex items-center gap-1 text-sm text-emerald-500">
+                    <Check className="h-4 w-4" /> Saved
+                  </span>
+                )}
+                {err && <span className="text-sm text-red-500">{err}</span>}
+              </div>
+            </>
+          )}
         </div>
       )}
     </>

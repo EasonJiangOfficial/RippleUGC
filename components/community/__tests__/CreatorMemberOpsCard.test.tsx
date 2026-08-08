@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 /**
  * CreatorMemberOpsCard — tabbed shell for the leader creator-detail ops cards.
- * Verifies tab chrome switches panes, and that the org `apiPrefix`/`orgLabel`
- * are threaded to EVERY pane.
+ * Verifies tab chrome switches panes, that the org `apiPrefix`/`orgLabel` are
+ * threaded to EVERY pane, and that read-only "View as" reaches every pane that
+ * can mutate.
  *
  * The prefix threading is the load-bearing part: this card is mounted by BOTH
  * leader creator-detail pages (community + brand), and each pane fetches
@@ -24,6 +25,7 @@ function paneStub(testid: string) {
       data-org-label={String(props.orgLabel ?? "")}
       data-embedded={String(props.embedded ?? "")}
       data-member-id={String(props.memberId ?? "")}
+      data-read-only={String(props.readOnly ?? "")}
     />
   );
 }
@@ -128,6 +130,53 @@ describe.each(ORGS)("CreatorMemberOpsCard [$orgLabel]", ({ apiPrefix, orgLabel }
       // Every pane is a TAB PANE — the standalone card header must be stripped
       // (the brand page used to show a stray standalone "Weekly goals" header).
       expect(pane.getAttribute("data-embedded")).toBe("true");
+    }
+  });
+
+  // Read-only "View as": the impersonation middleware 403s every non-GET, so
+  // the mutating panes must be told. The roadmap pane is deliberately excluded
+  // — it has no write path at all — which is why the assertion below names the
+  // three mutating panes explicitly instead of "every pane".
+  it("threads readOnly into the three MUTATING panes", async () => {
+    const user = userEvent.setup();
+    render(
+      <CreatorMemberOpsCard
+        memberId="m-1"
+        apiPrefix={apiPrefix}
+        orgLabel={orgLabel}
+        readOnly
+      />,
+    );
+
+    const mutatingPanes: [RegExp, string][] = [
+      [/to-dos/i, "pane-todos"],
+      [/weekly goals/i, "pane-weekly-goals"],
+      [/^notes$/i, "pane-notes"],
+    ];
+    for (const [tabName, testid] of mutatingPanes) {
+      await user.click(screen.getByRole("tab", { name: tabName }));
+      expect(screen.getByTestId(testid).getAttribute("data-read-only")).toBe("true");
+    }
+  });
+
+  it("a normal session passes readOnly=false to those SAME panes (the guard can fail)", async () => {
+    const user = userEvent.setup();
+    render(
+      <CreatorMemberOpsCard
+        memberId="m-1"
+        apiPrefix={apiPrefix}
+        orgLabel={orgLabel}
+      />,
+    );
+
+    const mutatingPanes: [RegExp, string][] = [
+      [/to-dos/i, "pane-todos"],
+      [/weekly goals/i, "pane-weekly-goals"],
+      [/^notes$/i, "pane-notes"],
+    ];
+    for (const [tabName, testid] of mutatingPanes) {
+      await user.click(screen.getByRole("tab", { name: tabName }));
+      expect(screen.getByTestId(testid).getAttribute("data-read-only")).toBe("false");
     }
   });
 

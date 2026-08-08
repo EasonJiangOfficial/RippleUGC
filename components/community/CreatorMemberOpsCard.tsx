@@ -15,6 +15,10 @@
  *
  * APIs: delegated to children (roadmap / todos / weekly-goals / info), each
  * under `${apiPrefix}/[id]/…`.
+ *
+ * `readOnly` (read-only "View as") is threaded into every pane that can
+ * MUTATE — to-dos, weekly goals, notes. The roadmap pane takes no such prop
+ * because it has no write path at all (it only renders the member's progress).
  */
 import { useState } from "react";
 import {
@@ -43,11 +47,21 @@ export function CreatorMemberOpsCard({
   memberId,
   apiPrefix,
   orgLabel,
+  readOnly = false,
 }: {
   memberId: string;
   apiPrefix: MemberOpsApiPrefix;
   /** The word the weekly-goal composer uses for this org ("community"/"brand"). */
   orgLabel: string;
+  /**
+   * Read-only "View as" session: render the panes WITHOUT their mutation
+   * controls. Same prop name/shape as ProgressLogTimeline / CreatorTracker /
+   * MemberStatusPicker, and threaded from BOTH creator-detail pages. The
+   * middleware already 403s every non-GET under the impersonation cookie, so
+   * leaving the controls mounted only offers the leader buttons that cannot
+   * work.
+   */
+  readOnly?: boolean;
 }) {
   const [tab, setTab] = useState<Tab>("roadmap");
 
@@ -86,18 +100,29 @@ export function CreatorMemberOpsCard({
           />
         )}
         {tab === "todos" && (
-          <CreatorTodoEditor memberId={memberId} apiPrefix={apiPrefix} embedded />
+          <CreatorTodoEditor
+            memberId={memberId}
+            apiPrefix={apiPrefix}
+            readOnly={readOnly}
+            embedded
+          />
         )}
         {tab === "weekly-goals" && (
           <CreatorWeeklyGoalEditor
             memberId={memberId}
             apiPrefix={apiPrefix}
             orgLabel={orgLabel}
+            readOnly={readOnly}
             embedded
           />
         )}
         {tab === "notes" && (
-          <CreatorInfoCard memberId={memberId} apiPrefix={apiPrefix} embedded />
+          <CreatorInfoCard
+            memberId={memberId}
+            apiPrefix={apiPrefix}
+            readOnly={readOnly}
+            embedded
+          />
         )}
       </div>
     </GlassCard>

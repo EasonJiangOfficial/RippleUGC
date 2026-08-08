@@ -425,11 +425,15 @@ export default function BrandCreatorDetailPage({
           prop, so a brand leader got a stray standalone "Weekly goals" header
           and had no access to roadmap progress, per-member to-dos or notes at
           all — even though /brand/roadmap already lets them BUILD a roadmap.
-          Each tab reads this org's own route family under requireBrandSession. */}
+          Each tab reads this org's own route family under requireBrandSession.
+          `readOnly` comes from the same View-as hook the progress log below
+          already uses: under impersonation the middleware 403s every mutation
+          these panes fire, so their controls must not render at all. */}
       <CreatorMemberOpsCard
         memberId={creatorId}
         apiPrefix="/api/brand/creators"
         orgLabel="brand"
+        readOnly={readOnly}
       />
 
       {/* Daily progress log — the creator's own dated check-ins, plus any

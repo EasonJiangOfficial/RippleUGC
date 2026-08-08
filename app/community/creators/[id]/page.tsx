@@ -409,11 +409,15 @@ export default function CommunityCreatorDetailPage({
       </div>
 
       {/* Roadmap / to-dos / weekly goals / notes — one tabbed card. The brand
-          twin mounts the SAME card with its own apiPrefix. */}
+          twin mounts the SAME card with its own apiPrefix. `readOnly` comes
+          from the same View-as hook the progress log below already uses: under
+          impersonation the middleware 403s every mutation these panes fire, so
+          their controls must not render at all. */}
       <CreatorMemberOpsCard
         memberId={creatorId}
         apiPrefix="/api/community/creators"
         orgLabel="community"
+        readOnly={readOnly}
       />
 
       {/* Daily progress log — the member's own dated check-ins, plus any
