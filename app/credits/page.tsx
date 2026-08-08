@@ -153,8 +153,8 @@ export default function CreditsPage() {
         </Link>
         <h1 className="mt-3 text-2xl font-semibold text-themed">Buy credits</h1>
         <p className="mt-1 text-body-sm text-themed-muted">
-          Credits pay for posting and editing. Auto-warmup is included in every
-          post — it never costs extra.
+          Credits cover auto-warmup and posting — 1 credit is one post plus its
+          warmup across every platform you post to. Editing is 4 credits.
         </p>
       </div>
 
