@@ -31,6 +31,9 @@ import type {
   KpiDelta,
   MomentumRow,
 } from "@/lib/community/dashboard-types";
+// The single compact-number implementation (pure module, no client boundary —
+// see the re-export below).
+import { fmtCompact } from "@/components/leaderboard/format";
 
 // ───────────────────────────── palette ──────────────────────────────────
 //
@@ -97,15 +100,17 @@ export function seqColor(i: number): string {
 
 // ──────────────────────────── formatters ────────────────────────────────
 
-/** Compact integer formatter (12345 → "12.3K"). */
-export function fmtCompact(n: number): string {
-  const v = Number(n ?? 0);
-  if (!Number.isFinite(v)) return "0";
-  const abs = Math.abs(v);
-  if (abs >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
-  if (abs >= 1_000) return `${(v / 1_000).toFixed(1)}K`;
-  return String(Math.round(v));
-}
+/**
+ * Compact integer formatter (12345 → "12.3K").
+ *
+ * ONE implementation, re-exported: this module had a byte-identical copy of
+ * components/leaderboard/format.ts's `fmtCompact`, and the community creators
+ * roster carried a THIRD (a local `formatNumber`). Every existing
+ * `import { fmtCompact } from ".../chart-kit"` keeps working; surfaces that
+ * only need the number formatter (and not this client/recharts module) import
+ * the pure one directly.
+ */
+export { fmtCompact };
 
 /** Whole-dollar currency ($1,234). */
 export function fmtCurrency(n: number): string {

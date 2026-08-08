@@ -59,8 +59,23 @@ vi.mock("@/components/ImpersonationBanner", () => ({
   useImpersonation: () => ({ readOnly: readOnly.value }),
 }));
 
-vi.mock("@/components/community/CommunityInviteCard", () => ({
-  CommunityInviteCard: () => <div data-testid="invite-card" />,
+// The shared invite card (components/org/OrgInviteCreatorsCard) — the SAME
+// component /brand/creators renders. A marker that also reports a code up the
+// way the real card does: the empty-state "Copy Invite Code" CTA reads it.
+vi.mock("@/components/org/OrgInviteCreatorsCard", () => ({
+  OrgInviteCreatorsCard: ({
+    orgKind,
+    onCodeChange,
+  }: {
+    orgKind: string;
+    onCodeChange?: (code: string | null) => void;
+  }) => {
+    const React = require("react");
+    React.useEffect(() => {
+      onCodeChange?.("CODE1234");
+    }, [onCodeChange]);
+    return <div data-testid="invite-card">{orgKind}</div>;
+  },
 }));
 
 vi.mock("@/components/brand/RemoveCreatorDialog", () => ({
@@ -69,24 +84,27 @@ vi.mock("@/components/brand/RemoveCreatorDialog", () => ({
 
 import CommunityCreatorsPage from "@/app/community/creators/page";
 
+/** A row in the SHARED roster contract (lib/org/roster-row.ts). */
 function creatorRow(over: Record<string, unknown> = {}) {
   return {
+    id: "c1",
     creatorId: "c1",
     name: "Alice",
+    email: null,
     image: null,
+    username: null,
     totalViews: 1000,
     videoCount: 3,
-    brandCount: 1,
-    brands: ["Acme"],
-    campaigns: ["Launch"],
-    campaignCount: 1,
     platforms: ["tiktok"],
     connectedAccountCount: 1,
     about: { headline: null, bio: null },
     accounts: [],
     portfolioUrl: null,
+    publicProfileUrl: null,
     deals: [],
+    joinedAt: "2024-01-01T00:00:00.000Z",
     status: null,
+    latestEntry: null,
     ...over,
   };
 }
