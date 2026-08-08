@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, statSync } from "fs";
 import { join } from "path";
 import tailwindConfig from "../../tailwind.config";
+import defaultTheme from "tailwindcss/defaultTheme";
 import { cn, FONT_SIZE_UTILITIES } from "@/lib/utils";
 import { stripComments } from "./strip-comments";
 
@@ -380,5 +381,285 @@ describe("cn() must not silently delete a font-size token", () => {
     expect(cn("text-themed-muted", "text-[var(--link)]")).toBe(
       "text-[var(--link)]",
     );
+  });
+});
+
+
+/* ────────────────────────────────────────────────────────────────────────────
+ * A CONTROL PRIMITIVE IS NEVER SET ABOVE `text-control`
+ *
+ * THE GAP THIS CLOSES. Everything above policies CAPS. Nothing policed SIZE —
+ * and the largest typography defect in the tree was a size, not a case:
+ *
+ *     // components/ui/Button.tsx, before this lane
+ *     const sizes = {
+ *       sm: "h-9 px-4 text-sm",     // 14px — BODY size, on 260 call sites
+ *       md: "h-11 px-6 text-base",  // 16px — above body
+ *       lg: "h-14 px-8 text-lg",    // 18px — HEADING-3 size, on a control
+ *     };
+ *
+ * The shared button primitive bypassed the semantic scale entirely, so every
+ * button in the app rendered its label at or above the size of the content it
+ * acts on. The owner read that as "I dont like the sizing on desktop compared
+ * to the title and subtitle" (2026-08-08) — the button was competing with the
+ * heading because typographically it WAS one.
+ *
+ * Two things made it invisible to a guard:
+ *   1. it is a SIZE, and the caps detector only looks for `uppercase`;
+ *   2. it lives in a SIZE MAP — a bare object literal that never appears
+ *      inside a JSX tag — so the tag-based detector above cannot see it
+ *      either. `enclosingDeclName` returns `sizes`, which reads as no kind of
+ *      control. A size/variant map is the single highest-leverage class string
+ *      a primitive owns, and it was the one shape nothing could see.
+ *
+ * SCOPE. The PRIMITIVE LAYER (`components/ui` + `components/shadcn`), walked
+ * from the tree, never listed. Tree-wide the same detector reports 392 hits in
+ * 177 app files — real, but page-level debt that no single lane can land. The
+ * primitives are the chokepoint: fix `Button` and 330 call sites move.
+ *
+ * The token set is DERIVED, not typed out: every step of this project's scale
+ * whose px exceeds `control`, plus every step of Tailwind's own default scale
+ * that does (imported from `tailwindcss/defaultTheme`, so a Tailwind upgrade
+ * cannot silently widen the hole). `text-xs` is 12px — the same size as
+ * `control` — so it is not "oversized" and is not flagged here.
+ */
+
+const PRIMITIVE_ROOTS = ["components/ui", "components/shadcn"];
+
+/**
+ * Files that still set a control above `control` size, each with the reason it
+ * is still here. THIS LIST MUST ONLY EVER SHRINK — the ratchet test below
+ * fails when an entry stops offending, which forces the entry to be deleted.
+ */
+const OVERSIZED_CONTROL_ALLOWLIST = new Map<string, string>([
+  [
+    "components/ui/DateTimePicker.tsx",
+    "Never migrated to the V2 language at all — still on rounded-lg/text-xs " +
+      "raw Tailwind throughout. Its AM/PM toggles and Done button are 14px " +
+      "controls; its h-12 trigger renders a VALUE (the chosen date), which is " +
+      "field content, not a control label. Restyling it is its own lane.",
+  ],
+  [
+    "components/shadcn/button.tsx",
+    "Vendored shadcn. Reachable ONLY from /design-lab, the review harness " +
+      "(the app's button is components/ui/Button). Its `text-sm` base is " +
+      "upstream's, and rewriting vendored files is how the next `npx shadcn " +
+      "add` silently reverts a fix.",
+  ],
+  [
+    "components/shadcn/toggle.tsx",
+    "Vendored shadcn, same as button.tsx — `toggleVariants` feeds toggle-group " +
+      "and both are only imported by /design-lab.",
+  ],
+]);
+
+/** px of a fontSize value, including the `clamp(56px, 9vw, 104px)` shape. */
+function pxOfSize(value: string): number {
+  return parseFloat(value.replace(/^[^0-9.]*/, ""));
+}
+
+const PROJECT_SCALE = tailwindConfig.theme?.extend?.fontSize as Record<
+  string,
+  [string, Record<string, string>]
+>;
+const CONTROL_PX = pxOfSize(PROJECT_SCALE.control[0]);
+
+const OVERSIZED_TOKENS = [
+  ...Object.entries(PROJECT_SCALE)
+    .filter(([, v]) => pxOfSize(v[0]) > CONTROL_PX)
+    .map(([k]) => k),
+  ...Object.entries(defaultTheme.fontSize as Record<string, [string, unknown]>)
+    .filter(([, v]) => pxOfSize(Array.isArray(v) ? v[0] : (v as string)) * 16 > CONTROL_PX)
+    .map(([k]) => k),
+]
+  // Longest first, so `text-body-sm` can never be matched as `text-body`.
+  .sort((a, b) => b.length - a.length);
+
+const OVERSIZED = new RegExp(
+  `\\btext-(${OVERSIZED_TOKENS.join("|")})(?![\\w-])`,
+  "g",
+);
+
+/**
+ * A size/variant MAP in a file that renders a control. `sizes`/`variants`/
+ * `buttonVariants` never sit inside a JSX tag, so `owningTag` returns null for
+ * them and the caps machinery skips them entirely.
+ */
+const SIZE_MAP_DECL_NAME = /size|variant/i;
+const RENDERS_A_BUTTON = /<button[\s>]|<Comp\b/;
+
+export interface SizeHit {
+  file: string;
+  line: number;
+  /** How the string was identified as a control's. */
+  via: "tag" | "size-map";
+  token: string;
+  classes: string;
+}
+
+/** Scan ONE source. Exported so the mutation tests can feed it a literal. */
+export function findOversizedInSource(rel: string, src: string): SizeHit[] {
+  const clean = stripComments(src);
+  const rendersControl = RENDERS_A_BUTTON.test(clean);
+  const hits: SizeHit[] = [];
+  for (const m of clean.matchAll(OVERSIZED)) {
+    const at = m.index!;
+    const classes = enclosingString(clean, at);
+    const { tag, attrs } = owningTag(clean, at);
+    const decl = enclosingDeclName(clean, at);
+    const viaTag =
+      (tag !== null && CONTROL_TAGS.has(tag)) ||
+      INTERACTIVE_ATTR.test(attrs) ||
+      (tag === null && decl !== null && CONTROL_DECL_NAME.test(decl));
+    const viaMap =
+      rendersControl &&
+      tag === null &&
+      decl !== null &&
+      SIZE_MAP_DECL_NAME.test(decl);
+    if (!viaTag && !viaMap) continue;
+    hits.push({
+      file: rel,
+      line: clean.slice(0, at).split("\n").length,
+      via: viaTag ? "tag" : "size-map",
+      token: m[0],
+      classes,
+    });
+  }
+  return hits;
+}
+
+export function findOversizedControlHits(files: string[]): SizeHit[] {
+  return files.flatMap((full) =>
+    findOversizedInSource(full.slice(ROOT.length + 1), readFileSync(full, "utf8")),
+  );
+}
+
+const PRIMITIVE_FILES = PRIMITIVE_ROOTS.flatMap((r) => walk(join(ROOT, r)));
+const oversized = findOversizedControlHits(PRIMITIVE_FILES);
+const fmtSize = (hits: SizeHit[]) =>
+  hits
+    .map((h) => `${h.file}:${h.line} [${h.via}] ${h.token} — "${h.classes}"`)
+    .join("\n");
+
+describe("a control primitive never declares a font size above `text-control`", () => {
+  it("scans the whole primitive layer, derived from the tree", () => {
+    // A guard that scans nothing cannot fail.
+    expect(PRIMITIVE_FILES.length).toBeGreaterThan(40);
+    expect(
+      PRIMITIVE_FILES.some((f) => f.endsWith("components/ui/Button.tsx")),
+    ).toBe(true);
+  });
+
+  it("derives the oversized token set from BOTH scales, never a hand list", () => {
+    // This project's steps above 12px…
+    for (const t of ["heading-1", "heading-3", "body", "body-sm", "mono-data"]) {
+      expect(OVERSIZED_TOKENS, `${t} is above control`).toContain(t);
+    }
+    // …Tailwind's own, which is what `text-sm`/`text-base`/`text-lg` were…
+    for (const t of ["sm", "base", "lg", "2xl"]) {
+      expect(OVERSIZED_TOKENS, `${t} is above control`).toContain(t);
+    }
+    // …and nothing at or below the control step.
+    for (const t of ["control", "micro", "xs"]) {
+      expect(OVERSIZED_TOKENS, `${t} is NOT above control`).not.toContain(t);
+    }
+  });
+
+  it("has no offender outside the allowlist", () => {
+    const offenders = oversized.filter(
+      (h) => !OVERSIZED_CONTROL_ALLOWLIST.has(h.file),
+    );
+    expect(fmtSize(offenders)).toBe("");
+  });
+
+  it("keeps the shared Button on the control step at EVERY size", () => {
+    // The specific regression this lane fixed, pinned by file.
+    expect(
+      fmtSize(oversized.filter((h) => h.file === "components/ui/Button.tsx")),
+    ).toBe("");
+  });
+
+  it("keeps the oversized allowlist shrinking, never growing", () => {
+    const offending = new Set(oversized.map((h) => h.file));
+    for (const [f, why] of OVERSIZED_CONTROL_ALLOWLIST) {
+      expect(
+        offending.has(f),
+        `${f} no longer sets a control above text-control — delete its allowlist entry (${why})`,
+      ).toBe(true);
+    }
+  });
+});
+
+describe("the SIZE detector can actually fail", () => {
+  // Proven by mutation: each source below is the real defect, verbatim.
+  it("flags the shared Button's SIZE MAP — the exact miss that shipped 14px controls", () => {
+    const src = `
+      export const Button = React.forwardRef((props, ref) => {
+        const sizes = {
+          sm: "h-9 px-4 text-sm",
+          md: "h-11 px-6 text-base",
+          lg: "h-14 px-8 text-lg",
+          icon: "h-11 w-11",
+        };
+        return <button className={cn(sizes[size])} />;
+      });`;
+    const hits = findOversizedInSource("components/ui/Button.tsx", src);
+    expect(hits.map((h) => h.token)).toEqual(["text-sm", "text-base", "text-lg"]);
+    expect(hits.every((h) => h.via === "size-map")).toBe(true);
+  });
+
+  it("still flags a control styled inline in JSX", () => {
+    const hits = findOversizedInSource(
+      "components/ui/X.tsx",
+      `<button onClick={() => go()} className="h-9 px-4 text-sm">Go</button>`,
+    );
+    expect(hits).toHaveLength(1);
+    expect(hits[0].via).toBe("tag");
+  });
+
+  it("flags a shared class HELPER for a control", () => {
+    const hits = findOversizedInSource(
+      "components/ui/Tabs.tsx",
+      `export function tabClass(v) { return cn("px-4 py-2.5 text-body-sm"); }`,
+    );
+    expect(hits.map((h) => h.token)).toEqual(["text-body-sm"]);
+  });
+
+  it("passes the fixed Button — the guard is not simply always-red", () => {
+    const src = `
+      export const Button = () => {
+        const sizes = {
+          sm: "h-8 px-3 text-control",
+          md: "h-9 px-4 text-control",
+          lg: "h-11 px-6 text-control",
+          icon: "h-9 w-9 text-control",
+        };
+        return <button className={cn(sizes[size])} />;
+      };`;
+    expect(findOversizedInSource("components/ui/Button.tsx", src)).toEqual([]);
+  });
+
+  it("does NOT flag a size map in a file that renders no control", () => {
+    // `variants` on a card/panel is a legitimate place for heading type.
+    const src = `const variants = { hero: "text-heading-1" }; export const Panel = () => <section className={variants.hero} />;`;
+    expect(findOversizedInSource("components/ui/GlassCard.tsx", src)).toEqual([]);
+  });
+
+  it("does NOT flag non-interactive copy inside a control primitive", () => {
+    const src = `export const Toggle = () => (<div><p className="text-sm">Label copy</p><button className="text-control">on</button></div>);`;
+    expect(findOversizedInSource("components/ui/Toggle.tsx", src)).toEqual([]);
+  });
+
+  it("does NOT flag `text-xs` — 12px is the control step's own size", () => {
+    const src = `const sizes = { sm: "h-8 px-3 text-xs" }; const X = () => <button className={sizes.sm} />;`;
+    expect(findOversizedInSource("components/ui/X.tsx", src)).toEqual([]);
+  });
+
+  it("blanks comments, so a size named in PROSE cannot trip or satisfy it", () => {
+    const src = `
+      // these were "h-9 px-4 text-sm" before the control-scale lane
+      const sizes = { sm: "h-8 px-3 text-control" };
+      const X = () => <button className={sizes.sm} />;`;
+    expect(findOversizedInSource("components/ui/X.tsx", src)).toEqual([]);
   });
 });

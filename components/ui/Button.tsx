@@ -23,7 +23,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     const isGhost = variant === "ghost";
     const isDanger = variant === "danger";
 
-    // whitespace-nowrap: every size is a FIXED height (h-9/h-11/h-14), so a
+    // whitespace-nowrap: every size is a FIXED height (h-8/h-9/h-11), so a
     // label that wraps to two lines overflows the button (the squished
     // "Join / Brand/Community" look at narrow widths). Keep labels on one line;
     // callers that need wrapping can override via className.
@@ -41,11 +41,45 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-danger)_25%,transparent)] text-[var(--color-danger)] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] rounded-xl disabled:opacity-50",
     };
 
+    /**
+     * THE TYPE SCALE, NOT RAW TAILWIND (owner 2026-08-08: "I dont like the
+     * sizing on desktop compared to the title and subtitle").
+     *
+     * These were `text-sm` / `text-base` / `text-lg` — Tailwind's DEFAULT
+     * 14 / 16 / 18px. 14px is `body`; 18px is `heading-3`. So the shared
+     * button primitive rendered every control in the app at BODY size or
+     * larger, and a control that sits at body size competes with the content
+     * it acts on. The scale is heading-3 18 > body 14 > body-sm 13 >
+     * control 12 > micro 11, and `control` (tailwind.config.ts § fontSize)
+     * exists for exactly this: an interactive label, one step BELOW the
+     * smallest content step.
+     *
+     * EVERY size takes `text-control`, on purpose. Prominence on a control is
+     * carried by FILL, HEIGHT and PADDING — the scale has one control step,
+     * not three, and a hero CTA that shouts in 18px type is the defect, not
+     * the feature. Height/padding come down WITH the type so the label is not
+     * swimming in an empty box:
+     *
+     *   sm    h-8  (32px) px-3 — the dense action: table rows, card headers,
+     *                            toolbars. 260 of the app's 330 call sites.
+     *                            Five call sites already hand-patched
+     *                            `size="sm"` to `h-8 px-3 text-xs`; this makes
+     *                            that the primitive's own answer.
+     *   md    h-9  (36px) px-4 — the default. 36px is the standard control
+     *                            height already documented in
+     *                            components/shadcn/button.tsx § density.
+     *   lg    h-11 (44px) px-6 — the hero/submit step, and 44px is the touch
+     *                            target size (same file's `touch` variant).
+     *                            Two real call sites, both full-width primary
+     *                            submits in PlannerSlideout.
+     *   icon  h-9 w-9         — a square that must line up beside an `md`
+     *                            button, so it tracks md's height.
+     */
     const sizes = {
-      sm: "h-9 px-4 text-sm",
-      md: "h-11 px-6 text-base",
-      lg: "h-14 px-8 text-lg",
-      icon: "h-11 w-11",
+      sm: "h-8 px-3 text-control",
+      md: "h-9 px-4 text-control",
+      lg: "h-11 px-6 text-control",
+      icon: "h-9 w-9 text-control",
     };
 
     return (

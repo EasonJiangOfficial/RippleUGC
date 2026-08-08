@@ -33,6 +33,11 @@
  * labels, column heads — never for a control. Segmented now sits at
  * `text-control` (12px), one step BELOW `body-sm` content, because a control
  * must not out-rank the content it acts on.
+ *
+ * V2.2 (control-scale lane): the UNDERLINE variant follows. It was 13px
+ * `body-sm` — a CONTENT step — so a tab bar sat level with the copy it
+ * switches. Both variants are `text-control` now; they differ in their active
+ * treatment, not in their type size.
  */
 
 import type { ComponentType, SVGProps } from "react";
@@ -67,8 +72,13 @@ export function tabClass(variant: TabsVariant, active: boolean): string {
         : "text-themed-muted hover:text-themed",
     );
   }
+  // V2.2 (control-scale lane): `text-control`, not `text-body-sm`. A tab is a
+  // control, and the same argument that moved the segmented variant onto the
+  // control step applies here — 13px is a CONTENT step, so an underline tab
+  // sat level with the copy it switches. Both variants now share one control
+  // size; the variants differ in their active treatment, not in their type.
   return cn(
-    "inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-body-sm font-medium transition-colors duration-state ease-state",
+    "inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-control font-medium transition-colors duration-state ease-state",
     active
       ? "border-[var(--color-primary)] text-themed"
       : "border-transparent text-themed-muted hover:text-themed",

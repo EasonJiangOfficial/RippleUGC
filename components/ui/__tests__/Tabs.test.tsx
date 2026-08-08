@@ -27,6 +27,18 @@ describe("tabClass", () => {
     expect(tabClass("underline", false)).not.toContain("--color-primary");
   });
 
+  it("underline: control size too — a tab never sits at a CONTENT step", () => {
+    // Was `text-body-sm` (13px). body-sm is the smallest CONTENT step, so an
+    // underline tab bar rendered level with the copy it switches. The scale
+    // is body-sm 13 > control 12; a control takes the control step, and both
+    // variants of this primitive now agree on that.
+    for (const active of [true, false] as const) {
+      expect(tabClass("underline", active)).toContain("text-control");
+      expect(tabClass("underline", active)).not.toContain("text-body-sm");
+      expect(tabClass("underline", active)).not.toContain("uppercase");
+    }
+  });
+
   it("segmented: sentence case at control size — a filter is not a heading", () => {
     // "ALL | UNREAD" rendered in caps read as a page heading and out-ranked
     // the real one. Caps belong to quiet, non-interactive labels; a tab is a
