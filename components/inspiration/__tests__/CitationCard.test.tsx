@@ -189,3 +189,87 @@ describe("CitationCard — format citations", () => {
     );
   });
 });
+
+// ─── Out-of-window labelling (owner report, 2026-08) ────────────────────────
+// *"What are the trending formats this week?"* rendered cards reading
+// "trending 2mo ago". Retrieval now filters on a real window
+// (lib/inspiration/ask-time.ts) and, when the corpus has nothing inside it,
+// keeps the nearest OLDER material rather than returning empty — which is
+// exactly why the card has to say so. A card is read on its own; a stale date
+// sitting silently under a this-week answer is the product lying.
+
+describe("CitationCard — out-of-window labelling", () => {
+  // 62 days back, computed from the render clock rather than hard-coded, so
+  // `formatRelativeDays` deterministically yields "2mo ago" — the exact string
+  // from the owner's screenshot — on any machine and any day.
+  const TWO_MONTHS_AGO = new Date(
+    Date.now() - 62 * 86_400_000,
+  ).toISOString();
+
+  const staleFormat: AskFormatCitation = {
+    kind: "format",
+    index: 4,
+    formatId: "f-stale",
+    name: "Old Format",
+    description: "d",
+    nicheNames: [],
+    exampleCount: 0,
+    exampleVideos: [],
+    trendingSince: TWO_MONTHS_AGO,
+  };
+
+  it("renders NO chip when the citation is in window (or no window was asked for)", () => {
+    const { queryByText } = render(<CitationCard citation={staleFormat} />);
+    expect(queryByText(/outside/i)).toBeNull();
+  });
+
+  it("labels a FORMAT card that falls outside the asked-for window", () => {
+    const { getByText } = render(
+      <CitationCard
+        citation={{
+          ...staleFormat,
+          outsideRequestedWindow: true,
+          requestedWindowLabel: "this week",
+        }}
+      />,
+    );
+    // The contradiction the report was about — "trending 2mo ago" — is still
+    // on the card (it is the truth), but it is no longer unqualified.
+    expect(getByText("trending 2mo ago")).toBeInTheDocument();
+    expect(getByText("Outside this week")).toBeInTheDocument();
+  });
+
+  it("labels a VIDEO card too", () => {
+    const { getByText } = render(
+      <CitationCard
+        citation={videoCitation({
+          outsideRequestedWindow: true,
+          requestedWindowLabel: "this week",
+        })}
+      />,
+    );
+    expect(getByText("Outside this week")).toBeInTheDocument();
+  });
+
+  it("labels a CREATOR card too", () => {
+    const { getByText } = render(
+      <CitationCard
+        citation={{
+          ...creatorCitation,
+          outsideRequestedWindow: true,
+          requestedWindowLabel: "last month",
+        }}
+      />,
+    );
+    expect(getByText("Outside last month")).toBeInTheDocument();
+  });
+
+  it("falls back to generic wording when the label did not survive the wire", () => {
+    const { getByText } = render(
+      <CitationCard
+        citation={{ ...staleFormat, outsideRequestedWindow: true }}
+      />,
+    );
+    expect(getByText(/Outside the period you asked about/i)).toBeInTheDocument();
+  });
+});

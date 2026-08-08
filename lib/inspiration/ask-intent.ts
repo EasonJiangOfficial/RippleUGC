@@ -65,7 +65,33 @@ export interface AskIntent {
    * web.
    */
   readonly popularityRanked: boolean;
+  /**
+   * The ASPECT of an entity the question is really about — a HOOK or a SCRIPT.
+   *
+   * Not an entity type, deliberately: neither is a row you can cite. Both are
+   * COLUMNS on the video corpora (`TrendVideo.hook` / `.transcript`, and the
+   * same pair on `PublicCreatorVideo`, populated by lib/inspiration/enrich.ts),
+   * so "what hooks are working" is answered by retrieving VIDEOS and reading
+   * their hooks — it is not a fourth citation kind.
+   *
+   * It exists because of a narrow, real misreport (owner list, 2026-08:
+   * *"it should understand time, formats, hooks, scripts, niches,
+   * creators"*): with no hook/script vocabulary anywhere in the classifier,
+   * *"what hooks are working this week?"* named NO entity token, fell to the
+   * ambiguous default, and {@link describeAskScope} then opened the answer with
+   * "the question did not say which kind of thing to look up" — which is
+   * simply untrue. The user named the subject precisely.
+   *
+   * Scoped as narrowly as possible: it NEVER changes `entity` when the question
+   * also names a real entity noun, so `allowedEntityKinds` — the owner's
+   * "only show what I asked for" gate — is untouched for every question that
+   * already resolved one.
+   */
+  readonly aspect: AskEntityAspect;
 }
+
+/** A property of a video the question can be about — see {@link AskIntent.aspect}. */
+export type AskEntityAspect = "hook" | "script" | null;
 
 /** Tokens that name VIDEOS as the subject. */
 const VIDEO_INTENT_TOKENS: ReadonlySet<string> = new Set([
@@ -82,6 +108,26 @@ const CREATOR_INTENT_TOKENS: ReadonlySet<string> = new Set([
 /** Tokens that name FORMATS as the subject. */
 const FORMAT_INTENT_TOKENS: ReadonlySet<string> = new Set([
   "format", "formats", "structure", "structures", "template", "templates",
+]);
+
+/**
+ * Tokens naming the HOOK aspect — the opening line of a video
+ * (`TrendVideo.hook` / `PublicCreatorVideo.hook`, written by
+ * ./enrich.ts + ./extract-hook.ts).
+ */
+const HOOK_ASPECT_TOKENS: ReadonlySet<string> = new Set([
+  "hook", "hooks", "opener", "openers", "opening", "openings",
+]);
+
+/**
+ * Tokens naming the SCRIPT aspect — what is actually said in a video
+ * (`TrendVideo.transcript` / `PublicCreatorVideo.transcript`, written by
+ * ./transcribe.ts). "Caption" belongs here too: it is the same kind of
+ * per-video text, on the same rows.
+ */
+const SCRIPT_ASPECT_TOKENS: ReadonlySet<string> = new Set([
+  "script", "scripts", "transcript", "transcripts", "voiceover", "voiceovers",
+  "caption", "captions", "dialogue",
 ]);
 
 /**
@@ -246,6 +292,7 @@ export function isPopularityRankedAsk(question: string): boolean {
 export function classifyAskEntityIntent(question: string): AskIntent {
   const tokens = new Set(rawTokens(question));
   const named: AskEntityIntent[] = [];
+  let aspect: AskEntityAspect = null;
   for (const t of tokens) {
     if (FORMAT_INTENT_TOKENS.has(t) && !named.includes("format")) {
       named.push("format");
@@ -256,15 +303,28 @@ export function classifyAskEntityIntent(question: string): AskIntent {
     if (VIDEO_INTENT_TOKENS.has(t) && !named.includes("video")) {
       named.push("video");
     }
+    // Aspect detection is INDEPENDENT of entity detection and never adds to
+    // `named` — see AskIntent.aspect. Hook wins when both appear: "write a
+    // hook for this script" is a hook request.
+    if (aspect !== "hook" && HOOK_ASPECT_TOKENS.has(t)) aspect = "hook";
+    if (aspect === null && SCRIPT_ASPECT_TOKENS.has(t)) aspect = "script";
   }
   const popularityRanked = isPopularityRankedAsk(question);
   if (named.length === 1) {
-    return { entity: named[0]!, ambiguous: false, popularityRanked };
+    return { entity: named[0]!, ambiguous: false, popularityRanked, aspect };
   }
   if (named.length > 1) {
-    return { entity: "mixed", ambiguous: false, popularityRanked };
+    return { entity: "mixed", ambiguous: false, popularityRanked, aspect };
   }
-  return { entity: "video", ambiguous: true, popularityRanked };
+  // No entity noun. A HOOK/SCRIPT question still named its subject precisely —
+  // both live on video rows — so it resolves to videos WITHOUT the "you didn't
+  // say which kind of thing" disclaimer. The retrieved kinds are identical
+  // either way (the ambiguous default is also "video"); what changes is that
+  // the answer stops apologising for a question the user asked clearly.
+  if (aspect !== null) {
+    return { entity: "video", ambiguous: false, popularityRanked, aspect };
+  }
+  return { entity: "video", ambiguous: true, popularityRanked, aspect };
 }
 
 /**
@@ -338,6 +398,33 @@ export function describeAskScope(
       campaignName: string;
       nicheNames: readonly string[];
     } | null;
+    /**
+     * The TIME WINDOW the question asked about (./ask-time.ts), and whether the
+     * corpus actually had anything inside it.
+     *
+     * `satisfied: false` is the 2026-08 owner report in its honest form: the
+     * user asked *"what are the trending formats this week?"*, the corpus held
+     * nothing from this week, and retrieval widened to older material. Before
+     * this note existed there was NO widening either — the phrase never reached
+     * the WHERE clause at all — so a two-month-old format came back presented
+     * as this week's, with a citation card reading "trending 2mo ago" directly
+     * under the answer. The instruction below is what forces the answer to lead
+     * with the absence instead.
+     *
+     * Absent/null when the question named no time. That case must emit NOTHING
+     * here — an untimed question has to behave exactly as it did before time
+     * filtering existed.
+     */
+    timeWindow?: {
+      /** "this week" / "the last 7 days" / "recently". */
+      label: string;
+      /** Human range, e.g. `this week (2026-08-03 to 2026-08-09)`. */
+      range: string;
+      /** True for a soft cue that named no explicit boundary. */
+      vague: boolean;
+      /** FALSE when nothing in the corpus fell inside the window. */
+      satisfied: boolean;
+    } | null;
   } = {},
 ): string {
   const parts: string[] = [];
@@ -357,6 +444,20 @@ export function describeAskScope(
       `The question is about ${intent.entity.toUpperCase()}S, so ONLY ${intent.entity}s ` +
         `were retrieved. Do not answer about the other entity types, and do not ` +
         `apologise for their absence.`,
+    );
+  }
+  if (intent.aspect) {
+    // Hooks and scripts are COLUMNS on the retrieved video rows, not a fourth
+    // citation kind — say which one the user asked about so the answer leads
+    // with it rather than describing the videos generically.
+    parts.push(
+      intent.aspect === "hook"
+        ? `The question is specifically about HOOKS — the opening line of each ` +
+            `retrieved item (the "hook:" field on a video block). Lead with the ` +
+            `hooks themselves, quoted, rather than describing the videos generally.`
+        : `The question is specifically about SCRIPTS/what is said — lead with ` +
+            `the spoken content and captions of the retrieved items rather than ` +
+            `describing the videos generally.`,
     );
   }
   if (scope.campaignName) {
@@ -384,6 +485,29 @@ export function describeAskScope(
             `creators carry no niche tags, so formats could not be narrowed to the ` +
             `campaign — the retrieved set is the platform-wide published trending ` +
             `format catalogue. Say so briefly, then answer from it.`,
+    );
+  }
+  if (scope.timeWindow) {
+    const { label, range, satisfied, vague } = scope.timeWindow;
+    parts.push(
+      satisfied
+        ? `Time scope: the question asked about ${label}, and retrieval was ` +
+            `FILTERED to ${range} — every retrieved item falls inside that ` +
+            `window. Answer about ${label} specifically; do not pad the answer ` +
+            `with material from outside it.`
+        : `Time scope: the question asked about ${label} (${range}), and the ` +
+            `corpus has NOTHING in that window. Say that FIRST, plainly and in ` +
+            `the user's words — e.g. "nothing trending in your niches ` +
+            `${label}". The items below are the nearest material from OUTSIDE ` +
+            `${label}, kept only as context: you may offer them, but every time ` +
+            `you do you must label them as outside ${label} and give their real ` +
+            `date. Never describe them as ${label}'s, never call them current, ` +
+            `and never quietly widen the question to make them fit.` +
+            (vague
+              ? ` The user's wording was a soft cue rather than an explicit ` +
+                `date, so phrase the absence naturally rather than quoting the ` +
+                `exact range.`
+              : ""),
     );
   }
   if (scope.widenedTokens && scope.widenedTokens.length > 0) {

@@ -52,6 +52,7 @@ import {
   type AskCampaignScope,
 } from "@/lib/inspiration/ask-intent";
 import { extractVideoUrls } from "@/lib/inspiration/ask-links";
+import { parseAskTimeWindow } from "@/lib/inspiration/ask-time";
 import { MissingOpenAIKeyError } from "@/lib/inspiration/search";
 import { INSPIRATION_ASK_DISABLED } from "@/lib/feature-flags";
 
@@ -65,6 +66,20 @@ const askSchema = z.object({
    * re-verified against the caller's own campaigns before use — never trusted.
    */
   campaignId: z.string().trim().min(1).optional(),
+  /**
+   * The caller's `new Date().getTimezoneOffset()` (minutes), used to resolve
+   * a time phrase in the question — "this week" — against the USER'S local
+   * calendar rather than the server's UTC one (see
+   * lib/inspiration/ask-time.ts).
+   *
+   * Same field, same convention and the same −840..840 real-world bound as
+   * `POST /api/posts/ensure-daily` (lib/posts/ensure-daily-rows.ts), which
+   * takes it for exactly the same reason: the stored instant is UTC and the
+   * question is about local days. OPTIONAL so a client that predates it (or a
+   * server-side caller) still works — it then resolves against UTC, which the
+   * returned window records rather than hiding.
+   */
+  tzOffsetMinutes: z.number().int().min(-840).max(840).optional(),
 });
 
 /**
@@ -242,11 +257,23 @@ export async function POST(req: NextRequest) {
           select: { name: true },
         })
       : null;
+    // 1a. Resolve the TIME window the question asked about, against the
+    //     CALLER'S local calendar (2026-08 owner report: *"if I ask for
+    //     formats this week ... it shouldnt be referencing things weeks ago or
+    //     months ago"*). Pure text + arithmetic, no I/O. A question with no
+    //     time phrase resolves to `stated: false` and retrieval is left exactly
+    //     as it was — narrowing an untimed question would be the same bug
+    //     mirrored.
+    const timeWindow = parseAskTimeWindow(parsed.data.question, {
+      now: new Date(),
+      tzOffsetMinutes: parsed.data.tzOffsetMinutes,
+    });
     const context = await retrieveAskContext(parsed.data.question, {
       nicheId: parsed.data.nicheId,
       campaignIds: campaign?.ids,
       campaignName: campaign?.name ?? null,
       nicheName: niche?.name ?? null,
+      timeWindow: timeWindow.window,
       // A token that resolved to a campaign is a SCOPE, not a keyword — it
       // must never re-enter retrieval as an ILIKE predicate. Leaving
       // "phrasly" in is what zeroed the format retrieval and produced the
