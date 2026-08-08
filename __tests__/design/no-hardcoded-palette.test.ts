@@ -125,7 +125,14 @@ const NOT_YET_CONVERTED = [
   // fifth or sixth decorative hue. Inventing one to clear this scan would be
   // the opposite of the fix. Each of these needs a design call — collapse onto
   // an existing token, or accept the hue and add it to the spec.
-  "app/brand/creators/[id]/page.tsx",
+  //
+  // `app/brand/creators/[id]/page.tsx` CAME OFF this list (2026-08, the
+  // main→V2 catch-up merge). Its arbitrary per-STAT hues (views cyan, videos
+  // violet) were the entry's whole reason to exist, and main had already
+  // collapsed them onto one metric hue for parity with the community twin — so
+  // the design call the entry was waiting for had been made, and the merge
+  // only had to spend it in tokens (--color-primary for the counts,
+  // --color-success for the money stat). The ratchet only turns one way.
   "app/community/warmup-qa/page.tsx",
   "components/accounts/ConnectWarmupWarningModal.tsx",
   "components/brand/DocumentList.tsx",

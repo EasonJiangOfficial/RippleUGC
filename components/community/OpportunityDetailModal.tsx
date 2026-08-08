@@ -15,6 +15,11 @@
  * Pure presentation — it renders the `MemberOpp` it is handed and calls
  * `onApply`; MemberOpportunitiesView owns the fetching and the application
  * form.
+ *
+ * V2.1: micro-caps mono field labels, mono tag chips at 2px radius with a
+ * current-colour border (never a filled pill), `--link` for the brief link,
+ * hairline rules. Every colour is a semantic token so the theme — and the
+ * pending warm-palette pass — reaches all of it.
  */
 import { ExternalLink } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
@@ -29,11 +34,21 @@ import {
   type MemberOpp,
 } from "./opportunities-shared";
 
+/** Field label voice — micro-caps mono in `muted` (V2.1 § Type). */
+const FIELD_LABEL = "font-mono text-micro uppercase text-themed-muted";
+
+/**
+ * Tag chip — 1px current-colour border, 2px radius, transparent fill
+ * (V2.1 § Status: never a filled pill). Not uppercased: a niche is data.
+ */
+const NICHE_CHIP =
+  "inline-flex items-center rounded-[2px] border border-current px-1.5 py-0.5 font-mono text-mono-data text-themed-muted";
+
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <dt className="text-xs font-medium uppercase tracking-wide text-themed-dim">{label}</dt>
-      <dd className="mt-0.5 break-words text-sm text-themed">{value}</dd>
+      <dt className={FIELD_LABEL}>{label}</dt>
+      <dd className="mt-1 break-words text-body-sm text-themed">{value}</dd>
     </div>
   );
 }
@@ -79,7 +94,7 @@ function DetailBody({ opp, onApply }: { opp: MemberOpp; onApply: (opp: MemberOpp
         {opp.full && <Badge variant="warning">Full</Badge>}
       </div>
 
-      <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-themed-muted">
+      <p className="whitespace-pre-wrap break-words text-body leading-relaxed text-themed-muted">
         {opp.description ?? "No description was added to this post."}
       </p>
 
@@ -93,13 +108,10 @@ function DetailBody({ opp, onApply }: { opp: MemberOpp; onApply: (opp: MemberOpp
 
       {niches.length > 0 && (
         <div>
-          <p className="text-xs font-medium uppercase tracking-wide text-themed-dim">Niches</p>
+          <p className={FIELD_LABEL}>Niches</p>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             {niches.map((n) => (
-              <span
-                key={n}
-                className="rounded-full bg-themed-hover px-2 py-0.5 text-xs text-themed-muted"
-              >
+              <span key={n} className={NICHE_CHIP}>
                 {n}
               </span>
             ))}
@@ -112,20 +124,20 @@ function DetailBody({ opp, onApply }: { opp: MemberOpp; onApply: (opp: MemberOpp
           href={opp.externalLink}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 text-sm font-medium text-blue-600 hover:underline dark:text-blue-300"
+          className="inline-flex items-center gap-1 text-body-sm font-medium text-[var(--link)] transition-colors duration-state ease-state hover:underline"
         >
           View brief <ExternalLink className="h-3.5 w-3.5" />
         </a>
       )}
 
       {opp.kind === "REFERRAL" && !opp.isMine && (
-        <p className="text-xs text-themed-dim">
+        <p className="text-body-sm text-themed-dim">
           Referred by another member and approved by your community. Your application still
           goes to your community leaders.
         </p>
       )}
 
-      <div className="border-t border-themed pt-4">
+      <div className="border-t border-[var(--hairline)] pt-4">
         <OpportunityAction
           opp={opp}
           onApply={() => onApply(opp)}

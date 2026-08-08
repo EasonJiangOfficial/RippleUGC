@@ -407,18 +407,20 @@ export function MemberOpportunitiesView({ communityId }: { communityId: string }
       >
         <div className="space-y-4 text-left">
           {applyTarget && (
-            <div className="rounded-lg bg-themed-hover px-3 py-2.5">
-              <p className="text-sm font-medium text-themed">
+            <div className="border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2.5">
+              <p className="font-mono text-mono-data font-medium tabular-nums text-themed">
                 {fmtCompensation(applyTarget.payRange) ?? COMPENSATION_UNSPECIFIED}
               </p>
               {applyMeta.length > 0 && (
-                <p className="mt-0.5 text-xs text-themed-dim">{applyMeta.join(" · ")}</p>
+                <p className="mt-0.5 font-mono text-mono-data text-themed-dim">
+                  {applyMeta.join(" · ")}
+                </p>
               )}
             </div>
           )}
 
           {applyTarget?.kind === "REFERRAL" && (
-            <p className="text-xs text-themed-muted">
+            <p className="text-body-sm text-themed-muted">
               {isHttpUrl(applyTarget.externalLink)
                 ? "This is a member referral, so the brief lives off-platform. Open it and follow the poster's steps, then send this application so your community leaders can track it."
                 : "This is a member referral — another member surfaced this gig and your leaders approved it. Send this application so they can track it."}
@@ -430,7 +432,7 @@ export function MemberOpportunitiesView({ communityId }: { communityId: string }
               href={applyTarget.externalLink}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-sm font-medium text-blue-600 hover:underline dark:text-blue-300"
+              className="inline-flex items-center gap-1 text-body-sm font-medium text-[var(--link)] transition-colors duration-state ease-state hover:underline"
             >
               Open the brief <ExternalLink className="h-3.5 w-3.5" />
             </a>

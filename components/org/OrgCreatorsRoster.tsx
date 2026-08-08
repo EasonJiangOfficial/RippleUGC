@@ -54,6 +54,7 @@ import {
   Trash2,
   Video,
 } from "lucide-react";
+import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { ViewProfileButton } from "@/components/marketplace/ViewProfileButton";
 import { PlatformGlyph } from "@/components/marketplace/PlatformGlyph";
@@ -118,6 +119,14 @@ export interface OrgCreatorsRosterProps {
 
 /** Show at most this many deal chips before collapsing to "+N more". */
 const MAX_VISIBLE_DEALS = 3;
+
+/**
+ * Tag chip — 1px hairline border, 2px radius, transparent fill (V2.1 § Status).
+ * NOT uppercased: these carry handles and campaign names, which are DATA, and
+ * a handle is case-bearing.
+ */
+const CHIP =
+  "inline-flex items-center gap-1 rounded-[2px] border border-current px-1.5 py-0.5 font-mono text-mono-data text-themed-muted";
 
 /**
  * Short platform labels for the collapsed account summary ("IG ×5 · TT ×6"),
@@ -289,14 +298,18 @@ export function OrgCreatorsRoster({
       className="space-y-4"
     >
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <p className="max-w-2xl text-sm text-themed-muted">
+        <p className="max-w-2xl text-body-sm text-themed-muted">
           Every creator in your {orgKind === "brand" ? "program" : "community"},
           ranked by total views. Open a member&apos;s dashboard in a read-only
           session with <span className="font-medium text-themed">View as</span>.
           You can browse but not change anything; exit anytime from the banner.
         </p>
         <div className="flex items-center gap-2">
-          <label htmlFor="creator-sort" className="text-xs text-themed-dim">
+          {/* Field labels are micro-caps mono in `muted` (spec § Inputs). */}
+          <label
+            htmlFor="creator-sort"
+            className="font-mono text-micro uppercase text-themed-muted"
+          >
             Sort by
           </label>
           <div className="relative inline-flex items-center">
@@ -311,7 +324,7 @@ export function OrgCreatorsRoster({
                 ];
                 setSort({ key, direction });
               }}
-              className="glass-input rounded-lg py-1.5 pl-8 pr-3 text-xs text-themed"
+              className="glass-input h-9 py-0 pl-8 pr-3 text-body-sm text-themed"
             >
               {sortOptions.map((o) => (
                 <option key={o.value} value={o.value}>
@@ -422,36 +435,29 @@ function CreatorCard({
           onNavigate();
         }
       }}
-      className="surface-card flex cursor-pointer flex-col gap-3 rounded-2xl p-4 transition-colors hover:bg-[var(--surface-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50"
+      // Depth is structural: the card sharpens its border and takes the 2px
+      // Klein top edge on hover (visual spec § Space, edge, depth). Focus is
+      // the global :focus-visible outline — no bespoke ring.
+      className="surface-card flex cursor-pointer flex-col gap-3 p-4 transition-[background-color,border-color,box-shadow] duration-state ease-state hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] hover:shadow-[inset_0_2px_0_var(--color-primary)]"
     >
       {/* Identity — the rank badge leads the card exactly as the Rank column
           led a brand table row (same badge, same canonical ordering). */}
       <div className="flex items-center gap-3">
         <CreatorRankBadge rank={c.rank} />
-        {c.image ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={c.image}
-            alt={c.name ?? "Member"}
-            className="h-11 w-11 shrink-0 rounded-full object-cover"
-          />
-        ) : (
-          <div className="surface-secondary flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-bold text-themed-muted">
-            {(c.name ?? subline ?? "?")[0]?.toUpperCase()}
-          </div>
-        )}
+        <Avatar name={c.name} fallback={subline} src={c.image} size={44} />
         <div className="min-w-0">
           {/* A REAL link, so cmd-click / keyboard / open-in-new-tab all work.
-              Blue is the app's link accent; emerald is reserved for MONEY. */}
+              `--link` is the one accent (Klein, lifted in Night); money keeps
+              its own semantic token and nothing else spends the pigment. */}
           <Link
             href={href}
             onClick={(e) => e.stopPropagation()}
-            className="block truncate font-semibold text-themed hover:text-blue-600 hover:underline dark:hover:text-blue-400"
+            className="block truncate text-body font-medium text-themed transition-colors duration-state ease-state hover:text-[var(--link)] hover:underline"
           >
             {c.name ?? "Unknown Member"}
           </Link>
           {subline && (
-            <span className="block truncate text-xs text-themed-dim">
+            <span className="block truncate font-mono text-mono-data text-themed-dim">
               {subline}
             </span>
           )}
@@ -459,7 +465,8 @@ function CreatorCard({
       </div>
 
       {/* Metrics — videos / views / avg per video (the table's metric columns). */}
-      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-themed-dim tabular-nums">
+      {/* Figures are the mono data voice, always tabular (V2.1 § Type). */}
+      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-mono-data tabular-nums text-themed-dim">
         <span className="inline-flex items-center gap-1.5">
           <Video className="h-3.5 w-3.5" />
           {c.videoCount.toLocaleString()} videos
@@ -477,9 +484,9 @@ function CreatorCard({
       {/* MONEY — brand lens only (CR-8). The community page never passes
           showEarnings, so nothing below renders for it. */}
       {showEarnings && (
-        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-themed-muted">
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-mono-data tabular-nums text-themed-muted">
           <span className="inline-flex items-center gap-1.5 text-themed">
-            <DollarSign className="h-3.5 w-3.5 text-emerald-500" />
+            <DollarSign className="h-3.5 w-3.5 text-[var(--color-success)]" />
             {fmtMoney(c.totalPaid ?? 0)} paid
           </span>
           <span title="Cost per 1,000 views (Total Paid ÷ Views × 1000)">
@@ -492,18 +499,18 @@ function CreatorCard({
       {c.about.headline || c.about.bio ? (
         <div className="min-w-0">
           {c.about.headline && (
-            <p className="truncate text-sm font-medium text-themed">
+            <p className="truncate text-body-sm font-medium text-themed">
               {c.about.headline}
             </p>
           )}
           {c.about.bio && (
-            <p className="line-clamp-3 text-xs text-themed-muted">
+            <p className="line-clamp-3 text-body-sm text-themed-muted">
               {c.about.bio}
             </p>
           )}
         </div>
       ) : (
-        <p className="text-xs italic text-themed-dim">No about yet</p>
+        <p className="text-body-sm italic text-themed-dim">No about yet</p>
       )}
 
       {/* Org-assigned status — pill + dropdown (pill-only when the page passes
@@ -536,7 +543,7 @@ function CreatorCard({
             onClick={() => setAccountsExpanded((v) => !v)}
             aria-expanded={accountsExpanded}
             aria-label={`${accountsExpanded ? "Hide" : "Show"} connected accounts for ${label}`}
-            className="surface-secondary inline-flex flex-wrap items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-themed-muted transition hover:text-themed"
+            className="inline-flex flex-wrap items-center gap-1.5 border border-[var(--border-strong)] px-2 py-1 font-mono text-micro uppercase text-themed-muted transition-colors duration-state ease-state hover:text-themed"
           >
             {accountSummary.map(({ platform, count }) => (
               <span key={platform} className="inline-flex items-center gap-1">
@@ -554,7 +561,7 @@ function CreatorCard({
               {c.accounts.length} account{c.accounts.length === 1 ? "" : "s"}
             </span>
             <ChevronDown
-              className={`h-3 w-3 shrink-0 transition-transform ${accountsExpanded ? "rotate-180" : ""}`}
+              className={`h-3 w-3 shrink-0 transition-transform duration-state ease-state ${accountsExpanded ? "rotate-180" : ""}`}
             />
           </button>
 
@@ -577,16 +584,13 @@ function CreatorCard({
                     href={a.profileUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="surface-secondary inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-themed-muted transition hover:text-themed hover:underline"
+                    className={`${CHIP} transition-colors duration-state ease-state hover:text-[var(--link)] hover:underline`}
                     aria-label={`Open @${a.username} on ${a.platform}`}
                   >
                     {body}
                   </a>
                 ) : (
-                  <span
-                    key={key}
-                    className="surface-secondary inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-themed-muted"
-                  >
+                  <span key={key} className={CHIP}>
                     {body}
                   </span>
                 );
@@ -603,7 +607,7 @@ function CreatorCard({
           target="_blank"
           rel="noopener noreferrer"
           onClick={(e) => e.stopPropagation()}
-          className="inline-flex w-fit items-center gap-1.5 text-xs font-medium text-blue-600 transition hover:underline dark:text-blue-400"
+          className="inline-flex w-fit items-center gap-1.5 text-body-sm font-medium text-[var(--link)] transition-colors duration-state ease-state hover:underline"
         >
           <Link2 className="h-3.5 w-3.5" />
           Portfolio ↗
@@ -617,7 +621,7 @@ function CreatorCard({
             {visibleDeals.map((d) => (
               <span
                 key={`${d.campaignName}::${d.brandName}`}
-                className="surface-secondary inline-flex max-w-full items-center truncate rounded-full px-2 py-0.5 text-xs text-themed"
+                className={`${CHIP} max-w-full truncate text-themed`}
                 title={`${d.campaignName} — ${d.brandName}`}
               >
                 {d.campaignName} — {d.brandName}
@@ -625,7 +629,7 @@ function CreatorCard({
             ))}
             {extraDeals > 0 && (
               <span
-                className="text-xs text-themed-dim"
+                className="font-mono text-mono-data text-themed-dim"
                 title={c.deals
                   .slice(MAX_VISIBLE_DEALS)
                   .map((d) => `${d.campaignName} — ${d.brandName}`)
@@ -636,7 +640,7 @@ function CreatorCard({
             )}
           </div>
         ) : (
-          <p className="text-xs text-themed-dim">No active campaigns</p>
+          <p className="text-body-sm text-themed-dim">No active campaigns</p>
         )}
       </div>
 
@@ -647,19 +651,13 @@ function CreatorCard({
         onClick={(e) => e.stopPropagation()}
       >
         <ViewProfileButton href={c.publicProfileUrl} />
-        <Button
-          variant="ghost"
-          size="sm"
-          className="border border-themed"
-          onClick={onNavigate}
-        >
+        <Button variant="secondary" size="sm" onClick={onNavigate}>
           <BarChart3 className="mr-1.5 h-3.5 w-3.5" />
           Analytics
         </Button>
         <Button
-          variant="ghost"
+          variant="secondary"
           size="sm"
-          className="border border-themed"
           isLoading={viewingAs === c.id}
           disabled={busy}
           onClick={() => onViewAs(c.id)}
@@ -671,7 +669,9 @@ function CreatorCard({
           <Button
             variant="danger"
             size="sm"
-            className="ml-auto"
+            // ui/Button's danger variant still carries rounded-xl (Wave 0 did
+            // not restyle Button); radius is 0 in V2.1.
+            className="ml-auto rounded-none"
             aria-label={`Remove ${label}`}
             isLoading={removingId === c.id}
             disabled={busy}

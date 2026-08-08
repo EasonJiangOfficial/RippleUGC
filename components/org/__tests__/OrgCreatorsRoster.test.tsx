@@ -943,7 +943,7 @@ describe("OrgCreatorsRoster · progress-log freshness", () => {
     expect(screen.getByText("Logged today")).toBeInTheDocument();
   });
 
-  it("shows an amber 'Last update Nd ago' once stale (≥3 days)", () => {
+  it("marks a stale 'Last update Nd ago' with the WARNING token (≥3 days)", () => {
     const stale = new Date(Date.now() - 4 * 86_400_000).toISOString();
     renderRoster({
       creators: [
@@ -959,7 +959,16 @@ describe("OrgCreatorsRoster · progress-log freshness", () => {
       ],
     });
     const chip = screen.getByText(/Last update 4d ago/i);
-    expect(chip.className).toMatch(/amber/);
+    // REPLACED, not deleted. This used to assert `/amber/` — a literal
+    // Tailwind shade, which is exactly what the V2.1 palette ratchet
+    // (__tests__/design/no-hardcoded-palette.test.ts) exists to remove, and
+    // which the chip stopped carrying the moment it was converted. Asserting a
+    // banned class would have made the two guards contradict each other. The
+    // BEHAVIOUR under guard is unchanged and can still fail: stale must be
+    // marked in the warning colour, and it must be the theme-flipping TOKEN,
+    // not a frozen hue. Mirrors the identical assertion on the community
+    // roster page (app/community/creators/__tests__/page.test.tsx).
+    expect(chip.className).toContain("--color-warning");
   });
 
   it("shows 'No updates yet' when the creator has never posted", () => {
@@ -973,22 +982,48 @@ describe("OrgCreatorsRoster · progress-log freshness", () => {
 /* -------------------------------------------------------------------------- */
 
 /**
- * Emerald is this roster's MONEY accent (the Total Paid DollarSign, the
- * earnings KPI). The retired brand table once gave the creator-name link an
- * emerald hover, so hovering a name read as a money affordance. Derived from
- * the RENDERED tree rather than the source string, so a comment mentioning
- * emerald can never satisfy (or trip) it.
+ * The MONEY accent is not a LINK accent.
+ *
+ * The retired brand table gave the creator-name link a money-coloured hover,
+ * so hovering a name read as a money affordance. Still guarded, still derived
+ * from the RENDERED tree (never from the source string, so prose about a hue
+ * can neither satisfy nor trip it) — but no longer phrased in Tailwind shades.
+ *
+ * REPLACED, not deleted, by the V2.1 conversion: the pair used to be literal
+ * `emerald` vs `blue-600`, and the assertions read
+ * `toMatch(/hover:text-blue-600/)` + `not.toMatch(/emerald/)`. Both classes are
+ * banned by the palette ratchet (__tests__/design/no-hardcoded-palette.test.ts),
+ * so leaving them here would have made two guards contradict each other. The
+ * tokens now carry the same two meanings — `--link` is action/selection/focus/
+ * links, `--color-success` is money — and the MONEY token is discovered from
+ * the tree rather than restated, so renaming it fails this instead of quietly
+ * making it vacuous.
  */
-describe("OrgCreatorsRoster · emerald is the money accent, not a link accent", () => {
-  it("the creator-name link uses the shared blue link hover, never emerald", () => {
+const MONEY_TOKEN = "--color-success";
+const LINK_TOKEN = "--link";
+
+describe("OrgCreatorsRoster · the money accent is not a link accent", () => {
+  it("the money token really is on the money affordance (the guard is not vacuous)", () => {
+    const { container } = renderRoster();
+    const moneyMarked = Array.from(
+      container.querySelectorAll<HTMLElement>("*"),
+    ).filter((el) => el.getAttribute("class")?.includes(MONEY_TOKEN));
+    expect(moneyMarked.length).toBeGreaterThan(0);
+    // …and every one of them sits inside the Total Paid line, not elsewhere.
+    for (const el of moneyMarked) {
+      expect(el.closest("p")?.textContent ?? "").toMatch(/paid/i);
+    }
+  });
+
+  it("the creator-name link uses the LINK token, never the money one", () => {
     renderRoster();
     const nameLink = screen.getByRole("link", { name: "Alice" });
     expect(nameLink.getAttribute("href")).toBe("/brand/creators/alice");
-    expect(nameLink.className).toMatch(/hover:text-blue-600/);
-    expect(nameLink.className).not.toMatch(/emerald/);
+    expect(nameLink.className).toContain(LINK_TOKEN);
+    expect(nameLink.className).not.toContain(MONEY_TOKEN);
   });
 
-  it("NO anchor anywhere in the roster carries an emerald class", () => {
+  it("NO anchor anywhere in the roster carries the money token", () => {
     renderRoster({
       creators: sample().map((c) => ({
         ...c,
@@ -999,7 +1034,7 @@ describe("OrgCreatorsRoster · emerald is the money accent, not a link accent", 
     const anchors = Array.from(document.querySelectorAll("a"));
     expect(
       anchors
-        .filter((a) => /emerald/.test(a.className))
+        .filter((a) => a.className.includes(MONEY_TOKEN))
         .map((a) => a.getAttribute("href") ?? a.textContent ?? "?"),
     ).toEqual([]);
     // The walker itself must not be vacuous — there ARE anchors to check.

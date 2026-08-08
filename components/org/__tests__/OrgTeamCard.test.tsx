@@ -128,8 +128,16 @@ describe.each(ORG_KINDS)("OrgTeamCard (orgKind=%s)", (orgKind) => {
     renderCard(orgKind);
 
     const managerEmail = await screen.findByText("manager@example.com");
+    // Addressed by TEST ID, not by its skin. This used to select
+    // `div.rounded-lg.surface-secondary`, which pinned the row's FILL and
+    // RADIUS as if they were the contract — they are not; the V2.1 restyle
+    // (hairline-divided rows, radius 0) invalidated the selector while leaving
+    // the actual defect untouched. REPLACED rather than deleted: the guard is
+    // still "the row wraps", and it can still fail, because `flex-wrap` is
+    // what stops the role select + trash cluster clipping past the card edge
+    // (jsdom cannot measure layout, so the class contract is the guard).
     const row = managerEmail.closest(
-      "div.rounded-lg.surface-secondary",
+      "[data-testid='team-member-row']",
     ) as HTMLElement;
     expect(row).toBeTruthy();
     expect(row.className).toMatch(/flex-wrap/);

@@ -27,17 +27,22 @@ import {
   type MemberOpp,
 } from "./opportunities-shared";
 
+/**
+ * V2.1 § Status: status is TYPOGRAPHIC — the tag variant (1px current-colour
+ * border, 2px radius, transparent fill), never a filled pill, and the hue is a
+ * semantic token so it flips with the theme.
+ */
 const APP_PILL: Record<ApplicationStatus, { label: string; className: string }> = {
-  PENDING: { label: "Pending", className: "bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] text-[var(--color-warning)]" },
-  ACCEPTED: { label: "Accepted", className: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]" },
-  DECLINED: { label: "Declined", className: "bg-themed-hover text-themed-dim" },
+  PENDING: { label: "Pending", className: "text-[var(--color-warning)]" },
+  ACCEPTED: { label: "Accepted", className: "text-[var(--color-success)]" },
+  DECLINED: { label: "Declined", className: "text-themed-dim" },
 };
 
 export function ApplicationPill({ status }: { status: ApplicationStatus }) {
   const pill = APP_PILL[status];
   return (
     <span
-      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${pill.className}`}
+      className={`inline-flex items-center rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase ${pill.className}`}
     >
       {pill.label}
     </span>
@@ -65,7 +70,11 @@ export function OpportunityAction({
   const action = memberOppAction(opp);
   if (action.kind === "applied") return <ApplicationPill status={action.status} />;
   if (action.kind === "blocked") {
-    return <span className="text-xs font-medium text-themed-dim">{action.label}</span>;
+    return (
+      <span className="font-mono text-micro uppercase text-themed-dim">
+        {action.label}
+      </span>
+    );
   }
   return (
     <Button
@@ -91,31 +100,34 @@ export function MemberOpportunityCard({
   const compensation = fmtCompensation(opp.payRange);
 
   return (
-    <div className="flex flex-col rounded-xl surface-card">
+    <div className="flex flex-col surface-card">
       <button
         type="button"
         onClick={onOpenDetail}
         aria-haspopup="dialog"
         aria-label={`View details — ${opp.title}`}
-        className="flex-1 rounded-t-xl p-4 text-left transition hover:bg-themed-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/50"
+        // Focus is the global :focus-visible outline (2px accent, 2px offset,
+        // everywhere, no exceptions) — no bespoke ring.
+        className="flex-1 p-4 text-left transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
       >
-        <h3 className="line-clamp-2 break-words text-sm font-semibold text-themed">
+        <h3 className="line-clamp-2 break-words text-body-sm font-medium text-themed">
           {opp.title}
         </h3>
         {opp.description && (
-          <p className="mt-1 line-clamp-2 break-words text-sm text-themed-muted">
+          <p className="mt-1 line-clamp-2 break-words text-body-sm text-themed-muted">
             {opp.description}
           </p>
         )}
         <span className="mt-2 flex items-center justify-between gap-2">
+          {/* Compensation is a figure — mono, tabular. */}
           <span
-            className={`truncate text-sm font-medium ${
+            className={`truncate font-mono text-mono-data tabular-nums ${
               compensation ? "text-themed" : "text-themed-dim"
             }`}
           >
             {compensation ?? COMPENSATION_UNSPECIFIED}
           </span>
-          <span className="inline-flex shrink-0 items-center text-xs text-themed-dim">
+          <span className="inline-flex shrink-0 items-center font-mono text-micro uppercase text-themed-dim">
             Details
             <ChevronRight className="h-3.5 w-3.5" />
           </span>
