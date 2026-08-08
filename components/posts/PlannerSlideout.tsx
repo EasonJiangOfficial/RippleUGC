@@ -83,7 +83,7 @@ import {
   type InstagramSettings,
   type IgTrialReelType,
 } from "@/components/posts/InstagramPostSettings";
-import { canPostForUser, YOUTUBE_ENABLED } from "@/lib/feature-flags";
+import { YOUTUBE_ENABLED } from "@/lib/feature-flags";
 // Communities (brand orgType === "COMMUNITY") are metrics-only — a creator
 // can view them but cannot post into them, so they're excluded from the
 // postable "Campaign" picker. The helper imports the COMMUNITY discriminator
@@ -497,19 +497,18 @@ export function PlannerSlideout({
   const toast = useToast();
   const router = useRouter();
 
-  // ─── Posting gate ─────────────────────────────────────────────────────────
-  // Posting is hidden behind a Coming Soon CTA for normal users until each
-  // platform's publish permission is approved (Meta
-  // `instagram_business_content_publish`, TikTok `video.publish`, etc.).
-  // Admins (incl. the seeded App Review reviewer account) bypass the gate so
-  // the full flow can be exercised for the App Review screencast.
+  // ─── Session ──────────────────────────────────────────────────────────────
+  // There is NO posting gate here any more. Every platform's publish
+  // permission (Meta `instagram_business_content_publish`, TikTok
+  // `video.publish`, …) was approved, so the disabled "Schedule Post" CTA and
+  // its explanation were deleted along with the `canPostForUser` shim that
+  // could only ever return true (owner directive 2026-08-08 — remove every
+  // "coming soon" affordance from v2). Per-account provider routing still
+  // happens server-side at publish time; do NOT reintroduce a client-side
+  // disabled submit button here.
   const { data: sessionData } = useSession();
-  const sessionAdminRole = (sessionData?.user as { adminRole?: string } | undefined)
-    ?.adminRole;
-  const sessionEmail = sessionData?.user?.email ?? null;
   const sessionUserId =
     (sessionData?.user as { id?: string } | undefined)?.id ?? null;
-  const postingEnabled = canPostForUser(sessionAdminRole, sessionEmail);
 
   // ─── Pro plan check ───────────────────────────────────────────────────────
   const [isPro, setIsPro] = useState(false);
@@ -4720,46 +4719,28 @@ export function PlannerSlideout({
           );
         })()}
 
-        {/* Submit — gated by canPostForUser while we await Meta/TikTok app
-            review for content publishing scopes. Admin-role users (incl. the
-            seeded App Review reviewer account) keep full access so the
-            posting flow stays recordable for App Review. */}
-        {!postingEnabled ? (
-          <div className="space-y-2">
-            <Button
-              type="button"
-              variant="primary"
-              size="lg"
-              className="w-full"
-              disabled
-              aria-disabled="true"
-              title="Scheduling is coming soon"
-            >
-              Schedule Post (Coming Soon)
-            </Button>
-            <p className="text-center text-xs text-themed-dim">
-              We&apos;re polishing the scheduling pipeline. You can still draft posts, set hashtags, script, and pull inspiration. They&apos;ll save as drafts.
-            </p>
-          </div>
-        ) : (
-          <Button
-            type="submit"
-            variant="primary"
-            size="lg"
-            className="w-full"
-            isLoading={isUploading || isSubmitting}
-            // Keep the button CLICKABLE — only block while a submit is already
-            // in flight. handleSubmit() is the single source of truth for
-            // validation and surfaces a specific toast for whatever's missing
-            // (video, accounts, schedule time, TikTok/YouTube settings, etc.).
-            // A silently-disabled button with no explanation was leaving users
-            // stuck "after entering all their info" — especially because it
-            // required a campaign, which the API treats as OPTIONAL.
-            disabled={isUploading || isSubmitting}
-          >
-            Schedule Post
-          </Button>
-        )}
+        {/* Submit — ALWAYS live. The old `!postingEnabled` fork rendered a
+            disabled "Schedule Post (Coming Soon)" button; its condition was
+            `!canPostForUser(...)`, and that shim's whole body was
+            `return true;`, so the disabled arm was unreachable dead code.
+            Deleted with the shim, 2026-08-08. */}
+        <Button
+          type="submit"
+          variant="primary"
+          size="lg"
+          className="w-full"
+          isLoading={isUploading || isSubmitting}
+          // Keep the button CLICKABLE — only block while a submit is already
+          // in flight. handleSubmit() is the single source of truth for
+          // validation and surfaces a specific toast for whatever's missing
+          // (video, accounts, schedule time, TikTok/YouTube settings, etc.).
+          // A silently-disabled button with no explanation was leaving users
+          // stuck "after entering all their info" — especially because it
+          // required a campaign, which the API treats as OPTIONAL.
+          disabled={isUploading || isSubmitting}
+        >
+          Schedule Post
+        </Button>
       </form>
     );
   }

@@ -39,14 +39,17 @@ describe("landing page has no Ultra tier content at all (2026-07-23 purge)", () 
     // non-automated steps (matching "Filming"), just with the Ultra caveat
     // text removed. One day later, the 2026-07-24 owner-approved small-UI
     // batch deliberately promoted BOTH to `automated: true` with a
-    // `comingSoon: true` flag (see landing-workflow-strip-coming-soon.test.ts)
-    // — a real chip/label change, not an Ultra-tier resurgence. This guard
-    // only needs to keep confirming the Ultra caveat text itself is gone.
+    // `comingSoon: true` flag — a real chip/label change, not an Ultra-tier
+    // resurgence. The 2026-08-08 directive ("remove coming soon from
+    // everything") then dropped that flag again, leaving a plain
+    // `automated: true` (see landing-workflow-strip-coming-soon.test.ts,
+    // which owns the flag's absence). This guard only needs to keep
+    // confirming the Ultra caveat text itself is gone.
     expect(source).toContain(
-      '{ step: "Editing", icon: LayoutGrid, automated: true, comingSoon: true }',
+      '{ step: "Editing", icon: LayoutGrid, automated: true }',
     );
     expect(source).toContain(
-      '{ step: "Warming Up Account", icon: Zap, automated: true, comingSoon: true }',
+      '{ step: "Warming Up Account", icon: Zap, automated: true }',
     );
   });
 });

@@ -494,7 +494,9 @@ const updateUserSchema = z.object({
   // "ULTRA" now 400s instead of resurrecting the tier one row at a time.
   plan: z.enum(["FREE", "LITE", "PRO", "MAX", "ADMIN"]).optional(),
   // adminRole is a separate field from `plan`: it controls /admin access AND
-  // the posting-gate bypass in canPostForUser(). Flipping plan does NOT
+  // (as REVIEWER) direct Meta/TikTok provider routing — NOT a posting gate;
+  // the user-level `canPostForUser` gate no longer exists and posting is
+  // enabled for everyone. Flipping plan does NOT
   // change adminRole. Self-demotion is allowed (we don't block the caller
   // from demoting their own row) — the caller can run the seed script if
   // they lock themselves out. REVIEWER must be settable here (cross-feature

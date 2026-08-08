@@ -13,20 +13,26 @@ export function isReviewer(adminRole: string | null | undefined): boolean {
   return adminRole === "REVIEWER";
 }
 
-/**
- * Backwards-compat shim for the pre-redesign PlannerSlideout.
+/*
+ * HISTORY — there is deliberately no `canPostForUser` here any more.
  *
- * The "Coming Soon" posting gate was removed when each platform's publish
- * permission was approved; posting is enabled for everyone now. The shim
- * lets the older slideout component keep its call site without re-introducing
- * the gating logic. Returns true unconditionally.
+ * A user-level posting gate once hid scheduling behind a disabled "Schedule
+ * Post (Coming Soon)" button while Meta `instagram_business_content_publish`
+ * and TikTok `video.publish` were in App Review. Every one of those
+ * permissions was approved, so the gate was reduced to a back-compat shim
+ * whose entire body was `return true;` — which made the PlannerSlideout's
+ * disabled arm unreachable dead code that still SHIPPED the words "Coming
+ * Soon" to users. Owner directive 2026-08-08 ("in v2 remove coming soon from
+ * everything") retired both: the shim and its one call site are gone.
+ *
+ * Read this before adding anything like it back. Posting is enabled for
+ * everyone; provider selection (direct Meta/TikTok vs Post for Me) is decided
+ * per CONNECTED ACCOUNT at OAuth-connect time and re-read from
+ * `ConnectedAccount.provider` on every publish — see lib/providers/README.md.
+ * A client-side role/email check is not how that decision is made, and a
+ * disabled submit button with no explanation is exactly the dead end this
+ * repo keeps having to delete.
  */
-export function canPostForUser(
-  _adminRole: string | null | undefined,
-  _email?: string | null,
-): boolean {
-  return true;
-}
 
 /**
  * Backwards-compat shim for the pre-redesign PlannerSlideout.

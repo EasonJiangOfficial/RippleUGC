@@ -821,16 +821,19 @@ function ParallaxLayer({ children, speed = 0.05, className = "" }: { children: R
 }
 
 /* ─── Scroll-driven timeline (line + node activation) ────────────── */
-// "Editing" and "Warming Up Account" ship as "Automated" (owner-approved
-// small-UI batch, 2026-07-24) but aren't live yet — `comingSoon` keeps them
-// distinguishable from the genuinely-shipped automated steps (Finding
-// Inspiration, Posting, Tracking Payment) via a small label, without
-// splitting the chip/node-color logic that already keys off `automated`.
+// Owner directive 2026-08-08 ("in v2 remove coming soon from everything"):
+// the per-step `comingSoon` flag and its 9px "Coming Soon" label are GONE.
+// They contradicted the row they sat on — the same "Editing" / "Warming Up
+// Account" rows carry `automated: true`, which paints the green Automated
+// check, so the strip simultaneously claimed a step was included-and-
+// automated AND not available yet. Every step here is presented as shipped;
+// the only axis left is `automated` (us) vs not (you). Do NOT reintroduce a
+// per-step availability flag — say it in the plan/pricing copy instead.
 const TIMELINE_STEPS = [
   { step: "Finding Inspiration", icon: Sparkles, automated: true },
   { step: "Filming", icon: Play, automated: false },
-  { step: "Editing", icon: LayoutGrid, automated: true, comingSoon: true },
-  { step: "Warming Up Account", icon: Zap, automated: true, comingSoon: true },
+  { step: "Editing", icon: LayoutGrid, automated: true },
+  { step: "Warming Up Account", icon: Zap, automated: true },
   { step: "Posting", icon: CloudUpload, automated: true, note: "Doesn't affect views" },
   { step: "Tracking Payment", icon: DollarSign, automated: true },
 ];
@@ -946,9 +949,6 @@ function ScrollTimeline() {
                     style={{ transform: "scale(0)", opacity: 0, transition: "transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.3s ease" }}
                   >You</span>
                 )}
-                {"comingSoon" in item && item.comingSoon ? (
-                  <p className="mt-1 text-[9px] font-medium text-themed-dim">Coming Soon</p>
-                ) : null}
                 {"note" in item && item.note ? (
                   <p className="mt-1.5 text-[10px] text-themed-muted">{item.note}</p>
                 ) : null}
@@ -1617,8 +1617,8 @@ export default function LandingPage() {
                 {[
                   { step: "Finding Inspiration", icon: Sparkles, automated: true },
                   { step: "Filming", icon: Play, automated: false },
-                  { step: "Editing", icon: LayoutGrid, automated: true, comingSoon: true },
-                  { step: "Warming Up Account", icon: Zap, automated: true, comingSoon: true },
+                  { step: "Editing", icon: LayoutGrid, automated: true },
+                  { step: "Warming Up Account", icon: Zap, automated: true },
                   { step: "Posting", icon: CloudUpload, automated: true, note: "Doesn't affect views" },
                   { step: "Tracking Payment", icon: DollarSign, automated: true },
                 ].map((item) => {
@@ -1636,9 +1636,6 @@ export default function LandingPage() {
                       </div>
                       <div className="flex flex-col min-w-0">
                         <p className={`text-sm font-medium ${item.automated ? "text-themed" : "text-themed-dim"}`}>{item.step}</p>
-                        {"comingSoon" in item && item.comingSoon ? (
-                          <p className="text-[9px] font-medium text-themed-dim mt-0.5">Coming Soon</p>
-                        ) : null}
                         {"note" in item && item.note ? (
                           <p className="text-[10px] text-themed-muted mt-0.5">{item.note}</p>
                         ) : null}
@@ -2716,7 +2713,9 @@ export default function LandingPage() {
                 Company
               </h4>
               <ul className="space-y-2 text-sm text-themed-muted">
-                {/* COMING SOON */}
+                {/* /about and /blog have no route in app/ — these links 404 if
+                    uncommented. Restore them when those pages actually ship;
+                    do NOT re-add them as disabled or "not yet" affordances. */}
                 {/* <li><a href="/about" className="hover:text-themed transition-colors">About</a></li> */}
                 {/* <li><a href="/blog" className="hover:text-themed transition-colors">Blog</a></li> */}
                 <li>
