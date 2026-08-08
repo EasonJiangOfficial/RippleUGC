@@ -60,49 +60,59 @@
 
 @layer base {
   /* ══ DAY (light) — Ripple V2.1 · Signal · Grid · Klein ═══════════════
-     A cool neutral instrument ground, ink type, and one pigment: true
-     International Klein Blue #002FA7. Ratios in the comments are computed
+     A WARM BONE instrument ground, cool ink type, and one pigment: true
+     International Klein Blue #002FA7. Warm paper + cool ink is deliberate:
+     the ground carries the warmth, the type stays ink. Ratios in the
+     comments are computed
      (WCAG 2.x relative luminance), not eyeballed — see
      docs/design/ripple-v2-visual-spec.md for the source tables. */
   :root,
   .light {
-    --background: #F4F5F7;            /* spec: bg — cool neutral ground */
-    --foreground: #1B2A4A;            /* spec: text — ink, 13.04:1 on bg */
+    --background: #F8F5F0;            /* spec: bg — warm bone ground */
+    --foreground: #1B2A4A;            /* spec: text — ink, 13.08:1 on bg */
 
     /* surface system — solid cards instead of glass-everywhere */
     --surface: #FFFFFF;               /* spec: raised */
-    --surface-secondary: rgba(27, 42, 74, 0.05);
-    --surface-hover: rgba(27, 42, 74, 0.08);
+    --surface-secondary: rgba(47, 41, 31, 0.05);
+    --surface-hover: rgba(47, 41, 31, 0.08);
     --surface-solid: #FFFFFF;
 
     /* glass tokens — the NAMES survive (124 + 189 + 118 consumers); the
        glass itself does not. V2.1 depth is structural: opaque surfaces,
        hairlines and frames, never a blur or an offset plate. */
     --glass-bg: #FFFFFF;
-    --glass-border: rgba(27, 42, 74, 0.14);   /* spec: hairline — decorative */
+    --glass-border: rgba(47, 41, 31, 0.14);   /* spec: hairline — decorative */
     --glass-highlight: rgba(255, 255, 255, 0.5);
-    --glass-hover: rgba(27, 42, 74, 0.05);
+    --glass-hover: rgba(47, 41, 31, 0.05);
     --glass-text: #1B2A4A;                    /* spec: text */
-    --glass-text-muted: #4E5A72;              /* spec: muted — 6.35:1 on bg */
-    --glass-text-dim: #5E6883;                /* spec: faint — 5.09:1 on bg */
+    --glass-text-muted: #4E5A72;              /* spec: muted — 6.37:1 on bg */
+    --glass-text-dim: #5E6883;                /* spec: faint — 5.10:1 on bg */
 
     /* ── V2.1 structural tokens ──────────────────────────────
+       TINT BASE: every alpha tint below is rgba(47, 41, 31, α) — #2F291F,
+       whose HSL hue is 37.5°, exactly the ground's own hue. Shading the
+       page therefore reads as "less light on the same paper". The old cool
+       rgba(27, 42, 74, α) is what made warm bone go muddy: over #F8F5F0 it
+       decays to R−B +5 → 0 → −23 as α rises, i.e. the hairline turns dead
+       grey and the strong border turns actively BLUE on warm paper. The
+       warm base holds R−B +8…+12 (the paper itself is +8) at every α, and
+       lands on the SAME structural ratios (3.38 / 3.47), so this is free.
        New names, no existing consumers to break. Downstream units bind
        to these for hairlines, load-bearing edges, selection, display
        surfaces, the graticule and the accent FILL (which is not the same
        colour as readable Klein once the room lights go out). */
-    --hairline: rgba(27, 42, 74, 0.14);       /* decorative rules — sub-3:1 by design */
-    --border-strong: rgba(27, 42, 74, 0.55);  /* load-bearing edges — 3.38:1 on bg */
+    --hairline: rgba(47, 41, 31, 0.14);       /* decorative rules — sub-3:1 by design */
+    --border-strong: rgba(47, 41, 31, 0.55);  /* load-bearing edges — 3.38:1 on bg */
     --sel: rgba(0, 47, 167, 0.08);            /* selected row tint */
-    --link: #002FA7;                          /* 9.80:1 on bg */
+    --link: #002FA7;                          /* 9.83:1 on bg */
     --focus: #002FA7;
     --elevated: #1B2A4A;                      /* ink as a surface */
     --loud: #0C1428;                          /* display surfaces — same in both themes */
     --loud-text: #E6E8EE;                     /* 14.95:1 on loud */
     --loud-muted: #A3AABF;                    /* 7.90:1 on loud */
     --loud-hairline: rgba(230, 232, 238, 0.16);
-    --gridline: rgba(27, 42, 74, 0.10);       /* the graticule */
-    --scrim: rgba(16, 21, 30, 0.45);
+    --gridline: rgba(47, 41, 31, 0.10);       /* the graticule */
+    --scrim: rgba(31, 26, 19, 0.45);
     --accent-fill: #002FA7;                   /* white label 10.69:1 */
     --accent-fill-label: #FFFFFF;
     --accent-fill-border: transparent;        /* Night needs one; Day does not */
@@ -124,34 +134,40 @@
        emitted here as a fallback for when NO brand theme is injected — a
        themed brand/community overrides this same var client-side. */
     --color-primary-foreground: #ffffff;
-    --color-success: #077453;                 /* spec: ok — 5.30:1 on bg */
-    --color-warning: #8A5A00;                 /* spec: warn — 5.43:1 on bg */
-    --color-danger: #BE123C;                  /* spec: danger — 5.76:1 on bg */
+    --color-success: #077453;                 /* spec: ok — 5.32:1 on bg */
+    --color-warning: #8A5A00;                 /* spec: warn — 5.45:1 on bg */
+    --color-danger: #BE123C;                  /* spec: danger — 5.78:1 on bg */
 
     /* ── Data-viz palette (dashboard charts) ──────────────────
-       Monochromatic ramp (owner: "just different shades of blue"), now
-       anchored on Klein instead of Tailwind blue. Every DECORATIVE series
-       colour is a lightness step of the one pigment. Used across all 16
-       dashboard visuals via --chart-N instead of recharts defaults.
+       V2.1 shipped eight lightness steps of ONE navy, so every dashboard
+       rendered monochrome — the owner's "unsaturated" complaint. V2.2 keeps
+       Klein as the anchor (brand identity) and spends the other seven slots
+       on genuine, separable hues. Used across all 16 dashboard visuals via
+       --chart-N instead of recharts defaults.
+       Every step clears 3:1 on the ground, so all eight are legal as graphic
+       marks. The two marked GRAPHIC ONLY are below 4.5:1: they may fill a
+       bar or a segment but must NEVER carry small text.
        --chart-positive/-negative stay green/red — SEMANTIC (trend up/down),
        not decorative — see docs/DESIGN_SYSTEM.md.
-       V2.1 tightened the ramp to the readable half: every step now clears
-       the 3:1 non-text floor against its own ground (the old blue-200/300
-       steps measured 1.46:1 / 2.30:1 and were invisible as chart marks). */
-    --chart-1: #002FA7; /* Klein — primary anchor, 9.80:1 */
-    --chart-2: #3E64D4; /* 4.84:1 */
-    --chart-3: #00237E; /* 12.49:1 */
-    --chart-4: #6688E0; /* 3.12:1 */
-    --chart-5: #001A5E; /* 14.70:1 */
-    --chart-6: #2A52C8; /* 6.13:1 */
-    --chart-7: #001040; /* 16.77:1 */
-    --chart-8: #4C74DA; /* 4.00:1 */
+       Ratios are recomputed against the warm bone ground and guarded by
+       __tests__/design/palette-contrast.test.ts, which parses THIS file. */
+    --chart-1: #002FA7; /* Klein     — primary anchor,  9.83:1 */
+    --chart-2: #0F7C86; /* teal      —                 4.55:1 */
+    --chart-3: #D6455C; /* coral     — GRAPHIC ONLY,   3.97:1 */
+    --chart-4: #B4690E; /* amber     — GRAPHIC ONLY,   3.89:1 */
+    --chart-5: #3B3FD8; /* indigo    —                 6.69:1 */
+    --chart-6: #7C3AED; /* violet    —                 5.24:1 */
+    --chart-7: #0B62C4; /* deep sky  —                 5.43:1 */
+    --chart-8: #B32E7A; /* magenta   —                 5.38:1 */
 
     /* Semantic series accents (single-series charts + deltas). */
-    --chart-views: #3E64D4;
-    --chart-videos: #00237E;
-    --chart-earnings: #001A5E;
-    --chart-members: #002FA7;
+    /* These four are spent as TEXT as well as fill (e.g. CostPerDownloadTile
+       colours a figure with --chart-earnings), so each must clear 4.5:1 —
+       which is why coral/amber are deliberately not used here. */
+    --chart-views: #0B62C4;    /* deep sky — 5.43:1 */
+    --chart-videos: #7C3AED;   /* violet   — 5.24:1 */
+    --chart-earnings: #0F7C86; /* teal     — 4.55:1 */
+    --chart-members: #002FA7;  /* Klein    — 9.83:1 */
     --chart-positive: #077453; /* semantic success (trend up) — kept green */
     --chart-negative: #BE123C; /* semantic danger (trend down) — kept red */
     --chart-neutral: #5E6883;
@@ -164,57 +180,64 @@
     --chart-facebook: #1877f2;
 
     /* Chart chrome — the graticule's own gridline, and faint for the axis. */
-    --chart-grid: rgba(27, 42, 74, 0.10);
+    --chart-grid: rgba(47, 41, 31, 0.10);
     --chart-axis: #5E6883;
 
     /* input — the border here is LOAD-BEARING (a user must find the edge),
        so it uses the >=3:1 border weight, not the decorative hairline. */
     --input-bg: #FFFFFF;
-    --input-border: rgba(27, 42, 74, 0.55);   /* 3.47:1 on raised */
+    --input-border: rgba(47, 41, 31, 0.55);   /* 3.47:1 on raised */
     --input-focus-border: #002FA7;
     --input-text: #1B2A4A;
     --input-placeholder: #5E6883;             /* 5.55:1 on input bg */
   }
 
   /* ══ NIGHT (dark) — its own identity, not a dimmed Day ═══════════════
-     Near-black cool ground, chalk type. The pigment does not change in the
-     dark — only its READABLE uses lift to #7C96FF. Must come after :root
-     so it overrides. */
+     WARM near-black ground, warm chalk type. Night is warmed by the same
+     rule as Day but with its OWN hexes, never Day's: the ground, the raised
+     surface and the tint base are re-solved at hue ~37.5° (the paper's hue)
+     while HOLDING each token's luminance, so every documented ratio is
+     preserved or improved (16.23→16.26, 8.59→8.58, 5.86→5.85, 3.50→3.53).
+     The tint base is rgba(234, 232, 228, α) — warm chalk, not the old cool
+     rgba(230, 232, 236, α). The pigment does not change in the dark — only
+     its READABLE uses lift to #7C96FF, which is unchanged at 7.26:1 and is
+     what keeps the warm room techno rather than sepia. Must come after
+     :root so it overrides. */
   .dark {
-    --background: #07090F;            /* spec: bg — near-black, cool */
-    --foreground: #E6E8EC;            /* spec: text — chalk, 16.23:1 on bg */
+    --background: #0B0905;            /* spec: bg — warm near-black */
+    --foreground: #EAE8E4;            /* spec: text — warm chalk, 16.26:1 on bg */
 
     /* surface system */
     /* Opaque: --surface is the shared background for every overlay
        (.surface-card, bg-[var(--surface)] dropdowns/popovers/the notifications
        panel). A translucent value lets the page bleed through floating
        overlays. */
-    --surface: #0D1220;               /* spec: raised — chalk on it 15.22:1 */
-    --surface-secondary: rgba(230, 232, 236, 0.04);
-    --surface-hover: rgba(230, 232, 236, 0.08);
-    --surface-solid: #0D1220;
+    --surface: #16120A;               /* spec: raised — chalk on it 15.25:1 */
+    --surface-secondary: rgba(234, 232, 228, 0.04);
+    --surface-hover: rgba(234, 232, 228, 0.08);
+    --surface-solid: #16120A;
 
     /* glass tokens — names kept, glass retired (see the Day block). */
-    --glass-bg: #0D1220;
-    --glass-border: rgba(230, 232, 236, 0.13);  /* spec: hairline */
+    --glass-bg: #16120A;
+    --glass-border: rgba(234, 232, 228, 0.13);  /* spec: hairline */
     --glass-highlight: rgba(255, 255, 255, 0.04);
-    --glass-hover: rgba(230, 232, 236, 0.08);
-    --glass-text: #E6E8EC;
-    --glass-text-muted: #A3AABF;                /* spec: muted — 8.59:1 on bg */
-    --glass-text-dim: #818BA6;                  /* spec: faint — 5.86:1 on bg */
+    --glass-hover: rgba(234, 232, 228, 0.08);
+    --glass-text: #EAE8E4;
+    --glass-text-muted: #B3A99A;                /* spec: muted — 8.58:1 on bg */
+    --glass-text-dim: #948A7A;                  /* spec: faint — 5.85:1 on bg */
 
     /* ── V2.1 structural tokens ────────────────────────────── */
-    --hairline: rgba(230, 232, 236, 0.13);
-    --border-strong: rgba(230, 232, 236, 0.42); /* 3.50:1 on bg */
+    --hairline: rgba(234, 232, 228, 0.13);
+    --border-strong: rgba(234, 232, 228, 0.42); /* 3.53:1 on bg */
     --sel: rgba(124, 150, 255, 0.14);
     --link: #7C96FF;                            /* Klein, lifted — 7.26:1 on bg */
     --focus: #7C96FF;
-    --elevated: #1B2A4A;                        /* ink modals — chalk 11.59:1 */
+    --elevated: #342918;                        /* warm modals — chalk 11.62:1 */
     --loud: #0C1428;                            /* shared with Day */
     --loud-text: #E6E8EE;
     --loud-muted: #A3AABF;
     --loud-hairline: rgba(230, 232, 238, 0.16);
-    --gridline: rgba(230, 232, 236, 0.08);
+    --gridline: rgba(234, 232, 228, 0.08);
     --scrim: rgba(0, 0, 0, 0.60);
     /* The pigment does not change in the dark. The FILL stays true Klein and
        is only 1.86:1 against the ground, so it MUST carry --accent-fill-border:
@@ -245,44 +268,47 @@
        via lib/brand-theme.ts (luminance-driven), so this is the no-brand
        default only. */
     --color-primary-foreground: #0C1428;
-    --color-success: #3FCFA4;                   /* spec: ok — 10.12:1 on bg */
-    --color-warning: #E2C14B;                   /* spec: warn — 11.34:1 on bg */
-    --color-danger: #F26D7E;                    /* spec: danger — 6.89:1 on bg */
+    --color-success: #3FCFA4;                   /* spec: ok — 10.11:1 on bg */
+    --color-warning: #E2C14B;                   /* spec: warn — 11.33:1 on bg */
+    --color-danger: #F26D7E;                    /* spec: danger — 6.88:1 on bg */
 
-    /* ── Data-viz palette (Night) — the same Klein ramp, lifted for
-       luminance on the near-black ground so every step clears 3:1.
+    /* ── Data-viz palette (Night) — the SAME EIGHT HUES as Day, each
+       lifted for luminance on the warm near-black ground. Unlike Day, the
+       night steps are tuned to a common ~7.25:1 so no series outshouts
+       another: separation here is carried by HUE, not by lightness, which
+       is the whole point of retiring the monochrome ramp.
        --chart-positive/-negative stay green/red — semantic, not decorative. */
     --chart-1: #7C96FF; /* lifted Klein — anchor, 7.26:1 */
-    --chart-2: #C3D0FF; /* 13.07:1 */
-    --chart-3: #5B79F0; /* 5.15:1 */
-    --chart-4: #DEE5FF; /* 15.88:1 */
-    --chart-5: #4360E0; /* 3.78:1 */
-    --chart-6: #A3B6FF; /* 10.13:1 */
-    --chart-7: #3550D2; /* 3.06:1 */
-    --chart-8: #F0F3FF; /* 17.98:1 */
+    --chart-2: #10ACBB; /* teal      — 7.24:1 */
+    --chart-3: #E57D8E; /* coral     — 7.25:1 */
+    --chart-4: #E6840C; /* amber     — 7.27:1 */
+    --chart-5: #9294EC; /* indigo    — 7.27:1 */
+    --chart-6: #B087F7; /* violet    — 7.25:1 */
+    --chart-7: #4F9FF9; /* deep sky  — 7.26:1 */
+    --chart-8: #E07BB5; /* magenta   — 7.27:1 */
 
-    --chart-views: #C3D0FF;
-    --chart-videos: #5B79F0;
-    --chart-earnings: #4360E0;
-    --chart-members: #7C96FF;
+    --chart-views: #4F9FF9;    /* deep sky — 7.26:1 */
+    --chart-videos: #B087F7;   /* violet   — 7.25:1 */
+    --chart-earnings: #10ACBB; /* teal     — 7.24:1 */
+    --chart-members: #7C96FF;  /* Klein    — 7.26:1 */
     --chart-positive: #3FCFA4; /* semantic success (trend up) — kept green */
     --chart-negative: #F26D7E; /* semantic danger (trend down) — kept red */
-    --chart-neutral: #818BA6;
+    --chart-neutral: #948A7A;
 
     --chart-instagram: #f0588f;
     --chart-tiktok: #22d3ee;
     --chart-youtube: #f87171;
     --chart-facebook: #5e9bf7;
 
-    --chart-grid: rgba(230, 232, 236, 0.08);
-    --chart-axis: #818BA6;
+    --chart-grid: rgba(234, 232, 228, 0.08);
+    --chart-axis: #948A7A;
 
     /* input */
-    --input-bg: #0D1220;
-    --input-border: rgba(230, 232, 236, 0.42);  /* 3.55:1 on raised */
+    --input-bg: #16120A;
+    --input-border: rgba(234, 232, 228, 0.42);  /* 3.57:1 on raised */
     --input-focus-border: #7C96FF;
-    --input-text: #E6E8EC;
-    --input-placeholder: #818BA6;               /* 5.49:1 on input bg */
+    --input-text: #EAE8E4;
+    --input-placeholder: #948A7A;               /* 5.49:1 on input bg */
   }
 
   /* Fluid root font size — scales proportionally with viewport width.
@@ -318,7 +344,7 @@
   }
   .dark ::selection {
     background: rgba(124, 150, 255, 0.35);
-    color: #E6E8EC;
+    color: #EAE8E4;
   }
 }
 
