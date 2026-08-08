@@ -14,6 +14,10 @@
  *    targets /api/brand/top-creators with the top-5 page size.
  *  - Row/card clicks keep the brand behavior: router.push to
  *    `/brand/creators/[id]` — including all-creators rows BEYOND the top 5.
+ *  - Each card/row ALSO carries the explicit "View as" control (parity with
+ *    the community dashboard's leaderboard, which had impersonation but no
+ *    detail-page click): it POSTs /api/brand/impersonate/[id] and follows the
+ *    returned redirect, and it must NOT fire the detail-page navigation.
  *
  * Heavy siblings (overview band, cost tile, top videos, latest posts, the
  * dynamic recharts bundles) are stubbed; the real page + leaderboard logic
@@ -21,7 +25,13 @@
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, within } from "@testing-library/react";
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from "@testing-library/react";
 
 const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({
@@ -204,6 +214,65 @@ describe("BrandDashboardPage · unified leaderboard section", () => {
     const rows = screen.getAllByTestId("lb-row");
     fireEvent.click(rows[6]); // rank 7 — beyond the old top-5 band
     expect(push).toHaveBeenCalledWith("/brand/creators/c7");
+  });
+
+  it("every card/row carries a 'View as' control (community-dashboard parity)", async () => {
+    render(<BrandDashboardPage />);
+    await screen.findByText("All-Time Leaderboard");
+
+    expect(screen.getAllByTestId("lb-view-as")).toHaveLength(
+      screen.getAllByTestId("top5-card").length,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "All creators" }));
+    expect(screen.getAllByTestId("lb-view-as")).toHaveLength(
+      screen.getAllByTestId("lb-row").length,
+    );
+  });
+
+  it("'View as' POSTs the BRAND impersonate route and follows the redirect (never the detail page)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: unknown, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : String(input);
+        if (url.includes("/api/brand/impersonate/")) {
+          expect(init?.method).toBe("POST");
+          const body = { ok: true, redirect: "/dashboard" };
+          return {
+            ok: true,
+            json: async () => body,
+            text: async () => JSON.stringify(body),
+          };
+        }
+        if (url.includes("dashboard-leaderboard")) {
+          return {
+            ok: true,
+            json: async () => payload().leaderboard,
+            text: async () => JSON.stringify(payload().leaderboard),
+          };
+        }
+        return {
+          ok: true,
+          json: async () => payload(),
+          text: async () => JSON.stringify(payload()),
+        };
+      }),
+    );
+
+    render(<BrandDashboardPage />);
+    await screen.findByText("All-Time Leaderboard");
+
+    fireEvent.click(screen.getByRole("button", { name: "View as Creator 1" }));
+
+    await waitFor(() =>
+      expect(global.fetch).toHaveBeenCalledWith(
+        "/api/brand/impersonate/c1",
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/dashboard"));
+    // The secondary action must not also open the detail page.
+    expect(push).not.toHaveBeenCalledWith("/brand/creators/c1");
   });
 });
 

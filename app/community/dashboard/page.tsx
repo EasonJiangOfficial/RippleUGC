@@ -9,8 +9,9 @@
  *
  *   Header (name · members · refresh)
  *   → Overview band (shared BrandOverviewSection, variant="community":
- *     Members · Videos · Views · Audience tiles, range-filterable — no Cycle
- *     tab, no Payouts tile; fetches /api/community/overview)
+ *     Members · Videos · Views · Audience · Payouts tiles, range-filterable —
+ *     no Cycle tab; fetches the leader-gated /api/community/overview, whose
+ *     payouts total is the leader-only "earned by members" figure)
  *   → Trends · Creators · Content (the shared chart sections, with the
  *     month-grid posting calendar + engagement-rate graph + platform-mix
  *     Content band, exactly like the brand side)
@@ -25,7 +26,9 @@
  * REMOVED on owner request: the Brand-breakdown card (inside the Campaigns
  * band — "this doesn't make sense") and the bottom Members table (the unified
  * leaderboard already covers every member; its "View as" action now lives on
- * the leaderboard rows via `onSelect`).
+ * the leaderboard cards/rows as the explicit `onViewAs` control, beside the
+ * primary click that opens the member's detail page — the same pair of
+ * affordances the brand dashboard's leaderboard offers).
  *
  * The Campaigns band itself (community-only "Program performance" / per-
  * campaign views ranking) was REMOVED ENTIRELY on owner request 2026-07-17
@@ -373,10 +376,12 @@ export default function CommunityDashboardPage() {
       <AlertNotificationStrip variant="community" />
 
       {/* OVERVIEW band — the brand dashboard's range-filterable hero tiles
-          (shared component), money-free community variant: Members · Videos ·
-          Views · Audience with All time/Day/Week/Month/Custom tabs (no Cycle,
-          no Payouts). Replaces the fixed all-time HeroKpiRow (brand parity —
-          the brand page made the same swap). */}
+          (shared component), community variant: Members · Videos · Views ·
+          Audience · Payouts with All time/Day/Week/Month/Custom tabs (no
+          Cycle tab — a pay CYCLE is a money construct; the leader-only payouts
+          TOTAL still renders, same tile as the brand's). Replaces the fixed
+          all-time HeroKpiRow (brand parity — the brand page made the same
+          swap). */}
       <BrandOverviewSection
         key={`ov-${refreshNonce}`}
         variant="community"
@@ -407,16 +412,20 @@ export default function CommunityDashboardPage() {
       {/* The ONE combined leaderboard (shared with the brand dashboard) —
           Top-5 cards (default) ↔ all-creators medal rows. It starts from the
           baked all-time payload for first paint, then refetches from the
-          windowed endpoint keyed by the Overview selector. Cards/rows start
-          "View as" — the management action the removed Members table used to
-          carry. */}
+          windowed endpoint keyed by the Overview selector.
+          Affordances are IDENTICAL to the brand dashboard's leaderboard: the
+          card/row opens the MEMBER'S DETAIL PAGE (it used to fire "View as"
+          instead, so a leader could never reach /community/creators/[id] from
+          here), and the explicit per-card/row "View as" starts the read-only
+          session the removed Members table used to carry. */}
       <WindowedCreatorLeaderboard
         key={`lb-${refreshNonce}`}
         initialEntries={data.leaderboard}
         endpoint="/api/community/dashboard-leaderboard"
         period={period}
         showAllCreatorsView
-        onSelect={viewAs}
+        onSelect={(creatorId) => router.push(`/community/creators/${creatorId}`)}
+        onViewAs={viewAs}
       />
 
       {/* Roadmap overview — overall completion + who's behind (self-fetches
