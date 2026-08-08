@@ -59,6 +59,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  Download,
   ExternalLink,
   FileVideo,
   Globe,
@@ -137,6 +138,33 @@ export interface EditorMarketplaceQueueDto {
 
 export type ActionResult = { ok: boolean; status?: number; error?: string };
 
+/**
+ * One downloadable ingredient, as `GET /api/editor/requests/[id]/assets`
+ * returns it.
+ *
+ * ⚠️ NO `storagePath`. The editor gets a five-minute capability for the BYTES,
+ * never the durable key — same discipline that reduces `deliveredAssetPath` to
+ * `hasDelivery` on the row above.
+ */
+export interface EditorAssetDto {
+  id: string;
+  /** IMAGE | VIDEO | AUDIO. */
+  kind: string;
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+  /** `null` when THIS ONE object could not be signed. The others still work. */
+  url: string | null;
+  unavailableReason: "SIGN_FAILED" | "BAD_PATH" | null;
+}
+
+export interface EditorAssetBundleDto {
+  editRequestId: string;
+  assets: EditorAssetDto[];
+  /** Told to the editor rather than left to surprise them. */
+  expiresInSeconds: number;
+}
+
 export interface EditorMarketplaceBoardProps {
   queue: EditorMarketplaceQueueDto | null;
   loading?: boolean;
@@ -149,6 +177,18 @@ export interface EditorMarketplaceBoardProps {
     file: File,
     note: string | null,
   ) => Promise<ActionResult>;
+  /**
+   * Mint download links for one request's ingredients (owner: *"on the editor
+   * side when they take the job they should be able to download all the
+   * assets"*).
+   *
+   * ON DEMAND, never eagerly with the queue. Presigned URLs are short-lived
+   * BEARER TOKENS: minting one for every asset of every claimed job on every
+   * page load would hand out dozens of live capabilities the editor never
+   * clicked, and they would be stale by the time they did. The editor asks,
+   * then they are minted.
+   */
+  onLoadAssets?: (id: string) => Promise<EditorAssetBundleDto | null>;
   onRefresh?: () => void;
   /** Fixed clock for deterministic screenshots/tests. */
   now?: Date;
@@ -218,6 +258,7 @@ export function EditorMarketplaceBoard({
   loadError = null,
   onClaim,
   onDeliver,
+  onLoadAssets,
   onRefresh,
   now,
 }: EditorMarketplaceBoardProps) {
@@ -360,6 +401,7 @@ export function EditorMarketplaceBoard({
                 now={clock}
                 state={rowState[r.id] ?? {}}
                 onDeliver={(file, note) => deliver(r.id, file, note)}
+                onLoadAssets={onLoadAssets}
                 deliverable={Boolean(onDeliver)}
               />
             ))}
@@ -691,12 +733,14 @@ function ClaimedRow({
   now,
   state,
   onDeliver,
+  onLoadAssets,
   deliverable,
 }: {
   request: EditorRequestDto;
   now: Date;
   state: { busy?: boolean; error?: string; done?: boolean };
   onDeliver: (file: File, note: string | null) => void;
+  onLoadAssets?: (id: string) => Promise<EditorAssetBundleDto | null>;
   deliverable: boolean;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -733,6 +777,13 @@ function ClaimedRow({
       </div>
 
       <ReferenceLink request={request} />
+
+      {/* THE JOB IS TAKEN, SO THE MATERIAL IS AVAILABLE. This sits ABOVE the
+          deliver form on purpose: you download the source, then you upload the
+          cut, and the screen reads in that order. It appears ONLY on a claimed
+          row — the pool row deliberately has no downloads, because the whole
+          authorization rule is "when they take the job". */}
+      <AssetDownloads request={request} onLoadAssets={onLoadAssets} />
 
       {state.done ? (
         <p
@@ -801,6 +852,212 @@ function ClaimedRow({
       {state.error && <RowError message={state.error} />}
     </RowShell>
   );
+}
+
+/**
+ * ═══ THE INGREDIENT DOWNLOADS ══════════════════════════════════════════════
+ * Owner: *"on the editor side when they take the job they should be able to
+ * download all the assets."*
+ *
+ * ── A LIST OF LINKS, NOT A ZIP ─────────────────────────────────────────────
+ * "Download all" is one press that starts N transfers, not one archive. A
+ * server-side zip would have to stream up to `MAX_INGREDIENT_TOTAL_BYTES` (1 GB
+ * of video) through a serverless function with a fixed memory ceiling and a
+ * wall-clock timeout, would add a dependency nothing else in this repo needs,
+ * and fails ALL-OR-NOTHING — one unreadable object halfway through kills the
+ * archive after the editor has already waited for it. Links degrade instead:
+ * nine files stay downloadable when the tenth is missing. Argued in full in
+ * lib/editor/asset-bundle.ts.
+ *
+ * ── WHY THE LINKS ARE FETCHED ON PRESS ─────────────────────────────────────
+ * A presigned GET is a bearer token with a five-minute life. Minting them with
+ * the queue would hand out live capabilities for jobs the editor never opened,
+ * and they would have expired by the time they clicked. So: press, mint, use.
+ * The expiry is SHOWN, because a link that silently stops working reads as a
+ * broken product rather than as a security property.
+ *
+ * ── ONE BAD ASSET NEVER BREAKS THE REST ────────────────────────────────────
+ * The server returns `url: null` for an object it could not sign rather than
+ * failing the response, and this renders that row as unavailable next to nine
+ * working buttons. `getPublicUrl()` throwing inside a `.map` is exactly how
+ * this repo once 500'd an entire planner.
+ */
+function AssetDownloads({
+  request,
+  onLoadAssets,
+}: {
+  request: EditorRequestDto;
+  onLoadAssets?: (id: string) => Promise<EditorAssetBundleDto | null>;
+}) {
+  const [bundle, setBundle] = useState<EditorAssetBundleDto | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    if (!onLoadAssets) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await onLoadAssets(request.id);
+      if (!next) {
+        setError("Those files aren't available to you.");
+        return;
+      }
+      setBundle(next);
+    } catch {
+      setError("Couldn't get the download links. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }, [onLoadAssets, request.id]);
+
+  // The creator attached nothing — say so plainly rather than offering a
+  // control that would return an empty list.
+  if (request.assetCount === 0) {
+    return (
+      <p
+        data-testid="editor-assets-none"
+        className="font-mono text-micro uppercase text-themed-muted"
+      >
+        No material attached
+      </p>
+    );
+  }
+
+  const usable = (bundle?.assets ?? []).filter((a) => a.url);
+
+  return (
+    <div
+      data-testid="editor-assets"
+      className="flex flex-col gap-2 border border-[var(--hairline)] p-3"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-mono text-micro uppercase text-themed-muted">
+          The creator&apos;s material · {request.assetCount} file
+          {request.assetCount === 1 ? "" : "s"}
+        </span>
+        {bundle === null && (
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            data-testid="editor-assets-load"
+            disabled={busy || !onLoadAssets}
+            onClick={() => void load()}
+          >
+            {busy ? (
+              <span className="inline-flex items-center gap-2">
+                <RippleLoader
+                  variant="inline"
+                  hideLabel
+                  color="current"
+                  label="Preparing downloads"
+                  size={14}
+                />
+                Preparing…
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-2">
+                <Download className="h-3.5 w-3.5" aria-hidden="true" /> Get files
+              </span>
+            )}
+          </Button>
+        )}
+      </div>
+
+      {bundle && (
+        <>
+          <ul className="flex flex-col gap-1.5">
+            {bundle.assets.map((a) => (
+              <li
+                key={a.id}
+                data-testid="editor-asset-row"
+                className="flex flex-wrap items-center gap-2 text-body-sm"
+              >
+                <span className="font-mono text-micro uppercase text-themed-muted">
+                  {a.kind}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-themed">
+                  {a.filename}
+                </span>
+                <span className="shrink-0 font-mono text-micro tabular-nums text-themed-muted">
+                  {formatAssetBytes(a.sizeBytes)}
+                </span>
+                {a.url ? (
+                  <a
+                    href={a.url}
+                    download={a.filename}
+                    data-testid="editor-asset-download"
+                    className="inline-flex shrink-0 items-center gap-1.5 font-medium text-[var(--color-primary)] hover:underline"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    Download
+                  </a>
+                ) : (
+                  <span
+                    data-testid="editor-asset-unavailable"
+                    className="shrink-0 text-themed-muted"
+                  >
+                    Unavailable
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {/* Stated, not hidden. A link that quietly stops working reads as a
+                broken product; "they expire in 5 minutes, press again" reads as
+                a deliberate protection. */}
+            <span className="font-mono text-micro uppercase text-themed-muted">
+              Links expire in {Math.max(1, Math.round(bundle.expiresInSeconds / 60))}{" "}
+              min
+            </span>
+            {usable.length > 1 && (
+              <a
+                data-testid="editor-assets-download-all"
+                href={usable[0]!.url!}
+                download={usable[0]!.filename}
+                onClick={() => {
+                  // The FIRST file is the anchor's own navigation, so it
+                  // downloads even with JS disabled; the rest are opened here.
+                  // Deliberately not `window.open` for all of them — a popup
+                  // blocker would silently eat every one.
+                  for (const a of usable.slice(1)) {
+                    const el = document.createElement("a");
+                    el.href = a.url!;
+                    el.download = a.filename;
+                    el.rel = "noreferrer";
+                    document.body.appendChild(el);
+                    el.click();
+                    el.remove();
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 text-body-sm font-medium text-[var(--color-primary)] hover:underline"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                Download all {usable.length}
+              </a>
+            )}
+          </div>
+        </>
+      )}
+
+      {error && <RowError message={error} />}
+    </div>
+  );
+}
+
+/** Human byte size for the asset list. Mirrors lib/editor/ingredients.ts'
+ *  `formatBytes`, which is not imported here because that module is the
+ *  server-and-client RULES module and this is presentation. */
+function formatAssetBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) {
+    return `${Math.round((bytes / (1024 * 1024 * 1024)) * 10) / 10} GB`;
+  }
+  if (bytes >= 1024 * 1024) return `${Math.round(bytes / (1024 * 1024))} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
 }
 
 function DeliveredRow({ request }: { request: EditorRequestDto }) {

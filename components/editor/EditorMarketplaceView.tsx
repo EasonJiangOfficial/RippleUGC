@@ -21,11 +21,19 @@
  * `isOwnedEditDeliveryPath` in lib/editor/requests.ts for the full argument.
  * If the PUT fails, step 3 never runs, so a failed upload can never mark a job
  * delivered.
+ *
+ * ═══ THE DOWNLOAD IS ONE HOP, AND IT IS DELIBERATELY LAZY ══════════════════
+ * `GET /api/editor/requests/[id]/assets` returns every ingredient with a
+ * five-minute presigned GET each. It is called when the editor presses "Get
+ * files" on a CLAIMED row — never with the queue — because a presigned URL is a
+ * bearer token and pre-minting dozens of them per page load hands out live
+ * capabilities nobody asked for. See lib/editor/asset-access.ts.
  */
 import { useCallback, useEffect, useState } from "react";
 import {
   EditorMarketplaceBoard,
   type ActionResult,
+  type EditorAssetBundleDto,
   type EditorMarketplaceQueueDto,
 } from "@/components/editor/EditorMarketplaceBoard";
 
@@ -135,6 +143,37 @@ export function EditorMarketplaceView() {
     [],
   );
 
+  /**
+   * Mint download links for one job's ingredients (owner: *"on the editor side
+   * when they take the job they should be able to download all the assets"*).
+   *
+   * ON PRESS, NEVER WITH THE QUEUE. Every URL this returns is a short-lived
+   * BEARER TOKEN — minting them for every claimed job on every page load would
+   * hand out live capabilities the editor never asked for, and they would be
+   * expired by the time they clicked one.
+   *
+   * `null` on ANY refusal. The route answers 404 for "no such request", "not
+   * your claim" and "your claim lapsed" alike — deliberately indistinguishable,
+   * so this endpoint cannot be used to probe which request ids exist — so there
+   * is nothing here to tell apart, and the board says one thing.
+   */
+  const onLoadAssets = useCallback(
+    async (id: string): Promise<EditorAssetBundleDto | null> => {
+      try {
+        const res = await fetch(`/api/editor/requests/${id}/assets`, {
+          // Never cached: these are expiring capabilities, and a cached bundle
+          // is a list of dead links.
+          cache: "no-store",
+        });
+        if (!res.ok) return null;
+        return (await res.json()) as EditorAssetBundleDto;
+      } catch {
+        return null;
+      }
+    },
+    [],
+  );
+
   return (
     <EditorMarketplaceBoard
       queue={queue}
@@ -142,6 +181,7 @@ export function EditorMarketplaceView() {
       loadError={loadError}
       onClaim={onClaim}
       onDeliver={onDeliver}
+      onLoadAssets={onLoadAssets}
       onRefresh={() => void load()}
     />
   );
