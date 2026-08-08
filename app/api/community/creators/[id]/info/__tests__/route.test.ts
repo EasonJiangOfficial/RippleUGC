@@ -1,3 +1,12 @@
+/**
+ * End-to-end cover for the COMMUNITY info route: the real route file + the real
+ * shared handler (lib/org/member-ops-http.ts) behind it, with only prisma and
+ * the leader guard mocked. The lens-agnostic behaviour is also pinned directly
+ * on the shared module (lib/org/__tests__/member-ops-http.test.ts) and the
+ * brand twin's delegation in app/api/__tests__/member-ops-lens-parity.test.ts;
+ * this file stays as the wired-up proof that the community lens still works
+ * through the extracted module, not just in isolation.
+ */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
