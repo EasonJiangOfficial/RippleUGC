@@ -164,7 +164,6 @@ describe("Repo-wide guard — the retired loading idioms never come back", () =>
     "components/campaigns/wizard/JoinStepConnect.tsx",
     "components/charts/CreatorCadenceSection.tsx",
     "components/community/CommunityInviteCard.tsx",
-    "components/community/CommunityLeadersCard.tsx",
     "components/community/CommunityOpportunitiesBoard.tsx",
     "components/community/MemberOpportunitiesView.tsx",
     "components/community/OpportunityApplicationsPanel.tsx",
