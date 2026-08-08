@@ -33,6 +33,7 @@ import {
   tokenizeAskQuestionForNames,
   type AskIntent,
 } from "./ask-intent";
+import { describeAskTimeWindow, type AskTimeWindow } from "./ask-time";
 
 export type { AskEntityIntent, AskIntent } from "./ask-intent";
 export {
@@ -40,6 +41,16 @@ export {
   isCorpusAnswerableAsk,
   isPopularityRankedAsk,
 } from "./ask-intent";
+export {
+  ASK_TIME_WINDOW_NONE,
+  describeAskTimeWindow,
+  isWithinAskTimeWindow,
+  parseAskTimeWindow,
+  VAGUE_RECENCY_DAYS,
+  type AskTimeWindow,
+  type AskTimeWindowKind,
+  type AskTimeWindowResolution,
+} from "./ask-time";
 
 /** Top-K entities retrieved as grounding context. */
 export const RETRIEVAL_K = 8;
@@ -449,8 +460,27 @@ export type AskCitationSource =
   | "PUBLIC_CREATOR_VIDEO"
   | "TRENDING_FORMAT_EXAMPLE";
 
+/**
+ * Marker mixed into every citation kind: TRUE when this item is OUTSIDE the
+ * time window the question asked about.
+ *
+ * Set only when retrieval found nothing inside the window and widened to older
+ * material (see `AskSearchOutcome.outsideWindow`). It exists because rule 4 of
+ * the 2026-08 owner report is about the CARDS, not the prose: a card reading
+ * "trending 2mo ago" under an answer about this week makes the product a liar
+ * regardless of how carefully the paragraph above it is worded. Optional on the
+ * wire — a citation persisted before this shipped carries no key, which is
+ * falsy and reads as "in window / no window asked for", the pre-change
+ * behaviour.
+ */
+export interface AskCitationWindowMarker {
+  outsideRequestedWindow?: boolean;
+  /** Human label of the window it falls outside — "this week". */
+  requestedWindowLabel?: string | null;
+}
+
 /** Citation for a single retrieved video. */
-export interface AskVideoCitation {
+export interface AskVideoCitation extends AskCitationWindowMarker {
   kind: "video";
   index: number;
   /**
@@ -472,7 +502,7 @@ export interface AskVideoCitation {
 }
 
 /** Citation for a single popular creator. */
-export interface AskCreatorCitation {
+export interface AskCreatorCitation extends AskCitationWindowMarker {
   kind: "creator";
   index: number;
   creatorId: string;
@@ -499,7 +529,7 @@ export interface AskCreatorCitation {
 }
 
 /** Citation for a single trending format. */
-export interface AskFormatCitation {
+export interface AskFormatCitation extends AskCitationWindowMarker {
   kind: "format";
   index: number;
   formatId: string;
@@ -612,21 +642,78 @@ export interface AskRetrievalContext {
    * reads as the pre-change behaviour ("not widened"); treat it as a boolean.
    */
   widened: boolean;
+  /**
+   * The time window this retrieval was filtered to, and whether the corpus
+   * actually had anything in it. Absent/null when the question named no time
+   * — the case that must behave exactly as it did before time filtering
+   * existed.
+   *
+   * `satisfied: false` is the reported bug's honest form: the window was
+   * applied, the corpus had NOTHING in it, and the items below are older
+   * material retained as context but explicitly OUT of the window. The answer
+   * must lead with that ("nothing trending in your niches this week") rather
+   * than presenting them as this week's.
+   */
+  timeWindow?: AskTimeWindowContext | null;
+}
+
+/** Wire shape of {@link AskRetrievalContext.timeWindow} — plain JSON so it
+ *  survives the BullMQ payload round-trip that `Date`s would not. */
+export interface AskTimeWindowContext {
+  /** "this week" / "the last 7 days" / "recently". */
+  label: string;
+  kind: AskTimeWindow["kind"];
+  /** ISO instant the window opens (inclusive). */
+  start: string;
+  /** ISO instant the window closes (exclusive). */
+  end: string;
+  /** True for a soft cue ("recently") that named no explicit boundary. */
+  vague: boolean;
+  /** FALSE when nothing in the corpus fell inside the window. */
+  satisfied: boolean;
+}
+
+/**
+ * Render the one-line "this item is not from the period you asked about" note
+ * appended to a prompt block. Empty string when the item IS in window (or no
+ * window was asked for), so every existing block renders byte-identically.
+ *
+ * The scope note already instructs the model at the whole-retrieval level; this
+ * repeats it per item because the model cites items INDIVIDUALLY, and an item
+ * quoted in isolation is exactly where an out-of-window date gets silently
+ * re-presented as current.
+ */
+function windowMarkerLine(
+  marker: AskCitationWindowMarker | undefined,
+  dated: string | null,
+): string | null {
+  if (!marker?.outsideRequestedWindow) return null;
+  const label = marker.requestedWindowLabel ?? "the requested period";
+  return `    ⚠ OUTSIDE ${label}${dated ? ` — dated ${dated}` : ""}: do not present this item as being from ${label}.`;
 }
 
 /** Format one retrieved video as a numbered context block for the prompt. */
 export function formatVideoBlock(
   v: TrendVideoSearchResult,
   index: number,
+  marker?: AskCitationWindowMarker,
 ): string {
   const stats = `${v.viewCount.toLocaleString()} views, ${v.likeCount.toLocaleString()} likes`;
-  return [
+  const lines = [
     `[${index}] Video — platform=${v.platform} creator=@${v.creatorHandle}`,
     `    format: ${v.format ?? "unknown"}`,
     `    hook: ${v.hook ?? "(none)"}`,
     `    caption: ${(v.caption ?? "(none)").slice(0, 300)}`,
     `    stats: ${stats}`,
-  ].join("\n");
+  ];
+  const warn = windowMarkerLine(
+    marker,
+    v.postedAt instanceof Date && Number.isFinite(v.postedAt.getTime())
+      ? v.postedAt.toISOString().slice(0, 10)
+      : null,
+  );
+  if (warn) lines.push(warn);
+  return lines.join("\n");
 }
 
 /** Format one retrieved creator as a numbered context block for the prompt. */
@@ -637,7 +724,7 @@ export function formatCreatorBlock(c: AskCreatorCitation): string {
       ? `${c.followerCount.toLocaleString()} followers`
       : "follower count unknown";
   const niche = c.nicheName ? ` in ${c.nicheName} niche` : "";
-  return [
+  const lines = [
     `[${c.index}] Creator ${handle} (${c.platform})`,
     `    name: ${c.displayName ?? handle}`,
     `    stats: ${followers}, ${c.videoCount} videos${niche}`,
@@ -645,7 +732,10 @@ export function formatCreatorBlock(c: AskCreatorCitation): string {
     // campaign is this creator on" from evidence instead of inferring it.
     `    niche: ${c.nicheName ?? "(none assigned)"}`,
     `    campaign: ${c.campaignName ?? "(not attached to a campaign)"}`,
-  ].join("\n");
+  ];
+  const warn = windowMarkerLine(c, null);
+  if (warn) lines.push(warn);
+  return lines.join("\n");
 }
 
 /** Format one retrieved trending format as a numbered context block. */
@@ -668,6 +758,8 @@ export function formatFormatBlock(f: AskFormatCitation): string {
   if (f.trendingSince) {
     lines.push(`    last confirmed trending: ${f.trendingSince.slice(0, 10)}`);
   }
+  const warn = windowMarkerLine(f, f.trendingSince?.slice(0, 10) ?? null);
+  if (warn) lines.push(warn);
   return lines.join("\n");
 }
 
@@ -757,6 +849,28 @@ export interface AskRetrievalFilters {
    * filter is present (a user-chosen niche always wins).
    */
   nicheIds?: readonly string[];
+  /**
+   * The TIME WINDOW the question asked about, already resolved against the
+   * asker's local calendar (./ask-time.ts#parseAskTimeWindow). Null/absent
+   * means the question named no time — and then retrieval must behave EXACTLY
+   * as it did before this filter existed. Narrowing an untimed question would
+   * be the reported bug mirrored.
+   *
+   * Each retrieval path turns this into a real predicate on the column that
+   * actually dates that entity:
+   *   - videos  → `postedAt` (when the content went up);
+   *   - formats → the `lastTrendingAt ?? discoveredAt ?? createdAt` chain,
+   *     i.e. the SAME instant the card's "trending 2mo ago" chip renders
+   *     (`AskFormatCitation.trendingSince`);
+   *   - creators→ "has a video posted inside the window", the only
+   *     time-of-activity signal `PublicCreator` carries.
+   *
+   * Parsed by the API route rather than here: the route is the only layer that
+   * knows the caller's `tzOffsetMinutes` and the request instant, and keeping
+   * the parse out of retrieval leaves this function purely a consumer of an
+   * already-resolved interval.
+   */
+  timeWindow?: AskTimeWindow | null;
 }
 
 /**
@@ -784,6 +898,87 @@ export interface AskSearchOutcome<T> {
    * promote the corpus's biggest unrelated videos.
    */
   weakMatchTokens?: string[] | null;
+  /**
+   * TRUE when NOTHING in the corpus fell inside the requested time window and
+   * this path re-ran WITHOUT it — so every item returned is from OUTSIDE the
+   * window the user asked about.
+   *
+   * The honesty channel for `AskRetrievalFilters.timeWindow`, and the whole
+   * point of the 2026-08 fix: the reported bug is not that old material was
+   * retrieved, it is that old material was presented AS THOUGH it were this
+   * week's. Retrieval still widens rather than returning empty (same
+   * corpus-first guarantee as `widenedTokens` — an empty context is what drove
+   * the agent to recommend third-party analytics products), but the scope note,
+   * the prompt blocks and the citation cards all have to say so.
+   *
+   * Deliberately NOT folded into `AskRetrievalContext.widened`: that flag feeds
+   * `classifyAskModelTier`'s `hasCorpusContext` and therefore decides whether
+   * the WEB TOOL is granted. Time-widening must not silently hand a web grant
+   * to a question the corpus can still answer — see the docblock on
+   * SOFT_FRESHNESS_PATTERNS and the 2026-07-29 incident behind it.
+   */
+  outsideWindow?: boolean;
+}
+
+/**
+ * `{ postedAt: { gte, lt } }` for a resolved window, or `{}` when none was
+ * asked for. Half-open `[start, end)` — the same interval convention
+ * ./ask-time.ts resolves and lib/posts/ensure-daily-rows.ts's local-day window
+ * uses, so two adjacent windows never both claim the same instant.
+ *
+ * Returning an EMPTY OBJECT (not `{ postedAt: undefined }`) for the no-window
+ * case is deliberate: spread into a Prisma `where`, it adds no key at all, so
+ * an untimed question produces a byte-identical query to the pre-change code.
+ */
+function postedAtWindowFilter(
+  window: AskTimeWindow | null | undefined,
+): { postedAt?: { gte: Date; lt: Date } } {
+  if (!window) return {};
+  return { postedAt: { gte: window.start, lt: window.end } };
+}
+
+/**
+ * Prisma predicate for "this FORMAT was confirmed trending inside the window".
+ *
+ * ─── Why this column and not the example videos' `postedAt` ─────────────────
+ * A format has two candidate dates and they mean different things. Its example
+ * videos carry `postedAt` (when those clips went up); the format row itself
+ * carries `lastTrendingAt ?? discoveredAt ?? createdAt` — re-stamped every time
+ * worker/format-discover.ts re-surfaces the same cluster. The owner's *"trending
+ * formats this week"* is a question about the FORMAT trending, not about clip
+ * age, and this repo has already paid for getting that backwards: the public
+ * Inspiration page's Week/Month filter originally tested example-video post
+ * dates and rendered "No formats trending this week" while discovery was
+ * actively publishing new formats — production 2026-07-26 had ZERO example
+ * videos posted in the previous 7 days across all 35 published formats
+ * (see `TrendingFormat.lastTrendingAt`'s schema comment and
+ * components/inspiration/TrendingFormatsSection.tsx#formatInWindow).
+ *
+ * It is also the column the CARD renders: `AskFormatCitation.trendingSince` is
+ * this exact COALESCE, and its "trending 2mo ago" chip is what contradicted the
+ * answer in the report. Filtering the same instant the chip displays is what
+ * makes the card and the prose incapable of disagreeing.
+ *
+ * Expressed as the COALESCE chain spelled out in Prisma (`lastTrendingAt` when
+ * present, else `discoveredAt`, else `createdAt`) and nested under `AND` so it
+ * never collides with the token `OR` the keyword layer owns.
+ */
+function trendingSinceWindowFilter(
+  window: AskTimeWindow | null | undefined,
+): { AND?: Prisma.TrendingFormatWhereInput[] } {
+  if (!window) return {};
+  const range = { gte: window.start, lt: window.end };
+  return {
+    AND: [
+      {
+        OR: [
+          { lastTrendingAt: range },
+          { lastTrendingAt: null, discoveredAt: range },
+          { lastTrendingAt: null, discoveredAt: null, createdAt: range },
+        ],
+      },
+    ],
+  };
 }
 
 /**
@@ -843,6 +1038,11 @@ async function popularCreatorVideoSearch(
     prisma.publicCreatorVideo.findMany({
       where: {
         ...(withTokens && tokenOr.length > 0 ? { OR: tokenOr } : {}),
+        // Time window — `postedAt` is when the CONTENT went up, which is the
+        // only per-row instant that means "this video is from that period".
+        // See AskRetrievalFilters#timeWindow. Absent window → no key at all,
+        // so an untimed question builds the exact same WHERE as before.
+        ...postedAtWindowFilter(filters.timeWindow),
         creator: {
           isPopular: true,
           ...(filters.nicheId ? { popularNicheId: filters.nicheId } : {}),
@@ -989,7 +1189,7 @@ export async function searchCreators(
         ]
       : [];
 
-  const runQuery = (withTokens: boolean) =>
+  const runQuery = (withTokens: boolean, window: AskTimeWindow | null) =>
     prisma.publicCreator.findMany({
       where: {
         // The popular gate. Non-negotiable and first: everything this function
@@ -1000,6 +1200,16 @@ export async function searchCreators(
         // creators actually attached to it are eligible.
         ...(filters.campaignIds && filters.campaignIds.length > 0
           ? { popularCampaignId: { in: [...filters.campaignIds] } }
+          : {}),
+        // Time window — `PublicCreator` carries no "trending at" instant of
+        // its own (see the schema: every DateTime on it is a scrape/profile
+        // bookkeeping stamp), so "which creators are trending this week" is
+        // answered by the only time-of-ACTIVITY signal the row has: it posted
+        // a video inside the window. A relation filter, therefore a WHERE
+        // clause and not a post-filter, matching how the popular gate itself
+        // is enforced.
+        ...(window
+          ? { videos: { some: { postedAt: { gte: window.start, lt: window.end } } } }
           : {}),
         // No usable name token ("who are the top creators?") is a request for
         // the TOP of the popular list, not a miss — fall through to the ranked
@@ -1017,15 +1227,34 @@ export async function searchCreators(
       take: CREATOR_RETRIEVAL_K,
     });
 
-  let rows = await runQuery(true);
-  let widenedTokens: string[] | null = null;
-  // Corpus-first guarantee: name tokens that match no creator must not
-  // present a populated popular list as "no data" — widen to the ranked top
-  // of the scoped list and let the scope note say so.
-  if (rows.length === 0 && nameOr.length > 0) {
-    rows = await runQuery(false);
-    if (rows.length > 0) widenedTokens = [...tokens];
+  /** The pre-existing keyword + widen-on-miss pipeline, at ONE window setting. */
+  const runPipeline = async (window: AskTimeWindow | null) => {
+    let rows = await runQuery(true, window);
+    let widenedTokens: string[] | null = null;
+    // Corpus-first guarantee: name tokens that match no creator must not
+    // present a populated popular list as "no data" — widen to the ranked top
+    // of the scoped list and let the scope note say so.
+    if (rows.length === 0 && nameOr.length > 0) {
+      rows = await runQuery(false, window);
+      if (rows.length > 0) widenedTokens = [...tokens];
+    }
+    return { rows, widenedTokens };
+  };
+
+  // The time window is the OUTER retry and the token widening the inner one:
+  // an in-window keyword miss should still answer from in-window creators
+  // before anything from outside the window is considered.
+  const window = filters.timeWindow ?? null;
+  let outcome = await runPipeline(window);
+  let outsideWindow = false;
+  if (window && outcome.rows.length === 0) {
+    const wider = await runPipeline(null);
+    if (wider.rows.length > 0) {
+      outcome = wider;
+      outsideWindow = true;
+    }
   }
+  const { rows, widenedTokens } = outcome;
 
   const items = rows.map<AskCreatorCitation>((r, i) => ({
     kind: "creator" as const,
@@ -1039,8 +1268,14 @@ export async function searchCreators(
     videoCount: r._count.videos,
     nicheName: r.popularNiche?.name ?? null,
     campaignName: r.popularCampaign?.name ?? null,
+    ...(outsideWindow && window
+      ? {
+          outsideRequestedWindow: true,
+          requestedWindowLabel: window.label,
+        }
+      : {}),
   }));
-  return { items, widenedTokens };
+  return { items, widenedTokens, outsideWindow };
 }
 
 /**
@@ -1109,6 +1344,10 @@ async function searchFormatsSemantic(
     nicheIds: readonly string[];
     excludeIds: readonly string[];
     limit: number;
+    /** Same window the keyword layer applied — the semantic layer is a TOP-UP
+     *  for the same query, so an unwindowed top-up would smuggle out-of-window
+     *  formats back in through the side door. */
+    timeWindow?: AskTimeWindow | null;
   },
 ): Promise<AskFormatRow[]> {
   try {
@@ -1121,6 +1360,14 @@ async function searchFormatsSemantic(
       Prisma.sql`"isPublished" = true`,
       Prisma.sql`"descriptionEmbedding" IS NOT NULL`,
     ];
+    if (opts.timeWindow) {
+      // The SQL twin of `trendingSinceWindowFilter` — COALESCE down the same
+      // lastTrendingAt → discoveredAt → createdAt chain the card renders.
+      conditions.push(
+        Prisma.sql`COALESCE("lastTrendingAt", "discoveredAt", "createdAt") >= ${opts.timeWindow.start}
+          AND COALESCE("lastTrendingAt", "discoveredAt", "createdAt") < ${opts.timeWindow.end}`,
+      );
+    }
     if (opts.nicheIds.length > 0) {
       conditions.push(Prisma.sql`EXISTS (
         SELECT 1 FROM "TrendingFormatNiche" tfn
@@ -1221,7 +1468,7 @@ export async function searchFormats(
       ? { niches: { some: { nicheId: { in: nicheIds } } } }
       : {};
 
-  const runQuery = (withTokens: boolean) =>
+  const runQuery = (withTokens: boolean, window: AskTimeWindow | null) =>
     prisma.trendingFormat.findMany({
       where: {
         isPublished: true,
@@ -1230,6 +1477,11 @@ export async function searchFormats(
         // example videos — a published format with zero successfully-fetched
         // examples is an empty shell and must not be cited as trending.
         exampleVideos: { some: { fetchStatus: "OK" } },
+        // Time window on LAST-CONFIRMED-TRENDING, not on example-clip age —
+        // see trendingSinceWindowFilter for the production evidence that the
+        // other column measures the wrong thing. Nested under `AND` so it can
+        // never collide with the token `OR` below.
+        ...trendingSinceWindowFilter(window),
         // As with creators: "what formats are popular?" has no usable name
         // token and is a request for the top of the published trending
         // catalogue, not a miss.
@@ -1240,26 +1492,47 @@ export async function searchFormats(
       take: FORMAT_CANDIDATE_POOL,
     });
 
-  let rows: AskFormatRow[] = await runQuery(true);
-  let widenedTokens: string[] | null = null;
+  /** Layers 1-3 (keyword → semantic top-up → widen-on-miss) at ONE window
+   *  setting. Unchanged in substance; only parameterised by the window. */
+  const runPipeline = async (window: AskTimeWindow | null) => {
+    let rows: AskFormatRow[] = await runQuery(true, window);
+    let widenedTokens: string[] | null = null;
 
-  // Layer 2 — semantic top-up when the keyword layer ran short.
-  if (tokenOr.length > 0 && rows.length < FORMAT_RETRIEVAL_K) {
-    const semantic = await searchFormatsSemantic(question, {
-      nicheIds,
-      excludeIds: rows.map((r) => r.id),
-      limit: FORMAT_RETRIEVAL_K,
-    });
-    rows = [...rows, ...semantic];
-  }
+    // Layer 2 — semantic top-up when the keyword layer ran short.
+    if (tokenOr.length > 0 && rows.length < FORMAT_RETRIEVAL_K) {
+      const semantic = await searchFormatsSemantic(question, {
+        nicheIds,
+        excludeIds: rows.map((r) => r.id),
+        limit: FORMAT_RETRIEVAL_K,
+        timeWindow: window,
+      });
+      rows = [...rows, ...semantic];
+    }
 
-  // Layer 3 — corpus-first widening on a total keyword+semantic miss.
-  if (rows.length === 0 && tokenOr.length > 0) {
-    rows = await runQuery(false);
-    if (rows.length > 0) {
-      widenedTokens = Array.from(new Set([...descTokens, ...nameTokens]));
+    // Layer 3 — corpus-first widening on a total keyword+semantic miss.
+    if (rows.length === 0 && tokenOr.length > 0) {
+      rows = await runQuery(false, window);
+      if (rows.length > 0) {
+        widenedTokens = Array.from(new Set([...descTokens, ...nameTokens]));
+      }
+    }
+    return { rows, widenedTokens };
+  };
+
+  // Layer 4 — the TIME window is the outermost retry: prefer anything inside
+  // the asked-for window (even a keyword miss widened within it) over anything
+  // outside it, and only then fall back to older material, flagged.
+  const window = filters.timeWindow ?? null;
+  let outcome = await runPipeline(window);
+  let outsideWindow = false;
+  if (window && outcome.rows.length === 0) {
+    const wider = await runPipeline(null);
+    if (wider.rows.length > 0) {
+      outcome = wider;
+      outsideWindow = true;
     }
   }
+  const { rows, widenedTokens } = outcome;
 
   const ranked = isPopularityRankedAsk(question)
     ? [...rows].sort(
@@ -1290,9 +1563,15 @@ export async function searchFormats(
       })),
       trendingSince: formatTrendingSince(r)?.toISOString() ?? null,
       peakExampleViews: formatPeakViews(r),
+      ...(outsideWindow && window
+        ? {
+            outsideRequestedWindow: true,
+            requestedWindowLabel: window.label,
+          }
+        : {}),
     }),
   );
-  return { items, widenedTokens };
+  return { items, widenedTokens, outsideWindow };
 }
 
 /**
@@ -1383,21 +1662,50 @@ export async function retrieveAskContext(
       ? await deriveCampaignNicheScope(filters.campaignIds!)
       : null;
 
+  // ─── Video retrieval, at ONE window setting ───────────────────────────────
+  // The pre-existing two-step: pgvector first, PublicCreatorVideo keyword
+  // fallback only when the vector path came back empty. Lifted into a function
+  // purely so the TIME WINDOW can be the outer retry around BOTH steps —
+  // anything inside the asked-for window, from either source, beats anything
+  // outside it.
+  const runVideoRetrieval = async (
+    window: AskTimeWindow | null,
+  ): Promise<{
+    vector: TrendVideoSearchResult[];
+    fallback: AskSearchOutcome<FallbackVideo> | null;
+  }> => {
+    if (!wantVideos) return { vector: [], fallback: null };
+    const vector = await searchTrendVideos(question, {
+      nicheId: filters.nicheId,
+      limit: RETRIEVAL_K,
+      // The popular-creator gate, applied in SQL by the same predicate
+      // the Trending Now feed uses — never as a post-filter.
+      popularCreatorsOnly: true,
+      popularCampaignIds: filters.campaignIds,
+      // A "most popular / top / best" question is answered by our own
+      // viewCount column, not by cosine distance to the question text.
+      orderBy: intent.popularityRanked ? "viewCount" : "similarity",
+      // Time window on the CONTENT date — see SearchFilters#postedAfter.
+      ...(window ? { postedAfter: window.start, postedBefore: window.end } : {}),
+    });
+    if (vector.length > 0) return { vector, fallback: null };
+    const fallback = await popularCreatorVideoSearch(
+      question,
+      { ...filters, timeWindow: window },
+      RETRIEVAL_K,
+    );
+    return { vector: [], fallback };
+  };
+  const videoRunIsEmpty = (run: {
+    vector: TrendVideoSearchResult[];
+    fallback: AskSearchOutcome<FallbackVideo> | null;
+  }) => run.vector.length === 0 && (run.fallback?.items.length ?? 0) === 0;
+
+  const askWindow = filters.timeWindow ?? null;
+
   // Run the enabled retrieval paths in parallel — they share no state.
-  const [videoSearchResults, creatorOutcome, formatOutcome] = await Promise.all([
-    wantVideos
-      ? searchTrendVideos(question, {
-          nicheId: filters.nicheId,
-          limit: RETRIEVAL_K,
-          // The popular-creator gate, applied in SQL by the same predicate
-          // the Trending Now feed uses — never as a post-filter.
-          popularCreatorsOnly: true,
-          popularCampaignIds: filters.campaignIds,
-          // A "most popular / top / best" question is answered by our own
-          // viewCount column, not by cosine distance to the question text.
-          orderBy: intent.popularityRanked ? "viewCount" : "similarity",
-        })
-      : Promise.resolve([]),
+  const [initialVideoRun, creatorOutcome, formatOutcome] = await Promise.all([
+    runVideoRetrieval(askWindow),
     wantCreators
       ? searchCreators(question, filters)
       : Promise.resolve(emptyOutcome),
@@ -1413,6 +1721,23 @@ export async function retrieveAskContext(
   ]);
   const creators = creatorOutcome.items;
   const formats = formatOutcome.items;
+
+  // Nothing in the window → keep the corpus-first guarantee (never return
+  // empty) but record that what follows is OLDER than what was asked for.
+  let videoRun = initialVideoRun;
+  let videosOutsideWindow = false;
+  if (askWindow && wantVideos && videoRunIsEmpty(videoRun)) {
+    const wider = await runVideoRetrieval(null);
+    if (!videoRunIsEmpty(wider)) {
+      videoRun = wider;
+      videosOutsideWindow = true;
+    }
+  }
+  const videoSearchResults = videoRun.vector;
+  const videoWindowMarker: AskCitationWindowMarker =
+    videosOutsideWindow && askWindow
+      ? { outsideRequestedWindow: true, requestedWindowLabel: askWindow.label }
+      : {};
 
   // Video citations: primary pgvector path, with PublicCreatorVideo +
   // TrendingFormatExampleVideo fallback when the corpus is empty. Track the
@@ -1453,15 +1778,14 @@ export async function retrieveAskContext(
         viewCount: v.viewCount,
         likeCount: v.likeCount,
         source: "TREND_VIDEO",
+        ...videoWindowMarker,
       },
       rendered: v,
     }));
   } else if (wantVideos) {
-    const fallback = await popularCreatorVideoSearch(
-      question,
-      filters,
-      RETRIEVAL_K,
-    );
+    // Already run inside `runVideoRetrieval` above (possibly twice, once per
+    // window setting) — read its outcome rather than re-querying.
+    const fallback = videoRun.fallback ?? { items: [], widenedTokens: null };
     videoWidenedTokens = fallback.widenedTokens;
     videoWeakMatchTokens = fallback.weakMatchTokens ?? null;
     rankedVideos = fallback.items.map((v) => ({
@@ -1478,6 +1802,7 @@ export async function retrieveAskContext(
         viewCount: v.viewCount,
         likeCount: v.likeCount,
         source: v.source,
+        ...videoWindowMarker,
       },
       rendered: fallbackToSearchResult(v),
     }));
@@ -1509,6 +1834,34 @@ export async function retrieveAskContext(
     videosBelowSimilarityFloor ||
     (videoWeakMatchTokens?.length ?? 0) > 0;
 
+  // ─── Time-window honesty ──────────────────────────────────────────────────
+  // The window is "satisfied" only when every ENABLED path that returned
+  // anything returned it from INSIDE the window. A path that had to widen out
+  // of the window makes the whole retrieval out-of-window as far as the answer
+  // is concerned: the user asked one question about one period.
+  //
+  // Note what this deliberately does NOT do: it never feeds `widened` above.
+  // `widened` drives `hasCorpusContext` in worker/inspiration-ask.ts, which
+  // decides whether the WEB TOOL is granted — folding time-widening into it
+  // would hand a web grant to corpus questions the 2026-07-29 fix took it away
+  // from (see SOFT_FRESHNESS_PATTERNS). Being out of date is a labelling
+  // problem, not a reason to go to the web behind the user's back.
+  const timeWindowSatisfied = !(
+    videosOutsideWindow ||
+    creatorOutcome.outsideWindow === true ||
+    formatOutcome.outsideWindow === true
+  );
+  const timeWindowContext: AskTimeWindowContext | null = askWindow
+    ? {
+        label: askWindow.label,
+        kind: askWindow.kind,
+        start: askWindow.start.toISOString(),
+        end: askWindow.end.toISOString(),
+        vague: askWindow.vague,
+        satisfied: timeWindowSatisfied,
+      }
+    : null;
+
   const scopeNote = describeAskScope(intent, {
     campaignName: filters.campaignName,
     nicheName: filters.nicheName,
@@ -1522,6 +1875,14 @@ export async function retrieveAskContext(
             nicheNames: formatNicheScope.nicheNames,
           }
         : null,
+    timeWindow: askWindow
+      ? {
+          label: askWindow.label,
+          range: describeAskTimeWindow(askWindow),
+          vague: askWindow.vague,
+          satisfied: timeWindowSatisfied,
+        }
+      : null,
   });
 
   // Every enabled source empty — caller treats this as the "no data" case.
@@ -1536,6 +1897,7 @@ export async function retrieveAskContext(
       // `corpusEmpty` flag (app/api/inspiration/ask/route.ts) is what routes
       // this case to the web tier.
       widened: false,
+      timeWindow: timeWindowContext,
     };
   }
 
@@ -1556,7 +1918,7 @@ export async function retrieveAskContext(
       for (const rv of rankedVideos) {
         const cite: AskVideoCitation = { ...rv.citation, index: n };
         citations.push(cite);
-        blocks.push(formatVideoBlock(rv.rendered, n));
+        blocks.push(formatVideoBlock(rv.rendered, n, cite));
         n++;
       }
     } else if (kind === "creator") {
@@ -1583,6 +1945,7 @@ export async function retrieveAskContext(
     intent,
     scopeNote,
     widened,
+    timeWindow: timeWindowContext,
   };
 }
 

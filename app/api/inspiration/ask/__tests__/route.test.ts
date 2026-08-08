@@ -339,6 +339,72 @@ describe("POST /api/inspiration/ask", () => {
     });
   });
 
+
+  // ─── Time window (owner report, 2026-08) ─────────────────────────────────
+  // *"What are the trending formats this week?"* came back with cards reading
+  // "trending 2mo ago". The phrase was matched only by the model-tier
+  // classifier and never became a retrieval predicate. The ROUTE is where the
+  // parse has to happen — it is the only layer that knows both the request
+  // instant and the caller's timezone — so these guard that it actually does,
+  // and that an UNTIMED question is left exactly as it was.
+  describe("time-window scoping", () => {
+    beforeEach(() => {
+      requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+      retrieveAskContextMock.mockResolvedValue({
+        citations: [citation],
+        videoBlocks: ["[1] ..."],
+      });
+      trendAskQueryCreateMock.mockResolvedValue({ id: "qt", status: "pending" });
+    });
+
+    it("passes a BOUNDED window to retrieval for 'this week'", async () => {
+      await POST(
+        makeReq({
+          question: "What are the trending formats this week?",
+          // UTC-7. The window must be resolved against the CALLER'S local
+          // week, not the server's — same reason (and same field) as
+          // POST /api/posts/ensure-daily.
+          tzOffsetMinutes: 420,
+        }),
+      );
+
+      const [, filters] = retrieveAskContextMock.mock.calls[0];
+      expect(filters.timeWindow).toBeTruthy();
+      expect(filters.timeWindow.kind).toBe("this-week");
+      expect(filters.timeWindow.label).toBe("this week");
+      expect(filters.timeWindow.tzOffsetMinutes).toBe(420);
+      // A real, bounded, exactly-one-week interval — not an open-ended "since".
+      expect(
+        filters.timeWindow.end.getTime() - filters.timeWindow.start.getTime(),
+      ).toBe(7 * 86_400_000);
+      // Local midnight under UTC-7 is 07:00Z.
+      expect(filters.timeWindow.start.toISOString()).toMatch(
+        /T07:00:00\.000Z$/,
+      );
+    });
+
+    it("passes NO window for a question with no time cue", async () => {
+      await POST(makeReq({ question: "What hooks work best?" }));
+      const [, filters] = retrieveAskContextMock.mock.calls[0];
+      expect(filters.timeWindow).toBeNull();
+    });
+
+    it("still resolves a window (against UTC) when the client sends no offset", async () => {
+      await POST(makeReq({ question: "What formats are trending this week?" }));
+      const [, filters] = retrieveAskContextMock.mock.calls[0];
+      expect(filters.timeWindow).toBeTruthy();
+      expect(filters.timeWindow.tzOffsetMinutes).toBe(0);
+    });
+
+    it("rejects an out-of-range timezone offset rather than trusting it", async () => {
+      const res = await POST(
+        makeReq({ question: "formats this week", tzOffsetMinutes: 5000 }),
+      );
+      expect(res.status).toBe(400);
+      expect(retrieveAskContextMock).not.toHaveBeenCalled();
+    });
+  });
+
   it("returns 403 for a non-Pro user (error path)", async () => {
     requireProUserMock.mockResolvedValue({
       userId: null,

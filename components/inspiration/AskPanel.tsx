@@ -626,7 +626,16 @@ export function AskPanel() {
       const startRes = await fetch("/api/inspiration/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: trimmed }),
+        body: JSON.stringify({
+          question: trimmed,
+          // "This week" means the USER'S week. Every timestamp the agent
+          // filters on is a UTC instant, so the server cannot resolve a local
+          // week boundary on its own — the browser is the only place that
+          // knows the offset. Same field and convention as the planner's
+          // /api/posts/ensure-daily call, for the same reason. See
+          // lib/inspiration/ask-time.ts.
+          tzOffsetMinutes: new Date().getTimezoneOffset(),
+        }),
       });
       const body = (await startRes.json()) as AskStartResponse & {
         error?: string;

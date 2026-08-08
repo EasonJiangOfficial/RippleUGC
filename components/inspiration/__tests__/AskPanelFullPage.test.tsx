@@ -324,15 +324,32 @@ describe("AskPanel — full-page chat mode", () => {
     // Plain Enter submits the composed (multi-line) question.
     await user.keyboard("{enter}");
 
+    // Asserted on the PARSED body rather than an exact JSON string: the POST
+    // body gained `tzOffsetMinutes` (2026-08 — "this week" has to resolve
+    // against the USER'S local week, and the browser is the only place that
+    // knows the offset; see lib/inspiration/ask-time.ts). A byte-exact
+    // `JSON.stringify` comparison pinned the field LIST, not this test's
+    // subject, which is that Shift+Enter composes and Enter submits the
+    // composed question. Strengthened while updating: the offset must actually
+    // be there and be a real number, so a client that silently stopped sending
+    // it — leaving every time-scoped ask to fall back to UTC — fails here.
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/inspiration/ask",
-        expect.objectContaining({
-          method: "POST",
-          body: JSON.stringify({ question: "line one\nline two" }),
-        }),
+        expect.objectContaining({ method: "POST" }),
       ),
     );
+    const askPost = fetchMock.mock.calls.find(
+      (c: unknown[]) =>
+        String(c[0]) === "/api/inspiration/ask" &&
+        (c[1] as RequestInit | undefined)?.method === "POST",
+    )!;
+    const askBody = JSON.parse(
+      String((askPost[1] as RequestInit).body),
+    ) as { question: string; tzOffsetMinutes: number };
+    expect(askBody.question).toBe("line one\nline two");
+    expect(typeof askBody.tzOffsetMinutes).toBe("number");
+    expect(Number.isFinite(askBody.tzOffsetMinutes)).toBe(true);
 
     await waitFor(() =>
       expect(

@@ -61,6 +61,25 @@ export interface SearchFilters {
   platform?: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
   /** Only videos posted within the last N days. */
   recencyDays?: number;
+  /**
+   * Lower bound (INCLUSIVE) on `postedAt` — the "from" half of an Ask-agent
+   * time window (see lib/inspiration/ask-time.ts).
+   *
+   * Separate from `recencyDays` on purpose: that filter is open-ended ("the
+   * last N days, up to now"), while a question like *"what was trending LAST
+   * week"* needs a bounded interval with a real upper edge. Both may be set;
+   * they simply AND together.
+   *
+   * `postedAt` — when the video went up — is the right column for a video
+   * time window: it is the only per-row instant that means "this content is
+   * from that period". `createdAt`/`discoveredAt` record when OUR scraper
+   * first saw the row, which moves with our ingestion schedule rather than
+   * with the content, and would call a 6-month-old video "this week" purely
+   * because we ingested it on Monday.
+   */
+  postedAfter?: Date;
+  /** Upper bound (EXCLUSIVE) on `postedAt` — see {@link postedAfter}. */
+  postedBefore?: Date;
   limit?: number;
   /**
    * Restrict results to videos whose `creatorHandle` resolves to a CURRENTLY
@@ -156,6 +175,15 @@ export async function searchTrendVideos(
       Date.now() - filters.recencyDays * 24 * 60 * 60 * 1000,
     );
     conditions.push(Prisma.sql`"postedAt" >= ${since}`);
+  }
+  // Explicit time window (Ask agent) — a half-open [start, end) interval on
+  // the CONTENT's own date. See SearchFilters#postedAfter for why postedAt and
+  // not an ingestion timestamp.
+  if (filters.postedAfter) {
+    conditions.push(Prisma.sql`"postedAt" >= ${filters.postedAfter}`);
+  }
+  if (filters.postedBefore) {
+    conditions.push(Prisma.sql`"postedAt" < ${filters.postedBefore}`);
   }
   // Popular-creator gate — see SearchFilters#popularCreatorsOnly. Must be a
   // WHERE condition (not a post-filter) so an off-corpus row never reaches the
