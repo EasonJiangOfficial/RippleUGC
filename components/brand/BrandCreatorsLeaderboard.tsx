@@ -44,6 +44,12 @@ import { ViewProfileButton } from "@/components/marketplace/ViewProfileButton";
 import { fmtCompact, fmtCurrency } from "@/app/community/dashboard/charts/chart-kit";
 import { cpm as computeCpm, fmtCpm } from "@/lib/brand/cpm";
 import {
+  avgViewsPerVideo,
+  CREATOR_SORT_COLUMN_LABEL,
+  CREATOR_SORT_PRIMARY_DIR,
+  type CreatorSortKey,
+} from "@/lib/org/creator-sort";
+import {
   MemberStatusPicker,
   type MemberStatusOption,
 } from "@/components/org/MemberStatusPicker";
@@ -78,14 +84,13 @@ export interface BrandLeaderboardCreator {
   latestEntry?: LatestProgressLogEntryPayload | null;
 }
 
-type SortKey =
-  | "rank"
-  | "accounts"
-  | "videos"
-  | "views"
-  | "avgViews"
-  | "paid"
-  | "cpm";
+/**
+ * Every sortable dimension on this table: the SHARED set both rosters must
+ * offer ({@link CreatorSortKey} — views/videos/avgViews/accounts/name), plus
+ * this surface's own "rank" (the canonical views ranking behind the rank
+ * badges) and the two money columns that live behind `showEarnings`.
+ */
+type SortKey = CreatorSortKey | "rank" | "paid" | "cpm";
 
 interface Props {
   creators: BrandLeaderboardCreator[];
@@ -113,11 +118,6 @@ interface Props {
    *  update). Omit (e.g. while impersonating / read-only) to render the
    *  current status pill without a dropdown. */
   onStatusChange?: (creatorId: string, statusId: string | null) => void;
-}
-
-/** avg views per posted video (0 when the creator has no videos). */
-function avgViewsPerVideo(c: BrandLeaderboardCreator): number {
-  return c.videoCount > 0 ? Math.round(c.totalViews / c.videoCount) : 0;
 }
 
 /**
@@ -189,6 +189,15 @@ function RankBadge({ rank }: { rank: number }) {
       {rank}
     </span>
   );
+}
+
+/** The direction a column applies the first time it is selected. */
+function initialDirection(key: SortKey): "asc" | "desc" {
+  // Rank is a position (1 = best), so ascending reads best-first; Total Paid
+  // and CPM are brand-only money columns that read highest-first.
+  if (key === "rank") return "asc";
+  if (key === "paid" || key === "cpm") return "desc";
+  return CREATOR_SORT_PRIMARY_DIR[key];
 }
 
 function SortHeader({
@@ -293,6 +302,10 @@ export function BrandCreatorsLeaderboard({
           return avgViewsPerVideo(c);
         case "paid":
           return c.totalPaid;
+        case "name":
+          // Unreachable for the numeric math (handled by the name branch in
+          // the comparator), but keep the switch exhaustive.
+          return c.rank;
         case "cpm":
           // Unreachable for the sort math (handled by the null-aware branch),
           // but keep the switch exhaustive — null coalesces to 0 here.
@@ -302,6 +315,15 @@ export function BrandCreatorsLeaderboard({
       }
     };
     rows.sort((a, b) => {
+      if (sortKey === "name") {
+        // Identity, not a metric: locale compare on the display name, with an
+        // unnamed creator falling back to their email (what the cell shows).
+        const an = a.name ?? a.email ?? "";
+        const bn = b.name ?? b.email ?? "";
+        const diff = an.localeCompare(bn);
+        if (diff !== 0) return diff * dir;
+        return a.rank - b.rank;
+      }
       if (sortKey === "cpm") {
         const av = cpmValue(a);
         const bv = cpmValue(b);
@@ -329,8 +351,11 @@ export function BrandCreatorsLeaderboard({
       if (prev.key === key) {
         return { key, direction: prev.direction === "asc" ? "desc" : "asc" };
       }
-      // New column: rank reads best-first ascending; metrics read highest-first.
-      return { key, direction: key === "rank" ? "asc" : "desc" };
+      // New column: rank reads best-first ascending, the money columns read
+      // highest-first, and every SHARED dimension takes its direction from the
+      // shared contract (so "Creator" reads A–Z here exactly as the community
+      // grid's "Name (A–Z)" does).
+      return { key, direction: initialDirection(key) };
     });
   };
 
@@ -360,37 +385,44 @@ export function BrandCreatorsLeaderboard({
                 direction={direction}
                 onSort={onSort}
               />
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
-                Creator
-              </th>
+              {/* Identity IS a sort dimension on both rosters (the community
+                  grid offers Name A–Z / Z–A) — the labels come from the shared
+                  contract so the two option sets cannot drift. */}
+              <SortHeader
+                label={CREATOR_SORT_COLUMN_LABEL.name}
+                sortKey="name"
+                active={sortKey === "name"}
+                direction={direction}
+                onSort={onSort}
+              />
               {/* Org-assigned member status (not sortable — a management
                   field, not a metric). */}
               <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
                 Status
               </th>
               <SortHeader
-                label="Accounts"
+                label={CREATOR_SORT_COLUMN_LABEL.accounts}
                 sortKey="accounts"
                 active={sortKey === "accounts"}
                 direction={direction}
                 onSort={onSort}
               />
               <SortHeader
-                label="Videos"
+                label={CREATOR_SORT_COLUMN_LABEL.videos}
                 sortKey="videos"
                 active={sortKey === "videos"}
                 direction={direction}
                 onSort={onSort}
               />
               <SortHeader
-                label="Views"
+                label={CREATOR_SORT_COLUMN_LABEL.views}
                 sortKey="views"
                 active={sortKey === "views"}
                 direction={direction}
                 onSort={onSort}
               />
               <SortHeader
-                label="Avg / Video"
+                label={CREATOR_SORT_COLUMN_LABEL.avgViews}
                 sortKey="avgViews"
                 active={sortKey === "avgViews"}
                 direction={direction}
@@ -474,10 +506,14 @@ export function BrandCreatorsLeaderboard({
                       </div>
                     )}
                     <div className="min-w-0">
+                      {/* Blue is the app's link accent; emerald is reserved
+                          for MONEY (the Total Paid cell below, the earnings
+                          KPI). A creator's name is neither — it read as a
+                          money affordance on hover. */}
                       <Link
                         href={`/brand/creators/${c.id}`}
                         onClick={(e) => e.stopPropagation()}
-                        className="block truncate font-medium text-themed hover:text-emerald-600 hover:underline"
+                        className="block truncate font-medium text-themed hover:text-blue-600 hover:underline dark:hover:text-blue-400"
                       >
                         {c.name ?? "Unknown Creator"}
                       </Link>

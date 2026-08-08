@@ -1112,9 +1112,14 @@ function BrandCreatorsView() {
         </Card>
       </motion.div>
 
-      {/* Invite Creators Card — 1:1 mirror of InviteCreatorsCard: collapsed
-          by default (matches real default state), header button toggles
-          expand with Mail icon + "Invite Creators" title + chevron. */}
+      {/* Invite Creators Card — a STATIC tour prop, not the real surface.
+          It was built as a 1:1 mirror of the old components/brand/
+          InviteCreatorsCard (collapsed by default, email invite behind a
+          modal). That component is gone: /brand/creators now renders the
+          shared, always-open components/org/OrgInviteCreatorsCard. This demo
+          card is deliberately left as-is — it is a tour step
+          (data-tutorial="invite-creators-card" above, referenced by the
+          TOUR_STEPS entry), and re-shooting it is its own piece of work. */}
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}

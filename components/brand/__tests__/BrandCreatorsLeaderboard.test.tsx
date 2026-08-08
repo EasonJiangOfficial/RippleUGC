@@ -838,3 +838,53 @@ describe("BrandCreatorsLeaderboard · progress-log freshness", () => {
     expect(screen.getAllByText("No updates yet").length).toBe(sample().length);
   });
 });
+
+
+/**
+ * Palette discipline on the roster table (creator-list parity round).
+ *
+ * The creator-name link carried `hover:text-emerald-600` — the ONE emerald
+ * hover on a non-money element. Emerald is this table's money accent (the
+ * Total Paid cell's DollarSign, the earnings KPI), so hovering a creator's
+ * name read as a money affordance, and the community roster's equivalent
+ * identity target uses the app's blue link accent. Derived from the RENDERED
+ * tree rather than the source string, so a comment mentioning emerald can
+ * never satisfy (or trip) it.
+ */
+describe("BrandCreatorsLeaderboard · emerald is the money accent, not a link accent", () => {
+  const onViewAs = vi.fn();
+  beforeEach(() => vi.clearAllMocks());
+
+  it("the creator-name link uses the shared blue link hover, never emerald", () => {
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+
+    const nameLink = screen.getByRole("link", { name: "Alice" });
+    expect(nameLink.getAttribute("href")).toBe("/brand/creators/alice");
+    expect(nameLink.className).toMatch(/hover:text-blue-600/);
+    expect(nameLink.className).not.toMatch(/emerald/);
+  });
+
+  it("NO anchor anywhere in the table carries an emerald class", () => {
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+
+    const table = screen.getByRole("table");
+    const emeraldLinks = Array.from(table.querySelectorAll("a"))
+      .filter((a) => /emerald/.test(a.className))
+      .map((a) => a.getAttribute("href") ?? a.textContent ?? "?");
+    expect(emeraldLinks).toEqual([]);
+    // The walker itself must not be vacuous — there ARE anchors to check.
+    expect(table.querySelectorAll("a").length).toBeGreaterThan(0);
+  });
+});

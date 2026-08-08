@@ -59,8 +59,23 @@ vi.mock("@/components/ImpersonationBanner", () => ({
   useImpersonation: () => ({ readOnly: readOnly.value }),
 }));
 
-vi.mock("@/components/community/CommunityInviteCard", () => ({
-  CommunityInviteCard: () => <div data-testid="invite-card" />,
+// The shared invite card (components/org/OrgInviteCreatorsCard) — the SAME
+// component /brand/creators renders. A marker that also reports a code up the
+// way the real card does: the empty-state "Copy Invite Code" CTA reads it.
+vi.mock("@/components/org/OrgInviteCreatorsCard", () => ({
+  OrgInviteCreatorsCard: ({
+    orgKind,
+    onCodeChange,
+  }: {
+    orgKind: string;
+    onCodeChange?: (code: string | null) => void;
+  }) => {
+    const React = require("react");
+    React.useEffect(() => {
+      onCodeChange?.("CODE1234");
+    }, [onCodeChange]);
+    return <div data-testid="invite-card">{orgKind}</div>;
+  },
 }));
 
 vi.mock("@/components/brand/RemoveCreatorDialog", () => ({

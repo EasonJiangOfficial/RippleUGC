@@ -1,12 +1,21 @@
 "use client";
 
+/**
+ * Brand creator ROSTER page. Deliberately convergent with
+ * app/community/creators/page.tsx — same page chrome, same hero KPI row, same
+ * section headings, same Roster|Tracker toggle, the SAME invite surface
+ * (components/org/OrgInviteCreatorsCard), the same silent post-removal
+ * reconcile, the same Retry card and the same empty-state CTA. The genuinely
+ * brand-only parts are money: the "Total Paid" KPI and the leaderboard's
+ * Total Paid / CPM columns.
+ */
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Users, Eye, Video, DollarSign, RefreshCw } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
-import { InviteCreatorsCard } from "@/components/brand/InviteCreatorsCard";
+import { OrgInviteCreatorsCard } from "@/components/org/OrgInviteCreatorsCard";
 import { BrandCreatorsLeaderboard } from "@/components/brand/BrandCreatorsLeaderboard";
 import { RemoveCreatorDialog } from "@/components/brand/RemoveCreatorDialog";
 import { useImpersonation } from "@/components/ImpersonationBanner";
@@ -22,6 +31,7 @@ import {
 } from "@/app/community/dashboard/charts/chart-kit";
 import type { MemberStatusOption } from "@/components/org/MemberStatusPicker";
 import { CreatorTracker } from "@/components/org/CreatorTracker";
+import { CreatorsViewToggle } from "@/components/org/CreatorsViewToggle";
 import type {
   TrackerFieldsPayload,
   TrackerPhasePayload,
@@ -53,6 +63,7 @@ export default function BrandCreatorsPage() {
   const [creators, setCreators] = useState<CreatorSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  // Reported up by the invite card so the empty-roster CTA can copy the code.
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [viewingAs, setViewingAs] = useState<string | null>(null);
   // Remove-creator flow: the creator pending confirmation (or null), and the
@@ -96,16 +107,6 @@ export default function BrandCreatorsPage() {
     return () => {
       active = false;
     };
-  }, []);
-
-  // Fetch the brand's campaign (holds the invite code for the invite card)
-  useEffect(() => {
-    fetch("/api/brand/campaign")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (data?.inviteCode) setInviteCode(data.inviteCode);
-      })
-      .catch(() => {});
   }, []);
 
   // The toast CONTEXT object changes identity every time a toast is added or
@@ -308,6 +309,20 @@ export default function BrandCreatorsPage() {
       {/* Hero KPI row — overall program health is the first thing a brand sees. */}
       <BrandKpiRow kpis={kpis} />
 
+      {/* Invite creators — ABOVE the roster on both sides, always open, and
+          hidden while "viewing as" a member: the acting session is the
+          member's, so the owner-guarded invites API isn't theirs to call. */}
+      {!readOnly && (
+        <section className="space-y-5">
+          <BrandSectionHeading eyebrow="Grow" title="Invite creators" />
+          <OrgInviteCreatorsCard
+            orgKind="brand"
+            onCodeChange={setInviteCode}
+            onInvited={() => loadCreators()}
+          />
+        </section>
+      )}
+
       {/* Creator leaderboard — ONE combined table that merges the old
           "Program performance" leaderboard and the separate "View as a creator"
           card. Each row is a creator ranked by total views, with the full
@@ -325,30 +340,7 @@ export default function BrandCreatorsPage() {
                 view === "roster" ? "Creator performance" : "Progress tracker"
               }
             />
-            {/* Roster | Tracker segmented toggle — swaps the view in place; the
-                roster leaderboard behavior is untouched. */}
-            <div
-              role="tablist"
-              aria-label="Creators view"
-              className="inline-flex shrink-0 rounded-lg surface-secondary p-0.5 text-xs font-medium"
-            >
-              {(["roster", "tracker"] as const).map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  role="tab"
-                  aria-selected={view === v}
-                  onClick={() => setView(v)}
-                  className={`rounded-md px-3 py-1.5 capitalize transition-colors ${
-                    view === v
-                      ? "bg-[var(--surface-card)] text-themed shadow-sm"
-                      : "text-themed-muted hover:text-themed"
-                  }`}
-                >
-                  {v}
-                </button>
-              ))}
-            </div>
+            <CreatorsViewToggle view={view} onChange={setView} />
           </div>
           {view === "roster" ? (
             <BrandCreatorsLeaderboard
@@ -387,16 +379,6 @@ export default function BrandCreatorsPage() {
         onConfirm={confirmRemove}
         onClose={() => setPendingRemove(null)}
       />
-
-      {/* Invite Creators */}
-      <section className="space-y-5">
-        <BrandSectionHeading eyebrow="Grow" title="Invite creators" />
-        <InviteCreatorsCard
-          inviteCode={inviteCode}
-          onCodeRegenerated={setInviteCode}
-          onInvited={() => loadCreators()}
-        />
-      </section>
 
       {/* Load failure — one toast already fired; offer a manual Retry instead
           of auto-refetching (mirrors PaymentsCreatorRoster). Only shown when

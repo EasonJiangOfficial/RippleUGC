@@ -18,6 +18,7 @@ import {
   Video,
   ArrowUpDown,
   Eye as EyeIcon,
+  RefreshCw,
   Trash2,
   Link2,
   BarChart3,
@@ -25,18 +26,26 @@ import {
 } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
-import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import { RemoveCreatorDialog } from "@/components/brand/RemoveCreatorDialog";
-import { CommunityInviteCard } from "@/components/community/CommunityInviteCard";
+import { OrgInviteCreatorsCard } from "@/components/org/OrgInviteCreatorsCard";
 import { PlatformGlyph } from "@/components/marketplace/PlatformGlyph";
 import type { MarketplacePlatform } from "@/lib/marketplace/types";
+import { fmtCompact } from "@/components/leaderboard/format";
+import {
+  avgViewsPerVideo,
+  CREATOR_SORT_OPTION_LABEL,
+  CREATOR_SORT_PRIMARY_DIR,
+  SHARED_CREATOR_SORT_KEYS,
+  type CreatorSortKey,
+} from "@/lib/org/creator-sort";
 import {
   MemberStatusPicker,
   type MemberStatusOption,
 } from "@/components/org/MemberStatusPicker";
 import { CreatorTracker } from "@/components/org/CreatorTracker";
+import { CreatorsViewToggle } from "@/components/org/CreatorsViewToggle";
 import type {
   TrackerFieldsPayload,
   TrackerPhasePayload,
@@ -74,7 +83,12 @@ interface CreatorRow {
   latestEntry: LatestProgressLogEntryPayload | null;
 }
 
-type SortKey = "name" | "videoCount" | "totalViews";
+/**
+ * Sort dimensions. The KEY SET is the shared one (lib/org/creator-sort.ts) —
+ * the brand roster is a sortable table and this roster is a card grid with a
+ * <select>, so the CONTROL differs but the OPTIONS must not (owner's parity
+ * rule). This grid previously offered only name/videos/views.
+ */
 type SortDir = "asc" | "desc";
 
 // Show at most this many deal chips before collapsing to "+N".
@@ -110,21 +124,20 @@ function summarizeAccounts(
   return ordered.map((platform) => ({ platform, count: counts.get(platform)! }));
 }
 
-function formatNumber(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return String(n);
-}
-
 export default function CommunityCreatorsPage() {
   const router = useRouter();
   const toast = useToast();
   const { readOnly } = useImpersonation();
   const [creators, setCreators] = useState<CreatorRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [sortKey, setSortKey] = useState<SortKey>("totalViews");
+  // The roster GET failed and we have nothing to show → the Retry card. A
+  // SILENT reconcile (post-removal) never sets it. Mirrors /brand/creators.
+  const [loadError, setLoadError] = useState(false);
+  const [sortKey, setSortKey] = useState<CreatorSortKey>("views");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [viewingAs, setViewingAs] = useState<string | null>(null);
+  // Reported up by the invite card so the empty-roster CTA can copy the code.
+  const [inviteCode, setInviteCode] = useState<string | null>(null);
   // Remove-member flow: pending-confirmation row (or null) + the row whose
   // DELETE is in flight (drives the spinner).
   const [pendingRemove, setPendingRemove] = useState<CreatorRow | null>(null);
@@ -137,19 +150,45 @@ export default function CommunityCreatorsPage() {
   // Roster (card grid) vs. the traffic-light progress Tracker view.
   const [view, setView] = useState<"roster" | "tracker">("roster");
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch("/api/community/creators");
-      if (!res.ok) throw new Error("load-failed");
-      const data: { creators: CreatorRow[] } = await res.json();
-      setCreators(data.creators);
-    } catch {
-      toast.error("Failed to load creators");
-    } finally {
-      setLoading(false);
-    }
-  }, [toast]);
+  // The toast CONTEXT object changes identity every time a toast is added or
+  // auto-dismissed (its value carries the toasts array), so depending on the
+  // whole `toast` object from the load callback re-arms the fetch effect after
+  // every error toast → an infinite "Failed to load creators" refetch/toast
+  // loop. The individual methods are stable useCallbacks in ToastProvider —
+  // depend on the one we need (the fix already shipped on /brand/creators).
+  const { error: toastError } = toast;
+
+  const load = useCallback(
+    async (opts: { silent?: boolean } = {}) => {
+      const silent = opts.silent === true;
+      if (!silent) {
+        setLoading(true);
+        setLoadError(false);
+      }
+      try {
+        const res = await fetch("/api/community/creators");
+        if (!res.ok) throw new Error("load-failed");
+        const data: { creators: CreatorRow[] } = await res.json();
+        setCreators(data.creators);
+        setLoadError(false);
+      } catch {
+        if (silent) {
+          // SILENT reconcile (e.g. right after a successful removal): the
+          // mutation already landed, so a failed refetch must not replace the
+          // roster with the full-page error card — the optimistic state stays
+          // and the counts catch up on a later load.
+          return;
+        }
+        // ONE toast per attempt — retries are user-initiated via the Retry
+        // button below, never an automatic loop.
+        setLoadError(true);
+        toastError("Failed to load creators");
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [toastError],
+  );
 
   useEffect(() => {
     load();
@@ -274,7 +313,10 @@ export default function CommunityCreatorsPage() {
       }
       toast.success(`${member.name ?? "Member"} removed from your community`);
       setPendingRemove(null);
-      await load();
+      // Reconcile with the server SILENTLY — the removal succeeded, so a
+      // failed refetch keeps the optimistic roster instead of flashing the
+      // whole page back to the loader and then to the error card.
+      await load({ silent: true });
     } catch (err: unknown) {
       setCreators(prev);
       toast.error(
@@ -292,11 +334,17 @@ export default function CommunityCreatorsPage() {
         case "name":
           cmp = (a.name ?? "").localeCompare(b.name ?? "");
           break;
-        case "videoCount":
+        case "videos":
           cmp = a.videoCount - b.videoCount;
           break;
-        case "totalViews":
+        case "views":
           cmp = a.totalViews - b.totalViews;
+          break;
+        case "avgViews":
+          cmp = avgViewsPerVideo(a) - avgViewsPerVideo(b);
+          break;
+        case "accounts":
+          cmp = a.connectedAccountCount - b.connectedAccountCount;
           break;
       }
       return sortDir === "asc" ? cmp : -cmp;
@@ -308,25 +356,17 @@ export default function CommunityCreatorsPage() {
     { label: "Creators", value: String(creators.length), icon: Users, color: "text-blue-500" },
     {
       label: "Total Videos",
-      value: formatNumber(creators.reduce((s, c) => s + c.videoCount, 0)),
+      value: fmtCompact(creators.reduce((s, c) => s + c.videoCount, 0)),
       icon: Video,
       color: "text-blue-500",
     },
     {
       label: "Total Views",
-      value: formatNumber(creators.reduce((s, c) => s + c.totalViews, 0)),
+      value: fmtCompact(creators.reduce((s, c) => s + c.totalViews, 0)),
       icon: Eye,
       color: "text-blue-500",
     },
   ];
-
-  if (loading) {
-    return (
-      <div className="flex h-[50vh] items-center justify-center">
-        <Spinner size="lg" />
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-6">
@@ -343,9 +383,16 @@ export default function CommunityCreatorsPage() {
       </div>
 
       {/* Invite creators — code + link + email, plus the sent-invites list.
+          The SAME card the brand roster renders (components/org/OrgInviteCreatorsCard).
           Hidden while "viewing as" a member: the acting session is the member's,
           so the leader-guarded invites API isn't theirs to call. */}
-      {!readOnly && <CommunityInviteCard onInvited={load} />}
+      {!readOnly && (
+        <OrgInviteCreatorsCard
+          orgKind="community"
+          onCodeChange={setInviteCode}
+          onInvited={() => load()}
+        />
+      )}
 
       <div className="surface-card p-0 overflow-hidden">
         <div className="grid grid-cols-3 divide-x divide-[var(--glass-border)]">
@@ -372,46 +419,67 @@ export default function CommunityCreatorsPage() {
         </div>
       </div>
 
-      {sorted.length === 0 ? (
+      {/* Load failure — one toast already fired; offer a manual Retry instead
+          of auto-refetching. Only shown when we have no roster to display; a
+          failed background refetch keeps the previous roster on screen.
+          Mirrors /brand/creators. */}
+      {!loading && loadError && creators.length === 0 && (
+        <GlassCard>
+          <div className="flex flex-col items-center justify-center py-12 text-center">
+            <p className="mb-3 text-sm text-themed-muted">
+              Failed to load creators
+            </p>
+            <Button variant="secondary" size="sm" onClick={() => load()}>
+              <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+              Retry
+            </Button>
+          </div>
+        </GlassCard>
+      )}
+
+      {/* Empty state. The old copy ("creators … appear here automatically, no
+          approval needed") told the leader there was nothing to do, directly
+          under an invite card telling them to share a code — same
+          CTA-less contradiction the brand roster already fixed. */}
+      {!loading && !loadError && creators.length === 0 && (
         <GlassCard>
           <div className="flex flex-col items-center justify-center py-12 text-center">
             <Users className="h-10 w-10 text-themed-dim mb-3" />
             <h2 className="text-base font-semibold text-themed mb-1">
               No creators yet
             </h2>
-            <p className="text-sm text-themed-muted max-w-md">
-              Creators with a campaign under this community appear here
-              automatically, no approval needed.
+            <p className="mb-4 max-w-md text-sm text-themed-muted">
+              Share the invite code above or send an email invite to bring your
+              first creator into your community.
             </p>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                if (inviteCode) {
+                  navigator.clipboard.writeText(inviteCode);
+                  toast.success("Invite code copied");
+                }
+              }}
+              disabled={!inviteCode}
+            >
+              Copy Invite Code
+            </Button>
           </div>
         </GlassCard>
-      ) : (
+      )}
+
+      {/* Roster (card grid) | Tracker segmented toggle + (roster only) the
+          sort control, plus the grid itself. Rendered whenever members exist
+          — NOT gated on `!loading` — so a refetch (an invite, a Retry, a
+          post-removal reconcile) keeps the roster, the invite card and the
+          summary bar on screen instead of blanking the whole page to a
+          loader. This page used to early-return a full-screen loader for the
+          ENTIRE route on every non-silent load; /brand/creators never did. */}
+      {creators.length > 0 && (
         <>
-          {/* Roster (card grid) | Tracker segmented toggle + (roster only) the
-              sort control. The card-grid roster behavior is untouched. */}
+          {/* The card-grid roster behavior is untouched. */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div
-              role="tablist"
-              aria-label="Creators view"
-              className="inline-flex shrink-0 rounded-lg surface-secondary p-0.5 text-xs font-medium"
-            >
-              {(["roster", "tracker"] as const).map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  role="tab"
-                  aria-selected={view === v}
-                  onClick={() => setView(v)}
-                  className={`rounded-md px-3 py-1.5 capitalize transition-colors ${
-                    view === v
-                      ? "bg-[var(--surface-card)] text-themed shadow-sm"
-                      : "text-themed-muted hover:text-themed"
-                  }`}
-                >
-                  {v}
-                </button>
-              ))}
-            </div>
+            <CreatorsViewToggle view={view} onChange={setView} />
 
             {view === "roster" && (
               <div className="flex items-center gap-2">
@@ -425,7 +493,7 @@ export default function CommunityCreatorsPage() {
                     value={`${sortKey}:${sortDir}`}
                     onChange={(e) => {
                       const [k, d] = e.target.value.split(":") as [
-                        SortKey,
+                        CreatorSortKey,
                         SortDir,
                       ];
                       setSortKey(k);
@@ -433,12 +501,19 @@ export default function CommunityCreatorsPage() {
                     }}
                     className="glass-input rounded-lg py-1.5 pl-8 pr-3 text-xs text-themed"
                   >
-                    <option value="totalViews:desc">Most views</option>
-                    <option value="totalViews:asc">Fewest views</option>
-                    <option value="videoCount:desc">Most videos</option>
-                    <option value="videoCount:asc">Fewest videos</option>
-                    <option value="name:asc">Name (A–Z)</option>
-                    <option value="name:desc">Name (Z–A)</option>
+                    {/* Rendered from the SHARED key set — both directions per
+                        dimension, so this select and the brand table's sortable
+                        columns offer the same options by construction. */}
+                    {SHARED_CREATOR_SORT_KEYS.flatMap((key) =>
+                      (CREATOR_SORT_PRIMARY_DIR[key] === "asc"
+                        ? (["asc", "desc"] as const)
+                        : (["desc", "asc"] as const)
+                      ).map((dir) => (
+                        <option key={`${key}:${dir}`} value={`${key}:${dir}`}>
+                          {CREATOR_SORT_OPTION_LABEL[key][dir]}
+                        </option>
+                      )),
+                    )}
                   </select>
                 </div>
               </div>
