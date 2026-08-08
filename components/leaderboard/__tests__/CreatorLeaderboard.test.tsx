@@ -25,6 +25,12 @@
  *   - the metric toggle re-sorts the ROWS view too.
  *   - rows stay money- and email-free; row clicks fire `onSelect`.
  *
+ * SECONDARY "View as" action (`onViewAs`, the brand↔community parity fix):
+ *   - absent prop → no control at all (backwards compatible).
+ *   - present → one control per CARD and per ROW, labeled per creator, firing
+ *     `onViewAs` WITHOUT the primary `onSelect`, and never nested inside the
+ *     card/row button.
+ *
  * framer-motion (via GlassCard) is mocked; the real component logic runs.
  */
 import { describe, it, expect, vi } from "vitest";
@@ -444,5 +450,121 @@ describe("CreatorLeaderboard · leader-only earnings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Most Views" }));
     expect(within(rows()[0]).getByText("Creator 1")).toBeTruthy();
     expect(within(rows()[0]).getByText("$100 earned")).toBeTruthy();
+  });
+});
+
+// ── The secondary "View as" affordance (brand ↔ community parity) ───────────
+
+/**
+ * The SAME shared leaderboard used to be given OPPOSITE click behavior by its
+ * two callers: the brand dashboard navigated to the creator detail page, the
+ * community dashboard started a read-only impersonation session. Neither side
+ * could do what the other did. The component now exposes BOTH: `onSelect`
+ * (primary — the detail page) and `onViewAs` (secondary — an explicit control
+ * on every card AND row).
+ */
+describe("CreatorLeaderboard · onViewAs (secondary explicit action)", () => {
+  it("renders NO View-as control when the caller omits onViewAs (backwards compatible)", () => {
+    render(
+      <CreatorLeaderboard
+        entries={TEN}
+        onSelect={vi.fn()}
+        showAllCreatorsView
+      />,
+    );
+    expect(screen.queryAllByTestId("lb-view-as")).toHaveLength(0);
+    switchToAllCreators();
+    expect(screen.queryAllByTestId("lb-view-as")).toHaveLength(0);
+  });
+
+  it("renders one View-as control per CARD, labeled with the creator", () => {
+    render(<CreatorLeaderboard entries={TEN} onViewAs={vi.fn()} />);
+    expect(screen.getAllByTestId("lb-view-as")).toHaveLength(cards().length);
+    expect(
+      screen.getByRole("button", { name: "View as Creator 1" }),
+    ).toBeTruthy();
+  });
+
+  it("renders one View-as control per ROW in the all-creators view", () => {
+    render(
+      <CreatorLeaderboard
+        entries={TEN}
+        onViewAs={vi.fn()}
+        showAllCreatorsView
+      />,
+    );
+    switchToAllCreators();
+    expect(screen.getAllByTestId("lb-view-as")).toHaveLength(rows().length);
+  });
+
+  it("a card's View-as fires onViewAs ONLY — never the primary onSelect", () => {
+    const onSelect = vi.fn();
+    const onViewAs = vi.fn();
+    render(
+      <CreatorLeaderboard
+        entries={TEN}
+        onSelect={onSelect}
+        onViewAs={onViewAs}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "View as Creator 3" }));
+    expect(onViewAs).toHaveBeenCalledWith("c3");
+    expect(onSelect).not.toHaveBeenCalled();
+
+    // …and the card itself still fires the primary action.
+    fireEvent.click(cards()[0]);
+    expect(onSelect).toHaveBeenCalledWith("c1");
+  });
+
+  it("a row's View-as fires onViewAs ONLY — never the primary onSelect", () => {
+    const onSelect = vi.fn();
+    const onViewAs = vi.fn();
+    render(
+      <CreatorLeaderboard
+        entries={TEN}
+        onSelect={onSelect}
+        onViewAs={onViewAs}
+        showAllCreatorsView
+      />,
+    );
+    switchToAllCreators();
+    fireEvent.click(screen.getByRole("button", { name: "View as Creator 7" }));
+    expect(onViewAs).toHaveBeenCalledWith("c7");
+    expect(onSelect).not.toHaveBeenCalled();
+
+    fireEvent.click(rows()[6]);
+    expect(onSelect).toHaveBeenCalledWith("c7");
+  });
+
+  it("never nests the View-as button inside the clickable card/row button (invalid HTML)", () => {
+    const { container } = render(
+      <CreatorLeaderboard
+        entries={TEN}
+        onSelect={vi.fn()}
+        onViewAs={vi.fn()}
+        showAllCreatorsView
+      />,
+    );
+    // Cards view…
+    expect(container.querySelectorAll("button button")).toHaveLength(0);
+    for (const control of screen.getAllByTestId("lb-view-as")) {
+      expect(
+        cards().some((card) => card.contains(control)),
+      ).toBe(false);
+    }
+    // …and the rows view.
+    switchToAllCreators();
+    expect(container.querySelectorAll("button button")).toHaveLength(0);
+    for (const control of screen.getAllByTestId("lb-view-as")) {
+      expect(rows().some((row) => row.contains(control))).toBe(false);
+    }
+  });
+
+  it("keeps the View-as control on non-clickable cards too (onViewAs without onSelect)", () => {
+    const onViewAs = vi.fn();
+    render(<CreatorLeaderboard entries={TEN.slice(0, 3)} onViewAs={onViewAs} />);
+    expect(screen.getAllByTestId("lb-view-as")).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "View as Creator 2" }));
+    expect(onViewAs).toHaveBeenCalledWith("c2");
   });
 });
