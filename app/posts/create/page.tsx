@@ -497,8 +497,6 @@ function AutoPosterPageInner() {
           onConnectAccounts={openAccounts}
           onStartVideo={() => setActiveTab("new")}
         />
-      ) : showTrendingStrip ? (
-        <TrendingInspirationStrip />
       ) : plannerView === "calendar" ? (
         <div className="space-y-4">
           {/* D13: the standalone List/Calendar segmented control is gone — the
@@ -537,6 +535,27 @@ function AutoPosterPageInner() {
             }}
           />
         </div>
+      )}
+
+      {/* ── INSPIRATION IS A FOOTNOTE TO THE PLANNER, NOT A STAND-IN ────────
+          Owner 2026-08: "for nothing scheduled yet i dont want a placeholder i
+          just want the people to see the post planner empty and ready to add
+          more rows."
+
+          This strip used to sit in the tab body's `showTrendingStrip ? ... :`
+          arm, which meant a fully set-up creator with zero posts got the strip
+          INSTEAD of the planner — the planner was never mounted, so the grid
+          they were asking to see did not exist on the page at all. It is the
+          same complaint as the in-table placeholder, one level up.
+
+          The strip itself is worth keeping (it is the only route from an empty
+          queue to an idea), so it moved rather than being deleted: the planner
+          renders, empty and ready, and the strip sits BELOW it as a nudge. Same
+          gate as before — `showTrendingStrip` is unchanged — only its position
+          in the tree. Not shown in the calendar view, which has its own month
+          grid and no row to add. */}
+      {activeTab === "planner" && showTrendingStrip && plannerView !== "calendar" && (
+        <TrendingInspirationStrip />
       )}
 
       {/* Roadmap + to-dos/weekly-goals hub — BELOW the Planner, and ONLY on

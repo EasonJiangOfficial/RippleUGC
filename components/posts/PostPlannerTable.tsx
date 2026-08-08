@@ -91,6 +91,7 @@ import {
   type CreativePhase,
 } from "@/lib/planner/creative-phase";
 import { EmptyStatusRow } from "@/components/posts/EmptyStatusRow";
+import { PlannerColumnHeaders } from "@/components/posts/PlannerColumnHeaders";
 import {
   isPhaseExpanded,
   isBrandExpanded,
@@ -124,6 +125,7 @@ import {
 } from "@/lib/planner/sections";
 import {
   buildDateSections,
+  PLANNER_DATE_SECTION_LABELS,
   type PlannerDateSection,
 } from "@/lib/planner/date-sections";
 import {
@@ -2092,9 +2094,26 @@ export function PostPlannerTable({
 
 
   if (isLoading) {
+    /* Loads INTO the planner's chrome, not in front of it. This used to be a
+       bare 40vh centred loader, so the first paint after a load was: a tall
+       empty plate, then the whole grid arriving at once — and with the empty
+       state now being the grid itself (see the `planner-empty-grid` branch
+       below), that plate was the last remaining "placeholder then planner"
+       flash on this surface. Rendering the same column-header strip the loaded
+       planner uses means the headers are already in place when the rows land;
+       only the rows appear.
+
+       Still the shared RippleLoader — there is no second spinner here, and
+       `animate-spin` is banned repo-wide (__tests__/design/no-animate-spin). */
     return (
-      <div className="relative flex h-[40vh] items-center justify-center">
-        <RippleLoader variant="drop" className="absolute" />
+      <div className="space-y-4" data-testid="planner-loading">
+        <div className="pl-5 pb-2">
+          <PlannerColumnHeaders />
+        </div>
+        <div className="relative flex h-[32vh] items-center justify-center">
+          <RippleLoader variant="drop" className="absolute" />
+          <span className="sr-only">Loading your planner</span>
+        </div>
       </div>
     );
   }
@@ -2270,33 +2289,70 @@ export function PostPlannerTable({
       )}
 
       {!loadFailed && groupMode === "none" && dateSections.length === 0 && !query.trim() && (
-        /* The one poster moment in the workspace (visual spec § Components →
-           Empty states): the display surface, the graticule and the signal
-           readout band, via ui/EmptyState. Its own CTA slot takes an <a href>
-           only, and the quick-add is a BUTTON wired to POST /api/posts/draft —
-           so the affordance sits directly beneath the panel rather than being
-           re-implemented as a link that would not create anything.
-           "Nothing planned yet" ⚠️ __tests__/components/EmptyStatusRow.test.ts
-           slices this file from that literal; keep it and the EmptyStatusRow
-           below it together. */
-        <div>
-          <EmptyState
-            icon={Inbox}
-            title="Nothing planned yet"
-            description="Add a post and it shows up here, sorted by when it goes out."
-          />
-          {/* A dead end otherwise: with no sections there is no section footer
-              to hang the quick-add on, so the empty planner offered no way out
-              of itself. */}
-          <div className="max-w-xs mx-auto mt-4">
+        /* ── AN EMPTY PLANNER IS STILL A PLANNER ────────────────────────────
+           Owner 2026-08, verbatim: "for nothing scheduled yet i dont want a
+           placeholder i just want the people to see the post planner empty and
+           ready to add more rows."
+
+           This branch used to render `ui/EmptyState` — the display surface,
+           graticule and signal band — as a poster moment. That put a marketing
+           plate IN FRONT OF the planner: a new creator's first look at the tool
+           was an advert for it rather than the thing itself, and the grid they
+           were about to fill in was nowhere on screen.
+
+           So the empty state is now the planner's OWN chrome, rendered empty:
+           the same "Up next" section heading a populated planner opens with,
+           the same `PlannerColumnHeaders` strip `BrandTable` uses, and the same
+           `EmptyStatusRow` quick-add that every populated section carries in
+           its footer. Nothing here is a second, empty-only affordance — every
+           piece is the real one, which is the point: what you see empty is
+           exactly what you get once it fills.
+
+           The entry point is NOT removed, only folded in: the quick-add is a
+           BUTTON wired to POST /api/posts/draft (`handleAddToPhase`), so it
+           creates the first row in place rather than linking away.
+
+           "Up next" is read from PLANNER_DATE_SECTION_LABELS rather than
+           re-typed, because that is genuinely where the row this button creates
+           lands (a new draft is scheduled ahead — see placeholderScheduledAt).
+
+           ⚠️ Guarded by __tests__/components/EmptyStatusRow.test.ts and
+           components/posts/__tests__/planner-load-failure-not-empty.test.ts,
+           which slice this file from the `planner-empty-grid` test id. */
+        <section
+          data-testid="planner-empty-grid"
+          aria-labelledby="planner-empty-section"
+        >
+          {/* Deliberately NOT a <button>: the real DateSection heading is a
+              collapse toggle, and a toggle over zero rows is a control that
+              does nothing. Same type, same rhythm, same hairline rule — minus
+              the affordance that would lie. */}
+          <div
+            id="planner-empty-section"
+            className="w-full flex items-center gap-2 py-2 px-1 -mx-1"
+          >
+            {/* Holds the 3.5 chevron's width so the label sits on the same
+                x-position it will once there are rows to collapse. */}
+            <span className="w-3.5 shrink-0" aria-hidden />
+            <span className="text-micro font-mono uppercase text-themed-muted">
+              {PLANNER_DATE_SECTION_LABELS.upNext}
+            </span>
+            <span className="text-micro font-mono nums text-themed-dim">0</span>
+            <div className="flex-1 h-px bg-[var(--hairline)] ml-1" />
+          </div>
+
+          {/* pl-5 matches DateSection's expanded body, so the headers and the
+              add-row sit exactly where real rows will. */}
+          <div className="pl-5 pb-2 space-y-2">
+            <PlannerColumnHeaders />
             <EmptyStatusRow
               phase="NOT_STARTED"
               variant="empty"
-              section={{ key: "empty", label: "planner" }}
+              section={{ key: "empty", label: PLANNER_DATE_SECTION_LABELS.upNext }}
               onAdd={() => handleAddToPhase("NOT_STARTED")}
             />
           </div>
-        </div>
+        </section>
       )}
 
       {/* ── PHASE grouping (opt-in): the original two-level view ───────── */}
@@ -2735,24 +2791,11 @@ function BrandTable({
             className="overflow-hidden"
           >
             <div className="space-y-2">
-              {/* Column headers — match the per-row block grid so labels
-                  line up over their cells. The 44px first column aligns
-                  with the thumbnail tile inside each block-card. */}
-              <div className="hidden sm:grid grid-cols-[44px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] gap-3 px-3 py-1 text-micro font-mono uppercase text-themed-muted">
-                <div />
-                <div className="flex items-center gap-1">
-                  <TypeIcon className="w-3 h-3" />
-                  Name
-                </div>
-                <div className="flex items-center gap-1">
-                  <Layers className="w-3 h-3" />
-                  Phase
-                </div>
-                <div className="flex items-center gap-1">
-                  <CalendarDays className="w-3 h-3" />
-                  Date
-                </div>
-              </div>
+              {/* Column headers — match the per-row block grid so labels line
+                  up over their cells. Shared with the EMPTY planner via
+                  components/posts/PlannerColumnHeaders so the two can never
+                  drift into labelling different columns. */}
+              <PlannerColumnHeaders />
 
               {(() => {
                 // FIX 3 — slice to first ROW_LIMIT_PER_BRAND real rows

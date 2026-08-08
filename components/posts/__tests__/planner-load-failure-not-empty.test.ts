@@ -27,7 +27,14 @@ describe("planner: a failed load is distinguishable from an empty planner", () =
     // If the path ever moves, every assertion below would vacuously pass
     // against an empty string.
     expect(source.length).toBeGreaterThan(5000);
-    expect(source).toContain("Nothing planned yet");
+    // INVERTED 2026-08. This anchored on the literal "Nothing planned yet",
+    // which was the headline of the ui/EmptyState PLATE the empty planner used
+    // to render. The owner had that plate removed ("i just want the people to
+    // see the post planner empty and ready to add more rows"), so the anchor
+    // now points at the branch that replaced it. Same job — prove the file was
+    // really read and still contains an empty-planner branch — against markup
+    // that actually exists.
+    expect(source).toContain('data-testid="planner-empty-grid"');
   });
 
   it("tracks the failure instead of returning silently", () => {
@@ -74,6 +81,14 @@ describe("planner: a failed load is distinguishable from an empty planner", () =
 
     // The headline must never assert the planner is empty…
     expect(branch).not.toContain("Nothing planned yet");
+    // …nor may it quietly become the EMPTY branch. The empty planner now
+    // renders the grid's own chrome rather than a titled plate, so "does not
+    // say 'Nothing planned yet'" is no longer sufficient on its own: a failed
+    // load must not render the ready-to-add grid either, because an add-row
+    // over posts we simply failed to fetch invites the same re-create-my-work
+    // mistake the whole file exists to prevent.
+    expect(branch).not.toContain('data-testid="planner-empty-grid"');
+    expect(branch).not.toContain("EmptyStatusRow");
     // …but the BODY says "not an empty planner" on purpose, which is the whole
     // point of the copy. A blanket /empty/i ban failed on that sentence — the
     // contract is that the word appears only as a DENIAL.

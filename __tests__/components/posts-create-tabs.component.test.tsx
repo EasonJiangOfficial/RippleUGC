@@ -503,6 +503,16 @@ describe("Auto Poster · situational empty states", () => {
     expect(screen.queryByTestId("new-video-composer")).toBeNull();
   });
 
+  /* ---------------------------------------------------------------- *
+   * INVERTED 2026-08 — the strip is a FOOTNOTE, not a stand-in.
+   *
+   * This test used to assert `queryByTestId("planner-table")` was NULL when a
+   * set-up creator had an empty queue: the trending strip replaced the planner
+   * outright. The owner ruled the opposite — "for nothing scheduled yet i dont
+   * want a placeholder i just want the people to see the post planner empty and
+   * ready to add more rows" — so the planner must MOUNT, and the strip now
+   * renders below it. The strip's gate is unchanged; only its position is.
+   * ---------------------------------------------------------------- */
   it("shows the trending strip when set up but the queue is empty", async () => {
     fetchMock.mockImplementation((url: RequestInfo | URL) => {
       const u = String(url);
@@ -522,7 +532,11 @@ describe("Auto Poster · situational empty states", () => {
     await waitFor(() =>
       expect(screen.getByTestId("trending-strip")).toBeTruthy(),
     );
-    expect(screen.queryByTestId("planner-table")).toBeNull();
+    // ⚠️ THE INVERSION. Was `toBeNull()`. An empty planner must still BE a
+    // planner on screen — that is the entire owner instruction. Verified by
+    // mutation: restoring the `showTrendingStrip ? <TrendingInspirationStrip />`
+    // arm in the tab body turns this red.
+    expect(screen.getByTestId("planner-table")).toBeTruthy();
   });
 
   /* ---------------------------------------------------------------- *
