@@ -6,12 +6,30 @@ const mocks = vi.hoisted(() => ({
     driveWatchFolder: { count: vi.fn() },
     connectedAccount: { count: vi.fn() },
     scheduledPost: { count: vi.fn() },
+    // The two 2026-08-08 onboarding gates read one User row (discordUserId +
+    // partnerCallBookedAt). Added to the mock rather than the loader being
+    // reshaped to avoid it: it is a single indexed lookup that runs inside the
+    // existing Promise.all.
+    user: { findUnique: vi.fn() },
   },
   getPlanStatus: vi.fn(),
+  getPartnerCallBookingUrl: vi.fn(),
+  isDiscordLinkConfigured: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/plan", () => ({ getPlanStatus: mocks.getPlanStatus }));
+// The booking URL is a SETTINGS read, not an env read, so it is mocked at the
+// resolver rather than by poking process.env.
+vi.mock("@/lib/site-settings", () => ({
+  getPartnerCallBookingUrl: () => mocks.getPartnerCallBookingUrl(),
+}));
+// Discord link configuration IS an env read. Mocked so these cases state the
+// deployment posture explicitly instead of inheriting whatever the test
+// environment happens to have set.
+vi.mock("@/lib/discord/community-config", () => ({
+  isDiscordLinkConfigured: () => mocks.isDiscordLinkConfigured(),
+}));
 
 import {
   getCreatorOnboardingRoadmap,
@@ -43,11 +61,36 @@ function seedPlan(plan: string, isTrialing = false) {
   });
 }
 
+/**
+ * The 2026-08-08 gate inputs. DEFAULTS ARE THE PRODUCTION-TODAY POSTURE:
+ * Discord is unconfigured everywhere (no DISCORD_CLIENT_ID) and nobody has
+ * attested. The booking URL DOES default to configured, because the settings
+ * column is seeded with a real link — so the partner-call step is live on a
+ * handoff plan out of the box, and every pre-existing case below therefore
+ * exercises the change rather than tiptoeing around it.
+ */
+function seedGates(over: {
+  discordConfigured?: boolean;
+  discordUserId?: string | null;
+  partnerCallBookedAt?: Date | null;
+  bookingUrl?: string | null;
+} = {}) {
+  mocks.isDiscordLinkConfigured.mockReturnValue(over.discordConfigured ?? false);
+  mocks.prisma.user.findUnique.mockResolvedValue({
+    discordUserId: over.discordUserId ?? null,
+    partnerCallBookedAt: over.partnerCallBookedAt ?? null,
+  });
+  mocks.getPartnerCallBookingUrl.mockResolvedValue(
+    over.bookingUrl === undefined ? "https://calendar.app.google/seeded" : over.bookingUrl,
+  );
+}
+
 describe("loadCreatorOnboardingSignals", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     seedPlan("FREE");
     seedCounts({});
+    seedGates();
   });
 
   it("queries prisma with the acting user id and archived filter", async () => {
@@ -142,6 +185,7 @@ describe("getCreatorOnboardingRoadmap", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     seedPlan("PRO");
+    seedGates();
   });
 
   it("builds a roadmap from loaded signals", async () => {
@@ -192,5 +236,97 @@ describe("getCreatorOnboardingRoadmap", () => {
     expect(roadmap.nextStep).toBeNull();
     expect(roadmap.focusMode).toBe(false);
     expect(roadmap.pct).toBe(100);
+  });
+});
+
+describe("the 2026-08-08 gates, wired end to end through the loader", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    seedPlan("PRO");
+    seedGates();
+    seedCounts({ campaigns: 1 });
+  });
+
+  it("DISCORD UNCONFIGURED (production today) → the step is skipped, nobody is held", async () => {
+    // isDiscordLinkConfigured() reads process.env, and NO environment sets
+    // DISCORD_CLIENT_ID as this ships. That must produce an ABSENT step, not a
+    // blocked one.
+    seedGates({ discordConfigured: false });
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(roadmap.steps.find((s) => s.id === "discord")?.skipped).toBe(true);
+    expect(roadmap.nextStep?.id).not.toBe("discord");
+  });
+
+  it("DISCORD CONFIGURED + unlinked → the step is live and becomes the next thing to do", async () => {
+    seedGates({ discordConfigured: true, discordUserId: null });
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    const step = roadmap.steps.find((s) => s.id === "discord");
+    expect(step?.skipped).toBe(false);
+    expect(step?.completed).toBe(false);
+  });
+
+  it("DISCORD CONFIGURED + linked → complete", async () => {
+    seedGates({ discordConfigured: true, discordUserId: "123456789012345678" });
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(roadmap.steps.find((s) => s.id === "discord")?.completed).toBe(true);
+  });
+
+  it("PRO with no accounts and no attestation → the partner call is live and unmet", async () => {
+    seedCounts({ campaigns: 1, accounts: 0 });
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    const step = roadmap.steps.find((s) => s.id === "partner-call");
+    expect(step?.skipped).toBe(false);
+    expect(step?.completed).toBe(false);
+    expect(roadmap.nextStep?.id).toBe("partner-call");
+  });
+
+  it("PRO who ALREADY has a connected account → satisfied without ever attesting", async () => {
+    // The retroactive-lockout guard, exercised through the real loader: an
+    // existing creator must not wake up behind a new gate on deploy day.
+    seedCounts({ campaigns: 1, accounts: 1 });
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(roadmap.steps.find((s) => s.id === "partner-call")?.completed).toBe(true);
+  });
+
+  it("PRO who attested → satisfied", async () => {
+    seedCounts({ campaigns: 1, accounts: 0 });
+    seedGates({ partnerCallBookedAt: new Date("2026-08-08T09:00:00Z") });
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(roadmap.steps.find((s) => s.id === "partner-call")?.completed).toBe(true);
+  });
+
+  it("NO BOOKING URL configured → the partner call is skipped even on PRO", async () => {
+    seedCounts({ campaigns: 1, accounts: 0 });
+    seedGates({ bookingUrl: null });
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(roadmap.steps.find((s) => s.id === "partner-call")?.skipped).toBe(true);
+  });
+
+  it.each(["LITE", "FREE", "ADMIN"] as const)(
+    "%s never gets a partner-call step (auto-publishes, no partner involved)",
+    async (plan) => {
+      seedPlan(plan);
+      seedCounts({ campaigns: 1, accounts: 0 });
+      const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+      expect(roadmap.steps.find((s) => s.id === "partner-call")?.skipped).toBe(true);
+    },
+  );
+
+  it("reads BOTH gate columns from ONE user row, for the acting user", async () => {
+    await loadCreatorOnboardingSignals(USER_ID);
+    expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith({
+      where: { id: USER_ID },
+      select: { discordUserId: true, partnerCallBookedAt: true },
+    });
+  });
+
+  it("a MISSING user row does not throw and does not block", async () => {
+    // The row is always there in practice, but a null must degrade to "not
+    // linked / not attested", never to an exception that 500s the roadmap.
+    mocks.prisma.user.findUnique.mockResolvedValue(null);
+    seedCounts({ campaigns: 1, accounts: 1 });
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(roadmap.steps.find((s) => s.id === "discord")?.completed).toBe(false);
+    expect(roadmap.steps.find((s) => s.id === "partner-call")?.completed).toBe(true);
   });
 });

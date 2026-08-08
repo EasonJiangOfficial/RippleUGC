@@ -56,6 +56,16 @@ vi.mock("@/components/settings/CreatorAccountCard", () => ({
 vi.mock("@/components/settings/DiscordConnectionCard", () => ({
   DiscordConnectionCard: () => <div data-testid="discord-connection-card" />,
 }));
+// The partner-call card (2026-08-08) is mounted by the PAGE beside the Discord
+// card and is UNGATED for the same reason: it is the destination of an
+// onboarding step, so it must not sit behind a facet the stepper cannot see.
+// Mocked here for the same reason as the Discord card — its own behaviour
+// (including that it SELF-HIDES for plans the gate does not apply to) is
+// covered in components/creator/__tests__/PartnerCallCard.test.tsx. Mocking it
+// also keeps this suite free of the toast provider and the fetch it fires.
+vi.mock("@/components/creator/PartnerCallCard", () => ({
+  PartnerCallCard: () => <div data-testid="partner-call-card" />,
+}));
 
 import SettingsPage from "@/app/settings/page";
 

@@ -454,6 +454,25 @@ model User {
   /// legible in support.
   discordLinkedAt DateTime?
 
+  /// SELF-ATTESTED marker for the partner onboarding call (owner 2026-08-08).
+  ///
+  /// ⚠️ THIS IS NOT A CONFIRMED BOOKING AND MUST NEVER BE RENDERED AS ONE.
+  /// The booking link is a Google appointment schedule, which exposes NO
+  /// webhook, so the product genuinely cannot observe whether a meeting was
+  /// booked. This column records one thing only: the creator pressed a button
+  /// that says "I've booked my call". Every surface that reads it carries
+  /// `PARTNER_CALL_SELF_ATTESTED_NOTE` (lib/creator/partner-call.ts) saying so.
+  ///
+  /// It is deliberately NOT set by merely opening the booking link — an
+  /// inferred click is a lie the product tells itself. The truth is confirmed
+  /// out of band, by the call actually happening with a partner.
+  ///
+  /// Nullable with no backfill: every existing row is legitimately "never
+  /// attested", and the gate has its own escape hatch for creators who already
+  /// have accounts attached (see `resolvePartnerCallState`), so an all-null
+  /// column locks nobody out.
+  partnerCallBookedAt DateTime?
+
   /// Delivery status from Resend / SES bounce + complaint webhooks.
   /// "ok"         — no delivery problems recorded
   /// "bounced"    — hard bounce (mailbox full / does-not-exist / blocked)
@@ -1923,7 +1942,31 @@ model SiteSettings {
 
   // Brand billing — money column, Decimal(12,2) (audit P1-8)
   brandSeatPriceUsd Decimal @default(49) @db.Decimal(12, 2) // per-seat monthly price for brands
-  brandCalendlyUrl  String? // Calendly link for brand demo booking
+  brandCalendlyUrl  String? // Calendly link for brand demo booking (BRAND SALES — see below)
+
+  /// Booking link for the CREATOR PARTNER ONBOARDING CALL (owner 2026-08-08).
+  ///
+  /// A SIBLING of `brandCalendlyUrl`, deliberately not a reuse of it. They are
+  /// two different meetings with two different audiences: `brandCalendlyUrl` is
+  /// a BRAND sales/demo booking that lives in the admin's brand-BILLING group,
+  /// this one is the operations call where a Ripple partner gets logged into a
+  /// paying PRO/MAX creator's social accounts so a human can post for them
+  /// (lib/plan/publish-routing.ts → EXTERNAL_HANDOFF). Pointing one field at
+  /// both would mean the owner could not change the creator call without
+  /// moving the brand demo with it, and would drop paying creators into a
+  /// sales funnel.
+  ///
+  /// SEEDED with a real link, not null, and that is the point: an empty
+  /// booking URL makes the whole partner-call gate skip itself silently
+  /// (lib/creator/partner-call.ts), so a column that ships empty ships a
+  /// feature that is 0% reachable until somebody remembers to fill it in. The
+  /// default is the owner's own Google appointment schedule; it is admin
+  /// editable so it never needs a deploy to change.
+  ///
+  /// NOTE: a Google appointment schedule, NOT Calendly — there is no webhook to
+  /// consume, so "did they book?" is unknowable from the link. See
+  /// `User.partnerCallBookedAt` for how that is handled honestly.
+  partnerCallBookingUrl String? @default("https://calendar.app.google/qxYquvptmbEYugkJA")
 
   // Ops-alert recipients — admin-managed override for who receives ops /
   // system-health alert emails (digest, CRITICAL, capacity, anomaly). Stored as

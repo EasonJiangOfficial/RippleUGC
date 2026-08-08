@@ -135,6 +135,23 @@ const patchSchema = z.object({
   // Brand billing settings
   brandSeatPriceUsd: z.number().min(0).optional(),
   brandCalendlyUrl: z.string().url().max(2048).nullish(),
+  // Creator partner-call booking link. `.nullish()` for the same reason as
+  // brandCalendlyUrl: the admin panel PATCHes the whole hydrated form back, so
+  // a stored null must round-trip rather than 400 the entire save.
+  //
+  // `.url()` alone accepts `javascript:` and `data:` — zod only checks that
+  // `new URL()` parses. This value is rendered as an href a creator clicks, so
+  // the protocol is pinned to http(s) here as well as on read
+  // (normalisePartnerCallBookingUrl). Both sides, because the column is also
+  // reachable by a direct DB edit.
+  partnerCallBookingUrl: z
+    .string()
+    .url()
+    .max(2048)
+    .refine((v) => /^https?:\/\//i.test(v), {
+      message: "Booking link must start with http:// or https://",
+    })
+    .nullish(),
   // Ops-alert recipients (admin-managed override; see schema above)
   opsAlertEmails: opsAlertEmailsSchema,
 });

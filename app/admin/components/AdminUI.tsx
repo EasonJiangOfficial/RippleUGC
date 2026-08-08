@@ -151,6 +151,12 @@ export interface SiteSettingsData {
   // is pre-serialized server-side via `toNum`, so this is a plain number here).
   brandSeatPriceUsd: number;
   brandCalendlyUrl: string | null;
+  // Creator PARTNER ONBOARDING CALL booking link (owner 2026-08-08) — a
+  // SIBLING of brandCalendlyUrl, not the same meeting: that one books a brand
+  // demo, this one books the call where a Ripple partner attaches a PRO/MAX
+  // creator's social accounts. Seeded (never null in practice) because an
+  // empty value makes the onboarding gate skip itself entirely.
+  partnerCallBookingUrl: string | null;
 }
 
 export interface InspirationStats {

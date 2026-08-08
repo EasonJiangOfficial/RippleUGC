@@ -45,7 +45,7 @@ import { AccountsContent } from "@/components/accounts/AccountsContent";
 import { DriveAutoPostSettings } from "@/components/posts/DriveAutoPostSettings";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import {
-  isNavUnlocked,
+  navLockStep,
   type CreatorOnboardingStep,
 } from "@/lib/creator/onboarding-roadmap-shared";
 
@@ -87,7 +87,16 @@ export function AccountsModal({
 }: AccountsModalProps) {
   const [sourceOpen, setSourceOpen] = useState(false);
   const sourceRef = useRef<HTMLDivElement | null>(null);
-  const unlocked = isNavUnlocked(ACCOUNTS_SURFACE_PATH, [...roadmapSteps]);
+  // The STEP that is blocking, not just a boolean. The accounts surface grew a
+  // SECOND prerequisite on 2026-08-08 (the partner call, for the plans where a
+  // human publishes), and the locked panel used to hardcode "set up a campaign
+  // first" — copy that becomes a flat lie for anyone held by the other rule.
+  // Asking `navLockStep` for the actual step means the panel can never name a
+  // different prerequisite from the one enforcing the lock, whatever gets added
+  // to NAV_RULES next. Still fails OPEN while the roadmap loads (null ⇒
+  // unlocked), so a lock never flashes on a legitimate user.
+  const lockedBy = navLockStep(ACCOUNTS_SURFACE_PATH, [...roadmapSteps]);
+  const unlocked = lockedBy === null;
 
   // Re-apply on every OPEN, not just on mount: this modal stays mounted with
   // `open={false}`, so `useState`'s initial value would only ever be honoured
@@ -154,20 +163,25 @@ export function AccountsModal({
             )}
           </div>
         ) : (
-          <div className="rounded-2xl surface-card p-8 text-center">
+          <div className="rounded-2xl surface-card p-8 text-center" data-testid="accounts-modal-locked">
             <Lock className="mx-auto mb-3 h-8 w-8 text-themed-dim" />
-            <h3 className="text-sm font-semibold text-themed">
-              Connect accounts after your campaign
+            {/* Both the heading and the CTA are derived from the step that is
+                ACTUALLY blocking, so this panel tells the truth for every rule
+                in NAV_RULES rather than only for the first one written. The
+                `nextStep` prop is kept as the fallback for the (fail-open)
+                case where the roadmap has no matching step. */}
+            <h3 className="text-sm font-semibold text-themed" data-blocked-by={lockedBy?.id}>
+              {lockedBy ? `${lockedBy.title} first` : "Finish setting up first"}
             </h3>
             <p className="mt-2 text-sm text-themed-muted">
-              Set up a campaign first, then link Instagram, TikTok, or YouTube
-              here.
+              {lockedBy?.description ??
+                "Finish the step above, then link Instagram, TikTok, or YouTube here."}
             </p>
             <Link
-              href={nextStep?.href ?? "/campaigns"}
+              href={lockedBy?.href ?? nextStep?.href ?? "/campaigns"}
               className="mt-4 inline-flex text-sm font-medium text-[var(--color-primary)] hover:opacity-80"
             >
-              {nextStep?.title ?? "Continue setup"} →
+              {lockedBy?.title ?? nextStep?.title ?? "Continue setup"} →
             </Link>
           </div>
         )}
