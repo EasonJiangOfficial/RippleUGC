@@ -36,6 +36,10 @@ const EMPTY: ComposerState = {
   caption: "",
   accountIds: [],
   scheduledAt: "",
+  // The default and the common path: no editor, no material. The `assets` step
+  // still advances from here, exactly as it always did.
+  autoEdit: false,
+  assetCount: 0,
 };
 
 /** A creator with a real choice to make — the full flow. */
@@ -202,14 +206,68 @@ describe("canAdvance", () => {
     expect(canAdvance("reference", EMPTY)).toBe(true);
   });
 
-  it("NEVER blocks the assets step — attaching nothing is the common case", () => {
-    // "Attach files" reads like a requirement; it is not. Blocking here would
-    // make an OPTIONAL paid add-on mandatory to reach the schedule step.
-    expect(canAdvance("assets", EMPTY)).toBe(true);
-    expect(blockedReason("assets", EMPTY)).toBeNull();
+  // ═══════════════════════════════════════════════════════════════════════
+  // ⚠️ INVERTED 2026-08-08. The guard this replaces read:
+  //
+  //   it("NEVER blocks the assets step — attaching nothing is the common
+  //      case") — "'Attach files' reads like a requirement; it is not. Blocking
+  //      here would make an OPTIONAL paid add-on mandatory to reach the
+  //      schedule step."
+  //
+  // Its FIRST half survives verbatim below (toggle off + empty tray still
+  // advances, and that is still the common case). Its SECOND half was overruled
+  // by the owner, 2026-08-08: *"for autoediting material is required not
+  // optional, if the toggle is off then dont allow user to upload material"*.
+  // The add-on is still optional; what is no longer optional is material ONCE
+  // THE ADD-ON IS CHOSEN. Deleting this guard would have left the whole
+  // material/editor pairing unpinned in the one module that decides it.
+  // ═══════════════════════════════════════════════════════════════════════
+  describe("the assets step blocks ONLY when the toggle and the tray disagree", () => {
+    const withPair = (autoEdit: boolean, assetCount: number): ComposerState => ({
+      ...EMPTY,
+      autoEdit,
+      assetCount,
+    });
+
+    it("STILL never blocks with the editor off and nothing attached", () => {
+      // The surviving half of the old guard. This is the default, and it is
+      // what keeps the Plan path walkable without ever touching this step.
+      expect(canAdvance("assets", withPair(false, 0))).toBe(true);
+      expect(blockedReason("assets", withPair(false, 0))).toBeNull();
+    });
+
+    it("advances with the editor on and material attached", () => {
+      expect(canAdvance("assets", withPair(true, 1))).toBe(true);
+      expect(blockedReason("assets", withPair(true, 1))).toBeNull();
+    });
+
+    it("BLOCKS the editor on with an empty tray, and says which way to move", () => {
+      expect(canAdvance("assets", withPair(true, 0))).toBe(false);
+      expect(blockedReason("assets", withPair(true, 0))).toBe(
+        "Add at least one file for the editor, or turn editing off.",
+      );
+    });
+
+    it("BLOCKS material with the editor off — the in-flight-draft case", () => {
+      // Reachable by uploading and then turning the toggle back off, which is
+      // also exactly the state a creator mid-composer was left in when this
+      // shipped. Both exits are one click and the sentence names them.
+      expect(canAdvance("assets", withPair(false, 2))).toBe(false);
+      expect(blockedReason("assets", withPair(false, 2))).toBe(
+        "Turn editing on to send these files, or remove them.",
+      );
+    });
+
+    it("the two blocked states give DIFFERENT sentences", () => {
+      // One says "add files", the other says "remove files". A shared
+      // "assets step incomplete" would tell the creator nothing.
+      expect(blockedReason("assets", withPair(true, 0))).not.toBe(
+        blockedReason("assets", withPair(false, 2)),
+      );
+    });
   });
 
-  it("the Plan path is walkable end to end without ever attaching a file", () => {
+  it("the Plan path is STILL walkable end to end without ever attaching a file", () => {
     // The property that matters, stated over the WHOLE flow rather than one
     // step: with only the two genuinely-required answers filled in, no step of
     // the Plan flow refuses to advance. Derived from `stepsForPath`, so a

@@ -48,12 +48,21 @@
  * matters: pre-creating on click is exactly what built the 21-row `(untitled)`
  * wall this redesign exists to remove.
  *
- * ── The Plan path's editor handoff (owner, 2026-08-03) ─────────────────────
+ * ── The Plan path's editor handoff (owner, 2026-08-03, inverted 2026-08-08) ─
  * *"if someone clicks the plan mode they should be able to upload assets,
  * images, videos, sound effects, etc, and that should be sent to the editor for
  * an optional auto editing stage, have a toggle for people to enable it."*
  *
- * That is the `assets` step (`ComposerAssetsStep`), Plan-only, never blocking.
+ * ⚠️ AND THEN, 2026-08-08: *"there should be a toggle for auto editing on then
+ * it allows importing material which is required, for autoediting material is
+ * required not optional, if the toggle is off then dont allow user to upload
+ * material"* — plus the vocabulary correction that makes it make sense: *"auto
+ * editing is human editing… the creator is not editing, but the editor is doing
+ * it for them"*. The toggle is the PRECONDITION for the upload, not a modifier
+ * of it. Read `ComposerAssetsStep`'s docblock for the full inversion.
+ *
+ * That is the `assets` step (`ComposerAssetsStep`), Plan-only. It blocks ONLY
+ * when the toggle and the tray disagree.
  * NOTHING about it is new plumbing:
  *
  *   - the presign → PUT → server-minted-key upload is the SAME
@@ -239,12 +248,23 @@ export function NewVideoComposer({
   // ─── The Plan path's editor handoff (owner, 2026-08-03) ───────────────────
   // Ingredients staged for an EditRequest, plus the OPTIONAL automated pass.
   //
-  // ⚠️ `autoEdit` INITIALISES FALSE AND THAT IS THE PRODUCT DECISION, not a
-  // placeholder: "optional… have a toggle for people to enable it" — enable,
-  // not disable. `resetAll` puts it back to false for the same reason, so the
-  // second post of a session never inherits the first one's opt-in.
+  // ⚠️ `autoEdit` INITIALISES FALSE AND THAT IS STILL THE PRODUCT DECISION.
+  // It now means "have an editor edit this for me" (owner, 2026-08-08: "auto
+  // editing is human editing… the editor is doing it for them"), and OFF is the
+  // right default HERE because the creator WALKS onto the assets step — nothing
+  // they did asked for a paid editor job. (The planner-row slideout starts it
+  // ON, because there you got in by pressing "Send this to an editor".)
+  // `resetAll` puts it back to false for the same reason, so the second post of
+  // a session never inherits the first one's opt-in.
   const [assets, setAssets] = useState<StagedIngredient[]>([]);
   const [autoEdit, setAutoEdit] = useState(false);
+  /**
+   * The creator's directions for the editor (owner, 2026-08-08: "allow a place
+   * for notes/directions along with material upload"). Lands on
+   * `EditRequest.notes`, which already existed and already reaches the editor's
+   * board — this is the input half that was missing.
+   */
+  const [editorNotes, setEditorNotes] = useState("");
   const [assetsUploading, setAssetsUploading] = useState(false);
   const [assetsError, setAssetsError] = useState<string | null>(null);
   // The editing gate (plan + credit balance). Fetched LAZILY, the first time the
@@ -319,7 +339,17 @@ export function NewVideoComposer({
     () => (path ? stepsForPath(path, flowOptions) : []),
     [path, flowOptions],
   );
-  const state = { campaignId, videoId, caption, accountIds, scheduledAt };
+  const state = {
+    campaignId,
+    videoId,
+    caption,
+    accountIds,
+    scheduledAt,
+    // The `assets` step's completeness is the AGREEMENT of these two — see
+    // `canAdvance` in lib/planner/composer-steps.ts.
+    autoEdit,
+    assetCount: assets.length,
+  };
   const isLastStep = path !== null && nextStep(path, step, flowOptions) === null;
 
   /**
@@ -453,9 +483,12 @@ export function NewVideoComposer({
     // upload TTL sweep's job, exactly as it is for the /editing board.
     setAssets([]);
     setAssetsError(null);
-    // Back to OFF. An opt-in to an automated pass is per-request consent, so
-    // the second post of a session must not inherit the first one's.
+    // Back to OFF. Asking an editor to cut a video is per-request consent (and
+    // a per-request charge), so the second post of a session must not inherit
+    // the first one's. The brief goes with it — one post's directions are
+    // meaningless on the next.
     setAutoEdit(false);
+    setEditorNotes("");
     setTiktokByAccount({});
     setYoutubeByAccount({});
     setInstagramByAccount({});
@@ -683,6 +716,10 @@ export function NewVideoComposer({
             referenceVideoSnapshot: reference?.snapshot ?? null,
             campaignId: campaignId || null,
             caption: caption || null,
+            // The creator's directions (owner, 2026-08-08). Trimmed to null so
+            // an untouched textarea does not store an empty string the editor
+            // board would then render as a blank note block.
+            notes: editorNotes.trim() || null,
             storagePaths: assets.map((a) => a.storagePath),
             // The link that makes this request belong to the post just
             // created, rather than minting a second planner row when the edit
@@ -698,14 +735,16 @@ export function NewVideoComposer({
             body?.error ?? "the editing request was refused."
           }`;
         }
-        return autoEdit
-          ? " Your material is with the editors, queued for an automatic first pass."
-          : " Your material is with the editors.";
+        // ONE sentence now, not two. The old pair said "queued for an
+        // automatic first pass" vs "your editor cuts it by hand" — which, in
+        // the owner's vocabulary, described the SAME thing in opposite words.
+        // Reaching this line at all means the toggle was on.
+        return " Your material is with the editors.";
       } catch {
         return " Your post is planned, but the files couldn't be sent to an editor.";
       }
     },
-    [assets, autoEdit, campaignId, caption, reference],
+    [assets, autoEdit, campaignId, caption, editorNotes, reference],
   );
 
   const handleFinish = useCallback(async () => {
@@ -789,7 +828,12 @@ export function NewVideoComposer({
       // whereas creating the request first and then failing to schedule would
       // charge 4 credits for a request tied to nothing.
       let handoffNote = "";
-      if (path === "plan" && assets.length > 0) {
+      // BOTH terms, deliberately. `canAdvance` already guarantees the toggle
+      // and the tray agree, but the server refuses each mismatch on its own
+      // (AUTO_EDIT_WITHOUT_MATERIAL / MATERIAL_WITHOUT_AUTO_EDIT) and a
+      // handoff that can only be refused is 4 credits of anxiety and a scary
+      // toast. This is the client stating the same contract.
+      if (path === "plan" && autoEdit && assets.length > 0) {
         handoffNote = await sendToEditor(id);
       }
 
@@ -811,6 +855,7 @@ export function NewVideoComposer({
   }, [
     accountIds,
     assets.length,
+    autoEdit,
     caption,
     campaignId,
     ensureDraft,
@@ -978,26 +1023,28 @@ export function NewVideoComposer({
             />
           )}
 
-          {/* Owner 2026-08-03: "if someone clicks the plan mode they should be
-              able to upload assets, images, videos, sound effects, etc, and
-              that should be sent to the editor for an optional auto editing
-              stage, have a toggle for people to enable it."
+          {/* Owner 2026-08-08: "there should be a toggle for auto editing on
+              then it allows importing material which is required, for
+              autoediting material is required not optional, if the toggle is
+              off then dont allow user to upload material."
 
               Its own step rather than a tray on the reference step — argued in
-              lib/planner/composer-steps.ts. It never blocks: `canAdvance`
-              returns true for it unconditionally, so a creator who attaches
-              nothing walks straight past. */}
+              lib/planner/composer-steps.ts. It blocks ONLY when the toggle and
+              the tray disagree; with the toggle off (the default) a creator
+              still walks straight past, exactly as before. */}
           {step === "assets" && (
             <ComposerAssetsStep
               gate={editGate}
               hasReferenceVideo={reference !== null}
               assets={assets}
               autoEdit={autoEdit}
+              notes={editorNotes}
               uploading={assetsUploading}
               error={assetsError}
               onPickFiles={(files) => void handleAssetFiles(files)}
               onRemove={handleAssetRemove}
               onToggleAutoEdit={setAutoEdit}
+              onNotesChange={setEditorNotes}
             />
           )}
 

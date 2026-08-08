@@ -27,6 +27,14 @@
  * database.
  */
 import { describe, it, expect } from "vitest";
+// The windows the scheduling notice is DERIVED from — imported here so the
+// copy assertions below cannot restate a number and drift from it, which is
+// exactly the defect that made this block need inverting.
+import {
+  EDIT_REQUEST_CLAIM_WINDOW_MS,
+  EDIT_REQUEST_DELIVERY_WINDOW_MS,
+  EDIT_TURNAROUND_WORST_CASE_HOURS,
+} from "@/lib/editor/windows";
 import {
   AUTO_EDIT_SCHEDULE_NOTICE,
   EDIT_GATE,
@@ -542,14 +550,50 @@ describe("editGateSurface — one set of words for every surface", () => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("the scheduling-step notice", () => {
-  it("states the owner's 24-hour figure and the consequence of it", () => {
-    // Owner: "mention how editing might take up to 24 hours and to take that
-    // into account when scheduling."
-    expect(AUTO_EDIT_SCHEDULE_NOTICE).toMatch(/24 hours/);
+  // ═════════════════════════════════════════════════════════════════════════
+  // ⚠️ INVERTED 2026-08-08. The guard this replaces read:
+  //
+  //   expect(AUTO_EDIT_SCHEDULE_NOTICE).toMatch(/24 hours/);
+  //   // Owner: "mention how editing might take up to 24 hours…"
+  //
+  // It pinned a HARD-CODED number against an owner sentence, and the number
+  // disagreed with the code. The marketplace gives an editor
+  // EDIT_REQUEST_CLAIM_WINDOW_MS (24h) to TAKE the job and then
+  // EDIT_REQUEST_DELIVERY_WINDOW_MS (72h) to DELIVER it, and the refund sweeps
+  // enforce exactly that — so a creator told "up to 24 hours" was being given a
+  // figure the product does not keep.
+  //
+  // The guard is REPLACED, not dropped: it now pins the sentence to the
+  // CONSTANTS, so re-tuning a window re-tunes the copy and the two can never
+  // disagree again. If the owner wants the promise to be 24h, that is a
+  // one-line change in lib/editor/windows.ts and this test follows it.
+  // ═════════════════════════════════════════════════════════════════════════
+  it("states the REAL worst-case turnaround, derived from the enforced windows", () => {
+    expect(AUTO_EDIT_SCHEDULE_NOTICE).toContain(
+      `${EDIT_TURNAROUND_WORST_CASE_HOURS} hours`,
+    );
     expect(AUTO_EDIT_SCHEDULE_NOTICE).toMatch(/take that into account/i);
     // And the half a creator would otherwise read as a bug: it does not go out
     // until the edit is back.
     expect(AUTO_EDIT_SCHEDULE_NOTICE).toMatch(/won't go out/i);
+  });
+
+  it("the worst case IS claim + delivery, not one of them", () => {
+    // Non-vacuity: a derivation that quietly used only the delivery window
+    // would still be "derived" and would still under-promise by a full day.
+    expect(EDIT_TURNAROUND_WORST_CASE_HOURS).toBe(
+      EDIT_REQUEST_CLAIM_WINDOW_MS / 3_600_000 +
+        EDIT_REQUEST_DELIVERY_WINDOW_MS / 3_600_000,
+    );
+  });
+
+  it("⚠️ RECORDS THAT THE COPY AND THE OWNER'S FIGURE DISAGREE", () => {
+    // The owner said 24 hours, twice (2026-08-04 and 2026-08-08). The enforced
+    // delivery window alone is 72. This test exists to make that disagreement
+    // LOUD rather than lost in a report: if someone re-tunes the constant to
+    // match him, this fails and they delete it deliberately.
+    expect(EDIT_REQUEST_DELIVERY_WINDOW_MS / 3_600_000).toBe(72);
+    expect(AUTO_EDIT_SCHEDULE_NOTICE).not.toMatch(/up to 24 hours/);
   });
 
   it("is short enough to sit under a date picker", () => {

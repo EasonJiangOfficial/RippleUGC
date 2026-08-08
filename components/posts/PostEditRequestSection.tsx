@@ -90,7 +90,22 @@ export function PostEditRequestSection({
   const [request, setRequest] = useState<CreatorRequestDto | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [assets, setAssets] = useState<StagedIngredient[]>([]);
-  const [autoEdit, setAutoEdit] = useState(false);
+  /**
+   * ⚠️ ON BY DEFAULT HERE, AND OFF BY DEFAULT IN THE COMPOSER. Not an
+   * inconsistency — the two surfaces are entered differently.
+   *
+   * "Auto-editing" is the owner's name for the HUMAN editing service
+   * (2026-08-08: *"auto editing is human editing… the editor is doing it for
+   * them"*). In the New-video composer the creator WALKS onto the assets step
+   * and nothing they did asked for a paid editor job, so it starts off. Here
+   * they got in by pressing a button that literally says "Send this to an
+   * editor" — the opt-in has already happened, and starting it off would
+   * present them with a disabled uploader for a decision they just made.
+   * Turning it off is still possible and still means "no editor".
+   */
+  const [autoEdit, setAutoEdit] = useState(true);
+  /** The creator's directions for the editor (owner, 2026-08-08). */
+  const [notes, setNotes] = useState("");
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -163,6 +178,9 @@ export function PostEditRequestSection({
           referenceVideoSnapshot: referenceVideoSnapshot ?? null,
           campaignId: campaignId || null,
           caption: caption || null,
+          // Trimmed to null so an untouched box does not store an empty string
+          // the editor board would render as a blank note block.
+          notes: notes.trim() || null,
           storagePaths: assets.map((a) => a.storagePath),
           scheduledPostId: postId,
           autoEdit,
@@ -174,12 +192,15 @@ export function PostEditRequestSection({
         return;
       }
       setAssets([]);
-      setAutoEdit(false);
-      toast.success(
-        autoEdit
-          ? "Your material is with the editors, queued for an automatic first pass."
-          : "Your material is with the editors.",
-      );
+      setNotes("");
+      // Back to the entry-point default, not to false: this section stays
+      // mounted, and the next "Send it to an editor again" is the same decision
+      // made again.
+      setAutoEdit(true);
+      // ONE sentence. The old pair distinguished "queued for an automatic first
+      // pass" from "your editor cuts it by hand" — two descriptions of the same
+      // product in the owner's vocabulary.
+      toast.success("Your material is with the editors.");
       await load();
     } catch {
       setError("Couldn't reach the editing marketplace. Try again.");
@@ -192,6 +213,7 @@ export function PostEditRequestSection({
     campaignId,
     caption,
     load,
+    notes,
     postId,
     referenceVideoId,
     referenceVideoSnapshot,
@@ -282,12 +304,14 @@ export function PostEditRequestSection({
       canRaiseRequest={canRaiseRequest}
       assets={assets}
       autoEdit={autoEdit}
+      notes={notes}
       uploading={uploading}
       submitting={submitting}
       error={error}
       onPickFiles={handlePickFiles}
       onRemoveAsset={handleRemoveAsset}
       onToggleAutoEdit={setAutoEdit}
+      onNotesChange={setNotes}
       onSubmit={handleSubmit}
       busy={busy}
       onWithdraw={handleWithdraw}

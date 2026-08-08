@@ -30,6 +30,21 @@ import {
   type ListPartsCommandOutput,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { StorageNotConfiguredError } from "@/lib/storage-errors";
+
+/**
+ * ⚠️ RE-EXPORTED, NOT DECLARED HERE. The class lives in a LEAF module because
+ * ~130 test files `vi.mock("@/lib/storage")`, and `lib/api/json-boundary.ts`
+ * has to be able to recognise the error inside those tests too. Read
+ * `lib/storage-errors.ts` for the full argument. This re-export keeps the
+ * barrel complete for everything that legitimately imports from here.
+ */
+export {
+  StorageNotConfiguredError,
+  isStorageNotConfiguredError,
+  STORAGE_NOT_CONFIGURED_CODE,
+  STORAGE_NOT_CONFIGURED_MESSAGE,
+} from "@/lib/storage-errors";
 
 /**
  * Validate the AWS credential env vars before constructing the S3 client.
@@ -42,34 +57,82 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
  * vars are misconfigured — operators have repeatedly mistaken it for an
  * upstream auth bug (e.g. Claude Code SDK auth), so we fail fast here with
  * a self-describing message instead.
+ *
+ * ⚠️ IT NOW THROWS A TYPED ERROR (2026-08-08). The message was already
+ * self-describing to whoever read the STACK; it was not self-describing to the
+ * user, because `withJsonErrorBoundary` mapped every unrecognised throw to
+ * `{"error":"Internal server error"}` with a 500. The owner hit exactly that
+ * trying to upload edit-request material on a machine with no AWS keys. The
+ * type is what lets the boundary answer 503 + a sentence a human can act on
+ * instead. The message text is UNCHANGED so the existing regression suite
+ * (`lib/__tests__/storage-aws-credentials.test.ts`) still means what it meant.
  */
 function requireAwsCredentials(): { accessKeyId: string; secretAccessKey: string } {
   const accessKeyId = process.env.AWS_ACCESS_KEY_ID;
   const secretAccessKey = process.env.AWS_SECRET_ACCESS_KEY;
   if (typeof accessKeyId !== "string" || accessKeyId.trim().length === 0) {
-    throw new Error(
-      "AWS_ACCESS_KEY_ID env var is not configured (required for S3 access)",
-    );
+    throw new StorageNotConfiguredError("AWS_ACCESS_KEY_ID");
   }
   if (typeof secretAccessKey !== "string" || secretAccessKey.trim().length === 0) {
-    throw new Error(
-      "AWS_SECRET_ACCESS_KEY env var is not configured (required for S3 access)",
-    );
+    throw new StorageNotConfiguredError("AWS_SECRET_ACCESS_KEY");
   }
   return { accessKeyId, secretAccessKey };
 }
 
-function getS3Client(): S3Client {
+/**
+ * ═══ THE S3 CLIENT CONFIG — EXPORTED SO IT CAN BE ASSERTED ════════════════
+ *
+ * ⚠️ THE PRODUCTION SHAPE IS `{ region, credentials }` AND NOTHING ELSE, AND
+ * THAT IS A GUARDED PROPERTY (`lib/__tests__/storage-endpoint-override.test.ts`).
+ * This file signs URLs for real customer media; an endpoint that leaked in from
+ * a stray env var would silently send presigned PUTs somewhere else.
+ *
+ * ── Why an override exists at all (owner, 2026-08-08) ────────────────────
+ * *"also make sure upload works right now im getting a internal server error"*.
+ * The proximate cause was missing credentials, but the reason nobody had ever
+ * exercised an upload locally is that this function hard-coded real AWS: no
+ * `endpoint`, so no S3-compatible server (MinIO, LocalStack, R2) could be
+ * pointed at it, so the only way to test an upload was to upload to production
+ * storage. `S3_ENDPOINT` fixes that and is INERT when unset.
+ *
+ * ── forcePathStyle rides WITH the endpoint, never alone ──────────────────
+ * Virtual-hosted addressing (`bucket.host/key`) requires DNS per bucket, which
+ * a container on localhost does not have; every S3-compatible local server
+ * wants path style (`host/bucket/key`). It therefore DEFAULTS ON with a custom
+ * endpoint and is never set without one — a path-style request to real AWS
+ * still works today but is on AWS's deprecation list, so we do not emit one.
+ * `S3_FORCE_PATH_STYLE=false` opts back out for an endpoint that wants
+ * virtual-hosted addressing (some R2/Wasabi setups).
+ */
+export function buildS3ClientConfig(): {
+  region: string;
+  credentials: { accessKeyId: string; secretAccessKey: string };
+  endpoint?: string;
+  forcePathStyle?: boolean;
+} {
   const credentials = requireAwsCredentials();
-  return new S3Client({
+  const base = {
     region: process.env.AWS_REGION ?? "us-east-1",
     credentials,
-  });
+  };
+  const endpoint = process.env.S3_ENDPOINT?.trim();
+  // UNSET ⇒ byte-identical to the pre-2026-08-08 object. No key is even
+  // present, so nothing downstream can observe that the option exists.
+  if (!endpoint) return base;
+  return {
+    ...base,
+    endpoint,
+    forcePathStyle: process.env.S3_FORCE_PATH_STYLE?.trim() !== "false",
+  };
+}
+
+function getS3Client(): S3Client {
+  return new S3Client(buildS3ClientConfig());
 }
 
 function getBucket(): string {
   const bucket = process.env.S3_BUCKET_NAME?.trim();
-  if (!bucket) throw new Error("S3_BUCKET_NAME env var is not configured");
+  if (!bucket) throw new StorageNotConfiguredError("S3_BUCKET_NAME");
   return bucket;
 }
 

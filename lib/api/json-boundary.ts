@@ -17,6 +17,14 @@
  * generic 500.
  */
 import { NextRequest, NextResponse } from "next/server";
+// ⚠️ FROM THE LEAF, NOT FROM `@/lib/storage`. ~130 test files mock that barrel
+// with a partial factory; importing from it here would resolve to `undefined`
+// inside every one of them and make this boundary throw while handling a throw.
+// See lib/storage-errors.ts.
+import {
+  isStorageNotConfiguredError,
+  STORAGE_NOT_CONFIGURED_MESSAGE,
+} from "@/lib/storage-errors";
 
 /**
  * Thrown by parseJsonBody when the request body is missing, empty, or not
@@ -162,6 +170,31 @@ export function withJsonErrorBoundary<Ctx = unknown>(
         return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
       }
       const ctxLabel = await describeRouteCtx(ctx);
+
+      // ── STORAGE MISCONFIGURATION IS NOT A CRASH (owner, 2026-08-08) ─────
+      // *"also make sure upload works right now im getting a internal server
+      // error"* — it was one, and it was the truthful-but-useless kind. A
+      // missing AWS key, an expired credential, a bucket name nobody set: all
+      // reached this line and became `{"error":"Internal server error"}` 500.
+      // The creator learned nothing, the operator learned nothing, and retrying
+      // could never help.
+      //
+      // 503, not 500, and not 4xx: the request was fine, the SERVER is not
+      // ready, and `Retry-After` is absent on purpose because there is no
+      // interval at which this fixes itself. The log line NAMES THE SETTING —
+      // that is the operator's half — and the body carries no env var, no
+      // bucket and no credential, which is the user's half.
+      if (isStorageNotConfiguredError(err)) {
+        console.error(
+          `[${routeLabel}]${ctxLabel} storage misconfigured: ${err.setting} is missing or empty. ` +
+            `No S3 operation can succeed until it is set.`,
+        );
+        return NextResponse.json(
+          { error: STORAGE_NOT_CONFIGURED_MESSAGE, reason: "STORAGE_NOT_CONFIGURED" },
+          { status: 503 },
+        );
+      }
+
       console.error(`[${routeLabel}]${ctxLabel} error:`, err);
       return NextResponse.json({ error: "Internal server error" }, { status: 500 });
     }

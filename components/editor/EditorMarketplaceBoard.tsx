@@ -1092,8 +1092,15 @@ function PoolRow({
         </p>
       )}
 
+      {/* The creator's brief, CLAMPED on a pool row: this is a preview to help
+          an editor decide whether to take the job, and ten unclamped briefs
+          would bury the ten Claim buttons. The FULL text is on the claimed row
+          — see `CreatorBrief`. */}
       {request.notes && (
-        <p className="surface-secondary line-clamp-3 whitespace-pre-wrap px-3 py-2 text-body-sm text-themed-muted">
+        <p
+          data-testid="editor-pool-notes"
+          className="surface-secondary line-clamp-3 whitespace-pre-wrap px-3 py-2 text-body-sm text-themed-muted"
+        >
           {request.notes}
         </p>
       )}
@@ -1186,6 +1193,15 @@ function ClaimedRow({
       <ScheduledLine request={request} now={now} />
       <BindingDeadline request={request} now={now} />
 
+      {/* ⚠️ THE CREATOR'S DIRECTIONS, ON THE ROW WHERE THE WORK HAPPENS.
+          `EditRequest.notes` was already on the wire and already rendered on
+          the POOL row — and then VANISHED the moment an editor claimed the job,
+          which is precisely when they need it. A brief you can read while
+          deciding and not while working is a decorative field. Unclamped here
+          (the pool preview is clamped), above the downloads, so the screen
+          reads: what they want → their material → your delivery. */}
+      <CreatorBrief request={request} />
+
       {/* THE JOB IS TAKEN, SO THE MATERIAL IS AVAILABLE. This sits ABOVE the
           deliver form on purpose: you download the source, then you upload the
           cut, and the screen reads in that order. It appears ONLY on a claimed
@@ -1259,6 +1275,39 @@ function ClaimedRow({
 
       {state.error && <RowError message={state.error} />}
     </RowShell>
+  );
+}
+
+/**
+ * The creator's directions, in full, on a job this editor holds.
+ *
+ * Owner, 2026-08-08: *"also allow a place for notes/directions along with
+ * material upload"*. `EditRequest.notes` already existed, was already selected
+ * into `EditorRequestDto`, and was already rendered on the POOL row — the two
+ * things missing were a way for a creator to WRITE it
+ * (`ComposerAssetsStep`'s "Notes for the editor") and any sight of it AFTER the
+ * claim. A field with no input and no read at the point of use is 0% of a
+ * feature.
+ *
+ * `whitespace-pre-wrap` and no clamp: this is prose the creator wrote for this
+ * editor, and truncating a brief is how an editor misses the one line that
+ * mattered. It is rendered as TEXT — React escapes it, and nothing here parses
+ * markup.
+ */
+function CreatorBrief({ request }: { request: EditorRequestDto }) {
+  if (!request.notes) return null;
+  return (
+    <div
+      data-testid="editor-creator-brief"
+      className="surface-secondary flex flex-col gap-1 px-3 py-2"
+    >
+      <span className="font-mono text-micro uppercase text-themed-muted">
+        What the creator asked for
+      </span>
+      <p className="whitespace-pre-wrap text-body-sm text-themed">
+        {request.notes}
+      </p>
+    </div>
   );
 }
 

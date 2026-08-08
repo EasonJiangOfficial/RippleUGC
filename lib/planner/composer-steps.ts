@@ -73,18 +73,30 @@
  *      a picker is exactly the "nobody found it" outcome that reasoning rejects.
  *
  * `assets` therefore sits BETWEEN `reference` and `caption`: after the creator
- * has said what they are going for, before they write what it says. It NEVER
- * blocks — attaching nothing is the overwhelmingly common case and the Plan
- * path must stay walkable end to end without touching it.
+ * has said what they are going for, before they write what it says. Attaching
+ * nothing is still the overwhelmingly common case and the Plan path is still
+ * walkable end to end without touching this step — but it is no longer true
+ * that it NEVER blocks; see `canAdvance` for the one condition that does.
  *
- * ── The auto-edit toggle is NOT a step ─────────────────────────────────────
- * It is rendered ON the `assets` step and only once at least one file is
- * staged. It is not a second decision: it is a MODIFIER of the decision that
- * screen already owns ("what happens to the material I just handed over"), and
- * it is meaningless with nothing attached. Giving a single OFF-by-default
- * checkbox its own full screen would add a step that most creators answer by
- * pressing Continue — more friction, not less. It stays out of `ComposerStepId`
- * for that reason, and out of `canAdvance` because it can never block.
+ * ── The editor toggle is NOT a step, but it IS the first thing on one ──────
+ * ⚠️ SUPERSEDED 2026-08-08, AND THE OLD TEXT IS KEPT BECAUSE IT WAS THE REASON
+ * THE FEATURE SHIPPED THE WAY IT DID:
+ *
+ *   > "It is rendered ON the `assets` step and only once at least one file is
+ *   > staged… it is a MODIFIER of the decision that screen already owns… and it
+ *   > is meaningless with nothing attached… out of `canAdvance` because it can
+ *   > never block."
+ *
+ * The owner inverted the dependency: *"there should be a toggle for auto
+ * editing on then it allows importing material which is required… if the toggle
+ * is off then dont allow user to upload material"*. The toggle is no longer a
+ * modifier of the upload — it is the PRECONDITION for it, so it renders FIRST
+ * and unconditionally, and it CAN block (see `canAdvance`).
+ *
+ * It still is not a step of its own. A single checkbox on its own full screen
+ * would be a screen most creators answer by pressing Continue, and it is the
+ * same decision as "what material am I handing over" — the two are now
+ * literally inseparable. It stays out of `ComposerStepId` for that reason.
  *
  * ── Why `assets` is PLAN-only ──────────────────────────────────────────────
  * Not an oversight and not a both-sides-should-match omission. The Post path's
@@ -172,8 +184,10 @@ export const COMPOSER_STEP_HINTS: Record<ComposerStepId, string> = {
     "It decides which accounts you can post to, and fills in your default hashtags.",
   video: "Upload the file you want Ripple to post for you.",
   reference: "Optional — pick a video to model this one on, or skip it.",
+  // ⚠️ NOT "optional — upload files" any more. The DECISION is optional; the
+  // material is not, once the decision is yes (owner, 2026-08-08).
   assets:
-    "Optional — images, clips and sound effects an editor can cut from. Skip it if you have nothing yet.",
+    "Turn on editing to hand an editor your clips, photos and sound. Leave it off and this step is nothing to do.",
   caption: "The caption, and the hashtags that go under it. Both are editable later.",
   platforms: "Pick the accounts this video publishes to.",
   schedule: "Pick a time in the future. Ripple posts it for you.",
@@ -186,35 +200,67 @@ export interface ComposerState {
   readonly caption: string;
   readonly accountIds: ReadonlyArray<string>;
   readonly scheduledAt: string;
+  /**
+   * "Have an editor edit this for me" — `EditRequest.autoEdit`, in the owner's
+   * language (2026-08-08: *"auto editing is human editing… the editor is doing
+   * it for them"*). Paired with {@link ComposerState.assetCount}; see
+   * `canAdvance`.
+   */
+  readonly autoEdit: boolean;
+  /** How many ingredient files are staged on the `assets` step. */
+  readonly assetCount: number;
 }
 
 /**
  * Can the user move on from `step`?
  *
- * Only FOUR steps can block, and each blocks on something the user can see:
+ * FIVE steps can block, and each blocks on something the user can see:
  *   - `campaign`  — everything downstream is scoped by it, so an unscoped
  *                   flow would show an empty account list and seed no
  *                   hashtags. (Unreachable unless there are ≥2 campaigns —
  *                   the step is not in the flow otherwise.)
  *   - `video`     — nothing to post without a file.
+ *   - `assets`    — ONLY when the editor toggle and the tray disagree; see the
+ *                   ⚠️ block below.
  *   - `platforms` — a post with no target can never publish (this is exactly
  *                   the "targetless draft presenting as SCHEDULED" class the
  *                   planner already has to warn about).
  *   - `schedule`  — a time is required to schedule.
  *
- * `reference`, `assets` and `caption` NEVER block. The reference is optional by
- * decision; an empty caption is recoverable (the row still gets a real title —
- * see lib/planner/post-title.ts) and forcing copy out of someone before they
- * have picked a platform is the "one long form" this replaces. Hashtags live
- * on the caption step and are optional there, exactly as they were when they
- * had a step of their own.
+ * `reference` and `caption` NEVER block. The reference is optional by decision;
+ * an empty caption is recoverable (the row still gets a real title — see
+ * lib/planner/post-title.ts) and forcing copy out of someone before they have
+ * picked a platform is the "one long form" this replaces. Hashtags live on the
+ * caption step and are optional there, exactly as they were when they had a
+ * step of their own.
  *
- * `assets` is the one worth spelling out, because "attach files" reads like a
- * requirement: it is NOT. Attaching nothing is the common case, the Plan path
- * has to stay walkable end to end without ever touching it, and a creator who
- * uploads nothing simply gets a planned post with no editing request attached.
- * Blocking here would make an OPTIONAL paid add-on mandatory to reach the
- * schedule step — the exact opposite of what the owner asked for.
+ * ── ⚠️ `assets` USED TO NEVER BLOCK, AND NOW CONDITIONALLY DOES ────────────
+ * The superseded reasoning is kept, because it was right under the old model:
+ *
+ *   > "Attaching nothing is the common case, the Plan path has to stay walkable
+ *   > end to end without ever touching it… Blocking here would make an OPTIONAL
+ *   > paid add-on mandatory to reach the schedule step."
+ *
+ * That is STILL TRUE with the editor toggle OFF, which is still the default and
+ * still the common case: `autoEdit === false` with an empty tray advances
+ * exactly as it always did, and the Plan path is still walkable end to end
+ * without touching this step.
+ *
+ * What changed is the toggle (owner, 2026-08-08): *"for autoediting material is
+ * required not optional, if the toggle is off then dont allow user to upload
+ * material"*. So the step is satisfied when the pair AGREES:
+ *
+ *   OFF + no files → advance (the untouched, most common path)
+ *   ON  + files    → advance
+ *   ON  + no files → BLOCKED. The request would be a paid editor job with
+ *                    nothing to edit — and the server refuses it too
+ *                    (`AUTO_EDIT_WITHOUT_MATERIAL`), so advancing would spend
+ *                    five more screens on a handoff that cannot happen.
+ *   OFF + files    → BLOCKED. Only reachable by uploading and then turning the
+ *                    toggle back off (including for anyone mid-composer when
+ *                    this shipped). Both exits are one click and the screen
+ *                    names them; the files are never silently discarded and
+ *                    never silently sent.
  */
 export function canAdvance(step: ComposerStepId, state: ComposerState): boolean {
   switch (step) {
@@ -226,8 +272,11 @@ export function canAdvance(step: ComposerStepId, state: ComposerState): boolean 
       return state.accountIds.length > 0;
     case "schedule":
       return state.scheduledAt.trim().length > 0;
-    case "reference":
     case "assets":
+      // The pairing, as one expression: material and the editor toggle are one
+      // decision, so the step is done when they say the same thing.
+      return state.autoEdit === state.assetCount > 0; // ⇔, not implication
+    case "reference":
     case "caption":
       return true;
   }
@@ -248,13 +297,19 @@ export function blockedReason(
       return "Pick at least one account.";
     case "schedule":
       return "Pick a date and time.";
+    case "assets":
+      // Two different disagreements, two different sentences — "assets step
+      // incomplete" would tell the creator nothing about which way to move.
+      return state.autoEdit
+        ? "Add at least one file for the editor, or turn editing off."
+        : "Turn editing on to send these files, or remove them.";
     default:
       return null;
   }
 }
 
 /**
- * ─── THE AUTO-EDIT SCHEDULING NOTICE — WHEN IS IT SHOWN? ───────────────────
+ * ─── THE EDITING SCHEDULING NOTICE — WHEN IS IT SHOWN? ─────────────────────
  *
  * Owner, verbatim: *"for the scheduling section of the plan post flow, if the
  * person selected auto editing, mention how editing might take up to 24 hours
@@ -279,6 +334,11 @@ export function blockedReason(
  *      so a creator who ticked the box and then removed every file raises NO
  *      request and waits for NO edit. Warning them about a delay that cannot
  *      happen would train people to ignore the notice.
+ *      ⚠️ Since 2026-08-08 `canAdvance` will not let that pair past the assets
+ *      step at all, so this condition is now DEFENCE IN DEPTH rather than the
+ *      only guard. It is kept: the two rules are enforced in different places
+ *      for different reasons, and a predicate that relies on another module
+ *      having blocked something is a predicate that breaks silently.
  *
  * Conditions 2–4 are exactly the ones that decide whether an auto-edit
  * `EditRequest` is created, which is what makes this predicate honest: the

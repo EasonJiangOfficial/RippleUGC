@@ -8,14 +8,26 @@
  *   *"on the editor side when they take the job they should be able to download
  *   all the assets."*
  *
- * The step machine, the auto-edit lifecycle, the access predicate and the
- * signing layer each have their own file. This one pins the two things only
- * the RENDERED components can be wrong about:
+ * ⚠️ AND THEN, 2026-08-08, THE OWNER INVERTED THE DEPENDENCY AND CORRECTED THE
+ * VOCABULARY:
+ *   *"there should be a toggle for auto editing on then it allows importing
+ *   material which is required, for autoediting material is required not
+ *   optional, if the toggle is off then dont allow user to upload material"*
+ *   *"auto editing is human editing im not sure why youre confused, thats what
+ *   the feature is called, the creator is not editing, but the editor is doing
+ *   it for them"*
  *
- *   1. THE TOGGLE IS OFF WHEN IT APPEARS, and it does not appear at all until
- *      there is something to auto-edit.
- *   2. THE DOWNLOADS ARE ON THE CLAIMED ROW AND NOWHERE ELSE — a pool row the
+ * The step machine, the auto-edit lifecycle, the access predicate and the
+ * signing layer each have their own file. This one pins the things only the
+ * RENDERED components can be wrong about:
+ *
+ *   1. THE TOGGLE COMES FIRST, RENDERS WITH AN EMPTY TRAY, AND IS OFF.
+ *   2. THE UPLOADER IS DEAD UNTIL THE TOGGLE IS ON — and says why, rather than
+ *      disappearing.
+ *   3. THE DOWNLOADS ARE ON THE CLAIMED ROW AND NOWHERE ELSE — a pool row the
  *      editor has not taken offers no way to get the creator's footage.
+ *   4. THE CREATOR'S BRIEF SURVIVES THE CLAIM — it used to vanish at exactly
+ *      the moment the editor needed it.
  */
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
@@ -67,40 +79,69 @@ function renderStep(over: Partial<React.ComponentProps<typeof ComposerAssetsStep
     hasReferenceVideo: true,
     assets: [],
     autoEdit: false,
+    notes: "",
     uploading: false,
     error: null,
     onPickFiles: vi.fn(),
     onRemove: vi.fn(),
     onToggleAutoEdit: vi.fn(),
+    onNotesChange: vi.fn(),
     ...over,
   };
   return { props, ...render(<ComposerAssetsStep {...props} />) };
 }
 
+/** Matched on the OWNER'S words — "have an editor edit this for me". The old
+ *  matcher looked for "automatic first pass", which described a machine stage
+ *  that does not exist and is the opposite of what he means by auto-editing. */
 const toggle = () =>
-  screen.queryByRole("checkbox", { name: /automatic first pass/i });
+  screen.queryByRole("checkbox", { name: /have an editor edit this for me/i });
 
-describe("the auto-edit toggle", () => {
-  it("does NOT exist until at least one file is attached", () => {
-    // A control with no subject. Showing it before anything is attached is the
-    // "overwhelm the user" failure the whole step machine exists to avoid.
+const dropzone = () =>
+  screen.getByRole("button", {
+    name: /Add images, clips or sound|Add more material/i,
+  }) as HTMLButtonElement;
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⚠️ THIS BLOCK IS AN INVERSION, NOT A REWRITE. The guards it replaces were:
+//
+//   it("does NOT exist until at least one file is attached") — "A control with
+//      no subject. Showing it before anything is attached is the 'overwhelm the
+//      user' failure the whole step machine exists to avoid."
+//   it("appears once material is attached, and is OFF")
+//
+// Both were faithful to the 2026-08-03 design and both are now FALSE by
+// instruction, not by accident: the toggle is the PRECONDITION for the upload,
+// so it cannot wait for the upload. The half that survives — "and is OFF" — is
+// kept and strengthened below, because a checked-by-default box would opt a
+// creator into a 4-credit charge they did not ask for.
+// ═══════════════════════════════════════════════════════════════════════════
+describe("the editor toggle comes FIRST", () => {
+  it("EXISTS with an empty tray — it is what unlocks the tray", () => {
     renderStep({ assets: [] });
-    expect(toggle()).toBeNull();
+    expect(toggle()).toBeTruthy();
   });
 
-  it("appears once material is attached, and is OFF", () => {
-    // ⚠️ THE DEFAULT. The owner said "optional… have a toggle for people to
-    // ENABLE it". A checked-by-default box would run an automated edit on
-    // someone's raw footage because they did not notice a tick.
-    renderStep({ assets: [A_CLIP] });
-    const box = toggle();
-    expect(box).toBeTruthy();
-    expect((box as HTMLInputElement).checked).toBe(false);
+  it("renders ABOVE the uploader in the document", () => {
+    // Order is the instruction ("a toggle for auto editing on THEN it allows
+    // importing material"), and order is a thing only the DOM can prove. A
+    // toggle rendered after the control it gates reads as an afterthought.
+    renderStep({ assets: [] });
+    const position = toggle()!.compareDocumentPosition(dropzone());
+    expect(position & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("is OFF by default", () => {
+    // ⚠️ THE DEFAULT, AND IT SURVIVED THE INVERSION. Turning this on is a
+    // 4-credit charge and hands a stranger the creator's raw footage. A
+    // checked-by-default box would do both because someone did not notice.
+    renderStep({ assets: [] });
+    expect((toggle() as HTMLInputElement).checked).toBe(false);
   });
 
   it("reports the creator's choice upward rather than owning it", async () => {
     const user = userEvent.setup();
-    const { props } = renderStep({ assets: [A_CLIP] });
+    const { props } = renderStep({ assets: [] });
     await user.click(toggle()!);
     expect(props.onToggleAutoEdit).toHaveBeenCalledWith(true);
     // Still unchecked — the parent owns the value, so this cannot drift out of
@@ -109,14 +150,181 @@ describe("the auto-edit toggle", () => {
   });
 
   it("renders checked when the parent says so", () => {
-    renderStep({ assets: [A_CLIP], autoEdit: true });
+    renderStep({ autoEdit: true, assets: [A_CLIP] });
     expect((toggle() as HTMLInputElement).checked).toBe(true);
   });
 
   it("says what OFF means, not only what ON means", () => {
     // A toggle whose off-state is unexplained reads as broken.
-    renderStep({ assets: [A_CLIP] });
-    expect(screen.getByText(/Leave this off/i)).toBeTruthy();
+    renderStep({ assets: [] });
+    expect(screen.getByText(/Leave it off and no editor is involved/i)).toBeTruthy();
+  });
+
+  it("NEVER uses the machine vocabulary the owner rejected", () => {
+    // "auto editing is human editing… the creator is not editing, but the
+    // editor is doing it for them". The old copy said "Try an automatic first
+    // pass" and "your editor cuts it by hand" — which told the creator the
+    // OPPOSITE of what the product does, in his own terms.
+    const { container } = renderStep({ autoEdit: true, assets: [A_CLIP] });
+    const text = container.textContent ?? "";
+    expect(text).not.toMatch(/automatic first pass/i);
+    expect(text).not.toMatch(/cuts it by hand/i);
+    expect(text).toMatch(/have an editor edit this for me/i);
+  });
+
+  it("discloses the credit cost ON the toggle, at the moment of the decision", () => {
+    // The toggle now decides whether credits are spent AT ALL. A price
+    // disclosed after the decision is not a disclosure.
+    renderStep({ assets: [] });
+    expect(screen.getByText(/Costs 4 credits/i)).toBeTruthy();
+  });
+
+  it("shows NO credit figure to a plan that is not metered", () => {
+    // Q8, restated at the new location of the cost copy: LITE is outside the
+    // credit system, not short of credits.
+    renderStep({
+      gate: { ...ELIGIBLE, planEligible: true, plan: "LITE", creditMetered: false },
+    });
+    expect(screen.queryByText(/credit/i)).toBeNull();
+  });
+});
+
+describe("the toggle GATES the uploader — the 2026-08-08 inversion", () => {
+  it("leaves the dropzone DISABLED while editing is off", () => {
+    // *"if the toggle is off then dont allow user to upload material"*.
+    renderStep({ autoEdit: false });
+    expect(dropzone().disabled).toBe(true);
+  });
+
+  it("SAYS WHY it is disabled instead of just being dead", () => {
+    // A disabled control with no explanation reads as a broken product. This
+    // file already made that argument about the toggle's own off-state copy.
+    renderStep({ autoEdit: false });
+    expect(screen.getByTestId("assets-upload-locked")).toBeTruthy();
+  });
+
+  it("does NOT hide the uploader — a vanished control teaches nobody", () => {
+    renderStep({ autoEdit: false });
+    expect(dropzone()).toBeTruthy();
+    expect(screen.getByLabelText(/Add images, clips or sound effects/i)).toBeTruthy();
+  });
+
+  it("ENABLES the dropzone the moment editing is on", () => {
+    renderStep({ autoEdit: true });
+    expect(dropzone().disabled).toBe(false);
+  });
+
+  it("says material is REQUIRED once editing is on and the tray is empty", () => {
+    // *"for autoediting material is required not optional"*. The server agrees
+    // (AUTO_EDIT_WITHOUT_MATERIAL) and so does `canAdvance`.
+    renderStep({ autoEdit: true, assets: [] });
+    expect(screen.getByTestId("assets-material-required")).toBeTruthy();
+  });
+
+  it("drops the requirement notice once there IS material", () => {
+    renderStep({ autoEdit: true, assets: [A_CLIP] });
+    expect(screen.queryByTestId("assets-material-required")).toBeNull();
+  });
+});
+
+describe("the in-flight draft: material staged, then editing turned off", () => {
+  // Someone mid-composer when this shipped, or anyone who unticks the box
+  // after uploading. The state is resolvable, named, and never resolved FOR
+  // them by deleting their uploads.
+  it("names the state instead of silently dropping or silently sending", () => {
+    renderStep({ autoEdit: false, assets: [A_CLIP, A_SOUND] });
+    const panel = screen.getByTestId("assets-stranded-material");
+    expect(panel.textContent).toMatch(/2 files won't be sent/i);
+    expect(panel.textContent).toMatch(/Turn editing back on/i);
+  });
+
+  it("still lists the files and still offers to remove each one", () => {
+    renderStep({ autoEdit: false, assets: [A_CLIP, A_SOUND] });
+    expect(screen.getByText("whoosh.wav")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove whoosh.wav" })).toBeTruthy();
+  });
+
+  it("offers a one-press way OUT that removes every file", async () => {
+    const user = userEvent.setup();
+    const { props } = renderStep({ autoEdit: false, assets: [A_CLIP, A_SOUND] });
+    await user.click(screen.getByRole("button", { name: /Remove all files/i }));
+    expect(props.onRemove).toHaveBeenCalledWith(A_CLIP.storagePath);
+    expect(props.onRemove).toHaveBeenCalledWith(A_SOUND.storagePath);
+  });
+
+  it("shows nothing of the sort when the tray is empty", () => {
+    renderStep({ autoEdit: false, assets: [] });
+    expect(screen.queryByTestId("assets-stranded-material")).toBeNull();
+  });
+});
+
+describe("the brief for the editor (owner: 'a place for notes/directions')", () => {
+  it("offers a notes box once editing is on", () => {
+    renderStep({ autoEdit: true });
+    expect(screen.getByLabelText(/Notes for the editor/i)).toBeTruthy();
+  });
+
+  it("offers none with editing off — there would be nowhere to send it", () => {
+    renderStep({ autoEdit: false });
+    expect(screen.queryByLabelText(/Notes for the editor/i)).toBeNull();
+  });
+
+  it("is OPTIONAL — material is what was made required, not prose", () => {
+    // An empty brief must not block anything: the step's own requirement
+    // notice is about FILES, and `canAdvance` never reads the notes at all.
+    renderStep({ autoEdit: true, assets: [A_CLIP], notes: "" });
+    expect(screen.queryByTestId("assets-material-required")).toBeNull();
+    expect(screen.getByText(/Optional\./i)).toBeTruthy();
+  });
+
+  it("reports typing upward rather than owning the value", async () => {
+    const user = userEvent.setup();
+    const { props } = renderStep({ autoEdit: true, notes: "" });
+    await user.type(screen.getByLabelText(/Notes for the editor/i), "hi");
+    expect(props.onNotesChange).toHaveBeenCalled();
+  });
+
+  it("caps the length client-side at the server's own limit", async () => {
+    const { MAX_EDITOR_NOTES_LENGTH } = await import(
+      "@/components/posts/composer/ComposerAssetsStep"
+    );
+    renderStep({ autoEdit: true });
+    const box = screen.getByLabelText(/Notes for the editor/i) as HTMLTextAreaElement;
+    // The route's schema is `notes: z.string().max(5000)`. A box that let
+    // someone write 6,000 characters would lose all of them to a 400.
+    expect(box.maxLength).toBe(MAX_EDITOR_NOTES_LENGTH);
+    expect(MAX_EDITOR_NOTES_LENGTH).toBe(5000);
+  });
+});
+
+describe("the delivery promise is DERIVED, never typed as prose", () => {
+  it("states the real enforced delivery window and ties it to the CLAIM", async () => {
+    // Owner: "mention that the editor will get the video to you within 24 hours
+    // AFTER AN EDITOR HAS TAKEN YOUR JOB REQUEST". The second half is the
+    // load-bearing half — the clock starts at the claim, not at submit.
+    //
+    // ⚠️ THE NUMBER IS NOT 24. `EDIT_REQUEST_DELIVERY_WINDOW_MS` is 72h and it
+    // is what the refund sweep enforces. This asserts the copy matches the
+    // ENFORCEMENT, so re-tuning the constant to 24 moves the sentence with it
+    // and copy can never promise something the sweep will not honour.
+    const { EDIT_REQUEST_DELIVERY_WINDOW_HOURS } = await import(
+      "@/lib/editor/windows"
+    );
+    renderStep({ assets: [] });
+    const text = screen.getByText(/Once an editor takes your job/i).textContent ?? "";
+    expect(text).toContain(`${EDIT_REQUEST_DELIVERY_WINDOW_HOURS} hours`);
+  });
+
+  it("also says what happens while nobody has taken it", async () => {
+    // Otherwise "within N hours" reads as "N hours from now", which is a
+    // promise the pool wait can break on its own.
+    const { EDIT_REQUEST_CLAIM_WINDOW_HOURS } = await import("@/lib/editor/windows");
+    renderStep({ assets: [] });
+    expect(
+      screen.getByText(
+        new RegExp(`no editor takes it within ${EDIT_REQUEST_CLAIM_WINDOW_HOURS} hours`, "i"),
+      ),
+    ).toBeTruthy();
   });
 });
 
@@ -139,7 +347,7 @@ describe("the uploader admits sound effects, and says so", () => {
 
   it("lists a staged sound effect with its size and a way to remove it", async () => {
     const user = userEvent.setup();
-    const { props } = renderStep({ assets: [A_CLIP, A_SOUND] });
+    const { props } = renderStep({ autoEdit: true, assets: [A_CLIP, A_SOUND] });
     expect(screen.getByText("whoosh.wav")).toBeTruthy();
     expect(screen.getByText(/234 KB|240 KB/)).toBeTruthy();
 
@@ -153,10 +361,13 @@ describe("the step refuses honestly instead of offering a doomed uploader", () =
     // Q12.3 makes the reference video NOT NULL in the database, so an upload
     // accepted here could never be sent. This is the "the button always 404s"
     // shape that lib/editor/ingredients.ts exists to prevent.
-    renderStep({ hasReferenceVideo: false });
+    //
+    // ⚠️ `autoEdit: true` so the refusal is genuinely what disables the
+    // dropzone. With the toggle off it would be disabled anyway and this
+    // assertion could not fail.
+    renderStep({ hasReferenceVideo: false, autoEdit: true });
     expect(screen.getByText("Pick a reference first")).toBeTruthy();
-    const button = screen.getByRole("button", { name: /Add images, clips or sound/i });
-    expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect(dropzone().disabled).toBe(true);
   });
 
   it("explains an ineligible plan, and never shows a credit upsell for it", () => {
@@ -174,10 +385,41 @@ describe("the step refuses honestly instead of offering a doomed uploader", () =
   });
 
   it("hides the toggle whenever the step is refusing", () => {
-    // Otherwise a creator opts into an automated pass on a request that cannot
-    // be sent at all.
+    // KEPT ON ITS ORIGINAL MERIT through the 2026-08-08 inversion: the toggle
+    // is no longer gated on `assets.length`, but collecting an opt-in to a
+    // 4-credit editor job on a request that can never be sent is consent
+    // gathered for nothing. The refusal panel above already says why.
     renderStep({ assets: [A_CLIP], hasReferenceVideo: false });
     expect(toggle()).toBeNull();
+  });
+
+  it("still refuses with an EMPTY tray — the refusal is not about material", () => {
+    // ⚠️ NON-VACUITY GUARD for the deadlock the new order could have created.
+    // `assetsStepRefusal` deliberately evaluates the shared predicate with the
+    // pairing switched off; if it ever passed the real toggle, "you have not
+    // attached material" would render AS A REFUSAL, a refusal disables the
+    // uploader, and the one action that clears it would be unreachable.
+    renderStep({ assets: [], autoEdit: true, hasReferenceVideo: false });
+    expect(screen.getByText("Pick a reference first")).toBeTruthy();
+  });
+
+  it("does NOT refuse a good gate with an empty tray and the toggle ON", () => {
+    // The other side of the same non-vacuity guard: "you have not attached
+    // material" must not be expressible as a REFUSAL of the screen.
+    renderStep({ assets: [], autoEdit: true, hasReferenceVideo: true });
+    expect(screen.queryByText(/Pick a reference first/i)).toBeNull();
+    expect(screen.queryByText(/can't be sent to an editor yet/i)).toBeNull();
+    expect(dropzone().disabled).toBe(false);
+  });
+
+  it("does NOT refuse a good gate with material staged and the toggle OFF", () => {
+    // And the mirror. If `assetsStepRefusal` passed a hard-coded `false`, one
+    // staged file would refuse the whole screen and hide the toggle that is the
+    // way out of it.
+    renderStep({ assets: [A_CLIP], autoEdit: false, hasReferenceVideo: true });
+    expect(screen.queryByText(/can't be sent to an editor yet/i)).toBeNull();
+    expect(toggle()).toBeTruthy();
+    expect(screen.getByTestId("assets-stranded-material")).toBeTruthy();
   });
 });
 
@@ -365,6 +607,66 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
     );
     expect(screen.getByTestId("editor-assets-none")).toBeTruthy();
     expect(screen.queryByTestId("editor-assets-load")).toBeNull();
+  });
+
+  it("SHOWS THE CREATOR'S DIRECTIONS ON THE JOB THEY HOLD", async () => {
+    // Owner, 2026-08-08: *"also allow a place for notes/directions along with
+    // material upload"*.
+    //
+    // ⚠️ THE BUG THIS PINS: `EditRequest.notes` was already on the wire and
+    // already rendered on the POOL row — and then VANISHED the moment an editor
+    // claimed the job, which is exactly when they need it. A brief you can read
+    // while deciding and not while working is a decorative field.
+    render(
+      <EditorMarketplaceBoard
+        queue={queue({
+          claimed: [editorRow({ notes: "Punchy first 3s.\nNo music." })],
+        })}
+        onLoadAssets={vi.fn()}
+      />,
+    );
+    const brief = screen.getByTestId("editor-creator-brief");
+    expect(brief.textContent).toContain("Punchy first 3s.");
+    expect(brief.textContent).toContain("No music.");
+  });
+
+  it("does not render an empty brief block when the creator wrote none", async () => {
+    render(
+      <EditorMarketplaceBoard
+        queue={queue({ claimed: [editorRow({ notes: null })] })}
+        onLoadAssets={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId("editor-creator-brief")).toBeNull();
+  });
+
+  it("keeps the POOL preview clamped and the CLAIMED brief unclamped", async () => {
+    // Ten unclamped briefs would bury the ten Claim buttons; a clamped brief on
+    // the job you are actually cutting is how an editor misses the one line
+    // that mattered. Two positions, two treatments, on purpose.
+    const notes = "line one\nline two\nline three\nline four";
+    const { unmount } = render(
+      <EditorMarketplaceBoard
+        queue={queue({
+          available: [
+            editorRow({ status: "AVAILABLE", mine: false, claimedAt: null, notes }),
+          ],
+        })}
+        onLoadAssets={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("editor-pool-notes").className).toContain("line-clamp-3");
+    unmount();
+
+    render(
+      <EditorMarketplaceBoard
+        queue={queue({ claimed: [editorRow({ notes })] })}
+        onLoadAssets={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("editor-creator-brief").className).not.toContain(
+      "line-clamp",
+    );
   });
 
   it("reports a refusal without pretending it succeeded", async () => {

@@ -61,7 +61,13 @@ export function PostEditRequestPanelHarness({
   const [assets, setAssets] = useState<StagedIngredient[]>(
     kase === "assembling" ? STAGED_INGREDIENTS : [],
   );
-  const [autoEdit, setAutoEdit] = useState(false);
+  // ⚠️ TRUE, matching the real `PostEditRequestSection` (owner, 2026-08-08:
+  // "auto editing is human editing"). In this surface the creator arrives by
+  // pressing "Send this to an editor", so the opt-in already happened and the
+  // uploader must be live; a harness starting it false would photograph a
+  // disabled dropzone on every case and call it the design.
+  const [autoEdit, setAutoEdit] = useState(true);
+  const [notes, setNotes] = useState("");
 
   const common = {
     postId: POST_ID,
@@ -69,6 +75,7 @@ export function PostEditRequestPanelHarness({
     postHasVideo: false,
     assets,
     autoEdit,
+    notes,
     uploading: false,
     submitting: false,
     error: null,
@@ -76,6 +83,7 @@ export function PostEditRequestPanelHarness({
     onRemoveAsset: (storagePath: string) =>
       setAssets((prev) => prev.filter((a) => a.storagePath !== storagePath)),
     onToggleAutoEdit: setAutoEdit,
+    onNotesChange: setNotes,
     onSubmit: () => {},
     onWithdraw: () => {},
     onAddDelivery: () => {},

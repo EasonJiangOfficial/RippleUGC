@@ -14,7 +14,9 @@
  * only the DOMAIN LAYER can be wrong about, against the real credit engine on
  * the marketplace fake:
  *
- *   1. THE TOGGLE DEFAULTS OFF, at the level that actually persists it.
+ *   1. THE TOGGLE DEFAULTS OFF, at the level that actually persists it — and,
+ *      since 2026-08-08, that TURNING IT ON WITHOUT MATERIAL IS REFUSED BEFORE
+ *      THE DEBIT (owner: *"for autoediting material is required not optional"*).
  *   2. A SOUND EFFECT SURVIVES THE WHOLE ROUND TRIP as an AUDIO ingredient and
  *      is visible to the editor who claims the job.
  *   3. THE PLANNER LINK is stored, and a human claim supersedes a pending
@@ -101,6 +103,22 @@ async function submit(
   } as Parameters<typeof createEditRequest>[0]);
 }
 
+/**
+ * A submit that ASKS FOR AN EDITOR, which since 2026-08-08 means it must carry
+ * material. Owner, verbatim: *"for autoediting material is required not
+ * optional"*, and `createEditRequest` refuses the empty shape BEFORE the debit.
+ *
+ * ⚠️ EVERY `submitWithEditor()` IN THIS FILE USED TO OMIT ASSETS AND
+ * SUCCEED. They now go through here instead of having `assets` sprinkled at
+ * each call site, so the reason they carry a file is stated once, here, rather
+ * than looking like an incidental fixture detail at five call sites.
+ */
+async function submitWithEditor(
+  overrides: Partial<Parameters<typeof createEditRequest>[0]> = {},
+) {
+  return submit({ autoEdit: true, assets: [SFX], ...overrides });
+}
+
 function rowFor(id: string) {
   const row = fake.editRequests.get(id);
   if (!row) throw new Error(`no request ${id}`);
@@ -151,7 +169,7 @@ describe("the auto-edit toggle defaults OFF where it is actually persisted", () 
 
   it("only an explicit TRUE queues the automated pass", async () => {
     await seedFundedCreator();
-    const res = await submit({ autoEdit: true });
+    const res = await submitWithEditor();
     if (!res.ok) throw new Error("unreachable");
 
     const row = rowFor(res.editRequestId);
@@ -168,7 +186,7 @@ describe("the auto-edit toggle defaults OFF where it is actually persisted", () 
     // that cannot happen.
     await seedFundedCreator();
     const off = await submit({ autoEdit: false });
-    const on = await submit({ autoEdit: true });
+    const on = await submitWithEditor();
     if (!off.ok || !on.ok) throw new Error("unreachable");
 
     expect(rowFor(off.editRequestId).status).toBe(EDIT_REQUEST_STATUS.AVAILABLE);
@@ -183,10 +201,64 @@ describe("the auto-edit toggle defaults OFF where it is actually persisted", () 
     // would be a pricing decision nobody made.
     await seedFundedCreator();
     const off = await submit({ autoEdit: false });
-    const on = await submit({ autoEdit: true });
+    const on = await submitWithEditor();
     if (!off.ok || !on.ok) throw new Error("unreachable");
     expect(on.creditsCharged).toBe(off.creditsCharged);
     expect(on.creditsCharged).toBeGreaterThan(0);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⚠️ NEW 2026-08-08. Owner, verbatim: *"for autoediting material is required
+// not optional"* — and *"auto editing is human editing… the editor is doing it
+// for them"*, which is what makes the requirement obvious: you cannot hand a
+// human nothing and ask them to cut it.
+//
+// This is the DOMAIN half. The shared predicate refuses it one layer up
+// (`edit-request-ingredients.test.ts`) and the route refuses it before that
+// (`creator-routes.test.ts`); this is the one that owns the money.
+// ═══════════════════════════════════════════════════════════════════════════
+describe("an editor job with nothing to edit is refused BEFORE the charge", () => {
+  it("REFUSES autoEdit with an empty ingredient bundle", async () => {
+    await seedFundedCreator();
+    const res = await submit({ autoEdit: true });
+    expect(res.ok).toBe(false);
+    if (res.ok) throw new Error("unreachable");
+    expect(res.reason).toBe("AUTO_EDIT_WITHOUT_MATERIAL");
+    expect(res.status).toBe(400);
+  });
+
+  it("writes NOTHING and charges NOTHING when it refuses", async () => {
+    // The 4 credits are debited inside the create transaction, so a refusal
+    // that happened after it would be a charge for a job that does not exist.
+    // Asserting the LEDGER, not a call count.
+    await seedFundedCreator();
+    await submit({ autoEdit: true });
+    expect(fake.editRequests.size).toBe(0);
+    expect([...fake.credits.ledgerEntries.values()]).toHaveLength(0);
+  });
+
+  it("still accepts an EMPTY bundle when the toggle is OFF", async () => {
+    // The half that did NOT change: a request with no material and no editor
+    // toggle is every request the retired /editing board raised, and the
+    // domain layer is the ingestion point for that shape.
+    await seedFundedCreator();
+    const res = await submit({ autoEdit: false });
+    expect(res.ok).toBe(true);
+  });
+
+  it("⚠️ still accepts material with the toggle OFF — the mirror is NOT enforced here", async () => {
+    // DELIBERATE, and the reason is written at the check in
+    // lib/editor/requests.ts: every pre-2026-08-08 row has this shape, so
+    // refusing it in the domain layer would make an already-persisted shape
+    // unconstructible. The browser cannot produce it — `POST
+    // /api/editing/requests` runs the shared predicate, which does refuse it.
+    await seedFundedCreator();
+    const res = await submit({ autoEdit: false, assets: [STILL] });
+    expect(res.ok).toBe(true);
+    if (!res.ok) throw new Error("unreachable");
+    expect(rowFor(res.editRequestId).autoEdit).toBe(false);
+    expect(assetsFor(res.editRequestId)).toHaveLength(1);
   });
 });
 
@@ -195,7 +267,7 @@ describe("a human claim supersedes a PENDING automated pass", () => {
   it("marks the stage SKIPPED when an editor claims it", async () => {
     await seedFundedCreator();
     fake.seedEditor(EDITOR, { globalScope: true, brandId: "org_platform" });
-    const res = await submit({ autoEdit: true });
+    const res = await submitWithEditor();
     if (!res.ok) throw new Error("unreachable");
     expect(rowFor(res.editRequestId).autoEditStage).toBe(AUTO_EDIT_STAGE.PENDING);
 
@@ -232,7 +304,7 @@ describe("a human claim supersedes a PENDING automated pass", () => {
     await seedFundedCreator();
     fake.seedEditor(EDITOR, { globalScope: true, brandId: "org_platform" });
     fake.seedEditor(OTHER_EDITOR, { globalScope: true, brandId: "org_platform" });
-    const res = await submit({ autoEdit: true });
+    const res = await submitWithEditor();
     if (!res.ok) throw new Error("unreachable");
 
     const first = await claimEditRequest(res.editRequestId, EDITOR, null);
