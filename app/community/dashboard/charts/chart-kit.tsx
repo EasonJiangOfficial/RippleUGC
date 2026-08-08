@@ -664,7 +664,7 @@ export function SegmentedGroup<T extends string>({
             type="button"
             aria-pressed={active}
             onClick={() => onChange(o.value)}
-            className={`nums inline-flex items-center gap-1.5 px-3.5 py-1.5 font-mono text-micro uppercase transition-colors duration-state ease-state ${
+            className={`nums inline-flex items-center gap-1.5 px-3.5 py-1.5 text-control transition-colors duration-state ease-state ${
               active
                 ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)]"
                 : "text-themed-muted hover:text-themed"

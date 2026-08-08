@@ -224,8 +224,20 @@ describe("CampaignDetailPage — stat cards equal height", () => {
     const buttons = within(group).getAllByRole("button");
     expect(buttons).toHaveLength(3);
     buttons.forEach((btn) => {
+      // Compact geometry is what keeps the title's truncation room.
       expect(btn.className).toContain("px-1.5");
-      expect(btn.className).toContain("text-[10px]");
+      expect(btn.className).toContain("py-0.5");
+      // Typography (visual spec § Type): this is a segmented CONTROL, so it
+      // takes the `control` step — one below the `body-sm` card title it sits
+      // beside — and is never set in caps. It used to be an off-scale
+      // `text-[10px] uppercase`, which is the treatment reserved for quiet,
+      // non-interactive micro-caps labels.
+      expect(btn.className).toContain("text-control");
+      expect(btn.className).not.toContain("uppercase");
+      // ...and it must never grow to body size or larger and out-rank the card.
+      expect(btn.className).not.toMatch(
+        /\btext-(heading-\d|display-\d|body|sm|base|lg|xl)(?![\w-])/,
+      );
     });
   });
 

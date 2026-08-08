@@ -1110,7 +1110,7 @@ export default function FinancesPage() {
                   ? "Actual earnings: exactly today's numbers"
                   : "Max posts × base pay for the selected period (display only)"
               }
-              className={`px-3.5 py-1.5 font-mono text-micro uppercase transition-colors duration-state ease-state ${
+              className={`px-3.5 py-1.5 text-control transition-colors duration-state ease-state ${
                 incomeView === opt.value
                   ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)]"
                   : "text-themed-muted hover:text-themed"

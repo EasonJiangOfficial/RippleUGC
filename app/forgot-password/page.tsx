@@ -186,7 +186,7 @@ export default function ForgotPasswordPage() {
             <button
               type="button"
               onClick={() => setStep("email")}
-              className="mt-6 w-full text-center font-mono text-micro uppercase text-themed-dim transition-colors hover:text-themed"
+              className="mt-6 w-full text-center text-control text-themed-dim transition-colors hover:text-themed"
             >
               Didn&apos;t get it? Go back
             </button>

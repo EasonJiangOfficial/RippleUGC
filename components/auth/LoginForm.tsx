@@ -200,7 +200,7 @@ export function LoginForm({
             setCode("");
             setError("");
           }}
-          className="mt-6 w-full text-center font-mono text-micro uppercase text-themed-dim transition-colors hover:text-themed"
+          className="mt-6 w-full text-center text-control text-themed-dim transition-colors hover:text-themed"
         >
           Use a different account
         </button>
@@ -254,7 +254,7 @@ export function LoginForm({
             <div className="mt-2 flex justify-end">
               <Link
                 href="/forgot-password"
-                className="font-mono text-micro uppercase text-themed-dim transition-colors hover:text-themed"
+                className="text-control text-themed-dim transition-colors hover:text-themed"
               >
                 Forgot password?
               </Link>

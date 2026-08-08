@@ -2572,7 +2572,7 @@ export default function BrandOnboardingPage() {
             onClick={handleSkip}
             disabled={isSkipping || isFinishing}
             className={cn(
-              "shrink-0 ml-4 px-3 py-1.5 font-mono text-micro uppercase transition-colors duration-state ease-state",
+              "shrink-0 ml-4 px-3 py-1.5 text-control transition-colors duration-state ease-state",
               "border border-[var(--loud-hairline)] text-[var(--loud-muted)] hover:text-[var(--loud-text)]",
               (isSkipping || isFinishing) && "opacity-50 cursor-not-allowed",
             )}

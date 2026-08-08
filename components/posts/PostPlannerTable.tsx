@@ -2838,7 +2838,7 @@ function BrandTable({
                       onToggleShowAll();
                     }}
                     aria-expanded={isShowAllProp}
-                    className="w-full flex items-center justify-center gap-2 px-3 py-2 text-micro font-mono uppercase text-themed-dim hover:text-[var(--link)] hover:bg-[var(--sel)] transition-colors duration-state ease-state border border-dashed border-[var(--hairline)]"
+                    className="w-full flex items-center justify-center gap-2 px-3 py-2 text-control text-themed-dim hover:text-[var(--link)] hover:bg-[var(--sel)] transition-colors duration-state ease-state border border-dashed border-[var(--hairline)]"
                   >
                     {isShowAllProp
                       ? "Show less"
@@ -2853,7 +2853,7 @@ function BrandTable({
                   e.stopPropagation();
                   onNewInBrand(seedCampaignId, phase);
                 }}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 text-micro font-mono uppercase text-themed-dim hover:text-[var(--link)] hover:bg-[var(--sel)] transition-colors duration-state ease-state border border-dashed border-[var(--border-strong)]"
+                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 text-control text-themed-dim hover:text-[var(--link)] hover:bg-[var(--sel)] transition-colors duration-state ease-state border border-dashed border-[var(--border-strong)]"
               >
                 <Plus className="w-3.5 h-3.5" />
                 New page

@@ -188,8 +188,12 @@ function RangeSelector({
   // Selection is a Klein inset edge, not a raised plate — V2.1 depth is
   // structural (the shared `components/dashboard/RangeControls` SegmentedTabs
   // still uses `shadow-sm` here; see the report — it is unit 3.1's file).
+  // Typography (visual spec § Type): a range selector is a CONTROL, so it takes
+  // the `control` step — one below the `body-sm` content it re-scopes — and
+  // never caps. This matches the shared `SegmentedTabs` the creator dashboard
+  // renders for the same feature; brand and creator must not disagree.
   const tabCls = (active: boolean) =>
-    `px-2.5 py-1 text-body-sm font-medium transition-colors duration-state ease-state ${
+    `px-2.5 py-1 text-control transition-colors duration-state ease-state ${
       active
         ? "bg-[var(--surface)] text-themed shadow-[inset_0_-2px_0_var(--color-primary)]"
         : "text-themed-muted hover:text-themed"

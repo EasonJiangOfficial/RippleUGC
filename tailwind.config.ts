@@ -96,6 +96,11 @@ const config: Config = {
   			body: ['14px', { lineHeight: '1.55' }],
   			'body-sm': ['13px', { lineHeight: '1.5' }],
   			'mono-data': ['12.5px', { lineHeight: '1.4' }],
+  			// Interactive control labels (buttons, tabs, segmented filters, menu
+  			// items). Sits BELOW body-sm on purpose: a control must never compete
+  			// with the content it acts on. Sentence case, UI voice, no tracking —
+  			// caps and the +8% tracking belong to `micro` labels only.
+  			control: ['12px', { lineHeight: '1.4', letterSpacing: '0', fontWeight: '500' }],
   			micro: ['11px', { lineHeight: '1.4', letterSpacing: '0.08em', fontWeight: '500' }]
   		},
   		colors: {

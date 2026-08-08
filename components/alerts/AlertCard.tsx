@@ -6,6 +6,13 @@
  * chip is derived from the stored `context` snapshot. Money-free by
  * construction — the DTO carries no pay data on either lens.
  *
+ * V2.2 typography: every control in the action row is SENTENCE CASE at
+ * `text-control` (12px). It used to mix an all-caps "MARK READ / DISMISS /
+ * PING DISCORD" against a sentence-case "View Creator →" — siblings in one row
+ * disagreeing with each other. Caps are reserved for the quiet, NON-interactive
+ * labels on this card (the status tag, the timestamp readout). Controls sit one
+ * step below the `body-sm` title and message they act on.
+ *
  * V2.1 (Signal · Grid · Klein): the card is the canonical `surface-card` — it
  * used to re-declare `rounded-lg border border-themed` on top of that class,
  * which already supplies both. Status is typographic (a square-edged tag with
@@ -265,7 +272,7 @@ export function AlertCard({
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <Link
               href={subjectHref}
-              className="inline-flex items-center gap-1.5 text-body-sm font-medium text-[var(--link)] transition-colors duration-state ease-state hover:underline"
+              className="inline-flex items-center gap-1.5 text-control text-[var(--link)] transition-colors duration-state ease-state hover:underline"
             >
               {subjectLabel}
             </Link>
@@ -274,7 +281,7 @@ export function AlertCard({
                 type="button"
                 aria-label="Mark alert as read"
                 onClick={() => onMarkRead(alert.id)}
-                className="inline-flex h-7 items-center gap-1.5 border border-[var(--border-strong)] px-2.5 text-micro font-medium uppercase text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
+                className="inline-flex h-7 items-center gap-1.5 border border-[var(--border-strong)] px-2.5 text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
               >
                 <Check className="h-3.5 w-3.5" aria-hidden="true" />
                 Mark Read
@@ -284,7 +291,7 @@ export function AlertCard({
               type="button"
               aria-label="Dismiss alert"
               onClick={() => onDismiss(alert.id)}
-              className="inline-flex h-7 items-center gap-1.5 px-2.5 text-micro font-medium uppercase text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
+              className="inline-flex h-7 items-center gap-1.5 px-2.5 text-control text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
               Dismiss
@@ -296,7 +303,7 @@ export function AlertCard({
                 aria-label="Ping this alert to Discord"
                 aria-expanded={pickerOpen}
                 onClick={() => setPickerOpen((v) => !v)}
-                className="inline-flex h-7 items-center gap-1.5 border border-[var(--border-strong)] px-2.5 text-micro font-medium uppercase text-[var(--link)] transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
+                className="inline-flex h-7 items-center gap-1.5 border border-[var(--border-strong)] px-2.5 text-control text-[var(--link)] transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
                 Ping Discord

@@ -64,7 +64,7 @@ export function DebtPanel({ brandId, debts, onRepaid }: Props) {
 
   return (
     <section className="mb-8">
-      <h2 className="mb-2 flex items-center gap-1.5 text-sm font-semibold uppercase tracking-wide text-[var(--color-danger)]">
+      <h2 className="mb-2 flex items-center gap-1.5 font-mono text-micro uppercase text-[var(--color-danger)]">
         <AlertOctagon className="h-4 w-4" />
         Outstanding brand debt
       </h2>

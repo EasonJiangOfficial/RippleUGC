@@ -204,7 +204,28 @@ are added, swap them in at the display sizes — the metrics are compatible.
 | body | 14 / 1.55 / 0 / 400–500 | default |
 | body-sm | 13 / 1.5 / 0 / 400 | dense UI, table cells |
 | mono-data | 12.5–20 / 1.4 / 0 / 400 mono | numerals — **always `font-variant-numeric: tabular-nums`** |
+| control | 12 / 1.4 / 0 / 500 | **interactive labels** — buttons, tabs, segmented filters, menu items, links in a control row |
 | micro | 11 / 1.4 / +8% / 500 mono caps | labels, statuses, column headers, figure readouts |
+
+**Caps and the hierarchy.** The scale reads **heading > content > control > label**, and
+the levels must stay distinct — flattening them is the defect, not the fix.
+
+- **Micro-caps are for quiet, NON-interactive labels only**: eyebrows ("OVERVIEW", "NICHE"),
+  section labels, table column heads, stat-tile captions, status tags. Small, letter-spaced,
+  muted. This usage is load-bearing — keep it.
+- **A control is never set in caps.** Buttons, tabs, segmented filters, links, menu items and
+  selects take sentence case at `text-control`, which sits one step BELOW the `body-sm`
+  content they act on. An all-caps control at body size reads as a heading and competes with
+  the real page title (this is what "ALL | UNREAD" did to the alerts page).
+- **Caps never appear at body size (14px) or larger.** Caps earn their emphasis from being
+  small; at body size they only shout. A caps label belongs at `micro`.
+- **Siblings agree.** If one action in a row is sentence case, every action in that row is.
+
+`__tests__/design/typography-hierarchy.test.ts` enforces all four against the tree.
+
+> `cn()` registers this scale with `tailwind-merge` (`lib/utils.ts`). It must: an
+> unconfigured `twMerge` reads any unknown `text-*` as a COLOUR and silently drops the size,
+> which is how the filter row came to render `uppercase` at inherited root size.
 
 ## Space, edge, depth
 

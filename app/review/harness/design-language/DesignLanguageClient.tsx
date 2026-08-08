@@ -120,6 +120,7 @@ const CSS = `
 .dl-h3 { font-size: 18px; letter-spacing: -0.015em; line-height: 1.3; font-weight: 600; }
 .dl-body { font-size: 14px; line-height: 1.55; }
 .dl-sm { font-size: 13px; line-height: 1.5; }
+.dl-control { font-size: 12px; line-height: 1.4; letter-spacing: 0; font-weight: 500; }
 .dl-micro {
   font-family: var(--dl-font-mono), ui-monospace, monospace;
   font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 500;
@@ -589,7 +590,7 @@ export function DesignLanguageClient({
                   key={t}
                   type="button"
                   onClick={() => setTheme(t)}
-                  className="dl-micro"
+                  className="dl-control"
                   style={{
                     padding: "6px 14px",
                     background: theme === t ? "var(--dl-accent)" : "transparent",
@@ -737,11 +738,22 @@ export function DesignLanguageClient({
               <span className="dl-num" style={{ fontSize: 20 }}>1,240,588 views · $2,450.00 · 09:30</span>
               <span className="dl-micro dl-faint-t" style={{ marginLeft: "auto" }}>tabular-nums, always</span>
             </div>
+            <div style={{ display: "flex", gap: 24, alignItems: "baseline", padding: "18px 0", borderBottom: "1px solid var(--dl-hairline)", flexWrap: "wrap" }}>
+              <span className="dl-micro dl-faint-t" style={{ width: 88, flexShrink: 0 }}>control</span>
+              <span className="dl-control">Mark read · Dismiss · Ping Discord</span>
+              <span className="dl-micro dl-faint-t" style={{ marginLeft: "auto" }}>12 / sentence case / controls only</span>
+            </div>
             <div style={{ display: "flex", gap: 24, alignItems: "baseline", padding: "18px 0", flexWrap: "wrap" }}>
               <span className="dl-micro dl-faint-t" style={{ width: 88, flexShrink: 0 }}>micro</span>
               <span className="dl-micro">Scheduled · Instagram · 60-day token</span>
-              <span className="dl-micro dl-faint-t" style={{ marginLeft: "auto" }}>11 / caps / +8% tracking</span>
+              <span className="dl-micro dl-faint-t" style={{ marginLeft: "auto" }}>11 / caps / +8% / labels only</span>
             </div>
+            <p className="dl-sm dl-muted-t" style={{ margin: "20px 0 0", maxWidth: 720 }}>
+              The scale reads <strong>heading &gt; content &gt; control &gt; label</strong>. Micro-caps
+              are for quiet, non-interactive labels — eyebrows, section labels, column heads. A
+              control (button, tab, segmented filter, menu item) is never set in caps and never
+              out-sizes the content it acts on; the Day/Night switch above is the reference.
+            </p>
           </div>
         </section>
 

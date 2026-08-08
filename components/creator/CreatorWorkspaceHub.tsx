@@ -358,7 +358,7 @@ export function CreatorWorkspaceHub() {
                   type="button"
                   onClick={() => hideBlock("hideDashboardRoadmap")}
                   data-testid="hide-roadmap-block"
-                  className="inline-flex items-center gap-1 p-0.5 font-mono text-micro uppercase text-themed-muted transition-colors duration-state ease-state hover:text-themed"
+                  className="inline-flex items-center gap-1 p-0.5 text-control text-themed-muted transition-colors duration-state ease-state hover:text-themed"
                 >
                   <EyeOff className="h-3.5 w-3.5" />
                   Hide from my dashboard
@@ -376,7 +376,7 @@ export function CreatorWorkspaceHub() {
                 type="button"
                 onClick={() => hideBlock("hideDashboardTodos")}
                 data-testid="hide-todos-block"
-                className="inline-flex items-center gap-1 p-0.5 font-mono text-micro uppercase text-themed-muted transition-colors duration-state ease-state hover:text-themed"
+                className="inline-flex items-center gap-1 p-0.5 text-control text-themed-muted transition-colors duration-state ease-state hover:text-themed"
               >
                 <EyeOff className="h-3.5 w-3.5" />
                 Hide from my dashboard
@@ -394,7 +394,7 @@ export function CreatorWorkspaceHub() {
                 type="button"
                 onClick={() => hideBlock("hideDashboardTodos")}
                 data-testid="hide-weekly-goals-block"
-                className="inline-flex items-center gap-1 p-0.5 font-mono text-micro uppercase text-themed-muted transition-colors duration-state ease-state hover:text-themed"
+                className="inline-flex items-center gap-1 p-0.5 text-control text-themed-muted transition-colors duration-state ease-state hover:text-themed"
               >
                 <EyeOff className="h-3.5 w-3.5" />
                 Hide from my dashboard

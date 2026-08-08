@@ -85,7 +85,7 @@ export function AlertNotificationStrip({
         </span>
         <Link
           href={href}
-          className="ml-auto inline-flex h-7 items-center border border-[var(--border-strong)] px-2.5 font-mono text-micro uppercase text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
+          className="ml-auto inline-flex h-7 items-center border border-[var(--border-strong)] px-2.5 text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
         >
           View All
         </Link>

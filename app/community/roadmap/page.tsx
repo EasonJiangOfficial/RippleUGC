@@ -551,7 +551,7 @@ export default function RoadmapBuilderPage() {
             }}
             // Status is typographic in V2.1: an outlined control carrying a
             // mono micro-caps label in the status colour, never a filled pill.
-            className={`inline-flex h-9 items-center gap-2 border px-3 font-mono text-micro uppercase transition-colors duration-state ease-state ${
+            className={`inline-flex h-9 items-center gap-2 border px-3 text-control transition-colors duration-state ease-state ${
               roadmap?.published
                 ? "border-[var(--color-success)] text-[var(--color-success)]"
                 : "border-[var(--border-strong)] text-themed-muted hover:text-themed"
