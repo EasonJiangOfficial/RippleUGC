@@ -37,6 +37,14 @@ export { fmtCompact, fmtMoney } from "./format";
 export interface CreatorLeaderboardEntry {
   creatorId: string;
   name: string | null;
+  /**
+   * Avatar URL as the server payload carries it — kept ONLY so
+   * `CommunityLeaderboardEntry` (and the brand dashboard payload) stay
+   * structurally assignable. NO leaderboard view renders it: the owner asked
+   * for the per-name visuals to go, so identity on the cards AND the ranked
+   * rows is name + @handles, text only. Do not reintroduce an <img> here —
+   * `components/leaderboard/__tests__/no-name-visuals.test.tsx` guards it.
+   */
   image: string | null;
   totalViews: number;
   videoCount: number;

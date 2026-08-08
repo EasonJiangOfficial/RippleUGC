@@ -56,6 +56,7 @@ import { usePathname } from "next/navigation";
 import { ChevronDown, Building2, GraduationCap, LayoutDashboard } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { isTemporarilyHiddenTab } from "@/lib/community/hidden-tabs";
 
 type ProgramRelation = "MEMBER" | "OWNER" | "STAFF";
 
@@ -85,6 +86,12 @@ const PROGRAM_TABS: ProgramTab[] = [
 
 function visibleTabsFor(program: CreatorProgram): ProgramTab[] {
   return PROGRAM_TABS.filter((t) => {
+    // TEMPORARY owner-requested hide (2026-08-08) — the SAME one switch the
+    // member tab bar reads (lib/community/hidden-tabs.ts). Without this the
+    // sidebar would keep deep-linking `?tab=todos` / `?tab=weekly-goals` at a
+    // tab bar that no longer has those tabs (the link would just land on
+    // Members) — the entry has to disappear here too.
+    if (isTemporarilyHiddenTab(t.tab)) return false;
     if (t.tab === "roadmap") return program.roadmapEnabled;
     if (t.tab === "opportunities") return program.opportunitiesEnabled;
     return true;

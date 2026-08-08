@@ -11,7 +11,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const mocks = vi.hoisted(() => ({
   prisma: {
     user: { findUnique: vi.fn() },
-    campaign: { findFirst: vi.fn(), create: vi.fn() },
+    campaign: { findFirst: vi.fn(), create: vi.fn(), findMany: vi.fn() },
     brandMembership: { findMany: vi.fn() },
     connectedAccount: { findMany: vi.fn() },
     platformPost: { findMany: vi.fn() },
@@ -90,6 +90,8 @@ describe("GET /api/brand/creators", () => {
     mocks.prisma.payment.groupBy.mockResolvedValue([]);
     mocks.prisma.portfolio.findMany.mockResolvedValue([]);
     mocks.prisma.progressLogEntry.findMany.mockResolvedValue([]);
+    // Deal chips: THIS brand's own non-archived campaigns per member.
+    mocks.prisma.campaign.findMany.mockResolvedValue([]);
   });
 
   it("returns 401 for unauthenticated", async () => {
