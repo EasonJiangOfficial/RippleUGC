@@ -88,12 +88,26 @@ export interface DuplicateCheckResult {
   reason?: string;
 }
 
-// ─── Internal row shape ─────────────────────────────────────────────────────
+// ─── Internal row shapes ────────────────────────────────────────────────────
 
-interface EnrichedRow {
+/**
+ * One clustering-corpus row WITHOUT its 1536-dimension embedding.
+ *
+ * PERF CONTRACT (see the `discoverFormatCandidates` docblock): the vectors
+ * stay inside Postgres. The greedy walk runs over `CorpusRow`s and an
+ * adjacency list computed by pgvector; embeddings are hydrated into JS only
+ * for (a) the handful of ambiguity-band pairs that need an exact float64
+ * re-check and (b) the members of the clusters we actually return (centroid
+ * math). Pulling `embedding::text` for the whole corpus inflates the payload
+ * 3.2x and made the top-N sort spill ~350 MB of temp files per call.
+ *
+ * `transcript` is deliberately NOT selected either: it was only ever read by
+ * the single-video viral-velocity exception, which was removed, so it was
+ * ~2 MB/call of dead weight sitting inside the sort's memory footprint.
+ */
+interface CorpusRow {
   kind: VideoKind;
   id: string;
-  embedding: number[];
   viewCount: number;
   hook: string | null;
   nicheId: string;
@@ -103,14 +117,20 @@ interface EnrichedRow {
   /** Likes/comments — feed the viral-velocity engagement sanity gate. */
   likeCount: number;
   commentCount: number;
-  /**
-   * Spoken-script transcript — gates the single-video viral-format exception
-   * (a scripted talking-head can be a format; a skit with no/few words cannot).
-   */
-  transcript: string | null;
 }
 
+/** A `CorpusRow` whose embedding has been hydrated for centroid math. */
+interface EnrichedRow extends CorpusRow {
+  embedding: number[];
+}
+
+
 // ─── Helpers ────────────────────────────────────────────────────────────────
+
+/** Stable corpus key — ids are only unique WITHIN one of the two tables. */
+function keyOf(kind: VideoKind, id: string): string {
+  return `${kind}:${id}`;
+}
 
 /** Parse pgvector text format. Returns null on malformed input. */
 function parseVectorLiteral(text: string | null): number[] | null {
@@ -228,22 +248,118 @@ const MAX_DISCOVER_ROWS_CEILING = 10_000;
 const DEFAULT_DISCOVER_ROWS = 5_000;
 
 /**
+ * Tolerance band around `cosineThreshold` inside which Postgres' verdict is
+ * NOT trusted and the pair is re-scored in JavaScript.
+ *
+ * WHY: pgvector's `<=>` accumulates the dot product and both norms in float32
+ * (`VectorCosineSimilarity` in pgvector 0.8.0 declares `float similarity,
+ * norma, normb`), while `cosineSimilarity()` in niche-affinity.ts accumulates
+ * in float64. Both read the SAME stored float4 components — `embedding::text`
+ * round-trips a float4 exactly — so the ONLY difference is accumulation
+ * precision. Measured over 2,391 real production pairs the worst divergence
+ * was 8.9e-7 (p50 2.5e-7) and zero pairs flipped the >= 0.85 verdict; the
+ * strict worst case for fully sequential float32 accumulation of 1536 terms is
+ * n * u * sum|a_i*b_i| <= 1536 * 5.96e-8 * 1 ~= 9.2e-5. 1e-3 sits an order of
+ * magnitude above that bound and three above what production actually shows,
+ * so a pair Postgres reports OUTSIDE the band cannot disagree with JS.
+ *
+ * Pairs INSIDE the band are re-scored with the real float64 `cosineSimilarity`
+ * on hydrated vectors, which makes the neighbour predicate bit-identical to
+ * the pre-pgvector implementation rather than merely close.
+ */
+const PG_COSINE_EPSILON = 1e-3;
+
+/**
+ * `work_mem` for the neighbour-search transaction (SET LOCAL, so it reverts on
+ * commit and can never leak through the connection pooler).
+ *
+ * The pair query materialises the selected vectors into a tuplestore that the
+ * nested loop rescans; at the 5,000-row ceiling that is ~30 MB. Production
+ * `work_mem` is 2,184 kB, so without this the tuplestore spills to a temp file
+ * and then gets re-read once per outer row — the exact disk-IO pattern this
+ * whole change exists to delete.
+ */
+const NEIGHBOUR_SEARCH_WORK_MEM = "64MB";
+/** Interactive-transaction budget for the neighbour search (~35 s measured). */
+const NEIGHBOUR_SEARCH_TIMEOUT_MS = 300_000;
+/** How long to wait for a pooled connection before giving up. */
+const NEIGHBOUR_SEARCH_MAX_WAIT_MS = 20_000;
+/**
+ * Hard cap on returned neighbour pairs. Production returns ~24k at the default
+ * 0.85 threshold over 5,000 rows (0.2% of the 12.5M pairs examined). A caller
+ * that drops `cosineThreshold` far enough turns this into an O(n^2) result set,
+ * so we stop and throw rather than quietly returning a truncated adjacency
+ * list and publishing wrong formats.
+ */
+const MAX_NEIGHBOUR_PAIRS = 500_000;
+
+/** Selection-query row: everything the greedy walk needs EXCEPT the vector. */
+interface SelectionRow {
+  kind: VideoKind;
+  id: string;
+  viewCount: number;
+  hook: string | null;
+  nicheId: string;
+  creatorHandle: string;
+  postedAt: Date | null;
+  likeCount: number | null;
+  commentCount: number | null;
+}
+
+/** Pair-query row: one unordered neighbour pair and its pgvector similarity. */
+interface NeighbourPairRow {
+  aKind: VideoKind;
+  aId: string;
+  bKind: VideoKind;
+  bId: string;
+  sim: number;
+}
+
+/**
  * Greedy clustering across the enriched corpora. Algorithm:
  *
  *   1. Pull every enriched video (embedding IS NOT NULL) posted in the last
- *      `recencyDays` days from both TrendVideo and PublicCreatorVideo. The
- *      PublicCreatorVideo niche comes from creator.popularNicheId so videos
- *      from non-popular creators are dropped.
- *   2. Sort by viewCount DESC. The most-viewed video becomes the next seed.
- *   3. For each seed, find every other row within cosine distance
- *      (1 - cosineThreshold) using pgvector's <=> operator. The members + the
- *      seed form a candidate.
+ *      `recencyDays` days from both TrendVideo and PublicCreatorVideo, WITHOUT
+ *      its embedding. The PublicCreatorVideo niche comes from
+ *      creator.popularNicheId so videos from non-popular creators are dropped.
+ *   2. Sort by viewCount DESC (ties broken by id then kind so the corpus is
+ *      reproducible). The most-viewed video becomes the next seed.
+ *   3. Ask POSTGRES for every pair within cosine distance
+ *      (1 - cosineThreshold) using pgvector's `<=>` operator — one self-join
+ *      over the selected rows, evaluated inside the database. This is an
+ *      EXACT scan, not an ivfflat/ANN probe: every pair is scored.
  *   4. Skip clusters smaller than minClusterSize OR clusters where every
  *      member shares the same creatorHandle (single-creator series).
  *   5. Compute centroid, pick current + experimental niches, mark all
  *      members assigned, repeat.
  *
  * Returns the top `maxCandidates` clusters by member count.
+ *
+ * ── Why the neighbour search moved into Postgres (2026-08 disk-IO fix) ──────
+ * The previous shape materialised the WHOLE corpus in JS — `embedding::text`
+ * for every row — specifically to avoid re-querying per seed. That worked, but
+ * `vector::text` inflates a 6 KB vector to ~20 KB, so the `ORDER BY viewCount
+ * DESC LIMIT 5000` had to sort 15k rows carrying ~35 KB each: measured at 37 GB
+ * of temp files across 106 calls (~350 MB/call, 15.5 s mean) and ~175 MB
+ * shipped to Node per call. pg_stat_database showed 1.5 TB of temp bytes on a
+ * 409 MB database and Supabase started alerting on the disk-IO budget.
+ *
+ * The greedy-walk SEMANTICS are unchanged — we still materialise the corpus
+ * once and never re-query per seed. What changed is WHERE the O(n^2) cosine
+ * comparison happens: one self-join inside Postgres returns only the ~24k pairs
+ * that clear the threshold instead of shipping 5,000 vectors to compute them in
+ * JavaScript. Temp-file usage for this statement drops to ZERO (verified with
+ * EXPLAIN (ANALYZE, BUFFERS) against production), and vector egress drops from
+ * ~175 MB to a few MB of ambiguity-band + cluster-member hydration.
+ *
+ * Exactness: see `PG_COSINE_EPSILON`. Pairs Postgres scores outside the
+ * tolerance band are trusted; pairs inside it are re-scored with the same
+ * float64 `cosineSimilarity` the old implementation used, so cluster
+ * membership is identical, not approximate.
+ *
+ * One deliberate behaviour change: the corpus ORDER BY now breaks viewCount
+ * ties by (id, kind). It used to be unspecified, which meant two runs over the
+ * same data could pick different seeds and produce different clusters.
  */
 export async function discoverFormatCandidates(
   opts: DiscoverOptions = {},
@@ -263,74 +379,28 @@ export async function discoverFormatCandidates(
   );
   const since = new Date(Date.now() - recencyDays * 24 * 60 * 60 * 1000);
 
-  // Pull every enriched row from both corpora. The view is materialised once
-  // in JS so we can do the greedy walk without re-querying for each seed.
-  type Row = {
-    kind: VideoKind;
-    id: string;
-    embedding: string;
-    viewCount: number;
-    hook: string | null;
-    nicheId: string;
-    creatorHandle: string;
-    postedAt: Date | null;
-    likeCount: number | null;
-    commentCount: number | null;
-    transcript: string | null;
-  };
+  const { selection, pairs } = await loadCorpusAndNeighbourPairs(
+    since,
+    maxRows,
+    cosineThreshold,
+  );
 
-  const rows = await prisma.$queryRaw<Row[]>(Prisma.sql`
-    SELECT * FROM (
-      SELECT
-        'TREND_VIDEO'::text AS "kind",
-        tv."id" AS "id",
-        tv."embedding"::text AS "embedding",
-        tv."viewCount" AS "viewCount",
-        tv."hook" AS "hook",
-        tv."nicheId" AS "nicheId",
-        tv."creatorHandle" AS "creatorHandle",
-        tv."postedAt" AS "postedAt",
-        tv."likeCount" AS "likeCount",
-        tv."commentCount" AS "commentCount",
-        tv."transcript" AS "transcript"
-      FROM "TrendVideo" tv
-      WHERE tv."embedding" IS NOT NULL
-        AND tv."postedAt" >= ${since}
+  if (pairs.length > MAX_NEIGHBOUR_PAIRS) {
+    throw new Error(
+      `[format-discovery] neighbour search returned ${pairs.length} pairs (cap ${MAX_NEIGHBOUR_PAIRS}) at cosineThreshold=${cosineThreshold} — refusing to cluster on a truncated adjacency list`,
+    );
+  }
 
-      UNION ALL
-
-      SELECT
-        'PUBLIC_CREATOR_VIDEO'::text AS "kind",
-        pcv."id" AS "id",
-        pcv."embedding"::text AS "embedding",
-        pcv."viewCount" AS "viewCount",
-        pcv."hook" AS "hook",
-        pc."popularNicheId" AS "nicheId",
-        pc."username" AS "creatorHandle",
-        pcv."postedAt" AS "postedAt",
-        pcv."likeCount" AS "likeCount",
-        pcv."commentCount" AS "commentCount",
-        pcv."transcript" AS "transcript"
-      FROM "PublicCreatorVideo" pcv
-      JOIN "PublicCreator" pc ON pc."id" = pcv."creatorId"
-      WHERE pcv."embedding" IS NOT NULL
-        AND pc."popularNicheId" IS NOT NULL
-        AND pcv."postedAt" >= ${since}
-    ) AS combined
-    ORDER BY "viewCount" DESC
-    LIMIT ${maxRows}
-  `);
-
-  // Hydrate into typed rows; drop malformed embeddings.
-  const all: EnrichedRow[] = [];
-  for (const r of rows) {
-    const embedding = parseVectorLiteral(r.embedding);
-    if (!embedding) continue;
+  // Hydrate into typed rows. Order is the SQL order (viewCount DESC, id, kind),
+  // which is the seed order the greedy walk depends on.
+  const all: CorpusRow[] = [];
+  const indexByKey = new Map<string, number>();
+  for (const r of selection) {
     if (!r.nicheId) continue;
+    indexByKey.set(keyOf(r.kind, r.id), all.length);
     all.push({
       kind: r.kind,
       id: r.id,
-      embedding,
       viewCount: r.viewCount,
       hook: r.hook,
       nicheId: r.nicheId,
@@ -338,28 +408,85 @@ export async function discoverFormatCandidates(
       postedAt: r.postedAt ?? null,
       likeCount: r.likeCount ?? 0,
       commentCount: r.commentCount ?? 0,
-      transcript: r.transcript ?? null,
     });
   }
 
-  // Index by `kind:id` so we can mark used rows in O(1).
-  const used = new Set<string>();
-  const keyOf = (kind: VideoKind, id: string) => `${kind}:${id}`;
+  // ── Adjacency list from the pgvector pair set ──────────────────────────────
+  // Trusted band: |pgSim - jsSim| <= PG_COSINE_EPSILON, so anything at or above
+  // (threshold + eps) is a JS-similar pair and anything Postgres did not return
+  // is below (threshold - eps) and therefore JS-dissimilar. Everything between
+  // is re-scored exactly.
+  const neighbours = new Map<number, number[]>();
+  const push = (from: number, to: number) => {
+    const list = neighbours.get(from);
+    if (list) list.push(to);
+    else neighbours.set(from, [to]);
+  };
+  const link = (a: number, b: number) => {
+    push(a, b);
+    push(b, a);
+  };
+  const trustedFloor = cosineThreshold + PG_COSINE_EPSILON;
+  const ambiguousFloor = cosineThreshold - PG_COSINE_EPSILON;
+  const ambiguousPairs: Array<[number, number]> = [];
 
-  const candidates: ClusterCandidate[] = [];
+  for (const p of pairs) {
+    const a = indexByKey.get(keyOf(p.aKind, p.aId));
+    const b = indexByKey.get(keyOf(p.bKind, p.bId));
+    if (a === undefined || b === undefined || a === b) continue;
+    const sim = Number(p.sim);
+    // A zero-magnitude vector makes `<=>` return NaN, which Postgres sorts
+    // ABOVE every number so the WHERE already excluded it; JS scores the same
+    // pair 0. Skipping keeps the two in agreement.
+    if (!Number.isFinite(sim)) continue;
+    if (sim >= trustedFloor) link(a, b);
+    else if (sim >= ambiguousFloor) ambiguousPairs.push([a, b]);
+  }
 
-  for (const seed of all) {
-    if (used.has(keyOf(seed.kind, seed.id))) continue;
-
-    // Find every unused row within cosineThreshold of the seed.
-    const members: EnrichedRow[] = [seed];
-    for (const candidateMember of all) {
-      if (candidateMember === seed) continue;
-      if (used.has(keyOf(candidateMember.kind, candidateMember.id))) continue;
-      const sim = cosineSimilarity(seed.embedding, candidateMember.embedding);
-      if (sim >= cosineThreshold) {
-        members.push(candidateMember);
+  if (ambiguousPairs.length > 0) {
+    const endpoints = new Set<number>();
+    for (const [a, b] of ambiguousPairs) {
+      endpoints.add(a);
+      endpoints.add(b);
+    }
+    const vectors = await loadEmbeddings(
+      [...endpoints].map((i) => all[i]),
+    );
+    let promoted = 0;
+    for (const [a, b] of ambiguousPairs) {
+      const va = vectors.get(keyOf(all[a].kind, all[a].id));
+      const vb = vectors.get(keyOf(all[b].kind, all[b].id));
+      if (!va || !vb) continue;
+      if (cosineSimilarity(va, vb) >= cosineThreshold) {
+        link(a, b);
+        promoted++;
       }
+    }
+    console.log(
+      `[format-discovery] re-scored ${ambiguousPairs.length} ambiguity-band pairs in float64 (${endpoints.size} vectors hydrated, ${promoted} kept)`,
+    );
+  }
+
+  // Neighbour lists arrive in pair-query order; the old implementation walked
+  // `all` top-down, so a cluster's members are ordered by corpus rank. Member
+  // order is load-bearing (centroid summation order, niche-distribution tie
+  // breaks, topHooks/topVideos stable sorts), so restore it explicitly.
+  for (const list of neighbours.values()) list.sort((x, y) => x - y);
+
+  // ── Greedy walk — identical control flow to the pre-pgvector version ───────
+  const used = new Set<number>();
+  const clusters: number[][] = [];
+
+  for (let seed = 0; seed < all.length; seed++) {
+    if (used.has(seed)) continue;
+
+    // Every row ranked above the seed is already `used` (it either seeded a
+    // cluster, was absorbed by one, or was burned as an undersized seed), so
+    // pushing the seed first keeps `members` in ascending corpus-rank order.
+    const members: number[] = [seed];
+    for (const n of neighbours.get(seed) ?? []) {
+      if (used.has(n)) continue;
+      members.push(n);
     }
 
     if (members.length < minClusterSize) {
@@ -368,27 +495,235 @@ export async function discoverFormatCandidates(
       // exception was removed: a lone trending video is no longer promoted as a
       // format, no matter how many views it has.) Mark the seed used to bound
       // the walk; an undersized neighbourhood won't grow by switching seeds.
-      used.add(keyOf(seed.kind, seed.id));
+      used.add(seed);
       continue;
     }
 
     // Single-creator filter — a tight cluster from one creator is a series,
     // not a format. Require 2+ DISTINCT creators replicating it.
-    const uniqueCreators = new Set(members.map((m) => m.creatorHandle));
+    const uniqueCreators = new Set(members.map((m) => all[m].creatorHandle));
     if (uniqueCreators.size <= 1) {
-      for (const m of members) used.add(keyOf(m.kind, m.id));
+      for (const m of members) used.add(m);
       continue;
     }
 
-    candidates.push(await buildCandidate(members, false));
-    for (const m of members) used.add(keyOf(m.kind, m.id));
+    clusters.push(members);
+    for (const m of members) used.add(m);
   }
 
   // Selection under the maxCandidates cap: biggest (most-replicated) clusters
   // first. Every candidate is a real multi-video, multi-creator cluster now.
-  return candidates
-    .sort((a, b) => b.videoRefs.length - a.videoRefs.length)
+  // Array.prototype.sort is stable, so equal-sized clusters keep discovery
+  // order exactly as they did when the sort ran over built candidates. Slicing
+  // BEFORE buildCandidate() means we hydrate vectors (and call
+  // pickExperimentalNiches) only for clusters that actually survive the cap.
+  const surviving = clusters
+    .slice()
+    .sort((a, b) => b.length - a.length)
     .slice(0, maxCandidates);
+
+  const memberVectors = await loadEmbeddings(
+    surviving.flat().map((i) => all[i]),
+  );
+
+  const candidates: ClusterCandidate[] = [];
+  for (const members of surviving) {
+    const enriched: EnrichedRow[] = [];
+    for (const i of members) {
+      const embedding = memberVectors.get(keyOf(all[i].kind, all[i].id));
+      if (!embedding) break;
+      enriched.push({ ...all[i], embedding });
+    }
+    if (enriched.length !== members.length) {
+      // Unreachable by construction: the corpus query already filters
+      // `embedding IS NOT NULL` and the column is `vector(1536)`, so the
+      // literal always parses. If it ever happens, drop the whole cluster
+      // rather than publish a format built from a partial one.
+      console.warn(
+        `[format-discovery] dropped cluster of ${members.length} — ${members.length - enriched.length} member embedding(s) failed to hydrate`,
+      );
+      continue;
+    }
+    candidates.push(await buildCandidate(enriched, false));
+  }
+
+  return candidates;
+}
+
+/**
+ * Load the clustering corpus AND its neighbour pairs from ONE snapshot.
+ *
+ * Both statements re-derive the same `ORDER BY viewCount DESC, id, kind LIMIT
+ * maxRows` selection. Running them in a REPEATABLE READ transaction makes that
+ * provably the same row set (a row enriched between two READ COMMITTED
+ * statements would otherwise shift the corpus under the pair query). `work_mem`
+ * is raised via `set_config(..., is_local => true)` so it reverts at commit and
+ * cannot leak to another session through the pooler.
+ */
+async function loadCorpusAndNeighbourPairs(
+  since: Date,
+  maxRows: number,
+  cosineThreshold: number,
+): Promise<{ selection: SelectionRow[]; pairs: NeighbourPairRow[] }> {
+  // pgvector's `<=>` is cosine DISTANCE; widen by the tolerance band so the
+  // result is a strict superset of the JS-similar pairs.
+  const maxDistance = 1 - cosineThreshold + PG_COSINE_EPSILON;
+  const dims = Prisma.raw(String(EMBEDDING_DIMENSIONS));
+
+  return prisma.$transaction(
+    async (tx) => {
+      await tx.$queryRaw(
+        Prisma.sql`SELECT set_config('work_mem', ${NEIGHBOUR_SEARCH_WORK_MEM}, true)`,
+      );
+
+      // NOTE: no "embedding" and no "transcript" here — that is the entire
+      // point of this shape. The sort input is ~150 bytes/row instead of
+      // ~35 KB/row, which is what stopped the top-N sort from spilling.
+      const selection = await tx.$queryRaw<SelectionRow[]>(Prisma.sql`
+        SELECT * FROM (
+          SELECT
+            'TREND_VIDEO'::text AS "kind",
+            tv."id" AS "id",
+            tv."viewCount" AS "viewCount",
+            tv."hook" AS "hook",
+            tv."nicheId" AS "nicheId",
+            tv."creatorHandle" AS "creatorHandle",
+            tv."postedAt" AS "postedAt",
+            tv."likeCount" AS "likeCount",
+            tv."commentCount" AS "commentCount"
+          FROM "TrendVideo" tv
+          WHERE tv."embedding" IS NOT NULL
+            AND tv."postedAt" >= ${since}
+
+          UNION ALL
+
+          SELECT
+            'PUBLIC_CREATOR_VIDEO'::text,
+            pcv."id",
+            pcv."viewCount",
+            pcv."hook",
+            pc."popularNicheId",
+            pc."username",
+            pcv."postedAt",
+            pcv."likeCount",
+            pcv."commentCount"
+          FROM "PublicCreatorVideo" pcv
+          JOIN "PublicCreator" pc ON pc."id" = pcv."creatorId"
+          WHERE pcv."embedding" IS NOT NULL
+            AND pc."popularNicheId" IS NOT NULL
+            AND pcv."postedAt" >= ${since}
+        ) AS combined
+        ORDER BY "viewCount" DESC, "id" ASC, "kind" ASC
+        LIMIT ${maxRows}
+      `);
+
+      // The self-join below is the whole neighbour search.
+      //   * `sel` repeats the selection's ORDER BY/LIMIT and numbers the rows;
+      //     `a.rn < b.rn` scores each unordered pair exactly once with an int
+      //     compare instead of a record compare.
+      //   * `subvector(embedding, 1, 1536)` is a value-identical copy of the
+      //     column (verified: 0 rows where `subvector(...) <> embedding`) whose
+      //     only job is to force detoasting ONCE per row. Without it the inner
+      //     rescan detoasts both vectors per pair — measured 4.56M buffer hits
+      //     and 10.9 s at n=1200, versus 12.7k hits and 1.8 s with it.
+      //   * ids (not `rn`) come back so the JS side can never be corrupted by a
+      //     positional mismatch between the two statements.
+      const pairs = await tx.$queryRaw<NeighbourPairRow[]>(Prisma.sql`
+        WITH sel AS MATERIALIZED (
+          SELECT
+            row_number() OVER (ORDER BY c."viewCount" DESC, c."id" ASC, c."kind" ASC)::int AS rn,
+            c."kind", c."id"
+          FROM (
+            SELECT 'TREND_VIDEO'::text AS "kind", tv."id" AS "id", tv."viewCount" AS "viewCount"
+            FROM "TrendVideo" tv
+            WHERE tv."embedding" IS NOT NULL
+              AND tv."postedAt" >= ${since}
+            UNION ALL
+            SELECT 'PUBLIC_CREATOR_VIDEO'::text, pcv."id", pcv."viewCount"
+            FROM "PublicCreatorVideo" pcv
+            JOIN "PublicCreator" pc ON pc."id" = pcv."creatorId"
+            WHERE pcv."embedding" IS NOT NULL
+              AND pc."popularNicheId" IS NOT NULL
+              AND pcv."postedAt" >= ${since}
+          ) c
+          ORDER BY c."viewCount" DESC, c."id" ASC, c."kind" ASC
+          LIMIT ${maxRows}
+        ), v AS MATERIALIZED (
+          SELECT s.rn, s."kind", s."id", subvector(tv."embedding", 1, ${dims}) AS embedding
+          FROM sel s
+          JOIN "TrendVideo" tv ON tv."id" = s."id"
+          WHERE s."kind" = 'TREND_VIDEO'
+          UNION ALL
+          SELECT s.rn, s."kind", s."id", subvector(pcv."embedding", 1, ${dims})
+          FROM sel s
+          JOIN "PublicCreatorVideo" pcv ON pcv."id" = s."id"
+          WHERE s."kind" = 'PUBLIC_CREATOR_VIDEO'
+        )
+        SELECT
+          a."kind" AS "aKind", a."id" AS "aId",
+          b."kind" AS "bKind", b."id" AS "bId",
+          (1 - (a.embedding <=> b.embedding))::float8 AS "sim"
+        FROM v a
+        JOIN v b ON a.rn < b.rn
+        WHERE (a.embedding <=> b.embedding) <= ${maxDistance}
+        LIMIT ${MAX_NEIGHBOUR_PAIRS + 1}
+      `);
+
+      return { selection, pairs };
+    },
+    {
+      timeout: NEIGHBOUR_SEARCH_TIMEOUT_MS,
+      maxWait: NEIGHBOUR_SEARCH_MAX_WAIT_MS,
+      isolationLevel: "RepeatableRead",
+    },
+  );
+}
+
+/**
+ * Hydrate `embedding::text` for a bounded, explicit list of rows — the only
+ * place vectors are allowed to cross into JavaScript. Primary-key lookups, so
+ * there is no sort and nothing to spill.
+ */
+async function loadEmbeddings(
+  rows: Array<{ kind: VideoKind; id: string }>,
+): Promise<Map<string, number[]>> {
+  const out = new Map<string, number[]>();
+  const trendIds = [
+    ...new Set(rows.filter((r) => r.kind === "TREND_VIDEO").map((r) => r.id)),
+  ];
+  const pcvIds = [
+    ...new Set(
+      rows.filter((r) => r.kind === "PUBLIC_CREATOR_VIDEO").map((r) => r.id),
+    ),
+  ];
+
+  type Row = { id: string; embedding: string | null };
+  const [trendRows, pcvRows] = await Promise.all([
+    trendIds.length > 0
+      ? prisma.$queryRaw<Row[]>(Prisma.sql`
+          SELECT "id", "embedding"::text AS "embedding"
+          FROM "TrendVideo"
+          WHERE "id" IN (${Prisma.join(trendIds)})
+        `)
+      : Promise.resolve([] as Row[]),
+    pcvIds.length > 0
+      ? prisma.$queryRaw<Row[]>(Prisma.sql`
+          SELECT "id", "embedding"::text AS "embedding"
+          FROM "PublicCreatorVideo"
+          WHERE "id" IN (${Prisma.join(pcvIds)})
+        `)
+      : Promise.resolve([] as Row[]),
+  ]);
+
+  for (const r of trendRows) {
+    const parsed = parseVectorLiteral(r.embedding);
+    if (parsed) out.set(keyOf("TREND_VIDEO", r.id), parsed);
+  }
+  for (const r of pcvRows) {
+    const parsed = parseVectorLiteral(r.embedding);
+    if (parsed) out.set(keyOf("PUBLIC_CREATOR_VIDEO", r.id), parsed);
+  }
+  return out;
 }
 
 /**
