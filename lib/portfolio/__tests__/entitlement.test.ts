@@ -1,76 +1,100 @@
-import { describe, it, expect } from "vitest";
-import { isFreePortfolioPlan } from "@/lib/portfolio/entitlement";
+/**
+ * Who gets the creator portfolio free? EVERYONE, since 2026-08-08.
+ *
+ * ⚠️ THIS FILE IS AN INVERSION, NOT A REWRITE-FOR-CONVENIENCE. It previously
+ * pinned the opposite contract — "PAYING MAX (real Stripe sub) is entitled",
+ * "MAX TRIAL is NOT entitled — pays $50 or uses a coupon", "PRO (even paying)
+ * is NOT entitled — portfolio-free is a MAX perk", "FREE is NOT entitled" —
+ * and a long note explaining that spec Q17 §3 was deliberately left OPEN
+ * because widening the waiver was real money. The owner closed it:
+ *
+ *   "For the free portfolio just include that in the plans. It shouldn't cost
+ *    anything. Remove the $50 or payment thing."
+ *
+ * Each of those assertions is kept here, flipped, so the old policy cannot come
+ * back by accident. Re-gating on MAX, on a real Stripe subscription, or on the
+ * ULTRA operator sentinel now fails HERE, loudly.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { isFreePortfolioPlan, isPortfolioFreeForEmail, isPortfolioFreeForId } from "@/lib/portfolio/entitlement";
 import { planTierFromDb } from "@/lib/plan-tiers";
+import { PLAN_TIERS } from "@/lib/plan-tiers";
+
+const portfolioFindUniqueMock = vi.fn();
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    portfolio: {
+      findUnique: (args: unknown) => portfolioFindUniqueMock(args),
+    },
+  },
+}));
 
 const REAL_SUB = "sub_123abc";
 
-describe("isFreePortfolioPlan — who gets the portfolio free", () => {
-  it("PAYING MAX (real Stripe sub) is entitled", () => {
+describe("isFreePortfolioPlan — every tier is entitled", () => {
+  it("has tiers to check (precondition — this cannot pass vacuously)", () => {
+    expect(PLAN_TIERS.length).toBeGreaterThan(3);
+  });
+
+  it.each(PLAN_TIERS)(
+    "%s is entitled with NO subscription (was: only paying MAX)",
+    (plan) => {
+      expect(
+        isFreePortfolioPlan({
+          plan,
+          stripeSubscriptionId: null,
+          adminRole: "USER",
+        }),
+      ).toBe(true);
+    },
+  );
+
+  it.each(PLAN_TIERS)("%s is entitled WITH a real subscription too", (plan) => {
     expect(
-      isFreePortfolioPlan({ plan: "MAX", stripeSubscriptionId: REAL_SUB, adminRole: "USER" }),
+      isFreePortfolioPlan({
+        plan,
+        stripeSubscriptionId: REAL_SUB,
+        adminRole: "USER",
+      }),
     ).toBe(true);
   });
 
-  it("MAX TRIAL (no real sub) is NOT entitled — pays $50 or uses a coupon", () => {
-    // Registration grants an immediate MAX trial; without a real sub the
-    // trialing user must go through the $50 keep checkout (coupon-eligible).
+  it("FREE and LITE are entitled — the two the old policy explicitly refused", () => {
     expect(
-      isFreePortfolioPlan({ plan: "MAX", stripeSubscriptionId: null, adminRole: "USER" }),
-    ).toBe(false);
-    // A non-"sub_" placeholder (e.g. a stale/cancelled marker) is not paying.
+      isFreePortfolioPlan({
+        plan: "FREE",
+        stripeSubscriptionId: null,
+        adminRole: "USER",
+      }),
+    ).toBe(true);
     expect(
-      isFreePortfolioPlan({ plan: "MAX", stripeSubscriptionId: "trialing", adminRole: "USER" }),
-    ).toBe(false);
-  });
-
-  it("ADMIN plan is entitled (internal comp tier)", () => {
-    expect(
-      isFreePortfolioPlan({ plan: "ADMIN", stripeSubscriptionId: null, adminRole: "USER" }),
+      isFreePortfolioPlan({
+        plan: "LITE",
+        stripeSubscriptionId: REAL_SUB,
+        adminRole: "USER",
+      }),
     ).toBe(true);
   });
 
-  it("ADMIN role is entitled regardless of plan/sub", () => {
+  it("a MAX TRIAL (no real sub, and the 'trialing' placeholder) is entitled", () => {
+    // The whole point of the old rule was to make a trialing MAX pay $50.
     expect(
-      isFreePortfolioPlan({ plan: "FREE", stripeSubscriptionId: null, adminRole: "ADMIN" }),
+      isFreePortfolioPlan({
+        plan: "MAX",
+        stripeSubscriptionId: null,
+        adminRole: "USER",
+      }),
     ).toBe(true);
     expect(
-      isFreePortfolioPlan({ plan: "PRO", stripeSubscriptionId: null, adminRole: "ADMIN" }),
+      isFreePortfolioPlan({
+        plan: "MAX",
+        stripeSubscriptionId: "trialing",
+        adminRole: "USER",
+      }),
     ).toBe(true);
   });
 
-  it("FREE is NOT entitled — normal $50 flow", () => {
-    expect(
-      isFreePortfolioPlan({ plan: "FREE", stripeSubscriptionId: null, adminRole: "USER" }),
-    ).toBe(false);
-  });
-
-  it("PRO (even paying) is NOT entitled — portfolio-free is a MAX perk", () => {
-    expect(
-      isFreePortfolioPlan({ plan: "PRO", stripeSubscriptionId: REAL_SUB, adminRole: "USER" }),
-    ).toBe(false);
-  });
-
-  /**
-   * ⚠️ SPEC Q17 §3 IS DELIBERATELY UNRESOLVED, AND THIS PINS THE INTERIM POLICY.
-   *
-   * An `if (owner.plan === "ULTRA") return true;` branch used to sit at the top
-   * of `isFreePortfolioPlan`: the tier was operator-granted, usually carried the
-   * `admin-override` sentinel instead of a `sub_…` id, and got a ~$50 portfolio
-   * free. Q17 deleted the tier and says its entitlements land in PRO and MAX —
-   * but it flags THIS one as OPEN, because extending the waiver to PRO+MAX would
-   * hand free portfolios to the 83 non-subscribed MAX rows. The waiver is
-   * therefore NOT re-granted anywhere.
-   *
-   * `PortfolioOwnerPlan.plan` is the NARROWED `PlanTier`, so a residual ULTRA
-   * byte cannot even reach this function as "ULTRA" — it arrives as MAX via
-   * `planTierFromDb`, and the migration's step-1 sentinel (`admin-override`) is
-   * not a real Stripe subscription. So the re-homed row lands on "MAX without a
-   * real sub", which is exactly the case the policy already refuses.
-   *
-   * That is the whole waiver decision, expressed as behaviour: re-adding the
-   * grant — for the sentinel, or for PRO/MAX generally — fails here.
-   */
-  it("a re-homed ULTRA row (MAX + operator sentinel) is NOT entitled — the waiver was not re-granted", () => {
+  it("a re-homed ULTRA row (MAX + operator sentinel) is entitled", () => {
     expect(planTierFromDb("ULTRA")).toBe("MAX");
     expect(
       isFreePortfolioPlan({
@@ -78,29 +102,64 @@ describe("isFreePortfolioPlan — who gets the portfolio free", () => {
         stripeSubscriptionId: "admin-override",
         adminRole: "USER",
       }),
-    ).toBe(false);
-    // Nor with no subscription at all (an ULTRA row the migration has not run
-    // against yet, narrowed on read).
-    expect(
-      isFreePortfolioPlan({
-        plan: planTierFromDb("ULTRA"),
-        stripeSubscriptionId: null,
-        adminRole: "USER",
-      }),
-    ).toBe(false);
-    // …and the waiver was not widened to PRO either, sentinel or not.
-    expect(
-      isFreePortfolioPlan({
-        plan: "PRO",
-        stripeSubscriptionId: "admin-override",
-        adminRole: "USER",
-      }),
-    ).toBe(false);
+    ).toBe(true);
   });
 
-  it("REVIEWER role does not grant entitlement on its own", () => {
-    expect(
-      isFreePortfolioPlan({ plan: "FREE", stripeSubscriptionId: null, adminRole: "REVIEWER" }),
-    ).toBe(false);
+  it("role is irrelevant — ADMIN, REVIEWER and plain USER all get it", () => {
+    for (const adminRole of ["ADMIN", "REVIEWER", "USER"]) {
+      expect(
+        isFreePortfolioPlan({
+          plan: "FREE",
+          stripeSubscriptionId: null,
+          adminRole,
+        }),
+      ).toBe(true);
+    }
+  });
+
+  it("answers true with no owner at all (a logged-out, account-less creator)", () => {
+    // The Portfolio Maker is a no-login funnel. "No Ripple account" must not be
+    // the one cohort that still has to pay.
+    expect(isFreePortfolioPlan()).toBe(true);
+  });
+});
+
+describe("isPortfolioFreeForEmail — free regardless of who (or whether) the owner is", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("is true for an email with no matching User row", async () => {
+    await expect(isPortfolioFreeForEmail("nobody@example.com")).resolves.toBe(
+      true,
+    );
+  });
+
+  it("is true for no email at all", async () => {
+    await expect(isPortfolioFreeForEmail()).resolves.toBe(true);
+  });
+
+  it("reads no User row to decide — there is no plan gate left to consult", async () => {
+    // The old implementation ran prisma.user.findMany and answered from the
+    // rows. If a plan lookup ever comes back, this is where it shows up.
+    const src = isPortfolioFreeForEmail.toString();
+    expect(src).not.toMatch(/prisma/);
+    expect(src).not.toMatch(/findMany|findFirst/);
+  });
+});
+
+describe("isPortfolioFreeForId — an existence precondition, not a plan gate", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("is true for any portfolio that exists", async () => {
+    portfolioFindUniqueMock.mockResolvedValue({ id: "pf_1" });
+    await expect(isPortfolioFreeForId("pf_1")).resolves.toBe(true);
+  });
+
+  it("is false for a portfolio that does not exist (the caller updates by id)", async () => {
+    portfolioFindUniqueMock.mockResolvedValue(null);
+    await expect(isPortfolioFreeForId("pf_gone")).resolves.toBe(false);
   });
 });

@@ -1,5 +1,11 @@
 /**
- * Tests for the portfolio-payment branch of POST /api/stripe/webhook.
+ * Tests for the LEGACY portfolio-payment branch of POST /api/stripe/webhook.
+ *
+ * The creator portfolio has been FREE on every plan since 2026-08-08 and
+ * nothing in the tree opens a portfolio Checkout session any more, so this
+ * branch only ever sees an in-flight / replayed session created before the
+ * charge was removed. It is retained — and tested — precisely so a real payment
+ * that lands late is RECONCILED against its row rather than orphaned.
  *
  * Covers the LIVE_TRIAL → PAID flip via `checkout.session.completed` for
  * `mode: "payment"` + `metadata.kind = "portfolio"`. Verifies:
@@ -15,8 +21,17 @@
  *
  * Side-effect modules are mocked so we never touch the real DB, Stripe, or Bull.
  */
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+
+/** Strip // line comments and block comments before matching source. */
+function stripComments(src: string): string {
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:])\/\/[^\n]*/g, "$1");
+}
 
 // ── Mock stripe ────────────────────────────────────────────────────────────
 const mockConstructEvent = vi.fn();
@@ -126,10 +141,10 @@ describe("POST /api/stripe/webhook — portfolio payment branch", () => {
     mockPlanForPriceId.mockReturnValue("PRO");
     stripeEventUpsertMock.mockResolvedValue({ id: "ledger_1", succeeded: false });
     stripeEventUpdateMock.mockResolvedValue({});
-    // The portfolio-payment branch now consults plan entitlement
-    // (isPortfolioFreeForEmail → prisma.user.findMany). Default to "no matching
-    // user" so the owner is NOT entitled and the normal markPaid path runs;
-    // entitlement-specific cases override this.
+    // The portfolio-payment branch USED to consult plan entitlement
+    // (isPortfolioFreeForEmail → prisma.user.findMany) and auto-refund an
+    // entitled owner. That branch is gone (see the guards at the bottom of this
+    // file), so this mock is now only here for the subscription cases below.
     userFindManyMock.mockResolvedValue([]);
   });
 
@@ -294,5 +309,69 @@ describe("POST /api/stripe/webhook — portfolio payment branch", () => {
     const res = await POST(makeReq("{}", "sig"));
     expect(res.status).toBe(200);
     expect(markPaidMock).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * ── THE AUTO-REFUND BRANCH IS GONE, AND MUST STAY GONE ─────────────────────
+ *
+ * `handlePortfolioPayment` used to refund any charge whose owner was entitled
+ * to a free portfolio, then grant the site with `paidAt` left null. Now that
+ * EVERY owner is entitled, re-adding that branch would:
+ *
+ *   1. refund 100% of portfolio charges automatically — an owner decision, not
+ *      a code one (the owner explicitly asked us NOT to auto-refund), and
+ *   2. leave a genuinely-paid row with `paidAt: null`, which is the exact state
+ *      `alertPlatformChargeReversal` reads to SUPPRESS a reversal alert — so a
+ *      later real chargeback on that row would go unnoticed.
+ *
+ * These guards pin both halves. Comments are stripped first: the route file
+ * necessarily still *describes* the removed refund in prose.
+ */
+describe("the webhook never auto-refunds a portfolio charge", () => {
+  const routeSrc = stripComments(
+    readFileSync(
+      path.join(__dirname, "..", "..", "app/api/stripe/webhook/route.ts"),
+      "utf8",
+    ),
+  );
+
+  it("reads the webhook route source (precondition)", () => {
+    expect(routeSrc.length).toBeGreaterThan(5000);
+    expect(routeSrc).toContain("handlePortfolioPayment");
+  });
+
+  it("issues no refund anywhere in the webhook", () => {
+    expect(routeSrc).not.toMatch(/refunds\s*\.\s*create/);
+  });
+
+  it("no longer consults portfolio plan entitlement to decide what to do with money", () => {
+    expect(routeSrc).not.toContain("isPortfolioFreeForEmail");
+    expect(routeSrc).not.toContain("markPortfolioPaidFree");
+  });
+
+  it("a legacy paid session is RECONCILED (paidAt + PI recorded), not refunded", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_pf_legacy",
+      type: "checkout.session.completed",
+      data: { object: makePortfolioSession({ id: "cs_legacy" }) },
+    });
+    portfolioFindUniqueMock.mockResolvedValue({
+      id: "pf_123",
+      stripeCheckoutSessionId: "cs_legacy",
+      email: "paid-customer@example.com",
+    });
+    markPaidMock.mockResolvedValue({ updated: true, wasTakenDown: false });
+
+    const res = await POST(makeReq("{}", "sig"));
+    expect(res.status).toBe(200);
+    // markPaid — NOT a free grant — so the row keeps its audit trail and a
+    // previously-paid account ends up in exactly the same permanent state as a
+    // brand-new free one, with the payment still traceable.
+    expect(markPaidMock).toHaveBeenCalledWith({
+      portfolioId: "pf_123",
+      stripeCheckoutSessionId: "cs_legacy",
+      stripePaymentIntentId: "pi_pf_1",
+    });
   });
 });

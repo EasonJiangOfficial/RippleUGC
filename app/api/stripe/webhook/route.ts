@@ -4,7 +4,9 @@
  *
  * Events handled:
  *  - checkout.session.completed     → activate paid plan (subscription) OR
- *                                     mark a Portfolio PAID (one-time payment)
+ *                                     reconcile a LEGACY Portfolio one-time
+ *                                     payment (the portfolio is free now — no
+ *                                     new such session can be created)
  *  - invoice.paid                   → renew PRO
  *  - customer.subscription.deleted  → downgrade to FREE
  *  - customer.subscription.updated  → handle plan changes / cancellations
@@ -31,8 +33,7 @@ import {
 } from "@/lib/warmup/entitlement";
 import { restoreCampaignsOnUpgrade } from "@/lib/campaign-archive";
 import type Stripe from "stripe";
-import { markPaid, markPortfolioPaidFree } from "@/lib/portfolio/lifecycle";
-import { isPortfolioFreeForEmail } from "@/lib/portfolio/entitlement";
+import { markPaid } from "@/lib/portfolio/lifecycle";
 import { enqueuePortfolioJob } from "@/lib/portfolio/queue";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
@@ -74,9 +75,15 @@ import {
 import { handleEscrowConnectTransferReversed } from "@/lib/escrow/connect-webhook";
 
 /**
- * Handle a $50 one-time portfolio payment. Idempotent — `markPaid` no-ops if
- * `paidAt` is already set. If the portfolio was taken down, enqueue a
+ * Reconcile a LEGACY one-time portfolio payment. Idempotent — `markPaid` no-ops
+ * if `paidAt` is already set. If the portfolio was taken down, enqueue a
  * REGENERATION job so the worker redeploys it to restore the site.
+ *
+ * The portfolio has been free on every plan since 2026-08-08 and nothing in the
+ * tree opens a portfolio Checkout session any more, so this handler only ever
+ * sees a session created BEFORE that change (in-flight, delayed async payment,
+ * or a Stripe redelivery). It is kept precisely so such a payment is recorded
+ * against its row instead of being dropped on the floor.
  */
 async function handlePortfolioPayment(
   session: Stripe.Checkout.Session,
@@ -137,45 +144,26 @@ async function handlePortfolioPayment(
     );
   }
 
-  // Entitlement race: the owner upgraded to MAX/ADMIN AFTER opening this $50
-  // session (the upgrade doesn't pass through the portfolio routes, so the
-  // session was never cancelled). Don't keep an entitled user's money — refund
-  // it and grant the portfolio free (PAID, paidAt null) instead of markPaid.
-  if (await isPortfolioFreeForEmail(existing.email)) {
-    const pi =
-      typeof session.payment_intent === "string"
-        ? session.payment_intent
-        : (session.payment_intent?.id ?? null);
-    if (pi) {
-      try {
-        await stripe.refunds.create({ payment_intent: pi });
-      } catch (e) {
-        console.error(
-          `[stripe/webhook] portfolio ${portfolioId} entitled-owner refund failed`,
-          e,
-        );
-      }
-      // B2: stamp the refunded PI on the row (paidAt stays null via
-      // markPortfolioPaidFree) so the subsequent `charge.refunded` webhook can
-      // match this portfolio and recognise it as the INTENTIONAL refund we just
-      // issued — suppressing a false-positive reversal alert. Best-effort: a
-      // failed stamp only costs a benign alert, never the webhook.
-      await prisma.portfolio
-        .update({
-          where: { id: portfolioId },
-          data: { stripePaymentIntentId: pi },
-        })
-        .catch((e) => {
-          console.error(
-            `[stripe/webhook] portfolio ${portfolioId} refund PI stamp failed`,
-            e,
-          );
-        });
-    }
-    await markPortfolioPaidFree(portfolioId);
-    return;
-  }
-
+  // ⚠️ THE AUTO-REFUND BRANCH THAT USED TO SIT HERE IS GONE, ON PURPOSE.
+  //
+  // It refunded any portfolio charge whose owner was entitled to a free
+  // portfolio, then granted the site free with `paidAt` left null. Since
+  // 2026-08-08 EVERY owner is entitled (lib/portfolio/entitlement.ts), so that
+  // branch would now refund 100% of portfolio charges — turning "we stopped
+  // selling this" into "our webhook silently refunds real money", which is an
+  // owner decision, not a code one. It would also leave the paid row with
+  // `paidAt: null`, i.e. indistinguishable from a never-charged free grant, and
+  // that is exactly the state `alertPlatformChargeReversal` reads to suppress
+  // reversal alerts — so a genuine later chargeback would have gone unnoticed.
+  //
+  // What reaches this function now is only an IN-FLIGHT or REPLAYED session
+  // from before the charge was removed (nothing in the tree opens a portfolio
+  // Checkout session any more — the $50 routes were deleted/repurposed).
+  // Honour it: `markPaid` records `paidAt` + `stripePaymentIntentId` so the
+  // payment is reconciled rather than orphaned, and the row still ends up
+  // PAID — the same permanent state a free grant produces, so a customer who
+  // paid is never left worse off than one who did not. Refunds for
+  // already-charged accounts are a deliberate operator action.
   const result = await markPaid({
     portfolioId,
     stripeCheckoutSessionId: session.id,
@@ -576,9 +564,13 @@ function chargePaymentIntentId(charge: Stripe.Charge): string | null {
  *
  * Two platform surfaces, matched in priority order:
  *   1. Portfolio one-time charge — matched by `stripePaymentIntentId`. A refund
- *      on a portfolio whose `paidAt` is null is the INTENTIONAL entitled-owner
- *      refund the webhook itself issues (see checkout.session.completed →
- *      markPortfolioPaidFree) — that is not an anomaly, so it is SUPPRESSED.
+ *      on a portfolio whose `paidAt` is null is a LEGACY entitled-owner refund
+ *      the webhook itself issued back when it auto-refunded entitled MAX owners
+ *      — that is not an anomaly, so it is SUPPRESSED. The webhook no longer
+ *      issues those refunds (the portfolio is free for everyone, so the branch
+ *      would have refunded every charge), and `markPaid` always sets `paidAt`
+ *      alongside the PI id — so this suppression can now only ever match a
+ *      pre-2026-08-08 row. It is retained for exactly those rows.
  *   2. Platform subscription (PRO/MAX) charge — matched by the User's
  *      `stripeCustomerId`.
  *
@@ -607,8 +599,9 @@ async function alertPlatformChargeReversal(
       select: { id: true, status: true, paidAt: true },
     });
     if (portfolio) {
-      // Intentional entitled-owner refund (markPortfolioPaidFree leaves paidAt
-      // null) — the webhook issued this refund on purpose; do not alert.
+      // LEGACY intentional entitled-owner refund (the old auto-refund branch
+      // left paidAt null) — the webhook issued that refund on purpose; do not
+      // alert. Unreachable for any row created after 2026-08-08.
       if (kind === "refunded" && portfolio.paidAt === null) {
         console.log(
           `[stripe/webhook] portfolio ${portfolio.id} refund with paidAt=null — intentional entitled-owner refund, no alert`,
@@ -903,7 +896,8 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
     case "checkout.session.completed": {
       const session = event.data.object as Stripe.Checkout.Session;
 
-      // Portfolio Maker — $50 one-time payment (mode: "payment").
+      // Portfolio Maker — LEGACY one-time payment (mode: "payment"). No new
+      // session of this kind can be created; see handlePortfolioPayment.
       if (
         session.mode === "payment" &&
         session.metadata?.kind === "portfolio"

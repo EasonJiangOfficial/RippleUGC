@@ -19,7 +19,6 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import type { PublicPortfolioView } from "@/lib/portfolio/serialize";
-import { formatTrialRemaining } from "@/lib/portfolio/lifecycle";
 import { LiveLogStream } from "@/components/portfolio/LiveLogStream";
 
 /** Poll interval while a portfolio is still generating. */
@@ -32,7 +31,7 @@ interface StatusResponse {
 
 /**
  * Public status page body. Reads the magic-link `token` from the URL, polls
- * the generation status, and exposes the keep ($50), regenerate and
+ * the generation status, and exposes the keep (free), regenerate and
  * custom-domain actions.
  */
 export function StatusView({ token }: { token: string | null }) {
@@ -116,24 +115,32 @@ function StatusBody({
   const [feedback, setFeedback] = useState("");
   const [actionMsg, setActionMsg] = useState<string | null>(null);
 
-  const checkout = async (): Promise<void> => {
+  /**
+   * "Keep it forever" — FREE. The portfolio is included on every plan since
+   * 2026-08-08, so this opens no Stripe Checkout and there is no amount to
+   * show; it just makes the site permanent (and redeploys it if it had been
+   * taken down during the paid era). Refresh afterwards so the status card
+   * reflects the new PAID state without a manual reload.
+   */
+  const keepForever = async (): Promise<void> => {
     if (!token) return;
-    setBusy("checkout");
+    setBusy("keep");
     setActionMsg(null);
     try {
       const res = await fetch(
-        `/api/portfolio/${portfolio.id}/checkout?token=${encodeURIComponent(token)}`,
+        `/api/portfolio/${portfolio.id}/keep?token=${encodeURIComponent(token)}`,
         { method: "POST" },
       );
       const d = (await res.json().catch(() => ({}))) as {
-        checkoutUrl?: string;
+        free?: boolean;
+        kept?: boolean;
+        message?: string;
         error?: string;
       };
-      if (d.checkoutUrl) {
-        window.location.href = d.checkoutUrl;
-      } else {
-        setActionMsg(d.error ?? "Could not start checkout.");
-      }
+      setActionMsg(
+        d.message ?? d.error ?? "Could not update your portfolio. Try again.",
+      );
+      if (d.kept) await onRefresh();
     } finally {
       setBusy(null);
     }
@@ -207,15 +214,14 @@ function StatusBody({
           </a>
         )}
 
+        {/* Legacy trial countdown. New portfolios are made permanent the moment
+            they deploy, so this only renders for a row created during the paid
+            era whose hourly sweep has not promoted it yet — and it must NOT
+            read as a deadline to pay, because there is nothing to pay. */}
         {portfolio.status === "LIVE_TRIAL" && (
-          <div className="mt-4 flex items-center gap-2 border-l-2 border-[var(--color-warning)] bg-[var(--surface-secondary)] px-4 py-3 text-body-sm text-[var(--color-warning)]">
+          <div className="mt-4 flex items-center gap-2 border-l-2 border-[var(--color-success)] bg-[var(--surface-secondary)] px-4 py-3 text-body-sm text-themed-muted">
             <Clock className="h-4 w-4 shrink-0" />
-            <span>
-              <span className="font-mono tabular-nums">
-                {formatTrialRemaining(portfolio.trialMsRemaining)}
-              </span>{" "}
-              in your free preview
-            </span>
+            <span>Included free — keep it online below, no payment needed.</span>
           </div>
         )}
       </div>
@@ -232,7 +238,7 @@ function StatusBody({
         </div>
       )}
 
-      {/* Keep ($50) */}
+      {/* Keep it forever — free on every plan, no charge, no subscription. */}
       {canManage &&
         (portfolio.status === "LIVE_TRIAL" ||
           portfolio.status === "TAKEN_DOWN") && (
@@ -243,17 +249,19 @@ function StatusBody({
                 : "Keep it forever"}
             </h2>
             <p className="mt-1.5 text-body-sm text-themed-muted">
-              A single $50 payment, no subscription. Your portfolio stays
-              online permanently.
+              Your portfolio is included free on every plan. No payment, no
+              subscription — it stays online permanently.
             </p>
             <Button
               type="button"
               size="sm"
-              onClick={checkout}
-              isLoading={busy === "checkout"}
+              onClick={keepForever}
+              isLoading={busy === "keep"}
               className="mt-4 w-full"
             >
-              Keep my portfolio ($50)
+              {portfolio.status === "TAKEN_DOWN"
+                ? "Put my portfolio back online"
+                : "Keep my portfolio online"}
             </Button>
           </div>
         )}
@@ -634,9 +642,9 @@ const STATUS_TONE: Record<
     waiting: true,
   },
   LIVE_TRIAL: {
-    label: "Live · trial",
+    label: "Live",
     title: "Your portfolio is live",
-    body: "Free to preview for 3 days. Keep it for a one-time $50.",
+    body: "Included free on your plan. Keep it online permanently — no payment.",
     color: "var(--color-success)",
   },
   PAID: {
@@ -654,7 +662,7 @@ const STATUS_TONE: Record<
   TAKEN_DOWN: {
     label: "Taken down",
     title: "Portfolio taken down",
-    body: "Your free preview ended. Pay $50 within 30 days to restore it.",
+    body: "Restore it free within 30 days — your portfolio is included on your plan.",
     color: "var(--color-warning)",
   },
   DELETED: {

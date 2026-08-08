@@ -2628,7 +2628,7 @@ export default function LandingPage() {
 
                   "25 auto-warmups per day",                      (auto-warmup UI disabled)
                   "AI Video Feedback — brain-response scoring",   (AI Video Feedback UI disabled, pending re-enable)
-                  "Free creator portfolio website ($50 value)",   (portfolio generation UI disabled, pending re-enable)
+                  "Free creator portfolio website",              (portfolio generation UI disabled, pending re-enable)
             */}
             <ul className="flex flex-col gap-3 text-sm text-themed mt-8">
               {PLAN_LANDING_INCLUDED.max.map((item) => (

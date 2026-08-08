@@ -7,9 +7,14 @@
  * site live" button cannot carry a magic-link token in its URL without
  * leaking credentials. Instead, this lightweight client form asks the
  * creator to confirm the email the portfolio was registered with, then
- * POSTs to `/api/portfolio/[id]/keep` which validates the email matches
- * the portfolio email server-side, creates a Stripe Checkout session, and
- * returns the URL the client redirects to.
+ * POSTs to `/api/portfolio/[id]/keep`, which validates the email matches
+ * the portfolio email server-side and makes the site permanent.
+ *
+ * NO PAYMENT. The creator portfolio is included free on every plan since
+ * 2026-08-08, so there is no Stripe redirect and no amount on the button —
+ * confirming the email IS the whole flow. The email check is still required:
+ * without it anyone could make a stranger's abandoned site permanent, or probe
+ * which addresses are on file.
  *
  * The API endpoint is intentionally enumeration-resistant: a wrong email
  * gets the same generic "we couldn't verify" copy as a non-existent
@@ -29,6 +34,8 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
   const [email, setEmail] = useState("");
   const [state, setState] = useState<FormState>("idle");
   const [message, setMessage] = useState<string | null>(null);
+  /** Kept permanently — hide the form so it cannot be re-submitted. */
+  const [done, setDone] = useState(false);
 
   const onSubmit = async (
     e: React.FormEvent<HTMLFormElement>,
@@ -52,14 +59,28 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
         },
       );
       const data = (await res.json().catch(() => ({}))) as {
-        checkoutUrl?: string;
+        free?: boolean;
+        kept?: boolean;
+        message?: string;
         error?: string;
       };
 
-      if (res.ok && data.checkoutUrl) {
-        // The server already verified ownership + minted a Stripe session.
-        // A window.location swap keeps the user one tap away from Stripe.
-        window.location.href = data.checkoutUrl;
+      if (res.ok && data.free) {
+        // Done — the site is permanent. There is nowhere to redirect to.
+        setDone(true);
+        setMessage(
+          data.message ??
+            "Your portfolio is included free and stays online permanently.",
+        );
+        return;
+      }
+
+      // 202 = still building; the worker keeps it for free when it lands.
+      if (res.status === 202) {
+        setMessage(
+          data.message ??
+            "Your portfolio is still building. It's included free — nothing to pay.",
+        );
         return;
       }
 
@@ -67,16 +88,6 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
       // (429 must point at retry-later, 401 stays enumeration-safe).
       if (res.status === 429) {
         setMessage("Too many attempts. Please try again in a few minutes.");
-      } else if (res.status === 409) {
-        // 409 covers BOTH "already paid" and "not yet payable" (PENDING /
-        // GENERATING / GENERATION_FAILED) — prefer the server-provided
-        // message and only fall back to the paid copy when the API omits
-        // an error string.
-        setMessage(data.error ?? "This portfolio is already paid for.");
-      } else if (res.status === 503) {
-        setMessage(
-          "Checkout is temporarily unavailable. Please try again.",
-        );
       } else {
         setMessage(
           data.error ??
@@ -92,26 +103,30 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
 
   return (
     <form onSubmit={onSubmit} className="space-y-3 text-left">
-      <Input
-        id="keep-live-email"
-        label="Email"
-        type="email"
-        autoComplete="email"
-        required
-        value={email}
-        onChange={(e) => setEmail(e.target.value)}
-        placeholder="you@example.com"
-        disabled={state === "submitting"}
-        className="disabled:opacity-60"
-      />
-      <Button
-        type="submit"
-        size="sm"
-        isLoading={state === "submitting"}
-        className="w-full"
-      >
-        Continue to checkout ($50)
-      </Button>
+      {!done && (
+        <>
+          <Input
+            id="keep-live-email"
+            label="Email"
+            type="email"
+            autoComplete="email"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="you@example.com"
+            disabled={state === "submitting"}
+            className="disabled:opacity-60"
+          />
+          <Button
+            type="submit"
+            size="sm"
+            isLoading={state === "submitting"}
+            className="w-full"
+          >
+            Keep my portfolio online
+          </Button>
+        </>
+      )}
       {message && (
         <p
           role="status"

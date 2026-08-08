@@ -1,42 +1,47 @@
 /**
- * POST /api/portfolio/[id]/keep
+ * POST /api/portfolio/[id]/keep            — email-confirmed
+ * POST /api/portfolio/[id]/keep?token=<raw> — MANAGE magic-link authorized
  *
- * Public, no-auth — the public static portfolio at `<slug>.rippleugc.com`
- * cannot carry a magic-link token safely (every visitor would see it), so the
- * relay form on `/portfolio/[id]/keep` instead asks the creator to confirm
- * the email the portfolio was registered with. This endpoint verifies the
- * email matches server-side, then creates a Stripe one-time Checkout
- * session for the $50 "keep my portfolio" payment.
+ * "Keep this portfolio online permanently." FREE, on every plan, and for a
+ * creator with no Ripple account at all — the creator portfolio has been
+ * included at no cost since 2026-08-08 (owner: "For the free portfolio just
+ * include that in the plans. It shouldn't cost anything. Remove the $50 or
+ * payment thing."). This route touches NO Stripe API, needs NO price id, and
+ * cannot charge anybody.
  *
- * Security:
+ * TWO OWNERSHIP PROOFS, ONE OUTCOME:
+ *   - `?token=` — a MANAGE magic-link, used by the signed status page
+ *     (components/portfolio/StatusView). It already proves ownership, so the
+ *     email body is not required. This replaces the deleted
+ *     `/api/portfolio/[id]/checkout` route, which existed only to open a Stripe
+ *     Checkout session.
+ *   - `{ email }` — the public relay at `/portfolio/[id]/keep`, reached from the
+ *     deployed static site's banner. That site is PUBLIC, so it cannot carry a
+ *     magic-link token in its HTML without leaking credentials to every
+ *     visitor; instead the creator re-confirms the email the portfolio was
+ *     registered with and we verify it server-side.
+ *
+ * Security (unchanged from the paid flow — free does not mean unauthenticated;
+ * anyone could otherwise make another creator's abandoned site permanent, or
+ * probe which emails are on file):
  *   - Enumeration-safe: WRONG-EMAIL and MISSING-PORTFOLIO return the SAME
- *     generic 401 error so an attacker can't probe which emails are on
- *     file.
- *   - Rate-limited per-IP AND per-portfolio (failClosed) — caps brute-force
- *     guesses against any one portfolio even from a distributed botnet.
+ *     generic 401.
+ *   - Rate-limited per-IP AND per-portfolio (failClosed).
  *   - Email comparison is timing-safe.
- *   - Already-PAID portfolios get a distinct 409 (the page above also
- *     short-circuits to an "already paid" view, but the API still handles
- *     the race where the webhook lands between page render and submit).
- *
- * On success we ALSO mint a fresh MANAGE magic-link tied to the verified
- * email and use its raw token for the Stripe success/cancel URLs, so the
- * creator lands back on a usable status page after paying / cancelling.
- *
- * Required env: STRIPE_SECRET_KEY, STRIPE_PORTFOLIO_PRICE_ID.
+ *   - Already-permanent portfolios get a friendly 200, not an error — the
+ *     press is idempotent and there is nothing left to buy.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { timingSafeEqual } from "crypto";
 import { prisma } from "@/lib/prisma";
-import { isPortfolioFreeForEmail } from "@/lib/portfolio/entitlement";
-import { getStripe } from "@/lib/stripe";
+import { grantFreePortfolio } from "@/lib/portfolio/grant-free";
 import { getClientIp } from "@/lib/rate-limit";
 import {
   limitKeepLiveByIp,
   limitKeepLiveByPortfolio,
 } from "@/lib/portfolio/rate-limit";
-import { createMagicLink, buildStatusUrl } from "@/lib/portfolio/magic-link";
+import { verifyManageLink } from "@/lib/portfolio/magic-link";
 
 const bodySchema = z.object({
   email: z.string().email().max(254),
@@ -79,23 +84,21 @@ export async function POST(
     );
   }
 
-  const body = await req.json().catch(() => null);
-  const parsed = bodySchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(GENERIC_UNAUTHORIZED, { status: 401 });
-  }
-  const submittedEmail = parsed.data.email.toLowerCase().trim();
-
-  // Pre-check the env BEFORE doing any portfolio work — a misconfigured
-  // worker should never burn a verified-email + create a magic-link for a
-  // checkout that can never start.
-  const priceId = process.env.STRIPE_PORTFOLIO_PRICE_ID;
-  if (!priceId) {
-    console.error("[portfolio/keep] STRIPE_PORTFOLIO_PRICE_ID not set");
-    return NextResponse.json(
-      { error: "Checkout is temporarily unavailable" },
-      { status: 503 },
-    );
+  // ── Ownership proof #1: a MANAGE magic-link token ──────────────────────────
+  // Checked FIRST and independently of the body: the status page has no email
+  // to submit, and a valid token is a strictly stronger proof than an address
+  // an attacker could guess.
+  const token = req.nextUrl.searchParams.get("token");
+  let tokenAuthorized = false;
+  if (token) {
+    const verified = await verifyManageLink(token);
+    if (!verified || verified.portfolioId !== id) {
+      return NextResponse.json(
+        { error: "Invalid or expired link" },
+        { status: 401 },
+      );
+    }
+    tokenAuthorized = true;
   }
 
   const portfolio = await prisma.portfolio.findUnique({
@@ -108,99 +111,50 @@ export async function POST(
     return NextResponse.json(GENERIC_UNAUTHORIZED, { status: 401 });
   }
 
-  // Already paid: distinct 409 so the UI can show a friendly "already paid"
-  // message. The page-level branch already covers the common case; this
-  // handles the race where the webhook lands between page render + submit.
-  if (portfolio.status === "PAID") {
-    return NextResponse.json(
-      { error: "This portfolio is already paid for." },
-      { status: 409 },
-    );
+  // ── Ownership proof #2: the confirmed email ────────────────────────────────
+  if (!tokenAuthorized) {
+    const body = await req.json().catch(() => null);
+    const parsed = bodySchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(GENERIC_UNAUTHORIZED, { status: 401 });
+    }
+    // Timing-safe email compare. The stored email is always lowercased on
+    // submit (lib/portfolio/schema), so case-fold the input and direct
+    // length-mismatched comparisons never reach timingSafeEqual.
+    const submittedEmail = parsed.data.email.toLowerCase().trim();
+    if (!emailsEqualConstantTime(submittedEmail, portfolio.email.toLowerCase())) {
+      return NextResponse.json(GENERIC_UNAUTHORIZED, { status: 401 });
+    }
   }
 
-  // Plan entitlement: MAX/ADMIN owners get the portfolio free — never charge
-  // them. Promote to PAID so the status page reflects it immediately.
-  if (await isPortfolioFreeForEmail(portfolio.email)) {
-    await prisma.portfolio.update({
-      where: { id: portfolio.id },
-      data: { status: "PAID", takenDownAt: null, purgeAfter: null },
-    });
-    return NextResponse.json(
-      { error: "Your plan includes a portfolio for free, no payment needed.", entitled: true },
-      { status: 409 },
-    );
-  }
+  const outcome = await grantFreePortfolio(portfolio.id);
 
-  // Status allowlist — never let a user pay for a portfolio that is not in a
-  // payable state. The page-level guard rejects DELETED + PAID up front, but
-  // PENDING / GENERATING / GENERATION_FAILED reach this route through both
-  // the page form AND direct API calls; charging them would let a user pay
-  // for a site that may never publish (refund mess). LIVE_TRIAL is the
-  // happy path; TAKEN_DOWN intentionally also goes through here so a
-  // creator can restore a lapsed site within the 30-day purge window.
-  if (portfolio.status !== "LIVE_TRIAL" && portfolio.status !== "TAKEN_DOWN") {
+  if (!outcome.granted) {
+    if (outcome.reason === "not-found") {
+      return NextResponse.json(GENERIC_UNAUTHORIZED, { status: 401 });
+    }
+    // "not-ready" — PENDING / GENERATING / GENERATION_FAILED. Not an error the
+    // creator has to act on: the worker grants it for free itself as soon as
+    // the build succeeds, so say that rather than dead-ending them.
     return NextResponse.json(
       {
-        error:
-          "Your portfolio isn't ready for checkout yet. Please try again once it is live.",
+        free: true,
+        kept: false,
+        message:
+          "Your portfolio is still building. It's included free — nothing to pay, and it stays online once it's live.",
       },
-      { status: 409 },
+      { status: 202 },
     );
   }
 
-  // Timing-safe email compare. The stored email is always lowercased on
-  // submit (lib/portfolio/schema), so case-fold the input and direct
-  // length-mismatched comparisons never reach timingSafeEqual.
-  const stored = portfolio.email.toLowerCase();
-  if (!emailsEqualConstantTime(submittedEmail, stored)) {
-    return NextResponse.json(GENERIC_UNAUTHORIZED, { status: 401 });
-  }
-
-  try {
-    // Mint a FRESH MANAGE link so success_url / cancel_url drop the creator
-    // back into a working status page. We rely on the magic-link 30-day TTL
-    // for both — sufficient for any reasonable Stripe round-trip + late
-    // post-payment return.
-    const link = await createMagicLink({
-      portfolioId: portfolio.id,
-      email: stored,
-      purpose: "MANAGE",
-    });
-
-    // B1: the ULTRA self-serve-plan-checkout guard (assertSelfServePlanCheckoutAllowed)
-    // is deliberately NOT applied here — this is a one-time $50 Portfolio Maker
-    // charge, a different product/buyer that an Ultra creator is allowed to buy.
-    const session = await getStripe().checkout.sessions.create({
-      mode: "payment",
-      allow_promotion_codes: true,
-      customer_email: stored,
-      line_items: [{ price: priceId, quantity: 1 }],
-      client_reference_id: portfolio.id,
-      metadata: { portfolioId: portfolio.id, kind: "portfolio" },
-      payment_intent_data: {
-        metadata: { portfolioId: portfolio.id, kind: "portfolio" },
-      },
-      success_url: buildStatusUrl(link.rawToken),
-      cancel_url: buildStatusUrl(link.rawToken),
-    });
-
-    if (!session.url) {
-      throw new Error("Stripe returned no checkout URL");
-    }
-
-    await prisma.portfolio.update({
-      where: { id: portfolio.id },
-      data: { stripeCheckoutSessionId: session.id },
-    });
-
-    return NextResponse.json({ checkoutUrl: session.url });
-  } catch (err) {
-    console.error("[portfolio/keep] failed:", err);
-    return NextResponse.json(
-      { error: "Could not start checkout. Please try again." },
-      { status: 500 },
-    );
-  }
+  return NextResponse.json({
+    free: true,
+    kept: true,
+    restored: outcome.restored,
+    message: outcome.restored
+      ? "Your portfolio is included free. We're putting it back online now — this takes a few minutes."
+      : "Your portfolio is included free and stays online permanently. Nothing to pay.",
+  });
 }
 
 /** Constant-time email comparison — see magic-link.ts for the same pattern. */

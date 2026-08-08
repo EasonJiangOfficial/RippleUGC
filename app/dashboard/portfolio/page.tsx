@@ -180,7 +180,7 @@ function ManageCard({
         />
         <OptionButton
           icon={<Settings2 className="h-4 w-4" />}
-          title="Status & billing"
+          title="Status & domain"
           body="Deployment status, keep it live, and your custom domain."
           loading={opening === "status"}
           onClick={() => onOpen("status")}
@@ -192,11 +192,7 @@ function ManageCard({
           {portfolio.regenerationCount}/{portfolio.regenLimit}
         </span>{" "}
         regenerations used
-        {portfolio.paid
-          ? " · kept forever"
-          : portfolio.trialEndsAt
-            ? ` · free trial ends ${new Date(portfolio.trialEndsAt).toLocaleDateString()}`
-            : ""}
+        {portfolio.paid ? " · included free, kept forever" : ""}
       </p>
     </div>
   );

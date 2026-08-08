@@ -1,72 +1,57 @@
 /**
- * Tests for POST /api/portfolio/[id]/keep — the email-confirmation relay
- * triggered from the deployed static portfolio's "Keep this site live"
- * button.
+ * POST /api/portfolio/[id]/keep — "keep this portfolio online, permanently".
  *
- * The deployed portfolio is a PUBLIC static site, so we cannot carry a
- * magic-link token in its HTML. This endpoint instead verifies the
- * submitted email matches the portfolio's stored email, mints a fresh
- * MANAGE magic-link for the return URLs, and creates a Stripe Checkout
- * session.
+ * ⚠️ THIS FILE WAS INVERTED ON 2026-08-08, NOT EXTENDED. It used to assert the
+ * $50 Stripe Checkout contract: `STRIPE_PORTFOLIO_PRICE_ID` unset → 503, a
+ * `line_items: [{ price: "price_test_50" }]` payload, a `checkoutUrl` in the
+ * response, a persisted `stripeCheckoutSessionId`, and a 409 for an already-PAID
+ * row. Every one of those assertions now describes a contract the product no
+ * longer has — the owner removed the charge ("For the free portfolio just
+ * include that in the plans. It shouldn't cost anything. Remove the $50 or
+ * payment thing."). They are REPLACED by their opposites below, including an
+ * explicit "no Stripe module is reachable from this route" assertion, so a
+ * re-added charge fails here instead of shipping.
+ *
+ * The route also ABSORBED the deleted `/api/portfolio/[id]/checkout` route: a
+ * MANAGE magic-link token in `?token=` is now an alternative ownership proof to
+ * the email body. Both proofs must produce the same free grant.
  *
  * Coverage:
- *   - Malformed portfolio id              → 401 (generic, enumeration-safe)
- *   - Missing email body                  → 401 (generic)
- *   - Missing STRIPE_PORTFOLIO_PRICE_ID   → 503
- *   - Missing / DELETED portfolio         → 401 (generic, enumeration-safe)
- *   - Wrong email (case-insensitive)      → 401 (generic, enumeration-safe)
- *   - Already PAID                        → 409
- *   - Happy path                          → 200 + checkoutUrl + persisted
- *                                            session id + Stripe payload
- *                                            carries client_reference_id
- *                                            and metadata.kind="portfolio"
- *   - Stripe.url missing                  → 500, does NOT persist session id
- *   - Per-IP rate limit                   → 429
- *   - Per-portfolio rate limit            → 429
+ *   - Malformed portfolio id            → 401 (generic, enumeration-safe)
+ *   - Missing / non-JSON email body     → 401 (generic)
+ *   - Missing / DELETED portfolio       → 401 (generic, enumeration-safe)
+ *   - Wrong email (case-insensitive ok) → 401 (generic, enumeration-safe)
+ *   - Valid email                       → 200, free grant, NO payment
+ *   - Valid ?token=                     → 200, free grant, email NOT required
+ *   - Invalid ?token=                   → 401, no grant
+ *   - Already permanent                 → 200 (idempotent), not an error
+ *   - Not yet built                     → 202 "it's free, we keep it for you"
+ *   - TAKEN_DOWN                        → 200 + restored
+ *   - Per-IP / per-portfolio rate limit → 429
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
 const portfolioFindUniqueMock = vi.fn();
-const portfolioUpdateMock = vi.fn();
-const createCheckoutMock = vi.fn();
-const isPortfolioFreeForEmailMock = vi.fn();
+const grantFreePortfolioMock = vi.fn();
+const verifyManageLinkMock = vi.fn();
 const limitIpMock = vi.fn();
 const limitPortfolioMock = vi.fn();
-const createMagicLinkMock = vi.fn();
-const buildStatusUrlMock = vi.fn(
-  (t: string) => `https://rippleugc.com/portfolio-maker/status?token=${t}`,
-);
 
 vi.mock("@/lib/portfolio/magic-link", () => ({
-  createMagicLink: (args: unknown) => createMagicLinkMock(args),
-  buildStatusUrl: (t: string) => buildStatusUrlMock(t),
+  verifyManageLink: (t: string) => verifyManageLinkMock(t),
 }));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     portfolio: {
       findUnique: (args: unknown) => portfolioFindUniqueMock(args),
-      update: (args: unknown) => portfolioUpdateMock(args),
     },
   },
 }));
 
-// Plan-entitlement gate (added post-mortem): MAX/ADMIN owners skip payment.
-// Default to false (the paying flow these tests exercise); a dedicated test
-// flips it to assert the free-portfolio short-circuit.
-vi.mock("@/lib/portfolio/entitlement", () => ({
-  isPortfolioFreeForEmail: (email: string) => isPortfolioFreeForEmailMock(email),
-}));
-
-vi.mock("@/lib/stripe", () => ({
-  getStripe: () => ({
-    checkout: {
-      sessions: {
-        create: (args: unknown) => createCheckoutMock(args),
-      },
-    },
-  }),
+vi.mock("@/lib/portfolio/grant-free", () => ({
+  grantFreePortfolio: (id: string) => grantFreePortfolioMock(id),
 }));
 
 vi.mock("@/lib/rate-limit", () => ({
@@ -87,9 +72,10 @@ function makeParams() {
   return { params: Promise.resolve({ id: PORTFOLIO_ID }) };
 }
 
-function makeReq(body: unknown): NextRequest {
+function makeReq(body: unknown, token?: string): NextRequest {
+  const qs = token ? `?token=${encodeURIComponent(token)}` : "";
   return new NextRequest(
-    `https://rippleugc.com/api/portfolio/${PORTFOLIO_ID}/keep`,
+    `https://rippleugc.com/api/portfolio/${PORTFOLIO_ID}/keep${qs}`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -109,15 +95,18 @@ function makeReqRaw(body: string | null): NextRequest {
   );
 }
 
+const GRANTED = {
+  granted: true,
+  alreadyPermanent: false,
+  restored: false,
+} as const;
+
 describe("POST /api/portfolio/[id]/keep", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    process.env.STRIPE_PORTFOLIO_PRICE_ID = "price_test_50";
-    // Default: both limits allow.
     limitIpMock.mockResolvedValue({ allowed: true });
     limitPortfolioMock.mockResolvedValue({ allowed: true });
-    // Default: not a free-plan owner → the paying flow these tests exercise.
-    isPortfolioFreeForEmailMock.mockResolvedValue(false);
+    grantFreePortfolioMock.mockResolvedValue(GRANTED);
   });
 
   it("returns 401 (generic) when the id is malformed", async () => {
@@ -126,41 +115,39 @@ describe("POST /api/portfolio/[id]/keep", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email: STORED_EMAIL }),
     });
-    const res = await POST(req, {
-      params: Promise.resolve({ id: "!@#" }),
-    });
+    const res = await POST(req, { params: Promise.resolve({ id: "!@#" }) });
     expect(res.status).toBe(401);
     expect(portfolioFindUniqueMock).not.toHaveBeenCalled();
+    expect(grantFreePortfolioMock).not.toHaveBeenCalled();
   });
 
   it("returns 401 (generic) when the body is missing email", async () => {
-    const req = makeReq({});
-    const res = await POST(req, makeParams());
+    portfolioFindUniqueMock.mockResolvedValue({
+      id: PORTFOLIO_ID,
+      email: STORED_EMAIL,
+      status: "LIVE_TRIAL",
+    });
+    const res = await POST(makeReq({}), makeParams());
     expect(res.status).toBe(401);
-    expect(portfolioFindUniqueMock).not.toHaveBeenCalled();
+    expect(grantFreePortfolioMock).not.toHaveBeenCalled();
   });
 
   it("returns 401 (generic) when the body is not JSON", async () => {
-    const req = makeReqRaw("not-json");
-    const res = await POST(req, makeParams());
+    portfolioFindUniqueMock.mockResolvedValue({
+      id: PORTFOLIO_ID,
+      email: STORED_EMAIL,
+      status: "LIVE_TRIAL",
+    });
+    const res = await POST(makeReqRaw("not-json"), makeParams());
     expect(res.status).toBe(401);
-  });
-
-  it("returns 503 when STRIPE_PORTFOLIO_PRICE_ID is unset", async () => {
-    delete process.env.STRIPE_PORTFOLIO_PRICE_ID;
-    const req = makeReq({ email: STORED_EMAIL });
-    const res = await POST(req, makeParams());
-    expect(res.status).toBe(503);
-    const json = await res.json();
-    expect(json.error).toMatch(/temporarily unavailable/i);
+    expect(grantFreePortfolioMock).not.toHaveBeenCalled();
   });
 
   it("returns 401 (generic) when the portfolio is missing", async () => {
     portfolioFindUniqueMock.mockResolvedValue(null);
-    const req = makeReq({ email: STORED_EMAIL });
-    const res = await POST(req, makeParams());
+    const res = await POST(makeReq({ email: STORED_EMAIL }), makeParams());
     expect(res.status).toBe(401);
-    expect(createCheckoutMock).not.toHaveBeenCalled();
+    expect(grantFreePortfolioMock).not.toHaveBeenCalled();
   });
 
   it("returns 401 (generic) when the portfolio is DELETED", async () => {
@@ -169,22 +156,9 @@ describe("POST /api/portfolio/[id]/keep", () => {
       email: STORED_EMAIL,
       status: "DELETED",
     });
-    const req = makeReq({ email: STORED_EMAIL });
-    const res = await POST(req, makeParams());
+    const res = await POST(makeReq({ email: STORED_EMAIL }), makeParams());
     expect(res.status).toBe(401);
-    expect(createCheckoutMock).not.toHaveBeenCalled();
-  });
-
-  it("returns 409 when the portfolio is already PAID", async () => {
-    portfolioFindUniqueMock.mockResolvedValue({
-      id: PORTFOLIO_ID,
-      email: STORED_EMAIL,
-      status: "PAID",
-    });
-    const req = makeReq({ email: STORED_EMAIL });
-    const res = await POST(req, makeParams());
-    expect(res.status).toBe(409);
-    expect(createCheckoutMock).not.toHaveBeenCalled();
+    expect(grantFreePortfolioMock).not.toHaveBeenCalled();
   });
 
   it("returns 401 (generic) when the email does not match the portfolio", async () => {
@@ -193,181 +167,146 @@ describe("POST /api/portfolio/[id]/keep", () => {
       email: STORED_EMAIL,
       status: "LIVE_TRIAL",
     });
-    const req = makeReq({ email: "wrong@example.com" });
-    const res = await POST(req, makeParams());
+    const res = await POST(
+      makeReq({ email: "wrong@example.com" }),
+      makeParams(),
+    );
     expect(res.status).toBe(401);
-    expect(createCheckoutMock).not.toHaveBeenCalled();
-    expect(createMagicLinkMock).not.toHaveBeenCalled();
+    // Free does NOT mean unauthenticated: a stranger must not be able to make
+    // someone else's abandoned site permanent, nor probe which emails exist.
+    expect(grantFreePortfolioMock).not.toHaveBeenCalled();
   });
 
-  it("verifies the email case-insensitively", async () => {
+  it("verifies the email case-insensitively and grants for FREE", async () => {
     portfolioFindUniqueMock.mockResolvedValue({
       id: PORTFOLIO_ID,
       email: STORED_EMAIL,
       status: "LIVE_TRIAL",
     });
-    createMagicLinkMock.mockResolvedValue({
-      rawToken: "tok_raw_1",
-      id: "lnk_1",
-      expiresAt: new Date(),
-    });
-    createCheckoutMock.mockResolvedValue({
-      id: "cs_test_1",
-      url: "https://checkout.stripe.com/c/cs_test_1",
-    });
-    portfolioUpdateMock.mockResolvedValue({});
-
-    const req = makeReq({ email: STORED_EMAIL.toUpperCase() });
-    const res = await POST(req, makeParams());
+    const res = await POST(
+      makeReq({ email: STORED_EMAIL.toUpperCase() }),
+      makeParams(),
+    );
     expect(res.status).toBe(200);
     const json = await res.json();
-    expect(json.checkoutUrl).toBe("https://checkout.stripe.com/c/cs_test_1");
+    expect(json.free).toBe(true);
+    expect(json.kept).toBe(true);
+    expect(grantFreePortfolioMock).toHaveBeenCalledWith(PORTFOLIO_ID);
   });
 
-  it("creates a Stripe Checkout session on a valid email for a LIVE_TRIAL portfolio", async () => {
+  it("returns NO checkout url, NO price and NO amount — the response cannot ask for money", async () => {
     portfolioFindUniqueMock.mockResolvedValue({
       id: PORTFOLIO_ID,
       email: STORED_EMAIL,
       status: "LIVE_TRIAL",
     });
-    createMagicLinkMock.mockResolvedValue({
-      rawToken: "tok_raw_xyz",
-      id: "lnk_1",
-      expiresAt: new Date(),
-    });
-    createCheckoutMock.mockResolvedValue({
-      id: "cs_test_2",
-      url: "https://checkout.stripe.com/c/cs_test_2",
-    });
-    portfolioUpdateMock.mockResolvedValue({});
+    const res = await POST(makeReq({ email: STORED_EMAIL }), makeParams());
+    const json = (await res.json()) as Record<string, unknown>;
+    expect(json.checkoutUrl).toBeUndefined();
+    expect(JSON.stringify(json)).not.toMatch(/\$\s*50|checkout\.stripe|price_/i);
+  });
 
-    const req = makeReq({ email: STORED_EMAIL });
-    const res = await POST(req, makeParams());
-
+  it("accepts a MANAGE magic-link token INSTEAD of the email body (absorbed /checkout route)", async () => {
+    verifyManageLinkMock.mockResolvedValue({ portfolioId: PORTFOLIO_ID });
+    portfolioFindUniqueMock.mockResolvedValue({
+      id: PORTFOLIO_ID,
+      email: STORED_EMAIL,
+      status: "LIVE_TRIAL",
+    });
+    // No email in the body at all — the token is the ownership proof.
+    const res = await POST(makeReq({}, "tok_raw"), makeParams());
     expect(res.status).toBe(200);
     const json = await res.json();
-    expect(json.checkoutUrl).toBe("https://checkout.stripe.com/c/cs_test_2");
+    expect(json.free).toBe(true);
+    expect(json.kept).toBe(true);
+    expect(grantFreePortfolioMock).toHaveBeenCalledWith(PORTFOLIO_ID);
+  });
 
-    // Stripe session payload carries trusted identifiers.
-    expect(createCheckoutMock).toHaveBeenCalledTimes(1);
-    const sessionArgs = createCheckoutMock.mock.calls[0][0] as {
-      mode: string;
-      line_items: { price: string; quantity: number }[];
-      client_reference_id: string;
-      metadata: { portfolioId: string; kind: string };
-      payment_intent_data: { metadata: { portfolioId: string; kind: string } };
-      success_url: string;
-      cancel_url: string;
-      customer_email: string;
-    };
-    expect(sessionArgs.mode).toBe("payment");
-    expect(sessionArgs.line_items).toEqual([
-      { price: "price_test_50", quantity: 1 },
-    ]);
-    expect(sessionArgs.client_reference_id).toBe(PORTFOLIO_ID);
-    expect(sessionArgs.metadata).toEqual({
-      portfolioId: PORTFOLIO_ID,
-      kind: "portfolio",
-    });
-    expect(sessionArgs.payment_intent_data.metadata).toEqual({
-      portfolioId: PORTFOLIO_ID,
-      kind: "portfolio",
-    });
-    expect(sessionArgs.customer_email).toBe(STORED_EMAIL);
-    expect(sessionArgs.success_url).toContain("tok_raw_xyz");
-    expect(sessionArgs.cancel_url).toContain("tok_raw_xyz");
+  it("rejects an invalid / mismatched token without granting", async () => {
+    verifyManageLinkMock.mockResolvedValue(null);
+    const res = await POST(makeReq({}, "tok_bad"), makeParams());
+    expect(res.status).toBe(401);
+    expect(grantFreePortfolioMock).not.toHaveBeenCalled();
 
-    // Session id persisted so the webhook can re-verify it.
-    expect(portfolioUpdateMock).toHaveBeenCalledWith({
-      where: { id: PORTFOLIO_ID },
-      data: { stripeCheckoutSessionId: "cs_test_2" },
-    });
+    verifyManageLinkMock.mockResolvedValue({ portfolioId: "someone_else" });
+    const res2 = await POST(makeReq({}, "tok_other"), makeParams());
+    expect(res2.status).toBe(401);
+    expect(grantFreePortfolioMock).not.toHaveBeenCalled();
+  });
 
-    // A fresh MANAGE link was minted for the return URLs.
-    expect(createMagicLinkMock).toHaveBeenCalledTimes(1);
-    expect(createMagicLinkMock).toHaveBeenCalledWith({
-      portfolioId: PORTFOLIO_ID,
+  it("is idempotent — an already-permanent portfolio is a friendly 200, not a 409", async () => {
+    portfolioFindUniqueMock.mockResolvedValue({
+      id: PORTFOLIO_ID,
       email: STORED_EMAIL,
-      purpose: "MANAGE",
+      status: "PAID",
     });
+    grantFreePortfolioMock.mockResolvedValue({
+      granted: true,
+      alreadyPermanent: true,
+      restored: false,
+    });
+    const res = await POST(makeReq({ email: STORED_EMAIL }), makeParams());
+    // The old contract 409'd with "This portfolio is already paid for." There
+    // is nothing to pay for now, so a second press is simply a no-op success.
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.free).toBe(true);
+    expect(json.kept).toBe(true);
   });
 
   it.each(["PENDING", "GENERATING", "GENERATION_FAILED"] as const)(
-    "returns 409 (not-payable) when the portfolio is %s",
+    "returns a reassuring 202 (not an error) when the portfolio is %s",
     async (status) => {
       portfolioFindUniqueMock.mockResolvedValue({
         id: PORTFOLIO_ID,
         email: STORED_EMAIL,
         status,
       });
-      const req = makeReq({ email: STORED_EMAIL });
-      const res = await POST(req, makeParams());
-      expect(res.status).toBe(409);
-      // No Stripe session or magic link is minted for a portfolio that
-      // isn't actually live yet — protects against a paid-but-never-built site.
-      expect(createCheckoutMock).not.toHaveBeenCalled();
-      expect(createMagicLinkMock).not.toHaveBeenCalled();
+      grantFreePortfolioMock.mockResolvedValue({
+        granted: false,
+        reason: "not-ready",
+      });
+      const res = await POST(makeReq({ email: STORED_EMAIL }), makeParams());
+      expect(res.status).toBe(202);
+      const json = await res.json();
+      expect(json.free).toBe(true);
+      expect(json.kept).toBe(false);
+      expect(json.message).toMatch(/free|nothing to pay/i);
     },
   );
 
-  it("also works for a TAKEN_DOWN portfolio (restoration flow)", async () => {
+  it("restores a TAKEN_DOWN portfolio for free", async () => {
     portfolioFindUniqueMock.mockResolvedValue({
       id: PORTFOLIO_ID,
       email: STORED_EMAIL,
       status: "TAKEN_DOWN",
     });
-    createMagicLinkMock.mockResolvedValue({
-      rawToken: "tok_raw_3",
-      id: "lnk_2",
-      expiresAt: new Date(),
+    grantFreePortfolioMock.mockResolvedValue({
+      granted: true,
+      alreadyPermanent: false,
+      restored: true,
     });
-    createCheckoutMock.mockResolvedValue({
-      id: "cs_test_3",
-      url: "https://checkout.stripe.com/c/cs_test_3",
-    });
-    portfolioUpdateMock.mockResolvedValue({});
-
-    const req = makeReq({ email: STORED_EMAIL });
-    const res = await POST(req, makeParams());
+    const res = await POST(makeReq({ email: STORED_EMAIL }), makeParams());
     expect(res.status).toBe(200);
-  });
-
-  it("returns 500 when Stripe returns a session with no URL (does not persist session id)", async () => {
-    portfolioFindUniqueMock.mockResolvedValue({
-      id: PORTFOLIO_ID,
-      email: STORED_EMAIL,
-      status: "LIVE_TRIAL",
-    });
-    createMagicLinkMock.mockResolvedValue({
-      rawToken: "tok_raw_4",
-      id: "lnk_3",
-      expiresAt: new Date(),
-    });
-    createCheckoutMock.mockResolvedValue({ id: "cs_test_4", url: null });
-
-    const req = makeReq({ email: STORED_EMAIL });
-    const res = await POST(req, makeParams());
-    expect(res.status).toBe(500);
-    expect(portfolioUpdateMock).not.toHaveBeenCalled();
+    const json = await res.json();
+    expect(json.restored).toBe(true);
+    expect(json.message).toMatch(/back online/i);
   });
 
   it("returns 429 when the per-IP rate limit is exceeded", async () => {
     limitIpMock.mockResolvedValue({ allowed: false });
-    const req = makeReq({ email: STORED_EMAIL });
-    const res = await POST(req, makeParams());
+    const res = await POST(makeReq({ email: STORED_EMAIL }), makeParams());
     expect(res.status).toBe(429);
-    // No DB / Stripe work at all on a rate-limited request.
     expect(portfolioFindUniqueMock).not.toHaveBeenCalled();
-    expect(createCheckoutMock).not.toHaveBeenCalled();
+    expect(grantFreePortfolioMock).not.toHaveBeenCalled();
   });
 
   it("returns 429 when the per-portfolio rate limit is exceeded", async () => {
     limitIpMock.mockResolvedValue({ allowed: true });
     limitPortfolioMock.mockResolvedValue({ allowed: false });
-    const req = makeReq({ email: STORED_EMAIL });
-    const res = await POST(req, makeParams());
+    const res = await POST(makeReq({ email: STORED_EMAIL }), makeParams());
     expect(res.status).toBe(429);
     expect(portfolioFindUniqueMock).not.toHaveBeenCalled();
-    expect(createCheckoutMock).not.toHaveBeenCalled();
+    expect(grantFreePortfolioMock).not.toHaveBeenCalled();
   });
 });

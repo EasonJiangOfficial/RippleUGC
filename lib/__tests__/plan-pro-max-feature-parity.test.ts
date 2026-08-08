@@ -348,16 +348,49 @@ describe("the pricing table does not advertise a difference that no longer exist
     },
   );
 
-  it("the one MAX-only row left is the portfolio waiver, and it is a STRING row", () => {
-    // lib/portfolio/entitlement.ts records spec Q17 item 3 as explicitly OPEN
-    // pending an owner answer — it is a real $50 waiver, not a feature flag.
-    // Pinned by name so "flatten the table" cannot swallow it silently.
+  it("there is NO MAX-only row left — the portfolio waiver was the last one", () => {
+    // ⚠️ INVERTED 2026-08-08. This asserted the exact opposite: that the
+    // portfolio row was still a STRING row with pro !== max, because
+    // lib/portfolio/entitlement.ts recorded spec Q17 item 3 as OPEN pending an
+    // owner answer. The owner answered it — "For the free portfolio just
+    // include that in the plans. It shouldn't cost anything. Remove the $50 or
+    // payment thing." — so the row is now a flat boolean like every other
+    // feature row, and the $50 charge behind it is gone from the tree.
+    //
+    // Still pinned BY NAME so "flatten the table" cannot swallow the row
+    // silently, and still asserts the string/boolean shape — just the other
+    // way round, so re-introducing a price string here fails.
     const portfolio = PLAN_FEATURES.find(
       (r) => r.name === "Creator portfolio website",
     );
     expect(portfolio).toBeDefined();
-    expect(portfolio!.pro).not.toBe(portfolio!.max);
-    expect(typeof portfolio!.pro).toBe("string");
+    expect(portfolio!.lite).toBe(true);
+    expect(portfolio!.pro).toBe(true);
+    expect(portfolio!.max).toBe(true);
+    for (const tier of ["lite", "pro", "max"] as const) {
+      expect(
+        typeof portfolio![tier],
+        `${tier} must not carry a price string`,
+      ).toBe("boolean");
+    }
+
+    // And nothing else is MAX-only either: no boolean row differs, and no
+    // string row quotes a one-off price (quota strings like "10 / day" are
+    // fine and are what the numeric rows legitimately are).
+    const stringRows = PLAN_FEATURES.filter(
+      (r) => typeof r.pro === "string" || typeof r.max === "string",
+    );
+    for (const row of stringRows) {
+      for (const value of [row.lite, row.pro, row.max]) {
+        if (typeof value !== "string") continue;
+        expect(value, `${row.name} must not advertise a price`).not.toMatch(
+          /\$\s*\d/,
+        );
+        expect(value, `${row.name} must not sell a one-off`).not.toMatch(
+          /one[-\s]?time/i,
+        );
+      }
+    }
   });
 
   it("the landing cards list the same FEATURES for pro and max", () => {

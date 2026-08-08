@@ -238,16 +238,17 @@ describe("ULTRA RESTRICTIONS deliberately NOT inherited by MAX", () => {
     expect(PLAN_LIMITS.PRO.warmupsPerDay).toBeGreaterThan(0);
   });
 
-  it("the free-portfolio real-subscription waiver did NOT widen (still paying-MAX-only)", () => {
-    // ⚠️ DELIBERATELY NOT DONE — spec Q17 §3 asks for the $50 portfolio to be
-    // free "on Pro and Max", but the waiver it would ride on was ULTRA's
-    // operator-grant exemption. Widening it here would hand a free $50
-    // portfolio to every TRIAL MAX user (135 of production's 140 MAX rows are
-    // trial-created), so it is blocked on the owner. See lib/portfolio/
-    // entitlement.ts.
+  it("the free portfolio is no longer conditional on a real subscription", () => {
+    // ⚠️ INVERTED 2026-08-08. This test used to assert the OPPOSITE — that the
+    // waiver stayed paying-MAX-only because spec Q17 §3 was blocked on the
+    // owner and widening it would hand a free $50 portfolio to every TRIAL MAX
+    // user. The owner answered it: "For the free portfolio just include that in
+    // the plans. It shouldn't cost anything. Remove the $50 or payment thing."
+    // The waiver did not widen — the CHARGE was deleted, so there is no
+    // subscription condition left to widen. See lib/portfolio/entitlement.ts.
     const noSub = { adminRole: "USER", stripeSubscriptionId: null };
-    expect(isFreePortfolioPlan({ ...noSub, plan: "MAX" })).toBe(false);
-    expect(isFreePortfolioPlan({ ...noSub, plan: "PRO" })).toBe(false);
+    expect(isFreePortfolioPlan({ ...noSub, plan: "MAX" })).toBe(true);
+    expect(isFreePortfolioPlan({ ...noSub, plan: "PRO" })).toBe(true);
     expect(
       isFreePortfolioPlan({
         adminRole: "USER",
@@ -257,14 +258,21 @@ describe("ULTRA RESTRICTIONS deliberately NOT inherited by MAX", () => {
     ).toBe(true);
   });
 
-  it("LITE never gets a free portfolio", () => {
+  it("LITE gets a free portfolio too (was: 'LITE never gets a free portfolio')", () => {
     expect(
       isFreePortfolioPlan({
         adminRole: "USER",
         plan: "LITE",
         stripeSubscriptionId: "sub_real",
       }),
-    ).toBe(false);
+    ).toBe(true);
+    expect(
+      isFreePortfolioPlan({
+        adminRole: "USER",
+        plan: "LITE",
+        stripeSubscriptionId: null,
+      }),
+    ).toBe(true);
   });
 });
 

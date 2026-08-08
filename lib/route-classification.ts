@@ -25,9 +25,11 @@ export interface RouteClassification {
   isOnboarding: boolean;
   isPortfolioMaker: boolean;
   /**
-   * `/portfolio` and `/portfolio/[id]/keep` — the public payment relay
+   * `/portfolio` and `/portfolio/[id]/keep` — the public keep-it-live relay
    * reached from a deployed static portfolio's "Keep this site live"
-   * button. Visitors are almost always not logged into Ripple.
+   * button. Visitors are almost always not logged into Ripple. (It was a
+   * PAYMENT relay until 2026-08-08; the portfolio is free now and the relay
+   * only confirms ownership.)
    */
   isPortfolioRelay: boolean;
   /**
@@ -98,7 +100,7 @@ export function classifyRoute(pathname: string): RouteClassification {
   // public, no-login tool, but a logged-in creator should see it inside
   // the normal app shell.
   const isPortfolioMaker = pathname.startsWith("/portfolio-maker");
-  // The /portfolio/ namespace currently only contains the public payment
+  // The /portfolio/ namespace currently only contains the public keep-it-live
   // relay `/portfolio/[id]/keep`. The trailing "/" disambiguates from
   // /portfolio-maker so the prefix match can never collide. Any future
   // /portfolio/* route that needs auth must opt in explicitly (server-side

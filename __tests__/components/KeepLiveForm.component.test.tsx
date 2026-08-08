@@ -2,26 +2,23 @@
 /**
  * KeepLiveForm — React Testing Library component test.
  *
- * Covers the email-confirmation form rendered on the public
- * `/portfolio/[id]/keep` relay page. This is the mock-Stripe checkout
- * surface — the form POSTs to /api/portfolio/[id]/keep and follows the
- * returned checkoutUrl.
+ * ⚠️ INVERTED 2026-08-08. This file used to describe the form as "the
+ * mock-Stripe checkout surface", assert a "continue to checkout" button, and
+ * assert that a successful submit sets `window.location.href` to a Stripe
+ * `checkoutUrl`. The owner removed the charge ("For the free portfolio just
+ * include that in the plans. It shouldn't cost anything. Remove the $50 or
+ * payment thing."), so those assertions now pin a contract the product does not
+ * have. They are replaced by their opposites: the button quotes no amount, a
+ * success NEVER navigates anywhere, and no Stripe URL can appear.
  *
  * Coverage:
- *   - Renders email input + submit button.
- *   - Clicking submit with an empty `required` input does NOT POST
- *     (native HTML5 validation blocks the submit BEFORE our onSubmit
- *     handler runs). Note: this asserts the network-level no-op only.
- *     The component's JS-side empty-trimmed-string guard (which fires
- *     "Please enter your email" on whitespace-only input) is exercised
- *     indirectly via the type-then-submit flows below — a focused unit
- *     test of that branch would require bypassing the `required` attr,
- *     which is out of scope for this RTL surface.
- *   - Successful submit triggers window.location.href = checkoutUrl.
+ *   - Renders email input + a price-free submit button.
+ *   - Empty `required` input does NOT POST.
+ *   - Successful submit shows the free-confirmation copy, navigates NOWHERE,
+ *     and hides the form so it cannot be re-submitted.
+ *   - 202 (still building) shows the reassuring "it's free" copy.
  *   - 401 (email mismatch) shows enumeration-safe generic copy.
  *   - 429 shows rate-limit copy.
- *   - 409 (already paid) shows server-provided message.
- *   - 503 shows availability copy.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -29,13 +26,21 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { KeepLiveForm } from '@/components/portfolio/KeepLiveForm';
 
+/** The submit button, by its current price-free name. */
+const SUBMIT = /keep my portfolio online/i;
+
 describe('<KeepLiveForm /> — render', () => {
   it('renders email input + submit button', () => {
     render(<KeepLiveForm portfolioId="abc123" />);
     expect(screen.getByLabelText(/email/i)).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: /continue to checkout/i }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: SUBMIT })).toBeInTheDocument();
+  });
+
+  it('the submit button asks for no money', () => {
+    render(<KeepLiveForm portfolioId="abc123" />);
+    const label = screen.getByRole('button', { name: SUBMIT }).textContent ?? '';
+    expect(label).not.toMatch(/\$/);
+    expect(label).not.toMatch(/checkout|pay\b/i);
   });
 });
 
@@ -50,9 +55,7 @@ describe('<KeepLiveForm /> — submit guards', () => {
     // Clicking submit with an empty `required` input fires the browser's
     // built-in validation and does NOT call our onSubmit handler. We
     // verify the network side-effect was skipped.
-    await user.click(
-      screen.getByRole('button', { name: /continue to checkout/i }),
-    );
+    await user.click(screen.getByRole('button', { name: SUBMIT }));
 
     // Give React a tick to flush any potential state update.
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -77,11 +80,17 @@ describe('<KeepLiveForm /> — successful submit', () => {
     vi.unstubAllGlobals();
   });
 
-  it('POSTs to /api/portfolio/<id>/keep and redirects to the checkoutUrl', async () => {
+  it('POSTs to /api/portfolio/<id>/keep and confirms in place — it never leaves for Stripe', async () => {
     const fetchSpy = vi.fn().mockResolvedValue({
       ok: true,
       status: 200,
-      json: async () => ({ checkoutUrl: 'https://checkout.stripe.com/c/xyz' }),
+      json: async () => ({
+        free: true,
+        kept: true,
+        restored: false,
+        message:
+          'Your portfolio is included free and stays online permanently. Nothing to pay.',
+      }),
     } as Response);
     vi.stubGlobal('fetch', fetchSpy);
 
@@ -89,32 +98,44 @@ describe('<KeepLiveForm /> — successful submit', () => {
     render(<KeepLiveForm portfolioId="abc123" />);
 
     await user.type(screen.getByLabelText(/email/i), 'creator@example.com');
-    await user.click(
-      screen.getByRole('button', { name: /continue to checkout/i }),
-    );
+    await user.click(screen.getByRole('button', { name: SUBMIT }));
 
     await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('/api/portfolio/abc123/keep');
     expect(init.method).toBe('POST');
-    expect(JSON.parse(init.body as string)).toEqual({ email: 'creator@example.com' });
+    expect(JSON.parse(init.body as string)).toEqual({
+      email: 'creator@example.com',
+    });
 
     await waitFor(() => {
-      expect(window.location.href).toBe('https://checkout.stripe.com/c/xyz');
+      expect(screen.getByText(/included free/i)).toBeInTheDocument();
     });
+
+    // The old contract navigated to checkout.stripe.com here. Nothing may
+    // navigate now — there is nowhere to go.
+    expect(window.location.href).toBe(originalHref);
+
+    // And the form is gone, so a second press cannot re-submit.
+    expect(
+      screen.queryByRole('button', { name: SUBMIT }),
+    ).not.toBeInTheDocument();
   });
 });
 
-describe('<KeepLiveForm /> — error branches', () => {
+describe('<KeepLiveForm /> — non-success branches', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  async function submitWithStatus(status: number, body: Record<string, unknown> = {}) {
+  async function submitWithStatus(
+    status: number,
+    body: Record<string, unknown> = {},
+  ) {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue({
-        ok: false,
+        ok: status >= 200 && status < 300,
         status,
         json: async () => body,
       } as Response),
@@ -122,9 +143,7 @@ describe('<KeepLiveForm /> — error branches', () => {
     const user = userEvent.setup();
     render(<KeepLiveForm portfolioId="abc123" />);
     await user.type(screen.getByLabelText(/email/i), 'creator@example.com');
-    await user.click(
-      screen.getByRole('button', { name: /continue to checkout/i }),
-    );
+    await user.click(screen.getByRole('button', { name: SUBMIT }));
   }
 
   it('429 shows rate-limit copy', async () => {
@@ -134,25 +153,20 @@ describe('<KeepLiveForm /> — error branches', () => {
     });
   });
 
-  it('409 shows the server-provided error message', async () => {
-    await submitWithStatus(409, { error: 'This portfolio is still generating.' });
-    await waitFor(() => {
-      expect(screen.getByText(/still generating/i)).toBeInTheDocument();
+  it('202 (still building) reassures instead of asking for money', async () => {
+    // Replaces the old "409 falls back to 'already paid' copy" case: a
+    // not-yet-built portfolio is no longer an error, and the copy must not
+    // send the creator looking for a payment screen.
+    await submitWithStatus(202, {
+      free: true,
+      kept: false,
+      message:
+        "Your portfolio is still building. It's included free — nothing to pay.",
     });
-  });
-
-  it('409 falls back to "already paid" copy when no error string is provided', async () => {
-    await submitWithStatus(409);
     await waitFor(() => {
-      expect(screen.getByText(/already paid/i)).toBeInTheDocument();
+      expect(screen.getByText(/still building/i)).toBeInTheDocument();
     });
-  });
-
-  it('503 shows "checkout temporarily unavailable" copy', async () => {
-    await submitWithStatus(503);
-    await waitFor(() => {
-      expect(screen.getByText(/temporarily unavailable/i)).toBeInTheDocument();
-    });
+    expect(screen.queryByText(/\$\s*\d/)).not.toBeInTheDocument();
   });
 
   it('401 shows the enumeration-safe generic copy', async () => {
@@ -162,5 +176,18 @@ describe('<KeepLiveForm /> — error branches', () => {
         screen.getByText(/couldn't verify that email/i),
       ).toBeInTheDocument();
     });
+  });
+
+  it('a stale server response carrying a checkoutUrl is NOT followed', async () => {
+    const originalHref = window.location.href;
+    Object.defineProperty(window, 'location', {
+      writable: true,
+      value: { href: originalHref },
+    });
+    await submitWithStatus(200, {
+      checkoutUrl: 'https://checkout.stripe.com/c/xyz',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(window.location.href).toBe(originalHref);
   });
 });

@@ -28,7 +28,7 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Inspiration** (/inspiration) — Research content: track competitor creators, browse popular creators by niche, study trending video formats, and ask the AI research agent questions about what's working. Pro/Max only (the research agent included — it is no longer Max-only); Free users see a greyed preview with an upgrade CTA.
 
-**Portfolio Maker** (/portfolio-maker) — Generate a bespoke AI-built portfolio website for your creator brand. Free 3-day preview, then a one-time $50 to keep it forever — included free for Max and Admin users.
+**Portfolio Maker** (/portfolio-maker) — Generate a bespoke AI-built portfolio website for your creator brand. Included FREE on every plan (and for signed-out visitors) — there is no charge and no subscription for it, ever. It goes live at yourname.rippleugc.com and stays online permanently.
 
 **Settings** (/settings) — Update your profile, change password, manage billing (Stripe), toggle dark mode, toggle celebration sounds.
 
@@ -64,11 +64,11 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Free Trial** — New accounts start with 7 days of full Max access, no credit card needed. When the trial ends you choose to keep Max, downgrade to Pro, or drop to Free — there's no automatic charge.
 
-**Free Plan** — Post scheduling, 3 posts/day, 1 campaign, account connections, 1 view refresh/day, basic dashboard.
+**Free Plan** — Post scheduling, 3 posts/day, 1 campaign, account connections, 1 view refresh/day, basic dashboard, and the Portfolio Maker (free on every plan).
 
-**Pro Plan** ($29/mo, or $19/mo billed yearly) — Everything in Free plus: inspiration research, the AI research agent, Google Drive auto-import, Discord/Slack auto-feedback, up to 3 campaigns, 10 posts/day, 3 view refreshes/day.
+**Pro Plan** ($29/mo, or $19/mo billed yearly) — Everything in Free plus: inspiration research, the AI research agent, Google Drive auto-import, Discord/Slack auto-feedback, up to 3 campaigns, 10 posts/day, 3 view refreshes/day. The Portfolio Maker is included free here too.
 
-**Max Plan** ($49/mo, or $39/mo billed yearly) — The SAME features as Pro, at higher volume: up to 10 campaigns, 30 posts/day, 5 view refreshes/day, plus the free Portfolio Maker. Pro and Max are no longer separated by which features you can use.
+**Max Plan** ($49/mo, or $39/mo billed yearly) — The SAME features as Pro, at higher volume: up to 10 campaigns, 30 posts/day, 5 view refreshes/day. Pro and Max are no longer separated by which features you can use. The Portfolio Maker is free on every plan, so it is not a Max perk.
 
 To upgrade: go to Settings → Billing, or visit the Pricing page.
 

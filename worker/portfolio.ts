@@ -1740,10 +1740,12 @@ const portfolioWorker = new Worker<PortfolioJobData>(
           subdomain: outcome.subdomain,
         },
       });
-      // Entitled owner (MAX/ADMIN) → permanently free (PAID, no trial). The
-      // entitlement decision lives here in the worker (not in lifecycle.ts), so
-      // lifecycle.ts stays out of the prisma+plan import chain that would leak
-      // into the client bundle via the trial-format helpers StatusView imports.
+      // The portfolio is included FREE on every plan (2026-08-08), so a
+      // successful build is permanent immediately — no trial window, no
+      // take-down clock, nothing to pay. `isPortfolioFreeForId` is now an
+      // existence precondition rather than a plan gate (see
+      // lib/portfolio/entitlement.ts); the `markLiveTrial` fallback survives
+      // only for the row-vanished-mid-build case, where it no-ops.
       if (await isPortfolioFreeForId(portfolioId)) {
         await markPortfolioPaidFree(portfolioId);
       } else {
@@ -1766,10 +1768,17 @@ const portfolioWorker = new Worker<PortfolioJobData>(
       });
 
       // Notify the creator (best-effort).
+      //
+      // ⚠️ THIS USED TO BE GATED ON `portfolio?.trialEndsAt`, and that gate had
+      // to go. A permanently-granted portfolio never gets a trial window
+      // written (markPortfolioPaidFree writes none), so now that EVERY
+      // portfolio is granted, the trial-shaped condition would have silently
+      // suppressed the "your portfolio is live" email for every creator. The
+      // email is about the site being live; it has nothing to do with billing.
       const portfolio = await prisma.portfolio.findUnique({
         where: { id: portfolioId },
       });
-      if (portfolio?.trialEndsAt) {
+      if (portfolio) {
         const displayName =
           (portfolio.formData as { displayName?: string } | null)
             ?.displayName ?? "there";
@@ -1783,7 +1792,6 @@ const portfolioWorker = new Worker<PortfolioJobData>(
           displayName,
           liveUrl: `https://${portfolio.subdomain}`,
           statusUrl: buildStatusUrl(link.rawToken),
-          trialEndsAt: portfolio.trialEndsAt,
         });
       }
       console.log(`[portfolio-worker] ${portfolioId} live ✓`);
@@ -1991,9 +1999,11 @@ async function runLifecycleSweep(): Promise<void> {
   });
   for (const portfolio of expiring) {
     if (!shouldTakeDown(portfolio, now)) continue;
-    // Entitled owner (MAX/ADMIN) → keep the site live for free. Promote to
-    // PAID so this LIVE_TRIAL sweep stops re-selecting it. Covers portfolios
-    // created before the entitlement check and owners who upgraded mid-trial.
+    // EVERY owner is entitled (2026-08-08) → keep the site live for free.
+    // Promote to PAID so this LIVE_TRIAL sweep stops re-selecting it. In
+    // practice this branch always wins, which is the point: the take-down path
+    // below is retained ONLY as the fail-safe for a portfolio the entitlement
+    // check could not answer for, and it must never fire for non-payment.
     if (await isPortfolioFreeForEmail(portfolio.email)) {
       await prisma.portfolio.update({
         where: { id: portfolio.id },
@@ -2058,6 +2068,17 @@ async function runLifecycleSweep(): Promise<void> {
   });
   for (const portfolio of reminderWindow) {
     if (!shouldSendReminder(portfolio, now)) continue;
+    // Entitled (i.e. everyone) → there is no deadline to remind them about.
+    // Promote to permanent instead of emailing; the reminder copy is retained
+    // for the unreachable case but the correct action here is to make the
+    // "expiring" row simply stop expiring.
+    if (await isPortfolioFreeForEmail(portfolio.email)) {
+      await prisma.portfolio.update({
+        where: { id: portfolio.id },
+        data: { status: "PAID", takenDownAt: null, purgeAfter: null },
+      });
+      continue;
+    }
     // De-dup: `shouldSendReminder` is true for the WHOLE final-24h window, and
     // this cron runs hourly — so without a guard the reminder would be re-sent
     // ~24 times per trial. There is no `reminderSentAt` column (schema

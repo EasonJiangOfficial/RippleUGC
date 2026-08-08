@@ -100,17 +100,22 @@ export async function sendMagicLinkEmail(params: {
 
 // ─── Live notification ───────────────────────────────────────────────────────
 
+/**
+ * "Your portfolio is live." Carries NO price and NO deadline: the creator
+ * portfolio is included free on every plan since 2026-08-08, so a new site is
+ * permanent the moment it deploys.
+ *
+ * `trialEndsAt` was a REQUIRED param and the worker only sent this email when
+ * the portfolio had one. That is why it must go: entitled owners are granted
+ * permanently (no trial window is ever written), so keeping the dependency
+ * would have silently stopped the live-notification email for every creator.
+ */
 export async function sendPortfolioLiveEmail(params: {
   to: string;
   displayName: string;
   liveUrl: string;
   statusUrl: string;
-  trialEndsAt: Date;
 }): Promise<void> {
-  const endLabel = params.trialEndsAt.toLocaleDateString("en-US", {
-    month: "long",
-    day: "numeric",
-  });
   const html = shell(`
     <h1 style="font-size:24px;margin:0 0 12px;text-align:center;">Your portfolio is live 🎉</h1>
     <p style="color:#52525b;margin:0 0 8px;line-height:1.6;text-align:center;">
@@ -120,32 +125,40 @@ export async function sendPortfolioLiveEmail(params: {
       <a href="${safeHref(params.liveUrl)}" style="color:${ACCENT};font-weight:600;">${escapeHtml(params.liveUrl)}</a>
     </p>
     <p style="color:#52525b;margin:0 0 8px;line-height:1.6;text-align:center;">
-      It's free to preview for 3 days. To keep it online permanently, claim it
-      for a one-time <strong>$50</strong> before ${endLabel}.
+      It's <strong>included free</strong> with your plan and stays online
+      permanently &mdash; there is nothing to pay.
     </p>
-    ${button(params.statusUrl, "Keep my portfolio ($50)")}
+    ${button(params.statusUrl, "Manage my portfolio")}
   `);
   await send(params.to, "Your RippleUGC portfolio is live", html);
 }
 
 // ─── Trial reminder ──────────────────────────────────────────────────────────
 
+/**
+ * LEGACY-ONLY. Nothing schedules this any more: every portfolio is entitled, so
+ * the worker's reminder sweep promotes a leftover LIVE_TRIAL row to permanent
+ * instead of nagging it. Kept (with the money removed) so a row that somehow
+ * reaches the sweep before promotion cannot be told to pay for something that
+ * is free.
+ */
 export async function sendTrialReminderEmail(params: {
   to: string;
   displayName: string;
   statusUrl: string;
   hoursLeft: number;
 }): Promise<void> {
+  void params.hoursLeft;
   const html = shell(`
-    <h1 style="font-size:24px;margin:0 0 12px;text-align:center;">Your free preview ends soon ⏳</h1>
+    <h1 style="font-size:24px;margin:0 0 12px;text-align:center;">Your portfolio is yours to keep</h1>
     <p style="color:#52525b;margin:0 0 8px;line-height:1.6;text-align:center;">
-      Hi ${escapeHtml(params.displayName)}, your portfolio's free preview ends
-      in about ${Math.max(1, Math.round(params.hoursLeft))} hours. Claim it for
-      a one-time $50 to keep it online, otherwise it will be taken down.
+      Hi ${escapeHtml(params.displayName)}, good news &mdash; your portfolio is
+      now <strong>included free</strong> with your plan. There is nothing to
+      pay and nothing expiring; it simply stays online.
     </p>
-    ${button(params.statusUrl, "Keep my portfolio ($50)")}
+    ${button(params.statusUrl, "Manage my portfolio")}
   `);
-  await send(params.to, "Your RippleUGC portfolio preview ends soon", html);
+  await send(params.to, "Your RippleUGC portfolio is included free", html);
 }
 
 // ─── Taken down ──────────────────────────────────────────────────────────────
@@ -158,11 +171,12 @@ export async function sendTakenDownEmail(params: {
   const html = shell(`
     <h1 style="font-size:24px;margin:0 0 12px;text-align:center;">Your portfolio was taken down</h1>
     <p style="color:#52525b;margin:0 0 8px;line-height:1.6;text-align:center;">
-      Hi ${escapeHtml(params.displayName)}, the free preview has ended and your
-      portfolio is now offline. Your data is kept for 30 days. Pay the
-      one-time $50 within that window to restore it instantly.
+      Hi ${escapeHtml(params.displayName)}, your portfolio is currently offline.
+      Your data is kept for 30 days &mdash; restore it from the link below at
+      <strong>no cost</strong>; portfolios are now included free with every
+      plan.
     </p>
-    ${button(params.statusUrl, "Restore my portfolio ($50)")}
+    ${button(params.statusUrl, "Restore my portfolio")}
   `);
   await send(params.to, "Your RippleUGC portfolio was taken down", html);
 }

@@ -179,15 +179,19 @@ export const LITE_LIMITS_ARE_PROVISIONAL = true;
  * Feedback and Discord/Slack auto-feedback gates were widened to PRO-or-above
  * in the same commit that flipped their `pro:` columns here.
  *
- * TWO ROWS ARE STILL NOT FLAT, AND BOTH ARE DELIBERATE:
+ * ONE ROW IS STILL NOT FLAT, AND IT IS DELIBERATE:
  *   · The NUMERIC rows (campaigns, posts/day, view refreshes) still differ.
  *     Those are QUOTA, not feature access, and they mirror `PLAN_LIMITS` which
  *     the enforcement side still applies. "Same features" ≠ "same quota" — the
  *     credit allotment (PRO 100 / MAX 500, lib/credits/plans.ts) is the same
  *     axis and is likewise untouched. Both await an owner number.
- *   · "Creator portfolio website" is still MAX-only. It is a real $50 waiver,
- *     and lib/portfolio/entitlement.ts records Q17 item 3 as explicitly OPEN
- *     pending an owner answer. Do not flip it without one.
+ *
+ * "Creator portfolio website" WAS the second one — a "$50 one-time" string for
+ * Lite/Pro against "Included free" for Max, held open as spec Q17 item 3. The
+ * owner closed it on 2026-08-08: "For the free portfolio just include that in
+ * the plans. It shouldn't cost anything. Remove the $50 or payment thing." It
+ * is now a flat boolean `true` on every tier, and the $50 charge behind it has
+ * been removed from the tree entirely (lib/portfolio/entitlement.ts).
  *
  * A row here must never claim MORE than the gate allows, and must never claim
  * LESS either — a PRO customer reading `false` beside a feature their plan now
@@ -271,12 +275,14 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     max: true,
   },
   {
-    // Portfolio Maker is a standalone $50 one-time product for Lite/Pro, but
-    // it's included free for Max (and Admin) — see lib/portfolio/entitlement.ts.
+    // Included free on EVERY plan since 2026-08-08 — the one-time charge is
+    // gone, not merely waived. See lib/portfolio/entitlement.ts (spec Q17 §3,
+    // resolved). A price string here would re-advertise a charge that no code
+    // path can take.
     feature: "Creator portfolio website",
     name: "Creator portfolio website",
-    lite: "$50 one-time",
-    pro: "$50 one-time",
-    max: "Included free",
+    lite: true,
+    pro: true,
+    max: true,
   },
 ] as const;
