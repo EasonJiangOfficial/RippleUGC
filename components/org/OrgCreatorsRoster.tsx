@@ -44,7 +44,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import {
-  ArrowUpDown,
   BarChart3,
   ChevronDown,
   DollarSign,
@@ -304,7 +303,7 @@ export function OrgCreatorsRoster({
           session with <span className="font-medium text-themed">View as</span>.
           You can browse but not change anything; exit anytime from the banner.
         </p>
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           {/* Field labels are micro-caps mono in `muted` (spec § Inputs). */}
           <label
             htmlFor="creator-sort"
@@ -312,8 +311,15 @@ export function OrgCreatorsRoster({
           >
             Sort by
           </label>
+          {/* ONE chevron. This carried a decorative ArrowUpDown inside its
+              left padding AND the browser's own dropdown arrow on the right —
+              two glyphs for one control, with `pr-3` leaving the selected
+              label crowding the native arrow. The native arrow is also drawn
+              by the UA, so it did not follow the theme: on Night it sat dark
+              on a dark input. `appearance-none` plus our own token-coloured
+              chevron makes it read the same in both themes. Same recipe as the
+              role select in components/org/OrgTeamCard. */}
           <div className="relative inline-flex items-center">
-            <ArrowUpDown className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-themed-dim" />
             <select
               id="creator-sort"
               value={`${sort.key}:${sort.direction}`}
@@ -324,7 +330,7 @@ export function OrgCreatorsRoster({
                 ];
                 setSort({ key, direction });
               }}
-              className="glass-input h-9 py-0 pl-8 pr-3 text-body-sm text-themed"
+              className="glass-input h-9 max-w-full cursor-pointer appearance-none py-0 pl-3 pr-8 text-body-sm text-themed"
             >
               {sortOptions.map((o) => (
                 <option key={o.value} value={o.value}>
@@ -332,11 +338,31 @@ export function OrgCreatorsRoster({
                 </option>
               ))}
             </select>
+            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2 text-themed-muted" />
           </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {/* INTRINSIC grid, not a breakpoint ladder. The card has a real minimum
+          useful width (~18rem: rank badge + 44px avatar + a readable name, and
+          the metrics line stops wrapping to three rows below it), so the
+          column count is derived from the SPACE AVAILABLE rather than from
+          hand-picked viewport widths — which is what "adjust the amount of
+          cards that can fit in a row based on the sizing" asks for, and which
+          the old `sm:grid-cols-2 lg:grid-cols-3` could not do: it capped at
+          3-up forever, so an ultrawide leader got three very wide cards and a
+          1024px leader got three cramped ones.
+
+          auto-FILL, not auto-fit: auto-fit collapses the empty tracks, so an
+          org with two members would stretch two cards across the whole
+          viewport (~900px each on a 1920). auto-fill holds the track, so cards
+          keep an honest width whatever the roster size.
+
+          `min(100%,18rem)` is the floor, so the track can never be wider than
+          the container — at 320px the grid degrades to one column instead of
+          overflowing. Static class literal: an interpolated template would be
+          purged (tailwind.config content globs). */}
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-4">
         {sorted.map((c) => (
           <CreatorCard
             key={c.id}
@@ -438,14 +464,20 @@ function CreatorCard({
       // Depth is structural: the card sharpens its border and takes the 2px
       // Klein top edge on hover (visual spec § Space, edge, depth). Focus is
       // the global :focus-visible outline — no bespoke ring.
-      className="surface-card flex cursor-pointer flex-col gap-3 p-4 transition-[background-color,border-color,box-shadow] duration-state ease-state hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] hover:shadow-[inset_0_2px_0_var(--color-primary)]"
+      // `min-w-0`: a grid item's automatic minimum size is its MIN-CONTENT
+      // width, so without this the card silently grew past its 1fr track
+      // (Tailwind tracks are minmax(0,1fr)) whenever one row inside it could
+      // not shrink — which is the mechanism behind every "runs past the card"
+      // symptom on this surface. Pinned to the track, each row below is then
+      // individually made shrinkable.
+      className="surface-card flex min-w-0 cursor-pointer flex-col gap-3 p-4 transition-[background-color,border-color,box-shadow] duration-state ease-state hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] hover:shadow-[inset_0_2px_0_var(--color-primary)]"
     >
       {/* Identity — the rank badge leads the card exactly as the Rank column
           led a brand table row (same badge, same canonical ordering). */}
-      <div className="flex items-center gap-3">
+      <div className="flex min-w-0 items-center gap-3">
         <CreatorRankBadge rank={c.rank} />
         <Avatar name={c.name} fallback={subline} src={c.image} size={44} />
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           {/* A REAL link, so cmd-click / keyboard / open-in-new-tab all work.
               `--link` is the one accent (Klein, lifted in Night); money keeps
               its own semantic token and nothing else spends the pigment. */}
@@ -468,15 +500,15 @@ function CreatorCard({
       {/* Figures are the mono data voice, always tabular (V2.1 § Type). */}
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-mono-data tabular-nums text-themed-dim">
         <span className="inline-flex items-center gap-1.5">
-          <Video className="h-3.5 w-3.5" />
+          <Video className="h-3.5 w-3.5 shrink-0" />
           {c.videoCount.toLocaleString()} videos
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <Eye className="h-3.5 w-3.5" />
+          <Eye className="h-3.5 w-3.5 shrink-0" />
           {c.totalViews.toLocaleString()} views
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <TrendingUp className="h-3.5 w-3.5" />
+          <TrendingUp className="h-3.5 w-3.5 shrink-0" />
           {fmtCompact(avgViewsPerVideo(c))} avg / video
         </span>
       </p>
@@ -486,7 +518,7 @@ function CreatorCard({
       {showEarnings && (
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-mono-data tabular-nums text-themed-muted">
           <span className="inline-flex items-center gap-1.5 text-themed">
-            <DollarSign className="h-3.5 w-3.5 text-[var(--color-success)]" />
+            <DollarSign className="h-3.5 w-3.5 shrink-0 text-[var(--color-success)]" />
             {fmtMoney(c.totalPaid ?? 0)} paid
           </span>
           <span title="Cost per 1,000 views (Total Paid ÷ Views × 1000)">
@@ -517,7 +549,10 @@ function CreatorCard({
           no onStatusChange, e.g. a read-only view-as session; a settings link
           when the org has defined none yet). */}
       {(onStatusChange || c.status) && (
-        <div className="flex items-center" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="flex min-w-0 items-center"
+          onClick={(e) => e.stopPropagation()}
+        >
           <MemberStatusPicker
             status={c.status}
             options={statusOptions}
@@ -537,27 +572,36 @@ function CreatorCard({
           platform-icon + count summary; the full @handle list only renders once
           the summary button is clicked. */}
       {c.accounts.length > 0 && (
-        <div onClick={(e) => e.stopPropagation()}>
+        <div className="min-w-0" onClick={(e) => e.stopPropagation()}>
+          {/* `max-w-full` + per-item `shrink-0`: the summary is a WRAPPING row
+              of indivisible atoms ("IG ×3", "7 accounts", the chevron). Capped
+              at the card width it wraps to a second line; uncapped it was free
+              to run the count label past its own border. The micro-label is
+              tracked, mono and `muted` so it reads as a LABEL and never
+              competes with the creator's name above it. */}
           <button
             type="button"
             onClick={() => setAccountsExpanded((v) => !v)}
             aria-expanded={accountsExpanded}
             aria-label={`${accountsExpanded ? "Hide" : "Show"} connected accounts for ${label}`}
-            className="inline-flex flex-wrap items-center gap-1.5 border border-[var(--border-strong)] px-2 py-1 font-mono text-micro uppercase text-themed-muted transition-colors duration-state ease-state hover:text-themed"
+            className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 border border-[var(--border-strong)] px-2 py-1 text-left font-mono text-micro uppercase text-themed-muted transition-colors duration-state ease-state hover:text-themed"
           >
             {accountSummary.map(({ platform, count }) => (
-              <span key={platform} className="inline-flex items-center gap-1">
+              <span
+                key={platform}
+                className="inline-flex shrink-0 items-center gap-1"
+              >
                 <PlatformGlyph
                   platform={platform as MarketplacePlatform}
-                  className="h-3 w-3"
+                  className="h-3 w-3 shrink-0"
                 />
                 {PLATFORM_ABBREV[platform] ?? platform.slice(0, 2)} ×{count}
               </span>
             ))}
-            <span aria-hidden className="text-themed-dim">
+            <span aria-hidden className="shrink-0 text-themed-dim">
               ·
             </span>
-            <span>
+            <span className="shrink-0">
               {c.accounts.length} account{c.accounts.length === 1 ? "" : "s"}
             </span>
             <ChevronDown
@@ -573,9 +617,11 @@ function CreatorCard({
                   <>
                     <PlatformGlyph
                       platform={a.platform as MarketplacePlatform}
-                      className="h-3 w-3"
+                      className="h-3 w-3 shrink-0"
                     />
-                    <span className="max-w-[7rem] truncate">@{a.username}</span>
+                    <span className="min-w-0 max-w-[7rem] truncate">
+                      @{a.username}
+                    </span>
                   </>
                 );
                 return a.profileUrl ? (
@@ -584,13 +630,13 @@ function CreatorCard({
                     href={a.profileUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className={`${CHIP} transition-colors duration-state ease-state hover:text-[var(--link)] hover:underline`}
+                    className={`${CHIP} min-w-0 max-w-full transition-colors duration-state ease-state hover:text-[var(--link)] hover:underline`}
                     aria-label={`Open @${a.username} on ${a.platform}`}
                   >
                     {body}
                   </a>
                 ) : (
-                  <span key={key} className={CHIP}>
+                  <span key={key} className={`${CHIP} min-w-0 max-w-full`}>
                     {body}
                   </span>
                 );
@@ -618,18 +664,27 @@ function CreatorCard({
       <div>
         {c.deals.length > 0 ? (
           <div className="flex flex-wrap items-center gap-1.5">
+            {/* `truncate` on the CHIP did nothing: CHIP is an inline-flex, and
+                text-overflow does not apply to a flex container — its text is
+                an anonymous flex item. Worse, `white-space: nowrap` made the
+                chip's min-content width the WHOLE campaign string, and a flex
+                item's automatic minimum size is its min-content width, so the
+                chip could not shrink and hung off the card. The ellipsis
+                belongs on an inner block-level item with its own `min-w-0`. */}
             {visibleDeals.map((d) => (
               <span
                 key={`${d.campaignName}::${d.brandName}`}
-                className={`${CHIP} max-w-full truncate text-themed`}
+                className={`${CHIP} min-w-0 max-w-full text-themed`}
                 title={`${d.campaignName} — ${d.brandName}`}
               >
-                {d.campaignName} — {d.brandName}
+                <span className="min-w-0 truncate">
+                  {d.campaignName} — {d.brandName}
+                </span>
               </span>
             ))}
             {extraDeals > 0 && (
               <span
-                className="font-mono text-mono-data text-themed-dim"
+                className="shrink-0 font-mono text-mono-data text-themed-dim"
                 title={c.deals
                   .slice(MAX_VISIBLE_DEALS)
                   .map((d) => `${d.campaignName} — ${d.brandName}`)
