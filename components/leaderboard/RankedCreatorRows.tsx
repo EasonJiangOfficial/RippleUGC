@@ -5,15 +5,19 @@
  * unified leaderboard's "All creators" view (brand + community dashboards) and
  * the windowed full list on /community/leaderboard.
  *
- * Each row: rank chip · name · per-platform @handles · right-aligned primary
- * metric (per the active Most Views / Most Videos sort) with the other metric
- * quiet beneath. Identity is TEXT ONLY — there is deliberately NO avatar image
- * and no initial circle between the chip and the name (owner: "remove the
- * visuals for the user names"); `entry.image` is carried by the payload and
- * rendered by nobody here. Rank #1 carries the gold "top" chip; #2/#3 (and the
- * rest) are neutral numbered chips. Long lists collapse to `pageSize` rows
- * (~15) with a "Show more" expander — purely client-side, the caller already
- * holds the full roster.
+ * Each row: rank chip · avatar · name · right-aligned primary metric (per the
+ * active Most Views / Most Videos sort) with the other metric quiet beneath.
+ * Rank #1 carries the gold "top" chip; #2/#3 (and the rest) are neutral
+ * numbered chips. Long lists collapse to `pageSize` rows (~15) with a "Show
+ * more" expander — purely client-side, the caller already holds the full
+ * roster.
+ *
+ * Identity is AVATAR + NAME and nothing else. The per-platform @handle list
+ * that used to sit under the name is deliberately GONE (owner: "on leaderboard
+ * can you remove the visuals for the user names… I only wanted the usernames
+ * removed") — a creator with seven connected accounts stacked seven @handle
+ * lines in one row. `entry.accounts` is still carried by the payload and
+ * rendered by nobody here.
  *
  * The ENTRIES PROP IS ALREADY SORTED — rank is positional (index + 1). The
  * unified leaderboard sorts by the active metric before passing entries; the
@@ -30,7 +34,6 @@
  */
 import { useState } from "react";
 import {
-  AccountHandle,
   ViewAsButton,
   fmtCompact,
   fmtMoney,
@@ -81,7 +84,7 @@ function rankBadgeClass(rank: number): string {
   return "border-themed bg-[var(--surface)] text-themed-muted";
 }
 
-/** One ranked row's body (chip · identity · metrics — no avatar). */
+/** One ranked row's body (chip · avatar · identity · metrics). */
 function RowBody({
   entry,
   rank,
@@ -91,7 +94,6 @@ function RowBody({
   rank: number;
   metric: LeaderboardMetric;
 }) {
-  const accounts = entry.accounts ?? [];
   const medal = rank <= 3 ? MEDALS[rank - 1] : undefined;
   return (
     <>
@@ -107,19 +109,27 @@ function RowBody({
         {rank}
       </span>
 
-      {/* Identity: name + per-platform @handles (no avatar — the chip is
-          followed directly by the text). */}
+      {/* Avatar — image, or an initial fallback. */}
+      {entry.image ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={entry.image}
+          alt={entry.name ?? "Creator"}
+          className="h-8 w-8 shrink-0 rounded-full object-cover"
+        />
+      ) : (
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full surface-secondary text-xs font-bold text-themed-muted">
+          {(entry.name ?? "?")[0]?.toUpperCase()}
+        </span>
+      )}
+
+      {/* Identity: the NAME only. No @handle list — the owner asked for the
+          username lines to go; `entry.accounts` stays on the payload here,
+          unrendered. */}
       <span className="min-w-0 flex-1 text-left">
         <span className="block truncate text-sm font-semibold text-themed">
           {entry.name ?? "Unknown Creator"}
         </span>
-        {accounts.length > 0 && (
-          <span className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-            {accounts.map((a) => (
-              <AccountHandle key={`${a.platform}:${a.username}`} account={a} />
-            ))}
-          </span>
-        )}
       </span>
 
       {/* Metrics — the active sort's metric dominant, the other quiet below.

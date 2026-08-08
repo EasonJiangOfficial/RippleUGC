@@ -47,11 +47,23 @@ function fmtPct(rate: number): string {
   return `${(rate * 100).toFixed(1)}%`;
 }
 
-// The avatar/initial circle beside each creator name was removed on owner
-// request (2026-08-08: "on leaderboard can you remove the visuals for the user
-// names, looks hella ugly"), matching components/leaderboard/*. The rank badge
-// stays — it is the ranking affordance, not name decoration. `row.image` is
-// still carried by the payload; it is simply rendered by nobody here.
+function Avatar({ name, image }: { name: string | null; image: string | null }) {
+  if (image) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={image}
+        alt={name ?? "Creator"}
+        className="w-9 h-9 rounded-full object-cover"
+      />
+    );
+  }
+  return (
+    <div className="w-9 h-9 rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted">
+      {(name ?? "?")[0]?.toUpperCase()}
+    </div>
+  );
+}
 
 function RankBadge({ rank }: { rank: number }) {
   if (rank === 1)
@@ -165,6 +177,7 @@ function CreatorRow({
         } ${expanded ? "rounded-t-xl" : "rounded-xl"}`}
       >
         <RankBadge rank={row.rank} />
+        <Avatar name={row.name} image={row.image} />
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
             <p className="text-sm font-semibold text-themed truncate">
