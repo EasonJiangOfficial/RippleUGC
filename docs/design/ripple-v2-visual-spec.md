@@ -1,9 +1,40 @@
-# Ripple V2.1 visual spec — Signal · Grid · Klein
+# Ripple V2.2 visual spec — Signal · Grid · Klein (warm ground)
 
 Living render: `/review/harness/design-language` (dev only; `?theme=dark` for Night).
 Every contrast ratio in this document is computed (WCAG 2.x relative luminance), not eyeballed.
 
-## The revision (V2 → V2.1)
+## The revision (V2.1 → V2.2): warm ground, polychrome data
+
+Owner, 2026-08-08: *"I don't really like the grayish background, unsaturated. The intent is for
+creators to use this platform. I want it to seem more lively… replace the background with a more
+warm background. The vibe… should be more like lively, techno, modern, minimal."*
+
+Two measured causes, both fixed here; nothing else about V2.1 changes.
+
+1. **The ground was literally a cool grey.** `#F4F5F7` was described in `globals.css` as a "cool
+   neutral ground" — that IS the complaint. It moves to **`#F8F5F0` (warm bone)**. Every ratio
+   improves slightly (ink 13.04→13.08, muted 6.35→6.37, faint 5.09→5.10, link 9.80→9.83), so the
+   warming costs no legibility.
+2. **Every dashboard rendered monochrome.** `--chart-1..8` were eight lightness steps of one navy.
+   They become eight genuine hues — see *Data-viz series* below. This was the bigger half.
+
+Consequence: every alpha tint had to be re-keyed. The tints were `rgba(27,42,74,α)` — COOL ink.
+Over warm bone that decays to R−B +5 → 0 → −23 as α rises, i.e. the hairline goes dead grey and
+the load-bearing border goes actively BLUE on warm paper. The new base is **`rgba(47,41,31,α)`**
+(`#2F291F`), whose hue is 37.5° — exactly the ground's own hue — so shading reads as "less light
+on the same paper". It lands on the same structural ratios (3.38 / 3.47), so this is also free.
+
+**Night is warmed by the same rule but with its own hexes, never Day's.** The ground, the raised
+surface, the elevated surface and the tint base were re-solved at hue ~37.5° while HOLDING each
+token's luminance, so every documented Night ratio is preserved or improved (16.23→16.26,
+8.59→8.58, 5.86→5.85, border 3.50→3.53). `link`/`focus` stay `#7C96FF` at 7.26:1 — the lifted
+Klein is what keeps a warm room techno rather than sepia.
+
+Klein `#002FA7` is untouched as the primary/link/accent-fill pigment: this is a warming and
+enlivening pass, **not a rebrand**. Structure stays hairlines + frames + flat surfaces — no
+gradients, no drop shadows, no glass, no rounding.
+
+## The earlier revision (V2 → V2.1)
 
 V2 ("Paper · Ink · Klein") read as ink-on-washi: warm cream ground, grain film, and
 concentric rings on a deep indigo field. Owner feedback: too oriental — the direction is
@@ -12,6 +43,7 @@ radius 0, mono numerals, WCAG-measured pairs) and swaps the metaphor: a **precis
 instrument**, not a craft object.
 
 - Warm paper `#F2F1EE` → cool neutral ground `#F4F5F7`. "Paper" theme renamed **Day**.
+  (V2.2 has since moved the ground back to a warm bone `#F8F5F0` — see above.)
 - Grain (feTurbulence film) → the **graticule**: a 28px hairline grid, on instrument
   panels only. Texture is structure, never noise.
 - Concentric water rings → the **signal**: the ripple cross-sectioned — one impulse, a
@@ -42,58 +74,104 @@ near-black instrument panels — empty states, onboarding moments, marketing, th
 Klein is **true International Klein Blue `#002FA7`**, not `#2B2BE8`. The brighter blue is
 a gradient color — adjacent to every 2026 SaaS. IKB is a fixed reference point, a pigment
 with a patent; on a cool neutral ground it reads as a plotted signal, not a wash. It also
-measures better: 10.69:1 under white button labels, 9.80:1 as link text on the Day ground.
+measures better: 10.69:1 under white button labels, 9.83:1 as link text on the Day ground.
 In the dark, the pigment does not change — only its *readable* uses lift to `#7C96FF`.
 
 ### Day (light) — `:root` scope
 
 | Token | Value | Use | Measured contrast |
 | --- | --- | --- | --- |
-| `bg` | `#F4F5F7` | ground (cool neutral) | — |
+| `bg` | `#F8F5F0` | ground (warm bone) | — |
 | `raised` | `#FFFFFF` | cards, table frames | — |
-| `text` | `#1B2A4A` | body/headings (ink — the secondary voice) | 13.04:1 on bg, 14.22:1 on raised |
-| `muted` | `#4E5A72` | secondary text | 6.35:1 on bg, 6.93:1 on raised |
-| `faint` | `#5E6883` | captions, specs | 5.09:1 on bg |
-| `accent` | `#002FA7` | primary fill, links, focus, active nav, selection | link 9.80:1 on bg; white label on fill 10.69:1 |
+| `text` | `#1B2A4A` | body/headings (ink — the secondary voice) | 13.08:1 on bg, 14.22:1 on raised |
+| `muted` | `#4E5A72` | secondary text | 6.37:1 on bg, 6.93:1 on raised |
+| `faint` | `#5E6883` | captions, specs | 5.10:1 on bg |
+| `accent` | `#002FA7` | primary fill, links, focus, active nav, selection | link 9.83:1 on bg; white label on fill 10.69:1 |
 | `accent-hover` | `#00278C` | primary hover | white label 12.58:1 |
-| `hairline` | `rgba(27,42,74,0.14)` | table rules, card borders (decorative) | intentionally sub-3:1; never load-bearing |
-| `border` | `rgba(27,42,74,0.55)` | input/button borders (load-bearing) | 3.39:1 on bg (≥3:1 non-text) |
-| `sel` | `rgba(0,47,167,0.08)` | selected row tint | ink text on tint 11.27:1 |
+| `hairline` | `rgba(47,41,31,0.14)` | table rules, card borders (decorative) | intentionally sub-3:1; never load-bearing |
+| `border` | `rgba(47,41,31,0.55)` | input/button borders (load-bearing) | 3.38:1 on bg (≥3:1 non-text) |
+| `sel` | `rgba(0,47,167,0.08)` | selected row tint | ink text on tint 11.31:1 |
 | `loud` | `#0C1428` | display surfaces: scope panels, empty states, footer bar | chalk `#E6E8EE` on it 14.95:1; `#A3AABF` 7.90:1; `#7C96FF` 6.69:1 |
 | `elevated` | `#1B2A4A` | ink as a surface (used by Night modals) | chalk 11.59:1 |
-| `gridline` | `rgba(27,42,74,0.10)` | the graticule on light panels | decorative |
-| `ok` | `#077453` | posted / paid | 5.30:1 on bg; white label 5.78:1 |
-| `warn` | `#8A5A00` | review / expiring | 5.43:1 on bg; white label 5.93:1 |
-| `danger` | `#BE123C` | failed / destructive | text 5.76:1 on bg; white label on fill 6.29:1 |
-| `scrim` | `rgba(16,21,30,0.45)` | modal scrim | — |
+| `gridline` | `rgba(47,41,31,0.10)` | the graticule on light panels | decorative |
+| `ok` | `#077453` | posted / paid | 5.32:1 on bg; white label 5.78:1 |
+| `warn` | `#8A5A00` | review / expiring | 5.45:1 on bg; white label 5.93:1 |
+| `danger` | `#BE123C` | failed / destructive | text 5.78:1 on bg; white label on fill 6.29:1 |
+| `scrim` | `rgba(31,26,19,0.45)` | modal scrim | — |
 
 ### Night (dark) — `.dark` scope. Its own identity, not a dimmed light theme.
 
 | Token | Value | Use | Measured contrast |
 | --- | --- | --- | --- |
-| `bg` | `#07090F` | ground (near-black, cool) | — |
-| `raised` | `#0D1220` | cards, table frames | chalk on it 15.22:1 |
-| `elevated` | `#1B2A4A` | modals, popovers (ink) | chalk 11.59:1 |
-| `text` | `#E6E8EC` | chalk (cool) | 16.23:1 on bg |
-| `muted` | `#A3AABF` | secondary | 8.59:1 on bg, 8.06:1 on raised |
-| `faint` | `#818BA6` | captions | 5.86:1 on bg |
+| `bg` | `#0B0905` | ground (warm near-black) | — |
+| `raised` | `#16120A` | cards, table frames | chalk on it 15.25:1 |
+| `elevated` | `#342918` | modals, popovers (warm) | chalk 11.62:1 |
+| `text` | `#EAE8E4` | chalk (warm) | 16.26:1 on bg |
+| `muted` | `#B3A99A` | secondary | 8.58:1 on bg, 8.05:1 on raised |
+| `faint` | `#948A7A` | captions | 5.85:1 on bg, 5.49:1 on raised |
 | `accent` (fill) | `#002FA7` | primary button fill — **must carry** `1px solid rgba(124,150,255,0.45)` border: the fill is only 1.86:1 vs bg, the border + label define the shape | white label 10.69:1 |
 | `accent-hover` | `#003BD1` | primary hover | white label ≥8:1 |
 | `link` / `focus` | `#7C96FF` | links, focus ring, active nav, selection edge (Klein, lifted) | 7.26:1 on bg, 5.19:1 on elevated |
-| `hairline` | `rgba(230,232,236,0.13)` | rules | decorative |
-| `border` | `rgba(230,232,236,0.42)` | inputs | 3.52:1 on bg (≥3:1) |
-| `sel` | `rgba(124,150,255,0.14)` | selected row | chalk on tint 13.62:1 |
+| `hairline` | `rgba(234,232,228,0.13)` | rules | decorative |
+| `border` | `rgba(234,232,228,0.42)` | inputs | 3.53:1 on bg (≥3:1) |
+| `sel` | `rgba(124,150,255,0.14)` | selected row | chalk on tint 13.70:1 |
 | `loud` | `#0C1428` | display surfaces (shared with Day) | as above |
-| `gridline` | `rgba(230,232,236,0.08)` | the graticule on night panels | decorative |
-| `ok` | `#3FCFA4` | posted | 10.12:1 on bg |
-| `warn` | `#E2C14B` | review | 11.34:1 on bg, 8.10:1 on elevated |
-| `danger` | `#F26D7E` | failed (text/dot) | 6.89:1 on bg, 4.92:1 on elevated |
+| `gridline` | `rgba(234,232,228,0.08)` | the graticule on night panels | decorative |
+| `ok` | `#3FCFA4` | posted | 10.11:1 on bg |
+| `warn` | `#E2C14B` | review | 11.33:1 on bg, 8.10:1 on elevated |
+| `danger` | `#F26D7E` | failed (text/dot) | 6.88:1 on bg, 4.92:1 on elevated |
 | `danger` (fill) | `#BE123C` | destructive buttons keep the crimson fill | white label 6.29:1 |
 | `scrim` | `rgba(0,0,0,0.60)` | modal scrim | — |
 
 Theme mechanism stays class-based (`.dark`). Selection (`::selection`): Klein 85% + white
 in light; lifted-Klein 35% + chalk in dark. The display fill `#0C1428` is the same in both
 themes — an instrument screen does not change with the room lights.
+
+### Data-viz series (`--chart-1..8`)
+
+V2.1 spent all eight slots on lightness steps of ONE navy, so every dashboard rendered
+monochrome — the owner's "unsaturated" complaint (2026-08-08). V2.2 keeps Klein as the anchor
+and gives the other seven genuine hues. Day ratios are measured on the warm bone ground
+`#F8F5F0`; Night ratios on the warm near-black `#0B0905`.
+
+| Slot | Day | Day ratio | Night | Night ratio | Note |
+| --- | --- | --- | --- | --- | --- |
+| `--chart-1` | `#002FA7` Klein | 9.83:1 | `#7C96FF` | 7.26:1 | brand anchor; Night = the lifted Klein, same as `link` |
+| `--chart-2` | `#0F7C86` teal | 4.55:1 | `#10ACBB` | 7.24:1 | |
+| `--chart-3` | `#D6455C` coral | 3.97:1 | `#E57D8E` | 7.25:1 | **graphic only** in Day (<4.5:1) |
+| `--chart-4` | `#B4690E` amber | 3.89:1 | `#E6840C` | 7.27:1 | **graphic only** in Day (<4.5:1) |
+| `--chart-5` | `#3B3FD8` indigo | 6.69:1 | `#9294EC` | 7.27:1 | |
+| `--chart-6` | `#7C3AED` violet | 5.24:1 | `#B087F7` | 7.25:1 | |
+| `--chart-7` | `#0B62C4` deep sky | 5.43:1 | `#4F9FF9` | 7.26:1 | |
+| `--chart-8` | `#B32E7A` magenta | 5.38:1 | `#E07BB5` | 7.27:1 | |
+
+Every slot clears the 3:1 non-text floor in both themes, so all eight are legal as graphic
+marks. The two marked **graphic only** may fill a bar or a segment but must never carry small
+text. In Night the eight are tuned to a common ~7.25:1 on purpose: separation there is carried
+by HUE, not by lightness, which is the entire point of retiring the monochrome ramp.
+
+**Semantic slots keep their meaning and are text-safe (≥4.5:1) in both themes**, because they
+are already spent as text (e.g. `CostPerDownloadTile` colours a figure with `--chart-earnings`):
+
+| Slot | Day | Day ratio | Night | Night ratio |
+| --- | --- | --- | --- | --- |
+| `--chart-members` | `#002FA7` Klein | 9.83:1 | `#7C96FF` | 7.26:1 |
+| `--chart-views` | `#0B62C4` deep sky | 5.43:1 | `#4F9FF9` | 7.26:1 |
+| `--chart-videos` | `#7C3AED` violet | 5.24:1 | `#B087F7` | 7.25:1 |
+| `--chart-earnings` | `#0F7C86` teal | 4.55:1 | `#10ACBB` | 7.24:1 |
+| `--chart-positive` | `#077453` green | 5.32:1 | `#3FCFA4` | 10.11:1 |
+| `--chart-negative` | `#BE123C` red | 5.78:1 | `#F26D7E` | 6.88:1 |
+| `--chart-neutral` | `#5E6883` | 5.10:1 | `#948A7A` | 5.85:1 |
+
+`--chart-positive`/`--chart-negative` are SEMANTIC (trend up/down), never decorative — coral is
+deliberately not used for a neutral metric. The platform hues (`instagram` `#e1306c`, `tiktok`
+`#0ea5b7`, `youtube` `#ef4444`, `facebook` `#1877f2`) are BRAND and are pinned unchanged; note
+they sit at 2.7–4.0:1 on the Day ground and are therefore graphic-weight, a pre-existing
+condition this pass did not alter.
+
+All of the above is enforced by `__tests__/design/palette-contrast.test.ts`, which parses
+`app/globals.css` and recomputes every ratio — including the ones written in the CSS comments,
+so a stale comment fails the build.
 
 ## Accessibility floors (hard gates)
 
