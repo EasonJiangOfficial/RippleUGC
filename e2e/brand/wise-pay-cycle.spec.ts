@@ -72,6 +72,11 @@
  *     implementation-order phase G ("Connection UI + profile selection",
  *     WISE-DESIGN-SPEC.md §9) — not landed. See the confirmatory (non-fixme)
  *     test below that locks today's actual inert-card behavior.
+ *     [STALE as of 2026-08-08 — `PAYOUT_INTEGRATIONS_ENABLED` no longer
+ *     exists, the card reads the server gate, and no "Coming soon" state
+ *     remains anywhere (__tests__/design/no-coming-soon.test.ts). This whole
+ *     header + the fixme list below need a dedicated re-baseline pass; the
+ *     2026-08-08 lane only inverted the string assertions.]
  *   - WISE_BATCH balance-state gating (spec §4.1, row 4 — insufficient/unknown
  *     disables "Close and Pay Cycle" + shows top-up copy + a "Refresh
  *     preview" action): `funding-preview` already returns `balanceState` /
@@ -637,7 +642,19 @@ test.describe("Rail selection", () => {
     expect(payoutMethodMock.patchCalls).toEqual([{ method: "WISE" }]);
   });
 
-  test("Wise pill is disabled + shows 'Coming soon' when not connected and not currently selected", async ({
+  // INVERTED 2026-08-08 (owner: "in v2 remove commign soon from everything").
+  // PayoutMethodSelector has had NO coming-soon state since the connect-first
+  // rework — an unconnected brand gets an ACTIONABLE "· Connect Wise first"
+  // chip, never a greyed dead end. components/brand/__tests__/
+  // PayoutMethodSelector.test.tsx owns that ("never renders 'Coming soon' in
+  // any state") and __tests__/design/no-coming-soon.test.ts now bans the
+  // string tree-wide. Kept (not deleted) so the string can never be re-added
+  // silently. NOTE: the rest of this test is stale for an unrelated reason —
+  // the "Payout method" card was REMOVED from /brand/payments (owner
+  // 2026-07-22, app/brand/payments/page.tsx:57), so the `group` lookup above
+  // cannot resolve. This spec is not run by the unit gate and needs its own
+  // pass; that is out of this lane's scope.
+  test("Wise pill is never 'Coming soon' — unconnected + unselected is actionable, not a dead end", async ({
     page,
   }) => {
     await mockPayCycleList(page);
@@ -652,8 +669,7 @@ test.describe("Rail selection", () => {
     await expect(group).toBeVisible({ timeout: 15_000 });
 
     const wiseBtn = group.getByRole("button", { name: /Wise \(batch payout\)/ });
-    await expect(wiseBtn).toBeDisabled();
-    await expect(wiseBtn).toContainText("Coming soon");
+    await expect(wiseBtn).not.toContainText("Coming soon");
   });
 });
 
@@ -774,7 +790,17 @@ test.describe("Duplicate-click and 409 drift (Codex G14)", () => {
 // points straight at activating the `test.fixme` connect journey below.
 
 test.describe("Payment Integrations card — current wave-1 state", () => {
-  test("Wise/PayPal connect card is unconditionally inert ('Coming soon'), independent of the server-resolved gate", async ({
+  // INVERTED 2026-08-08 (owner: "in v2 remove commign soon from everything").
+  // This test locked the OLD inert card, which rendered "Coming soon" while
+  // `PAYOUT_INTEGRATIONS_ENABLED` was hardcoded false. That constant is gone —
+  // PaymentIntegrationsCard now consumes the server-resolved gate and, when
+  // the gate is off, explains WHY instead of showing a pre-launch pill
+  // (components/brand/__tests__/PaymentIntegrationsCard.test.tsx: "gate OFF:
+  // explanatory copy, no 'Coming soon' string"). Kept as an absence assertion
+  // rather than deleted. The `integrationsCalled === false` leg below is also
+  // stale (the card DOES fetch the gate now); this spec is not run by the unit
+  // gate and needs its own pass — out of this lane's scope.
+  test("Wise/PayPal connect card never shows 'Coming soon', whatever the server-resolved gate says", async ({
     page,
   }) => {
     await loginAsBrand(page);
@@ -801,8 +827,7 @@ test.describe("Payment Integrations card — current wave-1 state", () => {
     await expect(page.getByRole("heading", { name: "Payment Integrations" })).toBeVisible({
       timeout: 15_000,
     });
-    await expect(page.getByText("Coming soon")).toBeVisible();
-    await expect(page.getByText("Not available yet").first()).toBeVisible();
+    await expect(page.getByText("Coming soon")).toHaveCount(0);
     // Even a fully-allowlisted gate response must not matter — the card never
     // even fetches it while PAYOUT_INTEGRATIONS_ENABLED is hardcoded false.
     expect(integrationsCalled).toBe(false);

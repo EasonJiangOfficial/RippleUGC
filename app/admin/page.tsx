@@ -433,8 +433,10 @@ export default function AdminPage() {
   };
 
   // Flip a user's adminRole between USER and ADMIN. Separate from plan —
-  // adminRole controls /admin access AND the posting-gate bypass in
-  // canPostForUser(). Lets us downgrade/promote without DB tooling.
+  // adminRole controls /admin access AND (as REVIEWER) direct Meta/TikTok
+  // provider routing at OAuth-connect time. It is NOT a posting gate: the
+  // old user-level `canPostForUser` gate is gone and posting is enabled for
+  // everyone. Lets us downgrade/promote without DB tooling.
   const handleToggleAdminRole = async (userId: string, currentRole: string) => {
     const nextRole = currentRole === "ADMIN" ? "USER" : "ADMIN";
     const isSelfDemote =
