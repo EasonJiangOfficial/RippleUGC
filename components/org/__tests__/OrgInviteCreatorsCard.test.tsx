@@ -230,11 +230,17 @@ describe.each(ORG_KINDS)("OrgInviteCreatorsCard (orgKind=%s)", (orgKind) => {
 
 /**
  * The retired brand invite card enabled Regenerate for ANY brand session once
- * a code loaded, while POST /api/brand/campaign/regenerate-code is guarded by
- * `requireBrandOwner`. A brand MANAGER was therefore shown an enabled button
- * whose request necessarily 403s. The unification carried that bug into the
- * SHARED card, which made it the shared contract — so it is fixed here for
- * BOTH lenses at once.
+ * a code loaded — a loaded code is not authority. At the time POST
+ * /api/brand/campaign/regenerate-code was guarded by `requireBrandOwner`, so a
+ * brand MANAGER was shown an enabled button whose request necessarily 403'd.
+ * The unification carried that bug into the SHARED card, which made it the
+ * shared contract — so it is fixed here for BOTH lenses at once.
+ *
+ * The brand route has since been WIDENED to `requireBrandManager` (2026-08
+ * owner decision: "only the team can generate an invite link, not the
+ * student… community and brand should match"), so a manager is now legitimately
+ * shown the control on both lenses. The defect below is unchanged by that: the
+ * card must mirror the SERVER, never "a session exists" or "a code loaded".
  *
  * The expectation below is DERIVED FROM THE ROUTE SOURCE, not restated: each
  * rotate route is read from the tree, its single auth guard identified, and

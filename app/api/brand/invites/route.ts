@@ -225,8 +225,10 @@ export async function GET() {
   // READ: any org member (owner OR manager) may list the invites — the same
   // authority that may SEND one. `viewerRole` is the caller's own
   // server-resolved seat, echoed back so the shared invite card can gate the
-  // owner-only Regenerate control on exactly what the server enforces
-  // (POST /api/brand/campaign/regenerate-code → requireBrandOwner). Mirrors
+  // team-level Regenerate control on exactly what the server enforces
+  // (POST /api/brand/campaign/regenerate-code → requireBrandManager, i.e.
+  // OWNER or MANAGER — it was requireBrandOwner until the 2026-08 owner
+  // decision matched it to the community sibling). Mirrors
   // the `viewerRole` GET /api/brand/team already returns for OrgTeamCard. It
   // discloses nothing the caller does not already know about themselves, and
   // widens no permission: every mutation still re-resolves its own guard.

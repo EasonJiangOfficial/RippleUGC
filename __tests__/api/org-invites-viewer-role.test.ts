@@ -2,12 +2,17 @@
  * GET /api/brand/invites  ⇄  GET /api/community/invites — the `viewerRole` echo.
  *
  * WHY THIS EXISTS. The shared invite card
- * (components/org/OrgInviteCreatorsCard) gates its owner-only Regenerate
+ * (components/org/OrgInviteCreatorsCard) gates its team-level Regenerate
  * control on the seat the SERVER resolved, exactly as OrgTeamCard gates on the
  * `viewerRole` GET /api/{kind}/team returns. Before that, the control was
- * enabled for ANY brand session once a code loaded, while
- * POST /api/brand/campaign/regenerate-code is `requireBrandOwner` — so a brand
- * MANAGER was shown a button whose request necessarily 403s.
+ * enabled for ANY brand session once a code loaded — a code being loaded is not
+ * authority, whatever the route guard happens to be. (At the time the brand
+ * rotate route was `requireBrandOwner`, so a brand MANAGER was shown a button
+ * whose request necessarily 403'd; the 2026-08 owner decision widened that
+ * route to `requireBrandManager` to match the community sibling, and the seats
+ * both routes admit are pinned in
+ * __tests__/api/invite-regenerate-authority-parity.test.ts. The echo this file
+ * guards is unaffected either way.)
  *
  * The client half is pinned in components/org/__tests__/OrgInviteCreatorsCard.test.tsx.
  * THIS file pins the server half: each invites GET echoes the caller's own

@@ -28,9 +28,22 @@ async function postHandler(_req: NextRequest) {
   // This is a deliberate WIDENING of a brand permission, and it stops exactly
   // where the team does. `requireBrandManager` = `requireBrandSession` PLUS an
   // independent, database-authoritative assertion that the acting user is a
-  // true OWNER/MANAGER of the resolved org — the same guard the money routes
-  // use. A creator/student, an EDITOR/HEAD_EDITOR/VA staff seat, and a
-  // previewing owner whose effective role is capped all still 403.
+  // true OWNER/MANAGER of the resolved org — the SAME authority
+  // /api/brand/team/invite-link enforces (its `canManageTeamInvites` and this
+  // guard's `hasOrgAuthority` are the same raw-role re-read), not a role check
+  // hand-rolled here. A creator/student and an EDITOR/HEAD_EDITOR/VA staff seat
+  // still 403.
+  //
+  // WHAT THE WIDENING ALSO CHANGES, named rather than glossed: a brand owner
+  // running "Preview as a role" used to be 403'd here, because
+  // `applyPreviewRoleCap` caps their effective `teamRole` OWNER→MANAGER and
+  // `requireBrandOwner` reads that capped role. `requireBrandManager` admits a
+  // MANAGER, and the org ACCOUNT short-circuits `hasOrgAuthority`, so the guard
+  // now lets them through — EXACTLY as `requireCommunityLeader` always has on
+  // the community side, which is the point of the parity. No write escapes: the
+  // Edge read-only wall (lib/community/mutation-guard.ts) 403s every non-GET
+  // /api/* request while a preview/view-as cookie is present, so the rotation
+  // still cannot run inside a preview.
   const brand = await requireBrandManager();
   if (brand.error) return brand.error;
 
