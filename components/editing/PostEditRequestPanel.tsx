@@ -211,6 +211,11 @@ export function PostEditRequestPanel({
     creditMetered: gate?.creditMetered ?? false,
     balanceCredits: gate?.balanceCredits ?? 0,
     requiredCredits: gate?.requiredCredits ?? 0,
+    // The free trial's subsidised-edit budget. `?? null` covers BOTH "the gate
+    // has not landed yet" and "an older bundle parsed a response without the
+    // field" — and null means "do not block", so this can never be the reason
+    // a legitimate creator loses their Submit button.
+    trialEditsRemaining: gate?.trialEditsRemaining ?? null,
     hasReferenceVideo,
     ingredientCount: assets.length,
     ingredientBytes: assets.reduce((n, a) => n + a.sizeBytes, 0),

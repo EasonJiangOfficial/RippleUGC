@@ -36,6 +36,10 @@ import { prisma } from "@/lib/prisma";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 import { isEditorPayoutEnabled } from "@/lib/editor/payout-flag";
 import { sendEditorPayout, type EditorPayoutRail } from "@/lib/editor/payout";
+import {
+  summariseTrialSubsidy,
+  type TrialSubsidySummary,
+} from "@/lib/editor/trial-subsidy";
 
 export interface AdminEditorEarningRow {
   id: string;
@@ -51,20 +55,41 @@ async function getHandler() {
   const { error } = await requireAdmin();
   if (error) return error;
 
-  const rows = await prisma.editorEarning.findMany({
-    where: { status: "RECORDED" },
-    orderBy: { createdAt: "asc" },
-    take: 200,
-    select: {
-      id: true,
-      editorUserId: true,
-      amountCents: true,
-      currency: true,
-      status: true,
-      createdAt: true,
-      editor: { select: { name: true, email: true } },
-    },
-  });
+  const [rows, trialSubsidy] = await Promise.all([
+    prisma.editorEarning.findMany({
+      where: { status: "RECORDED" },
+      orderBy: { createdAt: "asc" },
+      take: 200,
+      select: {
+        id: true,
+        editorUserId: true,
+        amountCents: true,
+        currency: true,
+        status: true,
+        createdAt: true,
+        editor: { select: { name: true, email: true } },
+      },
+    }),
+    // ═══ WHAT THE FREE TRIAL COST. ═════════════════════════════════════════
+    // Owner, 2026-08-08: posting and warm-up are covered by the partnership,
+    // "auto-editing is not. I'm going to have to subsidize that." Until this,
+    // an EditorEarning accrued by a trialing creator was indistinguishable
+    // from one accrued by a paying customer, and "what did the free trial cost
+    // me last month?" had no answer short of a SQL prompt.
+    //
+    // ⚠️ IT DELIBERATELY DOES **NOT** SHARE THIS ROUTE'S `status: RECORDED`
+    // FILTER. That list is "unpaid, awaiting a send"; the subsidy is "money
+    // Ripple owes or has already parted with", which must keep counting a row
+    // the moment payouts are ever switched on and it flips to PAID. Two
+    // different questions, and folding them onto one filter would make the
+    // subsidy total silently fall as earnings got paid.
+    summariseTrialSubsidy(),
+  ]);
+  // Named rather than inferred so a change to the summary's SHAPE fails HERE,
+  // in the route that serialises it, and not silently in the admin UI that
+  // renders it. (A route module must export only handlers, so the type is
+  // re-declared on the client side — see AdminEditorsTab's TrialSubsidyDto.)
+  const subsidy: TrialSubsidySummary = trialSubsidy;
 
   const earnings: AdminEditorEarningRow[] = rows.map((r) => ({
     id: r.id,
@@ -81,6 +106,7 @@ async function getHandler() {
     // So the admin UI can explain a guaranteed-refusal send BEFORE the admin
     // fills out a form for it, rather than only after a POST 403s.
     payoutsEnabled: isEditorPayoutEnabled(),
+    trialSubsidy: subsidy,
   });
 }
 

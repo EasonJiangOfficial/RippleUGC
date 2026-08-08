@@ -23,6 +23,11 @@ const db = vi.hoisted(() => ({
   editRequest: null as Record<string, unknown> | null,
   postWhere: null as Record<string, unknown> | null,
   requestWhere: null as Record<string, unknown> | null,
+  /** The creator's trial columns — what `isTrialFunded` reads. */
+  creatorUser: null as Record<string, unknown> | null,
+  /** Non-cancelled requests this creator already has (the trial-subsidy count). */
+  requestCount: 0,
+  countWhere: null as Record<string, unknown> | null,
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -39,6 +44,16 @@ vi.mock("@/lib/prisma", () => ({
         db.requestWhere = where;
         return db.editRequest;
       }),
+      // The free trial's subsidised-edit budget (lib/editor/trial-subsidy.ts).
+      // The gate reports what is LEFT of it so the slideout can say so before
+      // the creator uploads anything, rather than after a 403.
+      count: vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
+        db.countWhere = where;
+        return db.requestCount;
+      }),
+    },
+    user: {
+      findUnique: vi.fn(async () => db.creatorUser),
     },
     video: { findMany: vi.fn(async () => []) },
   },
@@ -105,6 +120,12 @@ beforeEach(() => {
   db.editRequest = null;
   db.postWhere = null;
   db.requestWhere = null;
+  // DEFAULT: an ordinary PAYING subscriber. Not trial-funded, so the subsidy
+  // does not apply and `trialEditsRemaining` is null — which is what every
+  // pre-existing assertion in this file was written against.
+  db.creatorUser = { stripeSubscriptionId: "sub_live_1", trialEndsAt: null };
+  db.requestCount = 0;
+  db.countWhere = null;
   balance.read = 0;
   mockSession.mockResolvedValue({ userId: CREATOR, plan: "MAX", error: null });
 });
@@ -185,5 +206,60 @@ describe("the session", () => {
 
     const res = await GET(req(), ctx);
     expect(res.status).toBe(401);
+  });
+});
+
+describe("the free trial's subsidised-edit budget", () => {
+  // Owner, 2026-08-08: posting and warm-up are covered by the partnership,
+  // "auto-editing is not. I'm going to have to subsidize that." A delivered
+  // edit accrues real cash to a human editor, so the trial includes a fixed
+  // number of them and the slideout has to be able to SAY so — spec Q6's rule
+  // that the block is visible before the creator composes, not after.
+  it("a PAYING subscriber's gate carries null — the subsidy does not apply", async () => {
+    const body = await (await GET(req(), ctx)).json();
+    expect(body.gate.trialEditsRemaining).toBeNull();
+  });
+
+  it("a TRIALING creator's gate carries what is left of the five", async () => {
+    db.creatorUser = {
+      stripeSubscriptionId: null,
+      trialEndsAt: new Date(Date.now() + 3 * 86_400_000),
+    };
+    db.requestCount = 2;
+
+    const body = await (await GET(req(), ctx)).json();
+
+    expect(body.gate.trialEditsRemaining).toBe(3);
+  });
+
+  it("reaches ZERO, and never goes negative on an over-quota account", async () => {
+    // An account can legitimately sit ABOVE the cap — the constant could be
+    // lowered, or rows could predate the cap. A negative "remaining" would be
+    // rendered as copy, so it is clamped at the source.
+    db.creatorUser = {
+      stripeSubscriptionId: null,
+      trialEndsAt: new Date(Date.now() + 3 * 86_400_000),
+    };
+    db.requestCount = 9;
+
+    const body = await (await GET(req(), ctx)).json();
+
+    expect(body.gate.trialEditsRemaining).toBe(0);
+  });
+
+  it("⚠️ CANCELLED requests are EXCLUDED from the count — a dead editor pool must not cost the creator", async () => {
+    // A cancelled request refunded the credits and accrued NOTHING, so it did
+    // not spend any of the subsidy. Asserted on the WHERE actually sent, not on
+    // a returned number, because that clause is the entire rule.
+    db.creatorUser = {
+      stripeSubscriptionId: null,
+      trialEndsAt: new Date(Date.now() + 3 * 86_400_000),
+    };
+    await GET(req(), ctx);
+
+    expect(db.countWhere).toEqual({
+      creatorUserId: CREATOR,
+      status: { not: "CANCELLED" },
+    });
   });
 });

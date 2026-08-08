@@ -322,3 +322,74 @@ describe("evaluateEditRequestReadiness — THE shared submit predicate", () => {
     ).toBe(true);
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE FREE TRIAL'S SUBSIDISED-EDIT BUDGET
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// Owner, 2026-08-08: posting and warm-up are covered by the partnership,
+// "auto-editing is not. I'm going to have to subsidize that." A trialing
+// creator who has spent their 5 subsidised edits must be told THAT, and must be
+// told it BEFORE they drag files in (spec Q6) — not sold credits they already
+// have, and not handed a live Submit button that the server 403s.
+describe("evaluateEditRequestReadiness — the trial's subsidised-edit budget", () => {
+  const metered = {
+    planEligible: true,
+    creditMetered: true,
+    balanceCredits: 500,
+    requiredCredits: 4,
+    hasReferenceVideo: true,
+    ingredientCount: 1,
+    ingredientBytes: 1024,
+  };
+
+  it("does not block while the trial still has edits left", () => {
+    expect(
+      evaluateEditRequestReadiness({ ...metered, trialEditsRemaining: 2 }).canSubmit,
+    ).toBe(true);
+  });
+
+  it("blocks at ZERO remaining", () => {
+    const r = evaluateEditRequestReadiness({ ...metered, trialEditsRemaining: 0 });
+    expect(r.canSubmit).toBe(false);
+    expect(r.blockers).toEqual(["TRIAL_EDIT_LIMIT"]);
+  });
+
+  it("⚠️ ABSENT MEANS 'NOT KNOWN, DO NOT BLOCK' — an older bundle must not lose Submit", () => {
+    // The field is optional on purpose (same trade `TrialGateUser.trialPostsUsed`
+    // documents). A client bundle outlives a deploy, and a missing field must
+    // read exactly like today's behaviour — the SERVER's own cap inside
+    // createEditRequest is the authority either way.
+    expect(evaluateEditRequestReadiness(metered).canSubmit).toBe(true);
+    expect(
+      evaluateEditRequestReadiness({ ...metered, trialEditsRemaining: null })
+        .canSubmit,
+    ).toBe(true);
+  });
+
+  it("⚠️ REPORTS THE TRIAL LIMIT BEFORE INSUFFICIENT_CREDITS", () => {
+    // THE ORDERING THAT MATTERS. A trialing creator who has spent their 5 edits
+    // very often still HAS credits, so leading with the credit upsell would sell
+    // them something that cannot unblock them. When they are short of BOTH, the
+    // honest first sentence is still "your trial's edits are used up".
+    const r = evaluateEditRequestReadiness({
+      ...metered,
+      balanceCredits: 0,
+      trialEditsRemaining: 0,
+    });
+    expect(r.blockers[0]).toBe("TRIAL_EDIT_LIMIT");
+    expect(r.blockers).toContain("INSUFFICIENT_CREDITS");
+  });
+
+  it("an ineligible plan still short-circuits FIRST — LITE never sees a trial sentence", () => {
+    // Q8's rule is unchanged by this addition: PLAN_NOT_ELIGIBLE returns
+    // immediately with a single blocker, before anything else is considered.
+    const r = evaluateEditRequestReadiness({
+      ...metered,
+      planEligible: false,
+      creditMetered: false,
+      trialEditsRemaining: 0,
+    });
+    expect(r.blockers).toEqual(["PLAN_NOT_ELIGIBLE"]);
+  });
+});

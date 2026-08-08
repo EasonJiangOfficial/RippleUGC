@@ -50,6 +50,10 @@ import {
   formatBytes,
   type IngredientKind,
 } from "@/lib/editor/ingredients";
+// PURE (zero imports) — safe in a client bundle, and the same constant the
+// server's cap is enforced with, so the copy can never claim a different number
+// from the one that actually blocks.
+import { TRIAL_FREE_EDITS } from "@/lib/trial-gate";
 import type {
   EditRequestGateDto,
   StagedIngredient,
@@ -102,6 +106,11 @@ export function assetsStepRefusal(input: {
     creditMetered: input.gate.creditMetered,
     balanceCredits: input.gate.balanceCredits,
     requiredCredits: input.gate.requiredCredits,
+    // The free trial's subsidised-edit budget. `?? null` because an older
+    // bundle can outlive a deploy and parse a gate without the field; null
+    // means "do not block", so the refusal below can never be shown to a
+    // creator the server would have let through.
+    trialEditsRemaining: input.gate.trialEditsRemaining ?? null,
     hasReferenceVideo: input.hasReferenceVideo,
     ingredientCount: input.assetCount,
     ingredientBytes: 0,
@@ -114,6 +123,16 @@ export function assetsStepRefusal(input: {
         title: "Editing requests are on Pro and Max",
         detail:
           "You can still plan this post — upgrade if you want an editor to cut it for you.",
+      };
+    case "TRIAL_EDIT_LIMIT":
+      // ⚠️ NOT A CREDIT SENTENCE, DELIBERATELY. A trialing creator who has used
+      // all their subsidised edits usually still HAS credits (they roll over),
+      // so "buy more credits" would be both untrue and useless — the thing that
+      // unblocks them is choosing a plan.
+      return {
+        title: `Your trial's ${TRIAL_FREE_EDITS} edited videos are used up`,
+        detail:
+          "You can still plan and post this video. Choose a plan to keep sending material to the editors.",
       };
     case "INSUFFICIENT_CREDITS":
       return {

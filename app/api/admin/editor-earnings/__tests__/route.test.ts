@@ -20,7 +20,10 @@ vi.mock("@/lib/admin-auth", () => ({
 }));
 
 const { prismaMock } = vi.hoisted(() => ({
-  prismaMock: { editorEarning: { findMany: vi.fn() } },
+  // `aggregate` is the free-trial subsidy read (lib/editor/trial-subsidy.ts).
+  // It is a REAL delegate on this route now, not a convenience: GET answers
+  // "what did the free trial cost me last month?" alongside the earnings list.
+  prismaMock: { editorEarning: { findMany: vi.fn(), aggregate: vi.fn() } },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
@@ -51,6 +54,10 @@ function postRequest(body: unknown): NextRequest {
 beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.editorEarning.findMany.mockResolvedValue([]);
+  prismaMock.editorEarning.aggregate.mockResolvedValue({
+    _sum: { amountCents: null },
+    _count: { _all: 0 },
+  });
   payoutFlagMock.isEditorPayoutEnabled.mockReturnValue(false);
 });
 
@@ -60,6 +67,9 @@ describe("GET /api/admin/editor-earnings — auth", () => {
     const res = await GET();
     expect(res.status).toBe(403);
     expect(prismaMock.editorEarning.findMany).not.toHaveBeenCalled();
+    // The subsidy read is behind the SAME gate — a non-admin must not learn
+    // what the free trial costs either.
+    expect(prismaMock.editorEarning.aggregate).not.toHaveBeenCalled();
   });
 });
 
@@ -188,5 +198,49 @@ describe("POST /api/admin/editor-earnings — payout dispatch", () => {
       postRequest({ earningId: "ee_1", rail: "WISE", email: "e@x.com", name: "E" }),
     );
     expect(res.status).toBe(409);
+  });
+});
+
+describe("GET /api/admin/editor-earnings — the free trial's auto-edit subsidy", () => {
+  it("reports the trial subsidy alongside the unpaid list", async () => {
+    // Owner, 2026-08-08: posting and warm-up are covered by the partnership,
+    // "auto-editing is not. I'm going to have to subsidize that." This is where
+    // that number is answerable without a SQL prompt.
+    asAdmin();
+    prismaMock.editorEarning.aggregate.mockResolvedValue({
+      _sum: { amountCents: 1050 },
+      _count: { _all: 3 },
+    });
+
+    const json = await (await GET()).json();
+
+    expect(json.trialSubsidy.allTime).toEqual({
+      totalCents: 1050,
+      totalCredits: "10.50",
+      jobCount: 3,
+    });
+    // The per-account ceiling travels WITH the totals so the surface never
+    // has to restate 5 x $3.50 itself.
+    expect(json.trialSubsidy.editsPerTrial).toBe(5);
+    expect(json.trialSubsidy.centsPerEdit).toBe(350);
+    expect(json.trialSubsidy.maxPerTrialCents).toBe(1750);
+  });
+
+  it("⛔ the subsidy aggregate is NOT filtered to RECORDED — a PAID edit is still money spent", async () => {
+    // The list above is "unpaid, awaiting a send". The subsidy is "money Ripple
+    // owes or has already parted with". Folding them onto one filter would make
+    // the total silently FALL as earnings got paid, the day payouts are ever
+    // switched on. Asserted on the `where` actually sent to Prisma.
+    asAdmin();
+    await GET();
+
+    for (const call of prismaMock.editorEarning.aggregate.mock.calls) {
+      const where = (call[0] as { where: Record<string, unknown> }).where;
+      expect(where).not.toHaveProperty("status");
+      // ...and it IS joined to the stamp, or it would be counting everything.
+      expect(where.request).toEqual({ trialSubsidised: true });
+    }
+    // Three buckets: all-time, this month, last month.
+    expect(prismaMock.editorEarning.aggregate).toHaveBeenCalledTimes(3);
   });
 });
