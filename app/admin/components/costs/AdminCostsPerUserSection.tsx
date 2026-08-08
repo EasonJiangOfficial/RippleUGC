@@ -21,6 +21,7 @@ type MrrBasis = "subscription" | "trial" | "granted" | "none";
 type MrrQuality =
   | "billed-exact"
   | "list-price"
+  | "legacy-price"
   | "list-price-estimate"
   | "unavailable";
 
@@ -41,15 +42,30 @@ interface CostPerUserRow {
 }
 
 /**
- * Is this row's revenue a GUESS? True only for "list-price-estimate": no
- * recorded billed amount and a missing or RETIRED Stripe price id, so the tier's
- * CURRENT list price is standing in for a number we do not have.
+ * The badge to show on the MARGIN cell, or null for none.
+ *
+ * Margin is `currentMrrCents - estCostCents`, so it inherits EXACTLY the
+ * revenue side's uncertainty. It is badged whenever the revenue figure is not a
+ * per-row measurement:
+ *   · "list-price-estimate" — a GUESS (no recorded amount, missing/RETIRED
+ *     price id). This is the case that produced the owner's few-dollar margins.
+ *   · "legacy-price" — a KNOWN cohort price rather than this row's own billed
+ *     amount. Not a guess, but the admin should still see where it came from.
+ * "billed-exact" and "list-price" are exact for the row, so they add nothing.
  *
  * Optional on the wire, so a stale/cached API response that predates the field
  * degrades to "not flagged" rather than crashing or flagging everything.
  */
-function isEstimatedRevenue(row: CostPerUserRow): boolean {
-  return row.mrrQuality === "list-price-estimate";
+function marginRevenueBadge(row: CostPerUserRow): MrrQuality | null {
+  if (row.mrrQuality === "list-price-estimate") return "list-price-estimate";
+  if (row.mrrQuality === "legacy-price") return "legacy-price";
+  return null;
+}
+
+/** The margin cell's provenance badge — nothing at all when revenue is exact. */
+function MarginRevenueBadge({ row }: { row: CostPerUserRow }) {
+  const quality = marginRevenueBadge(row);
+  return quality ? <CostQualityBadge quality={quality} /> : null;
 }
 
 /**
@@ -321,13 +337,14 @@ export default function AdminCostsPerUserSection() {
                       }`}
                     >
                       {formatCents(row.marginCents)}{" "}
-                      {/* Margin is currentMrrCents - estCostCents, so an
-                          ESTIMATED revenue makes the margin wrong by exactly
-                          that error — the few-dollar margins that exposed this
-                          bug were list-price revenue minus real cost. Badged
-                          only in that case: the cost side's own estimation is
-                          already stated by the "Est. cost" column header. */}
-                      {isEstimatedRevenue(row) && <CostQualityBadge quality="list-price-estimate" />}
+                      {/* Margin is currentMrrCents - estCostCents, so it
+                          inherits the revenue side's uncertainty exactly — the
+                          few-dollar margins that exposed this bug were V2
+                          list-price revenue minus real cost. Badged only when
+                          revenue is not a per-row measurement; the cost side's
+                          own estimation is already stated by the "Est. cost"
+                          column header. */}
+                      <MarginRevenueBadge row={row} />
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap text-themed">
                       {formatCents(row.currentMrrCents)}{" "}
