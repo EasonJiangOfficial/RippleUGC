@@ -1,0 +1,78 @@
+/**
+ * GET /api/oauth/discord/link — start the PER-USER Discord identity link.
+ *
+ * ═══ THIS IS NOT THE EXISTING /api/oauth/discord FLOW ══════════════════════
+ * That one is a BRAND BOT INSTALL: `scope=bot`, brand-session-scoped, and it
+ * returns a `guild_id` while never revealing who the human is. This one is the
+ * opposite — it identifies the SIGNED-IN CREATOR so we can later ask "is this
+ * person in our guild?" without making them re-OAuth on every check.
+ *
+ * ═══ SCOPE: `identify` ONLY ════════════════════════════════════════════════
+ * `identify` returns the user's id, username, avatar. That is the entire
+ * requirement: with the id in hand, the BOT token answers the membership
+ * question server-side (GET /guilds/{guild}/members/{user}).
+ * Deliberately NOT requested:
+ *   - `email`  — we already have their email; asking again is a scarier consent
+ *                screen for zero gain.
+ *   - `guilds` — lists EVERY server the person is in. We need one bit about ONE
+ *                server, so this is a large, unnecessary privacy ask.
+ *   - `guilds.members.read` — would let us read the membership with the USER's
+ *                token, but that token expires, so the check would degrade into
+ *                a re-auth prompt exactly when the creator wants to work.
+ *
+ * Fail-closed on config: without DISCORD_CLIENT_ID there is nothing to
+ * redirect to, so this answers with a clear JSON error rather than sending the
+ * creator to a Discord page that 400s.
+ */
+import { NextResponse } from "next/server";
+import { requireSession } from "@/lib/session";
+import { createDiscordLinkState } from "@/lib/discord/link-state";
+import { appUrl } from "@/lib/email/app-url";
+
+export const runtime = "nodejs";
+
+/** The exact redirect URI registered in the Discord app's OAuth2 -> Redirects. */
+export function discordLinkRedirectUri(): string {
+  // appUrl() applies the canonical prod domain fallback and strips trailing
+  // slashes, so this ALWAYS equals the registered URI — the same reasoning
+  // (and the same helper) as the brand bot-install flow, which was broken once
+  // by a raw NEXTAUTH_URL with a trailing slash.
+  return `${appUrl()}/api/oauth/discord/link/callback`;
+}
+
+export async function GET(): Promise<NextResponse> {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const clientId = process.env.DISCORD_CLIENT_ID || process.env.DISCORD_APP_ID;
+  if (!clientId) {
+    return NextResponse.json(
+      { error: "Discord linking is not configured (DISCORD_CLIENT_ID)" },
+      { status: 503 },
+    );
+  }
+
+  let state: string;
+  try {
+    state = createDiscordLinkState(userId as string);
+  } catch {
+    // NEXTAUTH_SECRET missing — cannot sign, so cannot safely start the flow.
+    return NextResponse.json(
+      { error: "Discord linking is not configured (NEXTAUTH_SECRET)" },
+      { status: 503 },
+    );
+  }
+
+  const url = new URL("https://discord.com/oauth2/authorize");
+  url.searchParams.set("client_id", clientId);
+  url.searchParams.set("scope", "identify");
+  url.searchParams.set("response_type", "code");
+  url.searchParams.set("redirect_uri", discordLinkRedirectUri());
+  url.searchParams.set("state", state);
+  // Always show the consent screen: a creator who linked the WRONG Discord
+  // account must be able to fix it, and `prompt=none` would silently re-link
+  // the same one forever.
+  url.searchParams.set("prompt", "consent");
+
+  return NextResponse.redirect(url.toString());
+}
