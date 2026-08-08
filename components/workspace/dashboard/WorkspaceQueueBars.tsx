@@ -102,7 +102,7 @@ export function WorkspaceQueueBars({
       {footerHref && footerLabel ? (
         <Link
           href={footerHref}
-          className="mt-4 inline-flex items-center gap-1.5 font-mono text-micro uppercase text-[var(--link)] hover:underline"
+          className="mt-4 inline-flex items-center gap-1.5 text-control text-[var(--link)] hover:underline"
         >
           {footerLabel}
           <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />

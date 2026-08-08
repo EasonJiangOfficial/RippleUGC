@@ -123,7 +123,7 @@ function LegendButton({
       onClick={onClick}
       aria-pressed={selected}
       title={`Highlight the ${label.toLowerCase()} line`}
-      className={`flex items-center gap-1.5 font-mono text-micro uppercase transition-colors duration-state ease-state ${
+      className={`flex items-center gap-1.5 text-control transition-colors duration-state ease-state ${
         selected ? "font-semibold text-themed" : "text-themed-dim hover:text-themed"
       }`}
     >

@@ -6,9 +6,14 @@
  */
 import { cn } from "@/lib/utils";
 
-/** Prev / Next. Same control geometry as the numbered pages, no accent. */
+/**
+ * Prev / Next. Same control geometry as the numbered pages, no accent.
+ * V2.2: sentence case at `text-control` — these are word controls, so they take
+ * the UI voice. The numbered pages keep `font-mono text-micro` because digits
+ * have no case and belong to the data voice.
+ */
 const STEP_CLASS =
-  "h-8 border border-[var(--border-strong)] px-2.5 font-mono text-micro uppercase text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-40";
+  "h-8 border border-[var(--border-strong)] px-2.5 text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-40";
 
 interface AlertsPaginationProps {
   page: number;

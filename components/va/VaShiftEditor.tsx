@@ -181,7 +181,7 @@ export function VaShiftEditor({
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex w-full items-center justify-between px-3 py-2 font-mono text-micro uppercase text-themed"
+        className="flex w-full items-center justify-between px-3 py-2 text-control text-themed"
       >
         <span className="flex items-center gap-1.5">
           <Clock className="h-3.5 w-3.5 text-themed-muted" />

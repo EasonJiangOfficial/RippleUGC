@@ -87,7 +87,7 @@ export default function VaWarmupPage() {
       <div>
         <Link
           href="/va"
-          className="mb-2 inline-flex items-center gap-1 font-mono text-micro uppercase text-themed-muted transition-colors duration-state ease-state hover:text-themed"
+          className="mb-2 inline-flex items-center gap-1 text-control text-themed-muted transition-colors duration-state ease-state hover:text-themed"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           Back to creators

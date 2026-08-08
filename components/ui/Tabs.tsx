@@ -25,6 +25,14 @@
  * focus and nav — nothing else). Segmented active = the Klein fill with its
  * white label, on a load-bearing `--border-strong` frame, radius 0 — the same
  * control the specimen's Day/Night switch uses.
+ *
+ * Typography (V2.2): both variants are SENTENCE CASE in the UI voice. The
+ * segmented variant used to be `font-mono text-micro uppercase`, which made a
+ * filter row ("ALL | UNREAD") read as a heading and compete with the real page
+ * title. Micro-caps are for quiet, non-interactive labels — eyebrows, section
+ * labels, column heads — never for a control. Segmented now sits at
+ * `text-control` (12px), one step BELOW `body-sm` content, because a control
+ * must not out-rank the content it acts on.
  */
 
 import type { ComponentType, SVGProps } from "react";
@@ -53,7 +61,7 @@ export interface TabsProps<T extends string = string> {
 export function tabClass(variant: TabsVariant, active: boolean): string {
   if (variant === "segmented") {
     return cn(
-      "px-3.5 py-1.5 font-mono text-micro uppercase transition-colors duration-state ease-state",
+      "px-3.5 py-1.5 text-control transition-colors duration-state ease-state",
       active
         ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)]"
         : "text-themed-muted hover:text-themed",

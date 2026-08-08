@@ -198,7 +198,7 @@ export default function AdminEscrowBrandDetailPage() {
 
       {/* ── Manual adjustment (break-glass) ───────────────────────────── */}
       <section className="mb-8">
-        <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-themed-dim">
+        <h2 className="mb-2 font-mono text-micro uppercase text-themed-dim">
           Manual adjustment
         </h2>
         <AdjustmentPanel
@@ -214,7 +214,7 @@ export default function AdminEscrowBrandDetailPage() {
       {/* ── Pending proposals for this brand (H12) ──────────────────── */}
       {data.proposals.length > 0 && (
         <section className="mb-8">
-          <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-themed-dim">
+          <h2 className="mb-2 font-mono text-micro uppercase text-themed-dim">
             Pending proposals ({data.proposals.length})
           </h2>
           <ProposalQueue
@@ -230,7 +230,7 @@ export default function AdminEscrowBrandDetailPage() {
 
       {/* ── Ledger ─────────────────────────────────────────────────────── */}
       <section>
-        <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-themed-dim">
+        <h2 className="mb-2 font-mono text-micro uppercase text-themed-dim">
           Ledger ({ledger.total})
         </h2>
         <div className="overflow-x-auto rounded-xl border border-themed">

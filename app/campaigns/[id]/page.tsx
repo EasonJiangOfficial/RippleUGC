@@ -2190,7 +2190,7 @@ export default function CampaignDetailPage() {
                       type="button"
                       onClick={() => setEarningsScope(s)}
                       aria-pressed={earningsScope === s}
-                      className={`px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide transition-colors duration-state ease-state ${
+                      className={`px-1.5 py-0.5 text-control transition-colors duration-state ease-state ${
                         earningsScope === s
                           ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)]"
                           : "text-themed-muted hover:text-themed"

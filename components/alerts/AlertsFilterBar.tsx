@@ -10,6 +10,13 @@
  * `role="tab"` semantics. These are filters over one list, not tabs switching
  * panels; `role="group"` + `aria-pressed` is the correct pattern and is what
  * the page's tests drive.
+ *
+ * V2.2 typography: every control in this bar — segmented buttons, the creator
+ * select, "Clear All" and the mobile "Filters" disclosure — is sentence case at
+ * `text-control` (12px). The segmented pair used to render "ALL | UNREAD" in
+ * all-caps, which read as a heading and competed with the page title it sits
+ * under. A filter is a control, not a label; caps stay on the quiet section
+ * labels ("WINS 1", "NEEDS ATTENTION 2") where they belong.
  */
 import { useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
@@ -106,7 +113,7 @@ export function AlertsFilterBar({
         aria-label="Filter by creator"
         value={filters.creatorId}
         onChange={(e) => onChange({ ...filters, creatorId: e.target.value })}
-        className="glass-input h-8 px-2.5 text-body-sm"
+        className="glass-input h-8 px-2.5 text-control"
       >
         <option value="all">All creators</option>
         {creators.map((c) => (
@@ -119,7 +126,7 @@ export function AlertsFilterBar({
         <button
           type="button"
           onClick={() => onChange({ ...DEFAULT_ALERTS_FILTERS })}
-          className="text-body-sm font-medium text-[var(--link)] transition-colors duration-state ease-state hover:underline"
+          className="text-control text-[var(--link)] transition-colors duration-state ease-state hover:underline"
         >
           Clear All
         </button>
@@ -141,7 +148,7 @@ export function AlertsFilterBar({
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((p) => !p)}
-          className="inline-flex h-8 items-center gap-1.5 border border-[var(--border-strong)] px-2.5 font-mono text-micro uppercase text-themed-muted"
+          className="inline-flex h-8 items-center gap-1.5 border border-[var(--border-strong)] px-2.5 text-control text-themed-muted"
         >
           <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
           Filters

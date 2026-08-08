@@ -2585,7 +2585,7 @@ export function PlannerSlideout({
               {canReplaceVideo && (
                 <button
                   onClick={() => setShowReplace(!showReplace)}
-                  className="text-micro font-mono uppercase text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state"
+                  className="text-control text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state"
                 >
                   Replace
                 </button>
@@ -3435,7 +3435,7 @@ export function PlannerSlideout({
             {existingPost.logs.length > 5 && (
               <button
                 onClick={() => setShowAllLogs(!showAllLogs)}
-                className="text-micro font-mono uppercase text-[var(--link)] hover:text-[var(--color-primary-hover)] mt-1.5 transition-colors duration-state ease-state"
+                className="text-control text-[var(--link)] hover:text-[var(--color-primary-hover)] mt-1.5 transition-colors duration-state ease-state"
               >
                 {showAllLogs ? "Show less" : `Show all ${existingPost.logs.length} entries`}
               </button>

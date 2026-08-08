@@ -27,6 +27,17 @@ describe("tabClass", () => {
     expect(tabClass("underline", false)).not.toContain("--color-primary");
   });
 
+  it("segmented: sentence case at control size — a filter is not a heading", () => {
+    // "ALL | UNREAD" rendered in caps read as a page heading and out-ranked
+    // the real one. Caps belong to quiet, non-interactive labels; a tab is a
+    // control, and a control sits BELOW the content it acts on.
+    for (const active of [true, false] as const) {
+      expect(tabClass("segmented", active)).not.toContain("uppercase");
+      expect(tabClass("segmented", active)).toContain("text-control");
+      expect(tabClass("segmented", active)).not.toContain("text-micro");
+    }
+  });
+
   it("segmented: only the active tab takes the accent FILL and its own label colour", () => {
     const active = tabClass("segmented", true);
     expect(active).toContain("bg-[var(--accent-fill)]");

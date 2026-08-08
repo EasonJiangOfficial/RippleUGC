@@ -203,7 +203,7 @@ export default function PortfolioDetail({
 
       {/* Live Claude Code build log */}
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-        <h3 className="mb-3 flex items-center gap-2 text-sm font-medium uppercase tracking-wide text-themed-muted">
+        <h3 className="mb-3 flex items-center gap-2 font-mono text-micro uppercase text-themed-muted">
           <Sparkles className="h-4 w-4 text-[var(--color-primary)]" />
           Claude Code: live build log
         </h3>
@@ -265,7 +265,7 @@ export default function PortfolioDetail({
 
       {/* Revision / job history */}
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-        <h3 className="mb-3 text-sm font-medium uppercase tracking-wide text-themed-muted">
+        <h3 className="mb-3 font-mono text-micro uppercase text-themed-muted">
           Revision history
         </h3>
         <div className="space-y-2">
@@ -280,7 +280,7 @@ export default function PortfolioDetail({
 
       {/* Brief */}
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-        <h3 className="mb-3 text-sm font-medium uppercase tracking-wide text-themed-muted">
+        <h3 className="mb-3 font-mono text-micro uppercase text-themed-muted">
           Brief
         </h3>
         <pre className="max-h-96 overflow-auto rounded-lg bg-[var(--surface-secondary)] p-3 text-xs text-themed-muted">

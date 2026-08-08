@@ -141,7 +141,7 @@ function Why({ text }: { text?: string | null }) {
   if (!text) return null;
   return (
     <div className="mt-3">
-      <button onClick={() => setOpen((v) => !v)} className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--glass-text-dim)] hover:text-[var(--glass-text-muted)]">
+      <button onClick={() => setOpen((v) => !v)} className="flex items-center gap-1 text-control text-[var(--glass-text-dim)] hover:text-[var(--glass-text-muted)]">
         <ChevronDown className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`} /> Why this score
       </button>
       {open && <p className="mt-2 text-xs leading-relaxed text-[var(--glass-text-muted)]">{text}</p>}
