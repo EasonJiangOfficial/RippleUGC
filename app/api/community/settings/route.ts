@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityLeader } from "@/lib/community/auth";
+import { normalizeHiddenMemberBlocks } from "@/lib/org/member-blocks";
 
 /**
  * Community settings API.
@@ -44,6 +45,10 @@ const communityFields = {
   // toggle; enforced in the members-view route). See prisma/schema.prisma
   // User.showMemberCommunityAnalytics.
   showMemberCommunityAnalytics: true,
+  // Per-block member visibility (Settings → Member blocks, owner 2026-08-08) —
+  // the stable block keys a manager switched OFF for members. See
+  // prisma/schema.prisma User.hiddenMemberBlocks, lib/org/member-blocks.ts.
+  hiddenMemberBlocks: true,
 } as const;
 
 const hexColor = z
@@ -91,6 +96,12 @@ const patchSchema = z.object({
   // Like the member-dashboard toggles, this hides a surface without taking any
   // feature out of effect. See prisma/schema.prisma User.showMemberCommunityAnalytics.
   showMemberCommunityAnalytics: z.boolean().optional(),
+  // Per-block member visibility (Settings → Member blocks). Owner-only (gate
+  // below). Accepted as loose strings then NORMALIZED through the shared
+  // allowlist before persisting (see normalizeHiddenMemberBlocks) — unlike
+  // hiddenNavItems, whose allowlist lives client-side, this one is a PRIVACY
+  // setting, so only keys the shared list knows about are ever written.
+  hiddenMemberBlocks: z.array(z.string().max(50)).max(50).optional(),
   brandColors: z
     .object({
       primary: hexColor,
@@ -161,7 +172,8 @@ export async function PATCH(req: NextRequest) {
       parsed.data.showMemberDashboardRoadmap !== undefined ||
       parsed.data.showMemberDashboardTodos !== undefined ||
       parsed.data.hiddenNavItems !== undefined ||
-      parsed.data.showMemberCommunityAnalytics !== undefined) &&
+      parsed.data.showMemberCommunityAnalytics !== undefined ||
+      parsed.data.hiddenMemberBlocks !== undefined) &&
     teamRole !== "OWNER"
   ) {
     return NextResponse.json(
@@ -170,11 +182,14 @@ export async function PATCH(req: NextRequest) {
     );
   }
 
-  const { brandColors, ...rest } = parsed.data;
+  const { brandColors, hiddenMemberBlocks, ...rest } = parsed.data;
 
   const data: Record<string, unknown> = { ...rest };
   if (brandColors !== undefined) {
     data.brandColors = brandColors;
+  }
+  if (hiddenMemberBlocks !== undefined) {
+    data.hiddenMemberBlocks = normalizeHiddenMemberBlocks(hiddenMemberBlocks);
   }
 
   if (Object.keys(data).length === 0) {

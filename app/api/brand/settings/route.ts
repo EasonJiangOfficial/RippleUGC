@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireBrandSession, requireBrandOwner } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
+import { normalizeHiddenMemberBlocks } from "@/lib/org/member-blocks";
 
 const brandFields = {
   id: true,
@@ -27,6 +28,11 @@ const brandFields = {
   // no member-analytics surface today, so it is inert here — mirrored for parity
   // with the sibling toggles. See prisma/schema.prisma User.showMemberCommunityAnalytics.
   showMemberCommunityAnalytics: true,
+  // Per-block member visibility (Settings → Member blocks, owner 2026-08-08).
+  // Mirrored on the brand route so the ONE settings card works on both sides;
+  // see the card's docblock for what a BRAND manager is actually controlling.
+  // prisma/schema.prisma User.hiddenMemberBlocks, lib/org/member-blocks.ts.
+  hiddenMemberBlocks: true,
 } as const;
 
 const patchSchema = z.object({
@@ -61,6 +67,11 @@ const patchSchema = z.object({
   // Community-wide analytics visibility for members (owner-only via the route's
   // requireBrandOwner gate). See prisma/schema.prisma User.showMemberCommunityAnalytics.
   showMemberCommunityAnalytics: z.boolean().optional(),
+  // Per-block member visibility (Settings → Member blocks). The whole route is
+  // already OWNER-only (requireBrandOwner below). Normalized through the shared
+  // allowlist before persisting — this is a privacy setting, so only known keys
+  // are ever written. See lib/org/member-blocks.ts.
+  hiddenMemberBlocks: z.array(z.string().max(50)).max(50).optional(),
   brandColors: z
     .object({
       primary: z
@@ -152,11 +163,14 @@ export async function PATCH(req: NextRequest) {
     );
   }
 
-  const { brandColors, brandSlug, ...rest } = parsed.data;
+  const { brandColors, brandSlug, hiddenMemberBlocks, ...rest } = parsed.data;
 
   const data: Record<string, unknown> = { ...rest };
   if (brandColors !== undefined) {
     data.brandColors = brandColors;
+  }
+  if (hiddenMemberBlocks !== undefined) {
+    data.hiddenMemberBlocks = normalizeHiddenMemberBlocks(hiddenMemberBlocks);
   }
 
   if (brandSlug !== undefined) {

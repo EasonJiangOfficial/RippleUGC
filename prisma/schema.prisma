@@ -402,6 +402,34 @@ model User {
   /// BRAND orgs, though only /community-view consumes it today (brand has no
   /// member-analytics surface). Defaults ON (current behavior preserved).
   showMemberCommunityAnalytics Boolean @default(true)
+  /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) PER-BLOCK member-visibility
+  /// list (owner, 2026-08-08: "allow managers to turn off or on what blocks
+  /// students see"). Stores the stable block KEYS a manager has switched OFF for
+  /// members of this org — the inverse of the settings toggles, exactly like
+  /// `hiddenNavItems` above stores hidden nav keys. The key list, the labels,
+  /// and the reconciliation with `showMemberCommunityAnalytics` all live in ONE
+  /// shared module, lib/org/member-blocks.ts, imported by both the settings card
+  /// and every server-side filter, so a key can never exist in one place but not
+  /// the other.
+  ///
+  /// UNLIKE `hiddenNavItems` (visibility-only — the URL still works), every key
+  /// here is enforced at the SERVER: a hidden "payload" block's data is never
+  /// computed and never serialized into the member payload
+  /// (app/api/community/[communityId]/members-view), and the one "master" key
+  /// ("course") also 404s every member-facing course route
+  /// (lib/community/member-access.ts `requireCommunityMember(id, { block })`).
+  /// A display:none block would be a privacy setting that leaks to anyone who
+  /// opens devtools — this surface already withholds peer metrics at the server
+  /// for exactly that reason.
+  ///
+  /// PRECEDENCE with `showMemberCommunityAnalytics`: that coarse flag is the
+  /// MASTER for the five analytics blocks and, when false, hides all of them
+  /// regardless of this array; this array is the per-block REFINEMENT and can
+  /// only ever ADD to the hidden set. See resolveHiddenMemberBlocks().
+  ///
+  /// Unknown/stale keys are ignored by the shared allowlist. Defaults to []
+  /// (nothing hidden — current behavior preserved for every existing org).
+  hiddenMemberBlocks String[] @default([])
 
   /// CREATOR-level (any role) self-hide preference — mirrors
   /// `showMemberDashboardRoadmap` but scoped to just this user's own

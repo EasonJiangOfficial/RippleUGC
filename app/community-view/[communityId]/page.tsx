@@ -27,6 +27,7 @@ import { COMMUNITY_ORG_TYPE } from "@/lib/community/gating";
 import { parseBrandThemeColors } from "@/lib/brand-theme";
 import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
 import { CommunityMemberTabs } from "@/components/community/CommunityMemberTabs";
+import { isMemberBlockHidden } from "@/lib/org/member-blocks";
 
 interface PageProps {
   params: Promise<{ communityId: string }>;
@@ -118,11 +119,31 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
   //    (`?? true`), matching the Sidebar's nav-flag convention.
   const communityFields = await prisma.user.findUnique({
     where: { id: communityId },
-    select: { brandColors: true, opportunitiesEnabled: true, roadmapEnabled: true },
+    select: {
+      brandColors: true,
+      opportunitiesEnabled: true,
+      roadmapEnabled: true,
+      // PER-BLOCK member visibility (owner, 2026-08-08). Read on the SAME query
+      // as the other member-facing flags — no extra round trip, and (like them)
+      // only AFTER the membership guard above, so a non-member never learns
+      // which blocks this community hides.
+      hiddenMemberBlocks: true,
+      showMemberCommunityAnalytics: true,
+    },
   });
   const theme = parseBrandThemeColors(communityFields?.brandColors ?? null);
   const opportunitiesEnabled = communityFields?.opportunitiesEnabled ?? false;
   const roadmapEnabled = communityFields?.roadmapEnabled ?? true;
+  // The Course tab is a "master"-kind block: dropping the tab here is only the
+  // visible half — every member-facing course route also 404s
+  // (requireCommunityMember(..., { block: "course" })), so this is not a CSS
+  // hide. Fail OPEN on a missing row (`?? {}` → nothing hidden), matching the
+  // roadmapEnabled convention: a read that returns nothing must never invent a
+  // hide the manager did not configure.
+  const courseEnabled = !isMemberBlockHidden(
+    communityFields ?? {},
+    "course",
+  );
 
   return (
     <div className="container mx-auto px-4 py-8">
@@ -134,6 +155,7 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
           communityId={communityId}
           opportunitiesEnabled={opportunitiesEnabled}
           roadmapEnabled={roadmapEnabled}
+          courseEnabled={courseEnabled}
         />
       </Suspense>
     </div>

@@ -151,6 +151,11 @@ describe("GET /api/creator/programs — memberships (relation: MEMBER)", () => {
         orgType: "COMMUNITY",
         roadmapEnabled: true,
         opportunitiesEnabled: false,
+        // Per-block member visibility (owner, 2026-08-08). The row now also
+        // reports the RESOLVED Course-block state so the sidebar's `?tab=course`
+        // deep link can disappear with the tab. Neither seeded org hides
+        // anything, so it is true — today's behaviour, preserved by default.
+        courseEnabled: true,
         relation: "MEMBER",
       },
       {
@@ -159,9 +164,74 @@ describe("GET /api/creator/programs — memberships (relation: MEMBER)", () => {
         orgType: "BRAND",
         roadmapEnabled: false,
         opportunitiesEnabled: true,
+        courseEnabled: true,
         relation: "MEMBER",
       },
     ]);
+  });
+
+  // ── Per-block member visibility (owner, 2026-08-08) ──────────────────────
+  it("reports courseEnabled=false when the org hid the Course block", async () => {
+    seedActing();
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      {
+        brand: {
+          id: "community-1",
+          name: "Leader Name",
+          brandName: "Creator Catalyst",
+          orgType: "COMMUNITY",
+          roadmapEnabled: true,
+          opportunitiesEnabled: false,
+          hiddenMemberBlocks: ["course"],
+          showMemberCommunityAnalytics: true,
+        },
+      },
+    ]);
+    const { programs } = await (await GET()).json();
+    expect(programs[0].courseEnabled).toBe(false);
+  });
+
+  it("never ships the raw hidden-block array (only the resolved boolean)", async () => {
+    seedActing();
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      {
+        brand: {
+          id: "community-1",
+          name: "Leader Name",
+          brandName: "Creator Catalyst",
+          orgType: "COMMUNITY",
+          roadmapEnabled: true,
+          opportunitiesEnabled: false,
+          hiddenMemberBlocks: ["course", "leaderboard"],
+          showMemberCommunityAnalytics: false,
+        },
+      },
+    ]);
+    const body = await (await GET()).json();
+    const serialized = JSON.stringify(body);
+    expect(serialized.includes("hiddenMemberBlocks")).toBe(false);
+    expect(serialized.includes("leaderboard")).toBe(false);
+    expect(body.programs[0].courseEnabled).toBe(false);
+  });
+
+  it("a PAYLOAD-only block never gates the Course deep link", async () => {
+    seedActing();
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      {
+        brand: {
+          id: "community-1",
+          name: "Leader Name",
+          brandName: "Creator Catalyst",
+          orgType: "COMMUNITY",
+          roadmapEnabled: true,
+          opportunitiesEnabled: false,
+          hiddenMemberBlocks: ["leaderboard"],
+          showMemberCommunityAnalytics: true,
+        },
+      },
+    ]);
+    const { programs } = await (await GET()).json();
+    expect(programs[0].courseEnabled).toBe(true);
   });
 
   it("queries by the RESOLVED acting user id, not a raw session id (impersonation-aware)", async () => {

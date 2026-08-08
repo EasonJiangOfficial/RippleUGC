@@ -35,6 +35,7 @@ import { PayoutCycleCard } from "@/components/settings/PayoutCycleCard";
 import { VisibilitySettingsCard } from "@/components/settings/VisibilitySettingsCard";
 import { FeaturesSettingsCard } from "@/components/settings/FeaturesSettingsCard";
 import { MemberDashboardVisibilityCard } from "@/components/settings/MemberDashboardVisibilityCard";
+import { MemberBlocksSettingsCard } from "@/components/settings/MemberBlocksSettingsCard";
 import { MemberStatusSettings } from "@/components/settings/MemberStatusSettings";
 import { TrackerPhaseSettings } from "@/components/settings/TrackerPhaseSettings";
 import { SidebarItemsSettingsCard } from "@/components/settings/SidebarItemsSettingsCard";
@@ -832,6 +833,15 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
 
       {/* ── Member dashboard (Roadmap / To-dos + Weekly goals visibility) ── */}
       <MemberDashboardVisibilityCard endpoint="/api/brand/settings" disabled={disabled} />
+
+      {/* ── Member blocks (which blocks members see) ─────────────────── */}
+      {/* `inert`: a creator reaches a BRAND only through a CAMPAIGN, which has
+          its own leaderboard — there is no /brand-view/[id] member surface for
+          these blocks to act on. The card is mounted anyway (the owner asked
+          for "brand and community settings", the column is on the shared org
+          row, and it starts working the day such a surface ships) and says so
+          in the UI rather than silently controlling nothing. */}
+      <MemberBlocksSettingsCard endpoint="/api/brand/settings" inert disabled={disabled} />
 
       {/* ── Member statuses (custom card statuses) ─────────────────── */}
       {/* Manager-OK: /api/org/member-statuses uses requireOrgSession (owner OR

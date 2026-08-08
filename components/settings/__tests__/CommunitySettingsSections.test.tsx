@@ -52,6 +52,25 @@ vi.mock("@/components/settings/MemberDashboardVisibilityCard", () => ({
     <div data-testid="card-member-dashboard" data-disabled={String(!!disabled)} />
   ),
 }));
+// Member blocks (owner, 2026-08-08 — "allow managers to turn off or on what
+// blocks students see"). Stubbed like its sibling cards so this suite keeps
+// testing the COMPOSER (which cards mount, with which disabled flag), not the
+// card's own internals — those are pinned by MemberBlocksSettingsCard.test.tsx.
+vi.mock("@/components/settings/MemberBlocksSettingsCard", () => ({
+  MemberBlocksSettingsCard: ({
+    disabled,
+    inert,
+  }: {
+    disabled?: boolean;
+    inert?: boolean;
+  }) => (
+    <div
+      data-testid="card-member-blocks"
+      data-disabled={String(!!disabled)}
+      data-inert={String(!!inert)}
+    />
+  ),
+}));
 vi.mock("@/components/settings/MemberStatusSettings", () => ({
   MemberStatusSettings: () => <div data-testid="card-member-statuses" />,
 }));
@@ -118,6 +137,14 @@ describe("CommunitySettingsSections · owner (isOwner=true, default)", () => {
     expect(screen.getByTestId("card-member-dashboard").dataset.disabled).toBe(
       "false",
     );
+    // Member blocks (owner, 2026-08-08) is owner-gated exactly like its
+    // siblings: hiddenMemberBlocks is OWNER-only server-side on both routes.
+    expect(screen.getByTestId("card-member-blocks").dataset.disabled).toBe(
+      "false",
+    );
+    expect(screen.getByTestId("card-member-blocks").dataset.inert).toBe(
+      "false",
+    );
   });
 });
 
@@ -155,6 +182,11 @@ describe("CommunitySettingsSections · manager (isOwner=false)", () => {
       "true",
     );
     expect(screen.getByTestId("card-member-dashboard").dataset.disabled).toBe(
+      "true",
+    );
+    // A MANAGER cannot change which blocks members see — hiddenMemberBlocks is
+    // owner-only on both settings routes.
+    expect(screen.getByTestId("card-member-blocks").dataset.disabled).toBe(
       "true",
     );
     expect(screen.getByTestId("card-visibility").dataset.disabled).toBe(

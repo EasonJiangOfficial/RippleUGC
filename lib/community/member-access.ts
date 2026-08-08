@@ -24,6 +24,10 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { resolveActingUserId } from "@/lib/community/acting-user";
 import { resolveStudentView } from "@/lib/community/student-view";
+import {
+  isMemberBlockHidden,
+  type MemberBlockKey,
+} from "@/lib/org/member-blocks";
 
 export type CommunityMember =
   | {
@@ -74,8 +78,30 @@ export function reconcileImpersonatedCommunity(
   return null;
 }
 
+/** Options for {@link requireCommunityMember}. */
+export interface RequireCommunityMemberOptions {
+  /**
+   * Also require that this MEMBER-VIEW BLOCK is switched on for the org (owner,
+   * 2026-08-08: *"allow managers to turn off or on what blocks students see"*).
+   * Only "master"-kind block keys belong here — the ones whose whole
+   * member-facing feature goes out of effect, not the payload-only ones. See
+   * lib/org/member-blocks.ts.
+   *
+   * ORDERING: checked AFTER membership, deliberately, exactly like the
+   * Opportunities guard checks `opportunitiesEnabled` after membership — a
+   * non-member must never learn which blocks an org has hidden. The refusal is
+   * a 404 (not a 403) for the same reason `opportunities_disabled` is: to a
+   * member, a switched-off feature and a non-existent one are the same thing.
+   *
+   * Omit it and NO org row is read at all, so every existing call site keeps
+   * its exact query profile.
+   */
+  block?: MemberBlockKey;
+}
+
 export async function requireCommunityMember(
   communityId: string,
+  options?: RequireCommunityMemberOptions,
 ): Promise<CommunityMember> {
   const acting = await resolveActingUserId();
   if (acting.error || !acting.actingUserId) {
@@ -96,6 +122,28 @@ export async function requireCommunityMember(
     return { memberId: null, joinedAt: null, preview: false, error: mismatch };
   }
 
+  /**
+   * BLOCK GATE (owner, 2026-08-08). Runs only for a PROVEN member/previewer and
+   * only when the caller asked for a block — so a non-member never learns the
+   * org's block settings, and a call site that passes no block never issues this
+   * query. Hidden → the SAME 404 shape the Opportunities master toggle uses.
+   */
+  const blockGate = async (): Promise<NextResponse | null> => {
+    const block = options?.block;
+    if (!block) return null;
+    const org = await prisma.user.findUnique({
+      where: { id: communityId },
+      select: { hiddenMemberBlocks: true, showMemberCommunityAnalytics: true },
+    });
+    // Fail OPEN on a missing row: this guard's job is membership, and the org's
+    // existence is already proven by the membership row that got us here. A
+    // read that returns nothing must not invent a hide that the manager never
+    // configured (matches every other flag on this row: absent → default ON).
+    if (!org) return null;
+    if (!isMemberBlockHidden(org, block)) return null;
+    return NextResponse.json({ error: `${block}_hidden` }, { status: 404 });
+  };
+
   const membership = await prisma.brandMembership.findUnique({
     where: {
       brandId_creatorId: { brandId: communityId, creatorId: acting.actingUserId },
@@ -103,6 +151,10 @@ export async function requireCommunityMember(
     select: { joinedAt: true },
   });
   if (membership) {
+    const blocked = await blockGate();
+    if (blocked) {
+      return { memberId: null, joinedAt: null, preview: false, error: blocked };
+    }
     return {
       memberId: acting.actingUserId,
       joinedAt: membership.joinedAt,
@@ -125,6 +177,13 @@ export async function requireCommunityMember(
   if (!acting.impersonating) {
     const preview = await resolveStudentView(communityId, acting.sessionUserId);
     if (preview.active) {
+      // Student view is a PREVIEW OF THE MEMBER SURFACE, so it must honour the
+      // block gate too — otherwise the one surface built to show a leader what
+      // their members see would be the one surface that lies about it.
+      const blocked = await blockGate();
+      if (blocked) {
+        return { memberId: null, joinedAt: null, preview: false, error: blocked };
+      }
       return {
         memberId: preview.viewerUserId,
         joinedAt: preview.joinedAt,

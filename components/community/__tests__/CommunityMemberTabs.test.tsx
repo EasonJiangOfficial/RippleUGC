@@ -151,8 +151,63 @@ describe("CommunityMemberTabs · roadmapEnabled gating", () => {
   });
 });
 
+// ────────── COURSE member BLOCK (owner, 2026-08-08) ───────────────────────
+// The fourth tab gate: "allow managers to turn off or on what blocks students
+// see". Unlike the To-Dos/Weekly-Goals hide below (a global constant), this one
+// is PER ORG and resolved SSR from User.hiddenMemberBlocks through the shared
+// list in lib/org/member-blocks.ts. Dropping the tab is only the visible half —
+// every member-facing course route also 404s (see
+// lib/community/__tests__/member-blocks-course-gate.test.ts).
+describe("CommunityMemberTabs · courseEnabled (member block) gating", () => {
+  it("courseEnabled=false: the Course tab button does not render", () => {
+    searchParams.tab = null;
+    render(<CommunityMemberTabs communityId="c1" courseEnabled={false} />);
+
+    expect(screen.queryByRole("tab", { name: /course/i })).toBeNull();
+    // Every other visible tab is unaffected — this is a PER-BLOCK toggle.
+    expect(screen.getByRole("tab", { name: /members/i })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /roadmap/i })).toBeTruthy();
+  });
+
+  it("courseEnabled=false + ?tab=course deep-link: falls back to Members, never mounts MemberCourseView", () => {
+    searchParams.tab = "course";
+    render(<CommunityMemberTabs communityId="c1" courseEnabled={false} />);
+
+    expect(screen.getByTestId("view-members")).toBeTruthy();
+    expect(screen.queryByTestId("view-course")).toBeNull();
+    expect(screen.queryByRole("tab", { name: /course/i })).toBeNull();
+  });
+
+  it("courseEnabled omitted (prop default): behaves as enabled (regression for existing callers)", () => {
+    searchParams.tab = null;
+    render(<CommunityMemberTabs communityId="c1" />);
+
+    expect(screen.getByRole("tab", { name: /course/i })).toBeTruthy();
+  });
+
+  it("courseEnabled=true + ?tab=course deep-link: opens the Course view (regression)", () => {
+    searchParams.tab = "course";
+    render(<CommunityMemberTabs communityId="c1" courseEnabled={true} />);
+
+    expect(screen.getByTestId("view-course")).toBeTruthy();
+  });
+
+  it("a ?tab=course deep-link arriving AFTER mount is refused too", () => {
+    searchParams.tab = null;
+    const { rerender } = render(
+      <CommunityMemberTabs communityId="c1" courseEnabled={false} />,
+    );
+    searchParams.tab = "course";
+    rerender(<CommunityMemberTabs communityId="c1" courseEnabled={false} />);
+
+    expect(screen.getByTestId("view-members")).toBeTruthy();
+    expect(screen.queryByTestId("view-course")).toBeNull();
+  });
+});
+
 // ────────── TEMPORARY To-Dos / Weekly Goals hide (owner, 2026-08-08) ───────
-// The third tab gate, alongside opportunitiesEnabled / roadmapEnabled: the ONE
+// The fourth tab gate, alongside opportunitiesEnabled / roadmapEnabled /
+// courseEnabled: the ONE
 // switch in lib/community/hidden-tabs.ts. Same mechanism (drop the entry, don't
 // disable it), so a deep-link to a hidden tab resets to Members exactly like a
 // disabled `?tab=opportunities`.

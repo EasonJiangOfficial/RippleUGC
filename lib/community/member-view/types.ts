@@ -226,4 +226,21 @@ export interface MemberViewResponse {
    * surfaces (totals + dashboard bands) and, as before, the member list.
    */
   communityAnalyticsHidden?: boolean;
+  /**
+   * The stable BLOCK KEYS this org's manager has switched off for members
+   * (owner, 2026-08-08: *"allow managers to turn off or on what blocks students
+   * see"*). Sorted, allowlisted to `MEMBER_BLOCK_KEYS`, and resolved by the ONE
+   * shared reconciler `resolveHiddenMemberBlocks` (lib/org/member-blocks.ts), so
+   * the legacy coarse `showMemberCommunityAnalytics=false` shows up here as all
+   * five analytics keys — one list, one precedence rule.
+   *
+   * It carries KEYS, never data: the hidden blocks' data is ABSENT from this
+   * payload (`dashboard.hero`/`trends`/`content` keys omitted, `leaderboard: []`,
+   * `viewerStats: null`, community totals zeroed) because the aggregations that
+   * fill them never run. This field exists so the client can tell "hidden by
+   * the manager" apart from "genuinely empty" and render nothing instead of a
+   * misleading "No members yet" empty state. Optional so cached/older payloads
+   * (which never carried it) read as "nothing hidden".
+   */
+  hiddenBlocks?: string[];
 }
