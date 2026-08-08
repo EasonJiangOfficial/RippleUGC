@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { Geist_Mono } from "next/font/google";
 import { DesignLanguageClient } from "./DesignLanguageClient";
+import { readHarnessPalette } from "./palette";
 
 /**
  * RIPPLE V2 — the living design-language page.
@@ -36,9 +37,18 @@ export default async function DesignLanguagePage({
 }) {
   if (process.env.NODE_ENV === "production") notFound();
   const { theme } = await searchParams;
+  /* The palette is PARSED out of app/globals.css here, on the server, and
+     handed to the client render. The page used to keep its own copy of every
+     hex and every contrast ratio, which is how it ended up advertising the
+     cool grey ground for a whole release after the tokens had moved to warm
+     bone. See ./palette.ts. */
+  const palette = readHarnessPalette();
   return (
     <div className={geistMono.variable}>
-      <DesignLanguageClient initialTheme={theme === "dark" ? "dark" : "light"} />
+      <DesignLanguageClient
+        initialTheme={theme === "dark" ? "dark" : "light"}
+        palette={palette}
+      />
     </div>
   );
 }
