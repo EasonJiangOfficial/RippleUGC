@@ -22,6 +22,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { planForPriceId, isWarmupPriceId, stripe } from "@/lib/stripe";
+import { subscriptionBilledAmount } from "@/lib/stripe-billed-amount";
 import { prisma } from "@/lib/prisma";
 import {
   activateWarmupEntitlement,
@@ -266,12 +267,19 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
   // 20260731140000_delete_ultra_plan_tier rewrites any that appear before deploy
   // to MAX. `planForPriceId` no longer returns ULTRA either, so the second half
   // of the old condition could never be false anyway.
+  // The REAL billed amount, straight off the price already on this payload —
+  // no extra Stripe call. `stripePriceId` says WHICH price; this says HOW MUCH,
+  // which is the only thing that can price a grandfathered subscriber correctly
+  // (spec P4 leaves them on retired prices forever). See lib/pricing-revenue.ts.
+  const billed = subscriptionBilledAmount(subscription);
   await prisma.user.update({
     where: { id: user.id },
     data: {
       plan,
       stripeSubscriptionId: subscription.id,
       stripePriceId: priceId,
+      stripePriceAmountCents: billed.amountCents,
+      stripePriceInterval: billed.interval,
       planExpiresAt,
       // Subscribing IS the trial decision — clear the pricing-decision gate
       // so a user who reaches Pro via Stripe checkout is never re-prompted.
@@ -383,7 +391,12 @@ async function deactivatePro(customerId: string, subscriptionId: string) {
     data: {
       plan: "FREE",
       stripeSubscriptionId: null,
+      // Cleared WITH the price id — a retained amount would keep pricing a
+      // user who no longer has a subscription. Null is "unknown", which is
+      // exactly right once the subscription is gone.
       stripePriceId: null,
+      stripePriceAmountCents: null,
+      stripePriceInterval: null,
       planExpiresAt: null,
       trialEndsAt: null,
     },

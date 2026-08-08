@@ -114,6 +114,92 @@ describe("getCostsPerUser", () => {
     expect(result.rows[0].mrrBasis).toBe("subscription");
     expect(result.rows[0].estCostCents).toBe(0);
     expect(result.rows[0].marginCents).toBe(12900);
+    // The amount is NOT known here — no recorded amount and a null price id —
+    // so the $129 above is the tier list price standing in for a real figure.
+    // It must say so; see the grandfathered-subscriber block below.
+    expect(result.rows[0].mrrQuality).toBe("list-price-estimate");
+  });
+
+  // ═══ GRANDFATHERED SUBSCRIBERS (owner report, 2026-08) ═════════════════════
+  // The reported defect: admin showed legacy creators as plan MAX / $349.00
+  // revenue against a ~$345 cost, i.e. a few dollars of margin. They are on a
+  // retired early-bird price, so both the revenue AND the margin were wrong.
+  // Spec P4 ("No migration of existing users") makes this permanent, not
+  // transitional — these rows never move onto a current price.
+  describe("legacy/grandfathered pricing", () => {
+    function legacyMaxUser(over: Record<string, unknown> = {}) {
+      return {
+        id: "u-legacy", name: "Legacy Max", email: "legacy@x.com", plan: "MAX",
+        trialEndsAt: null, stripeSubscriptionId: "sub_real",
+        // A RETIRED price id: non-null, and matches none of the six current ids.
+        stripePriceId: "price_retired_earlybird_max",
+        stripePriceAmountCents: null, stripePriceInterval: null,
+        trialDecisionMade: true, role: "CREATOR", adminRole: "USER",
+        ...over,
+      };
+    }
+
+    it("with NO recorded amount, a retired price id is priced at list BUT flagged an estimate", async () => {
+      mocks.prisma.user.findMany.mockResolvedValueOnce([legacyMaxUser()]);
+      const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
+      expect(result.rows[0].currentMrrCents).toBe(34900);
+      // THE GUARD: the number is unchanged, but it can no longer masquerade as
+      // a fact. This is what the owner's screenshot was missing.
+      expect(result.rows[0].mrrQuality).toBe("list-price-estimate");
+      expect(result.rows[0].mrrBasis).toBe("subscription");
+    });
+
+    it("with the REAL billed amount recorded, revenue AND margin follow what they actually pay", async () => {
+      mocks.prisma.user.findMany.mockResolvedValueOnce([
+        legacyMaxUser({ stripePriceAmountCents: 4900, stripePriceInterval: "month" }),
+      ]);
+      const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
+      // $49/mo, NOT the $349 MAX list price.
+      expect(result.rows[0].currentMrrCents).toBe(4900);
+      expect(result.rows[0].mrrQuality).toBe("billed-exact");
+      // MARGIN FOLLOWS. A corrected revenue with a stale margin is still wrong:
+      // margin = mrr - estCost, and estCost is 0 here, so it must be 4900.
+      expect(result.rows[0].marginCents).toBe(4900);
+      expect(result.rows[0].marginCents).not.toBe(34900);
+    });
+
+    it("the TIER AVERAGE counts how many of its rows had revenue estimated", async () => {
+      mocks.prisma.user.findMany.mockResolvedValueOnce([
+        legacyMaxUser(),
+        legacyMaxUser({
+          id: "u-known", email: "known@x.com",
+          stripePriceAmountCents: 4900, stripePriceInterval: "month",
+        }),
+      ]);
+      const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
+      expect(result.tierAverages.MAX.count).toBe(2);
+      // Exactly one of the two is a guess — so the aggregate cannot launder the
+      // estimate into a confident average margin.
+      expect(result.tierAverages.MAX.estimatedRevenueCount).toBe(1);
+    });
+
+    it("a row with NO revenue is never labelled an estimate (nothing to qualify)", async () => {
+      mocks.prisma.scheduledPost.groupBy.mockResolvedValueOnce([
+        { userId: "u-granted", _count: { _all: 1 } },
+      ]);
+      mocks.prisma.user.findMany.mockResolvedValueOnce([
+        legacyMaxUser({ id: "u-granted", email: "granted@x.com", stripeSubscriptionId: null }),
+      ]);
+      const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
+      expect(result.rows[0].currentMrrCents).toBe(0);
+      expect(result.rows[0].mrrQuality).toBe("unavailable");
+    });
+
+    it("SELECTS the amount columns — a missing select would silently re-introduce the bug", async () => {
+      // The regression is invisible in output: if the query stops selecting
+      // these, every row reads `undefined` and falls back to list price with an
+      // "estimate" badge that looks plausible. Pin the SELECT itself.
+      mocks.prisma.user.findMany.mockResolvedValueOnce([legacyMaxUser()]);
+      await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
+      const select = mocks.prisma.user.findMany.mock.calls[0][0].select;
+      expect(select.stripePriceAmountCents).toBe(true);
+      expect(select.stripePriceInterval).toBe(true);
+    });
   });
 
   it("S1: a PRO user WITHOUT a real Stripe sub (plan-granted, null sub) shows $0 MRR labeled 'granted', tier still displayed — never phantom revenue", async () => {

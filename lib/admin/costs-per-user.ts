@@ -18,7 +18,10 @@ import {
   type DbPlan,
   type Plan,
 } from "@/lib/plan";
-import { monthlyRevenueForSubscription } from "@/lib/pricing-revenue";
+import {
+  monthlyRevenueDetail,
+  type RevenueBasis,
+} from "@/lib/pricing-revenue";
 import {
   costUsageRows,
   storageCostCentsExact,
@@ -54,6 +57,39 @@ export type DataQuality =
  */
 export type MrrBasis = "subscription" | "trial" | "granted" | "none";
 
+/**
+ * QUALITY of `currentMrrCents` — orthogonal to {@link MrrBasis}, which says
+ * whether the money is real at all (subscription vs trial vs comp). This says
+ * how well we KNOW the amount:
+ *   - "billed-exact":        recorded from what Stripe actually bills.
+ *   - "list-price":          the sub is on a CURRENT list price id.
+ *   - "list-price-estimate": UNKNOWN — no recorded amount and a missing or
+ *                            RETIRED price id, so the tier's CURRENT list price
+ *                            is a GUESS. This is exactly the grandfathered case
+ *                            (spec P4) that reported a $49/mo early-bird MAX
+ *                            subscriber as $349/mo.
+ *   - "unavailable":         no revenue booked ($0) — nothing to qualify.
+ */
+export type MrrQuality =
+  | "billed-exact"
+  | "list-price"
+  | "list-price-estimate"
+  | "unavailable";
+
+/** RevenueBasis (how the figure was derived) -> MrrQuality (how well we know it). */
+function mrrQualityForBasis(basis: RevenueBasis): MrrQuality {
+  switch (basis) {
+    case "recorded-amount":
+      return "billed-exact";
+    case "list-price":
+      return "list-price";
+    case "list-price-estimate":
+      return "list-price-estimate";
+    case "none":
+      return "unavailable";
+  }
+}
+
 export interface CostPerUserUsageEntry {
   provider: string;
   operation: string;
@@ -75,6 +111,8 @@ export interface CostPerUserRow {
   currentMrrCents: number;
   /** Why currentMrrCents is what it is — see MrrBasis. Drives the tier label. */
   mrrBasis: MrrBasis;
+  /** How well the AMOUNT is known — see MrrQuality. Drives the MRR badge. */
+  mrrQuality: MrrQuality;
   marginCents: number;
 }
 
@@ -88,6 +126,18 @@ export interface TierAverage {
   count: number;
   avgCostCents: number;
   avgMarginCents: number;
+  /**
+   * How many of this tier's `count` rows had their revenue ESTIMATED from the
+   * tier list price rather than known (mrrQuality "list-price-estimate").
+   *
+   * `avgMarginCents` is computed from per-row margin, which is
+   * `currentMrrCents - estCostCents` — so every estimated row propagates its
+   * revenue uncertainty straight into this average. A tier whose grandfathered
+   * subscribers are all priced at the CURRENT list price shows an average
+   * margin that is wrong by the same amount. Surfacing the count is what stops
+   * the aggregate from laundering per-row estimates into a confident total.
+   */
+  estimatedRevenueCount: number;
 }
 
 export interface CostsPerUserResult {
@@ -208,6 +258,8 @@ async function candidatePayingUsers(): Promise<
     trialEndsAt: Date | null;
     stripeSubscriptionId: string | null;
     stripePriceId: string | null;
+    stripePriceAmountCents: number | null;
+    stripePriceInterval: string | null;
     trialDecisionMade: boolean;
     role: string;
     adminRole: string;
@@ -228,6 +280,10 @@ async function candidatePayingUsers(): Promise<
       email: true,
       ...EFFECTIVE_PLAN_SELECT,
       stripePriceId: true,
+      // The REAL billed amount — what actually prices a grandfathered
+      // subscriber. Without it every legacy row falls back to list price.
+      stripePriceAmountCents: true,
+      stripePriceInterval: true,
       role: true,
       adminRole: true,
     },
@@ -246,6 +302,8 @@ async function fetchUserIdentities(userIds: readonly string[]): Promise<
       trialEndsAt: Date | null;
       stripeSubscriptionId: string | null;
       stripePriceId: string | null;
+      stripePriceAmountCents: number | null;
+      stripePriceInterval: string | null;
       trialDecisionMade: boolean;
     }
   >
@@ -259,6 +317,10 @@ async function fetchUserIdentities(userIds: readonly string[]): Promise<
       email: true,
       ...EFFECTIVE_PLAN_SELECT,
       stripePriceId: true,
+      // The REAL billed amount — what actually prices a grandfathered
+      // subscriber. Without it every legacy row falls back to list price.
+      stripePriceAmountCents: true,
+      stripePriceInterval: true,
     },
   });
   return new Map(rows.map((r) => [r.id, r]));
@@ -311,6 +373,8 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
     trialEndsAt: Date | null;
     stripeSubscriptionId: string | null;
     stripePriceId: string | null;
+    stripePriceAmountCents: number | null;
+    stripePriceInterval: string | null;
     trialDecisionMade: boolean;
   }
   const allCandidates = new Map<string, Candidate>();
@@ -353,7 +417,10 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
   let usageCentsTotal = 0;
   let storageCentsTotal = 0;
   let pfmCentsTotal = 0;
-  const tierBuckets = new Map<string, { count: number; costSum: number; marginSum: number }>();
+  const tierBuckets = new Map<
+    string,
+    { count: number; costSum: number; marginSum: number; estimatedRevenue: number }
+  >();
   // currentMrrCents is a CURRENT-STATE figure (matches the design doc + the
   // admin MRR query) — captured once, applied to every row regardless of the
   // requested month.
@@ -379,11 +446,25 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
     const inActiveTrial = u.trialEndsAt !== null && u.trialEndsAt.getTime() > nowMs;
     const isRevenueSubscriber =
       hasRealSub && (u.plan === "PRO" || u.plan === "MAX") && !inActiveTrial;
+    // The AMOUNT and its PROVENANCE together. A grandfathered subscriber
+    // (spec P4 — retired Stripe price, no recorded amount) can only be priced
+    // at their tier's CURRENT list price, which is a guess; `revenue.basis`
+    // carries that so the table can render it as an estimate instead of as a
+    // fact. Reporting a legacy $49/mo MAX subscriber as a confident $349/mo is
+    // the defect this replaces.
+    const revenue = monthlyRevenueDetail({
+      plan: u.plan,
+      stripePriceId: u.stripePriceId,
+      stripePriceAmountCents: u.stripePriceAmountCents,
+      stripePriceInterval: u.stripePriceInterval,
+    });
     const currentMrrCents = isRevenueSubscriber
-      ? Math.round(
-          monthlyRevenueForSubscription({ plan: u.plan, stripePriceId: u.stripePriceId }) * 100,
-        )
+      ? Math.round(revenue.amount * 100)
       : 0;
+    // No revenue booked ⇒ nothing to qualify, whatever the basis would say.
+    const mrrQuality: MrrQuality = isRevenueSubscriber
+      ? mrrQualityForBasis(revenue.basis)
+      : "unavailable";
     // Label the tier when it is shown but NOT backed by real money.
     const paidTierShown =
       tier === "PRO" || tier === "MAX" || tier === "ADMIN";
@@ -469,16 +550,23 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
       estCostCents,
       currentMrrCents,
       mrrBasis,
+      mrrQuality,
       marginCents,
     });
 
     usageCentsTotal += usageCostCents;
     storageCentsTotal += storageCostCents;
     pfmCentsTotal += pfmCostCents;
-    const bucket = tierBuckets.get(tier) ?? { count: 0, costSum: 0, marginSum: 0 };
+    const bucket = tierBuckets.get(tier) ?? {
+      count: 0,
+      costSum: 0,
+      marginSum: 0,
+      estimatedRevenue: 0,
+    };
     bucket.count += 1;
     bucket.costSum += estCostCents;
     bucket.marginSum += marginCents;
+    if (mrrQuality === "list-price-estimate") bucket.estimatedRevenue += 1;
     tierBuckets.set(tier, bucket);
   }
 
@@ -514,6 +602,7 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
       count: bucket.count,
       avgCostCents: Math.round(bucket.costSum / bucket.count),
       avgMarginCents: Math.round(bucket.marginSum / bucket.count),
+      estimatedRevenueCount: bucket.estimatedRevenue,
     };
   }
 

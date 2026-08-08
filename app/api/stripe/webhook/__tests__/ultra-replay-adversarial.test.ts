@@ -195,6 +195,11 @@ describe("replayed activation events for the canceled legacy sub keep ULTRA", ()
         plan: "MAX",
         stripeSubscriptionId: "sub_legacy_123",
         stripePriceId: "price_max_monthly",
+        // This fixture's price carries no unit_amount/recurring, so the billed
+        // amount is genuinely UNKNOWN and must be written as null — never as 0,
+        // which would read as "this customer pays nothing".
+        stripePriceAmountCents: null,
+        stripePriceInterval: null,
         planExpiresAt: null,
         trialDecisionMade: true,
       },
@@ -239,6 +244,11 @@ describe("replayed activation events for the canceled legacy sub keep ULTRA", ()
         plan: "PRO",
         stripeSubscriptionId: "sub_legacy_123",
         stripePriceId: "price_pro_monthly",
+        // This fixture's price carries no unit_amount/recurring, so the billed
+        // amount is genuinely UNKNOWN and must be written as null — never as 0,
+        // which would read as "this customer pays nothing".
+        stripePriceAmountCents: null,
+        stripePriceInterval: null,
         planExpiresAt: null,
         trialDecisionMade: true,
       },
@@ -277,6 +287,10 @@ describe("replayed cancellation events for the legacy sub can never downgrade UL
         plan: "FREE",
         stripeSubscriptionId: null,
         stripePriceId: null,
+        // Cleared with the price id — a retained billed amount would keep
+        // pricing a user who no longer has a subscription.
+        stripePriceAmountCents: null,
+        stripePriceInterval: null,
         planExpiresAt: null,
         trialEndsAt: null,
       },
@@ -314,6 +328,10 @@ describe("replayed cancellation events for the legacy sub can never downgrade UL
         plan: "FREE",
         stripeSubscriptionId: null,
         stripePriceId: null,
+        // Cleared with the price id — a retained billed amount would keep
+        // pricing a user who no longer has a subscription.
+        stripePriceAmountCents: null,
+        stripePriceInterval: null,
         planExpiresAt: null,
         trialEndsAt: null,
       },

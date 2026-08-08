@@ -90,6 +90,84 @@ describe("AdminCostsPerUserSection", () => {
     expect(screen.getByText("PRO (granted)")).toBeInTheDocument();
   });
 
+  // ═══ REVENUE PROVENANCE (owner report, 2026-08) ══════════════════════════
+  // The screenshot showed legacy creators at MAX / $349.00 with a few dollars
+  // of margin. They pay a retired early-bird price, so the figure was a guess
+  // rendered as a fact. These pin that a guess now LOOKS like a guess.
+  it("a grandfathered row's MRR carries the 'List est.' badge, and so does its margin", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        baseResult({
+          rows: [
+            row({
+              name: "Legacy Max",
+              currentTier: "MAX",
+              mrrBasis: "subscription",
+              mrrQuality: "list-price-estimate",
+              currentMrrCents: 34900,
+              estCostCents: 34500,
+              marginCents: 400,
+            }),
+          ],
+          totalUsers: 1,
+        }),
+      ),
+    );
+    render(<AdminCostsPerUserSection />);
+    await waitFor(() => expect(screen.getByText("Legacy Max")).toBeInTheDocument());
+    // Two: one on MRR, one on the margin it poisons.
+    expect(screen.getAllByText("List est.")).toHaveLength(2);
+  });
+
+  it("a KNOWN billed amount reads as exact ('Billed'), never as an estimate", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        baseResult({
+          rows: [
+            row({
+              currentTier: "MAX",
+              mrrBasis: "subscription",
+              mrrQuality: "billed-exact",
+              currentMrrCents: 4900,
+              marginCents: 4650,
+            }),
+          ],
+          totalUsers: 1,
+        }),
+      ),
+    );
+    render(<AdminCostsPerUserSection />);
+    await waitFor(() => expect(screen.getByText("Alice Creator")).toBeInTheDocument());
+    expect(screen.getByText("Billed")).toBeInTheDocument();
+    expect(screen.queryByText("List est.")).not.toBeInTheDocument();
+    expect(screen.getByText("$49.00")).toBeInTheDocument();
+  });
+
+  it("a $0 row (trial/granted) shows no revenue badge — there is nothing to qualify", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        baseResult({
+          rows: [row({ mrrBasis: "trial", mrrQuality: "unavailable", currentMrrCents: 0 })],
+          totalUsers: 1,
+        }),
+      ),
+    );
+    render(<AdminCostsPerUserSection />);
+    await waitFor(() => expect(screen.getByText("Alice Creator")).toBeInTheDocument());
+    expect(screen.queryByText("List est.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Billed")).not.toBeInTheDocument();
+    expect(screen.queryByText("List price")).not.toBeInTheDocument();
+  });
+
+  it("a response with NO mrrQuality (stale cache/older API) renders without a revenue badge instead of crashing", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(baseResult({ rows: [row({ mrrBasis: "subscription" })], totalUsers: 1 })),
+    );
+    render(<AdminCostsPerUserSection />);
+    await waitFor(() => expect(screen.getByText("Alice Creator")).toBeInTheDocument());
+    expect(screen.queryByText("List est.")).not.toBeInTheDocument();
+  });
+
   it("S1: a real subscriber row shows the bare tier (no suffix)", async () => {
     fetchMock.mockResolvedValue(
       jsonResponse(baseResult({ rows: [row({ currentTier: "MAX", mrrBasis: "subscription" })], totalUsers: 1 })),

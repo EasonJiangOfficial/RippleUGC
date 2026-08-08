@@ -90,6 +90,30 @@ model User {
   stripeCustomerId     String?   @unique
   stripeSubscriptionId String?
   stripePriceId        String?
+  /// The amount Stripe ACTUALLY bills this subscription, in the smallest
+  /// currency unit, copied from `subscription.items.data[0].price.unit_amount`
+  /// on every activate/sync. THE ONLY AUTHORITATIVE ANSWER to "what does this
+  /// customer pay" — `stripePriceId` identifies WHICH price, never HOW MUCH.
+  ///
+  /// WHY THIS COLUMN EXISTS (admin cost/revenue, 2026-08): revenue was computed
+  /// as the TIER'S CURRENT LIST PRICE. Spec P4 ("No migration of existing
+  /// users") means grandfathered subscribers keep renewing on RETIRED Stripe
+  /// prices, so an early-bird MAX subscriber paying $49/mo was reported as
+  /// $349/mo — and the margin derived from it, plus the platform MRR total,
+  /// were wrong by the same 7x. `STRIPE_PRICE_LEGACY_*` maps a retired id to a
+  /// TIER and carries no amount, so nothing in the tree could tell the two
+  /// apart. This records the amount the webhook already has in hand.
+  ///
+  /// NULL means "not recorded yet" — NOT "free". Every row is null until a
+  /// subscription event re-syncs it or the Stripe backfill runs, so readers
+  /// MUST treat null as unknown and fall back with a visible estimate marker
+  /// (see lib/pricing-revenue.ts `monthlyRevenueDetail`). Never default it.
+  stripePriceAmountCents Int?
+  /// Billing interval of `stripePriceAmountCents` ("month" | "year"), from
+  /// `price.recurring.interval`. Stored because the amount alone is ambiguous:
+  /// 34900 is $349/mo on a monthly price and $29.08/mo on a yearly one.
+  /// Null whenever `stripePriceAmountCents` is null.
+  stripePriceInterval  String?
   planExpiresAt        DateTime?
   trialEndsAt          DateTime? // 7-day free trial end date, set on registration
   trialPostsUsed       Int       @default(0)
