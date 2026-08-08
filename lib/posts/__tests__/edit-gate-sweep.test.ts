@@ -1,0 +1,310 @@
+/**
+ * lib/posts/__tests__/edit-gate-sweep.test.ts — THE HALF THAT STOPS A HOLD FROM
+ * LOOKING LIKE A DISAPPEARANCE.
+ *
+ * The owner named two unacceptable outcomes. The first (publishing an unedited,
+ * unapproved cut) is proven in `edit-gates.test.ts` and by the sweep exclusion
+ * in `recover-scheduled.test.ts`. This file is about the SECOND: a post that
+ * silently does not go out is indistinguishable from a post that vanished.
+ *
+ * What is pinned here:
+ *   1. The sweep reads EXACTLY the set the publish path excludes — it derives
+ *      its `where` from the same fragment, so "held" and "told about" cannot
+ *      describe different rows.
+ *   2. A held post produces a notification NAMING the blocking gate.
+ *   3. A cleared-but-stale post produces the reschedule prompt instead.
+ *   4. THE SWEEP CANNOT PUBLISH ANYTHING. It has no write path to a post row
+ *      and no queue access at all — asserted by giving it spies it must never
+ *      call.
+ *
+ * SIMULATION CAVEAT: prisma is fully mocked, so row→bucket matching is asserted
+ * STRUCTURALLY (the exact `where` the module sends) plus the verdict→notification
+ * plumbing. Whether Postgres matches a given row to that `where` is not
+ * exercised here.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  prisma: {
+    scheduledPost: {
+      findMany: vi.fn(),
+      // Present ONLY so the "never writes" assertions below have something to
+      // observe. The module must never reach for these.
+      update: vi.fn(),
+      updateMany: vi.fn(),
+      create: vi.fn(),
+    },
+  },
+  notifyCreatorPostHeldByEditGate: vi.fn(),
+  notifyCreatorPostNeedsReschedule: vi.fn(),
+}));
+
+vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+vi.mock("@/lib/editor/notifications", () => ({
+  notifyCreatorPostHeldByEditGate: mocks.notifyCreatorPostHeldByEditGate,
+  notifyCreatorPostNeedsReschedule: mocks.notifyCreatorPostNeedsReschedule,
+}));
+
+import {
+  buildEditGateSweepWhere,
+  sweepEditGateHeldPosts,
+  EDIT_GATE_SWEEP_BATCH,
+  EDIT_GATE_SWEEP_WINDOW_MS,
+} from "@/lib/posts/edit-gate-sweep";
+import {
+  EDIT_GATE,
+  EDIT_GATED_WHERE,
+  EDIT_GATE_STALE_GRACE_MS,
+} from "@/lib/posts/edit-gates";
+import { NOT_HANDED_OFF_WHERE } from "@/lib/scheduling/destination";
+
+const NOW = new Date("2026-08-10T09:00:00.000Z").getTime();
+const VIDEO = "vid_cut";
+
+function row(
+  over: Partial<{
+    id: string;
+    userId: string;
+    status: string;
+    videoId: string | null;
+    scheduledAt: Date;
+    reviewDecidedVideoId: string | null;
+    plannedEditRequests: Array<{ autoEdit: boolean; status: string }>;
+  }> = {},
+) {
+  return {
+    id: "post_1",
+    userId: "user_1",
+    status: "SCHEDULED",
+    videoId: VIDEO,
+    scheduledAt: new Date(NOW - 60 * 60 * 1000),
+    reviewDecidedVideoId: null,
+    plannedEditRequests: [{ autoEdit: true, status: "DELIVERED" }],
+    ...over,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.prisma.scheduledPost.findMany.mockResolvedValue([]);
+  mocks.notifyCreatorPostHeldByEditGate.mockResolvedValue(true);
+  mocks.notifyCreatorPostNeedsReschedule.mockResolvedValue(true);
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE QUERY
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("the sweep reads exactly the set the publish path excludes", () => {
+  it("carries the EDIT_GATED_WHERE relation filter verbatim", () => {
+    // Derived from the same frozen predicate the exclusion uses. If these ever
+    // diverge, a post can be held by one and unknown to the other — which is
+    // precisely a silent disappearance.
+    const where = buildEditGateSweepWhere(NOW) as Record<string, unknown>;
+    expect(where.plannedEditRequests).toEqual(
+      (EDIT_GATED_WHERE as Record<string, unknown>).plannedEditRequests,
+    );
+  });
+
+  it("covers BOTH holdable statuses — dropping PENDING_APPROVAL would lose the whole G3 audience", () => {
+    // A post waiting on approval sits at PENDING_APPROVAL by definition, and
+    // the creator whose post is stuck behind an un-clicked review link is the
+    // one who most needs to hear about it.
+    const where = buildEditGateSweepWhere(NOW) as {
+      status: { in: string[] };
+    };
+    expect([...where.status.in].sort()).toEqual([
+      "PENDING_APPROVAL",
+      "SCHEDULED",
+    ]);
+  });
+
+  it("excludes staff-Sheet handoffs — a human owns those rows", () => {
+    const where = buildEditGateSweepWhere(NOW) as Record<string, unknown>;
+    for (const [k, v] of Object.entries(NOT_HANDED_OFF_WHERE)) {
+      expect(where[k]).toEqual(v);
+    }
+  });
+
+  it("looks only at rows whose moment has genuinely passed, inside a bounded window", () => {
+    const where = buildEditGateSweepWhere(NOW) as {
+      scheduledAt: { lte: Date; gte: Date };
+    };
+    expect(where.scheduledAt.lte.getTime()).toBe(NOW - EDIT_GATE_STALE_GRACE_MS);
+    expect(where.scheduledAt.gte.getTime()).toBe(NOW - EDIT_GATE_SWEEP_WINDOW_MS);
+  });
+
+  it("is batched, and projects every column the gates read", async () => {
+    await sweepEditGateHeldPosts(NOW);
+    const args = mocks.prisma.scheduledPost.findMany.mock.calls[0][0];
+    expect(args.take).toBe(EDIT_GATE_SWEEP_BATCH);
+    // The verdict is only as good as the projection: a missing column reads as
+    // `undefined` and silently changes the answer.
+    for (const col of [
+      "id",
+      "userId",
+      "status",
+      "videoId",
+      "scheduledAt",
+      "reviewDecidedVideoId",
+    ]) {
+      expect(args.select[col]).toBe(true);
+    }
+    expect(args.select.plannedEditRequests.select).toEqual({
+      autoEdit: true,
+      status: true,
+    });
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// WHAT THE CREATOR IS TOLD
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("a held creator is told WHICH step is blocking", () => {
+  it("names EDIT_DELIVERED when the editor has not handed the cut back", async () => {
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+      row({
+        plannedEditRequests: [{ autoEdit: true, status: "CLAIMED" }],
+      }),
+    ]);
+    const res = await sweepEditGateHeldPosts(NOW);
+    expect(mocks.notifyCreatorPostHeldByEditGate).toHaveBeenCalledWith(
+      "post_1",
+      "user_1",
+      EDIT_GATE.EDIT_DELIVERED,
+    );
+    expect(res.heldByGate.EDIT_DELIVERED).toBe(1);
+    expect(res.notified).toBe(1);
+    expect(mocks.notifyCreatorPostNeedsReschedule).not.toHaveBeenCalled();
+  });
+
+  it("names EDIT_ATTACHED when the cut is delivered but not on the row", async () => {
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+      row({ videoId: null }),
+    ]);
+    const res = await sweepEditGateHeldPosts(NOW);
+    expect(mocks.notifyCreatorPostHeldByEditGate).toHaveBeenCalledWith(
+      "post_1",
+      "user_1",
+      EDIT_GATE.EDIT_ATTACHED,
+    );
+    expect(res.heldByGate.EDIT_ATTACHED).toBe(1);
+  });
+
+  it("names BRAND_APPROVAL for a post still awaiting a decision", async () => {
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+      row({ status: "PENDING_APPROVAL" }),
+    ]);
+    const res = await sweepEditGateHeldPosts(NOW);
+    expect(mocks.notifyCreatorPostHeldByEditGate).toHaveBeenCalledWith(
+      "post_1",
+      "user_1",
+      EDIT_GATE.BRAND_APPROVAL,
+    );
+    expect(res.heldByGate.BRAND_APPROVAL).toBe(1);
+  });
+
+  it("asks for a new time once every gate clears — the owner's 'both gates clear' half", async () => {
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+      row({ reviewDecidedVideoId: VIDEO }),
+    ]);
+    const res = await sweepEditGateHeldPosts(NOW);
+    expect(mocks.notifyCreatorPostNeedsReschedule).toHaveBeenCalledWith(
+      "post_1",
+      "user_1",
+    );
+    expect(mocks.notifyCreatorPostHeldByEditGate).not.toHaveBeenCalled();
+    expect(res.needingReschedule).toBe(1);
+  });
+
+  it("says nothing about a row whose last live request was cancelled mid-flight", async () => {
+    // The `where` already excludes these, but a row can change between the read
+    // and the evaluation, and a message about a post that is no longer gated
+    // would be a lie.
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+      row({ plannedEditRequests: [{ autoEdit: true, status: "CANCELLED" }] }),
+    ]);
+    const res = await sweepEditGateHeldPosts(NOW);
+    expect(mocks.notifyCreatorPostHeldByEditGate).not.toHaveBeenCalled();
+    expect(mocks.notifyCreatorPostNeedsReschedule).not.toHaveBeenCalled();
+    expect(res.needingReschedule).toBe(0);
+  });
+
+  it("reports each row independently across a mixed batch", async () => {
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+      row({ id: "a", plannedEditRequests: [{ autoEdit: true, status: "AVAILABLE" }] }),
+      row({ id: "b", videoId: null }),
+      row({ id: "c", status: "PENDING_APPROVAL" }),
+      row({ id: "d", reviewDecidedVideoId: VIDEO }),
+    ]);
+    const res = await sweepEditGateHeldPosts(NOW);
+    expect(res.scanned).toBe(4);
+    expect(res.heldByGate).toEqual({
+      EDIT_DELIVERED: 1,
+      EDIT_ATTACHED: 1,
+      BRAND_APPROVAL: 1,
+    });
+    expect(res.needingReschedule).toBe(1);
+    expect(res.notified).toBe(4);
+  });
+
+  it("a failed notification is counted but never thrown", async () => {
+    // The sweep runs on the worker's 60s tick. A notification failure must not
+    // abort the tick or, worse, be mistaken for permission to publish.
+    mocks.notifyCreatorPostHeldByEditGate.mockResolvedValue(false);
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([row({ videoId: null })]);
+    const res = await sweepEditGateHeldPosts(NOW);
+    expect(res.heldByGate.EDIT_ATTACHED).toBe(1);
+    expect(res.notified).toBe(0);
+  });
+
+  it("an empty batch does no work at all", async () => {
+    const res = await sweepEditGateHeldPosts(NOW);
+    expect(res.scanned).toBe(0);
+    expect(mocks.notifyCreatorPostHeldByEditGate).not.toHaveBeenCalled();
+    expect(mocks.notifyCreatorPostNeedsReschedule).not.toHaveBeenCalled();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE CEILING — it cannot publish, re-queue, or mutate a post
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("the sweep is read-only about the posts it reports on", () => {
+  it("never writes a ScheduledPost, on ANY verdict", async () => {
+    // This sweep runs on a timer against the exact set of posts that must NOT
+    // publish. The safest thing it can be is read-only about them, and that
+    // ceiling is asserted rather than described.
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+      row({ id: "a", plannedEditRequests: [{ autoEdit: true, status: "AVAILABLE" }] }),
+      row({ id: "b", videoId: null }),
+      row({ id: "c", status: "PENDING_APPROVAL" }),
+      row({ id: "d", reviewDecidedVideoId: VIDEO }),
+    ]);
+    await sweepEditGateHeldPosts(NOW);
+    expect(mocks.prisma.scheduledPost.update).not.toHaveBeenCalled();
+    expect(mocks.prisma.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.scheduledPost.create).not.toHaveBeenCalled();
+  });
+
+  it("has no queue dependency at all — it cannot enqueue a publish even by accident", async () => {
+    // A structural claim, so it is checked structurally: the module's own
+    // source names no queue import. (`@/lib/queue` would also drag BullMQ into
+    // a file the app can import.)
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const src = readFileSync(
+      join(process.cwd(), "lib/posts/edit-gate-sweep.ts"),
+      "utf8",
+    );
+    // STRIP COMMENTS FIRST — this file's own docblock discusses the queue, and
+    // a prose mention must never satisfy or fail a source guard.
+    const code = src
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "");
+    expect(code).not.toMatch(/from\s+["']@\/lib\/queue["']/);
+    expect(code).not.toMatch(/postQueue/);
+    expect(code).not.toMatch(/bullmq/);
+  });
+});

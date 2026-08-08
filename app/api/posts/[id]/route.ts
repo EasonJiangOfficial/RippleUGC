@@ -69,6 +69,12 @@ import {
 } from "@/lib/ultra/snap-schedule";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { resubmitGateFor } from "@/lib/review-link/resubmit-gate";
+// The auto-edit publish gates (owner 2026-08-04). Pure module — the GET derives
+// the creator-facing hold surface from columns it already loads.
+import {
+  EDIT_GATE_REQUEST_SELECT,
+  editGateSurface,
+} from "@/lib/posts/edit-gates";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import {
   MANAGED_FULFILMENT_SELECT,
@@ -774,6 +780,16 @@ async function getHandler(_req: NextRequest, { params }: Params) {
         select: { status: true, decidedByName: true, decidedAt: true },
       },
       logs: { orderBy: { createdAt: "desc" } },
+      // ⛳ THE AUTO-EDIT PUBLISH GATES (owner 2026-08-04). Two columns per
+      // linked editing request, projected through the gate module's own select.
+      // Feeds the derived `editGate` surface below, NOT the client — the raw
+      // relation is stripped from the payload.
+      //
+      // This route is where the hold notification's link lands
+      // (`/posts/<id>`), so it is the one surface that MUST be able to say why
+      // the post did not go out. Empty for every row that never raised an
+      // editing request, which is every row in production today.
+      plannedEditRequests: { select: EDIT_GATE_REQUEST_SELECT },
       engagementSessions: {
         // Reassignment escape (codex F3-r4): `connectedAccount` here has the
         // same unchecked current-assignment relationship as targets — admit only
@@ -956,6 +972,20 @@ async function getHandler(_req: NextRequest, { params }: Params) {
   return NextResponse.json({
     ...post,
     trendingFormat,
+    // ⛳ THE AUTO-EDIT HOLD, AS ONE OBJECT — the seam the planner slide-out and
+    // this page render. `null` for every post the gates do not govern and for
+    // every governed post that is simply going to publish, so a surface can
+    // render it unconditionally and show nothing when there is nothing to say.
+    //
+    // DERIVED FROM THE ROW, never stored: the three facts it reads (the request
+    // status, `videoId`, the review anchor) are already columns, and a fourth
+    // column mirroring them is a second source of one truth. See
+    // lib/posts/edit-gates.ts for the status-vs-derived argument in full.
+    editGate: editGateSurface(post, post.plannedEditRequests ?? []),
+    // The raw relation was selected only to compute the surface above. It is an
+    // internal marketplace record, not something a post-detail payload should
+    // start shipping.
+    plannedEditRequests: undefined,
     // Share view for the brand-reviewer link. Derived from columns already
     // loaded on this row — no extra query, and no mint: a token comes into
     // existence on the video-ATTACH event (lib/review-link/auto-mint.ts) or

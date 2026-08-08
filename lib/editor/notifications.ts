@@ -82,6 +82,12 @@ import {
   editorsInScopeForRequest,
   EDITOR_SCOPE_FANOUT_READ_LIMIT,
 } from "@/lib/editor/scope";
+import {
+  EDIT_GATE_EXPLANATION,
+  EDIT_GATE_LABEL,
+  EDIT_GATE_RESCHEDULE_EXPLANATION,
+  type EditGateId,
+} from "@/lib/posts/edit-gates";
 
 /**
  * The deep link every editor-facing marketplace notification points at.
@@ -124,6 +130,14 @@ export function creatorEditRequestLink(
     ? `/posts/create?tab=planner&post=${encodeURIComponent(id)}`
     : CREATOR_PLANNER_PATH;
 }
+
+/**
+ * Where a creator lands from a PUBLISH-HOLD notification: the post itself, not
+ * the editing board. A held post's next action (add the edit, chase the
+ * approval, pick a new time) all happen on the post — sending them to /editing
+ * would be a link to the wrong half of the problem.
+ */
+export const CREATOR_POST_PATH_PREFIX = "/posts/";
 
 /**
  * ⚠️ ALL THREE ARE BOUNDS, NOT TUNING KNOBS. Raising one without re-reading the
@@ -454,6 +468,83 @@ export async function notifyCreatorRequestCancelled(
       body,
       linkUrl: creatorEditRequestLink(row?.scheduledPostId),
       dedupeKey: `edit-request-cancelled:${editRequestId}`,
+      skipEmail: true,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * ═══ THE AUTO-EDIT PUBLISH HOLD — "your post did not go out, and here is why"
+ *
+ * Owner, 2026-08-04: a post whose auto-edit gates are unmet must STOP at its
+ * scheduled time. The other half of that instruction is this function, and it
+ * is not optional: a post that silently fails to publish is indistinguishable
+ * from a post that vanished, and the creator's next move (re-upload? complain?
+ * post it manually?) depends entirely on WHICH step is blocking.
+ *
+ * ⚠️ THE DEDUPE KEY CARRIES THE GATE, AND THAT IS THE WHOLE DESIGN. The hold is
+ * re-evaluated on every sweep tick, so a per-post key would tell the creator
+ * once and then go quiet forever — including when the situation CHANGES ("the
+ * editor delivered, now it's waiting on approval"), which is exactly the moment
+ * they need a new message. Keying on (post, gate) means:
+ *   • the SAME unmet gate is announced exactly once, however many ticks pass;
+ *   • a DIFFERENT unmet gate is a new, genuinely informative message.
+ * There are three gates, so this is bounded at three messages per post for the
+ * entire hold, plus one when it clears.
+ *
+ * Best-effort and non-throwing, like every function in this module: a
+ * notification failure must never be able to change what the publish pipeline
+ * does.
+ */
+export async function notifyCreatorPostHeldByEditGate(
+  scheduledPostId: string,
+  creatorUserId: string,
+  gate: EditGateId,
+): Promise<boolean> {
+  try {
+    const res = await createNotification({
+      userId: creatorUserId,
+      type: "POST_HELD_EDIT_GATE",
+      title: `Post on hold — ${EDIT_GATE_LABEL[gate].toLowerCase()}`,
+      body: truncate(EDIT_GATE_EXPLANATION[gate], 200),
+      linkUrl: `${CREATOR_POST_PATH_PREFIX}${scheduledPostId}`,
+      dedupeKey: `post-held-edit-gate:${scheduledPostId}:${gate}`,
+      skipEmail: true,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Owner, verbatim: *"once both gates clear the user should be asked to
+ * reschedule post."*
+ *
+ * The deliberate NON-action that makes this necessary: when the gates clear on
+ * a post whose time has already passed, nothing auto-publishes it. Posting a
+ * "9am" video at 4pm is its own harm, so the pipeline stops and the DECISION
+ * goes back to the creator. That handover only works if they are told it is
+ * theirs to make — otherwise "we deliberately did not publish" and "we lost
+ * your post" look identical from the outside.
+ *
+ * Per-POST dedupe (not per-gate): there is exactly one such moment per post.
+ */
+export async function notifyCreatorPostNeedsReschedule(
+  scheduledPostId: string,
+  creatorUserId: string,
+): Promise<boolean> {
+  try {
+    const res = await createNotification({
+      userId: creatorUserId,
+      type: "POST_NEEDS_RESCHEDULE",
+      title: "Your edited post needs a new time",
+      body: truncate(EDIT_GATE_RESCHEDULE_EXPLANATION, 200),
+      linkUrl: `${CREATOR_POST_PATH_PREFIX}${scheduledPostId}`,
+      dedupeKey: `post-needs-reschedule:${scheduledPostId}`,
       skipEmail: true,
     });
     return res.ok;

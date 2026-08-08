@@ -277,6 +277,7 @@ import {
 } from "@/lib/posts/recover-scheduled";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { hashIdSet } from "@/lib/alerts/unchanged-set-suppression";
+import { NOT_EDIT_GATED_WHERE } from "@/lib/posts/edit-gates";
 
 const NOW = new Date("2026-06-13T12:00:00.000Z").getTime();
 
@@ -1678,5 +1679,91 @@ describe("targetless-with-video bucket (2026-07-30 incident)", () => {
     expect(abandonedCall).toBeDefined();
     expect(abandonedCall![0].where.videoId).toBeNull();
     expect(abandonedCall![0].where.OR).toBeUndefined();
+  });
+});
+
+// ─── The AUTO-EDIT publish gates (owner 2026-08-04) ─────────────────────────
+//
+// This sweep is the SINGLE MOST DANGEROUS place for the auto-edit hold to leak,
+// and unlike the staff-Sheet handoff the risk is not theoretical. Trace the
+// composer's Plan path: it commits a planner row with targets, a schedule and
+// NO video, so `canEnqueue` in PATCH /api/posts/[id] mints no publish job; when
+// the editor delivers, `addDeliveredEditToPlanner` fills `videoId` with a bare
+// `updateMany` and enqueues nothing either. THIS SWEEP IS THEREFORE THE ONLY
+// THING THAT EVER PUSHES SUCH A ROW TOWARD PUBLISHING — it sees (SCHEDULED,
+// past due, has video, has targets) and re-enqueues within ~2 minutes.
+//
+// Which means: without `NOT_EDIT_GATED_WHERE` in the queries below, the overdue
+// sweep is the mechanism by which an unapproved machine cut reaches Instagram.
+describe("auto-edit gated posts are never dragged onto the publish queue", () => {
+  it("the RE-ENQUEUE query carries the exclusion fragment verbatim", async () => {
+    installFindMany({});
+    await recoverOverdueScheduledPosts(NOW);
+
+    const recoverableCall = mocks.prisma.scheduledPost.findMany.mock.calls.find(
+      (c) => c[0].where.scheduledAt?.gte !== undefined && c[0].where.scheduledAt?.lte !== undefined,
+    );
+    expect(recoverableCall).toBeDefined();
+    // Compared against the EXPORTED fragment, not a retyped literal: the point
+    // of the shared constant is that the exclusion here and the predicate the
+    // worker evaluates describe one set.
+    expect(recoverableCall![0].where.plannedEditRequests).toEqual(
+      (NOT_EDIT_GATED_WHERE as Record<string, unknown>).plannedEditRequests,
+    );
+  });
+
+  it("an edit-gated overdue row is NOT re-enqueued (the fragment is what excludes it)", async () => {
+    // The mock models the exclusion the way Postgres would: a row carrying a
+    // live auto-edit request simply does not come back from a query that says
+    // `plannedEditRequests: { none: ... }`. Deleting the fragment from the
+    // production query makes this fixture reachable again and the assertion
+    // below flips — which is exactly the regression under test.
+    mocks.prisma.scheduledPost.findMany.mockImplementation(async (args: {
+      where: { scheduledAt?: { gte?: Date; lte?: Date }; plannedEditRequests?: unknown };
+    }) => {
+      const w = args.where ?? {};
+      const isRecoverable =
+        w.scheduledAt?.gte !== undefined && w.scheduledAt?.lte !== undefined;
+      if (!isRecoverable) return [];
+      // The ONE overdue row in this "database" is edit-gated.
+      return w.plannedEditRequests === undefined
+        ? [overdueRow("gated", 30)]
+        : [];
+    });
+
+    const res = await recoverOverdueScheduledPosts(NOW);
+
+    expect(res.reEnqueued).toBe(0);
+    expect(res.recoveredIds).toEqual([]);
+    expect(mocks.postQueue.add).not.toHaveBeenCalled();
+    expect(mocks.prisma.scheduledPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("the ANCIENT-STRANDED alert query excludes gated rows — 'publish late' is what the hold forbids", async () => {
+    // The STRANDED alert tells an operator the row "needs a human decision
+    // (publish late or cancel)". For an edit-gated post "publish late" is the
+    // precise thing the gate exists to prevent, and the decision belongs to the
+    // creator (who has already been notified), not to an operator.
+    installFindMany({});
+    await recoverOverdueScheduledPosts(NOW);
+
+    const ancientPublishableCall = mocks.prisma.scheduledPost.count.mock.calls.find(
+      (c) =>
+        c[0].where.scheduledAt?.lt !== undefined &&
+        c[0].where.scheduledAt?.gte === undefined &&
+        c[0].where.videoId !== undefined,
+    );
+    expect(ancientPublishableCall).toBeDefined();
+    expect(ancientPublishableCall![0].where.plannedEditRequests).toEqual(
+      (NOT_EDIT_GATED_WHERE as Record<string, unknown>).plannedEditRequests,
+    );
+  });
+
+  it("the staleness window the gates use is the SAME grace this sweep uses", async () => {
+    // `lib/posts/edit-gates.ts` restates the constant rather than importing it
+    // (this module pulls in BullMQ and the gate module must stay client-safe).
+    // The duplication is guarded here, from the side that already mocks BullMQ.
+    const { EDIT_GATE_STALE_GRACE_MS } = await import("@/lib/posts/edit-gates");
+    expect(EDIT_GATE_STALE_GRACE_MS).toBe(OVERDUE_GRACE_MS);
   });
 });

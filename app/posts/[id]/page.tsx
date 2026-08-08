@@ -46,6 +46,8 @@ import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
 import { PostCommentThread } from "@/components/posts/PostCommentThread";
 import { PostTranscriptCard } from "@/components/posts/PostTranscriptCard";
 import { ReviewOutcomePanel } from "@/components/posts/ReviewOutcomePanel";
+import { EditGateNotice } from "@/components/posts/EditGateNotice";
+import type { EditGateSurface } from "@/lib/posts/edit-gates";
 import { AccountReconnectBanner } from "@/components/posts/AccountReconnectBanner";
 import { isReconnectNoticeMootForPostStatus } from "@/lib/posts/session-invalidated";
 import { ViewsOverTimeChart, type ViewHistorySeriesInput } from "@/components/posts/ViewsOverTimeChart";
@@ -177,6 +179,14 @@ interface PostData {
    * never disagree.
    */
   readonly reviewDecidedVideoId?: string | null;
+  /**
+   * THE AUTO-EDIT PUBLISH HOLD, derived server-side by `GET /api/posts/[id]`
+   * (`lib/posts/edit-gates.ts`). `null` on every post the gates do not govern
+   * and on every governed post that is simply going to publish — so
+   * `EditGateNotice` renders unconditionally and shows nothing when there is
+   * nothing to say. Optional so an older cached payload still typechecks.
+   */
+  readonly editGate?: EditGateSurface | null;
   /** Raw column, alongside the joined `video` below; either may be present. */
   readonly videoId?: string | null;
   /** Latest decided ApprovalRecord (who/when) — owner-only, from the GET. */
@@ -1057,6 +1067,18 @@ export default function PostDetailPage() {
           reviewer feedback is precisely the drift that produced three copies of
           the reference-video preview (#1202). Its decider byline is carried
           over inside ReviewOutcomePanel. */}
+      {/* ─── The auto-edit publish hold (owner 2026-08-04) ──────────────────
+          ABOVE the review outcome, and above the fold, for the same reason
+          `ReviewOutcomePanel` was moved here: a creator opening a post that did
+          not go out needs the WHY at the top, next to the badge that still says
+          SCHEDULED next to a time that has already passed.
+
+          `post.editGate` is derived server-side by `GET /api/posts/[id]` from
+          the exact facts the worker and both sweeps act on, so this cannot
+          disagree with the pipeline. It is `null` for every post that has
+          nothing to say, which is why it renders unconditionally. */}
+      <EditGateNotice surface={post.editGate} />
+
       <ReviewOutcomePanel
         post={post}
         brandOwnsApproval={!!post.campaign?.brandId}

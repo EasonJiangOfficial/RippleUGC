@@ -129,11 +129,17 @@ import {
   canAdvance,
   nextStep,
   previousStep,
+  showsAutoEditScheduleNotice,
   stepIndex,
   stepsForPath,
   type ComposerPath,
   type ComposerStepId,
 } from "@/lib/planner/composer-steps";
+// The 24-hour auto-editing notice. Declared next to the publish gates it warns
+// about (lib/posts/edit-gates.ts) so the promise and the enforcement are one
+// unit — that module is pure, with a type-only Prisma import, so it is safe in
+// a client bundle.
+import { AUTO_EDIT_SCHEDULE_NOTICE } from "@/lib/posts/edit-gates";
 import type {
   ReferenceVideoSnapshot,
   ReferenceVideoType,
@@ -315,6 +321,20 @@ export function NewVideoComposer({
   );
   const state = { campaignId, videoId, caption, accountIds, scheduledAt };
   const isLastStep = path !== null && nextStep(path, step, flowOptions) === null;
+
+  /**
+   * Will THIS post actually be sent for an automated first pass, and is the
+   * creator standing on the screen where that matters?
+   *
+   * The rule lives in `lib/planner/composer-steps.ts` (pure, unit-tested) rather
+   * than inline, so the "only when auto-edit is ON" half cannot quietly become
+   * "always" in a JSX edit nobody can test.
+   */
+  const autoEditNoticeVisible = showsAutoEditScheduleNotice(step, {
+    path,
+    autoEdit,
+    assetCount: assets.length,
+  });
 
   // Auto-pick the only campaign there is — a picker with one option is not a
   // decision, it is a speed bump. This is exactly what lets `stepsForPath`
@@ -1068,6 +1088,31 @@ export function NewVideoComposer({
                 onChange={setScheduledAt}
                 min={localDatetimeIn(5)}
               />
+              {/*
+                Owner, verbatim: "for the scheduling section of the plan post
+                flow, if the person selected auto editing, mention how editing
+                might take up to 24 hours and to take that into account when
+                scheduling."
+
+                ONLY when auto-edit is genuinely on for THIS post, which needs
+                all three conditions — the Plan path (the Post path has no
+                editing request at all), at least one staged asset (with nothing
+                attached `sendToEditor` is never called, so the toggle is inert),
+                and the toggle itself. Those are the exact same three the
+                handoff in `handleFinish` runs on, so the notice appears if and
+                only if an auto-edit request will actually be raised. Showing it
+                to everyone would be a warning about a delay most creators are
+                not subject to.
+
+                The words live in lib/posts/edit-gates.ts next to the gates they
+                describe, so the promise made here and the hold enforced there
+                cannot drift apart.
+              */}
+              {autoEditNoticeVisible && (
+                <p className="text-control text-themed-muted">
+                  {AUTO_EDIT_SCHEDULE_NOTICE}
+                </p>
+              )}
               <p className="text-xs text-themed-dim">
                 Times are in your timezone. You can move it later by dragging
                 the row in the Planner.
