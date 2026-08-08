@@ -58,9 +58,21 @@ import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import { cn } from "@/lib/utils";
 
-/** Field label — micro-caps mono in `muted` (visual spec § Inputs). */
+/**
+ * The code/link field voice, inherited from the RETIRED
+ * `components/org/InviteCodeBlock`.
+ *
+ * That component existed because TWO cards — the brand accordion and the
+ * community always-open card — shared this exact block; both were replaced by
+ * THIS one card, which left it with zero importers and a docblock naming two
+ * files that no longer exist. A one-consumer "shared" extraction is an
+ * invitation to build a third invite surface on it, so it was deleted here and
+ * its treatment absorbed: micro-caps mono label, a hairline field plate at
+ * radius 0, the identifier set in the mono data voice, and deliberately NO
+ * accent — Klein is action, selection, focus and links, and a code you copy is
+ * none of those (V2.1 § Color tokens).
+ */
 const LABEL_CLASS = "mb-1.5 block font-mono text-micro uppercase text-themed-muted";
-/** Read-only identifier field — hairline frame, radius 0, mono data voice. */
 const FIELD_CLASS =
   "min-w-0 flex-1 truncate border border-themed bg-[var(--surface-secondary)] px-4 py-2.5 font-mono text-body-sm";
 
@@ -351,10 +363,6 @@ export function OrgInviteCreatorsCard({
         <div>
           <label className={LABEL_CLASS}>Invite Code</label>
           <div className="flex flex-wrap items-center gap-2">
-            {/* The code is an IDENTIFIER, not prose: mono data voice on a
-                hairline field plate at radius 0. No accent — Klein is action,
-                selection, focus and links, and a code you copy is none of
-                those (V2.1 § Color tokens). */}
             <code className={cn(FIELD_CLASS, "text-themed")}>
               {inviteCode ?? "—"}
             </code>
