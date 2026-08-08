@@ -8,14 +8,16 @@
  *
  * - **Top 5** (default): the original card row — header with a trophy +
  *   right-aligned "Most Views" / "Most Videos" segmented toggle, then FIVE
- *   creator cards (5-up desktop → 2-up → 1-up). Each card: a numbered rank
- *   chip, the name, per-platform @handles, and the big metric value in blue.
- *   Identity is TEXT ONLY — there is deliberately NO avatar image and no
- *   coloured initial circle beside the name (owner: "remove the visuals for
- *   the user names"); `entry.image` is carried by the payload and rendered by
- *   nobody here. Rank styling: #1 keeps the gold border + soft gold gradient +
- *   the crown beside its rank chip (the deliberate "top" accent); all other
- *   ranks neutral.
+ *   creator cards (5-up desktop → 2-up → 1-up). Each card: the crown row, a
+ *   64px AVATAR, a numbered rank chip tucked under it, the name, and the big
+ *   metric value in blue. IDENTITY IS AVATAR + NAME, NOTHING ELSE (owner,
+ *   2026-08: the profile picture stays, "I only wanted the usernames
+ *   removed") — the per-platform @handle list that used to sit under the name
+ *   is gone, because a creator with seven connected accounts stacked seven
+ *   @handle lines per card. `entry.accounts` is still carried by the payload
+ *   and rendered by nobody here. Rank styling: #1 keeps the gold border + soft
+ *   gold gradient + the crown above the avatar + the gold avatar ring (the
+ *   deliberate "top" accent); all other ranks neutral.
  * - **All creators** (opt-in via `showAllCreatorsView`): EVERY creator as
  *   ranked ROWS (shared `RankedCreatorRows`) with GOLD / SILVER / BRONZE medal
  *   chips on ranks 1/2/3, ~15 rows then "Show more". Same metric toggle —
@@ -37,10 +39,10 @@
  */
 import { useMemo, useState } from "react";
 import { Crown, Users } from "lucide-react";
+import { Avatar } from "@/components/ui/Avatar";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { RankedCreatorRows } from "./RankedCreatorRows";
 import {
-  AccountHandle,
   ViewAsButton,
   fmtCompact,
   fmtMoney,
@@ -96,16 +98,20 @@ const VIEWS: ReadonlyArray<{ value: LeaderboardView; label: string }> = [
 const DISPLAY_COUNT = 5;
 
 /**
- * ⚠️ The #1 gold below (`rankChipClass`, `cardClass`, the crown) is a MEDAL hue
- * and is deliberately exempt from the semantic-token palette. It is not
- * `--color-warning`: nothing is wrong with placing first, and binding it to the
- * warning token means any future retune of warnings silently restyles the
- * podium. Gold stays literal amber in all three, so change them together or
- * not at all.
+ * ⚠️ The #1 gold below (`rankChipClass`, `cardClass`, the crown, the avatar
+ * ring) is a MEDAL hue and is deliberately exempt from the semantic-token
+ * palette. It is not `--color-warning`: nothing is wrong with placing first,
+ * and binding it to the warning token means any future retune of warnings
+ * silently restyles the podium. Gold stays literal amber in all four, so
+ * change them together or not at all.
  *
- * (The per-rank initial-avatar hues this note used to head are gone — the
- * cards are TEXT-ONLY identity now, owner 2026-08.)
+ * (The per-rank initial-avatar HUES that this note used to head are NOT coming
+ * back: the avatar is the shared `components/ui/Avatar` plate, whose initials
+ * fallback is the V2 hairline + surface-secondary + mono monogram. One avatar
+ * idiom app-wide beats five rank-tinted circles.)
  */
+/** #1's avatar ring — the medal gold above, matching the chip and the crown. */
+const RANK_ONE_AVATAR_RING = "ring-2 ring-amber-400";
 
 /** Rank-chip treatment — gold #1 ("top"), neutral otherwise. */
 function rankChipClass(rank: number): string {
@@ -134,16 +140,14 @@ function LeaderCard({
   onSelect?: (creatorId: string) => void;
   onViewAs?: (creatorId: string) => void;
 }) {
-  const accounts = entry.accounts ?? [];
   const body = (
     <>
-      {/* Rank row — the numbered chip, with the crown alongside it on #1.
-          The avatar this used to hang off is gone, so the chip is now the
-          card's TOP element and the crown sits BESIDE it rather than above:
-          the row is exactly one chip tall (h-6 ≥ the h-5 crown) on EVERY
-          card, which keeps the names aligned across the grid without the
-          old invisible spacer. */}
-      <span className="flex h-6 items-center justify-center gap-1">
+      {/* Crown row — the #1 accent sits ABOVE the avatar. The row keeps its
+          height on EVERY card whether or not the crown renders, so all five
+          avatars (and therefore all five names) start on the same baseline
+          across the grid — the alignment the old aria-hidden spacer element
+          used to buy, bought instead by a row that is always there. */}
+      <span className="mb-1 flex h-5 items-center justify-center">
         {rank === 1 && (
           <Crown
             data-testid="top5-crown"
@@ -151,29 +155,34 @@ function LeaderCard({
             className="h-5 w-5 text-amber-500"
           />
         )}
-        <span
-          data-testid="top5-rank-chip"
-          aria-label={`Rank ${rank}`}
-          className={`flex h-6 w-6 items-center justify-center rounded-full border text-xs font-bold shadow-sm ${rankChipClass(
-            rank,
-          )}`}
-        >
-          {rank}
-        </span>
+      </span>
+
+      {/* Profile picture — the shared V2 Avatar plate: the payload image, or
+          the mono monogram on the hairline surface when there is none. It is
+          DECORATIVE by design (aria-hidden, alt="") because the name renders
+          directly beneath it; labelling it would make a screen reader say the
+          creator's name twice. #1 gets the medal-gold ring. */}
+      <Avatar
+        name={entry.name}
+        src={entry.image}
+        size={64}
+        className={rank === 1 ? RANK_ONE_AVATAR_RING : undefined}
+      />
+
+      {/* Numbered rank chip, tucked under the avatar. */}
+      <span
+        data-testid="top5-rank-chip"
+        aria-label={`Rank ${rank}`}
+        className={`z-10 -mt-2.5 flex h-6 w-6 items-center justify-center rounded-full border text-xs font-bold shadow-sm ${rankChipClass(
+          rank,
+        )}`}
+      >
+        {rank}
       </span>
 
       <span className="mt-2 w-full truncate text-sm font-semibold text-themed">
         {entry.name ?? "Unknown Creator"}
       </span>
-
-      {/* Per-platform @handles — one line each. */}
-      {accounts.length > 0 && (
-        <span className="mt-1 flex w-full flex-col items-center gap-0.5">
-          {accounts.map((a) => (
-            <AccountHandle key={`${a.platform}:${a.username}`} account={a} />
-          ))}
-        </span>
-      )}
 
       {/* Big metric — the blue identity accent. */}
       <span className="mt-auto flex flex-col items-center pt-2">
@@ -225,9 +234,9 @@ function LeaderCard({
   );
 
   if (!onViewAs) return card;
-  // "View as" is a SIBLING pinned to the card's top-right corner (the rank
-  // row and the name are centered, so the corner is free) — never nested
-  // inside the card button.
+  // "View as" is a SIBLING pinned to the card's top-right corner (the crown /
+  // avatar column is centered, so the corner is free) — never nested inside
+  // the card button.
   return (
     <div className="relative flex">
       {card}

@@ -5,19 +5,18 @@
  * the Top-5 CARD view (`CreatorLeaderboard`) and the all-creators medal ROW
  * view (`RankedCreatorRows`), plus the windowed community list that reuses the
  * same rows. One copy of the entry type, the compact formatter, and the
- * platform-handle chip — zero duplicated markup between views.
+ * "View as" control — zero duplicated markup between views.
+ *
+ * IDENTITY ON A LEADERBOARD IS AVATAR + NAME, NOTHING ELSE (owner, 2026-08).
+ * The per-platform @handle chip that used to live here (`AccountHandle`) is
+ * GONE: a creator with seven connected accounts stacked seven @handle lines
+ * under their name, and that list — not the profile picture — was the clutter
+ * the owner asked to remove. See the note on `accounts` below.
  *
  * Client-safe and money-free by type: entries carry views / videos / handles —
  * no earnings, no emails. Keep it that way.
  */
 import { Eye } from "lucide-react";
-import {
-  InstagramIcon,
-  TikTokIcon,
-  YouTubeIcon,
-  FacebookIcon,
-} from "@/components/ui/PlatformIcon";
-import { getPlatformProfileUrl } from "@/lib/platform-display";
 import type { LeaderboardAccount } from "@/lib/community/types";
 
 // Pure formatters live in ./format (no "use client" boundary) so SERVER
@@ -38,17 +37,24 @@ export interface CreatorLeaderboardEntry {
   creatorId: string;
   name: string | null;
   /**
-   * Avatar URL as the server payload carries it — kept ONLY so
-   * `CommunityLeaderboardEntry` (and the brand dashboard payload) stay
-   * structurally assignable. NO leaderboard view renders it: the owner asked
-   * for the per-name visuals to go, so identity on the cards AND the ranked
-   * rows is name + @handles, text only. Do not reintroduce an <img> here —
-   * `components/leaderboard/__tests__/no-name-visuals.test.tsx` guards it.
+   * Avatar URL as the server payload carries it. BOTH leaderboard views RENDER
+   * it (via the shared `components/ui/Avatar` plate, initials when it is
+   * null) — the profile picture is the identity visual the owner wanted kept.
+   * `components/leaderboard/__tests__/identity-visuals.test.tsx` guards it.
    */
   image: string | null;
   totalViews: number;
   videoCount: number;
-  /** Per-platform handles (no "@"); rows without a lookup render none. */
+  /**
+   * Per-platform handles (no "@") as the payload carries them — kept ONLY so
+   * `CommunityLeaderboardEntry` (and the brand dashboard payload) stay
+   * structurally assignable. NO leaderboard view renders them any more: a
+   * creator with seven connected accounts stacked seven @handle lines under
+   * their name (owner: "I only wanted the usernames removed"). Identity on the
+   * cards AND the ranked rows is avatar + name. The same guard file pins it.
+   * Handles still render — with their platform glyph and tint — on the brand
+   * dashboard's Top Creators list and on the creator detail pages.
+   */
   accounts?: LeaderboardAccount[];
   /**
    * LEADER-ONLY read-only earnings metric (owner: the coach dashboard must
@@ -60,63 +66,6 @@ export interface CreatorLeaderboardEntry {
 
 /** The Most Views / Most Videos / Top Earning client-side sort key. */
 export type LeaderboardMetric = "views" | "videos" | "earnings";
-
-/**
- * One platform-icon + @handle chip (platform-colored). When the platform +
- * username resolve to a profile URL, the chip is a link to that social
- * account (new tab). It stops click propagation so opening the profile never
- * also triggers the surrounding leaderboard row/card select (View-as /
- * creator page). A row with no resolvable URL renders a plain, non-link chip.
- */
-export function AccountHandle({ account }: { account: LeaderboardAccount }) {
-  const cls = "h-3 w-3 shrink-0";
-  const tint =
-    account.platform === "TIKTOK"
-      ? "text-[var(--color-tiktok-accent)]"
-      : account.platform === "INSTAGRAM"
-        ? "text-instagram"
-        : account.platform === "FACEBOOK"
-          ? "text-[var(--chart-facebook)]"
-          : "text-[var(--chart-youtube)]";
-  const Icon =
-    account.platform === "TIKTOK"
-      ? TikTokIcon
-      : account.platform === "INSTAGRAM"
-        ? InstagramIcon
-        : account.platform === "FACEBOOK"
-          ? FacebookIcon
-          : YouTubeIcon;
-
-  const base = `inline-flex min-w-0 max-w-full items-center gap-1 text-[11px] font-medium ${tint}`;
-  const inner = (
-    <>
-      <Icon className={cls} />
-      <span className="truncate">@{account.username}</span>
-    </>
-  );
-
-  // Server-resolved URL (YouTube channel id / TikTok permalink handle); fall
-  // back to the username builder for any payload that didn't decorate it.
-  const href =
-    account.profileUrl ??
-    getPlatformProfileUrl(account.platform, account.username);
-  if (href) {
-    return (
-      <a
-        href={href}
-        target="_blank"
-        rel="noopener noreferrer"
-        // Don't let opening the profile also fire the row/card onSelect.
-        onClick={(e) => e.stopPropagation()}
-        className={`${base} hover:underline`}
-        aria-label={`Open @${account.username} on ${account.platform}`}
-      >
-        {inner}
-      </a>
-    );
-  }
-  return <span className={base}>{inner}</span>;
-}
 
 /**
  * The SECONDARY "View as" control shared by BOTH leaderboard views (top-5

@@ -3,7 +3,14 @@
  * Component tests for the unified creator leaderboard
  * (`components/leaderboard/CreatorLeaderboard.tsx` — formerly
  * TopFiveLeaderboard) and its shared all-creators rows
- * (`components/leaderboard/RankedCreatorRows.tsx`). Covers:
+ * (`components/leaderboard/RankedCreatorRows.tsx`).
+ *
+ * IDENTITY CONTRACT (owner, 2026-08, correcting #1265): a leaderboard entry is
+ * AVATAR + NAME and nothing else. The @handle assertions in this file were
+ * INVERTED, not deleted, when the handle list came out; the avatar itself is
+ * pinned by `./identity-visuals.test.tsx` (the renamed, inverted #1265 guard).
+ *
+ * Covers:
  *
  * CARD view (the original coverage, preserved):
  *   - top-5 cap: a 10-row payload renders exactly FIVE cards, views-ranked.
@@ -11,7 +18,7 @@
  *     chip; data-rank attributes drive the assertions.
  *   - "Most Videos" toggle re-sorts CLIENT-side (no refetch): a row outside
  *     the views top-5 surfaces when it leads on videos.
- *   - per-platform @handles render; rows without handles render none.
+ *   - NO per-platform @handles render, even when the payload carries them.
  *   - empty roster → empty state; short roster (3) → 3 cards.
  *   - money-free: no "$" anywhere in the rendered card DOM.
  *   - `onSelect` fires with the card's creatorId.
@@ -188,8 +195,17 @@ describe("CreatorLeaderboard · Most Views / Most Videos toggle", () => {
   });
 });
 
-describe("CreatorLeaderboard · handles + money-freedom + selection", () => {
-  it("renders per-platform @handles on cards that carry accounts", () => {
+describe("CreatorLeaderboard · identity + money-freedom + selection", () => {
+  /**
+   * INVERTED 2026-08. This used to assert the opposite ("renders per-platform
+   * @handles on cards that carry accounts"). The owner, correcting the first
+   * pass verbatim: "for the profile picture on the leaderboard why did you
+   * remove the profile picture, I only wanted the usernames removed." A
+   * creator with seven connected accounts stacked seven @handle lines per
+   * card; identity is now the avatar + the name, full stop. The payload still
+   * carries `accounts` (type assignability) — the cards simply ignore it.
+   */
+  it("renders NO @handles on cards, even when the payload carries accounts", () => {
     const rowsWithHandles = [
       entry(1, {
         accounts: [
@@ -199,11 +215,15 @@ describe("CreatorLeaderboard · handles + money-freedom + selection", () => {
       }),
       entry(2),
     ];
-    render(<CreatorLeaderboard entries={rowsWithHandles} />);
-    expect(screen.getByText("@alice.ig")).toBeTruthy();
-    expect(screen.getByText("@alice.tt")).toBeTruthy();
-    // Creator 2 has no handles — exactly the two chips above render.
-    expect(screen.getAllByText(/^@/)).toHaveLength(2);
+    const { container } = render(
+      <CreatorLeaderboard entries={rowsWithHandles} />,
+    );
+    expect(screen.queryByText("@alice.ig")).toBeNull();
+    expect(screen.queryByText("@alice.tt")).toBeNull();
+    expect(screen.queryAllByText(/^@/)).toHaveLength(0);
+    // The NAME survives as the identity, and no dangling link is left behind.
+    expect(within(cards()[0]).getByText("Creator 1")).toBeTruthy();
+    expect(container.querySelectorAll("a")).toHaveLength(0);
   });
 
   it("tolerates rows without an accounts key (optional field)", () => {
@@ -212,19 +232,16 @@ describe("CreatorLeaderboard · handles + money-freedom + selection", () => {
     expect(cards()).toHaveLength(1);
   });
 
-  it("renders a FACEBOOK handle chip in FB blue (no YouTube fall-through)", () => {
-    const rows = [
-      entry(1, {
-        accounts: [{ platform: "FACEBOOK", username: "alice.fb" }],
-      }),
-    ];
-    render(<CreatorLeaderboard entries={rows} />);
-    const handle = screen.getByText("@alice.fb");
-    // The chip wrapper carries the FB brand-blue token, not the YT red the
-    // old 3-way switch fell through to.
-    expect(handle.parentElement?.className).toContain("chart-facebook");
-    expect(handle.parentElement?.className).not.toContain("text-red");
-  });
+  /**
+   * The FACEBOOK-tint guard that used to live here ("renders a FACEBOOK handle
+   * chip in FB blue (no YouTube fall-through)") was RE-HOMED, not deleted:
+   * the leaderboard no longer renders handle chips at all, so the guard would
+   * have become unfailable here. It now watches the surviving platform-tinted
+   * handle chip on the brand dashboard's Top Creators list — see
+   * `__tests__/components/BrandTopCreators.component.test.tsx`
+   * ("FACEBOOK chip is FB blue, never the YouTube tint"). The fall-through bug
+   * it caught stays caught.
+   */
 
   it("renders NO money anywhere on the cards", () => {
     const { container } = render(<CreatorLeaderboard entries={TEN} />);
@@ -313,7 +330,10 @@ describe("CreatorLeaderboard · all-creators medal rows", () => {
     expect(badges[3].textContent).toBe("4");
   });
 
-  it("renders @handles on rows that carry accounts (at any depth)", () => {
+  // INVERTED 2026-08 alongside the card-view assertion above: the ROW view
+  // dropped its @handle list too (owner: "I only wanted the usernames
+  // removed"), so a handle must not surface at ANY depth.
+  it("renders NO @handles on rows that carry accounts (at any depth)", () => {
     const withHandles = TEN.map((e, i) =>
       i === 7
         ? {
@@ -326,8 +346,10 @@ describe("CreatorLeaderboard · all-creators medal rows", () => {
     );
     render(<CreatorLeaderboard entries={withHandles} showAllCreatorsView />);
     switchToAllCreators();
-    // Handles render at ANY depth (row #8 here), not just the top rows.
-    expect(screen.getByText("@deep.row")).toBeTruthy();
+    expect(rows()).toHaveLength(10);
+    expect(screen.queryByText("@deep.row")).toBeNull();
+    // …and the deep row still shows its NAME.
+    expect(within(rows()[7]).getByText("Creator 8")).toBeTruthy();
   });
 
   it("collapses long rosters to 15 rows and expands via Show more", () => {
@@ -390,12 +412,12 @@ describe("CreatorLeaderboard · all-creators medal rows", () => {
     switchToAllCreators();
     expect(container.textContent).not.toContain("$");
     expect(container.textContent?.toLowerCase()).not.toContain("earn");
-    // No email-shaped TEXT NODE anywhere — the only "@" usages are the
-    // platform handle chips, whose nodes start with "@" (no local part).
+    // No email-shaped TEXT NODE anywhere. Since the @handle chips left the
+    // rows (2026-08), there is now no legitimate "@" in this view AT ALL —
+    // which makes the email check strictly stronger than it was.
     expect(screen.queryByText(/\S+@\S+\.\S+/)).toBeNull();
-    for (const at of screen.getAllByText(/@/)) {
-      expect(at.textContent?.startsWith("@")).toBe(true);
-    }
+    expect(screen.queryAllByText(/@/)).toHaveLength(0);
+    expect(container.textContent).not.toContain("@");
   });
 });
 
