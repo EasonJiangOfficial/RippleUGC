@@ -10,7 +10,7 @@
  * The spec makes the empty state the ONE poster moment in the workspace:
  * "display surface — #0C1428 fill + graticule + the signal trace as a readout
  * band along the bottom + display-2 headline + one Klein primary (with the
- * lifted border — Klein fill is 1.86:1 against the display fill, so the border
+ * lifted border — Klein fill is 1.71:1 against the display fill, so the border
  * defines the shape)". That is what this renders, and it is why decoration is
  * legal here and nowhere else in working UI.
  *
@@ -27,7 +27,7 @@
  *
  * The trace colour is hardcoded lifted-Klein rather than `var(--link)`: the
  * display fill is the SAME in both themes ("an instrument screen does not
- * change with the room lights"), and Day's `--link` (#002FA7) measures 1.86:1
+ * change with the room lights"), and Day's `--link` (#002FA7) measures 1.71:1
  * on it — invisible. #7C96FF is 6.69:1 there.
  */
 

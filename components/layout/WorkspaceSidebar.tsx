@@ -397,7 +397,7 @@ export const WorkspaceSidebarContent = ({
               // Opaque + load-bearing edge. --surface is the sidebar's own fill,
               // so a floating menu drawn on it would be invisible without one:
               // Day keeps the raised white, Night lifts to the ink `--elevated`
-              // the spec gives popovers (chalk on it 11.59:1). Depth is the
+              // the spec gives popovers (chalk on it 11.62:1). Depth is the
               // border, never a blur — `shadow-xl` is off-language.
               className={cn(
                 "absolute bottom-full z-50 mb-2 border border-[var(--border-strong)] bg-[var(--surface-solid)] p-2 dark:bg-[var(--elevated)]",

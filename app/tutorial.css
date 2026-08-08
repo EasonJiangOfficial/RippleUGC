@@ -46,7 +46,7 @@
 }
 
 /* Primary: the Klein fill + white label. On the display fill the fill itself
-   is only 1.86:1, so the lifted-Klein border is what defines the button. That
+   is only 1.71:1, so the lifted-Klein border is what defines the button. That
    border is --accent-fill-border, which is `transparent` in Day — the popover
    is a night surface in BOTH themes, so it needs the Night value
    unconditionally and states it here. */

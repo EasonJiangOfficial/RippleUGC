@@ -360,7 +360,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
     //
     // The fill stays a literal: it is the lifted Klein (6.69:1 on the display
     // fill), and there is no token for that — --link is #002FA7 in Day, only
-    // 1.86:1 here. Adding a --loud-link token is app/globals.css's call.
+    // 1.71:1 here. Adding a --loud-link token is app/globals.css's call.
     return `<div style="margin-bottom:8px">${desc}</div><div style="display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:8px;border-top:1px solid var(--loud-hairline)"><div style="flex:1;height:4px;background:var(--loud-hairline);overflow:hidden"><div style="height:100%;background:#7C96FF;width:${pct}%"></div></div><span style="font-family:var(--font-geist-mono),ui-monospace,monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--loud-muted);white-space:nowrap">Step ${phaseIndex + 1} of ${BRAND_TOTAL_PHASES}: ${BRAND_PHASE_LABELS[phase]}</span></div>`;
   };
 
