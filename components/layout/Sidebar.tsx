@@ -908,7 +908,12 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               {section.label && !collapsed && (
                 <p
                   className={cn(
-                    "px-2.5 text-[21px] font-semibold tracking-normal text-themed",
+                    // Owner 2026-08-08: "I like the sizing of the OLD nav bar." A section
+                    // label is a QUIET label, not a heading — the V2 pass had inflated it
+                    // 11px micro-caps -> 21px sentence-case ink, which read as a title and
+                    // flattened label < item < heading. Back to the micro-caps voice this
+                    // file already uses for PLAN_LABEL.
+                    "px-2.5 font-mono text-micro uppercase tracking-[0.14em] text-themed-dim",
                     sIdx > 0 && "mt-4 border-t border-[var(--hairline)] pt-4",
                   )}
                 >
@@ -960,10 +965,13 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                       // Replaces the framer-motion sliding pill + rounded left
                       // bar: a spring animation reduced-motion could not reach,
                       // painted in off-token Tailwind blues.
-                      "group relative flex items-center text-[18.75px] leading-[1.35] font-normal transition-colors duration-state ease-state",
+                      // Owner: the V2 rail "looks crowded". Item text was inflated to
+                      // 18.75px against unchanged padding; back to body (14px, the old
+                      // text-sm) with more vertical room so the list breathes.
+                      "group relative flex items-center text-body leading-[1.35] font-normal transition-colors duration-state ease-state",
                       collapsed
-                        ? "justify-center px-2 py-2"
-                        : "gap-x-2.5 px-2.5 py-1.5",
+                        ? "justify-center px-2 py-2.5"
+                        : "gap-x-3 px-2.5 py-2",
                       locked && "opacity-40 cursor-not-allowed",
                       isActive
                         ? "bg-[var(--sel)] text-[var(--link)] shadow-[inset_2px_0_0_var(--link)]"
@@ -973,7 +981,10 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                     <item.icon
                       strokeWidth={1.75}
                       className={cn(
-                        "relative z-10 h-[26px] w-[26px] shrink-0 transition-colors duration-state ease-state",
+                        // Owner: "I dont like the sizing of the icons" on the collapsed
+                        // rail. 26px glyphs nearly filled the 64px (w-16) rail; the old
+                        // rail used 18px at the same width and same strokeWidth.
+                        "relative z-10 h-[18px] w-[18px] shrink-0 transition-colors duration-state ease-state",
                         isActive ? "text-[var(--link)]" : "text-themed-dim group-hover:text-themed-muted"
                       )}
                       aria-hidden="true"
@@ -1046,10 +1057,15 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                   data-testid="sidebar-creator-add"
                   aria-label={collapsed ? "Add creator account" : undefined}
                   className={cn(
-                    "group relative flex w-full items-center text-[18.75px] leading-[1.35] font-normal text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-50 disabled:cursor-not-allowed",
+                    // Siblings must agree: this button sits directly under the
+                    // nav items and is the same kind of control, so it takes the
+                    // SAME type step and the SAME rhythm. Leaving it at the old
+                    // 18.75px/py-1.5 made it render a third larger than the list
+                    // it belongs to.
+                    "group relative flex w-full items-center text-body leading-[1.35] font-normal text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-50 disabled:cursor-not-allowed",
                     collapsed
-                      ? "justify-center px-2 py-2"
-                      : "gap-x-2.5 px-2.5 py-1.5"
+                      ? "justify-center px-2 py-2.5"
+                      : "gap-x-3 px-2.5 py-2"
                   )}
                 >
                   {creatorSaving ? (

@@ -3,6 +3,7 @@ import { readFileSync, readdirSync, statSync } from "fs";
 import { join } from "path";
 import tailwindConfig from "../../tailwind.config";
 import { cn, FONT_SIZE_UTILITIES } from "@/lib/utils";
+import { stripComments } from "./strip-comments";
 
 /**
  * TYPOGRAPHIC HIERARCHY GUARD (Ripple V2.2 — visual spec § Type).
@@ -69,54 +70,6 @@ function walk(dir: string, out: string[] = []): string[] {
     } else if (/\.tsx?$/.test(entry) && !/\.test\.tsx?$/.test(entry)) {
       out.push(full);
     }
-  }
-  return out;
-}
-
-/**
- * Blank out `//`, block comments and JSX comment bodies while preserving
- * offsets and line count. Comments have outranked real code in this repo
- * before; a class name mentioned in prose must never satisfy or trip a guard.
- */
-export function stripComments(src: string): string {
-  let out = "";
-  let i = 0;
-  let quote: string | null = null;
-  while (i < src.length) {
-    const c = src[i];
-    if (quote) {
-      if (c === "\\") {
-        out += "  ";
-        i += 2;
-        continue;
-      }
-      if (c === quote) quote = null;
-      out += c;
-      i += 1;
-      continue;
-    }
-    if (c === '"' || c === "'" || c === "`") {
-      quote = c;
-      out += c;
-      i += 1;
-      continue;
-    }
-    if (c === "/" && src[i + 1] === "*") {
-      let j = src.indexOf("*/", i + 2);
-      j = j === -1 ? src.length : j + 2;
-      out += src.slice(i, j).replace(/[^\n]/g, " ");
-      i = j;
-      continue;
-    }
-    if (c === "/" && src[i + 1] === "/") {
-      let j = src.indexOf("\n", i);
-      j = j === -1 ? src.length : j;
-      out += " ".repeat(j - i);
-      i = j;
-      continue;
-    }
-    out += c;
-    i += 1;
   }
   return out;
 }
