@@ -1,12 +1,20 @@
 "use client";
 
 /**
- * Leader-facing tabbed card on community creator-detail: roadmap progress,
+ * Leader-facing tabbed card on the creator-detail pages: roadmap progress,
  * personal to-dos, weekly goals, and personal notes/info — one GlassCard
  * instead of four stacked cards. Tab chrome matches CommunityMemberTabs.
  *
- * Callers: app/community/creators/[id]/page.tsx (replaces four stacked mounts).
- * APIs: delegated to children (roadmap / todos / weekly-goals / info).
+ * Callers: app/community/creators/[id]/page.tsx AND app/brand/creators/[id]/page.tsx
+ * — the two leader creator-detail pages are twins, and leader member-ops is not
+ * a side-specific feature (money is brand-only, membership/opportunities is
+ * community-only; roadmap/to-dos/goals/notes are neither), so BOTH sides mount
+ * the SAME card rather than the brand side keeping a lone bare weekly-goal
+ * editor. `apiPrefix` picks the org's own route family; `orgLabel` is the word
+ * the weekly-goal composer uses for "assigns to the week of … (community|brand)".
+ *
+ * APIs: delegated to children (roadmap / todos / weekly-goals / info), each
+ * under `${apiPrefix}/[id]/…`.
  */
 import { useState } from "react";
 import {
@@ -20,6 +28,7 @@ import { MemberRoadmapProgressCard } from "@/components/community/MemberRoadmapP
 import { CreatorTodoEditor } from "@/components/community/CreatorTodoEditor";
 import { CreatorWeeklyGoalEditor } from "@/components/community/CreatorWeeklyGoalEditor";
 import { CreatorInfoCard } from "@/components/community/CreatorInfoCard";
+import type { MemberOpsApiPrefix } from "@/components/community/member-ops-api";
 
 type Tab = "roadmap" | "todos" | "weekly-goals" | "notes";
 
@@ -30,7 +39,16 @@ const TABS: { id: Tab; label: string; Icon: typeof MapIcon }[] = [
   { id: "notes", label: "Notes", Icon: IdCard },
 ];
 
-export function CreatorMemberOpsCard({ memberId }: { memberId: string }) {
+export function CreatorMemberOpsCard({
+  memberId,
+  apiPrefix,
+  orgLabel,
+}: {
+  memberId: string;
+  apiPrefix: MemberOpsApiPrefix;
+  /** The word the weekly-goal composer uses for this org ("community"/"brand"). */
+  orgLabel: string;
+}) {
   const [tab, setTab] = useState<Tab>("roadmap");
 
   return (
@@ -61,18 +79,26 @@ export function CreatorMemberOpsCard({ memberId }: { memberId: string }) {
 
       <div role="tabpanel">
         {tab === "roadmap" && (
-          <MemberRoadmapProgressCard memberId={memberId} embedded />
-        )}
-        {tab === "todos" && <CreatorTodoEditor memberId={memberId} embedded />}
-        {tab === "weekly-goals" && (
-          <CreatorWeeklyGoalEditor
+          <MemberRoadmapProgressCard
             memberId={memberId}
-            apiPrefix="/api/community/creators"
-            orgLabel="community"
+            apiPrefix={apiPrefix}
             embedded
           />
         )}
-        {tab === "notes" && <CreatorInfoCard memberId={memberId} embedded />}
+        {tab === "todos" && (
+          <CreatorTodoEditor memberId={memberId} apiPrefix={apiPrefix} embedded />
+        )}
+        {tab === "weekly-goals" && (
+          <CreatorWeeklyGoalEditor
+            memberId={memberId}
+            apiPrefix={apiPrefix}
+            orgLabel={orgLabel}
+            embedded
+          />
+        )}
+        {tab === "notes" && (
+          <CreatorInfoCard memberId={memberId} apiPrefix={apiPrefix} embedded />
+        )}
       </div>
     </GlassCard>
   );

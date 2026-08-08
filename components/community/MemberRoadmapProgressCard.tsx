@@ -1,15 +1,19 @@
 "use client";
 
 /**
- * Leader-facing per-member roadmap progress, rendered on the community
- * creator-detail page (`app/community/creators/[id]`). Read-only — shows exactly
- * what the member sees (their join-relative dates + status), so the leader can
- * tell who is on track. Hides itself entirely when there's no published roadmap
- * or the member has no steps. Backed by /api/community/creators/[id]/roadmap.
+ * Leader-facing per-member roadmap progress, rendered on BOTH leader
+ * creator-detail pages (`app/community/creators/[id]`, `app/brand/creators/[id]`).
+ * Read-only — shows exactly what the member sees (their join-relative dates +
+ * status), so the leader can tell who is on track. Hides itself entirely when
+ * there's no published roadmap or the member has no steps. Backed by
+ * `${apiPrefix}/[id]/roadmap` — Roadmap is a SHARED org surface (both COMMUNITY
+ * and BRAND orgs build one at /community/roadmap resp. /brand/roadmap), so each
+ * side reads its own org's progress through its own guard.
  */
 import { useEffect, useState } from "react";
 import { Map as MapIcon, CheckCircle2, Circle, AlertCircle } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
+import type { MemberOpsApiPrefix } from "@/components/community/member-ops-api";
 
 type Status = "done" | "overdue" | "due" | "upcoming";
 interface Step {
@@ -45,11 +49,13 @@ function StatusIcon({ status, completed }: { status: Status; completed: boolean 
 
 export function MemberRoadmapProgressCard({
   memberId,
+  apiPrefix,
   /** When true (tab pane): skip GlassCard/header and show an empty state
    *  instead of self-hiding, so the parent tab layout stays stable. */
   embedded = false,
 }: {
   memberId: string;
+  apiPrefix: MemberOpsApiPrefix;
   embedded?: boolean;
 }) {
   const [progress, setProgress] = useState<Progress | null>(null);
@@ -57,7 +63,7 @@ export function MemberRoadmapProgressCard({
 
   useEffect(() => {
     let active = true;
-    fetch(`/api/community/creators/${memberId}/roadmap`)
+    fetch(`${apiPrefix}/${memberId}/roadmap`)
       .then((r) => (r.ok ? r.json() : { progress: null }))
       .then((d) => {
         if (active) setProgress(d.progress);
@@ -69,7 +75,7 @@ export function MemberRoadmapProgressCard({
     return () => {
       active = false;
     };
-  }, [memberId]);
+  }, [memberId, apiPrefix]);
 
   // Standalone: hide until loaded / empty. Embedded: quiet empty/loading state.
   if (!loaded) {

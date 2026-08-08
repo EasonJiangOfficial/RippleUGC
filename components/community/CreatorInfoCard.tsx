@@ -1,11 +1,11 @@
 "use client";
 
 /**
- * Leader-facing PERSONAL INFO card for one community member, on the creator-
- * detail page. The leader records the member's phone, weekly meeting day/time,
- * and portfolio link (typed manually, or one-click auto-filled from the
- * member's live Ripple portfolio). Email is read-only from the member's account.
- * Backed by /api/community/creators/[id]/info.
+ * Leader-facing PERSONAL INFO card for one member, on BOTH leader creator-
+ * detail pages (community + brand). The leader records the member's phone,
+ * weekly meeting day/time, and portfolio link (typed manually, or one-click
+ * auto-filled from the member's live Ripple portfolio). Email is read-only from
+ * the member's account. Backed by `${apiPrefix}/[id]/info`.
  *
  * The "Daily Discord digest" checkbox that used to live here (+ its "send
  * test digest now" affordance) was relocated to the Alerts page's
@@ -18,6 +18,7 @@
 import { useEffect, useState } from "react";
 import { IdCard, Sparkles, Check } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
+import type { MemberOpsApiPrefix } from "@/components/community/member-ops-api";
 
 interface Info {
   phone: string | null;
@@ -42,10 +43,12 @@ const labelCls = "block text-xs font-medium text-themed-muted mb-1";
 
 export function CreatorInfoCard({
   memberId,
+  apiPrefix,
   /** When true (tab pane): skip GlassCard shell + title header. */
   embedded = false,
 }: {
   memberId: string;
+  apiPrefix: MemberOpsApiPrefix;
   embedded?: boolean;
 }) {
   const [loaded, setLoaded] = useState(false);
@@ -61,7 +64,7 @@ export function CreatorInfoCard({
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/community/creators/${memberId}/info`)
+    fetch(`${apiPrefix}/${memberId}/info`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error("load failed"))))
       .then(
         (d: {
@@ -83,14 +86,14 @@ export function CreatorInfoCard({
     return () => {
       cancelled = true;
     };
-  }, [memberId]);
+  }, [memberId, apiPrefix]);
 
   const save = async () => {
     setBusy(true);
     setErr(null);
     setSaved(false);
     try {
-      const res = await fetch(`/api/community/creators/${memberId}/info`, {
+      const res = await fetch(`${apiPrefix}/${memberId}/info`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { Target, Plus, Trash2, Pencil, CheckCircle2, Circle, AlertCircle, X } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
+import type { MemberOpsApiPrefix } from "@/components/community/member-ops-api";
 
 type Status = "done" | "overdue" | "due" | "upcoming";
 interface Goal {
@@ -41,7 +42,7 @@ export function CreatorWeeklyGoalEditor({
   embedded = false,
 }: {
   memberId: string;
-  apiPrefix: "/api/community/creators" | "/api/brand/creators";
+  apiPrefix: MemberOpsApiPrefix;
   orgLabel?: string;
   embedded?: boolean;
 }) {

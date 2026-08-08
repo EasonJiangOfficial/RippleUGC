@@ -1,16 +1,17 @@
 "use client";
 
 /**
- * Leader-facing PERSONAL to-do editor for one member, on the community
- * creator-detail page. The leader assigns to-dos with an optional start→due date
- * range; the member checks them off on their own dashboard. Backed by
- * /api/community/creators/[id]/todos(+/[todoId]). Always rendered (the leader
- * needs an empty state to add the first to-do).
+ * Leader-facing PERSONAL to-do editor for one member, on BOTH leader
+ * creator-detail pages (community + brand). The leader assigns to-dos with an
+ * optional start→due date range; the member checks them off on their own
+ * dashboard. Backed by `${apiPrefix}/[id]/todos(+/[todoId])`. Always rendered
+ * (the leader needs an empty state to add the first to-do).
  */
 import { useEffect, useState } from "react";
 import { ListChecks, Plus, Trash2, Pencil, CheckCircle2, Circle, AlertCircle, X } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { DateField, todayLocalISODate } from "@/components/ui/DateField";
+import type { MemberOpsApiPrefix } from "@/components/community/member-ops-api";
 
 type Status = "done" | "overdue" | "due" | "upcoming";
 interface Todo {
@@ -42,10 +43,12 @@ const inputCls =
 
 export function CreatorTodoEditor({
   memberId,
+  apiPrefix,
   /** When true (tab pane): skip GlassCard shell + title header. */
   embedded = false,
 }: {
   memberId: string;
+  apiPrefix: MemberOpsApiPrefix;
   embedded?: boolean;
 }) {
   const [todos, setTodos] = useState<Todo[] | null>(null);
@@ -60,18 +63,18 @@ export function CreatorTodoEditor({
   const [dueDate, setDueDate] = useState(() => todayLocalISODate());
 
   async function reload() {
-    const res = await fetch(`/api/community/creators/${memberId}/todos`);
+    const res = await fetch(`${apiPrefix}/${memberId}/todos`);
     if (res.ok) setTodos((await res.json()).todos ?? []);
     else setTodos([]);
   }
   useEffect(() => {
     void reload();
-  }, [memberId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [memberId, apiPrefix]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function add() {
     if (!title.trim() || !dueDate || busy) return;
     setBusy(true);
-    const res = await fetch(`/api/community/creators/${memberId}/todos`, {
+    const res = await fetch(`${apiPrefix}/${memberId}/todos`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -94,7 +97,7 @@ export function CreatorTodoEditor({
   async function remove(id: string) {
     if (busy) return;
     setBusy(true);
-    await fetch(`/api/community/creators/${memberId}/todos/${id}`, { method: "DELETE" });
+    await fetch(`${apiPrefix}/${memberId}/todos/${id}`, { method: "DELETE" });
     setBusy(false);
     await reload();
   }
@@ -102,7 +105,7 @@ export function CreatorTodoEditor({
   async function saveEdit(id: string, patch: { title: string; description: string; startDate: string; dueDate: string }) {
     if (!patch.title.trim() || !patch.dueDate || busy) return;
     setBusy(true);
-    const res = await fetch(`/api/community/creators/${memberId}/todos/${id}`, {
+    const res = await fetch(`${apiPrefix}/${memberId}/todos/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
