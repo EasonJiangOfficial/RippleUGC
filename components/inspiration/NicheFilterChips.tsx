@@ -77,10 +77,27 @@ export function NicheFilterChips({
                 {typeof chip.count === "number" && (
                   <span
                     className={cn(
-                      "rounded-full px-1.5 text-[11px] tabular-nums",
+                      // A FRAME, not a plate. The count used to sit on its own
+                      // fill (`surface-secondary` / `bg-white/20`), which put a
+                      // DIFFERENT backdrop behind the number than behind the
+                      // label beside it — so the count always measured lower
+                      // than its own label (5.06:1 vs 6.93:1 unselected; 3.43:1
+                      // vs 5.05:1 on a mid-tone brand primary, i.e. sub-AA).
+                      // Zero-count niches ("Design 0") read as dimmer still,
+                      // because a single narrow glyph carries the least ink of
+                      // anything on the bar. Removing the fill makes the number
+                      // share its label's background, so the count's contrast
+                      // EQUALS the label's by construction, in every theme and
+                      // for every brand primary — it can never regress on its
+                      // own again. The border is decorative only (it sits
+                      // beside the glyphs, never behind them) and is what keeps
+                      // the badge's shape. BOTH states carry a border for the
+                      // same reason: identical box metrics, so the pill does
+                      // not resize as selection moves along the row.
+                      "rounded-full border px-1.5 text-[11px] tabular-nums",
                       isSelected
-                        ? "bg-white/20 text-[var(--color-primary-foreground)]"
-                        : "surface-secondary text-themed-dim",
+                        ? "border-[color-mix(in_srgb,var(--color-primary-foreground)_35%,transparent)] text-[var(--color-primary-foreground)]"
+                        : "border-themed text-themed-muted",
                     )}
                   >
                     {chip.count}
