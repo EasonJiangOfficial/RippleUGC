@@ -94,13 +94,13 @@ describe("AdminCostsPerUserSection", () => {
   // The screenshot showed legacy creators at MAX / $349.00 with a few dollars
   // of margin. They pay a retired early-bird price, so the figure was a guess
   // rendered as a fact. These pin that a guess now LOOKS like a guess.
-  it("a grandfathered row's MRR carries the 'List est.' badge, and so does its margin", async () => {
+  it("an UNKNOWN-price row's MRR carries the 'List est.' badge, and so does its margin", async () => {
     fetchMock.mockResolvedValue(
       jsonResponse(
         baseResult({
           rows: [
             row({
-              name: "Legacy Max",
+              name: "Unknown Price",
               currentTier: "MAX",
               mrrBasis: "subscription",
               mrrQuality: "list-price-estimate",
@@ -114,9 +114,44 @@ describe("AdminCostsPerUserSection", () => {
       ),
     );
     render(<AdminCostsPerUserSection />);
-    await waitFor(() => expect(screen.getByText("Legacy Max")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Unknown Price")).toBeInTheDocument());
     // Two: one on MRR, one on the margin it poisons.
     expect(screen.getAllByText("List est.")).toHaveLength(2);
+  });
+
+  // ⚠️ INVERTED, NOT DELETED (owner directive, 2026-08-08). The fixture above
+  // USED to be the grandfathered case and used to be labelled "List est.". A
+  // legacy row is now a KNOWN price ($49, lib/pricing-legacy.ts), so it must
+  // NOT wear the estimate badge — while still disclosing that the figure is the
+  // legacy plan price rather than this row's own billed amount.
+  it("a LEGACY row reads 'Legacy', never 'List est.' — a known price is not a guess", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        baseResult({
+          rows: [
+            row({
+              name: "Legacy Max",
+              currentTier: "MAX",
+              mrrBasis: "subscription",
+              mrrQuality: "legacy-price",
+              currentMrrCents: 4900,
+              estCostCents: 34500,
+              marginCents: -29600,
+            }),
+          ],
+          totalUsers: 1,
+        }),
+      ),
+    );
+    render(<AdminCostsPerUserSection />);
+    await waitFor(() => expect(screen.getByText("Legacy Max")).toBeInTheDocument());
+    // One on MRR, one on the margin derived from it.
+    expect(screen.getAllByText("Legacy")).toHaveLength(2);
+    expect(screen.queryByText("List est.")).not.toBeInTheDocument();
+    expect(screen.getByText("$49.00")).toBeInTheDocument();
+    // The absurd margin from the owner's screenshot must be gone: a $345 cost
+    // against $49 of revenue is a LOSS, and the table must say so plainly.
+    expect(screen.getByText("-$296.00")).toBeInTheDocument();
   });
 
   it("a KNOWN billed amount reads as exact ('Billed'), never as an estimate", async () => {

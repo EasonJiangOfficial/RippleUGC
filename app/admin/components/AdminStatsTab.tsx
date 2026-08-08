@@ -44,6 +44,7 @@ import {
 import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { adminPlanBadgeClass, adminPlanCycleTitle } from "@/app/admin/plan-cycle";
 import { StatCard } from "@/components/ui/StatCard";
+import { mrrLegacyNote } from "./mrr-legacy-note";
 import {
   chartTooltipStyle,
   type AdminStats,
@@ -840,7 +841,13 @@ export default function AdminStatsTab({
             </h2>
             <div className="grid grid-cols-2 gap-4">
               <StatCard label="Active Subscriptions" value={stats.revenue.activeSubscriptions} icon={Crown} tone="warn" />
-              <StatCard label="MRR" value={`$${stats.revenue.mrr}`} icon={DollarSign} tone="ok" />
+              <StatCard
+                label="MRR"
+                value={`$${stats.revenue.mrr}`}
+                icon={DollarSign}
+                tone="ok"
+                sub={mrrLegacyNote(stats.revenue)}
+              />
             </div>
           </div>
 

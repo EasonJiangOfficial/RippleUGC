@@ -14,6 +14,11 @@
  * Stripe SDK. Import the display-only constants/helpers from lib/pricing-display
  * instead.
  */
+import {
+  V2_LIST_PRICING_LIVE_AT,
+  isLegacySubscriber,
+  legacyMonthlyPriceDollars,
+} from "./pricing-legacy";
 import { MONTHS_PER_YEAR, PRICING } from "./pricing-display";
 import { PLANS } from "./stripe";
 
@@ -26,15 +31,19 @@ import { PLANS } from "./stripe";
  *     answer that survives a price rotation.
  *   - "list-price": the subscription sits on one of the SIX CURRENT price ids,
  *     so the tier's list price is the amount by construction. EXACT.
- *   - "list-price-estimate": we do NOT know. The row has no recorded amount and
- *     its price id is absent or RETIRED, so all we can offer is the tier's
- *     current list price — which, for a grandfathered subscriber, is the wrong
- *     number by design (spec P4 keeps them on the old price forever).
+ *   - "legacy-price": a PRE-V2 subscriber, priced at the owner-set LEGACY plan
+ *     price (lib/pricing-legacy.ts). A KNOWN policy figure, not a guess — but
+ *     a cohort default rather than a per-row measurement, so a recorded amount
+ *     still beats it.
+ *   - "list-price-estimate": we do NOT know. The row has no recorded amount,
+ *     its price id is absent or RETIRED, and it is not in the legacy cohort, so
+ *     all we can offer is the tier's current list price.
  *   - "none": no revenue basis at all ($0 tiers).
  */
 export type RevenueBasis =
   | "recorded-amount"
   | "list-price"
+  | "legacy-price"
   | "list-price-estimate"
   | "none";
 
@@ -53,6 +62,41 @@ export interface RevenueSubscriptionInput {
   stripePriceAmountCents?: number | null;
   /** "month" | "year" — interval of `stripePriceAmountCents`. */
   stripePriceInterval?: string | null;
+  /**
+   * When this account's billing relationship began (`User.createdAt` at every
+   * call site — there is no subscription-start column). Used ONLY to decide
+   * whether a row predates the V2 price cutover, and ONLY once the exact
+   * sources are exhausted. See `isLegacySubscriber`.
+   */
+  subscriberSince?: Date | null;
+}
+
+/**
+ * The list price a CURRENT Stripe price id maps to, or null when the id is
+ * absent/retired/unrecognised.
+ *
+ * Extracted from the body of `monthlyRevenueDetail` because the answer is now
+ * needed at TWO different precedence positions — see the gate in step 2.
+ */
+function listPriceForCurrentPriceId(
+  priceId: string | null,
+): MonthlyRevenueDetail | null {
+  switch (priceId) {
+    case PLANS.PRO.monthlyPriceId:
+      return { amount: PRICING.pro.monthly, basis: "list-price" };
+    case PLANS.PRO.yearlyPriceId:
+      return { amount: PRICING.pro.yearlyMonthly, basis: "list-price" };
+    case PLANS.MAX.monthlyPriceId:
+      return { amount: PRICING.max.monthly, basis: "list-price" };
+    case PLANS.MAX.yearlyPriceId:
+      return { amount: PRICING.max.yearlyMonthly, basis: "list-price" };
+    case PLANS.LITE.monthlyPriceId:
+      return { amount: PRICING.lite.monthly, basis: "list-price" };
+    case PLANS.LITE.yearlyPriceId:
+      return { amount: PRICING.lite.yearlyMonthly, basis: "list-price" };
+    default:
+      return null;
+  }
 }
 
 /** Tier list price for a plan, or null when the tier books no revenue. */
@@ -94,8 +138,11 @@ function monthlyFromRecordedAmount(
  *
  * Preference order — most authoritative first:
  *   1. the amount Stripe actually bills (`stripePriceAmountCents`),
- *   2. the tier list price when the price id is one of the SIX CURRENT ids,
- *   3. the tier list price as a flagged ESTIMATE — LAST RESORT.
+ *   2. the tier list price when the price id is one of the SIX CURRENT ids
+ *      AND those list prices are LIVE in Stripe (see the gate in the body),
+ *   3. the LEGACY plan price for a pre-V2 subscriber (lib/pricing-legacy.ts),
+ *   4. the tier list price for a current price id the legacy rule skipped,
+ *   5. the tier list price as a flagged ESTIMATE — LAST RESORT.
  *
  * $0 for FREE/ADMIN (operator-granted, never self-serve billed).
  *
@@ -110,11 +157,18 @@ function monthlyFromRecordedAmount(
  *
  * The fallback is KEPT (there is nothing better to show, and a blank cell is
  * useless to an admin) but it is no longer ANONYMOUS: callers get
- * "list-price-estimate" and must render it as an estimate. `STRIPE_PRICE_LEGACY_*`
- * maps a retired id to a TIER and carries no amount, so the exact figure for an
- * existing legacy row is genuinely unknowable in-process until the Stripe
- * backfill populates `stripePriceAmountCents`. Do NOT hardcode historical
- * prices here to paper over that — a confident wrong number is the bug.
+ * "list-price-estimate" and must render it as an estimate.
+ *
+ * ⚠️ THE SECOND HALF OF THE FIX (owner, 2026-08-08). Labelling the guess was
+ * necessary but not sufficient: the V2 list prices this function falls back to
+ * ARE NOT LIVE. Production still sells the pre-V2 Pro/Max plans, so EVERY
+ * paying Pro/Max row today is a legacy subscriber and the list-price fallback
+ * was wrong for all of them — and unrecoverable for the 110 MAX rows that have
+ * no subscription object for a Stripe backfill to read. Step 3 therefore prices
+ * that cohort at the owner-set LEGACY price. This is NOT "hardcoding a
+ * historical price here": the amount lives in lib/pricing-legacy.ts as a dated,
+ * versioned table, the cohort rule is explicit and expires at V2 launch, and a
+ * recorded real amount still WINS over it.
  */
 export function monthlyRevenueDetail(
   user: RevenueSubscriptionInput,
@@ -126,25 +180,61 @@ export function monthlyRevenueDetail(
     user.stripePriceInterval,
   );
   if (recorded !== null) return { amount: recorded, basis: "recorded-amount" };
+  // An amount IS recorded but we cannot turn it into a monthly figure (an
+  // interval we do not model, or a corrupt value). That is CONTRADICTORY
+  // evidence, not absence of evidence: the row demonstrably is not on a plain
+  // legacy monthly price, so it must NOT collect the confident legacy answer
+  // below. It falls through to the LABELLED estimate instead.
+  const hasUnusableRecordedAmount = user.stripePriceAmountCents != null;
 
-  // 2. A CURRENT price id — the list price is the billed amount by construction.
-  switch (user.stripePriceId) {
-    case PLANS.PRO.monthlyPriceId:
-      return { amount: PRICING.pro.monthly, basis: "list-price" };
-    case PLANS.PRO.yearlyPriceId:
-      return { amount: PRICING.pro.yearlyMonthly, basis: "list-price" };
-    case PLANS.MAX.monthlyPriceId:
-      return { amount: PRICING.max.monthly, basis: "list-price" };
-    case PLANS.MAX.yearlyPriceId:
-      return { amount: PRICING.max.yearlyMonthly, basis: "list-price" };
-    case PLANS.LITE.monthlyPriceId:
-      return { amount: PRICING.lite.monthly, basis: "list-price" };
-    case PLANS.LITE.yearlyPriceId:
-      return { amount: PRICING.lite.yearlyMonthly, basis: "list-price" };
+  // A CURRENT price id resolved to its list price — computed here, CONSUMED IN
+  // TWO PLACES below, because whether it outranks the legacy price depends on
+  // whether the list prices are live (see step 2).
+  const currentIdMatch = listPriceForCurrentPriceId(user.stripePriceId);
+
+  // 2. A CURRENT price id — the list price is the billed amount BY
+  //    CONSTRUCTION, but ONLY once those list prices actually exist in Stripe.
+  //
+  //    ⚠️ THIS GATE IS THE SUBTLE HALF OF THE OWNER'S REPORT. `PLANS.*` are
+  //    read from env, and today `STRIPE_PRICE_MAX_MONTHLY` still points at the
+  //    PRE-V2 Stripe price (production has 18 MAX rows on that very id and 7 on
+  //    the yearly one). Matching it proves which TIER the subscription is on —
+  //    it does NOT prove the customer pays the V2 amount, because the Stripe
+  //    price behind the id has not been re-priced. Trusting the match here is
+  //    what reported those rows at $349. Once V2 pricing is genuinely live
+  //    (V2_LIST_PRICING_LIVE_AT set, new ids in env) the match IS exact again,
+  //    and it correctly outranks the legacy cohort default from that moment on.
+  if (V2_LIST_PRICING_LIVE_AT !== null && currentIdMatch) return currentIdMatch;
+
+  // 3. A LEGACY (pre-V2) subscriber. We KNOW what the pre-V2 plans cost, and
+  //    until V2 pricing goes live that is what every Pro/Max row in production
+  //    is paying — whichever price id it happens to carry. A known policy
+  //    figure, not a guess, so it reports as "legacy-price" rather than as an
+  //    estimate. Deliberately BELOW the recorded amount: a real billed figure
+  //    always beats a cohort default.
+  if (
+    !hasUnusableRecordedAmount &&
+    isLegacySubscriber(
+      { plan: user.plan, subscriberSince: user.subscriberSince },
+      // Passed EXPLICITLY rather than left to the default parameter so this
+      // module has exactly ONE reading of "is V2 pricing live" — the same
+      // binding the step-2 gate uses. Two independent readings could disagree.
+      V2_LIST_PRICING_LIVE_AT,
+    )
+  ) {
+    const legacy = legacyMonthlyPriceDollars(user.plan);
+    if (legacy !== null) return { amount: legacy, basis: "legacy-price" };
   }
 
-  // 3. Unknown: no recorded amount, and a missing or RETIRED price id. Show the
-  //    tier's list price but SAY it is an estimate.
+  // 4. A current price id on a row the legacy rule does not cover — a LITE
+  //    subscriber (the tier shipped WITH V2, so its price id and its list price
+  //    were created together and agree), or a Pro/Max row excluded above by an
+  //    unusable recorded amount.
+  if (currentIdMatch) return currentIdMatch;
+
+  // 5. Unknown: no recorded amount, a missing or RETIRED price id, and not in
+  //    the legacy cohort (a post-V2-launch row whose webhook never landed).
+  //    Show the tier's list price but SAY it is an estimate.
   const listPrice = listPriceForPlan(user.plan);
   if (listPrice === null) return { amount: 0, basis: "none" };
   return { amount: listPrice, basis: "list-price-estimate" };

@@ -247,6 +247,10 @@ export async function GET(_req: NextRequest) {
         stripePriceId: true,
         stripePriceAmountCents: true,
         stripePriceInterval: true,
+        // Best available "subscriber since" evidence — what will separate a
+        // pre-V2 LEGACY subscriber from a NEW V2 subscriber once the V2 list
+        // prices go live. See lib/pricing-legacy.ts.
+        createdAt: true,
       },
     }),
 
@@ -365,16 +369,38 @@ export async function GET(_req: NextRequest) {
   const avgPostsPerUser =
     totalUsers > 0 ? Math.round((totalPosts / totalUsers) * 10) / 10 : 0;
   const activeSubscriptions = activeSubscriptionUsers.length;
-  // Per-subscriber provenance, summed. `mrr` is unchanged in shape; the new
-  // counter says how much of it is a GUESS rather than a known amount, so the
-  // headline can never launder estimates into a confident total.
-  const mrrDetails = activeSubscriptionUsers.map(monthlyRevenueDetail);
+  // Per-subscriber provenance, summed. `mrr` is unchanged in SHAPE; the
+  // counters say how much of it is a GUESS and how much rests on the LEGACY
+  // cohort price, so the headline can never launder either into a confident
+  // total.
+  //
+  // ⚠️ THE HEADLINE CARRIED THE SAME DEFECT AS THE PER-ROW TABLE. Every paying
+  // Pro/Max account in production predates V2, so before lib/pricing-legacy.ts
+  // this reduce priced ~150 legacy subscribers at the V2 list prices that are
+  // not live — inflating platform MRR by roughly 7x on the MAX rows alone.
+  // Fixing `monthlyRevenueDetail` fixes this total by construction; the
+  // explicit mapping below exists only to pass `subscriberSince`.
+  const mrrDetails = activeSubscriptionUsers.map((u) =>
+    monthlyRevenueDetail({
+      plan: u.plan,
+      stripePriceId: u.stripePriceId,
+      stripePriceAmountCents: u.stripePriceAmountCents,
+      stripePriceInterval: u.stripePriceInterval,
+      subscriberSince: u.createdAt,
+    }),
+  );
   const mrr = mrrDetails.reduce((sum, d) => sum + d.amount, 0);
   const mrrEstimatedSubscribers = mrrDetails.filter(
     (d) => d.basis === "list-price-estimate",
   ).length;
   const mrrEstimatedAmount = mrrDetails
     .filter((d) => d.basis === "list-price-estimate")
+    .reduce((sum, d) => sum + d.amount, 0);
+  const mrrLegacySubscribers = mrrDetails.filter(
+    (d) => d.basis === "legacy-price",
+  ).length;
+  const mrrLegacyAmount = mrrDetails
+    .filter((d) => d.basis === "legacy-price")
     .reduce((sum, d) => sum + d.amount, 0);
 
   return NextResponse.json({
@@ -424,6 +450,12 @@ export async function GET(_req: NextRequest) {
       mrrEstimatedSubscribers,
       /** How many dollars of `mrr` those estimated subscribers contribute. */
       mrrEstimatedAmount,
+      /** Subscribers inside `mrr` priced at the PRE-V2 LEGACY plan price
+       *  (lib/pricing-legacy.ts) — a known cohort figure, not a guess, and
+       *  today that is expected to be nearly every paying Pro/Max account. */
+      mrrLegacySubscribers,
+      /** How many dollars of `mrr` those legacy subscribers contribute. */
+      mrrLegacyAmount,
     },
     brands: {
       total: totalBrands,

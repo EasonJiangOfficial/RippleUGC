@@ -74,6 +74,12 @@ export interface AdminStats {
   revenue: {
     activeSubscriptions: number;
     mrr: number;
+    /** Subscribers inside `mrr` priced at the PRE-V2 LEGACY plan price
+     *  (lib/pricing-legacy.ts) rather than at a V2 list price that is not
+     *  live yet. Optional so a stale/cached response renders without them. */
+    mrrLegacySubscribers?: number;
+    /** Dollars of `mrr` those legacy subscribers contribute. */
+    mrrLegacyAmount?: number;
   };
   brands: {
     total: number;

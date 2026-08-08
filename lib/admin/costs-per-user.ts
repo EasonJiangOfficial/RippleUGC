@@ -63,16 +63,19 @@ export type MrrBasis = "subscription" | "trial" | "granted" | "none";
  * how well we KNOW the amount:
  *   - "billed-exact":        recorded from what Stripe actually bills.
  *   - "list-price":          the sub is on a CURRENT list price id.
- *   - "list-price-estimate": UNKNOWN — no recorded amount and a missing or
- *                            RETIRED price id, so the tier's CURRENT list price
- *                            is a GUESS. This is exactly the grandfathered case
- *                            (spec P4) that reported a $49/mo early-bird MAX
- *                            subscriber as $349/mo.
+ *   - "legacy-price":        a PRE-V2 subscriber, priced at the owner-set
+ *                            legacy plan price (lib/pricing-legacy.ts). KNOWN,
+ *                            not guessed — but a cohort default rather than a
+ *                            per-row measurement.
+ *   - "list-price-estimate": UNKNOWN — no recorded amount, a missing or
+ *                            RETIRED price id, and not in the legacy cohort, so
+ *                            the tier's CURRENT list price is a GUESS.
  *   - "unavailable":         no revenue booked ($0) — nothing to qualify.
  */
 export type MrrQuality =
   | "billed-exact"
   | "list-price"
+  | "legacy-price"
   | "list-price-estimate"
   | "unavailable";
 
@@ -83,6 +86,8 @@ function mrrQualityForBasis(basis: RevenueBasis): MrrQuality {
       return "billed-exact";
     case "list-price":
       return "list-price";
+    case "legacy-price":
+      return "legacy-price";
     case "list-price-estimate":
       return "list-price-estimate";
     case "none":
@@ -138,6 +143,18 @@ export interface TierAverage {
    * the aggregate from laundering per-row estimates into a confident total.
    */
   estimatedRevenueCount: number;
+  /**
+   * How many of this tier's `count` rows were priced at the LEGACY plan price
+   * (mrrQuality "legacy-price") rather than from a per-row measurement.
+   *
+   * Distinct from `estimatedRevenueCount` on purpose: a legacy row is a KNOWN
+   * price (the owner's pre-V2 figure), so it is not an estimate — but it is
+   * still a COHORT default, and an admin reading an average margin deserves to
+   * know how much of the tier is carried by it. Today this is expected to be
+   * nearly 100% of PRO/MAX; after the Stripe backfill runs it should fall as
+   * rows gain real recorded amounts.
+   */
+  legacyPricedCount: number;
 }
 
 export interface CostsPerUserResult {
@@ -260,6 +277,7 @@ async function candidatePayingUsers(): Promise<
     stripePriceId: string | null;
     stripePriceAmountCents: number | null;
     stripePriceInterval: string | null;
+    createdAt: Date;
     trialDecisionMade: boolean;
     role: string;
     adminRole: string;
@@ -284,6 +302,10 @@ async function candidatePayingUsers(): Promise<
       // subscriber. Without it every legacy row falls back to list price.
       stripePriceAmountCents: true,
       stripePriceInterval: true,
+      // Best available "subscriber since" evidence — the ONLY thing that will
+      // distinguish a pre-V2 legacy subscriber from a NEW V2 subscriber once
+      // the V2 list prices go live. See lib/pricing-legacy.ts.
+      createdAt: true,
       role: true,
       adminRole: true,
     },
@@ -304,6 +326,7 @@ async function fetchUserIdentities(userIds: readonly string[]): Promise<
       stripePriceId: string | null;
       stripePriceAmountCents: number | null;
       stripePriceInterval: string | null;
+      createdAt: Date;
       trialDecisionMade: boolean;
     }
   >
@@ -321,6 +344,10 @@ async function fetchUserIdentities(userIds: readonly string[]): Promise<
       // subscriber. Without it every legacy row falls back to list price.
       stripePriceAmountCents: true,
       stripePriceInterval: true,
+      // Best available "subscriber since" evidence — the ONLY thing that will
+      // distinguish a pre-V2 legacy subscriber from a NEW V2 subscriber once
+      // the V2 list prices go live. See lib/pricing-legacy.ts.
+      createdAt: true,
     },
   });
   return new Map(rows.map((r) => [r.id, r]));
@@ -375,6 +402,7 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
     stripePriceId: string | null;
     stripePriceAmountCents: number | null;
     stripePriceInterval: string | null;
+    createdAt: Date;
     trialDecisionMade: boolean;
   }
   const allCandidates = new Map<string, Candidate>();
@@ -419,7 +447,13 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
   let pfmCentsTotal = 0;
   const tierBuckets = new Map<
     string,
-    { count: number; costSum: number; marginSum: number; estimatedRevenue: number }
+    {
+      count: number;
+      costSum: number;
+      marginSum: number;
+      estimatedRevenue: number;
+      legacyRevenue: number;
+    }
   >();
   // currentMrrCents is a CURRENT-STATE figure (matches the design doc + the
   // admin MRR query) — captured once, applied to every row regardless of the
@@ -447,16 +481,22 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
     const isRevenueSubscriber =
       hasRealSub && (u.plan === "PRO" || u.plan === "MAX") && !inActiveTrial;
     // The AMOUNT and its PROVENANCE together. A grandfathered subscriber
-    // (spec P4 — retired Stripe price, no recorded amount) can only be priced
-    // at their tier's CURRENT list price, which is a guess; `revenue.basis`
-    // carries that so the table can render it as an estimate instead of as a
-    // fact. Reporting a legacy $49/mo MAX subscriber as a confident $349/mo is
-    // the defect this replaces.
+    // (spec P4 — retired Stripe price, no recorded amount) is priced at the
+    // owner-set LEGACY plan price, and `revenue.basis` says so, so the table
+    // renders "Legacy" rather than a confident current-list figure. Reporting a
+    // legacy MAX subscriber as $349/mo against a ~$345 cost — the absurd margin
+    // in the owner's screenshot — is the defect this replaces. Anything the
+    // legacy rule does NOT cover still falls back to a LABELLED estimate.
     const revenue = monthlyRevenueDetail({
       plan: u.plan,
       stripePriceId: u.stripePriceId,
       stripePriceAmountCents: u.stripePriceAmountCents,
       stripePriceInterval: u.stripePriceInterval,
+      // Account creation is the best "subscriber since" evidence this schema
+      // has (there is no subscription-start column, and the 110 null-price MAX
+      // rows have no subscription object to read one off). It is consulted
+      // ONLY after the exact sources fail, and only to decide pre/post-V2.
+      subscriberSince: u.createdAt,
     });
     const currentMrrCents = isRevenueSubscriber
       ? Math.round(revenue.amount * 100)
@@ -562,11 +602,17 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
       costSum: 0,
       marginSum: 0,
       estimatedRevenue: 0,
+      legacyRevenue: 0,
     };
     bucket.count += 1;
     bucket.costSum += estCostCents;
     bucket.marginSum += marginCents;
     if (mrrQuality === "list-price-estimate") bucket.estimatedRevenue += 1;
+    // Counted SEPARATELY from the estimate count — a legacy row is a known
+    // price, so folding it into `estimatedRevenue` would overstate how much of
+    // this tier's average margin is a guess, and dropping it entirely would
+    // hide that the average rests on a cohort default.
+    if (mrrQuality === "legacy-price") bucket.legacyRevenue += 1;
     tierBuckets.set(tier, bucket);
   }
 
@@ -603,6 +649,7 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
       avgCostCents: Math.round(bucket.costSum / bucket.count),
       avgMarginCents: Math.round(bucket.marginSum / bucket.count),
       estimatedRevenueCount: bucket.estimatedRevenue,
+      legacyPricedCount: bucket.legacyRevenue,
     };
   }
 
