@@ -90,6 +90,13 @@ export const ALERT_SOURCES = {
   // repo's abandoned-shell policy protects; every non-recoverable branch now
   // alerts through this source instead of running silently.
   CRON_DRIVE_TARGETLESS_RECOVERY: "cron/drive-targetless-recovery",
+  // Ripple V2 staff-Sheet handoff recovery sweep (worker/index.ts, every 60s;
+  // lib/sheets/handoff-recovery.ts). Owner decision D6 (2026-08-03) requires
+  // stale-Sheet-row alerting to ship WITH the handoff, because spec Q10 traded
+  // customer-facing transparency away IN EXCHANGE for internal alerting: the
+  // customer is never told a human is involved, so the ONLY signal that a
+  // handed-off post never reached the Sheet is this source.
+  CRON_SHEET_HANDOFF_RECOVERY: "cron/sheet-handoff-recovery",
   // Escrow epic (U7) — daily reconciliation job (worker/escrow-reconcile.ts):
   // internal ledger-vs-cache invariant sweep, Ripple-treasury-vs-ledger drift
   // check, and stale-OPEN-reservation hygiene. Read-only — alerts only, never
@@ -753,6 +760,23 @@ export const ALERT_CODES = {
   // Found in production 2026-07-30 (4 rows, one the owner's own) while the
   // videoless buckets were reporting them as having "no video/targets".
   SCHEDULED_POSTS_TARGETLESS: "SCHEDULED_POSTS_TARGETLESS",
+  // ── Ripple V2 staff-Sheet handoff (spec Q4/Q9/Q10, owner decision D6) ─────
+  // A `ScheduledPost` marked `publishHandoff = SHEET_PENDING` is HANDED OFF but
+  // NOT CONFIRMED WRITTEN. That state is excluded from every recovery sweep
+  // (`NOT_HANDED_OFF_WHERE`) and blocked at the worker's publish claim, so a row
+  // that stays there is in NO queue at all: not in the Sheet, not on the publish
+  // rail, and — because Q10 forbids telling the customer a human is involved —
+  // with nobody to notice. These two codes are the ONLY signal that exists.
+  //
+  // STALE: rows still SHEET_PENDING after the recovery sweep tried to place
+  // them. Each is a creator's post that will not publish until a human acts.
+  SHEET_HANDOFF_PENDING_STALE: "SHEET_HANDOFF_PENDING_STALE",
+  // BLOCKED: the recovery sweep itself could not run while pending rows exist —
+  // the four env vars are unset/blank on this service, Google refused the staff
+  // refresh token, or the sheet could not be read. Distinct from STALE because
+  // the remediation is an OPERATOR fixing configuration/credentials, not a human
+  // publishing a post.
+  SHEET_HANDOFF_SWEEP_BLOCKED: "SHEET_HANDOFF_SWEEP_BLOCKED",
   // API routes
   ROUTE_UNHANDLED_ERROR: "ROUTE_UNHANDLED_ERROR",
   ROUTE_VALIDATION_FAILED: "ROUTE_VALIDATION_FAILED",

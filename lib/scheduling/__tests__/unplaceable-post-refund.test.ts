@@ -24,11 +24,25 @@
  * marks the row SHEET_PENDING BEFORE writing the Sheet (deliberately — the
  * reverse order risks a post that a human AND the worker both publish). So a
  * failed Sheet write leaves a row that is marked (invisible to every sweep) and
- * absent from the Sheet (invisible to staff). Permanently stranded.
+ * absent from the Sheet (invisible to staff).
  *
  * That rail is the PRO/MAX rail. PRO/MAX are exactly the credit-metered plans.
- * The one unrecoverable path is the only one anybody is billed on — which is
+ * The hardest-to-recover path is the only one anybody is billed on — which is
  * why the Sheet case is the first test below.
+ *
+ * ═══ THIS HEADER USED TO END "Permanently stranded." — IT NO LONGER DOES ════
+ * That sentence was true when this file was written, and it was describing a
+ * DEFECT (D1) as though it were the design. `recoverPendingSheetHandoffs`
+ * (lib/sheets/handoff-recovery.ts) now owns the SHEET_PENDING set: it re-appends
+ * to the Sheet idempotently — identity-checking (post id, scheduled-for) against
+ * the sheet first, so a lost response cannot become a duplicate row a human
+ * posts twice — and alerts on whatever it still cannot place, which is the
+ * internal-alerting half of the trade spec Q10 made.
+ *
+ * The REFUND assertions below are unchanged and still load-bearing: recovery is
+ * best-effort and asynchronous, so the creator must not be billed at the moment
+ * the post reaches neither rail. What changed is that not being billed is no
+ * longer the ONLY remedy the creator gets.
  */
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 
@@ -49,7 +63,11 @@ vi.mock("@/lib/queue", () => ({
 const dest = vi.hoisted(() => ({
   resolve: vi.fn<() => "PUBLISH_QUEUE" | "EXTERNAL_SHEET">(() => "PUBLISH_QUEUE"),
 }));
-vi.mock("../destination", () => ({
+vi.mock("../destination", async (importOriginal) => ({
+  // PARTIAL mock. Only the RESOLVER is replaced — `SHEET_HANDOFF_CLAIM_DATA` is
+  // the REAL frozen fragment, so the marker assertions below are checked against
+  // the constant production writes, not a copy that can drift from it.
+  ...(await importOriginal<typeof import("../destination")>()),
   resolvePublishDestination: async () => dest.resolve(),
 }));
 
@@ -76,6 +94,7 @@ holder.current = new Proxy(
 
 import { grantCycleCredits } from "@/lib/credits/cycle";
 import { enqueueScheduledPublish } from "../enqueue";
+import { SHEET_HANDOFF_CLAIM_DATA } from "../destination";
 import { SCHEDULED_POST_REF_TYPE } from "../hooks";
 import type { ScheduleIntent } from "../types";
 
@@ -119,9 +138,25 @@ afterEach(() => {
 describe("a post that reaches NEITHER rail is not billed", () => {
   it("SHEET RAIL: a failed Sheet write gives the credit back", async () => {
     // ⚠️ THE MUTATION SENTINEL. Delete the try/catch around the rails in
-    // enqueue.ts and this is 99 — the PRO creator paid for a post that is
-    // marked SHEET_PENDING (so no sweep will touch it) and never reached the
-    // Sheet (so no human will either).
+    // enqueue.ts and this is 99 — the PRO creator paid for a post that reached
+    // neither rail.
+    //
+    // ═══ THE SECOND HALF OF THIS COMMENT WAS WRONG, AND HAS BEEN INVERTED ═══
+    // It used to justify itself with "…marked SHEET_PENDING (so no sweep will
+    // touch it) and never reached the Sheet (so no human will either)", and the
+    // file header above says the same at length: "Permanently stranded."
+    //
+    // That was an accurate description of a DEFECT (D1), quietly written down
+    // as if it were the design. Refunding the credit was necessary and is
+    // unchanged — but it never made the post whole, and a creator who is not
+    // billed for a post that silently never publishes has still lost the post.
+    //
+    // `recoverPendingSheetHandoffs` (lib/sheets/handoff-recovery.ts) now owns
+    // the SHEET_PENDING set: it re-appends idempotently (identity-checked
+    // against the sheet, so a lost response cannot become a duplicate a human
+    // posts twice) and alerts on whatever it cannot place. So this test still
+    // pins the refund, and the stranding it used to assert as permanent is
+    // pinned as RECOVERABLE next door.
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
     dest.resolve.mockReturnValue("EXTERNAL_SHEET");
     sheet.write.mockRejectedValue(BOOM);
@@ -131,6 +166,28 @@ describe("a post that reaches NEITHER rail is not billed", () => {
     ).rejects.toThrow(BOOM);
 
     expect(await balance()).toBe(100);
+  });
+
+  it("SHEET RAIL: the refund leaves the row IN the recovery sweep's selection set", async () => {
+    // The inversion, asserted rather than merely described. The refund must not
+    // "tidy up" by clearing the marker: `publishHandoff = SHEET_PENDING` is the
+    // ENTIRE selection predicate of the handoff recovery sweep, so clearing it
+    // would take the post out of the one queue that can still save it AND hand
+    // it back to the auto-publisher, which spec Q4 forbids.
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+    dest.resolve.mockReturnValue("EXTERNAL_SHEET");
+    sheet.write.mockRejectedValue(BOOM);
+
+    await expect(
+      enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() }),
+    ).rejects.toThrow(BOOM);
+
+    const markerCall = scheduledPost.update.mock.calls.at(-1) as
+      | [{ data: Record<string, unknown> }]
+      | undefined;
+    expect(markerCall?.[0].data).toEqual({ ...SHEET_HANDOFF_CLAIM_DATA });
+    // ...and nothing wrote a second time to undo it.
+    expect(scheduledPost.update).toHaveBeenCalledTimes(1);
   });
 
   it("QUEUE RAIL: a dead postQueue.add gives the credit back too", async () => {

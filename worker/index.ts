@@ -110,6 +110,7 @@ import {
   type DriveTargetSeed,
 } from "@/lib/drive/target-seeds";
 import { recoverDriveTargetlessShells } from "@/lib/drive/recover-targetless-shells";
+import { recoverPendingSheetHandoffs } from "@/lib/sheets/handoff-recovery";
 import { shouldSkipPollForNoPublishableTargets } from "@/lib/drive/publishability-gate";
 import { isVideoFile } from "@/lib/drive/video-file";
 import {
@@ -1726,6 +1727,31 @@ if (publishActive) {
   cron.schedule("* * * * *", () => {
     void safeWithCronLock("scheduled-overdue-recovery", 5 * 60 * 1000, async () => {
       await recoverOverdueScheduledPosts();
+      // ⛔ Ripple V2 (spec Q4/Q10, owner decision D6): the ONE owner of a
+      // `SHEET_PENDING` row. That state is excluded from the sweep above by
+      // `NOT_HANDED_OFF_WHERE` and blocked at this worker's publish claim, so
+      // nothing else in the system will ever look at it — a post whose Sheet
+      // write failed was in NO queue at all. This retries the append
+      // IDEMPOTENTLY (it reads the sheet's identity columns first, so a lost
+      // response can never become a second row a human posts twice) and alerts
+      // on whatever it cannot place, which is the internal-alerting half of the
+      // trade spec Q10 made when it decided the customer is never told.
+      //
+      // Inside the SAME `scheduled-overdue-recovery` cron lock as the sweep
+      // above, so it is fleet-wide single-flight: two replicas appending the
+      // same pending row concurrently is exactly the duplicate the identity read
+      // exists to prevent, and the read cannot see a peer's in-flight append.
+      //
+      // Makes ZERO Google calls when nothing is pending — which is every tick in
+      // every environment until the four handoff variables are set AND a handoff
+      // has actually failed. Isolated so a Sheets outage can never stop the
+      // Drive sweep below from running.
+      await recoverPendingSheetHandoffs().catch((e) =>
+        console.error(
+          "[sheet-handoff-recovery] sweep failed:",
+          e instanceof Error ? e.message : e,
+        ),
+      );
       // #42: heal Drive-imported shells that landed with a Video but zero
       // PostTargets (crash between create and createMany before the
       // transactional wrap). Restores targets from the watch folder, or

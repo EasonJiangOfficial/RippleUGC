@@ -50,6 +50,32 @@ import type { ScheduleIntent } from "./types";
 export type PublishDestination = "PUBLISH_QUEUE" | "EXTERNAL_SHEET";
 
 /**
+ * The only four things {@link resolvePublishDestination} actually reads.
+ *
+ * DELIBERATELY NARROWER THAN {@link ScheduleIntent}, which still satisfies it
+ * structurally. The resolver started life with exactly one caller — the shared
+ * `enqueueScheduledPublish`, which always has a full intent in hand — but FOUR
+ * other paths mint a `publish-post` job for an already-existing row (brand
+ * approve, release-from-hold, reschedule, managed dispatch) and none of them
+ * has an origin, a campaign, a transaction or a `hasTargets` answer to offer.
+ *
+ * Requiring a full `ScheduleIntent` at those sites would have meant inventing a
+ * `ScheduleOrigin` that does not describe what is happening — and a fabricated
+ * origin is how a routing decision starts lying about who made it. Narrowing
+ * the parameter instead keeps ONE resolver for all five, which is the whole
+ * point of the seam.
+ */
+export interface PublishDestinationIntent
+  extends Pick<ScheduleIntent, "userId" | "hasVideo" | "willPublish"> {
+  /**
+   * Diagnostic only — named in the rollout-gate warning. Widened to `string`
+   * (from `ScheduleOrigin`) and made OPTIONAL so the four job-minting paths can
+   * name themselves honestly instead of borrowing a row-creation origin.
+   */
+  origin?: string;
+}
+
+/**
  * ⛔ THE SWEEP-EXCLUSION FRAGMENT — THE SINGLE MOST LOAD-BEARING EXPORT HERE.
  *
  * Spread this into the `where` of ANY query that re-enqueues, dispatches, or
@@ -72,6 +98,38 @@ export type PublishDestination = "PUBLISH_QUEUE" | "EXTERNAL_SHEET";
 export const NOT_HANDED_OFF_WHERE = Object.freeze({
   publishHandoff: null,
 }) satisfies Prisma.ScheduledPostWhereInput;
+
+/**
+ * ⛔ THE WRITE-SIDE TWIN OF {@link NOT_HANDED_OFF_WHERE}. Spread this into the
+ * `data` of the write that would otherwise have minted a `publishJobId`.
+ *
+ * It is written down ONCE, here, for the same reason the exclusion is: five
+ * different code paths mint a publish job for a post, and each of them has to
+ * be able to say "not this one — a human owns it" in a way that cannot drift.
+ * All three columns are load-bearing together:
+ *
+ *   • `publishHandoff: SHEET_PENDING` — the durable marker every sweep and the
+ *     worker's publish claim filter on. Without it the row is re-enqueued
+ *     within ~2 minutes and auto-publishes.
+ *   • `publishHandoffAt: null` — "marked, not confirmed". The recovery sweep
+ *     (`lib/sheets/handoff-recovery.ts`) owns exactly this set. Carrying a
+ *     stale confirmation timestamp forward from an earlier handoff would make a
+ *     re-handed-off row look already delivered.
+ *   • `publishJobId: null` — the second, independent lock. The worker's claim
+ *     is `job.id === post.publishJobId`, so a row with no job id cannot be
+ *     published even by a hand-crafted job, and even if the marker were
+ *     somehow cleared.
+ *
+ * ⚠️ NULLING `publishJobId` IS NOT OPTIONAL AT A RE-HANDOFF SITE. The paths
+ * that mint a job on RESCHEDULE or RELEASE may be acting on a row that already
+ * carries one; leaving it set would leave a live delayed BullMQ job pointed at
+ * a post staff are about to publish by hand.
+ */
+export const SHEET_HANDOFF_CLAIM_DATA = Object.freeze({
+  publishHandoff: "SHEET_PENDING",
+  publishHandoffAt: null,
+  publishJobId: null,
+}) satisfies Prisma.ScheduledPostUncheckedUpdateInput;
 
 /**
  * The four columns `effectivePlan` needs. Mirrors `EFFECTIVE_PLAN_SELECT`
@@ -157,7 +215,7 @@ function isTrialActive(trialEndsAt: Date | null): boolean {
  * `onDelete: Cascade`, so this is unreachable in practice.
  */
 export async function resolvePublishDestination(
-  intent: ScheduleIntent,
+  intent: PublishDestinationIntent,
   client: Pick<typeof prisma, "user"> = prisma,
 ): Promise<PublishDestination> {
   if (!intent.willPublish || !intent.hasVideo) return "PUBLISH_QUEUE";
@@ -202,7 +260,7 @@ export async function resolvePublishDestination(
   const missing = missingHandoffSheetEnvVars();
   if (missing.length > 0) {
     console.warn(
-      `[scheduling] post ${intent.userId}/${intent.origin} resolves to the V2 ` +
+      `[scheduling] post ${intent.userId}/${intent.origin ?? "?"} resolves to the V2 ` +
         `staff-Sheet handoff by plan, but the handoff Sheet is NOT configured ` +
         `on this service (${missing.join(", ")} missing or blank). Falling back ` +
         `to the publish queue — this post WILL auto-publish, which spec Q4 says ` +

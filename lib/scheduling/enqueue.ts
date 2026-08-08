@@ -52,7 +52,10 @@ import { postQueue, enqueuePostReminder } from "@/lib/queue";
 import type { PublishJobData } from "@/lib/queue";
 import { writeScheduledPostToHandoffSheet } from "@/lib/sheets/handoff-writer";
 import type { HandoffFailureKind } from "@/lib/sheets/handoff-writer";
-import { resolvePublishDestination } from "./destination";
+import {
+  resolvePublishDestination,
+  SHEET_HANDOFF_CLAIM_DATA,
+} from "./destination";
 import {
   recordScheduledPostPublishable,
   refundUnplaceableScheduledPost,
@@ -85,13 +88,28 @@ export interface EnqueuedPublishJob {
  * ⚠️ READ THE POST-CONDITION BEFORE "FIXING" A CALLER THAT CATCHES THIS. When
  * this throws, the row is `publishHandoff = SHEET_PENDING`: it is excluded from
  * every recovery sweep and has NO publish job, so it will NOT auto-publish. It
- * is also NOT in the Sheet, so no human knows about it yet. That state is
- * deliberate and it is the SAFE one — an unpublished post is recoverable (a
- * human posts it late), an unintended publish is not.
+ * is also NOT in the Sheet, so no human knows about it YET.
+ *
+ * ═══ THAT STATE IS NOW OWNED, WHICH IT WAS NOT WHEN THIS CLASS WAS WRITTEN ══
+ * The original docblock here described the marked-but-unwritten row as
+ * "deliberate and SAFE" and stopped there. It was safe in the sense that
+ * mattered most — nothing double-publishes — but it was not OWNED: no sweep
+ * looked for it, nothing alerted, and spec Q10 forbids telling the creator a
+ * human is involved, so the post never went out and nobody was told. That was
+ * defect D1.
+ *
+ * `recoverPendingSheetHandoffs` (lib/sheets/handoff-recovery.ts) now owns this
+ * set: it retries the append IDEMPOTENTLY (reading the sheet's identity columns
+ * first, so a lost response cannot become a duplicate row a human posts twice)
+ * and alerts on whatever it cannot place. So the correct caller reaction to
+ * this error is to SURFACE IT and leave the row alone.
  *
  * The one thing a caller must NEVER do in response is clear `publishHandoff` or
- * mint a `publishJobId` to "unstick" the post: that hands a PRO/MAX post back
- * to auto-publishing, which spec Q4 forbids.
+ * mint a `publishJobId` to "unstick" the post. Beyond contradicting spec Q4, it
+ * is unsound: a failed `values:append` is not proof that nothing was appended
+ * (a timeout at our 8s ceiling looks identical to a request Google never saw),
+ * so clearing the marker can put the post on the publish queue while its row is
+ * already sitting in front of staff.
  */
 export class ExternalSheetHandoffError extends Error {
   readonly kind: HandoffFailureKind;
@@ -245,6 +263,9 @@ export async function enqueueScheduledPublish(
  *    invisible to staff, but also unpublishable. That is the recoverable
  *    direction. The reverse order (write, then mark) risks a row that is in the
  *    Sheet AND on the publish queue — a human posts it, and so does the worker.
+ *    "Recoverable" is now literal rather than aspirational:
+ *    `recoverPendingSheetHandoffs` (lib/sheets/handoff-recovery.ts) sweeps this
+ *    exact state, re-appends idempotently, and alerts on what it cannot place.
  * 3. NO `publishJobId` IS EVER MINTED. Both halves of the double-post guard
  *    therefore hold: the sweeps skip the row, and even a hand-crafted stale job
  *    fails the worker's `job.id === post.publishJobId` claim against NULL.
@@ -268,9 +289,12 @@ async function handOffToExternalSheet(args: {
   const { postId, scheduledAt, afterEnqueue } = args;
 
   // (1) The durable, sweep-excluding marker. Must be the first write.
+  // `SHEET_HANDOFF_CLAIM_DATA` (./destination.ts) is the ONE place the three
+  // columns of that marker are written down — shared with the four job-minting
+  // paths that also have to be able to say "a human owns this post".
   await prisma.scheduledPost.update({
     where: { id: postId },
-    data: { publishHandoff: "SHEET_PENDING", publishHandoffAt: null },
+    data: { ...SHEET_HANDOFF_CLAIM_DATA },
   });
 
   // (2) The Sheet row. Structured result, never a throw, so the failure kind
