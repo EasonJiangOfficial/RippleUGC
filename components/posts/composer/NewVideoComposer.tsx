@@ -47,6 +47,34 @@
  * non-null `postId`). Opening the tab and looking at it creates nothing. That
  * matters: pre-creating on click is exactly what built the 21-row `(untitled)`
  * wall this redesign exists to remove.
+ *
+ * ── The Plan path's editor handoff (owner, 2026-08-03) ─────────────────────
+ * *"if someone clicks the plan mode they should be able to upload assets,
+ * images, videos, sound effects, etc, and that should be sent to the editor for
+ * an optional auto editing stage, have a toggle for people to enable it."*
+ *
+ * That is the `assets` step (`ComposerAssetsStep`), Plan-only, never blocking.
+ * NOTHING about it is new plumbing:
+ *
+ *   - the presign → PUT → server-minted-key upload is the SAME
+ *     `POST /api/editing/requests/upload-url` the /editing board uses, so the
+ *     browser still never names a storage key and still cannot influence the
+ *     `kind`/`contentType`/`sizeBytes`/`filename` that reach the database;
+ *   - the request itself is the SAME `POST /api/editing/requests`, so the plan
+ *     gate, the shared readiness predicate, the `HeadObject` re-verification,
+ *     the atomic 4-credit charge and the refuse-and-discard cleanup are all the
+ *     existing ones. Sound effects needed no new MIME work: `AUDIO` was already
+ *     in the allowlist and already a legal `EditRequestAsset.kind`.
+ *
+ * The genuinely new parts are two columns: `EditRequest.scheduledPostId` (this
+ * composer already HAS a planner row, so the request points at it — the reverse
+ * of Q12.6's link, and what stops the delivered edit minting a second row) and
+ * the `autoEdit` pair (see lib/editor/auto-edit.ts).
+ *
+ * ⚠️ THE HANDOFF RUNS AFTER THE POST IS COMMITTED, AND CANNOT FAIL IT. The
+ * planner row is what the request points at, so it has to exist first; and a
+ * creator who has walked six screens must not lose the post because a paid
+ * add-on was refused. A refusal becomes a sentence on the success toast.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -93,6 +121,7 @@ import {
 import { useToast } from "@/lib/toast-context";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { safeJson } from "@/lib/safe-json";
+import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
 import {
   COMPOSER_STEP_HINTS,
   COMPOSER_STEP_TITLES,
@@ -105,7 +134,15 @@ import {
   type ComposerPath,
   type ComposerStepId,
 } from "@/lib/planner/composer-steps";
-import type { ReferenceVideoSnapshot } from "@/lib/planner/reference-video";
+import type {
+  ReferenceVideoSnapshot,
+  ReferenceVideoType,
+} from "@/lib/planner/reference-video";
+import { ComposerAssetsStep } from "@/components/posts/composer/ComposerAssetsStep";
+import type {
+  EditRequestGateDto,
+  StagedIngredient,
+} from "@/components/editing/EditRequestBoard";
 
 // ─── Wire shapes ────────────────────────────────────────────────────────────
 
@@ -182,10 +219,35 @@ export function NewVideoComposer({
   // in the future, and a pre-filled past time is a guaranteed error toast.
   const [scheduledAt, setScheduledAt] = useState(() => localDatetimeIn(60));
 
+  // The id and type are kept alongside the snapshot, not thrown away: the
+  // editor handoff needs `referenceVideoId` (Q12.3 makes it REQUIRED, and it is
+  // NOT NULL in the database) and `referenceVideoType`. The picker has always
+  // returned both — this state simply stopped discarding them.
   const [reference, setReference] = useState<{
+    readonly referenceVideoId: string;
+    readonly type: ReferenceVideoType;
     readonly snapshot: ReferenceVideoSnapshot;
   } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+
+  // ─── The Plan path's editor handoff (owner, 2026-08-03) ───────────────────
+  // Ingredients staged for an EditRequest, plus the OPTIONAL automated pass.
+  //
+  // ⚠️ `autoEdit` INITIALISES FALSE AND THAT IS THE PRODUCT DECISION, not a
+  // placeholder: "optional… have a toggle for people to enable it" — enable,
+  // not disable. `resetAll` puts it back to false for the same reason, so the
+  // second post of a session never inherits the first one's opt-in.
+  const [assets, setAssets] = useState<StagedIngredient[]>([]);
+  const [autoEdit, setAutoEdit] = useState(false);
+  const [assetsUploading, setAssetsUploading] = useState(false);
+  const [assetsError, setAssetsError] = useState<string | null>(null);
+  // The editing gate (plan + credit balance). Fetched LAZILY, the first time the
+  // creator actually reaches the assets step — never on mount. Most composer
+  // sessions are the Post path and never need it, and Q6's "the block must be
+  // visible BEFORE the user composes" is satisfied by having it in hand when
+  // that screen renders rather than by fetching it for everyone.
+  const [editGate, setEditGate] = useState<EditRequestGateDto | null>(null);
+  const gateFetchedRef = useRef(false);
 
   const [uploading, setUploading] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
@@ -363,6 +425,17 @@ export function NewVideoComposer({
     setReference(null);
     setUploadPct(0);
     setAdvancedOpen(false);
+    // The staged ingredients belong to the request that was just sent (or to
+    // the flow that was just abandoned) and must not leak into the next post.
+    // NOT discarded from storage here: on the success path the server now owns
+    // those objects, and blindly DELETEing them would destroy the ingredients
+    // of a request that was accepted moments ago. The abandonment case is the
+    // upload TTL sweep's job, exactly as it is for the /editing board.
+    setAssets([]);
+    setAssetsError(null);
+    // Back to OFF. An opt-in to an automated pass is per-request consent, so
+    // the second post of a session must not inherit the first one's.
+    setAutoEdit(false);
     setTiktokByAccount({});
     setYoutubeByAccount({});
     setInstagramByAccount({});
@@ -403,6 +476,138 @@ export function NewVideoComposer({
     [ensureDraft, toast],
   );
 
+  // ─── Plan-path ingredients (owner, 2026-08-03) ────────────────────────────
+
+  /**
+   * Fetch the editing gate ONCE, lazily. Called when the assets step mounts.
+   *
+   * `gateFetchedRef` (not the state) is the lock — two renders in the same tick
+   * both see `editGate === null` and would both fetch.
+   */
+  const loadEditGate = useCallback(async () => {
+    if (gateFetchedRef.current) return;
+    gateFetchedRef.current = true;
+    try {
+      const res = await fetch("/api/editing/requests");
+      if (!res.ok) return;
+      const body = await safeJson<{ gate?: EditRequestGateDto }>(res);
+      if (body?.gate) setEditGate(body.gate);
+    } catch {
+      // Silent. A missing gate leaves the step in its loading shape, which
+      // offers nothing and blocks nothing — the Plan flow stays walkable.
+    }
+  }, []);
+
+  /**
+   * Stage files for the editor.
+   *
+   * THE SAME TWO-PHASE HANDSHAKE `/editing` USES, and deliberately not a second
+   * upload path: presign (server-derived key, byte length bound INTO the
+   * signature) → PUT straight to storage → keep only the returned
+   * `storagePath`. The browser never names a key and never influences the
+   * `kind`, `contentType`, `sizeBytes` or `filename` that eventually reach the
+   * database — those are re-derived from the stored object at submit time.
+   *
+   * Files are uploaded ONE AT A TIME on purpose: `existingCount`/`existingBytes`
+   * are how the presign route applies the per-request caps, and a parallel
+   * fan-out would send the same stale totals with every call and sail past both.
+   */
+  const handleAssetFiles = useCallback(
+    async (files: FileList) => {
+      setAssetsError(null);
+      setAssetsUploading(true);
+      // Read from a local running copy rather than `assets`: the state updates
+      // below are async, so a second file in the same batch would otherwise be
+      // presigned against the totals from before the first one.
+      let staged = [...assets];
+      try {
+        for (const file of Array.from(files)) {
+          if (staged.length >= MAX_INGREDIENTS_PER_REQUEST) {
+            setAssetsError(
+              `A request can hold at most ${MAX_INGREDIENTS_PER_REQUEST} files.`,
+            );
+            break;
+          }
+          const presign = await fetch("/api/editing/requests/upload-url", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              filename: file.name,
+              contentType: file.type,
+              sizeBytes: file.size,
+              existingCount: staged.length,
+              existingBytes: staged.reduce((n, a) => n + a.sizeBytes, 0),
+            }),
+          });
+          const target = await safeJson<{
+            uploadUrl?: string;
+            storagePath?: string;
+            filename?: string;
+            kind?: StagedIngredient["kind"];
+            contentType?: string;
+            error?: string;
+          }>(presign);
+          if (!presign.ok || !target?.uploadUrl || !target.storagePath) {
+            // The route's `error` is already user-facing copy (unsupported
+            // type, too large, too many, plan not eligible).
+            setAssetsError(target?.error ?? "That file couldn't be uploaded.");
+            break;
+          }
+          const put = await fetch(target.uploadUrl, {
+            method: "PUT",
+            headers: { "Content-Type": target.contentType ?? file.type },
+            body: file,
+          });
+          if (!put.ok) {
+            setAssetsError("That upload didn't finish. Try again.");
+            break;
+          }
+          staged = [
+            ...staged,
+            {
+              storagePath: target.storagePath,
+              filename: target.filename ?? file.name,
+              kind: target.kind ?? "VIDEO",
+              sizeBytes: file.size,
+            },
+          ];
+          setAssets(staged);
+        }
+      } catch {
+        setAssetsError("Network error while uploading. Try again.");
+      } finally {
+        setAssetsUploading(false);
+      }
+    },
+    [assets],
+  );
+
+  /**
+   * Take a staged file back out.
+   *
+   * The bytes are DISCARDED AT THE MOMENT OF ABANDONMENT rather than left for
+   * the TTL sweep — same reasoning as the /editing board. The DELETE re-asserts
+   * ownership per key server-side, so this cannot become an
+   * arbitrary-object-deletion primitive.
+   */
+  const handleAssetRemove = useCallback((storagePath: string) => {
+    setAssets((prev) => prev.filter((a) => a.storagePath !== storagePath));
+    setAssetsError(null);
+    void fetch("/api/editing/requests/upload-url", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ storagePaths: [storagePath] }),
+    }).catch(() => undefined);
+  }, []);
+
+  // Fetch the editing gate the first time the assets step is reached — never
+  // on mount. Most composer sessions are the Post path and never touch this.
+  // `loadEditGate` is itself idempotent (a ref lock), so a re-render of the
+  // same step cannot re-fetch.
+  useEffect(() => {
+    if (step === "assets") void loadEditGate();
+  }, [step, loadEditGate]);
+
   // ─── Reference picker ─────────────────────────────────────────────────────
 
   const openPicker = useCallback(async () => {
@@ -414,6 +619,72 @@ export function NewVideoComposer({
   }, [ensureDraft]);
 
   // ─── Finish ───────────────────────────────────────────────────────────────
+
+  /**
+   * Send the staged ingredients to the editor pool, tied to `scheduledPostId`.
+   *
+   * ═══ IT REUSES `POST /api/editing/requests`. NO SECOND CREATE PATH. ══════
+   * The plan gate, the shared readiness predicate, the `HeadObject`
+   * re-verification of every uploaded object, the atomic 4-credit charge, and
+   * the refuse-and-discard cleanup all live behind that one endpoint. A
+   * composer-specific endpoint would have had to reproduce five things whose
+   * entire value is that there is one of each.
+   *
+   * ═══ IT NEVER FAILS THE POST ═════════════════════════════════════════════
+   * By the time this runs the planner row is committed and the creator's post
+   * IS planned. A refused request (out of credits, plan lapsed between the gate
+   * fetch and now, an object that vanished) therefore returns a note for the
+   * success toast rather than throwing: losing the ingredients is a real
+   * disappointment, losing the post they just spent five screens on would be a
+   * bug. The server discards the abandoned objects on its own refusal path.
+   *
+   * Returns a sentence to append to the success toast — "" when there is
+   * nothing extra to say.
+   */
+  const sendToEditor = useCallback(
+    async (scheduledPostId: string): Promise<string> => {
+      const referenceVideoId = reference?.referenceVideoId?.trim();
+      if (!referenceVideoId) {
+        // Q12.3: the reference video is REQUIRED, and it is NOT NULL in the
+        // database — a request without one cannot be persisted at all. The
+        // assets step says so before any file is accepted; this is the
+        // belt-and-braces for a reference cleared after uploading.
+        return " Your files weren't sent — an editing request needs a reference video.";
+      }
+      try {
+        const res = await fetch("/api/editing/requests", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            referenceVideoId,
+            referenceVideoType: reference?.type ?? null,
+            referenceVideoSnapshot: reference?.snapshot ?? null,
+            campaignId: campaignId || null,
+            caption: caption || null,
+            storagePaths: assets.map((a) => a.storagePath),
+            // The link that makes this request belong to the post just
+            // created, rather than minting a second planner row when the edit
+            // comes back. Re-proven against the session user server-side.
+            scheduledPostId,
+            // OFF unless the creator ticked the box on the assets step.
+            autoEdit,
+          }),
+        });
+        if (!res.ok) {
+          const body = await safeJson<{ error?: string }>(res);
+          return ` Your post is planned, but the files weren't sent: ${
+            body?.error ?? "the editing request was refused."
+          }`;
+        }
+        return autoEdit
+          ? " Your material is with the editors, queued for an automatic first pass."
+          : " Your material is with the editors.";
+      } catch {
+        return " Your post is planned, but the files couldn't be sent to an editor.";
+      }
+    },
+    [assets, autoEdit, campaignId, caption, reference],
+  );
 
   const handleFinish = useCallback(async () => {
     if (submittingRef.current) return;
@@ -489,8 +760,21 @@ export function NewVideoComposer({
         toast.error(err?.error ?? "Couldn't schedule the post.");
         return;
       }
+      // ── THE EDITOR HANDOFF, AFTER the post exists. ────────────────────
+      // Ordered deliberately: the planner row is what the request POINTS AT
+      // (`EditRequest.scheduledPostId`), so it must be committed first. And if
+      // this second call fails, the creator still has their planned post —
+      // whereas creating the request first and then failing to schedule would
+      // charge 4 credits for a request tied to nothing.
+      let handoffNote = "";
+      if (path === "plan" && assets.length > 0) {
+        handoffNote = await sendToEditor(id);
+      }
+
       toast.success(
-        videoId ? "Scheduled — Ripple will post it for you." : "Added to your planner.",
+        videoId
+          ? "Scheduled — Ripple will post it for you."
+          : `Added to your planner.${handoffNote}`,
       );
       resetAll();
       onCreated();
@@ -504,6 +788,7 @@ export function NewVideoComposer({
     }
   }, [
     accountIds,
+    assets.length,
     caption,
     campaignId,
     ensureDraft,
@@ -511,8 +796,10 @@ export function NewVideoComposer({
     instagramByAccount,
     instagramSelected,
     onCreated,
+    path,
     resetAll,
     scheduledAt,
+    sendToEditor,
     tiktokByAccount,
     tiktokSelected,
     toast,
@@ -666,6 +953,29 @@ export function NewVideoComposer({
               reference={reference}
               onOpenPicker={() => void openPicker()}
               onClear={() => setReference(null)}
+            />
+          )}
+
+          {/* Owner 2026-08-03: "if someone clicks the plan mode they should be
+              able to upload assets, images, videos, sound effects, etc, and
+              that should be sent to the editor for an optional auto editing
+              stage, have a toggle for people to enable it."
+
+              Its own step rather than a tray on the reference step — argued in
+              lib/planner/composer-steps.ts. It never blocks: `canAdvance`
+              returns true for it unconditionally, so a creator who attaches
+              nothing walks straight past. */}
+          {step === "assets" && (
+            <ComposerAssetsStep
+              gate={editGate}
+              hasReferenceVideo={reference !== null}
+              assets={assets}
+              autoEdit={autoEdit}
+              uploading={assetsUploading}
+              error={assetsError}
+              onPickFiles={(files) => void handleAssetFiles(files)}
+              onRemove={handleAssetRemove}
+              onToggleAutoEdit={setAutoEdit}
             />
           )}
 
@@ -830,7 +1140,11 @@ export function NewVideoComposer({
             setAccountIds([]);
           }}
           onPicked={(update) => {
-            setReference({ snapshot: update.snapshot });
+            setReference({
+              referenceVideoId: update.referenceVideoId,
+              type: update.type,
+              snapshot: update.snapshot,
+            });
             // The server auto-fills the draft's caption from the reference
             // (hashtags stripped) and its script from the stored transcript.
             // Reflect the caption here so the next step opens pre-filled

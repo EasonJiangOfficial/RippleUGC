@@ -54,15 +54,66 @@ describe("the two paths", () => {
     ]);
   });
 
-  it("Plan swaps the video step for a reference step, same length", () => {
+  it("Plan swaps the video step for reference AND adds an assets step", () => {
     expect(PLAN_STEPS).toEqual([
       "campaign",
       "reference",
+      "assets",
       "caption",
       "platforms",
       "schedule",
     ]);
-    expect(PLAN_STEPS.length).toBe(POST_STEPS.length);
+  });
+
+  it("the two paths are NOT the same length, and nothing may assume they are", () => {
+    // INVERTED 2026-08-03. This assertion used to read
+    // `expect(PLAN_STEPS.length).toBe(POST_STEPS.length)`, which was true only
+    // by coincidence — `reference` happened to sit exactly where `video` sat.
+    // Owner: "if someone clicks the plan mode they should be able to upload
+    // assets… for an optional auto editing stage". Plan now has a step Post
+    // does not, so equal length is no longer a property of this design and
+    // pinning it would block the next Plan-only step for the same bad reason.
+    // What IS still guaranteed is that Plan is a SUPERSET-shaped, longer flow.
+    expect(PLAN_STEPS.length).toBeGreaterThan(POST_STEPS.length);
+    expect(PLAN_STEPS.length - POST_STEPS.length).toBe(1);
+  });
+
+  it("assets is PLAN-ONLY — the Post path already has the finished cut", () => {
+    // Not a both-sides-should-match omission. The Post path's `video` step IS
+    // the finished video; ingredients exist to brief an edit that has not
+    // happened yet.
+    expect(POST_STEPS).not.toContain("assets");
+    expect(PLAN_STEPS).toContain("assets");
+    expect(stepsForPath("post", MANY)).not.toContain("assets");
+    expect(stepsForPath("post", ONE)).not.toContain("assets");
+    expect(stepsForPath("post", NONE)).not.toContain("assets");
+  });
+
+  it("assets comes AFTER reference and BEFORE caption", () => {
+    // Order is the argument: say what you are going for, hand over the raw
+    // material, then write what it says.
+    const plan = stepsForPath("plan", MANY);
+    expect(plan.indexOf("reference")).toBeLessThan(plan.indexOf("assets"));
+    expect(plan.indexOf("assets")).toBeLessThan(plan.indexOf("caption"));
+  });
+
+  it("assets is ALWAYS present on Plan, at every campaign count", () => {
+    // Same rule as `reference`: shown so it is discoverable, skippable so it is
+    // not a wall. It must never be conditionally hidden.
+    expect(stepsForPath("plan", MANY)).toContain("assets");
+    expect(stepsForPath("plan", ONE)).toContain("assets");
+    expect(stepsForPath("plan", NONE)).toContain("assets");
+  });
+
+  it("keeps ONE decision per screen — assets did NOT merge into reference", () => {
+    // The cheap move was a file tray bolted onto the reference step. That is
+    // two decisions (pick an inspiration; assemble N files) on one screen,
+    // which is the thing this module exists to stop.
+    expect(PLAN_STEPS.filter((s) => s === "assets")).toHaveLength(1);
+    expect(PLAN_STEPS.filter((s) => s === "reference")).toHaveLength(1);
+    expect(stepsForPath("plan", MANY).indexOf("assets")).not.toBe(
+      stepsForPath("plan", MANY).indexOf("reference"),
+    );
   });
 
   it("the CAMPAIGN is the first decision on BOTH paths", () => {
@@ -149,6 +200,32 @@ describe("canAdvance", () => {
     expect(canAdvance("reference", EMPTY)).toBe(true);
   });
 
+  it("NEVER blocks the assets step — attaching nothing is the common case", () => {
+    // "Attach files" reads like a requirement; it is not. Blocking here would
+    // make an OPTIONAL paid add-on mandatory to reach the schedule step.
+    expect(canAdvance("assets", EMPTY)).toBe(true);
+    expect(blockedReason("assets", EMPTY)).toBeNull();
+  });
+
+  it("the Plan path is walkable end to end without ever attaching a file", () => {
+    // The property that matters, stated over the WHOLE flow rather than one
+    // step: with only the two genuinely-required answers filled in, no step of
+    // the Plan flow refuses to advance. Derived from `stepsForPath`, so a
+    // future Plan-only step is covered the day it is added.
+    const walkable: ComposerState = {
+      ...EMPTY,
+      campaignId: "camp-1",
+      accountIds: ["acct-1"],
+      scheduledAt: "2026-09-01T10:00",
+    };
+    for (const step of stepsForPath("plan", MANY)) {
+      expect({ step, ok: canAdvance(step, walkable) }).toEqual({
+        step,
+        ok: true,
+      });
+    }
+  });
+
   it("never blocks the merged caption step — caption AND hashtags stay optional", () => {
     expect(canAdvance("caption", EMPTY)).toBe(true);
     expect(canAdvance("caption", { ...EMPTY, caption: "hello" })).toBe(true);
@@ -197,7 +274,9 @@ describe("navigation", () => {
     expect(nextStep("post", "caption", MANY)).toBe("platforms");
     expect(nextStep("post", "schedule", MANY)).toBeNull();
     expect(nextStep("plan", "campaign", MANY)).toBe("reference");
-    expect(nextStep("plan", "reference", MANY)).toBe("caption");
+    // UPDATED 2026-08-03: `assets` now sits between reference and caption.
+    expect(nextStep("plan", "reference", MANY)).toBe("assets");
+    expect(nextStep("plan", "assets", MANY)).toBe("caption");
   });
 
   it("walks backward to the start and stops", () => {
@@ -215,7 +294,10 @@ describe("navigation", () => {
 
   it("indexes a step within its own path", () => {
     expect(stepIndex("post", "platforms", MANY)).toBe(3);
-    expect(stepIndex("plan", "platforms", MANY)).toBe(3);
+    // UPDATED 2026-08-03: one higher on Plan than on Post, because Plan gained
+    // the `assets` step ahead of it. The two paths no longer index alike.
+    expect(stepIndex("plan", "platforms", MANY)).toBe(4);
+    expect(stepIndex("plan", "assets", MANY)).toBe(2);
     // …and one lower when the campaign step was dropped.
     expect(stepIndex("post", "platforms", ONE)).toBe(2);
     // "video" does not exist on the Plan path.

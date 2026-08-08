@@ -59,6 +59,7 @@ import {
   notifyEditorClaimConfirmed,
   notifyEditorsRequestAvailable,
 } from "@/lib/editor/notifications";
+import { AUTO_EDIT_STAGE, initialAutoEditStage } from "@/lib/editor/auto-edit";
 
 /** The request lifecycle. CHECK-constrained in the DB to exactly these four. */
 export const EDIT_REQUEST_STATUS = {
@@ -315,6 +316,28 @@ export interface CreateEditRequestInput {
     contentType: string;
     sizeBytes: number;
   }>;
+  /**
+   * The planner row this request was raised FROM — the New-video composer's
+   * Plan path only, where the `ScheduledPost` already exists.
+   *
+   * ⚠️ THE CALLER MUST HAVE PROVEN THIS ROW BELONGS TO `creatorUserId`. This
+   * module is worker-safe and holds no session, so it cannot check ownership
+   * itself without a read it has no business doing; the route
+   * (`app/api/editing/requests/route.ts`) proves it and this field is trusted
+   * thereafter. `null`/omitted for the /editing flow, where Q12.6 mints the
+   * planner row LATER from the delivered video.
+   */
+  scheduledPostId?: string | null;
+  /**
+   * The creator's consent to an OPTIONAL automated first pass.
+   *
+   * ⚠️ OMITTED MEANS OFF. `initialAutoEditStage` maps anything that is not an
+   * explicit `true` to a null stage, so every existing caller — and every
+   * future one that forgets this field — creates a request with no automated
+   * stage. That is the owner's "optional… have a toggle for people to enable
+   * it", made structural rather than conventional.
+   */
+  autoEdit?: boolean | null;
 }
 
 export type CreateEditRequestResult =
@@ -443,6 +466,23 @@ export async function createEditRequest(
           title: input.title ?? null,
           caption: input.caption ?? null,
           notes: input.notes ?? null,
+          // The planner row this was raised from (composer Plan path), or null
+          // for the /editing flow where Q12.6 mints one later.
+          scheduledPostId: input.scheduledPostId ?? null,
+          // ── THE AUTO-EDIT PAIR. Derived TOGETHER from one input, by the one
+          // function that owns the mapping, so `autoEdit=false` with a stage
+          // (an automated pass queued over footage nobody consented to) is not
+          // expressible here. The DB CHECK
+          // `EditRequest_autoEdit_stage_coherent` is the second, independent
+          // guard for a path that never comes through this module.
+          //
+          // ⚠️ status is STILL `AVAILABLE` even when autoEdit is true. The
+          // request goes into the human pool exactly as it always did, so both
+          // Q14 sweeps still reach it. There is no automated editing engine in
+          // this repo; a request parked out of the pool waiting for one would
+          // sit forever with the creator's 4 credits spent.
+          autoEdit: input.autoEdit === true,
+          autoEditStage: initialAutoEditStage(input.autoEdit),
           status: EDIT_REQUEST_STATUS.AVAILABLE,
           creditsCharged,
           claimDeadlineAt,
@@ -532,6 +572,26 @@ export async function claimEditRequest(
         ),
       },
     });
+
+    if (claim.count > 0) {
+      // ── A HUMAN TOOK IT, SO THE AUTOMATED PASS IS MOOT. ─────────────────
+      // A SEPARATE, NARROWER statement rather than another key in the CAS's
+      // `data`: the claim predicate above is copied verbatim from
+      // `acceptEditTask` and is the thing that makes two simultaneous claims
+      // impossible — widening it is how that guarantee gets accidentally
+      // weakened. This one is guarded on `autoEditStage: PENDING`, so it is a
+      // no-op for the overwhelming majority of requests (stage null, the
+      // toggle off) and for one already RUNNING — which the transition table
+      // deliberately does NOT allow to be skipped, because a human claiming
+      // mid-run must not erase the fact that a pass was running.
+      //
+      // Inside the same transaction as the claim, so "claimed" and
+      // "superseded" commit together.
+      await tx.editRequest.updateMany({
+        where: { id: editRequestId, autoEditStage: AUTO_EDIT_STAGE.PENDING },
+        data: { autoEditStage: AUTO_EDIT_STAGE.SKIPPED },
+      });
+    }
 
     if (claim.count === 0) {
       // Distinguish "already taken" from "not yours / gone" WITHOUT leaking

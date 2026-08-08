@@ -69,6 +69,12 @@ export interface FakeEditRequestRow {
   claimDeadlineAt: Date;
   deliveryDeadlineAt: Date | null;
   refundedAt: Date | null;
+  /** The planner row this request was raised FROM (composer Plan path). */
+  scheduledPostId: string | null;
+  /** The creator's consent to an automated first pass. DEFAULT false. */
+  autoEdit: boolean;
+  /** PENDING | RUNNING | COMPLETE | FAILED | SKIPPED, or null. */
+  autoEditStage: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -253,6 +259,13 @@ export function createFakeMarketplacePrisma() {
         claimDeadlineAt: (data.claimDeadlineAt as Date) ?? now,
         deliveryDeadlineAt: (data.deliveryDeadlineAt as Date | null) ?? null,
         refundedAt: null,
+        scheduledPostId: (data.scheduledPostId as string | null) ?? null,
+        // Mirrors the column defaults EXACTLY — `autoEdit` defaults to false and
+        // `autoEditStage` to null, so a test that omits them exercises the same
+        // OFF state a real insert would produce. Coercing to `Boolean(...)`
+        // here instead would hide a caller passing a truthy non-boolean.
+        autoEdit: (data.autoEdit as boolean | undefined) ?? false,
+        autoEditStage: (data.autoEditStage as string | null | undefined) ?? null,
         createdAt: now,
         updatedAt: now,
       };
@@ -261,6 +274,15 @@ export function createFakeMarketplacePrisma() {
       if (!row.referenceVideoId || row.referenceVideoId.trim() === "") {
         throw new Error(
           'fake: null value in column "referenceVideoId" violates not-null constraint',
+        );
+      }
+      // `EditRequest_autoEdit_stage_coherent`, mirrored. Consent and state
+      // cannot disagree in the real database, so a test must not be able to
+      // write a row where they do — that would let "the toggle defaults OFF"
+      // pass while a stage was silently being queued.
+      if (row.autoEdit ? row.autoEditStage === null : row.autoEditStage !== null) {
+        throw new Error(
+          'fake: new row violates check constraint "EditRequest_autoEdit_stage_coherent"',
         );
       }
       editRequests.set(row.id, row);

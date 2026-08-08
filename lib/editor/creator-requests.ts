@@ -388,10 +388,22 @@ function defaultScheduledAt(now: Date = new Date()): Date {
  * worker's `!post.publishJobId` refusal keeps it unpublishable until the creator
  * schedules it for real, and that later action is what costs the 1 credit.
  *
- * ═══ IDEMPOTENT, WITHOUT A SCHEMA CHANGE ═══════════════════════════════════
- * A double-click must not create two planner rows, and there is no
- * `EditRequest.scheduledPostId` column to key on. Two existing constraints are
- * composed instead:
+ * ═══ A COMPOSER-RAISED REQUEST ALREADY HAS A PLANNER ROW ═══════════════════
+ * `EditRequest.scheduledPostId` (added 2026-08-03) is non-null when the
+ * New-video composer's Plan path raised the request. That link runs the
+ * OPPOSITE way to this function's: the planner row came FIRST and the request
+ * points at it. When it is set and the row still belongs to the creator, this
+ * function ATTACHES the delivered video to that row and returns it with
+ * `created: false` — it does not mint a second one. One video, one planner
+ * entry, and the entry is the one the creator has been looking at.
+ *
+ * The /editing flow (Q12.5) leaves that column NULL and is completely
+ * unchanged: it still creates the row here, because there is none yet.
+ *
+ * ═══ IDEMPOTENT, INCLUDING FOR REQUESTS WITH NO LINK ═══════════════════════
+ * A double-click must not create two planner rows, and a request submitted
+ * from /editing has no `scheduledPostId` to key on. Two existing constraints
+ * are composed for that case:
  *
  *   1. `Video.storagePath` is `@unique`. The delivered asset has exactly one
  *      `Video` row, forever — so "has this delivery been added?" is answerable
@@ -436,6 +448,7 @@ export async function addDeliveredEditToPlanner(args: {
       referenceVideoSnapshot: true,
       deliveredAssetPath: true,
       deliveryNote: true,
+      scheduledPostId: true,
     },
   });
   if (!request) {
@@ -541,6 +554,51 @@ export async function addDeliveredEditToPlanner(args: {
     });
     if (existing) {
       return { ok: true, scheduledPostId: existing.id, created: false };
+    }
+
+    // ── THE LINK RUNS THE OTHER WAY FOR A COMPOSER-RAISED REQUEST. ────────
+    // `EditRequest.scheduledPostId` is non-null only when the New-video
+    // composer's Plan path raised this request, and it names a planner row
+    // that ALREADY EXISTS — the post the creator was planning when they
+    // attached the ingredients. Minting a second row here would give one video
+    // two planner entries: the planned one the creator has been looking at
+    // (and may have scheduled, captioned, and targeted) and a fresh empty one
+    // carrying the delivery. The creator's goal — "the edit is on the post I
+    // planned" — is satisfied by ATTACHING, so attach.
+    //
+    // Re-scoped on `userId` rather than trusted from the column: SetNull on
+    // delete means this id can go stale, and a row that no longer exists or is
+    // no longer theirs falls through to the normal create below.
+    if (request.scheduledPostId) {
+      const planned = await tx.scheduledPost.findFirst({
+        where: { id: request.scheduledPostId, userId: args.creatorUserId },
+        select: { id: true, videoId: true },
+      });
+      if (planned) {
+        // Only fill an EMPTY video slot. A planner row that already has a
+        // video has been worked on since — silently overwriting it would
+        // destroy the creator's own upload, and there is no undo. The guard is
+        // in the `where`, so two concurrent deliveries cannot both win it.
+        if (!planned.videoId) {
+          await tx.scheduledPost.updateMany({
+            where: {
+              id: planned.id,
+              userId: args.creatorUserId,
+              videoId: null,
+            },
+            data: {
+              videoId: video.id,
+              // The edit came back — same reasoning as the created-row branch
+              // below: the creative work is done, so it lands in the planner's
+              // EDITING-complete lane.
+              creativePhase: "FEEDBACK",
+            },
+          });
+        }
+        // `created: false` — no NEW planner row exists because of this call,
+        // which is exactly what the flag means to every caller of it.
+        return { ok: true, scheduledPostId: planned.id, created: false };
+      }
     }
 
     const row = await createScheduledPostRow(

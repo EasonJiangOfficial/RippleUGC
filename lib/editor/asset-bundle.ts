@@ -1,0 +1,193 @@
+/**
+ * lib/editor/asset-bundle.ts — MINT DOWNLOAD LINKS FOR ONE REQUEST'S
+ * INGREDIENTS (S3 side).
+ *
+ * Owner, 2026-08-03: *"on the editor side when they take the job they should be
+ * able to download all the assets."*
+ *
+ * Server-only: it imports `lib/storage` (the AWS SDK), so it must never be
+ * pulled into a client bundle. The AUTHORIZATION RULE is not here — it is in
+ * `./asset-access.ts`, which is pure and therefore exhaustively testable. This
+ * module reads, obeys that decision, and signs.
+ *
+ * ═══ A LIST OF PRESIGNED LINKS, NOT A ZIP. ═════════════════════════════════
+ * "Download all" is served by ONE request that returns N links, and the client
+ * triggers N transfers. A server-side zip was considered and rejected:
+ *
+ *   1. THE CEILING IS 1 GB. `MAX_INGREDIENT_TOTAL_BYTES` allows a full gigabyte
+ *      per request. Zipping means streaming all of it THROUGH the function —
+ *      every byte in and out of a serverless runtime with a fixed memory and a
+ *      wall-clock timeout, for a payload whose whole point is that it is large
+ *      video. It is the one shape that turns a 30-second download into a
+ *      request that dies at the limit with nothing to show.
+ *   2. IT WOULD BE A NEW DEPENDENCY. Nothing in this repo zips anything.
+ *   3. LINKS DEGRADE BETTER. One unreadable object leaves the other nine
+ *      downloadable; one bad object inside a zip stream fails the whole
+ *      archive halfway through, after the user has waited for it.
+ *
+ * The cost is honest and stated: the editor's browser starts several downloads
+ * rather than saving one file. If the owner wants a real archive later, the
+ * right shape is an async job that writes the zip to storage and hands back a
+ * single link — not a synchronous route.
+ *
+ * ═══ ONE BAD OBJECT MUST NOT 500 THE LIST ══════════════════════════════════
+ * The repo has already been burned by exactly this: `/api/posts` called
+ * `getPublicUrl` raw inside a `.map`, and ONE unresolvable thumbnail threw out
+ * of the map and 500'd the entire planner (see lib/media/safe-url.ts). Signing
+ * is per-asset and per-asset failures degrade to `url: null` with a `reason`,
+ * so nine downloadable files stay downloadable when the tenth is missing from
+ * the bucket.
+ */
+import { prisma } from "@/lib/prisma";
+import { createSignedDownloadUrl } from "@/lib/storage";
+import {
+  EDIT_REQUEST_ASSET_URL_TTL_SECONDS,
+  decideEditRequestAssetAccess,
+  type EditRequestAssetViewerRole,
+} from "@/lib/editor/asset-access";
+import { isOwnedEditRequestAssetPath } from "@/lib/editor/requests";
+
+/**
+ * One downloadable ingredient.
+ *
+ * ⚠️ `storagePath` IS NOT ON THIS SHAPE, and its absence is deliberate. The
+ * editor needs the BYTES, never the key: a key is a durable name inside our
+ * bucket, a signed URL is a five-minute capability for one object. Handing out
+ * keys is how a client ends up able to name objects, which is the class of
+ * defect `isOwnedEditRequestAssetPath` exists to close on the upload side.
+ * `request-queue.ts` reduces `deliveredAssetPath` to a boolean for the same
+ * reason.
+ */
+export interface DownloadableAsset {
+  id: string;
+  /** IMAGE | VIDEO | AUDIO — already a column, already CHECK-constrained. */
+  kind: string;
+  /** Sanitized original name. Display, and the browser's save-as name. */
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+  /** A short-lived presigned GET, or `null` when this one object could not be
+   *  signed. NEVER a reason to fail the other assets. */
+  url: string | null;
+  /** Why `url` is null. `null` when the URL is fine. */
+  unavailableReason: "SIGN_FAILED" | "BAD_PATH" | null;
+}
+
+export type EditRequestAssetBundle =
+  | {
+      ok: true;
+      editRequestId: string;
+      /** Which principal this was served to — logged, never rendered. */
+      as: EditRequestAssetViewerRole;
+      assets: DownloadableAsset[];
+      /** Seconds. Surfaced so the UI can say "links expire in 5 minutes"
+       *  instead of silently handing over links that quietly stop working. */
+      expiresInSeconds: number;
+    }
+  | { ok: false; status: 404; reason: string; message: string };
+
+/**
+ * Every ingredient on `editRequestId`, with a short-lived download link each.
+ *
+ * `isStaff` is resolved by the CALLER from the session — this module must not
+ * decide who is an admin, and the pure predicate must not either.
+ */
+export async function getEditRequestAssetBundle(args: {
+  editRequestId: string;
+  viewerUserId: string;
+  isStaff: boolean;
+  /** Override for tests. Production always uses the module constant. */
+  expiresInSeconds?: number;
+}): Promise<EditRequestAssetBundle> {
+  const request = await prisma.editRequest.findUnique({
+    where: { id: args.editRequestId },
+    select: {
+      id: true,
+      creatorUserId: true,
+      editorUserId: true,
+      status: true,
+      assets: {
+        select: {
+          id: true,
+          kind: true,
+          filename: true,
+          contentType: true,
+          sizeBytes: true,
+          storagePath: true,
+        },
+        orderBy: { createdAt: "asc" },
+      },
+    },
+  });
+
+  // THE decision. Note that the row is read FIRST and the decision is made on
+  // what it actually says — never on what the caller claims about it.
+  const verdict = decideEditRequestAssetAccess({
+    viewerUserId: args.viewerUserId,
+    request: request
+      ? {
+          creatorUserId: request.creatorUserId,
+          editorUserId: request.editorUserId,
+          status: request.status,
+        }
+      : null,
+    isStaff: args.isStaff,
+  });
+
+  if (!verdict.allowed) {
+    return {
+      ok: false,
+      status: verdict.status,
+      reason: verdict.reason,
+      // ONE message for every denial — "not found", "not yours" and "your
+      // claim lapsed" must be indistinguishable from outside, or the endpoint
+      // becomes an id oracle. The specific `reason` stays server-side.
+      message: "That request isn't available to you.",
+    };
+  }
+
+  const expiresIn = args.expiresInSeconds ?? EDIT_REQUEST_ASSET_URL_TTL_SECONDS;
+
+  const assets = await Promise.all(
+    (request!.assets ?? []).map(async (a): Promise<DownloadableAsset> => {
+      const base = {
+        id: a.id,
+        kind: a.kind,
+        filename: a.filename,
+        contentType: a.contentType,
+        sizeBytes: a.sizeBytes,
+      };
+
+      // ── RE-ASSERT THE KEY NAMESPACE BEFORE SIGNING. ────────────────────
+      // `storagePath` was server-derived at upload and the row is reached only
+      // through the request's own `assets` relation, so this should always
+      // hold. It is checked anyway because the consequence of it NOT holding is
+      // that we presign an arbitrary bucket key and hand it to an editor — the
+      // single worst outcome available in this file. A guard that can only ever
+      // be redundant is the right price for that.
+      if (!isOwnedEditRequestAssetPath(a.storagePath, request!.creatorUserId)) {
+        return { ...base, url: null, unavailableReason: "BAD_PATH" };
+      }
+
+      try {
+        return {
+          ...base,
+          url: await createSignedDownloadUrl(a.storagePath, expiresIn),
+          unavailableReason: null,
+        };
+      } catch {
+        // Missing object, unset bucket env, a transient S3 failure — one
+        // asset's problem, never the whole bundle's.
+        return { ...base, url: null, unavailableReason: "SIGN_FAILED" };
+      }
+    }),
+  );
+
+  return {
+    ok: true,
+    editRequestId: request!.id,
+    as: verdict.as,
+    assets,
+    expiresInSeconds: expiresIn,
+  };
+}

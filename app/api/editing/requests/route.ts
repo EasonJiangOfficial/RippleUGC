@@ -28,6 +28,24 @@
  * trial-created, and a lapsed trial still STORES `MAX` while `effectivePlan`
  * collapses it to `FREE`.
  *
+ * ═══ TWO CALLERS, ONE ENDPOINT ═════════════════════════════════════════════
+ * `/editing` (the Q12.5 board) and the New-video composer's Plan path both POST
+ * here. They differ in exactly two optional fields:
+ *
+ *   `scheduledPostId` — the composer already HAS a planner row (it is the post
+ *                       being planned), so the request points at it. The board
+ *                       does not: Q12.6 mints a planner row LATER, from the
+ *                       DELIVERED video. Re-proven against the session user
+ *                       below, and DROPPED rather than fatal if it does not
+ *                       belong to them.
+ *   `autoEdit`        — the composer surfaces the toggle. It defaults to FALSE
+ *                       here, so the board (which sends no such field) keeps
+ *                       creating requests with no automated stage, unchanged.
+ *
+ * A second endpoint was rejected: it would have duplicated the plan gate, the
+ * readiness predicate, the HeadObject re-verification and the refuse-and-discard
+ * path — four things whose whole value is that there is one of each.
+ *
  * ═══ INGREDIENT FIELDS ARE NO LONGER CLIENT CLAIMS ═════════════════════════
  * This route previously accepted `{kind, filename, contentType, sizeBytes}`
  * from the browser and wrote them straight through — the gap
@@ -81,6 +99,20 @@ const bodySchema = z.object({
     .array(z.string().trim().min(1).max(1024))
     .max(MAX_INGREDIENTS_PER_REQUEST)
     .optional(),
+  /**
+   * The planner row this request was raised from — sent ONLY by the New-video
+   * composer's Plan path. Its ownership is re-proven below against the session
+   * user; it is never trusted as sent.
+   */
+  scheduledPostId: z.string().trim().min(1).max(255).nullish(),
+  /**
+   * ⚠️ THE AUTO-EDIT TOGGLE. `.default(false)` is the product decision in the
+   * schema: the owner asked for an OPTIONAL stage with "a toggle for people to
+   * enable it", so a body that omits the field — every existing client, and the
+   * /editing board — creates a request with the automated pass OFF. Only an
+   * explicit `true` opts a creator in.
+   */
+  autoEdit: z.boolean().default(false),
 });
 
 async function getHandler() {
@@ -191,6 +223,31 @@ async function postHandler(req: NextRequest) {
     select: { brandId: true },
   });
 
+  // ── (3) THE PLANNER LINK IS RE-PROVEN, NEVER TRUSTED. ───────────────────
+  // `scheduledPostId` is client-supplied and it is not inert: it becomes an FK
+  // that `addDeliveredEditToPlanner` later RETURNS AS THIS CREATOR'S OWN post
+  // and that the composer reads back. An unproven id would let one creator
+  // point their request at ANOTHER creator's planner row — the same
+  // client-names-a-server-object class `isOwnedEditRequestAssetPath` closes on
+  // the ingredient side.
+  //
+  // The `userId` term is the guard; a row belonging to someone else simply
+  // does not match and the link is DROPPED rather than 400ing. Dropping is
+  // deliberate: the ingredients and the 4-credit charge are the point of the
+  // submission, and refusing the whole request over an advisory link would
+  // turn a stale post id (deleted in another tab) into a failed paid action.
+  // A request with a null link is exactly a /editing-flow request, which is a
+  // fully supported shape.
+  let linkedScheduledPostId: string | null = null;
+  const requestedPostId = parsed.data.scheduledPostId?.trim();
+  if (requestedPostId) {
+    const owned = await prisma.scheduledPost.findFirst({
+      where: { id: requestedPostId, userId: userId! },
+      select: { id: true },
+    });
+    linkedScheduledPostId = owned?.id ?? null;
+  }
+
   const result = await createEditRequest({
     creatorUserId: userId!,
     plan: plan!,
@@ -203,6 +260,8 @@ async function postHandler(req: NextRequest) {
     caption: parsed.data.caption ?? null,
     notes: parsed.data.notes ?? null,
     assets: verified.assets,
+    scheduledPostId: linkedScheduledPostId,
+    autoEdit: parsed.data.autoEdit,
   });
 
   if (!result.ok) {
