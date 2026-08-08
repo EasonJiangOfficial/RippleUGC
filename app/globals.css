@@ -60,12 +60,15 @@
 
 @layer base {
   /* ══ DAY (light) — Ripple V2.1 · Signal · Grid · Klein ═══════════════
-     A WARM BONE instrument ground, cool ink type, and one pigment: true
-     International Klein Blue #002FA7. Neutral off-white paper + cool ink is deliberate:
-     the ground carries the warmth, the type stays ink. Ratios in the
-     comments are computed
-     (WCAG 2.x relative luminance), not eyeballed — see
-     docs/design/ripple-v2-visual-spec.md for the source tables. */
+     A NEUTRAL OFF-WHITE instrument ground, cool ink type, and one pigment:
+     true International Klein Blue #002FA7. The ground is achromatic on
+     purpose: the owner rejected a warm bone ground TWICE (#F8F5F0, then
+     #FAF9F7 — both still "look bone") and asked for "slightly off white",
+     so #FAFAFA carries NO cast in either direction and the type stays ink.
+     Ratios in the comments are computed (WCAG 2.x relative luminance), not
+     eyeballed — see docs/design/ripple-v2-visual-spec.md for the source
+     tables, and __tests__/design/palette-contrast.test.ts, which re-derives
+     every one of them from this file. */
   :root,
   .light {
     --background: #FAFAFA;            /* spec: bg — neutral off-white (no warm cast) */
@@ -89,14 +92,15 @@
     --glass-text-dim: #5E6883;                /* spec: faint — 5.32:1 on bg */
 
     /* ── V2.1 structural tokens ──────────────────────────────
-       TINT BASE: every alpha tint below is rgba(47, 41, 31, α) — #2F291F,
-       whose HSL hue is 37.5°, exactly the ground's own hue. Shading the
-       page therefore reads as "less light on the same paper". The old cool
-       rgba(27, 42, 74, α) is what made warm bone go muddy: over #F8F5F0 it
-       decays to R−B +5 → 0 → −23 as α rises, i.e. the hairline turns dead
-       grey and the strong border turns actively BLUE on warm paper. The
-       warm base holds R−B +8…+12 (the paper itself is +8) at every α, and
-       lands on the SAME structural ratios (3.38 / 3.47), so this is free.
+       TINT BASE: every alpha tint below is rgba(47, 41, 31, α) — #2F291F, a
+       WARM NEUTRAL at HSL hue 37.5°. It no longer matches "the ground's own
+       hue": the ground is achromatic #FAFAFA and has no hue at all. The base
+       is kept warm anyway because it is the SHADE, not the paper — the old
+       cool rgba(27, 42, 74, α) decayed to R−B +5 → 0 → −23 as α rises, i.e.
+       the hairline went dead grey and the strong border went actively BLUE
+       where it should read as "less light on the same paper". This base holds
+       R−B +8…+12 at every α over a paper that is itself R−B 0, and lands on
+       the structural ratios 3.43:1 on bg / 3.47:1 on raised, so this is free.
        New names, no existing consumers to break. Downstream units bind
        to these for hairlines, load-bearing edges, selection, display
        surfaces, the graticule and the accent FILL (which is not the same
@@ -197,7 +201,9 @@
      rule as Day but with its OWN hexes, never Day's: the ground, the raised
      surface and the tint base are re-solved at hue ~37.5° (the paper's hue)
      while HOLDING each token's luminance, so every documented ratio is
-     preserved or improved (16.23→16.26, 8.59→8.58, 5.86→5.85, 3.50→3.53).
+     preserved or improved (16.23→16.26:1, 8.59→8.58:1, 5.86→5.85:1,
+     3.50→3.53:1 — the arrow's LEFT number is the historical value, the right
+     one is live and is re-derived by the palette guard).
      The tint base is rgba(234, 232, 228, α) — warm chalk, not the old cool
      rgba(230, 232, 236, α). The pigment does not change in the dark — only
      its READABLE uses lift to #7C96FF, which is unchanged at 7.26:1 and is
@@ -264,7 +270,7 @@
     --color-primary-hover: #96ABFF;
     /* Readable text ON --color-primary. In Night that surface is the lifted
        Klein, so the label is ink, not white: #0C1428 measures 6.69:1 where
-       white would be 1.47:1. A brand theme overrides this pair at runtime
+       white would be 2.74:1. A brand theme overrides this pair at runtime
        via lib/brand-theme.ts (luminance-driven), so this is the no-brand
        default only. */
     --color-primary-foreground: #0C1428;
@@ -330,7 +336,7 @@
   /* ── Focus: accent outline, 2px offset, :focus-visible, everywhere,
      no exceptions (visual spec, Accessibility floors). Keyboard-only, so
      it cannot regress pointer interaction; components that draw their own
-     focus treatment still get this as the floor. Day 9.80:1, Night 7.26:1
+     focus treatment still get this as the floor. Day 10.24:1, Night 7.26:1
      against their grounds — both well over the 3:1 non-text gate. */
   :focus-visible {
     outline: 2px solid var(--focus);
