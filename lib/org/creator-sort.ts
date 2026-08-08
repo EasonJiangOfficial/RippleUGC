@@ -5,13 +5,11 @@
  * components". Before this module the brand table offered no name sort and the
  * community select offered no accounts / avg-views sort.
  *
- * The brand roster is a sortable TABLE and the community roster is a card grid
- * with a <select>. That presentational split is a KNOWN, UNRESOLVED PARITY GAP
- * — NOT a design decision this module blesses. It is not closed here because
- * the two roster payloads differ (see the gap note in
- * __tests__/components/CreatorsRosterParity.component.test.tsx). What this
- * module does is make everything that CAN be shared actually shared, so the gap
- * is only ever the container:
+ * The two rosters used to be a sortable TABLE (brand) and a card grid with a
+ * <select> (community). That presentational split was never a design decision
+ * this module blessed — it was unfinished work, blocked on the two roster
+ * payloads differing. Both are converged now (lib/org/roster-row.ts and
+ * components/org/OrgCreatorsRoster), so ONE component reads everything here:
  *   - the sort option SET, its labels and its primary directions;
  *   - the canonical program RANKING and the rank badge both rosters render
  *     from it ({@link rankByCanonicalOrder}, components/org/CreatorRankBadge).
@@ -112,6 +110,47 @@ export const CREATOR_RANK_LABEL = "Rank";
  * the roster parity guard reads both rather than restating them.
  */
 export const BRAND_ONLY_MONEY_COLUMNS = ["CPM", "Total Paid"] as const;
+
+/**
+ * The two MONEY sort dimensions. Deliberately NOT part of
+ * {@link SHARED_CREATOR_SORT_KEYS}: the shared set is what BOTH rosters must
+ * offer, and these are the one sanctioned brand-only exception (CR-8). The one
+ * shared roster renders them only when a page passes `showEarnings`.
+ *
+ * They exist so converging the container did not silently drop a real
+ * affordance: the retired brand TABLE let an owner sort by Total Paid and by
+ * CPM through its column headers, and the shared roster's sort control has to
+ * carry that forward.
+ */
+export type CreatorMoneySortKey = "paid" | "cpm";
+
+/** In the order the roster presents them, highest-first each. */
+export const BRAND_ONLY_MONEY_SORT_KEYS: readonly CreatorMoneySortKey[] = [
+  "paid",
+  "cpm",
+];
+
+/**
+ * Column-style label per money dimension. Pinned against
+ * {@link BRAND_ONLY_MONEY_COLUMNS} by test, so the money exception is named in
+ * exactly one place and the sort control cannot quietly grow a third one.
+ */
+export const CREATOR_MONEY_SORT_COLUMN_LABEL: Record<
+  CreatorMoneySortKey,
+  (typeof BRAND_ONLY_MONEY_COLUMNS)[number]
+> = {
+  paid: "Total Paid",
+  cpm: "CPM",
+};
+
+/** Dropdown labels per money dimension, per direction. */
+export const CREATOR_MONEY_SORT_OPTION_LABEL: Record<
+  CreatorMoneySortKey,
+  { desc: string; asc: string }
+> = {
+  paid: { desc: "Most paid", asc: "Least paid" },
+  cpm: { desc: "Highest CPM", asc: "Lowest CPM" },
+};
 
 /** The minimum a row needs to take a place in the canonical ranking. */
 export interface CanonicalRankRow {

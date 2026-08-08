@@ -5,9 +5,10 @@
  * app/community/creators/page.tsx — same page chrome, same hero KPI row, same
  * section headings, same Roster|Tracker toggle, the SAME invite surface
  * (components/org/OrgInviteCreatorsCard), the same silent post-removal
- * reconcile, the same Retry card and the same empty-state CTA. The genuinely
- * brand-only parts are money: the "Total Paid" KPI and the leaderboard's
- * Total Paid / CPM columns.
+ * reconcile, the same Retry card and the same empty-state CTA, and the SAME
+ * roster (components/org/OrgCreatorsRoster). The genuinely brand-only parts are
+ * money: the "Total Paid" KPI and the roster's Total Paid / CPM, which ride the
+ * roster's `showEarnings` flag that the community page simply does not pass.
  */
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -16,7 +17,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
 import { OrgInviteCreatorsCard } from "@/components/org/OrgInviteCreatorsCard";
-import { BrandCreatorsLeaderboard } from "@/components/brand/BrandCreatorsLeaderboard";
+import { OrgCreatorsRoster } from "@/components/org/OrgCreatorsRoster";
 import { RemoveCreatorDialog } from "@/components/brand/RemoveCreatorDialog";
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import {
@@ -310,14 +311,15 @@ export default function BrandCreatorsPage() {
         </section>
       )}
 
-      {/* Creator leaderboard — ONE combined table that merges the old
-          "Program performance" leaderboard and the separate "View as a creator"
-          card. Each row is a creator ranked by total views, with the full
-          per-creator metric columns AND a per-row read-only "View as" action
-          (brand owners and team managers can open a member's dashboard
-          read-only to help them). Rendered whenever creators exist (NOT gated on
-          !loading) so a refetch — e.g. after an invite — keeps the prior roster
-          visible instead of flashing the table away (Bugbot). */}
+      {/* Creator roster — the SHARED components/org/OrgCreatorsRoster, the
+          exact component /community/creators renders. Each card is a creator
+          ranked by total views, with the per-creator metrics, the money
+          columns (behind showEarnings — the community lens omits them), and a
+          per-row read-only "View as" (owners and team managers can open a
+          member's dashboard read-only to help them). Rendered whenever
+          creators exist (NOT gated on !loading) so a refetch — e.g. after an
+          invite — keeps the prior roster visible instead of flashing it away
+          (Bugbot). */}
       {creators.length > 0 && (
         <section className="space-y-5">
           <div className="flex flex-wrap items-end justify-between gap-3">
@@ -330,8 +332,13 @@ export default function BrandCreatorsPage() {
             <CreatorsViewToggle view={view} onChange={setView} />
           </div>
           {view === "roster" ? (
-            <BrandCreatorsLeaderboard
+            <OrgCreatorsRoster
+              orgKind="brand"
               creators={creators}
+              // MONEY (CR-8) — the ONE thing this roster shows that the
+              // community roster does not. The community page renders the
+              // SAME component and simply omits this prop.
+              showEarnings
               viewingAs={viewingAs}
               onViewAs={viewAs}
               statusOptions={statusOptions}

@@ -3,8 +3,9 @@
  *
  * Pure, dependency-free, CLIENT-SAFE: no prisma, no server barrel, no Decimal —
  * every input is an already-serialized plain number. Both the brand dashboard
- * hero CPM tile and the per-creator CPM column in `BrandCreatorsLeaderboard`
- * import this so the two numbers are computed identically and can never drift.
+ * hero CPM tile and the per-creator CPM on the shared roster
+ * (components/org/OrgCreatorsRoster, behind `showEarnings`) import this so the
+ * two numbers are computed identically and can never drift.
  *
  * Definitions (brand-confirmed):
  *  - CPM            = paid / views × 1000  — the brand's blended cost to reach

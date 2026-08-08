@@ -6,7 +6,7 @@
  * videos then earlier join date). Medals for the top three, a numbered pill
  * after that.
  *
- * Extracted from components/brand/BrandCreatorsLeaderboard's private
+ * Extracted from the retired components/brand/BrandCreatorsLeaderboard's private
  * `RankBadge`, which was the only rank affordance in the app: the brand roster
  * showed a creator their standing and the community roster did not, even though
  * both rosters order by exactly the same rule. Rank is not money, so it is not

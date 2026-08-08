@@ -68,17 +68,23 @@ vi.mock("@/components/org/OrgInviteCreatorsCard", () => ({
     return <div data-testid="invite-card">{orgKind}</div>;
   },
 }));
-vi.mock("@/components/brand/BrandCreatorsLeaderboard", () => ({
-  BrandCreatorsLeaderboard: ({
+// The SHARED roster (components/org/OrgCreatorsRoster) — the exact component
+// /community/creators renders. Irrelevant to this file's load/retry mechanics,
+// so it renders as a marker that still exposes the two callbacks the page owns.
+// `showEarnings` is echoed so the brand lens's money opt-in stays visible here.
+vi.mock("@/components/org/OrgCreatorsRoster", () => ({
+  OrgCreatorsRoster: ({
     creators,
     onRemove,
     onStatusChange,
+    showEarnings,
   }: {
     creators: Array<{ id: string }>;
     onRemove?: (id: string) => void;
     onStatusChange?: (id: string, statusId: string | null) => void;
+    showEarnings?: boolean;
   }) => (
-    <div data-testid="leaderboard">
+    <div data-testid="roster" data-show-earnings={String(showEarnings ?? false)}>
       {creators.length}
       {creators.map((c) => (
         <div key={c.id}>
