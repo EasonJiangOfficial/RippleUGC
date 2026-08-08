@@ -9,8 +9,8 @@
  *  - Mounts with ONE all-time fetch (`?window=all`) against the supplied
  *    apiPath; the 7d/30d/all WINDOW control stays and refetches on change.
  *  - Rows carry the medal treatment: GOLD/SILVER/BRONZE chips on ranks 1/2/3
- *    only, plain numbers beyond; @handles render when the payload carries
- *    them.
+ *    only, plain numbers beyond; identity is the member AVATAR + name, with
+ *    NO @handle list (owner, 2026-08).
  *  - Row click delegates to `onSelect(creatorId)` (the page starts "View as")
  *    — unchanged surface behavior.
  *  - Long windows collapse to 15 rows with the shared "Show more" expander.
@@ -155,9 +155,19 @@ describe("CommunityLeaderboard · medal-badge rows", () => {
     expect(badges[3].textContent).toBe("4");
   });
 
-  it("renders @handles when the payload carries them, and stays money-free", async () => {
+  /**
+   * INVERTED 2026-08 (was "renders @handles when the payload carries them").
+   * The owner, correcting the first pass verbatim: "for the profile picture on
+   * the leaderboard why did you remove the profile picture, I only wanted the
+   * usernames removed." A member with several connected accounts stacked one
+   * @handle line each under their name, so the shared rows dropped the handle
+   * list and kept the AVATAR. The payload is unchanged — this list just
+   * renders identity as avatar + name now.
+   */
+  it("renders the member AVATAR and NO @handles, and stays money-free", async () => {
     stubFetch([
       entry(1, {
+        image: "https://cdn.example.invalid/winner.png",
         accounts: [{ platform: "TIKTOK", username: "winner.tt" }],
       }),
       entry(2),
@@ -165,7 +175,16 @@ describe("CommunityLeaderboard · medal-badge rows", () => {
     const { container } = render(
       <CommunityLeaderboard apiPath="/api/community/leaderboard" />,
     );
-    expect(await screen.findByText("@winner.tt")).toBeInTheDocument();
+    await screen.findByText("Member 1");
+    // The profile picture renders (decorative — the name is right beside it).
+    const avatar = container.querySelector<HTMLImageElement>(
+      'img[src="https://cdn.example.invalid/winner.png"]',
+    );
+    expect(avatar).not.toBeNull();
+    expect(avatar!.getAttribute("alt")).toBe("");
+    // …and the @handle list does not.
+    expect(screen.queryByText("@winner.tt")).toBeNull();
+    expect(container.textContent).not.toContain("@");
     expect(container.textContent).not.toContain("$");
     expect(container.textContent?.toLowerCase()).not.toContain("earn");
   });

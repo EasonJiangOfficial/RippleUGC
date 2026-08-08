@@ -35,6 +35,7 @@ import type {
   CampaignCreatorVideo,
   CampaignLeaderboardResponse,
 } from "@/lib/campaigns/creator-leaderboard/types";
+import { Avatar } from "@/components/ui/Avatar";
 import { loadedTerminalThumbPixel } from "@/lib/inspiration/thumbnail-proxy";
 
 function fmtNum(n: number): string {
@@ -47,11 +48,14 @@ function fmtPct(rate: number): string {
   return `${(rate * 100).toFixed(1)}%`;
 }
 
-// The avatar/initial circle beside each creator name was removed on owner
-// request (2026-08-08: "on leaderboard can you remove the visuals for the user
-// names, looks hella ugly"), matching components/leaderboard/*. The rank badge
-// stays — it is the ranking affordance, not name decoration. `row.image` is
-// still carried by the payload; it is simply rendered by nobody here.
+// PROFILE PICTURE — restored 2026-08. #1265 read the owner's "remove the
+// visuals for the user names" as the avatar and dropped it here as well as in
+// components/leaderboard/*; the owner then corrected that verbatim ("why did
+// you remove the profile picture, I only wanted the usernames removed"). The
+// local <img>/initial-circle fork this file used to carry is NOT coming back:
+// the plate is now the shared `components/ui/Avatar` (square, hairline border,
+// mono monogram), same primitive as both shared leaderboard views. This board
+// never rendered @handles, so nothing here needed removing.
 
 function RankBadge({ rank }: { rank: number }) {
   if (rank === 1)
@@ -165,6 +169,13 @@ function CreatorRow({
         } ${expanded ? "rounded-t-xl" : "rounded-xl"}`}
       >
         <RankBadge rank={row.rank} />
+        {/* Decorative by design (aria-hidden, alt="") — the name is right
+            beside it, so a screen reader must not say it twice. */}
+        <Avatar
+          name={row.isViewer ? "You" : row.name}
+          src={row.image}
+          size={36}
+        />
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
             <p className="text-sm font-semibold text-themed truncate">
