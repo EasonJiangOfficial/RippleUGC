@@ -39,10 +39,20 @@
 --   worker/popular-creator-enrich.ts write to that table continuously.
 --
 -- ── HOW TO APPLY ───────────────────────────────────────────────────────────
---   Use a DIRECT connection, NOT the Supabase pooler: CONCURRENTLY needs a real
---   session, and the 6543/pgbouncer transaction-pooling port will not do.
+--   Use $DIRECT_URL — the variable prisma/schema.prisma:8 declares as
+--   `directUrl` and that .env.example / docs/DEPLOYMENT.md define. It is the
+--   port-5432 connection string. Do NOT use $DATABASE_URL: that is the port
+--   6543 pgbouncer/Supavisor TRANSACTION-pooling endpoint, and CREATE INDEX
+--   CONCURRENTLY needs a session that survives between its internal
+--   transactions, which transaction pooling does not give it.
 --
---     psql "$DIRECT_DATABASE_URL" -v ON_ERROR_STOP=1 \
+--   (Both URLs point at a `*.pooler.supabase.com` host in this project — see
+--   docs/RUNBOOK.md "Manual run". The port is what distinguishes them: 5432 is
+--   session mode, i.e. a dedicated backend for the life of the connection,
+--   which is what CONCURRENTLY requires. So "$DIRECT_URL looks like a pooler
+--   URL" is expected and is not a reason to go hunting for another one.)
+--
+--     psql "$DIRECT_URL" -v ON_ERROR_STOP=1 \
 --       -f prisma/manual/20260803000000_public_creator_video_embedding_ivfflat.sql
 --
 --   ON_ERROR_STOP=1 matters: it is what makes the guard block below actually
@@ -76,7 +86,10 @@
 --
 --   The moment someone adds `ORDER BY embedding <=> ... LIMIT n` against this
 --   table, that query becomes approximate. Note lib/inspiration/search.ts
---   ALREADY has that shape against "TrendVideo", which DOES have an ivfflat
+--   ALREADY has that shape against "TrendVideo" (its relevance ordering is
+--   `ORDER BY "distance" ASC LIMIT n`, and `distance` is the aliased
+--   `"embedding" <=> $const` target-list expression, which the planner resolves
+--   back to the same ordering operator), and "TrendVideo" DOES have an ivfflat
 --   index — so TrendVideo semantic search is already approximate in production.
 -- ═══════════════════════════════════════════════════════════════════════════
 

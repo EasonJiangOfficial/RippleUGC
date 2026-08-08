@@ -58,6 +58,32 @@ function manualSqlFiles(): Array<{ name: string; sql: string }> {
     }));
 }
 
+/** Only the comment text of a SQL file — the inverse of stripSqlComments. */
+function sqlCommentsOnly(sql: string): string {
+  return [
+    ...(sql.match(/\/\*[\s\S]*?\*\//g) ?? []),
+    ...(sql.match(/--[^\n]*/g) ?? []),
+  ].join("\n");
+}
+
+/**
+ * Every environment variable this repo actually defines, derived from the tree:
+ * `.env.example` (the tracked contract) plus every `env("...")` the Prisma
+ * schema reads. Nothing hardcoded, so adding a real variable to either file is
+ * enough to make it usable in a manual runbook command.
+ */
+function definedEnvVars(): Set<string> {
+  const names = new Set<string>();
+  const envExample = readFileSync(path.join(PRISMA_DIR, "..", ".env.example"), "utf8");
+  for (const line of envExample.split("\n")) {
+    const m = /^([A-Z][A-Z0-9_]*)\s*=/.exec(line.trim());
+    if (m) names.add(m[1]);
+  }
+  const schema = readFileSync(path.join(PRISMA_DIR, "schema.prisma"), "utf8");
+  for (const m of schema.matchAll(/env\("([A-Z][A-Z0-9_]*)"\)/g)) names.add(m[1]);
+  return names;
+}
+
 describe("prisma/migrations — no CONCURRENTLY under migrate deploy", () => {
   it("no migration.sql contains a real CONCURRENTLY statement", () => {
     const files = migrationSqlFiles();
@@ -134,5 +160,39 @@ describe("prisma/manual — hand-applied SQL", () => {
     expect(manual).toContain(`CREATE INDEX CONCURRENTLY IF NOT EXISTS "${intended[0]}"`);
     // Guarded on a non-trivial training set, like the baseline guards its own.
     expect(manual).toMatch(/RAISE\s+EXCEPTION/i);
+  });
+
+  it("every $ENV_VAR in a runbook command is one this repo actually defines", () => {
+    // These files exist to be PASTED INTO A TERMINAL AGAINST PRODUCTION, so a
+    // typo'd variable name is not cosmetic: psql would either fail outright or,
+    // worse, expand the unset variable to "" and fall back to libpq defaults —
+    // connecting to whatever PGHOST/PGDATABASE happen to be, i.e. somewhere
+    // unintended. Shipped once already: $DIRECT_DATABASE_URL, which this repo
+    // has never defined (it is $DIRECT_URL, per prisma/schema.prisma).
+    //
+    // The commands live in COMMENTS, so this scans comments deliberately —
+    // the opposite of the comment-stripping every other guard here does.
+    const defined = definedEnvVars();
+    expect(defined.size).toBeGreaterThan(5);
+    expect(defined.has("DIRECT_URL")).toBe(true);
+
+    const referenced = new Map<string, string[]>();
+    for (const { name, sql } of manualSqlFiles()) {
+      for (const m of sqlCommentsOnly(sql).matchAll(/\$([A-Z][A-Z0-9_]*)/g)) {
+        referenced.set(m[1], [...(referenced.get(m[1]) ?? []), name]);
+      }
+    }
+    // Non-vacuous: the ivfflat runbook does name a connection string.
+    expect(referenced.size).toBeGreaterThan(0);
+
+    const unknown = [...referenced]
+      .filter(([v]) => !defined.has(v))
+      .map(([v, files]) => `$${v} (in ${files.join(", ")})`);
+    expect(
+      unknown,
+      `prisma/manual/*.sql references environment variable(s) this repo does ` +
+        `not define anywhere in .env.example or prisma/schema.prisma. A human ` +
+        `pastes these commands at a production database:\n${unknown.join("\n")}`,
+    ).toEqual([]);
   });
 });
