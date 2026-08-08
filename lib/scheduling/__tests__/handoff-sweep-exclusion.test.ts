@@ -49,6 +49,17 @@ interface FakeRow {
   script: string | null;
   referenceVideoId: string | null;
   creativePhase: string;
+  /**
+   * The editing-marketplace requests raised FROM this planner row
+   * (`EditRequest.scheduledPostId`). Empty for every row created any other
+   * way — which is every row in production today.
+   *
+   * Modelled here rather than matched loosely because the auto-edit exclusion
+   * (`NOT_EDIT_GATED_WHERE`) is a RELATION filter, and a relation filter that
+   * the fake silently ignored would make the sweep look correct while it
+   * re-enqueued a post no editor had delivered and no human had approved.
+   */
+  plannedEditRequests: Array<{ autoEdit: boolean; status: string }>;
 }
 
 const store = vi.hoisted(() => ({ rows: [] as unknown[] }));
@@ -114,6 +125,24 @@ const evaluate = vi.hoisted(() => {
         if ("none" in t) return row.targetCount === 0;
         throw new Error("fake prisma: unsupported targets filter");
       }
+      if (key === "plannedEditRequests") {
+        // The auto-edit exclusion, evaluated for real. The inner predicate is
+        // read from whatever the sweep sent — never assumed — so narrowing it
+        // in production changes what this matcher does rather than quietly
+        // diverging from it.
+        const rel = cond as Record<string, Record<string, unknown>>;
+        const mode = "none" in rel ? "none" : "some" in rel ? "some" : null;
+        if (!mode) {
+          throw new Error("fake prisma: unsupported plannedEditRequests filter");
+        }
+        const pred = rel[mode];
+        const hit = row.plannedEditRequests.some((r) =>
+          Object.entries(pred).every(([f, c]) =>
+            matchScalar(c, (r as unknown as Record<string, unknown>)[f]),
+          ),
+        );
+        return mode === "none" ? !hit : hit;
+      }
       if (!(key in row)) {
         throw new Error(
           `fake prisma: the sweep filtered on "${key}", which this fake row does ` +
@@ -153,6 +182,7 @@ vi.mock("@/lib/alerts/record", () => ({
 
 import { recoverOverdueScheduledPosts } from "@/lib/posts/recover-scheduled";
 import { NOT_HANDED_OFF_WHERE } from "../destination";
+import { NOT_EDIT_GATED_WHERE } from "@/lib/posts/edit-gates";
 
 const NOW = new Date("2026-08-01T12:00:00.000Z").getTime();
 /** Comfortably past OVERDUE_GRACE_MS (2 min) and inside MAX_OVERDUE_MS (7 d). */
@@ -171,6 +201,7 @@ function row(over: Partial<FakeRow> & { id: string }): FakeRow {
     script: null,
     referenceVideoId: null,
     creativePhase: "NOT_STARTED",
+    plannedEditRequests: [],
     ...over,
   };
 }
@@ -308,5 +339,159 @@ describe("recovery sweep vs. the V2 staff-Sheet handoff", () => {
     // the ones no human knows about.
     expect(NOT_HANDED_OFF_WHERE).toEqual({ publishHandoff: null });
     expect(Object.isFrozen(NOT_HANDED_OFF_WHERE)).toBe(true);
+  });
+});
+
+/**
+ * ⛔ THE SECOND EXCLUSION, AND THE ONE WITH A LIVE PATH TO IT.
+ *
+ * The staff-Sheet exclusion above guards a rail nothing is configured for yet.
+ * This one guards a flow that is fully wired, and the danger is sharper because
+ * THE OVERDUE SWEEP IS THE ONLY THING THAT EVER PUBLISHES THESE ROWS:
+ *
+ *   1. The composer's Plan path commits a planner row with targets, a schedule
+ *      and NO video, so `canEnqueue` in PATCH /api/posts/[id] mints no publish
+ *      job — there is no BullMQ job for the post at all.
+ *   2. When the editor delivers, `addDeliveredEditToPlanner` fills `videoId`
+ *      with a bare `updateMany` and enqueues nothing either.
+ *   3. Two minutes after the scheduled time, this sweep sees (SCHEDULED, past
+ *      due, has video, has targets) and re-enqueues.
+ *
+ * So without `NOT_EDIT_GATED_WHERE`, this sweep is the mechanism by which an
+ * auto-edited cut that no editor delivered and no human approved reaches
+ * Instagram. Same technique as above: two rows identical in every field the
+ * sweep reads, differing ONLY in whether a live auto-edit request points at
+ * them, and the assertion is behavioural — one job on the queue, and it is not
+ * the gated post's.
+ */
+describe("recovery sweep vs. the auto-edit publish gates", () => {
+  const autoEdit = (status: string) => [{ autoEdit: true, status }];
+
+  it("re-enqueues an ordinary overdue post but NOT an identical auto-edit one", async () => {
+    seed([
+      row({ id: "plain-post" }),
+      row({ id: "auto-edit-post", plannedEditRequests: autoEdit("CLAIMED") }),
+    ]);
+
+    const result = await recoverOverdueScheduledPosts(NOW);
+
+    expect(result.recoveredIds).toEqual(["plain-post"]);
+    expect(result.reEnqueued).toBe(1);
+    expect(queue.add).toHaveBeenCalledTimes(1);
+    const [, payload] = queue.add.mock.calls[0] as [string, { scheduledPostId: string }];
+    expect(payload.scheduledPostId).toBe("plain-post");
+
+    // Nothing claimed the gated row — its publishJobId was never swapped.
+    const gated = (store.rows as FakeRow[]).find((r) => r.id === "auto-edit-post");
+    expect(gated?.publishJobId).toBe("job-auto-edit-post");
+  });
+
+  it("holds at EVERY stage of the edit — AVAILABLE, CLAIMED and DELIVERED alike", async () => {
+    // DELIVERED matters most and is the least obvious: the edit is back, the
+    // video is on the row, and the row now looks exactly like an ordinary
+    // publishable post. It must STILL not be resurrected at a time that has
+    // already gone by — "once both gates clear the user should be asked to
+    // reschedule post", not auto-published four hours late.
+    seed([
+      row({ id: "avail", plannedEditRequests: autoEdit("AVAILABLE") }),
+      row({ id: "claimed", plannedEditRequests: autoEdit("CLAIMED") }),
+      row({ id: "delivered", plannedEditRequests: autoEdit("DELIVERED") }),
+    ]);
+
+    const result = await recoverOverdueScheduledPosts(NOW);
+
+    expect(result.reEnqueued).toBe(0);
+    expect(queue.add).not.toHaveBeenCalled();
+  });
+
+  it("RELEASES the row once the request is CANCELLED — the anti-stranding exit", async () => {
+    // Both Q14 timeouts and a creator withdrawal land on CANCELLED with the
+    // credits refunded. No edit is coming, so continuing to hold would strand a
+    // paid post on a request nobody will deliver. The Q14 timers are what bound
+    // every hold this feature creates.
+    seed([row({ id: "cancelled", plannedEditRequests: autoEdit("CANCELLED") })]);
+
+    const result = await recoverOverdueScheduledPosts(NOW);
+
+    expect(result.reEnqueued).toBe(1);
+    expect(result.recoveredIds).toEqual(["cancelled"]);
+  });
+
+  it("a NON-auto-edit request does not gate — a human edit is not an auto edit", async () => {
+    // The creator who sent material to the marketplace WITHOUT ticking the
+    // toggle asked for none of this, and their post must publish exactly as it
+    // does today.
+    seed([
+      row({
+        id: "human-edit",
+        plannedEditRequests: [{ autoEdit: false, status: "CLAIMED" }],
+      }),
+    ]);
+
+    const result = await recoverOverdueScheduledPosts(NOW);
+
+    expect(result.reEnqueued).toBe(1);
+    expect(queue.add).toHaveBeenCalledTimes(1);
+  });
+
+  it("one CANCELLED alongside one LIVE request still holds", async () => {
+    seed([
+      row({
+        id: "mixed",
+        plannedEditRequests: [
+          { autoEdit: true, status: "CANCELLED" },
+          { autoEdit: true, status: "CLAIMED" },
+        ],
+      }),
+    ]);
+
+    const result = await recoverOverdueScheduledPosts(NOW);
+
+    expect(result.reEnqueued).toBe(0);
+  });
+
+  it("never reports a gated post as STRANDED — 'publish late' is the thing the hold forbids", async () => {
+    // The STRANDED alert tells an operator the row needs "a human decision
+    // (publish late or cancel)". Paging them about an edit-gated post invites
+    // exactly the publish the gate exists to stop, and the decision is the
+    // creator's (who has already been notified), not theirs.
+    const ancient = new Date(NOW - 30 * 24 * 60 * 60 * 1000);
+    seed([
+      row({ id: "ancient-plain", scheduledAt: ancient }),
+      row({
+        id: "ancient-gated",
+        scheduledAt: ancient,
+        plannedEditRequests: autoEdit("DELIVERED"),
+      }),
+    ]);
+
+    const result = await recoverOverdueScheduledPosts(NOW);
+
+    expect(result.skippedAncientPublishable).toBe(1);
+  });
+
+  it("changes NOTHING for a world with no auto-edit rows (the state today)", async () => {
+    // `EditRequest.autoEdit` defaults false and the composer toggle is new, so
+    // every existing row has an empty relation. The exclusion must be a total
+    // no-op for them, or this unit broke ordinary auto-posting.
+    seed([row({ id: "a" }), row({ id: "b" }), row({ id: "c" })]);
+
+    const result = await recoverOverdueScheduledPosts(NOW);
+
+    expect(result.reEnqueued).toBe(3);
+    expect(result.recoveredIds.sort()).toEqual(["a", "b", "c"]);
+    expect(queue.add).toHaveBeenCalledTimes(3);
+  });
+
+  it("the shared fragment is a `none` over live auto-edit requests — nothing broader", async () => {
+    // Guards against "simplifying" it to e.g. `{ autoEdit: true }` (which would
+    // strand every post whose request was cancelled and refunded) or to a
+    // status-free filter (which would hold a post forever).
+    expect(NOT_EDIT_GATED_WHERE).toEqual({
+      plannedEditRequests: {
+        none: { autoEdit: true, status: { not: "CANCELLED" } },
+      },
+    });
+    expect(Object.isFrozen(NOT_EDIT_GATED_WHERE)).toBe(true);
   });
 });

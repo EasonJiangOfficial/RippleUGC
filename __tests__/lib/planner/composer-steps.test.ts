@@ -22,8 +22,10 @@ import {
   canAdvance,
   nextStep,
   previousStep,
+  showsAutoEditScheduleNotice,
   stepIndex,
   stepsForPath,
+  type AutoEditNoticeState,
   type ComposerFlowOptions,
   type ComposerState,
 } from "@/lib/planner/composer-steps";
@@ -312,5 +314,76 @@ describe("navigation", () => {
     // orphan as the last step and SUBMIT.
     expect(nextStep("post", "campaign", ONE)).toBeNull();
     expect(stepIndex("post", "campaign", ONE)).toBe(-1);
+  });
+});
+
+// ─── THE 24-HOUR AUTO-EDITING NOTICE (owner 2026-08-04) ─────────────────────
+//
+// *"for the scheduling section of the plan post flow, if the person selected
+// auto editing, mention how editing might take up to 24 hours and to take that
+// into account when scheduling."*
+//
+// The composer's rendering is not unit-testable without a DOM and six screens
+// of navigation, which is exactly why the visibility rule lives here as a pure
+// predicate. What must never happen is the "only when auto-edit is ON" half
+// quietly becoming "always" in a JSX edit nobody can test.
+describe("showsAutoEditScheduleNotice", () => {
+  const ON: AutoEditNoticeState = { path: "plan", autoEdit: true, assetCount: 2 };
+
+  it("shows on the schedule step of the Plan path with auto-edit on and files staged", () => {
+    expect(showsAutoEditScheduleNotice("schedule", ON)).toBe(true);
+  });
+
+  it("shows on NO other step — the owner named the scheduling section", () => {
+    // The same sentence on the assets step is advice with nothing to act on.
+    // Derived from the flow itself so a new step cannot slip past unconsidered.
+    const others = PLAN_STEPS.filter((s) => s !== "schedule");
+    expect(others.length).toBeGreaterThan(3);
+    for (const step of others) {
+      expect(showsAutoEditScheduleNotice(step, ON)).toBe(false);
+    }
+  });
+
+  it("is HIDDEN when auto-edit is off — the owner's condition, and the whole point", () => {
+    // A 24-hour delay warning shown to every creator would be false for almost
+    // all of them.
+    expect(showsAutoEditScheduleNotice("schedule", { ...ON, autoEdit: false })).toBe(
+      false,
+    );
+  });
+
+  it("is HIDDEN on the Post path, which raises no editing request at all", () => {
+    expect(showsAutoEditScheduleNotice("schedule", { ...ON, path: "post" })).toBe(
+      false,
+    );
+    expect(showsAutoEditScheduleNotice("schedule", { ...ON, path: null })).toBe(
+      false,
+    );
+  });
+
+  it("is HIDDEN with nothing staged — the toggle is inert and no request is raised", () => {
+    // `NewVideoComposer.handleFinish` only calls `sendToEditor` when
+    // `path === "plan" && assets.length > 0`. A creator who ticked the box and
+    // then removed every file waits for NO edit, and warning them about a delay
+    // that cannot happen trains people to ignore the notice.
+    expect(showsAutoEditScheduleNotice("schedule", { ...ON, assetCount: 0 })).toBe(
+      false,
+    );
+  });
+
+  it("its conditions are exactly the ones that decide whether a request is raised", () => {
+    // The notice must appear if and only if the post will genuinely be gated by
+    // lib/posts/edit-gates.ts. Every combination, enumerated.
+    for (const path of ["plan", "post", null] as const) {
+      for (const autoEdit of [true, false]) {
+        for (const assetCount of [0, 1]) {
+          const willRaiseAutoEditRequest =
+            path === "plan" && autoEdit && assetCount > 0;
+          expect(
+            showsAutoEditScheduleNotice("schedule", { path, autoEdit, assetCount }),
+          ).toBe(willRaiseAutoEditRequest);
+        }
+      }
+    }
   });
 });

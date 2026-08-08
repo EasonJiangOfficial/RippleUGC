@@ -174,6 +174,20 @@ import {
   reEnqueueScheduledPublish,
   EARLY_REENQUEUE_BUFFER_MS,
 } from "@/lib/posts/recover-scheduled";
+// ⛔ The auto-edit publish gates (owner 2026-08-04). See the hold in the
+// publish processor and lib/posts/edit-gates.ts for the full argument.
+import {
+  evaluateEditGates,
+  EDIT_GATE_EXPLANATION,
+  EDIT_GATE_LABEL,
+  EDIT_GATE_REQUEST_SELECT,
+  EDIT_GATE_RESCHEDULE_EXPLANATION,
+} from "@/lib/posts/edit-gates";
+import { sweepEditGateHeldPosts } from "@/lib/posts/edit-gate-sweep";
+import {
+  notifyCreatorPostHeldByEditGate,
+  notifyCreatorPostNeedsReschedule,
+} from "@/lib/editor/notifications";
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
 import {
   isTransientPublishError,
@@ -600,6 +614,13 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
             emailOnPostFailure: true,
           },
         },
+        // ⛔ THE AUTO-EDIT PUBLISH GATES (owner 2026-08-04). Two columns per
+        // linked editing request, projected through the gate module's own
+        // select so the worker and every other reader evaluate the SAME facts.
+        // Empty for every post that never raised an editing request — which is
+        // every post in production today — so this join costs an index lookup
+        // on EditRequest.scheduledPostId and changes nothing for them.
+        plannedEditRequests: { select: EDIT_GATE_REQUEST_SELECT },
       },
     });
 
@@ -690,6 +711,82 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     }
     if (post.status === "REJECTED") {
       console.log(`[worker] Post ${scheduledPostId} was rejected — skipping`);
+      return;
+    }
+
+    // ⛔ THE AUTO-EDIT PUBLISH GATES — owner 2026-08-04, verbatim: "if the person
+    // uses auto editing and the video isnt done editing by the editor and not
+    // reuploaded and not approved by brand with feedback link — each one of
+    // these steps should stop the video from posting if it's past the scheduled
+    // time. once both gates clear the user should be asked to reschedule post."
+    //
+    // Placed HERE, immediately after the PENDING_APPROVAL hold it extends and
+    // BEFORE the timing guard and the atomic claim, for three reasons:
+    //   1. It is the same KIND of decision as the hold above — "a human step is
+    //      outstanding, do nothing" — and holds belong together where the next
+    //      reader will look for them.
+    //   2. It must run before `reEnqueueScheduledPublish` below. Re-enqueuing a
+    //      gated post would put it back on the queue to be refused again on
+    //      every tick — the silent re-queue loop this feature must not create.
+    //   3. It must run before the claim, because a claim flips the row to
+    //      PUBLISHING, and a PUBLISHING row is one the creator can no longer
+    //      edit — holding a post by making it uneditable is not a hold.
+    //
+    // HOLD, NEVER FAIL. A `return` leaves the row SCHEDULED: visible in the
+    // planner, still editable, still reschedulable. Writing FAILED here would be
+    // terminal and would read to the creator as "your post broke", when the
+    // truthful statement is "your post is waiting". The PostLog line is what
+    // makes the hold explicable on the post's own timeline; the in-app
+    // notification (lib/posts/edit-gate-sweep.ts) is what makes it findable
+    // without opening the post.
+    //
+    // ⚠️ THIS IS THE BACKSTOP, NOT THE PRIMARY ENFORCEMENT. Most gated posts
+    // never reach this processor at all: the composer's Plan path commits a
+    // videoless row, so `canEnqueue` in PATCH /api/posts/[id] mints no publish
+    // job, and `addDeliveredEditToPlanner` enqueues nothing when the edit lands.
+    // The primary enforcement is `NOT_EDIT_GATED_WHERE` in the overdue-recovery
+    // sweep. This branch catches the rows that DO carry a job — a creator who
+    // re-saved the post after the edit was attached, or a stale job from an
+    // earlier schedule.
+    const editGate = evaluateEditGates(post, post.plannedEditRequests ?? []);
+    if (editGate.applies && !editGate.mayPublish) {
+      const why = editGate.blocking
+        ? `${EDIT_GATE_LABEL[editGate.blocking]} (${editGate.blocking})`
+        : "every gate is clear but the scheduled time has passed";
+      console.log(
+        `[worker] Post ${scheduledPostId} is held by the auto-edit gates — ${why}; not publishing`,
+      );
+      await prisma.postLog
+        .create({
+          data: {
+            scheduledPostId,
+            level: "WARN",
+            message: editGate.blocking
+              ? `Held — not published. ${EDIT_GATE_EXPLANATION[editGate.blocking]}`
+              : `Held — not published. ${EDIT_GATE_RESCHEDULE_EXPLANATION}`,
+          },
+        })
+        .catch((e) => {
+          console.error(
+            `[worker] failed to write edit-gate hold PostLog for ${scheduledPostId}:`,
+            e instanceof Error ? e.message : e,
+          );
+        });
+      // Best-effort, and deliberately AFTER the refusal is already decided: a
+      // notification that fails must never be able to turn a hold into a
+      // publish. The sweep re-announces on its own tick if this write is lost.
+      if (editGate.blocking) {
+        await notifyCreatorPostHeldByEditGate(
+          scheduledPostId,
+          post.userId,
+          editGate.blocking,
+        ).catch(() => false);
+      } else {
+        await notifyCreatorPostNeedsReschedule(
+          scheduledPostId,
+          post.userId,
+        ).catch(() => false);
+      }
       return;
     }
 
@@ -1726,6 +1823,22 @@ if (publishActive) {
   cron.schedule("* * * * *", () => {
     void safeWithCronLock("scheduled-overdue-recovery", 5 * 60 * 1000, async () => {
       await recoverOverdueScheduledPosts();
+      // ⛳ THE OTHER HALF OF THE AUTO-EDIT HOLD, AND IT RUNS HERE FOR A REASON.
+      // `recoverOverdueScheduledPosts` above now REFUSES to re-enqueue an
+      // edit-gated post (NOT_EDIT_GATED_WHERE). That refusal is silent by
+      // itself, and a post that silently does not publish is indistinguishable
+      // from a post that vanished — the exact failure the owner named. This
+      // sweep reads the SAME set the refusal excludes and tells the creator
+      // which step is blocking, or that the gates cleared and the post now
+      // needs a new time. It NEVER writes a post row, never enqueues, and never
+      // publishes; the worst it can do is fail to send a notification, which is
+      // why it is `.catch`-ed rather than allowed to abort the tick.
+      await sweepEditGateHeldPosts().catch((e) =>
+        console.error(
+          "[edit-gate-sweep] sweep failed:",
+          e instanceof Error ? e.message : e,
+        ),
+      );
       // #42: heal Drive-imported shells that landed with a Video but zero
       // PostTargets (crash between create and createMany before the
       // transactional wrap). Restores targets from the watch folder, or

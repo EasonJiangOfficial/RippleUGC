@@ -61,6 +61,20 @@ import { hasActiveProductionMarker } from "@/lib/posts/active-production-marker"
 // null` — the state of every row that exists today and of every LITE/FREE/ADMIN
 // row forever — so adding it changes nothing for anyone but PRO/MAX.
 import { NOT_HANDED_OFF_WHERE } from "@/lib/scheduling/destination";
+// ⛔ Ripple V2 (owner 2026-08-04). A post whose creator asked for AUTO EDITING
+// must not publish until the edit is delivered, attached, and approved — and,
+// once those clear, must not publish at a time that has already gone by. This
+// sweep is the single most dangerous place for that to go wrong, and unlike the
+// handoff case it is not a theoretical risk: the composer's Plan path commits a
+// videoless row that NEVER gets a publish job (`canEnqueue` requires a video),
+// and `addDeliveredEditToPlanner` attaches the delivered cut without enqueuing
+// anything. So THIS SWEEP IS THE ONLY THING THAT EVER PUSHES SUCH A ROW TOWARD
+// PUBLISHING — it sees (SCHEDULED, past due, has video, has targets) and
+// re-enqueues within ~2 minutes, which is exactly how an unapproved machine cut
+// would reach the platforms. `NOT_EDIT_GATED_WHERE` is a `NOT EXISTS` over
+// EditRequest.scheduledPostId (already indexed), and it is a no-op for every row
+// with no auto-edit request — which is every row in production today.
+import { NOT_EDIT_GATED_WHERE } from "@/lib/posts/edit-gates";
 
 // Re-exported for existing importers (lib/drive/recover-targetless-shells.ts,
 // scripts/cleanup-abandoned-shells.ts) — the implementation itself now lives
@@ -399,9 +413,12 @@ export async function recoverOverdueScheduledPosts(
     scheduledAt: { lte: cutoff, gte: floor },
     videoId: { not: null },
     targets: { some: {} },
-    // ⛔ THE LOAD-BEARING EXCLUSION. Without it this query re-publishes posts
-    // that were handed to staff. See the import's comment.
+    // ⛔ THE LOAD-BEARING EXCLUSIONS. Without the first this query re-publishes
+    // posts that were handed to staff; without the second it re-publishes an
+    // auto-edited cut that no editor delivered and no human approved. See both
+    // imports' comments.
     ...NOT_HANDED_OFF_WHERE,
+    ...NOT_EDIT_GATED_WHERE,
   };
   const overdue = await prisma.scheduledPost.findMany({
     where: publishableWhere,
@@ -468,6 +485,13 @@ export async function recoverOverdueScheduledPosts(
     // going to auto-publish, by design. Paging an operator with the STRANDED
     // message would send them to publish it a second time.
     ...NOT_HANDED_OFF_WHERE,
+    // Same argument, and the consequence is sharper. The STRANDED alert's own
+    // message tells an operator the row "needs a human decision (publish late or
+    // cancel)" — and "publish late" is EXACTLY what an auto-edit hold exists to
+    // prevent. An edit-gated row is not stranded content: it is a post whose
+    // creator has already been told (lib/posts/edit-gate-sweep.ts) and whose
+    // decision is theirs, not an operator's. It is counted separately below.
+    ...NOT_EDIT_GATED_WHERE,
   };
   const skippedAncientPublishable = await prisma.scheduledPost.count({
     where: ancientPublishableWhere,

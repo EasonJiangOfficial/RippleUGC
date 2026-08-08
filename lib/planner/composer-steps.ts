@@ -253,6 +253,56 @@ export function blockedReason(
   }
 }
 
+/**
+ * ─── THE AUTO-EDIT SCHEDULING NOTICE — WHEN IS IT SHOWN? ───────────────────
+ *
+ * Owner, verbatim: *"for the scheduling section of the plan post flow, if the
+ * person selected auto editing, mention how editing might take up to 24 hours
+ * and to take that into account when scheduling."*
+ *
+ * A predicate rather than an inline `&&` in the JSX, for the same reason
+ * everything else in this file is: the composer's rendering is not unit-testable
+ * without a DOM and six screens of navigation, and "only when auto-edit is ON"
+ * is precisely the part that must not silently become "always".
+ *
+ * FOUR conditions, and dropping any one of them makes the notice a lie:
+ *
+ *   1. `step === "schedule"` — the owner named the scheduling section. The same
+ *      sentence on the assets step would be advice with nothing to act on.
+ *   2. `path === "plan"` — the Post path uploads a finished cut and raises no
+ *      editing request at all, so nothing about it can take 24 hours.
+ *   3. `autoEdit` — the owner's condition, verbatim: "if the person selected
+ *      auto editing".
+ *   4. `assetCount > 0` — the toggle is INERT with nothing attached. The
+ *      composer only calls `sendToEditor` when files are staged
+ *      (`path === "plan" && assets.length > 0`, NewVideoComposer.handleFinish),
+ *      so a creator who ticked the box and then removed every file raises NO
+ *      request and waits for NO edit. Warning them about a delay that cannot
+ *      happen would train people to ignore the notice.
+ *
+ * Conditions 2–4 are exactly the ones that decide whether an auto-edit
+ * `EditRequest` is created, which is what makes this predicate honest: the
+ * notice appears if and only if the post will actually be gated by
+ * `lib/posts/edit-gates.ts`.
+ */
+export interface AutoEditNoticeState {
+  readonly path: ComposerPath | null;
+  /** The composer's auto-edit toggle. */
+  readonly autoEdit: boolean;
+  /** How many ingredient files are staged. */
+  readonly assetCount: number;
+}
+
+export function showsAutoEditScheduleNotice(
+  step: ComposerStepId,
+  state: AutoEditNoticeState,
+): boolean {
+  if (step !== "schedule") return false;
+  if (state.path !== "plan") return false;
+  if (!state.autoEdit) return false;
+  return state.assetCount > 0;
+}
+
 /** Index of `step` within its path, or -1. */
 export function stepIndex(
   path: ComposerPath,
