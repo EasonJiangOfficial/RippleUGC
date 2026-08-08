@@ -231,14 +231,21 @@ describe("V2.2 palette — the documented ratios are not stale", () => {
 });
 
 describe("V2.2 palette — the owner's two complaints cannot silently regress", () => {
-  /* "grayish": the ground must actually be WARM, i.e. red channel ahead of
-     blue. #F4F5F7 (the rejected cool grey) has R-B = -3 and fails this. */
+  /* "grayish": the ground must NEVER be a COOL grey — red channel at or ahead
+     of blue. #F4F5F7 (the rejected V2.1 ground) has R-B = -3 and fails this.
+     The bound is >= rather than > because the owner walked the Day ground back
+     twice: #F8F5F0 (R-B +8) and then #FAF9F7 (+3) both still "look bone" to
+     them, and they asked for "slightly off white". The Day ground is therefore
+     NEUTRAL #FAFAFA (R-B 0), which is the requirement, not a regression — a
+     cool cast is still caught, which is what the complaint was about.
+     Night keeps its warm near-black, so it stays strictly warm and this
+     assertion is not vacuous for it. */
   for (const [themeName, theme] of THEMES) {
-    it(`${themeName} ground is warm (R > B), not a cool grey`, () => {
+    it(`${themeName} ground is never a COOL grey (R >= B)`, () => {
       const bg = parseHex(theme["--background"]);
       expect(bg, `${themeName} --background must be an opaque hex`).not.toBeNull();
       const [r, g, b] = bg as RGB;
-      expect(r, `${themeName} --background ${theme["--background"]} is not warm`).toBeGreaterThan(b);
+      expect(r, `${themeName} --background ${theme["--background"]} has a cool cast`).toBeGreaterThanOrEqual(b);
       expect(r).toBeGreaterThanOrEqual(g);
       expect(g).toBeGreaterThanOrEqual(b);
     });
