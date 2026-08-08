@@ -20,6 +20,28 @@
  * Joining via the code (POST /api/campaigns/connect) adds the SAME
  * BrandMembership the email accept creates, so the code/link and the email
  * invite land a creator in exactly the same place: this org's roster.
+ *
+ * AUTHORITY. Every control here gates on the SERVER-resolved `viewerRole` that
+ * GET /api/{kind}/invites echoes back — never on `session.user.role`, and never
+ * on "a code loaded". The retired brand fork enabled Regenerate for ANY brand
+ * session, so a brand MANAGER was shown a button whose POST necessarily 403s
+ * (requireBrandOwner). Carrying that into this shared card would have made the
+ * lie the shared contract. Same rule as components/org/OrgTeamCard.tsx.
+ *
+ * OPEN QUESTION (deliberately NOT resolved here): the two servers genuinely
+ * DISAGREE about who may rotate the code —
+ *   - brand     POST /api/brand/campaign/regenerate-code   → requireBrandOwner
+ *               (OWNER only; its own comment calls rotation "a brand-level
+ *               security control, not a day-to-day program operation")
+ *   - community POST /api/community/invites/regenerate-code → requireCommunityLeader
+ *               (OWNER **or** MANAGER)
+ * This card MIRRORS each side's server rather than silently picking one:
+ * loosening the brand gate would grant managers a security control the brand
+ * route deliberately withholds, and tightening the community gate would take a
+ * control away from community managers who have it today. Both are product
+ * decisions for the owner, not a component's to make. See
+ * {@link canRegenerateInviteCode}; both lenses are pinned in
+ * components/org/__tests__/OrgInviteCreatorsCard.test.tsx.
  */
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -64,6 +86,12 @@ interface OrgInviteEndpoints {
    * The ONLY structural difference between the two org kinds here.
    */
   code: string | null;
+  /**
+   * Whether THIS side's rotate route requires a true OWNER seat. Mirrors the
+   * route guard — see {@link canRegenerateInviteCode} and this file's header
+   * for the brand/community discrepancy this encodes.
+   */
+  regenerateRequiresOwner: boolean;
 }
 
 const ENDPOINTS: Record<OrgInviteKind, OrgInviteEndpoints> = {
@@ -71,13 +99,42 @@ const ENDPOINTS: Record<OrgInviteKind, OrgInviteEndpoints> = {
     invites: "/api/brand/invites",
     regenerate: "/api/brand/campaign/regenerate-code",
     code: "/api/brand/campaign",
+    // app/api/brand/campaign/regenerate-code/route.ts → requireBrandOwner.
+    regenerateRequiresOwner: true,
   },
   community: {
     invites: "/api/community/invites",
     regenerate: "/api/community/invites/regenerate-code",
     code: null,
+    // app/api/community/invites/regenerate-code/route.ts →
+    // requireCommunityLeader (OWNER *or* MANAGER).
+    regenerateRequiresOwner: false,
   },
 };
+
+/**
+ * Does `viewerRole` — the seat the SERVER resolved for this caller, echoed by
+ * GET /api/{kind}/invites — satisfy this side's rotate guard?
+ *
+ * FAIL CLOSED: an unknown/absent role hides the control. A hidden control that
+ * should have shown is a nuisance; a shown control that necessarily 403s is a
+ * lie about the user's authority, which is what this replaced.
+ *
+ * `viewerRole` is already the CAPPED effective role — `requireOrgSession`
+ * lowers an org account's OWNER to MANAGER while a "Preview as a role" cookie
+ * is live (lib/org/preview-role.ts) — so a previewing brand owner correctly
+ * loses the control exactly as the route would 403 them.
+ */
+export function canRegenerateInviteCode(
+  orgKind: OrgInviteKind,
+  viewerRole: string | null | undefined,
+): boolean {
+  if (viewerRole === "OWNER") return true;
+  if (viewerRole === "MANAGER") {
+    return !ENDPOINTS[orgKind].regenerateRequiresOwner;
+  }
+  return false;
+}
 
 /** The org noun used in the card's explanatory copy. */
 const ORG_NOUN: Record<OrgInviteKind, string> = {
@@ -134,6 +191,9 @@ export function OrgInviteCreatorsCard({
   const toast = useToast();
   const [invites, setInvites] = useState<OrgInvite[]>([]);
   const [inviteCode, setInviteCode] = useState<string | null>(null);
+  // The caller's own SERVER-resolved seat (from the invites GET). Starts null
+  // so the owner-only controls are hidden until the server says otherwise.
+  const [viewerRole, setViewerRole] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviting, setInviting] = useState(false);
@@ -165,8 +225,10 @@ export function OrgInviteCreatorsCard({
         const data = await safeJson<{
           invites?: OrgInvite[];
           inviteCode?: string | null;
+          viewerRole?: string | null;
         }>(listRes);
         setInvites(data?.invites ?? []);
+        setViewerRole(data?.viewerRole ?? null);
         if (data?.inviteCode !== undefined) applyCode(data.inviteCode ?? null);
       }
       if (codeRes?.ok) {
@@ -225,6 +287,9 @@ export function OrgInviteCreatorsCard({
     setTimeout(() => setCodeCopied(false), 1500);
   };
 
+  /** Server-mirroring gate for the rotate control (see the file header). */
+  const canRegenerate = canRegenerateInviteCode(orgKind, viewerRole);
+
   const regenerateCode = async () => {
     if (
       !confirm(
@@ -275,22 +340,27 @@ export function OrgInviteCreatorsCard({
               {codeCopied ? <Check size={14} /> : <Copy size={14} />}
               <span className="ml-1.5">{codeCopied ? "Copied" : "Copy"}</span>
             </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={regenerateCode}
-              isLoading={regenerating}
-              disabled={!inviteCode}
-            >
-              <RefreshCw size={14} className="mr-1.5" />
-              Regenerate
-            </Button>
+            {/* Rotate is gated on the SAME authority the route enforces, so
+                the control is never shown to a seat whose POST would 403. */}
+            {canRegenerate && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={regenerateCode}
+                isLoading={regenerating}
+                disabled={!inviteCode}
+              >
+                <RefreshCw size={14} className="mr-1.5" />
+                Regenerate
+              </Button>
+            )}
           </div>
           <p className="mt-1.5 text-xs text-themed-dim">
             Share this code or the link below. Creators who join with it land in
-            this {ORG_NOUN[orgKind]}&apos;s roster. Regenerating invalidates the
-            current code — creators with the old code won&apos;t be able to
-            join.
+            this {ORG_NOUN[orgKind]}&apos;s roster.
+            {canRegenerate
+              ? " Regenerating invalidates the current code — creators with the old code won't be able to join."
+              : ""}
           </p>
         </div>
 

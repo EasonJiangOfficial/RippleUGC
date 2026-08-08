@@ -20,10 +20,13 @@
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, waitFor, fireEvent, cleanup } from "@testing-library/react";
+import { readFileSync } from "fs";
+import path from "path";
 import { ToastProvider } from "@/lib/toast-context";
 
 import {
   OrgInviteCreatorsCard,
+  canRegenerateInviteCode,
   type OrgInviteKind,
 } from "@/components/org/OrgInviteCreatorsCard";
 
@@ -49,20 +52,28 @@ function invite(over: Record<string, unknown> = {}) {
 }
 
 /**
- * Stub fetch for one org kind: the invites GET returns `invites` (plus
- * `inviteCode` on the community side, which is where that route carries it),
- * and the brand campaign GET carries the brand's code.
+ * Stub fetch for one org kind: the invites GET returns `invites` and the
+ * caller's server-resolved `viewerRole` (plus `inviteCode` on the community
+ * side, which is where that route carries it), and the brand campaign GET
+ * carries the brand's code.
+ *
+ * `viewerRole` defaults to OWNER — the seat that may do everything on BOTH
+ * sides — so every test that isn't about authority reads the full card.
  */
-function stubFetch(orgKind: OrgInviteKind, invites: unknown[] = []) {
+function stubFetch(
+  orgKind: OrgInviteKind,
+  invites: unknown[] = [],
+  viewerRole: string | null = "OWNER",
+) {
   const fetchMock = vi.fn(async (url: string | URL, init?: RequestInit) => {
     const u = String(url);
     const body =
       u === "/api/brand/campaign"
         ? { inviteCode: "CODE1234" }
         : u === "/api/community/invites" && (init?.method ?? "GET") === "GET"
-          ? { invites, inviteCode: "CODE1234" }
+          ? { invites, inviteCode: "CODE1234", viewerRole }
           : u === "/api/brand/invites" && (init?.method ?? "GET") === "GET"
-            ? { invites }
+            ? { invites, viewerRole }
             : { invite: { email: "new@example.com" } };
     return {
       ok: true,
@@ -209,5 +220,152 @@ describe.each(ORG_KINDS)("OrgInviteCreatorsCard (orgKind=%s)", (orgKind) => {
     expect(
       await screen.findByText("Invite sent to new@example.com"),
     ).toBeInTheDocument();
+  });
+});
+
+
+/* -------------------------------------------------------------------------- */
+/* Rotate authority — the client control may never be looser than the server   */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The retired brand invite card enabled Regenerate for ANY brand session once
+ * a code loaded, while POST /api/brand/campaign/regenerate-code is guarded by
+ * `requireBrandOwner`. A brand MANAGER was therefore shown an enabled button
+ * whose request necessarily 403s. The unification carried that bug into the
+ * SHARED card, which made it the shared contract — so it is fixed here for
+ * BOTH lenses at once.
+ *
+ * The expectation below is DERIVED FROM THE ROUTE SOURCE, not restated: each
+ * rotate route is read from the tree, its single auth guard identified, and
+ * the client's visibility rule checked against it. Loosen or tighten a route
+ * guard without touching the card and this fails.
+ */
+const REPO_ROOT = path.join(__dirname, "..", "..", "..");
+
+/** Strip comments so a guard NAMED in prose is never mistaken for a call. */
+function stripComments(source: string): string {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:])\/\/.*$/gm, "$1");
+}
+
+/** Guards that admit a true OWNER seat only. */
+const OWNER_ONLY_GUARDS = [
+  "requireBrandOwner",
+  "requireCommunityOwner",
+  "requireOrgOwner",
+] as const;
+
+/** Guards that admit an OWNER *or* a MANAGER seat. */
+const OWNER_OR_MANAGER_GUARDS = [
+  "requireBrandSession",
+  "requireBrandManager",
+  "requireOrgSession",
+  "requireOrgLeader",
+  "requireOrgManager",
+  "requireCommunityLeader",
+] as const;
+
+const REGENERATE_ROUTE: Record<OrgInviteKind, string> = {
+  brand: "app/api/brand/campaign/regenerate-code/route.ts",
+  community: "app/api/community/invites/regenerate-code/route.ts",
+};
+
+/** Which seats THIS side's rotate route actually admits, read from its source. */
+function routeAdmits(orgKind: OrgInviteKind): "OWNER" | "OWNER_OR_MANAGER" {
+  const src = stripComments(
+    readFileSync(path.join(REPO_ROOT, REGENERATE_ROUTE[orgKind]), "utf8"),
+  );
+  const called = [...OWNER_ONLY_GUARDS, ...OWNER_OR_MANAGER_GUARDS].filter((g) =>
+    new RegExp(`\\b${g}\\s*\\(`).test(src),
+  );
+  // Exactly one auth guard per route — a route with none (or two) is a finding
+  // in its own right and must not be silently interpreted.
+  expect(called).toHaveLength(1);
+  return (OWNER_ONLY_GUARDS as readonly string[]).includes(called[0])
+    ? "OWNER"
+    : "OWNER_OR_MANAGER";
+}
+
+describe("OrgInviteCreatorsCard · rotate authority mirrors the server", () => {
+  it("the two rotate routes DISAGREE today — pinned so the split stays visible", () => {
+    // Not a blessing: a real product question (may a manager invalidate every
+    // outstanding invite link?) that the two sides answer differently. The card
+    // mirrors each server instead of picking one; changing either answer is a
+    // deliberate act that must update this line.
+    expect(routeAdmits("brand")).toBe("OWNER");
+    expect(routeAdmits("community")).toBe("OWNER_OR_MANAGER");
+  });
+
+  it.each(["brand", "community"] as const)(
+    "%s: the client rule agrees with the route guard for every seat",
+    (orgKind) => {
+      const admits = routeAdmits(orgKind);
+      expect(canRegenerateInviteCode(orgKind, "OWNER")).toBe(true);
+      expect(canRegenerateInviteCode(orgKind, "MANAGER")).toBe(
+        admits === "OWNER_OR_MANAGER",
+      );
+      // Fail closed on anything the server did not vouch for.
+      expect(canRegenerateInviteCode(orgKind, null)).toBe(false);
+      expect(canRegenerateInviteCode(orgKind, undefined)).toBe(false);
+      expect(canRegenerateInviteCode(orgKind, "EDITOR")).toBe(false);
+      expect(canRegenerateInviteCode(orgKind, "VA")).toBe(false);
+    },
+  );
+
+  it.each(["brand", "community"] as const)(
+    "%s: an OWNER is shown Regenerate",
+    async (orgKind) => {
+      stubFetch(orgKind, [], "OWNER");
+      renderCard(orgKind);
+
+      expect(await screen.findByText("CODE1234")).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: /regenerate/i }),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it.each(["brand", "community"] as const)(
+    "%s: a MANAGER is shown Regenerate only when the route admits managers",
+    async (orgKind) => {
+      stubFetch(orgKind, [], "MANAGER");
+      renderCard(orgKind);
+
+      // The card itself still renders — only the rotate control is in question.
+      expect(await screen.findByText("CODE1234")).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: /^copy$/i }),
+      ).toBeInTheDocument();
+
+      const shouldSee = routeAdmits(orgKind) === "OWNER_OR_MANAGER";
+      expect(
+        screen.queryByRole("button", { name: /regenerate/i }) !== null,
+      ).toBe(shouldSee);
+    },
+  );
+
+  it.each(["brand", "community"] as const)(
+    "%s: an unvouched session never sees Regenerate (fail closed)",
+    async (orgKind) => {
+      stubFetch(orgKind, [], null);
+      renderCard(orgKind);
+
+      expect(await screen.findByText("CODE1234")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /regenerate/i })).toBeNull();
+    },
+  );
+
+  it("the brand card no longer enables rotate for 'any session with a code'", async () => {
+    // The exact retired rule: a loaded code + a brand session. A MANAGER has
+    // both, and must still not see the control.
+    stubFetch("brand", [], "MANAGER");
+    renderCard("brand");
+
+    expect(await screen.findByText("CODE1234")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /regenerate/i })).toBeNull();
+    // ...and the copy that only makes sense next to the control goes with it.
+    expect(screen.queryByText(/regenerating invalidates/i)).toBeNull();
   });
 });

@@ -230,7 +230,15 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET() {
-  const { communityId, error } = await requireCommunityLeader();
+  // `viewerRole` is the caller's own server-resolved seat, echoed back so the
+  // shared invite card (components/org/OrgInviteCreatorsCard) can gate its
+  // Regenerate control on exactly what THIS side's server enforces. NOTE the
+  // two org kinds genuinely disagree: the brand rotate route is
+  // `requireBrandOwner` (OWNER only) while this side's
+  // /api/community/invites/regenerate-code is `requireCommunityLeader`
+  // (OWNER **or** MANAGER). The card mirrors each server rather than picking
+  // one; see the OrgInviteCreatorsCard header for the open question.
+  const { communityId, teamRole, error } = await requireCommunityLeader();
   if (error) return error;
 
   // The community's single program campaign carries the shareable invite code
@@ -266,5 +274,9 @@ export async function GET() {
     expired: i.status === "PENDING" && i.expiresAt < now,
   }));
 
-  return NextResponse.json({ invites: enriched, inviteCode: campaign.inviteCode });
+  return NextResponse.json({
+    invites: enriched,
+    inviteCode: campaign.inviteCode,
+    viewerRole: teamRole,
+  });
 }
