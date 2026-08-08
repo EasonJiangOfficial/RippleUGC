@@ -55,13 +55,20 @@ const RANGES: ReadonlyArray<{ value: TimeRange; label: string }> = [
   { value: "all", label: "All" },
 ];
 
+/* The four platform hues globals.css already keeps for chart marks — brand-
+   evocative but tuned for legibility, and theme-aware. These were pre-V2
+   Tailwind literals (#ec4899 / #14b8a6 / #ef4444 / #3b82f6), which is why
+   Instagram plotted PINK next to an Instagram glyph rendered in
+   --color-instagram, and why nothing here moved when Night's palette did. */
 const PLATFORM_COLORS: Record<string, string> = {
-  INSTAGRAM: "#ec4899",
-  TIKTOK: "#14b8a6",
-  YOUTUBE: "#ef4444",
-  FACEBOOK: "#3b82f6",
+  INSTAGRAM: "var(--chart-instagram)",
+  TIKTOK: "var(--chart-tiktok)",
+  YOUTUBE: "var(--chart-youtube)",
+  FACEBOOK: "var(--chart-facebook)",
 };
-const FALLBACK_COLORS = ["#3b82f6", "#f59e0b", "#8b5cf6", "#10b981"];
+/* Anything that is not one of the four: the data-viz ramp, in order. Spread
+   across hue families so two unknown series never look like the same one. */
+const FALLBACK_COLORS = ["var(--chart-1)", "var(--chart-4)", "var(--chart-6)", "var(--chart-2)"];
 
 function seriesColor(platform: string, index: number): string {
   return PLATFORM_COLORS[platform.toUpperCase()] ?? FALLBACK_COLORS[index % FALLBACK_COLORS.length];

@@ -45,10 +45,14 @@ type TrackerPatch = Partial<{
   phaseId: string | null;
 }>;
 
+/* A traffic light: the HUE is the signal, so it stays green/amber/red — but
+   as the semantic tokens, not the pre-V2 Tailwind literals it used to hold.
+   Those did not follow the theme, and the amber in particular (#f59e0b) sat
+   below the body floor on the Day ground. */
 const LIGHT_META: Record<TrackerLight, { label: string; color: string }> = {
-  GREEN: { label: "On track", color: "#22c55e" },
-  YELLOW: { label: "At risk", color: "#f59e0b" },
-  RED: { label: "Blocked", color: "#ef4444" },
+  GREEN: { label: "On track", color: "var(--color-success)" },
+  YELLOW: { label: "At risk", color: "var(--color-warning)" },
+  RED: { label: "Blocked", color: "var(--color-danger)" },
 };
 
 const LIGHT_ORDER: TrackerLight[] = ["GREEN", "YELLOW", "RED"];
