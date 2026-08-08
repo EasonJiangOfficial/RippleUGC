@@ -45,6 +45,7 @@ import { CreatorSettingsSections } from "@/components/settings/CreatorSettingsSe
 import { BrandSettingsSections } from "@/components/settings/BrandSettingsSections";
 import { CommunitySettingsSections } from "@/components/settings/CommunitySettingsSections";
 import { CreatorAccountCard } from "@/components/settings/CreatorAccountCard";
+import { DiscordConnectionCard } from "@/components/settings/DiscordConnectionCard";
 import {
   sessionManagesBrandOrg,
   sessionManagesCommunityOrg,
@@ -114,6 +115,17 @@ export default function SettingsPage() {
         title="Settings"
         description="Manage your account and workspace settings."
       />
+
+      {/* ── Discord account link ────────────────────────────────────────────
+          UNGATED, and mounted here rather than inside a facet group, because
+          this page is the DESTINATION the Discord backend already chose:
+          app/api/oauth/discord/link/callback redirects EVERY authenticated
+          session to /settings?discord=<status> on all nine of its outcomes.
+          A facet-gated mount would leave a brand/community owner who finished
+          (or failed) the flow staring at a page that says nothing about it.
+          One mount site also means it can never render twice on a dual
+          account. See the component docblock for the full argument. */}
+      <DiscordConnectionCard />
 
       {showCreator && <CreatorSettingsSections />}
       {showCreatorAccountCard && <CreatorAccountCard />}

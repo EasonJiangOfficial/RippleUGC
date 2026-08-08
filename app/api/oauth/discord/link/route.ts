@@ -27,6 +27,7 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { createDiscordLinkState } from "@/lib/discord/link-state";
+import { discordLinkClientId } from "@/lib/discord/community-config";
 import { appUrl } from "@/lib/email/app-url";
 
 export const runtime = "nodejs";
@@ -44,7 +45,10 @@ export async function GET(): Promise<NextResponse> {
   const { userId, error } = await requireSession();
   if (error) return error;
 
-  const clientId = process.env.DISCORD_CLIENT_ID || process.env.DISCORD_APP_ID;
+  // Shared with the settings card's "is this even switched on?" check
+  // (lib/discord/community-config.ts) so the card can never offer a Connect
+  // button that lands here on a 503.
+  const clientId = discordLinkClientId();
   if (!clientId) {
     return NextResponse.json(
       { error: "Discord linking is not configured (DISCORD_CLIENT_ID)" },

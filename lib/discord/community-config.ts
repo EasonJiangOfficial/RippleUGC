@@ -181,3 +181,42 @@ export function getDiscordProvisioningConfig(): DiscordConfigLookup<DiscordProvi
 export function discordCommunityInviteUrl(): string {
   return readTrimmed("DISCORD_COMMUNITY_INVITE_URL") ?? DEFAULT_DISCORD_COMMUNITY_INVITE_URL;
 }
+
+/**
+ * ─── The PER-USER identity link (a THIRD config set) ───────────────────────
+ *
+ * The two sets above answer "can the bot look a member up?" and "can it
+ * provision a channel?". Neither answers "can a creator START the link flow?",
+ * which needs an entirely different pair: the OAuth app credentials
+ * (app/api/oauth/discord/link) and NEXTAUTH_SECRET (to sign the state).
+ *
+ * The settings card asks this BEFORE it offers a Connect button — an
+ * unconfigured deployment must say so in place, not send the creator to a
+ * route that answers with a 503 JSON blob they cannot read.
+ *
+ * DISCORD_CLIENT_ID is listed (not DISCORD_APP_ID) because that is the name in
+ * `.env.example`; DISCORD_APP_ID is accepted as an alias exactly as the link
+ * route accepts it. NOTE the deliberate ASYMMETRY with the guild id: a client
+ * id is NOT validated as a snowflake here, because the link route does not
+ * validate it either and inventing a stricter rule in one of two places is how
+ * a deployment ends up "configured" for one caller and not the other.
+ */
+export const DISCORD_LINK_ENV_VARS = ["DISCORD_CLIENT_ID", "NEXTAUTH_SECRET"] as const;
+
+/** The OAuth client id for the per-user link, or null. Accepts the alias. */
+export function discordLinkClientId(): string | null {
+  return readTrimmed("DISCORD_CLIENT_ID") ?? readTrimmed("DISCORD_APP_ID");
+}
+
+/** Names (fixed order) of link env vars missing or blank right now. */
+export function missingDiscordLinkEnvVars(): string[] {
+  const missing: string[] = [];
+  if (discordLinkClientId() === null) missing.push("DISCORD_CLIENT_ID");
+  if (readTrimmed("NEXTAUTH_SECRET") === null) missing.push("NEXTAUTH_SECRET");
+  return missing;
+}
+
+/** True when a creator can actually be sent into the Discord consent screen. */
+export function isDiscordLinkConfigured(): boolean {
+  return missingDiscordLinkEnvVars().length === 0;
+}
