@@ -61,6 +61,9 @@ function baseForm(overrides: Partial<SiteSettingsData> = {}): SiteSettingsData {
     opsAlertEmails: null,
     brandSeatPriceUsd: 49,
     brandCalendlyUrl: null,
+    // Sibling of brandCalendlyUrl, seeded not null: the creator PARTNER CALL
+    // booking link (owner 2026-08-08). Different meeting, different audience.
+    partnerCallBookingUrl: "https://calendar.app.google/qxYquvptmbEYugkJA",
     ...overrides,
   };
 }

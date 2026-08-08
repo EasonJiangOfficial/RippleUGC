@@ -2,9 +2,35 @@
  * Client-safe creator onboarding roadmap helpers (no Prisma / plan server deps).
  */
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+import {
+  PARTNER_CALL_STEP_TITLE,
+  PARTNER_CALL_SURFACE_PATH,
+} from "@/lib/creator/partner-call";
+
+/**
+ * Where the Discord connection card is mounted. Declared here rather than
+ * imported from `lib/discord/link-status.ts` because that module owns the
+ * OAuth START path (an API route), and the two are not interchangeable: one is
+ * a page a creator can land on, the other immediately redirects to
+ * discord.com. Both point at the same feature; only this one is a destination.
+ */
+export const DISCORD_SETTINGS_PATH = "/settings";
 
 export type CreatorOnboardingStepId =
+  // Owner directive 2026-08-08: "when they create a new account, force them to
+  // join the discord". FIRST because that is when they said it happens. It is
+  // SKIPPED whenever the Discord link is not configured on this deployment —
+  // see the note on `discordLinkConfigured` below; a required step nobody can
+  // complete is a locked-out user, and today NO environment configures it.
+  | "discord"
   | "campaign"
+  // Owner directive 2026-08-08: a PRO/MAX creator's posts are published BY A
+  // HUMAN (lib/plan/publish-routing.ts → EXTERNAL_HANDOFF), so a partner has
+  // to get logged into their accounts first. Ordered immediately after
+  // "campaign" because the owner tied it to campaign creation ("whenever a
+  // person makes a new campaign"). SKIPPED for the auto-publishing tiers and
+  // whenever no booking URL is configured. See lib/creator/partner-call.ts.
+  | "partner-call"
   | "drive"
   | "accounts"
   | "plan"
@@ -49,6 +75,40 @@ export interface CreatorOnboardingSignals {
   plannedPostCount: number;
   publishedPostCount: number;
   requiresDrive: boolean;
+
+  // ── The two 2026-08-08 gates ───────────────────────────────────────────────
+  //
+  // Both are OPTIONAL, and both default to the SKIPPING value. That is a
+  // safety property, not laziness: every one of these signals answers "is this
+  // gate even configured on this deployment?", and an ABSENT answer must mean
+  // "no gate", never "blocked". A caller that forgets to pass them (an older
+  // fixture, a harness, a partial mock) gets today's five-step roadmap
+  // unchanged rather than a creator wedged behind a step the caller never
+  // knew existed.
+
+  /**
+   * The per-user Discord identity link is startable on this deployment
+   * (`isDiscordLinkConfigured()` — DISCORD_CLIENT_ID + NEXTAUTH_SECRET).
+   * FALSE ⇒ the "discord" step is skipped entirely. It is false in every
+   * environment today, which is exactly why this flag exists.
+   */
+  discordLinkConfigured?: boolean;
+  /** `User.discordUserId` is set. */
+  discordLinked?: boolean;
+
+  /**
+   * This creator's plan hands off to a human AND a booking URL is configured
+   * (`resolvePartnerCallState().required`). FALSE ⇒ the "partner-call" step is
+   * skipped entirely.
+   */
+  partnerCallRequired?: boolean;
+  /**
+   * The partner-call gate is satisfied — by the SELF-ATTESTED marker, or
+   * because live connected accounts already exist. Computed by
+   * `resolvePartnerCallState` so the "already set up" escape hatch lives in
+   * one place; see that function for why it must exist.
+   */
+  partnerCallSatisfied?: boolean;
 }
 
 /**
@@ -82,12 +142,38 @@ export function buildCreatorOnboardingRoadmap(
 
   const steps: CreatorOnboardingStep[] = [
     {
+      id: "discord",
+      title: "Join the Ripple Discord",
+      description:
+        "Connect Discord and we open your private support and editing channels.",
+      // The Discord card lives at the top of /settings — see
+      // components/settings/DiscordConnectionCard.tsx, which explains why the
+      // OAuth callback made that the only sane home. Deliberately NOT
+      // DISCORD_LINK_START_PATH: that is an API route that 302s to
+      // discord.com, so a creator who arrived by mistake would be thrown at a
+      // consent screen with no context and no way back.
+      href: DISCORD_SETTINGS_PATH,
+      completed: signals.discordLinked === true,
+      // Not configured ⇒ not a step. See the signal's docblock.
+      skipped: signals.discordLinkConfigured !== true,
+    },
+    {
       id: "campaign",
       title: "Set up your campaign",
       description: "Create a campaign or join your brand's program.",
       href: "/campaigns",
       completed: signals.campaignCount > 0,
       skipped: false,
+    },
+    {
+      id: "partner-call",
+      title: PARTNER_CALL_STEP_TITLE,
+      description:
+        "On your plan a Ripple partner posts for you, so they need to attach your accounts on a call.",
+      href: PARTNER_CALL_SURFACE_PATH,
+      completed: signals.partnerCallSatisfied === true,
+      // Wrong plan, or no booking URL configured ⇒ not a step.
+      skipped: signals.partnerCallRequired !== true,
     },
     {
       id: "drive",
@@ -164,7 +250,22 @@ export function buildCreatorOnboardingRoadmap(
   };
 }
 
-const NAV_RULES: Record<string, CreatorOnboardingStepId> = {
+/**
+ * Route → the step(s) that must be complete before it opens.
+ *
+ * The value became a LIST (2026-08-08) so one route can wait on more than one
+ * step. The accounts surface is the case that forced it: it was already gated
+ * on "campaign", and the partner call has to gate the SAME surface without
+ * replacing that rule — the partner call is an ADDITIONAL prerequisite, not a
+ * substitute, and rewriting the entry as `"partner-call"` would have quietly
+ * DELETED the campaign gate. A bare id is still accepted (and is still what
+ * every other route uses) so the eight untouched rules read exactly as before.
+ *
+ * ORDER IS MEANINGFUL: `navLockStep` returns the FIRST unmet step, so the
+ * creator is told about the earliest thing they can act on rather than the
+ * last one in the list.
+ */
+const NAV_RULES: Record<string, CreatorOnboardingStepId | readonly CreatorOnboardingStepId[]> = {
   "/finances": "accounts",
   "/tools": "plan",
   // The accounts surface is gated on the "campaign" step exactly as the old
@@ -173,7 +274,19 @@ const NAV_RULES: Record<string, CreatorOnboardingStepId> = {
   // does an EXACT string lookup, so keying on "/posts/create" would lock the
   // entire Auto Poster — the creator's landing page — behind the campaign
   // step. The rule must apply to the modal and nothing else.
-  [ACCOUNTS_SURFACE_PATH]: "campaign",
+  //
+  // TWO prerequisites since 2026-08-08. The campaign rule is untouched; the
+  // partner call is stacked on top of it, and ONLY bites when
+  // `partnerCallRequired` is true (a handoff plan with a booking URL
+  // configured) — for every other creator the step is `skipped`, which
+  // `stepSatisfied` treats as satisfied, so this reads exactly as it did.
+  //
+  // WHY THIS SURFACE AND NOTHING ELSE: attaching the creator's social accounts
+  // is literally what the call is for. It is also the only thing in the
+  // product that genuinely cannot proceed without the partner. Gating the app,
+  // the planner, or the composer would strand a paying creator behind a human
+  // answering a calendar invite.
+  [ACCOUNTS_SURFACE_PATH]: ["campaign", "partner-call"],
   "/inspiration": "plan",
   "/dashboard/portfolio": "plan",
   "/referrals": "plan",
@@ -194,12 +307,45 @@ const NAV_RULES: Record<string, CreatorOnboardingStepId> = {
   "/dashboard": "plan",
 };
 
-export function isNavUnlocked(href: string, steps: CreatorOnboardingStep[]): boolean {
-  const need = NAV_RULES[href];
-  if (!need) return true;
-  const step = steps.find((s) => s.id === need);
-  if (!step) return true;
+/** A step counts as satisfied when it is done OR not applicable. */
+function stepSatisfied(step: CreatorOnboardingStep): boolean {
   return step.completed || step.skipped;
+}
+
+/**
+ * THE ONE READER OF `NAV_RULES` — the FIRST unmet prerequisite for a route, or
+ * null when the route is open.
+ *
+ * `isNavUnlocked`, `navLockReason` and the accounts modal's locked panel all
+ * delegate here, so a route can never be "locked" by one of them and "open" by
+ * another, and the copy a creator reads can never name a different step from
+ * the one actually blocking them. That mattered the moment a route grew a
+ * SECOND prerequisite: the modal used to hardcode "set up a campaign first",
+ * which became a lie for anyone held by the partner call instead.
+ *
+ * FAILS OPEN, exactly as before: no rule, or a required step that is not in
+ * `steps` at all (the roadmap has not loaded yet), means unlocked. A lock must
+ * never flash on a legitimate user because a fetch was slow.
+ */
+export function navLockStep(
+  href: string,
+  steps: CreatorOnboardingStep[],
+): CreatorOnboardingStep | null {
+  const need = NAV_RULES[href];
+  if (!need) return null;
+  const required = typeof need === "string" ? [need] : need;
+  for (const id of required) {
+    const step = steps.find((s) => s.id === id);
+    // Missing step ⇒ fail open for THAT prerequisite, and keep checking the
+    // rest: a half-loaded roadmap must not become a lock, but a prerequisite
+    // that IS present and unmet must still be honoured.
+    if (step && !stepSatisfied(step)) return step;
+  }
+  return null;
+}
+
+export function isNavUnlocked(href: string, steps: CreatorOnboardingStep[]): boolean {
+  return navLockStep(href, steps) === null;
 }
 
 /**
@@ -212,11 +358,8 @@ export function isNavUnlocked(href: string, steps: CreatorOnboardingStep[]): boo
  * exactly one place that reads it for both the boolean and the copy.
  */
 export function navLockReason(href: string, steps: CreatorOnboardingStep[]): string | null {
-  const need = NAV_RULES[href];
-  if (!need) return null;
-  const step = steps.find((s) => s.id === need);
-  if (!step || step.completed || step.skipped) return null;
-  return `Locked — ${step.title} to unlock`;
+  const step = navLockStep(href, steps);
+  return step === null ? null : `Locked — ${step.title} to unlock`;
 }
 
 export function isStepComplete(steps: CreatorOnboardingStep[], id: CreatorOnboardingStepId): boolean {

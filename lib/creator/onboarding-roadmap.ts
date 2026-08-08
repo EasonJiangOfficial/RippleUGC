@@ -8,6 +8,10 @@ import {
   requiresDriveForPlan,
   type CreatorOnboardingRoadmap,
 } from "@/lib/creator/onboarding-roadmap-shared";
+import { isDiscordLinkConfigured } from "@/lib/discord/community-config";
+import { getPartnerCallBookingUrl } from "@/lib/site-settings";
+import { resolvePartnerCallState } from "@/lib/creator/partner-call";
+import { planTierFromDb } from "@/lib/plan-tiers";
 
 export * from "@/lib/creator/onboarding-roadmap-shared";
 
@@ -17,7 +21,15 @@ export async function loadCreatorOnboardingSignals(userId: string) {
   const isTrialing = Boolean(status?.trial?.isTrialing);
   const requiresDrive = requiresDriveForPlan(plan, isTrialing);
 
-  const [campaignCount, linkedDriveCount, accountCount, plannedPostCount, publishedPostCount] =
+  const [
+    campaignCount,
+    linkedDriveCount,
+    accountCount,
+    plannedPostCount,
+    publishedPostCount,
+    onboardingUser,
+    partnerCallBookingUrl,
+  ] =
     await Promise.all([
       prisma.campaign.count({ where: { userId, archivedAt: null } }),
       prisma.driveWatchFolder.count({ where: { userId, driveTokenExpiry: { not: null } } }),
@@ -45,7 +57,29 @@ export async function loadCreatorOnboardingSignals(userId: string) {
         },
       }),
       prisma.scheduledPost.count({ where: { userId, status: "PUBLISHED" } }),
+      // The two 2026-08-08 onboarding gates. One row, two columns — both are
+      // plain nullable fields on User, so this is a single indexed lookup
+      // rather than two more counts.
+      prisma.user.findUnique({
+        where: { id: userId },
+        select: { discordUserId: true, partnerCallBookedAt: true },
+      }),
+      // Cached 30s in lib/site-settings.ts, so this is not a per-request query
+      // in practice. Null (unset/blank/non-http) ⇒ the partner-call step is
+      // skipped, never blocked.
+      getPartnerCallBookingUrl(),
     ]);
+
+  const partnerCall = resolvePartnerCallState({
+    // planTierFromDb, not a cast: `plan` is the RAW Prisma enum and can still
+    // be the ULTRA tombstone, which is not a PlanTier.
+    plan: planTierFromDb(plan),
+    bookingUrlConfigured: partnerCallBookingUrl !== null,
+    selfAttestedBooked: onboardingUser?.partnerCallBookedAt != null,
+    // The already-set-up escape hatch. Same count the "accounts" step uses, so
+    // the two can never disagree about what "has accounts" means.
+    accountCount,
+  });
 
   return {
     campaignCount,
@@ -54,6 +88,13 @@ export async function loadCreatorOnboardingSignals(userId: string) {
     plannedPostCount,
     publishedPostCount,
     requiresDrive,
+    // ⚠️ Reads process.env, NOT the database. False on every environment today
+    // (no DISCORD_CLIENT_ID), which is exactly the state that must SKIP the
+    // Discord step rather than block on it.
+    discordLinkConfigured: isDiscordLinkConfigured(),
+    discordLinked: onboardingUser?.discordUserId != null,
+    partnerCallRequired: partnerCall.required,
+    partnerCallSatisfied: partnerCall.satisfied,
     effectivePlan: plan,
     isTrialing,
   };

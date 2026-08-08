@@ -4,6 +4,7 @@ import {
   isNavUnlocked,
   isStepComplete,
   navLockReason,
+  navLockStep,
   requiresDriveForPlan,
   type CreatorOnboardingStep,
 } from "@/lib/creator/onboarding-roadmap-shared";
@@ -363,6 +364,12 @@ describe("navLockReason", () => {
   // required step's human title) — single source of truth pin. Adding a
   // route to NAV_RULES without a matching case here is a real gap, not a
   // false negative: this table IS the doc for "what should this say".
+  //
+  // ACCOUNTS_SURFACE_PATH now carries TWO prerequisites (campaign, then the
+  // partner call — 2026-08-08). It still reads "Set up your campaign" here
+  // because `early` has no campaign and the FIRST unmet step wins; the
+  // second rule has its own coverage in
+  // lib/creator/__tests__/onboarding-gates-fail-safe.test.ts.
   it.each([
     [ACCOUNTS_SURFACE_PATH, "Set up your campaign"],
     ["/finances", "Connect your accounts"],
@@ -602,5 +609,131 @@ describe("isStepComplete", () => {
 
   it("false for missing step id", () => {
     expect(isStepComplete([], "campaign")).toBe(false);
+  });
+});
+
+
+describe("the two 2026-08-08 onboarding steps (discord + partner call)", () => {
+  const configured = {
+    ...base,
+    discordLinkConfigured: true,
+    partnerCallRequired: true,
+  };
+
+  it("orders the steps discord → campaign → partner-call → drive → accounts → plan → publish", () => {
+    // The ORDER is the product decision, not an implementation detail: the
+    // owner tied Discord to account creation ("when they create a new account,
+    // force them to join the discord") and the partner call to campaign
+    // creation ("whenever a person makes a new campaign"), so each sits
+    // immediately at the moment it was asked for.
+    const r = buildCreatorOnboardingRoadmap(
+      { ...configured, requiresDrive: true },
+      "PRO",
+    );
+    expect(r.steps.map((s) => s.id)).toEqual([
+      "discord",
+      "campaign",
+      "partner-call",
+      "drive",
+      "accounts",
+      "plan",
+      "publish",
+    ]);
+  });
+
+  it("both steps land in the countable total when they apply", () => {
+    const r = buildCreatorOnboardingRoadmap(
+      { ...configured, requiresDrive: true },
+      "PRO",
+    );
+    expect(r.total).toBe(7);
+  });
+
+  it("the partner-call step's href is a real page, not an external calendar link", () => {
+    // The roadmap CTA renders as a next/link. The booking URL is admin-owned
+    // data that can change without a deploy, so the step points at the card
+    // that RESOLVES it rather than embedding a link that would go stale.
+    const step = buildCreatorOnboardingRoadmap(configured).steps.find(
+      (s) => s.id === "partner-call",
+    );
+    expect(step?.href).toBe("/settings");
+    expect(step?.href.startsWith("http")).toBe(false);
+  });
+
+  it("the discord step's href is the settings PAGE, never the OAuth start route", () => {
+    // /api/oauth/discord/link 302s straight to discord.com. Sending a creator
+    // there from a checklist would drop them on a consent screen with no
+    // context and no way back.
+    const step = buildCreatorOnboardingRoadmap(configured).steps.find(
+      (s) => s.id === "discord",
+    );
+    expect(step?.href).toBe("/settings");
+    expect(step?.href.startsWith("/api/")).toBe(false);
+  });
+
+  it("isStepComplete treats a SKIPPED gate as complete (the unconfigured path)", () => {
+    const steps = buildCreatorOnboardingRoadmap(base).steps;
+    expect(isStepComplete(steps, "discord")).toBe(true);
+    expect(isStepComplete(steps, "partner-call")).toBe(true);
+  });
+});
+
+describe("navLockStep — the one reader of NAV_RULES", () => {
+  it("returns the FIRST unmet prerequisite when a route has several", () => {
+    const nothingDone = buildCreatorOnboardingRoadmap({
+      ...base,
+      partnerCallRequired: true,
+      partnerCallSatisfied: false,
+    }).steps;
+    // Campaign is listed first and is also unmet, so the creator is told about
+    // the thing they can act on NOW rather than the last rule in the list.
+    expect(navLockStep(ACCOUNTS_SURFACE_PATH, nothingDone)?.id).toBe("campaign");
+  });
+
+  it("moves to the SECOND prerequisite once the first is met", () => {
+    const campaignOnly = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      partnerCallRequired: true,
+      partnerCallSatisfied: false,
+    }).steps;
+    expect(navLockStep(ACCOUNTS_SURFACE_PATH, campaignOnly)?.id).toBe("partner-call");
+  });
+
+  it("is exactly the inverse of isNavUnlocked, and the source of navLockReason", () => {
+    const steps = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      partnerCallRequired: true,
+      partnerCallSatisfied: false,
+    }).steps;
+    for (const href of [ACCOUNTS_SURFACE_PATH, "/finances", "/dashboard", "/posts/create"]) {
+      const step = navLockStep(href, steps);
+      expect(isNavUnlocked(href, steps)).toBe(step === null);
+      expect(navLockReason(href, steps)).toBe(
+        step === null ? null : `Locked — ${step.title} to unlock`,
+      );
+    }
+  });
+
+  it("still fails OPEN on an empty step list (roadmap not loaded yet)", () => {
+    expect(navLockStep(ACCOUNTS_SURFACE_PATH, [])).toBeNull();
+    expect(navLockStep("/finances", [])).toBeNull();
+  });
+
+  it("a MISSING prerequisite does not mask a PRESENT, unmet one", () => {
+    // Half-loaded roadmaps must not lock — but they must not silently UNLOCK a
+    // rule that is genuinely visible and unmet either.
+    const onlyPartnerCall: CreatorOnboardingStep[] = [
+      {
+        id: "partner-call",
+        title: "Book your partner call",
+        description: "d",
+        href: "/settings",
+        completed: false,
+        skipped: false,
+      },
+    ];
+    expect(navLockStep(ACCOUNTS_SURFACE_PATH, onlyPartnerCall)?.id).toBe("partner-call");
   });
 });

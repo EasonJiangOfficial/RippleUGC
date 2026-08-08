@@ -13,6 +13,21 @@
 import { prisma } from "@/lib/prisma";
 import { Prisma, type SiteSettings } from "@prisma/client";
 
+/**
+ * The seeded partner-call booking link (owner-supplied 2026-08-08).
+ *
+ * Kept in lock-step with the schema `@default(...)` on
+ * `SiteSettings.partnerCallBookingUrl` and with the migration's UPDATE; a test
+ * pins all three against each other. This is a DEFAULT, not a constant the
+ * product reads: every consumer goes through `getPartnerCallBookingUrl()`, so
+ * the owner can repoint it from the admin panel without a deploy.
+ *
+ * ⚠️ A Google appointment schedule, not Calendly. It exposes no webhook, which
+ * is why the booking marker is self-attested — see `User.partnerCallBookedAt`.
+ */
+export const DEFAULT_PARTNER_CALL_BOOKING_URL =
+  "https://calendar.app.google/qxYquvptmbEYugkJA";
+
 let cached: SiteSettings | null = null;
 let cachedAt = 0;
 const CACHE_TTL_MS = 30_000; // 30 seconds
@@ -62,6 +77,12 @@ function defaultSiteSettings(): SiteSettings {
     costOverrides: {},
     brandSeatPriceUsd: new Prisma.Decimal(49),
     brandCalendlyUrl: null,
+    // Mirrors the schema `@default(...)`. NOT null, unlike every other
+    // optional string here: an absent partner-call booking URL makes the whole
+    // onboarding gate skip itself (lib/creator/partner-call.ts), so defaulting
+    // it to null would mean an unseeded database silently ships the feature
+    // switched off. Seeded value = the owner's Google appointment schedule.
+    partnerCallBookingUrl: DEFAULT_PARTNER_CALL_BOOKING_URL,
     opsAlertEmails: null,
     updatedAt: new Date(),
   };
@@ -255,6 +276,48 @@ export async function getPayoutLaunchAllowlist(opts?: {
 }): Promise<string[]> {
   const settings = await getSiteSettings(opts);
   return settings.payoutLaunchAllowlist;
+}
+
+/**
+ * The CREATOR PARTNER-CALL booking link, or null when it is not usable.
+ *
+ * THE ONE reader of `SiteSettings.partnerCallBookingUrl`. Nothing else in the
+ * tree touches that column, so if the owner ever needs the URL to come from
+ * somewhere else this function is the only thing that changes.
+ *
+ * Null is returned for absent / empty / whitespace-only, and for anything that
+ * does not parse as an http(s) URL. That last check matters: the value is
+ * rendered as an `href` a creator clicks, and a stored `javascript:` string
+ * would be a stored-XSS vector handed straight to the browser. Admin PATCH
+ * validates on write too; this is the read-side belt to that braces, because
+ * the column is also writable by a direct DB edit and by the seed default.
+ *
+ * A null result means the partner-call gate is ABSENT, not blocked — see
+ * lib/creator/partner-call.ts.
+ */
+export async function getPartnerCallBookingUrl(opts?: {
+  fresh?: boolean;
+}): Promise<string | null> {
+  const settings = await getSiteSettings(opts);
+  return normalisePartnerCallBookingUrl(settings.partnerCallBookingUrl);
+}
+
+/**
+ * Pure form of the check above, so the read-side rule is unit-testable without
+ * a database and can be reused by the admin write path.
+ */
+export function normalisePartnerCallBookingUrl(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+  return trimmed;
 }
 
 /** Invalidate the in-memory cache (call after PATCH). */

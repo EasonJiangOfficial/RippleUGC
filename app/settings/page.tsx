@@ -46,6 +46,7 @@ import { BrandSettingsSections } from "@/components/settings/BrandSettingsSectio
 import { CommunitySettingsSections } from "@/components/settings/CommunitySettingsSections";
 import { CreatorAccountCard } from "@/components/settings/CreatorAccountCard";
 import { DiscordConnectionCard } from "@/components/settings/DiscordConnectionCard";
+import { PartnerCallCard } from "@/components/creator/PartnerCallCard";
 import {
   sessionManagesBrandOrg,
   sessionManagesCommunityOrg,
@@ -126,6 +127,16 @@ export default function SettingsPage() {
           One mount site also means it can never render twice on a dual
           account. See the component docblock for the full argument. */}
       <DiscordConnectionCard />
+
+      {/* ── Partner onboarding call ─────────────────────────────────────────
+          The second forced onboarding step from the same 2026-08-08 directive,
+          mounted beside the first for the same three reasons (one mount site,
+          above the fold, on a page that is not itself nav-locked). It is
+          SELF-HIDING: the component renders null unless the session's plan
+          actually hands off to a human AND a booking URL is configured, so a
+          LITE/FREE creator, a brand owner, and every deployment with the
+          setting blanked see nothing at all. */}
+      <PartnerCallCard />
 
       {showCreator && <CreatorSettingsSections />}
       {showCreatorAccountCard && <CreatorAccountCard />}

@@ -41,5 +41,19 @@ export async function redirectIfCreatorNavLocked(href: string): Promise<void> {
   const roadmap = await getCreatorOnboardingRoadmap(acting.actingUserId);
   if (isNavUnlocked(href, roadmap.steps)) return;
 
+  // DELIBERATELY the roadmap's global nextStep, NOT the step that blocks this
+  // particular route.
+  //
+  // Redirecting to the BLOCKING step was tried (2026-08-08) and reverted, and
+  // the reason is worth keeping: the step gating /finances is "accounts", whose
+  // href is the accounts MODAL — which is itself gated on the campaign step. A
+  // creator with no campaign who direct-hit /finances would have been sent to a
+  // second locked surface. `nextStep` is the earliest thing they can actually
+  // DO, which is the only destination guaranteed not to be locked as well.
+  //
+  // Consequence of the 2026-08-08 additions, stated rather than discovered: on
+  // a deployment where Discord IS configured, an early direct hit on a locked
+  // route now lands on /settings (link Discord) rather than /campaigns, because
+  // that genuinely is the first outstanding step.
   redirect(roadmap.nextStep?.href ?? "/dashboard");
 }

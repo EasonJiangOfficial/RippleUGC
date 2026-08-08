@@ -610,3 +610,66 @@ describe("PATCH /api/admin/settings — full settings-form save (the real 'Save 
     expect(update.autoRefreshHour).toBe(9);
   });
 });
+
+describe("PATCH partnerCallBookingUrl — the creator partner-call link", () => {
+  /**
+   * A separate column from `brandCalendlyUrl` on purpose (different meeting,
+   * different audience), and validated harder than it: the value is rendered
+   * as an href a creator clicks, and `z.string().url()` alone happily accepts
+   * `javascript:` — zod only asks whether `new URL()` parses.
+   */
+  it("accepts the owner's Google appointment schedule", async () => {
+    asAdmin();
+    const url = "https://calendar.app.google/qxYquvptmbEYugkJA";
+    const res = await PATCH(patchReq({ partnerCallBookingUrl: url }), undefined);
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.partnerCallBookingUrl).toBe(url);
+  });
+
+  it("accepts null (the kill switch: the onboarding step then skips itself)", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ partnerCallBookingUrl: null }), undefined);
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.partnerCallBookingUrl).toBeNull();
+  });
+
+  it.each([
+    "javascript:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "file:///etc/passwd",
+  ])("REJECTS %s with 400 and writes nothing", async (bad) => {
+    asAdmin();
+    const res = await PATCH(patchReq({ partnerCallBookingUrl: bad }), undefined);
+    expect(res.status).toBe(400);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-URL string", async () => {
+    asAdmin();
+    const res = await PATCH(
+      patchReq({ partnerCallBookingUrl: "book a call" }),
+      undefined,
+    );
+    expect(res.status).toBe(400);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("does NOT touch brandCalendlyUrl (the two links are independent)", async () => {
+    asAdmin();
+    await PATCH(
+      patchReq({ partnerCallBookingUrl: "https://calendly.com/ripple/partner" }),
+      undefined,
+    );
+    expect("brandCalendlyUrl" in upsert.mock.calls[0][0].update).toBe(false);
+  });
+
+  it("a non-admin cannot set it", async () => {
+    asNonAdmin();
+    const res = await PATCH(
+      patchReq({ partnerCallBookingUrl: "https://evil.test/book" }),
+      undefined,
+    );
+    expect(res.status).toBe(403);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+});

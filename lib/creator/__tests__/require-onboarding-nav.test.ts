@@ -151,3 +151,83 @@ describe("redirectIfCreatorNavLocked", () => {
     );
   });
 });
+
+describe("the 2026-08-08 gates and the redirect destination", () => {
+  /**
+   * These pin two decisions that are easy to "improve" into a bug.
+   */
+  beforeEach(() => {
+    mockGetServerSession.mockResolvedValue({
+      user: { id: "u1", role: "CREATOR", isCoachingAccount: false },
+    });
+    mockResolveActingUserId.mockResolvedValue({
+      actingUserId: "u1",
+      impersonating: false,
+      error: null,
+    });
+  });
+
+  it("the destination is the EARLIEST outstanding step, never the blocking one", () => {
+    // Regression guard with teeth: the step that blocks /finances is
+    // "accounts", whose href is the accounts MODAL — itself gated on the
+    // campaign step. Redirecting there would bounce a campaign-less creator
+    // onto a SECOND locked surface. nextStep is the only destination that is
+    // guaranteed to be actionable.
+    const roadmap = buildCreatorOnboardingRoadmap({
+      campaignCount: 0,
+      driveLinked: false,
+      accountCount: 0,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+      requiresDrive: false,
+    });
+    const blockingStep = roadmap.steps.find((s) => s.id === "accounts");
+    expect(blockingStep?.href).toBe(ACCOUNTS_SURFACE_PATH);
+    // The destination is NOT that href.
+    expect(roadmap.nextStep?.href).toBe("/campaigns");
+  });
+
+  it("a PARTNER-CALL-held creator is not redirected off any gated ROUTE (only the modal locks)", async () => {
+    // The partner call gates the accounts MODAL, which has no route and no
+    // layout guard — so this server guard must never bounce anyone for it.
+    // Every gated route stays reachable for a creator whose only outstanding
+    // step is the call.
+    const roadmap = buildCreatorOnboardingRoadmap({
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      plannedPostCount: 1,
+      publishedPostCount: 1,
+      requiresDrive: true,
+      partnerCallRequired: true,
+      partnerCallSatisfied: false,
+    });
+    mockGetCreatorOnboardingRoadmap.mockResolvedValue(roadmap);
+
+    for (const href of ["/finances", "/tools", "/inspiration", "/dashboard", "/referrals"]) {
+      mockRedirect.mockClear();
+      await expect(redirectIfCreatorNavLocked(href)).resolves.toBeUndefined();
+      expect(mockRedirect, href).not.toHaveBeenCalled();
+    }
+  });
+
+  it("an UNLINKED-Discord creator is not redirected off any gated route either", async () => {
+    const roadmap = buildCreatorOnboardingRoadmap({
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      plannedPostCount: 1,
+      publishedPostCount: 1,
+      requiresDrive: true,
+      discordLinkConfigured: true,
+      discordLinked: false,
+    });
+    mockGetCreatorOnboardingRoadmap.mockResolvedValue(roadmap);
+
+    for (const href of ["/finances", "/tools", "/inspiration", "/dashboard", "/referrals"]) {
+      mockRedirect.mockClear();
+      await expect(redirectIfCreatorNavLocked(href)).resolves.toBeUndefined();
+      expect(mockRedirect, href).not.toHaveBeenCalled();
+    }
+  });
+});
