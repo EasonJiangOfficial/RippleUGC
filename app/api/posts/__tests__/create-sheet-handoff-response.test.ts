@@ -1,0 +1,295 @@
+/**
+ * app/api/posts/__tests__/create-sheet-handoff-response.test.ts
+ *
+ * ⛳ D3 — `ExternalSheetHandoffError` had ZERO catchers anywhere in the repo.
+ *
+ * ═══ THE DEFECT ════════════════════════════════════════════════════════════
+ * `POST /api/posts` wraps its enqueue in a `catch (queueErr)` whose entire body
+ * is a console line explaining that "queue/warmup failures are non-fatal". That
+ * is TRUE of a Redis blip — `recoverOverdueScheduledPosts` heals it once the
+ * slot passes — and FALSE of a failed staff-Sheet handoff: the row is
+ * `SHEET_PENDING`, which every recovery sweep excludes and the worker refuses,
+ * and the Sheet does not contain it either. The creator got a clean 201 and a
+ * post that was never going out.
+ *
+ * ═══ WHAT "HONEST" MEANS HERE, AND WHAT IT MUST NOT SAY ════════════════════
+ * Spec Q10 traded customer-facing transparency ("the customer is never told a
+ * human is involved") FOR internal alerting. So the response must warn the
+ * creator that the SCHEDULE is unconfirmed, and must not mention staff, a
+ * sheet, or a fulfilment queue — while the operator side gets the specific
+ * failure kind and the post id.
+ *
+ * ⚠️ NO LIVE GOOGLE CALL — the Sheet writer module is mocked outright.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const store = vi.hoisted(() => ({ seq: 0 }));
+
+const db = vi.hoisted(() => ({
+  user: { findUnique: vi.fn() },
+  video: { findFirst: vi.fn() },
+  connectedAccount: { findMany: vi.fn() },
+  campaign: { findFirst: vi.fn() },
+  scheduledPost: { create: vi.fn(), update: vi.fn() },
+  $transaction: async (fn: (tx: unknown) => unknown) => fn(db),
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: db }));
+
+const sessionMock = vi.hoisted(() => ({
+  requireSession: vi.fn(),
+  resolveActingUserId: vi.fn(),
+}));
+vi.mock("@/lib/session", () => ({ requireSession: sessionMock.requireSession }));
+vi.mock("@/lib/community", () => ({
+  resolveActingUserId: sessionMock.resolveActingUserId,
+}));
+
+const planMocks = vi.hoisted(() => ({
+  canCreatePost: vi.fn(),
+  incrementPostUsage: vi.fn(),
+  EFFECTIVE_PLAN_SELECT: {},
+  // LITE keeps this suite out of the credit engine (spec Q8) while the
+  // destination resolver — which is NOT mocked — reads the real user row below.
+  effectivePlan: vi.fn(() => "LITE"),
+}));
+vi.mock("@/lib/plan", () => planMocks);
+
+vi.mock("@/lib/ultra/snap-schedule", () => ({
+  isVaGridManaged: vi.fn(() => false),
+  createManagedUltraPost: vi.fn(),
+}));
+vi.mock("@/lib/ultra/dispatch-effects", () => ({ mintWarmupTasks: vi.fn() }));
+
+const queueMocks = vi.hoisted(() => ({
+  postQueueAdd: vi.fn(),
+  enqueuePostReminder: vi.fn(),
+}));
+vi.mock("@/lib/queue", () => ({
+  postQueue: { add: queueMocks.postQueueAdd },
+  enqueuePostReminder: queueMocks.enqueuePostReminder,
+}));
+vi.mock("@/lib/va/warmup-reminder", () => ({
+  scheduleVaWarmupRemindersForUltraPost: vi.fn(),
+}));
+vi.mock("@/lib/approval/gate", () => ({ postNeedsApproval: vi.fn(() => false) }));
+vi.mock("@/lib/rate-limit", () => ({
+  checkRateLimit: vi.fn(async () => ({ allowed: true })),
+}));
+vi.mock("@/lib/storage", () => ({ getPublicUrl: vi.fn(() => "https://x/y") }));
+vi.mock("@/lib/posts/warmup-gate", () => ({
+  shouldScheduleWarmupAtCreation: vi.fn(() => false),
+}));
+vi.mock("@/lib/messaging", () => ({ notifyApprovalRequest: vi.fn() }));
+vi.mock("@/lib/review-link/auto-mint", () => ({
+  syncReviewLinkForPostSafe: vi.fn(async () => {}),
+}));
+
+const recordAlertMock = vi.hoisted(() =>
+  // Explicit parameter so the filed alert can be read back — an argument-less
+  // mock signature makes `mock.calls[0][0]` a type error.
+  vi.fn(async (_input: Record<string, unknown>) => {}),
+);
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: recordAlertMock,
+  resolveAlert: vi.fn(),
+}));
+
+const sheetWriteMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/sheets/handoff-writer", () => ({
+  writeScheduledPostToHandoffSheet: (id: string) => sheetWriteMock(id),
+}));
+
+/**
+ * PARTIAL mock — only the two CREDIT hooks are stubbed. The user row below is a
+ * real MAX subscriber (it has to be, or the destination resolver would not route
+ * the post at all), and MAX is credit-metered, so the unmocked charge would try
+ * to open a credit transaction against a Prisma mock that models no ledger.
+ *
+ * Stubbing them is not hiding anything: `refundUnplaceableScheduledPost` is the
+ * subject of lib/scheduling/__tests__/unplaceable-post-refund.test.ts, which runs
+ * it against the REAL credit engine. This file is about what the API BOUNDARY
+ * does with the error afterwards.
+ */
+vi.mock("@/lib/scheduling/hooks", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/scheduling/hooks")>()),
+  recordScheduledPostPublishable: vi.fn(async () => {}),
+  refundUnplaceableScheduledPost: vi.fn(async () => {}),
+}));
+
+import { POST } from "@/app/api/posts/route";
+import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
+import { HANDOFF_SHEET_ENV_VARS } from "@/lib/sheets/handoff-config";
+
+const USER_ID = "user-1";
+const ACCOUNT_ID = "acct-ig-1";
+const SCHEDULED_ISO = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+const ORIGINAL_ENV = { ...process.env };
+
+/**
+ * Unambiguously entitled MAX. `effectivePlan` is mocked to LITE for the CREDIT
+ * seam only; `resolvePublishDestination` reads these four columns directly from
+ * Prisma (it may not import lib/plan — see its docblock), so THIS is what routes
+ * the post to the Sheet.
+ */
+const PAID_MAX_ROW = {
+  id: USER_ID,
+  plan: "MAX",
+  trialEndsAt: null,
+  stripeSubscriptionId: "sub_live_max",
+  trialDecisionMade: true,
+  managedByVa: null,
+};
+
+function req(): NextRequest {
+  return new NextRequest("http://localhost/api/posts", {
+    method: "POST",
+    body: JSON.stringify({
+      videoId: "vid-1",
+      description: "hello",
+      scheduledAt: SCHEDULED_ISO,
+      accountIds: [ACCOUNT_ID],
+    }),
+    headers: { "content-type": "application/json" },
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  store.seq = 0;
+  for (const name of HANDOFF_SHEET_ENV_VARS) delete process.env[name];
+  process.env.GOOGLE_CLIENT_ID = "cid";
+  process.env.GOOGLE_CLIENT_SECRET = "csec";
+  process.env.HANDOFF_SHEET_REFRESH_TOKEN = "rt";
+  process.env.HANDOFF_SHEET_ID = "sid";
+
+  sessionMock.requireSession.mockResolvedValue({ userId: USER_ID, error: null });
+  planMocks.canCreatePost.mockResolvedValue({ allowed: true });
+  planMocks.incrementPostUsage.mockResolvedValue(undefined);
+  db.user.findUnique.mockResolvedValue(PAID_MAX_ROW);
+  db.video.findFirst.mockResolvedValue({ id: "vid-1", userId: USER_ID });
+  db.connectedAccount.findMany.mockResolvedValue([
+    { id: ACCOUNT_ID, userId: USER_ID, platform: "INSTAGRAM", username: "ig_user" },
+  ]);
+  db.campaign.findFirst.mockResolvedValue(null);
+  db.scheduledPost.create.mockImplementation(
+    async ({ data }: { data: Record<string, unknown> }) => ({
+      id: `post-${++store.seq}`,
+      ...data,
+      campaign: null,
+      user: { name: "C", email: "c@example.com" },
+      targets: [],
+    }),
+  );
+  db.scheduledPost.update.mockResolvedValue({});
+  queueMocks.postQueueAdd.mockResolvedValue({});
+  queueMocks.enqueuePostReminder.mockResolvedValue(undefined);
+  sheetWriteMock.mockResolvedValue({ ok: true, updatedRange: "Scheduled!A7:J7" });
+});
+
+afterEach(() => {
+  process.env = { ...ORIGINAL_ENV };
+});
+
+describe("POST /api/posts — a FAILED staff-Sheet handoff is surfaced honestly", () => {
+  it("still returns 201 with the created post — never a 500, never a 402", async () => {
+    // The post EXISTS and the credit was already refunded by the scheduling
+    // layer. A 500 tells the creator to re-create a post that is already there,
+    // which is how you get duplicates.
+    sheetWriteMock.mockResolvedValue({
+      ok: false,
+      kind: "TRANSIENT",
+      error: "Sheets append request failed: TypeError: fetch failed",
+    });
+
+    const res = await POST(req());
+    const body = (await res.json()) as Record<string, unknown>;
+
+    expect(res.status).toBe(201);
+    expect(body.id).toBe("post-1");
+    expect(body.error).toBeUndefined();
+  });
+
+  it("warns the creator that the SCHEDULE is unconfirmed — and never mentions a human", async () => {
+    // Q10 is explicit: the customer is never told a human is involved. The
+    // warning must therefore be about confirmation, not about fulfilment.
+    sheetWriteMock.mockResolvedValue({
+      ok: false,
+      kind: "AUTH",
+      error: "Google token refresh failed: invalid_grant",
+    });
+
+    const res = await POST(req());
+    const body = (await res.json()) as { scheduleWarning?: string };
+
+    expect(body.scheduleWarning).toBeTruthy();
+    expect(body.scheduleWarning).toMatch(/could not confirm/i);
+    expect(body.scheduleWarning).not.toMatch(/sheet|staff|human|team member|spreadsheet/i);
+  });
+
+  it("files an operator alert carrying the post id and the failure KIND", async () => {
+    // The internal half of the Q10 trade. The kind is what tells an operator
+    // whether to fix credentials (AUTH/NOT_CONFIGURED) or wait (TRANSIENT).
+    sheetWriteMock.mockResolvedValue({
+      ok: false,
+      kind: "NOT_CONFIGURED",
+      error: "GOOGLE_CLIENT_ID is missing or blank",
+      missing: ["GOOGLE_CLIENT_ID"],
+    });
+
+    await POST(req());
+
+    expect(recordAlertMock).toHaveBeenCalledTimes(1);
+    const alert = recordAlertMock.mock.calls[0][0];
+    expect(alert.severity).toBe("ERROR");
+    expect(alert.source).toBe(ALERT_SOURCES.API_POSTS_CREATE);
+    expect(alert.code).toBe(ALERT_CODES.SHEET_HANDOFF_PENDING_STALE);
+    expect(alert.entityId).toBe("post-1");
+    const context = alert.context as Record<string, unknown>;
+    expect(context.kind).toBe("NOT_CONFIGURED");
+    expect(context.missing).toEqual(["GOOGLE_CLIENT_ID"]);
+  });
+
+  it("never mints a publish job to 'rescue' the post", async () => {
+    // The one reaction that would be actively harmful: it hands a PRO/MAX post
+    // back to the autoposter while its row may already be in front of staff.
+    sheetWriteMock.mockResolvedValue({
+      ok: false,
+      kind: "TRANSIENT",
+      error: "Sheets append request failed",
+    });
+
+    await POST(req());
+
+    expect(queueMocks.postQueueAdd).not.toHaveBeenCalled();
+    expect(queueMocks.enqueuePostReminder).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/posts — the ordinary responses are untouched", () => {
+  it("a SUCCESSFUL handoff returns a clean 201 with NO warning and NO alert", async () => {
+    const res = await POST(req());
+    const body = (await res.json()) as Record<string, unknown>;
+
+    expect(res.status).toBe(201);
+    expect("scheduleWarning" in body).toBe(false);
+    expect(recordAlertMock).not.toHaveBeenCalled();
+    expect(queueMocks.postQueueAdd).not.toHaveBeenCalled();
+  });
+
+  it("an ORDINARY queue failure keeps the old silent-but-non-fatal behaviour", async () => {
+    // Deliberately UNCHANGED. A Redis blip on the publish rail IS healed by
+    // `recoverOverdueScheduledPosts` once the slot passes, so it warrants no
+    // creator-facing warning — and widening the new branch to cover it would
+    // make the warning meaningless.
+    db.user.findUnique.mockResolvedValue({ ...PAID_MAX_ROW, plan: "LITE" });
+    queueMocks.postQueueAdd.mockRejectedValue(new Error("redis unavailable"));
+
+    const res = await POST(req());
+    const body = (await res.json()) as Record<string, unknown>;
+
+    expect(res.status).toBe(201);
+    expect("scheduleWarning" in body).toBe(false);
+    expect(recordAlertMock).not.toHaveBeenCalled();
+  });
+});

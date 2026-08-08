@@ -55,6 +55,7 @@ import {
   refireReminders,
   alertAdminDispatchFailed,
 } from "@/lib/ultra/dispatch-effects";
+import { isHandoffSheetConfigured } from "@/lib/sheets/handoff-config";
 
 /**
  * Sentinel thrown INSIDE the dispatch transaction when the atomic
@@ -430,6 +431,57 @@ async function runUltraDispatch(
   }
 
   const { ctx, slot, jobId } = committed;
+
+  // ⛳ V2 DESTINATION SEAM (spec Q4) — BYPASS SITE 3 of 4, DELIBERATELY LEFT OPEN.
+  //
+  // This is the ONE of the four job-minting paths that is NOT routed through
+  // `resolvePublishDestination`, and the omission is a decision, not an
+  // oversight. Read this before "finishing the job".
+  //
+  // ═══ WHY ROUTING IT WOULD NOT BE A FIX ════════════════════════════════════
+  // The other three sites serve a MIXED population — a LITE creator and a MAX
+  // creator both release a hold, reschedule, or get approved — so consulting the
+  // resolver there changes behaviour for exactly the rows spec Q4 names and for
+  // no others. This path is different: it is reachable ONLY through
+  // `isVaManagedFulfilmentActive` (lib/va/managed-creator.ts), which REQUIRES
+  // `effectivePlan ∈ PRO-tier`. So every post that reaches this line is already
+  // PRO/MAX by construction, and adding the resolver would divert 100% of
+  // managed dispatch to the Sheet — not a bug fix, a redesign of the managed
+  // product, made silently inside a hardening change.
+  //
+  // ═══ AND THE POST IS NOT UNATTENDED ═══════════════════════════════════════
+  // Q4 wants a human between a PRO/MAX post and the platforms. A managed post
+  // HAS one: a VA wrote the script, an editor cut it, a VA approved it, it
+  // occupies a VA-grid slot constrained by the partial slot-unique index, and
+  // the transaction above minted the PRE/POST `VaWarmupTask` rows that VA works
+  // from a runsheet keyed on THIS publish time. Diverting the publish alone
+  // would leave those tasks, that slot and that runsheet pointing at a go-live
+  // nobody is obliged to perform, while a second staff queue (the Sheet, which
+  // Q9 defines as the queue for posts nobody is otherwise fulfilling) owned the
+  // actual posting. Two staff queues, one post.
+  //
+  // ═══ SO IT IS AN OWNER DECISION, AND IT IS NO LONGER SILENT ═══════════════
+  // How VA-managed fulfilment composes with the Q4 Sheet handoff is a product
+  // question the spec never contemplated (Q4 predates the roster split; measured
+  // production 2026-07-31: ZERO VaAssignment rows, so this path is reachable by
+  // nobody today). Until the owner answers it, behaviour is UNCHANGED — and the
+  // warning below makes the divergence observable the moment the handoff Sheet
+  // is actually switched on, which is the only world in which it matters.
+  //
+  // `isHandoffSheetConfigured` is a pure `process.env` read: no DB, no network,
+  // nothing to fail. It is checked so that the overwhelmingly common state today
+  // (Sheet unconfigured → PRO/MAX auto-publish is the DOCUMENTED fallback, see
+  // the rollout gate in lib/scheduling/destination.ts) stays silent.
+  if (isHandoffSheetConfigured()) {
+    console.warn(
+      `[ultra/dispatch] post ${postId} is being AUTO-PUBLISHED by the managed ` +
+        `dispatch path while the V2 staff-Sheet handoff is configured. Every post ` +
+        `here is PRO/MAX by construction (the fulfilment gate requires it), so ` +
+        `spec Q4 would route it to the Sheet — but it is already owned by a named ` +
+        `VA, its grid slot, and its VaWarmupTask rows. Routing managed dispatch to ` +
+        `the Sheet is an OWNER decision; see the block comment at this line.`,
+    );
+  }
 
   // ── Committed. Enqueue the publish job; SELF-HEAL (never revert) on failure. ──
   // The tx already persisted a CONSISTENT post (SCHEDULED + targets promoted +

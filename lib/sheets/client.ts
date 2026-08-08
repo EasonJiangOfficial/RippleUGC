@@ -199,6 +199,80 @@ export async function appendHandoffSheetRow(
   };
 }
 
+/**
+ * Read a rectangular range back out of the configured sheet via `values:get`.
+ *
+ * ═══ WHY A READ EXISTS AT ALL ══════════════════════════════════════════════
+ * Purely so the RECOVERY sweep can be idempotent. `values:append` is not: a
+ * retry after a lost response appends a SECOND row, and a duplicate row in a
+ * queue humans publish from is a duplicate POST. There is no append-if-absent
+ * primitive in the Sheets API and no conditional-write header, so the only way
+ * to make "did my earlier append actually land?" answerable is to look.
+ *
+ * `majorDimension=ROWS` and `valueRenderOption=UNFORMATTED_VALUE` are explicit:
+ * the default render option applies the sheet's display formatting, which would
+ * turn the ISO timestamp we wrote into whatever date format the staff member
+ * last picked — and the sweep's identity check compares that string.
+ *
+ * Trailing empty cells are omitted by Google (a row whose later columns are
+ * blank comes back SHORT), so callers must index defensively rather than assume
+ * a fixed width.
+ */
+export async function getHandoffSheetValues(
+  config: HandoffSheetConfig,
+  accessToken: string,
+  range: string,
+): Promise<SheetsResult<string[][]>> {
+  const url =
+    `${SHEETS_API_BASE}/${encodeURIComponent(config.spreadsheetId)}` +
+    `/values/${encodeURIComponent(range)}` +
+    `?majorDimension=ROWS&valueRenderOption=UNFORMATTED_VALUE`;
+
+  let res: Response;
+  try {
+    res = await fetchWithTimeout(url, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      kind: "TRANSIENT",
+      error: `Sheets read request failed: ${describe(err)}`,
+    };
+  }
+
+  const body = (await res.json().catch(() => null)) as {
+    values?: unknown;
+    error?: { message?: unknown };
+  } | null;
+
+  if (!res.ok) {
+    const message =
+      typeof body?.error?.message === "string"
+        ? body.error.message
+        : `HTTP ${res.status}`;
+    const kind: SheetsFailureKind =
+      res.status === 401 || res.status === 403
+        ? "AUTH"
+        : res.status === 404
+          ? "NOT_FOUND"
+          : "TRANSIENT";
+    return { ok: false, kind, error: `Sheets read rejected: ${message}` };
+  }
+
+  // An EMPTY range legitimately omits `values` entirely — that is "the sheet has
+  // no rows yet", not a failure. Everything is coerced to a string because
+  // UNFORMATTED_VALUE returns numbers/booleans for cells Sheets typed itself.
+  const rows = Array.isArray(body?.values) ? (body.values as unknown[]) : [];
+  return {
+    ok: true,
+    value: rows.map((row) =>
+      Array.isArray(row) ? row.map((cell) => (cell == null ? "" : String(cell))) : [],
+    ),
+  };
+}
+
 function describe(err: unknown): string {
   if (err instanceof Error) return `${err.name}: ${err.message}`;
   return String(err);

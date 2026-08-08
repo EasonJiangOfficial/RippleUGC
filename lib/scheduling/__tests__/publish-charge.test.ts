@@ -40,7 +40,11 @@ vi.mock("@/lib/queue", () => ({
 const dest = vi.hoisted(() => ({
   resolve: vi.fn<() => "PUBLISH_QUEUE" | "EXTERNAL_SHEET">(() => "PUBLISH_QUEUE"),
 }));
-vi.mock("../destination", () => ({
+vi.mock("../destination", async (importOriginal) => ({
+  // PARTIAL mock. Only the RESOLVER is replaced — `SHEET_HANDOFF_CLAIM_DATA` is
+  // the REAL frozen fragment, so the marker assertions below are checked against
+  // the constant production writes, not a copy that can drift from it.
+  ...(await importOriginal<typeof import("../destination")>()),
   resolvePublishDestination: async () => dest.resolve(),
 }));
 

@@ -87,13 +87,19 @@ export function AccountHandle({ account }: { account: LeaderboardAccount }) {
           ? FacebookIcon
           : YouTubeIcon;
 
-  const base = `inline-flex min-w-0 max-w-full items-center gap-1 text-[11px] font-medium ${tint}`;
-  const inner = (
-    <>
-      <Icon className={cls} />
-      <span className="truncate">@{account.username}</span>
-    </>
-  );
+  // Owner 2026-08-08, second pass: "on leaderboard can you remove the visuals
+  // for the user names, looks hella ugly." The avatar went in the first pass;
+  // what remained was a COLOURED PLATFORM GLYPH on every handle line, so a
+  // creator with seven connected accounts rendered as seven tinted rows — the
+  // visual noise the owner is still seeing. Identity is now TEXT ONLY: the
+  // handle carries the platform in its own quiet muted voice, and the glyph +
+  // per-platform tint are gone. `Icon`/`tint`/`cls` are still derived above
+  // because the ACCESSIBLE NAME below (and the profile link) still need to say
+  // which platform this is — removing a visual must not remove the meaning for
+  // a screen reader.
+  const base =
+    "inline-flex min-w-0 max-w-full items-center text-[11px] font-medium text-themed-muted";
+  const inner = <span className="truncate">@{account.username}</span>;
 
   // Server-resolved URL (YouTube channel id / TikTok permalink handle); fall
   // back to the username builder for any payload that didn't decorate it.

@@ -329,6 +329,47 @@ describe("retryPublishTarget — result mapping", () => {
     expect(r).toMatchObject({ ok: false, status: 404 });
   });
 
+  it("409 — a post HANDED OFF to the staff Sheet is never republished", async () => {
+    // ⛔ Ripple V2 spec Q4, and the FIFTH path into the publish engine. The
+    // worker's `if (post.publishHandoff)` refusal sits BELOW its
+    // `job.data.retryTargetId` branch, which returns into THIS function first —
+    // so "Post again" (and the retry link in a failure email) reached the
+    // provider without ever passing the lock. Its failure mode is the worst one
+    // in V2: a human publishes the post from the Sheet, the creator retries the
+    // target that failed earlier, and the account posts the same video twice.
+    store.post = { ...store.post, publishHandoff: "SHEET_WRITTEN" };
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+    expect(r).toMatchObject({ ok: false, status: 409 });
+    // 409 specifically: worker/index.ts classifies every 409 from here as a
+    // BENIGN conflict (INFO PostLog, not "Retry failed"), which is exactly
+    // right — nothing is broken, a human owns this post.
+    if (!r.ok) expect(r.error).toMatch(/handed to the team/i);
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
+    // Refused BEFORE the target is even read, so no claim is taken and nothing
+    // is left mid-flight.
+    expect(store.target.status).toBe("FAILED");
+  });
+
+  it("409 for SHEET_PENDING too — both states mean a human owns the post", async () => {
+    store.post = { ...store.post, publishHandoff: "SHEET_PENDING" };
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+    expect(r).toMatchObject({ ok: false, status: 409 });
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
+  });
+
+  it("a NULL publishHandoff (every row today) retries exactly as before", async () => {
+    // The guard must be a no-op for LITE/FREE/ADMIN and for every row that
+    // exists in production, or it has broken retry for everyone.
+    store.post = { ...store.post, publishHandoff: null };
+    store.target = makeTarget({ providerPostId: null });
+    mockPublishForAccount.mockResolvedValue({
+      platformPostId: "tt_new",
+      providerPostId: "sp_pfm_new",
+    });
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+    expect(r).toEqual({ ok: true, platformPostId: "tt_new" });
+  });
+
   it("409 when the target is not FAILED", async () => {
     store.target = makeTarget({ status: "PUBLISHING" });
     const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });

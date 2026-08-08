@@ -43,7 +43,11 @@ vi.mock("@/lib/queue", () => ({
 const dest = vi.hoisted(() => ({
   resolve: vi.fn<() => "PUBLISH_QUEUE" | "EXTERNAL_SHEET">(() => "PUBLISH_QUEUE"),
 }));
-vi.mock("../destination", () => ({
+vi.mock("../destination", async (importOriginal) => ({
+  // PARTIAL mock. Only the RESOLVER is replaced — `SHEET_HANDOFF_CLAIM_DATA` is
+  // the REAL frozen fragment, so the marker assertions below are checked against
+  // the constant production writes, not a copy that can drift from it.
+  ...(await importOriginal<typeof import("../destination")>()),
   resolvePublishDestination: async () => dest.resolve(),
 }));
 
@@ -61,6 +65,7 @@ vi.mock("@/lib/sheets/handoff-writer", () => ({
 }));
 
 import { enqueueScheduledPublish, ExternalSheetHandoffError } from "../enqueue";
+import { SHEET_HANDOFF_CLAIM_DATA } from "../destination";
 import type { ScheduleIntent } from "../types";
 
 const NOW = new Date("2026-08-01T12:00:00.000Z").getTime();
@@ -264,7 +269,18 @@ describe("enqueueScheduledPublish — EXTERNAL_SHEET handoff", () => {
     expect(db.scheduledPost.update).toHaveBeenCalledTimes(1);
     expect(db.scheduledPost.update.mock.calls[0][0]).toEqual({
       where: { id: "post-1" },
-      data: { publishHandoff: "SHEET_PENDING", publishHandoffAt: null },
+      // `publishJobId: null` joined the marker when the four other job-minting
+      // paths (brand approve / release / reschedule / managed dispatch) started
+      // sharing this fragment: two of them can be acting on a row that ALREADY
+      // carries a job id, and leaving it set would leave a live delayed BullMQ
+      // job pointed at a post staff are about to publish by hand. Asserted
+      // against the real exported constant so the two cannot drift.
+      data: { ...SHEET_HANDOFF_CLAIM_DATA },
+    });
+    expect(SHEET_HANDOFF_CLAIM_DATA).toEqual({
+      publishHandoff: "SHEET_PENDING",
+      publishHandoffAt: null,
+      publishJobId: null,
     });
 
     // THE decisive assertion. A publish job is what makes a post publishable;
@@ -294,7 +310,34 @@ describe("enqueueScheduledPublish — EXTERNAL_SHEET handoff", () => {
     expect(order.calls).toEqual(["update", "sheet.write"]);
   });
 
-  it("throws ExternalSheetHandoffError when the Sheet is not configured — and LEAVES THE MARKER", async () => {
+  it("throws ExternalSheetHandoffError when the Sheet is not configured — and LEAVES THE MARKER FOR THE RECOVERY SWEEP", async () => {
+    // ═══ THIS ASSERTION WAS INVERTED (defect D1), AND THE INVERSION IS THE
+    // POINT — READ IT BEFORE CHANGING IT AGAIN ════════════════════════════════
+    //
+    // The ASSERTIONS below are unchanged: the marker stays, no job is minted,
+    // the error is loud. What was WRONG was the claim the old comment made
+    // ABOUT them — that leaving the marker set was the whole and finished
+    // answer, "deliberate and SAFE".
+    //
+    // It was half an answer. A row left SHEET_PENDING is excluded from
+    // `recoverOverdueScheduledPosts`, from `recoverDriveTargetlessShells` and
+    // from the worker's publish claim (all filter `NOT_HANDED_OFF_WHERE`), and
+    // it is ALSO absent from the Sheet. Nothing anywhere looked for that
+    // intersection, and spec Q10 forbids telling the creator a human is
+    // involved — so the post silently never published and nobody was told. Safe
+    // from double-posting, yes; but not owned, and therefore lost.
+    //
+    // The fix is NOT to clear the marker (see `ExternalSheetHandoffError`'s
+    // docblock: a failed append is not proof nothing was appended, so clearing
+    // it risks a human AND the worker both publishing). It is that
+    // `recoverPendingSheetHandoffs` (lib/sheets/handoff-recovery.ts) now OWNS
+    // this exact state — it re-appends idempotently and alerts on what it
+    // cannot place — and that the API boundary tells the creator their schedule
+    // is unconfirmed instead of reporting plain success.
+    //
+    // So this test now pins "leave it EXACTLY here, for the sweep", and the
+    // companion pins in ../../sheets/__tests__/handoff-recovery.test.ts are what
+    // make that a promise rather than a hope.
     sheet.write.mockResolvedValueOnce({
       ok: false,
       kind: "NOT_CONFIGURED",
@@ -314,17 +357,46 @@ describe("enqueueScheduledPublish — EXTERNAL_SHEET handoff", () => {
     expect(typed.postId).toBe("post-1");
     expect(typed.missing).toEqual(["GOOGLE_CLIENT_ID", "HANDOFF_SHEET_ID"]);
 
-    // LOUD, and the post is left UN-HANDED-OFF but ALSO unpublishable: the
-    // marker write already landed, so every recovery sweep skips the row and no
-    // publish job exists. Failing "open" here — clearing the marker, or minting
-    // a job so the post "still goes out" — would auto-publish a PRO/MAX post
-    // that spec Q4 says a human must publish.
+    // The marker is left EXACTLY as written — the recovery sweep's entire
+    // selection predicate is `publishHandoff = SHEET_PENDING`, so a "helpful"
+    // rollback here would delete the only handle anything has on this row.
     expect(db.scheduledPost.update).toHaveBeenCalledTimes(1);
     expect(db.scheduledPost.update.mock.calls[0][0].data).toEqual({
-      publishHandoff: "SHEET_PENDING",
-      publishHandoffAt: null,
+      ...SHEET_HANDOFF_CLAIM_DATA,
     });
     expect(queue.add).not.toHaveBeenCalled();
+  });
+
+  it("NEVER clears the marker or mints a job to 'unstick' a failed handoff", async () => {
+    // The mutation sentinel for the inversion above. Any future "fix" that
+    // reacts to a Sheet failure by clearing `publishHandoff` or minting a
+    // `publishJobId` — the two ways to make the post go out after all — fails
+    // here. Both are unsound for the SAME reason: a failed `values:append` is
+    // not evidence that nothing was appended, so either move can put the post
+    // on the publish queue while its row is already in front of staff.
+    sheet.write.mockResolvedValueOnce({
+      ok: false,
+      kind: "TRANSIENT",
+      error: "Sheets append request failed: TypeError: fetch failed",
+    });
+
+    await expect(
+      enqueueScheduledPublish({
+        postId: "post-1",
+        scheduledAt: SCHEDULED,
+        intent: INTENT,
+      }),
+    ).rejects.toBeInstanceOf(ExternalSheetHandoffError);
+
+    // ONE write, and it is the marker. No compensating second write.
+    expect(db.scheduledPost.update).toHaveBeenCalledTimes(1);
+    const writes = db.scheduledPost.update.mock.calls.map(
+      (c) => c[0].data as Record<string, unknown>,
+    );
+    expect(writes.some((d) => d.publishHandoff === null)).toBe(false);
+    expect(writes.some((d) => typeof d.publishJobId === "string")).toBe(false);
+    expect(queue.add).not.toHaveBeenCalled();
+    expect(queue.enqueuePostReminder).not.toHaveBeenCalled();
   });
 
   it("throws — never silently falls back to the publish queue — on a Google outage", async () => {

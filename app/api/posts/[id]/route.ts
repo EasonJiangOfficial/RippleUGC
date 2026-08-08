@@ -64,6 +64,11 @@ import {
   recordScheduledPostPublishable,
 } from "@/lib/scheduling/hooks";
 import {
+  resolvePublishDestination,
+  SHEET_HANDOFF_CLAIM_DATA,
+} from "@/lib/scheduling/destination";
+import { writeScheduledPostToHandoffSheet } from "@/lib/sheets/handoff-writer";
+import {
   isVaGridManaged,
   rescheduleManagedUltraPost,
 } from "@/lib/ultra/snap-schedule";
@@ -3182,6 +3187,27 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       releaseEligible && scheduledTimePassed
         ? new Date(Date.now() + RELEASE_BUFFER_MS)
         : null;
+    // ⛳ V2 DESTINATION SEAM (spec Q4) — BYPASS SITE 1 of 4, CLOSED.
+    //
+    // This release minted a `publish-post` job for ANY eligible post without
+    // consulting `resolvePublishDestination`, so a PRO/MAX post that came off a
+    // hold auto-published instead of going to the staff Sheet. It is the
+    // sneakiest of the four: a held row carries `publishHandoff = NULL` (the
+    // hold path never routes anything), so the worker's handoff lock had nothing
+    // to fire on and the sweep exclusion had nothing to exclude — the marker has
+    // to be written HERE or it is never written at all.
+    //
+    // Resolved BEFORE the locked transaction so the marker rides inside the SAME
+    // write as the status flip, exactly like `publishJobId` does: the row is
+    // never observable as (SCHEDULED, no rail).
+    const releaseToSheet =
+      releaseEligible &&
+      (await resolvePublishDestination({
+        origin: "RELEASE_FROM_HOLD",
+        userId: updated.userId,
+        hasVideo: Boolean(updated.videoId),
+        willPublish: true,
+      })) === "EXTERNAL_SHEET";
     // Flip status → SCHEDULED, promote the held targets, and (when eligible) mint
     // the fresh publish job — ALL under the parent row lock. Re-read the tuple the
     // parent write committed (post.status is still PENDING_APPROVAL because the
@@ -3227,7 +3253,12 @@ async function patchHandler(req: NextRequest, { params }: Params) {
           status: "SCHEDULED",
           ...(releaseEligible
             ? {
-                publishJobId: releaseJobId,
+                // One rail or the other, never both and never neither. The
+                // Sheet arm nulls publishJobId via SHEET_HANDOFF_CLAIM_DATA, so
+                // a stale pre-hold job id can never survive the release.
+                ...(releaseToSheet
+                  ? SHEET_HANDOFF_CLAIM_DATA
+                  : { publishJobId: releaseJobId }),
                 ...(newScheduledAt ? { scheduledAt: newScheduledAt } : {}),
               }
             : { publishJobId: null }),
@@ -3260,7 +3291,45 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     // Set only when the rollback below actually WON its compare-and-set, so the
     // response body and the SSE event never announce a release that was undone.
     let releaseRolledBack = false;
-    if (releaseEligible) {
+    if (releaseEligible && releaseToSheet) {
+      // ⛳ THE SHEET ARM OF THE RELEASE. The row committed already marked and
+      // jobless, so it is unpublishable from this instant; all that remains is
+      // to show it to staff.
+      //
+      // ⛔ NO ROLLBACK ON FAILURE — deliberately unlike the queue arm below. The
+      // rollback there exists because a post left SCHEDULED with a phantom job id
+      // would never publish; here there is no phantom, the row is durably parked
+      // in a state `recoverPendingSheetHandoffs` (lib/sheets/handoff-recovery.ts)
+      // owns, and re-holding would additionally risk a SECOND Sheet row on the
+      // next release (a failed append is not proof nothing was appended), i.e. a
+      // human posting the same video twice.
+      //
+      // `enqueuePostReminder` is NOT called, matching `handOffToExternalSheet`:
+      // that reminder precedes a QUEUED publish job, and there is none. The VA
+      // warm-up re-timing still runs — a creator should warm up their account
+      // before go-live whether the worker or a human presses publish.
+      const written = await writeScheduledPostToHandoffSheet(id);
+      if (!written.ok) {
+        console.error(
+          `[posts] staff-Sheet handoff failed on release for ${id} ` +
+            `(${written.kind}): ${written.error} — row stays SHEET_PENDING; the ` +
+            `handoff recovery sweep owns it from here.`,
+        );
+      }
+      try {
+        await cancelVaWarmupReminderJobs(id);
+        await scheduleVaWarmupRemindersForUltraPost(
+          id,
+          newScheduledAt ?? updated.scheduledAt,
+          userId!,
+        );
+      } catch (err) {
+        console.error(
+          `[posts] warm-up re-timing failed after Sheet handoff for ${id} (post still handed off):`,
+          err,
+        );
+      }
+    } else if (releaseEligible) {
       try {
         await postQueue.add(
           "publish-post",
@@ -3491,6 +3560,28 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   if (canEnqueue && effectiveScheduledAt) {
     // Use a versioned jobId so stale active jobs detect the mismatch and abort.
     const newJobId = `post-${id}-${Date.now()}`;
+    // ⛳ V2 DESTINATION SEAM (spec Q4) — BYPASS SITE 2 of 4, CLOSED, AND IT WAS
+    // THE WORST OF THEM.
+    //
+    // The CAS below claims on `publishJobId: post.publishJobId`. A post ALREADY
+    // handed to the staff Sheet has `publishJobId = NULL`, so that predicate
+    // MATCHED it, minted a job id, and queued a publish — defeating both halves
+    // of the double-post guard at once (the marker no longer excludes it from
+    // anything, and the worker's `job.id === publishJobId` claim now succeeds).
+    // A creator merely dragging a handed-off post to a new time was enough to
+    // make Ripple publish a video a human was also about to publish.
+    //
+    // Rescheduling a handed-off post therefore RE-HANDS IT OFF: back to
+    // SHEET_PENDING, and a fresh Sheet row carrying the corrected go-live time.
+    // Appending rather than editing in place is why `handoffSheetRowKey`
+    // includes the scheduled time — see that function.
+    const rescheduleToSheet =
+      (await resolvePublishDestination({
+        origin: "RESCHEDULE",
+        userId: updated.userId,
+        hasVideo: Boolean(updated.videoId),
+        willPublish: true,
+      })) === "EXTERNAL_SHEET";
     // CAS the fresh publishJobId onto the row BEFORE touching BullMQ (requirement:
     // no queue side effect precedes a successful compare-and-set). The predicate
     // is the status this PATCH wrote plus the publishJobId it preserved from the
@@ -3499,11 +3590,40 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     // here, the row's status/publishJobId no longer match → 0 rows → we skip the
     // ENTIRE enqueue, so we never queue a delayed job over a live/PUBLISHED post
     // (which would leak a phantom job) nor re-time reminders for a published post.
+    // The Sheet arm uses the IDENTICAL predicate — only the `data` differs — so
+    // a concurrent publish still wins the row and the handoff is skipped.
     const jobCas = await prisma.scheduledPost.updateMany({
       where: { id, status: updated.status, publishJobId: post.publishJobId },
-      data: { publishJobId: newJobId },
+      data: rescheduleToSheet
+        ? { ...SHEET_HANDOFF_CLAIM_DATA }
+        : { publishJobId: newJobId },
     });
-    if (jobCas.count === 1) {
+    if (jobCas.count === 1 && rescheduleToSheet) {
+      // Remove the pre-existing delayed job (if any) FIRST: the row is now
+      // jobless, so a surviving Redis job would be neutralised by the worker's
+      // publishJobId guard anyway, but leaving it wastes a job and churns alerts.
+      try {
+        if (post.publishJobId) {
+          const job = await postQueue.getJob(post.publishJobId);
+          if (job) await job.remove();
+        }
+      } catch {
+        // Job may not exist or be active — the publishJobId/handoff guards abort it.
+      }
+      await cancelPostReminderJob(id);
+      await cancelVaWarmupReminderJobs(id);
+      // No `enqueuePostReminder` — it precedes a QUEUED publish job and there is
+      // none. Warm-up re-timing still runs (see the release arm above).
+      await scheduleVaWarmupRemindersForUltraPost(id, effectiveScheduledAt, userId!);
+      const written = await writeScheduledPostToHandoffSheet(id);
+      if (!written.ok) {
+        console.error(
+          `[posts] staff-Sheet handoff failed on reschedule for ${id} ` +
+            `(${written.kind}): ${written.error} — row stays SHEET_PENDING; the ` +
+            `handoff recovery sweep owns it from here.`,
+        );
+      }
+    } else if (jobCas.count === 1) {
       try {
         // HARDENING (MEDIUM — correct jobId lookup): every enqueue site uses a
         // VERSIONED jobId `post-<id>-<Date.now()>` (see POST /api/posts, the
