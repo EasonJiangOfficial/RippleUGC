@@ -5,9 +5,12 @@
  * unified leaderboard's "All creators" view (brand + community dashboards) and
  * the windowed full list on /community/leaderboard.
  *
- * Each row: rank chip · avatar · name · per-platform @handles · right-aligned
- * primary metric (per the active Most Views / Most Videos sort) with the other
- * metric quiet beneath. Rank #1 carries the gold "top" chip; #2/#3 (and the
+ * Each row: rank chip · name · per-platform @handles · right-aligned primary
+ * metric (per the active Most Views / Most Videos sort) with the other metric
+ * quiet beneath. Identity is TEXT ONLY — there is deliberately NO avatar image
+ * and no initial circle between the chip and the name (owner: "remove the
+ * visuals for the user names"); `entry.image` is carried by the payload and
+ * rendered by nobody here. Rank #1 carries the gold "top" chip; #2/#3 (and the
  * rest) are neutral numbered chips. Long lists collapse to `pageSize` rows
  * (~15) with a "Show more" expander — purely client-side, the caller already
  * holds the full roster.
@@ -78,7 +81,7 @@ function rankBadgeClass(rank: number): string {
   return "border-themed bg-[var(--surface)] text-themed-muted";
 }
 
-/** One ranked row's body (chip · avatar · identity · metrics). */
+/** One ranked row's body (chip · identity · metrics — no avatar). */
 function RowBody({
   entry,
   rank,
@@ -104,21 +107,8 @@ function RowBody({
         {rank}
       </span>
 
-      {/* Avatar — image, or an initial fallback. */}
-      {entry.image ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={entry.image}
-          alt={entry.name ?? "Creator"}
-          className="h-8 w-8 shrink-0 rounded-full object-cover"
-        />
-      ) : (
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full surface-secondary text-xs font-bold text-themed-muted">
-          {(entry.name ?? "?")[0]?.toUpperCase()}
-        </span>
-      )}
-
-      {/* Identity: name + per-platform @handles. */}
+      {/* Identity: name + per-platform @handles (no avatar — the chip is
+          followed directly by the text). */}
       <span className="min-w-0 flex-1 text-left">
         <span className="block truncate text-sm font-semibold text-themed">
           {entry.name ?? "Unknown Creator"}
