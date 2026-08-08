@@ -204,7 +204,7 @@ export function AlertCard({
   const subjectHref = subject.href;
   const subjectLabel = subject.label;
   // Full class literals (never interpolated) so Tailwind's scanner sees them.
-  // Day: ok #077453 5.30:1 / warn #8A5A00 5.43:1 on the ground; Night: ok
+  // Day: ok #077453 5.54:1 / warn #8A5A00 5.68:1 on the ground; Night: ok
   // #3FCFA4 10.12:1 / warn #E2C14B 11.34:1 — all above the 4.5:1 body floor.
   const toneText = isWin
     ? "text-[var(--color-success)]"

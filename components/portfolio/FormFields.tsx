@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/Input";
  * The error MESSAGE is rendered here rather than via Input's own `error` prop:
  * the primitive prints it in `text-red-400`, which measures ~2.4:1 on the Day
  * ground and fails the spec's 4.5:1 body floor. `--color-danger` (#BE123C) is
- * 5.76:1. The border state is still driven through the primitive's className.
+ * 6.02:1. The border state is still driven through the primitive's className.
  */
 
 interface TextFieldProps {

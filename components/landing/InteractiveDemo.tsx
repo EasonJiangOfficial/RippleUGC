@@ -601,7 +601,7 @@ function DemoFinances() {
      would erase the glyph; --chart-tiktok is a slate-cyan tuned for chart fills
      and only reaches 2.96:1 behind white. TikTok's mark is black-on-white, so
      the badge takes the theme-stable display fill (--loud, white glyph
-     14.95:1), which is what the language already spends on instrument chips. */
+     18.32:1), which is what the language already spends on instrument chips. */
 const IG_BADGE = "var(--color-instagram)";
 const TT_BADGE = "var(--loud)";
 

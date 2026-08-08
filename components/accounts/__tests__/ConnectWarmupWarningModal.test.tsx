@@ -155,7 +155,7 @@ describe("ConnectWarmupWarningModal", () => {
   // The two emphasis words used to carry hand-paired light/dark literals
   // (text-amber-800 / dark:text-amber-300). They now carry ONE token each,
   // because the token itself flips per theme — --color-warning is #8A5A00 in
-  // Day (5.43:1) and #E2C14B in Night (11.34:1). So the theme-adaptive
+  // Day (5.68:1) and #E2C14B in Night (11.33:1). So the theme-adaptive
   // contract this test guards is still enforced, by a single source of truth
   // instead of two literals that could drift apart.
   it("uses theme-adaptive emphasis tokens, warning distinct from danger", () => {

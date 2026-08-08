@@ -318,7 +318,7 @@ export function LiveLogStream({
 
 /**
  * Level colour on the `--loud` display fill (#0C1428, both themes). Measured
- * against that fill, not the page ground: danger 6.4:1, warn 10.5:1, ok 9.4:1,
+ * against that fill, not the page ground: danger 6.34:1, warn 10.44:1, ok 9.31:1,
  * chalk 14.95:1, muted 7.90:1 — every one clears the 4.5:1 body floor.
  */
 function levelClass(level: string): string {

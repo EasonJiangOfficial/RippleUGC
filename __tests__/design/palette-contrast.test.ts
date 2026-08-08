@@ -31,8 +31,8 @@
  * changing its comment and this test goes red.
  */
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join, relative, sep } from "node:path";
 
 const CSS = readFileSync(join(__dirname, "..", "..", "app", "globals.css"), "utf8");
 
@@ -1057,6 +1057,255 @@ describe("V2.2 palette — the visual spec agrees with the CSS", () => {
           `the spec claims ${ratios[i]}:1 for ${label} but it measures ${actual.toFixed(2)}:1 — RECOMPUTE, never hand-edit`,
         ).toBeLessThanOrEqual(0.02);
       });
+    });
+  }
+});
+
+
+describe("V2.2 palette — component docblocks do not quote a stale ratio", () => {
+  /* ── WHY THIS EXISTS ──────────────────────────────────────────────────────
+     Everything above guards app/globals.css and the visual spec. NEITHER
+     covered the ~50 component files that also state a measured ratio in a
+     comment, and when the ground moved to the neutral off-white those went
+     stale in silence: eight of them were found by hand, and nine more by this
+     scan the first time it ran. A comment claiming a ratio it does not have is
+     worse than no comment — this repo has been bitten by exactly that four
+     times — and a claim nothing re-derives is a claim that WILL rot.
+
+     ── WHY IT IS ANCHORED ON A HEX, AND NOT ON EVERY "N.NN:1" ───────────────
+     A component comment says all sorts of things with a colon-one in them:
+     accessibility FLOORS ("must clear 4.5:1"), historical values, approximate
+     measurements of a runtime-derived brand colour ("~4.8:1"), and ratios
+     against a poster frame or a user-chosen brand primary — none of which this
+     file can or should re-derive. A per-file pairing table for all of them was
+     judged (correctly) too large to be trustworthy: a table nobody can check
+     is a guard that agrees with whatever it is told.
+
+     So the scan takes the subset that IS mechanically checkable and is exactly
+     the subset that goes stale when the palette moves: a comment that quotes a
+     PALETTE HEX and a ratio next to it. The hex says which colour, the nearest
+     preceding theme word says which ground, and app/globals.css says what both
+     of those are worth today. Nothing is restated here.
+
+     The FILE SET is derived from the tree, not listed, so a new component with
+     a claim is covered the day it lands. The PAIRINGS that are not
+     "this colour on that theme's ground" are registered below, one entry each,
+     and completeness is asserted: an unregistered site that does not satisfy
+     the default rule FAILS. There is no skip path. */
+
+  const SCAN_ROOTS = ["app", "components"];
+  const CODE_ROOT = join(__dirname, "..", "..");
+  const EXCLUDED_DIRS = new Set(["node_modules", "__tests__", ".next", ".claude"]);
+
+  function listSourceFiles(dir: string): string[] {
+    const out: string[] = [];
+    for (const entry of readdirSync(dir)) {
+      if (EXCLUDED_DIRS.has(entry)) continue;
+      const full = join(dir, entry);
+      if (statSync(full).isDirectory()) {
+        out.push(...listSourceFiles(full));
+        continue;
+      }
+      if (/\.(ts|tsx|css)$/.test(entry) && !/\.test\.(ts|tsx)$/.test(entry)) {
+        out.push(full);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Comment PARAGRAPHS, not comments: a run of consecutive `//` lines is one
+   * paragraph, because the theme word and the hex it qualifies routinely sit on
+   * different lines ("… Day #077453 5.54:1 /" / "… Night #3FCFA4 10.12:1").
+   * Splitting them would silently mis-attribute half of every such claim to the
+   * wrong ground — and a wrongly-grounded claim that happens to pass is the
+   * worst outcome available here.
+   *
+   * `.css` has no line comments; `//` inside a `url(https://…)` is excluded by
+   * requiring the two slashes not to follow a colon.
+   */
+  function commentParagraphs(source: string, isCss: boolean): string[] {
+    const out: string[] = [];
+    for (const m of source.matchAll(/\/\*[\s\S]*?\*\//g)) out.push(m[0]);
+    if (isCss) return out;
+    const withoutBlocks = source.replace(/\/\*[\s\S]*?\*\//g, "\n");
+    let run: string[] = [];
+    for (const line of withoutBlocks.split("\n")) {
+      const lineComment = /(?:^|[^:/])\/\/(.*)$/.exec(line);
+      if (lineComment) {
+        run.push(lineComment[1]);
+      } else if (run.length) {
+        out.push(run.join("\n"));
+        run = [];
+      }
+    }
+    if (run.length) out.push(run.join("\n"));
+    return out;
+  }
+
+  /**
+   * `#RRGGBB` … `N.NN:1`, with NO other hex in between — so "Day #002FA7 /
+   * #FFFFFF = 10.69:1" attributes the ratio to the white label it is a ratio
+   * of, never to the fill before it.
+   */
+  const CLAIM = /#([0-9a-f]{6})(?![0-9a-f])((?:(?!#[0-9a-f]{6})[\s\S]){0,70}?)(\d+\.\d+):1/gi;
+
+  type Site = {
+    file: string;
+    hex: string;
+    ratio: number;
+    paragraph: string;
+    /** Theme named nearest BEFORE the hex; Day when nothing says otherwise. */
+    theme: string;
+  };
+
+  function themeBefore(paragraph: string, at: number): string {
+    const before = paragraph.slice(0, at);
+    const night = Math.max(before.lastIndexOf("Night"), before.lastIndexOf("night"),
+                           before.lastIndexOf("Dark"), before.lastIndexOf("dark"));
+    const day = Math.max(before.lastIndexOf("Day"), before.lastIndexOf("day"),
+                         before.lastIndexOf("Light"), before.lastIndexOf("light"));
+    return night > day ? "Night" : "Day";
+  }
+
+  const sites: Site[] = [];
+  const scanned = SCAN_ROOTS.flatMap((root) => listSourceFiles(join(CODE_ROOT, root)));
+  for (const full of scanned) {
+    const rel = relative(CODE_ROOT, full).split(sep).join("/");
+    if (rel === "app/globals.css") continue; // owned by the guards above
+    const source = readFileSync(full, "utf8");
+    for (const paragraph of commentParagraphs(source, rel.endsWith(".css"))) {
+      for (const m of paragraph.matchAll(CLAIM)) {
+        sites.push({
+          file: rel,
+          hex: `#${m[1].toUpperCase()}`,
+          ratio: parseFloat(m[3]),
+          paragraph,
+          theme: themeBefore(paragraph, m.index ?? 0),
+        });
+      }
+    }
+  }
+
+  /* ── THE REGISTERED PAIRINGS ───────────────────────────────────────────────
+     Everything NOT listed here is measured by the default rule: the hex, on
+     the named theme's `--background`. These are the sites that measure
+     something else, plus the ones whose number is not a measurement at all.
+     `claim: null` means "this is not a palette measurement", and every entry
+     says which. Keyed by file + a unique substring of the comment, so an entry
+     cannot silently detach from the sentence it is about. */
+  const REGISTERED: ReadonlyArray<{
+    file: string;
+    find: string;
+    hex: string;
+    claim: Claim | null;
+  }> = [
+    {
+      file: "app/brand/dashboard/LatestPostsSection.tsx",
+      find: "the glyph's contrast over ANY thumbnail",
+      hex: "#0C1428",
+      // chalk on the display fill — the plate is the point, not the ground.
+      claim: { a: "--loud-text", b: "--loud" },
+    },
+    {
+      file: "components/ui/EmptyState.tsx",
+      find: "room lights\"), and Day's `--link` (#002FA7) measures",
+      hex: "#002FA7",
+      // Day's link ON the display fill: the reason --loud-link had to exist.
+      claim: { a: "--link", b: "--loud" },
+    },
+    {
+      file: "app/onboarding/brand/page.tsx",
+      find: "display fill). It cannot be --link, which is #002FA7 in Day",
+      hex: "#002FA7",
+      // Same pairing as EmptyState's — the progress rail is on the same fill.
+      claim: { a: "--link", b: "--loud" },
+    },
+    {
+      file: "app/brand/dashboard/BrandTopVideosSection.tsx",
+      find: "colour and measures 3.76:1 on the light card",
+      hex: "#F87171",
+      /* The ratio belongs to the DAY youtube series colour on the raised card,
+         not to the Night value the parenthesis happens to end on: the comment
+         quotes the token's pair "(#ef4444 / #f87171)" and then measures the
+         light one. The scan attributes a ratio to the nearest preceding hex,
+         which is the right default and wrong here. */
+      claim: { a: "--chart-youtube", b: "--surface" },
+    },
+    {
+      file: "components/campaigns/wizard/JoinStepConnect.tsx",
+      find: "4.34:1. That clears AA for large text but NOT the",
+      hex: "#E1306C",
+      // The white LABEL on the Instagram brand fill — a documented KNOWN GAP
+      // (4.34 < 4.5), deliberately not on the ground.
+      claim: { a: "#FFFFFF", b: "--color-instagram" },
+    },
+    {
+      file: "components/auth/RippleField.tsx",
+      find: "the wave train in `--loud-link`",
+      hex: "#7C96FF",
+      claim: { a: "--loud-link", b: "--loud" },
+    },
+    {
+      file: "components/org/OrgResourcePicker.tsx",
+      find: "themed token measures",
+      hex: "#DC2626",
+      // NOT a palette hex: the retired raw red, quoted approximately ("~4.7:1")
+      // against a RUNTIME brand-themed surface. Nothing static can re-derive it.
+      claim: null,
+    },
+    {
+      file: "components/editor/EditorQueueView.tsx",
+      find: "with `--color-primary-foreground`",
+      hex: "#FFFFFF",
+      // The label ON the Klein fill, not on the ground.
+      claim: { a: "#FFFFFF", b: "--accent-fill" },
+    },
+    {
+      file: "components/editor/EditorQueueView.tsx",
+      find: "with `--color-primary-foreground`",
+      hex: "#0C1428",
+      // "…far above the 4.5:1 floor" — a floor, not a measurement.
+      claim: null,
+    },
+  ];
+
+  function registrationFor(site: Site) {
+    return REGISTERED.find(
+      (r) => r.file === site.file && r.hex === site.hex && site.paragraph.includes(r.find),
+    );
+  }
+
+  it("the scan is not silently empty (walker, regex and file set all alive)", () => {
+    expect(scanned.length).toBeGreaterThan(500);
+    expect(sites.length).toBeGreaterThanOrEqual(20);
+    // …and the DEFAULT rule — the one that catches a moved palette — must be
+    // carrying most of the load, not be a rump behind a wall of exceptions.
+    const defaulted = sites.filter((s) => !registrationFor(s));
+    expect(defaulted.length).toBeGreaterThanOrEqual(15);
+  });
+
+  it("every registered pairing still matches a real comment (the list only shrinks)", () => {
+    const stale = REGISTERED.filter(
+      (r) => !sites.some((s) => s.file === r.file && s.hex === r.hex && s.paragraph.includes(r.find)),
+    ).map((r) => `${r.file} :: ${r.find} :: ${r.hex}`);
+    expect(
+      stale,
+      "these registrations no longer match any comment — delete them, or the exception outlives the sentence it excused",
+    ).toEqual([]);
+  });
+
+  for (const site of sites) {
+    const reg = registrationFor(site);
+    if (reg && reg.claim === null) continue;
+    const claim: Claim = reg?.claim ?? { a: site.hex, b: "--background" };
+    const label = `${site.file} ${site.hex} (${site.theme})`;
+    it(`${label} really is ${site.ratio.toFixed(2)}:1`, () => {
+      const actual = measure(site.theme, claim, label);
+      expect(
+        Math.abs(actual - site.ratio),
+        `${site.file} claims ${site.ratio}:1 for ${site.hex} on the ${site.theme} ground but it measures ${actual.toFixed(2)}:1 — RECOMPUTE from app/globals.css, never hand-edit. If the comment measures a DIFFERENT pairing, register it above.`,
+      ).toBeLessThanOrEqual(0.02);
     });
   }
 });

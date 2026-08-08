@@ -352,7 +352,7 @@ function isRetryable(failure: PingFailure): boolean {
  *
  `--color-warning` rather than a raw Tailwind amber: this is 12px text, and the
  * contrast floor for body copy is 4.5:1. The token is measured for exactly that
- * (Day #8A5A00 = 5.43:1 on the ground, Night #E2C14B = 11.34:1) — the same
+ * (Day #8A5A00 = 5.68:1 on the ground, Night #E2C14B = 11.34:1) — the same
  * reason the retired amber-700/amber-400 pair was picked over amber-600, now
  * held in one place instead of restated per call site.
  *

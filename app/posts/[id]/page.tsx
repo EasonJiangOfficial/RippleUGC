@@ -298,9 +298,9 @@ function Panel({
  * decoration, so this replaces every filled `Badge` pill on the page (the
  * shared Badge is still stadium-shaped and spends raw emerald/amber/red).
  *
- * Contrast: every colour below is a measured token — success 5.30:1 (Day) /
- * 10.12:1 (Night), warning 5.43 / 11.34, danger 5.76 / 6.89, Klein 9.80 /
- * 7.26, muted 6.35 / 8.59. All clear the 4.5:1 body floor on `bg`, and lose
+ * Contrast: every colour below is a measured token — success 5.54:1 (Day) /
+ * 10.11:1 (Night), warning 5.68 / 11.33, danger 6.02 / 6.88, Klein 10.24 /
+ * 7.26, muted 6.64 / 8.58. All clear the 4.5:1 body floor on `bg`, and lose
  * <7% of that on the slightly-lighter Night `raised` these sit on.
  */
 function statusColorVar(status: string): string {

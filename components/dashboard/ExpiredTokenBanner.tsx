@@ -96,7 +96,7 @@ export function ExpiredTokenBanner() {
   return (
     // Depth is structural: a hairline frame with a load-bearing danger edge on
     // the leading side, over an 8% tint. Body copy stays `text-themed`
-    // (13.04:1 on the ground) rather than tinting red — the spec puts the
+    // (13.62:1 on the ground) rather than tinting red — the spec puts the
     // status in the mark and the edge, never in the paragraph.
     <div
       role="alert"

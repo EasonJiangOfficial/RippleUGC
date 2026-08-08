@@ -240,8 +240,8 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
                     </p>
                     {/* Typographic status: a square dot + micro mono label, in
                         --color-success / --color-warning / --glass-text-dim.
-                        Recomputed against the V2.2 warm grounds: Day 5.32:1 /
-                        5.45:1 / 5.10:1, Night 10.11:1 / 11.33:1 / 5.85:1 — all
+                        Recomputed against the V2.2 neutral ground: Day 5.54:1 /
+                        5.68:1 / 5.32:1, Night 10.11:1 / 11.33:1 / 5.85:1 — all
                         clear 4.5:1. (The previous note quoted #818BA6 for the
                         faint step, which stopped being a token when Night
                         warmed to #948A7A; __tests__/design/palette-contrast.test.ts
