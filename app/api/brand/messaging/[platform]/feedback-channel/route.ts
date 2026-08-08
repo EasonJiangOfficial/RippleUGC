@@ -22,7 +22,7 @@ import { requireBrandSession } from "@/lib/brand-auth";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 import {
   effectivePlan,
-  isMaxTierPlan,
+  isProTierPlan,
   EFFECTIVE_PLAN_SELECT,
   type EffectivePlanUser,
 } from "@/lib/plan";
@@ -35,24 +35,30 @@ function parsePlatform(raw: string): Platform | null {
 }
 
 /**
- * MAX+ gate for ENABLING the shared feedback channel. Auto-feedback via
- * Discord/Slack is marketed as a MAX/ULTRA capability (lib/plan-features.ts),
- * so a below-MAX brand must not be able to turn it on. `requireBrandSession`
+ * PRO+ gate for ENABLING the shared feedback channel. Auto-feedback via
+ * Discord/Slack is marketed as a Pro-and-Max capability (lib/plan-features.ts),
+ * so a below-PRO brand must not be able to turn it on. `requireBrandSession`
  * yields the OWNING brand user's id (brandId) — never a session plan — so the
  * plan is resolved from that user, not the (possibly team-member) caller. The
  * brand user is the master campaign's owner (userId == brandId). Returns a 403
  * response when blocked, or null when the brand may proceed.
+ *
+ * ⚠️ 2026-08 — WIDENED FROM MAX-ONLY TO PRO-OR-ABOVE (owner: PRO and MAX must
+ * have the same feature access; both tiers currently sit on the same legacy
+ * $49/mo plan). Its SEND-TIME twin, lib/messaging/feedback.ts, moved in the
+ * same commit — the two must never disagree, or a brand enables a channel that
+ * silently never posts. FREE and LITE are still refused.
  */
-async function requireMaxBrand(brandId: string): Promise<NextResponse | null> {
+async function requireProBrand(brandId: string): Promise<NextResponse | null> {
   const brandUser = await prisma.user.findUnique({
     where: { id: brandId },
     select: EFFECTIVE_PLAN_SELECT,
   });
-  if (!brandUser || !isMaxTierPlan(effectivePlan(brandUser as EffectivePlanUser))) {
+  if (!brandUser || !isProTierPlan(effectivePlan(brandUser as EffectivePlanUser))) {
     return NextResponse.json(
       {
         error:
-          "Auto-feedback via Discord & Slack is a Max feature. Upgrade to access it.",
+          "Auto-feedback via Discord & Slack is a Pro and Max feature. Upgrade to access it.",
       },
       { status: 403 },
     );
@@ -137,13 +143,13 @@ async function putHandler(
       ? body.channelName
       : null;
 
-  // Plan gate: ENABLING the shared feedback channel is a marketed MAX+ feature.
+  // Plan gate: ENABLING the shared feedback channel is a marketed PRO+ feature.
   // Turning it OFF (channelId === null) stays ungated so a downgraded brand can
   // always remove a channel it can no longer use. The gate runs BEFORE the
-  // connection lookup so a below-MAX brand can't probe whether a platform is
+  // connection lookup so a below-PRO brand can't probe whether a platform is
   // connected via a 404-vs-403 distinction.
   if (channelId !== null) {
-    const denied = await requireMaxBrand(brandId);
+    const denied = await requireProBrand(brandId);
     if (denied) return denied;
   }
 

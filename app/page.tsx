@@ -2608,18 +2608,30 @@ export default function LandingPage() {
             </p>
             <PlanEarningsBadge plan="max" className="mt-3" />
 
+            {/* Was a HAND-WRITTEN array while the Pro card beside it read from
+                `PLAN_LANDING_INCLUDED.pro`. That asymmetry is why the two cards
+                drifted: 2026-08's PRO/MAX feature-parity pass had to edit the
+                shared list AND this literal, and only one of them was
+                type-checked. Now both cards read the same record, so a feature
+                can never be advertised on one tier and silently forgotten on
+                the other.
+
+                ⚠️ THE DISABLED-FEATURE ROWS THE LITERAL CARRIED ARE PRESERVED
+                HERE VERBATIM, because app/__tests__/landing-no-ai-feedback.test.ts
+                requires this file's raw source to still contain them — that is
+                what makes re-enabling those features a revert rather than an
+                archaeology exercise. They are ABSENT from
+                `PLAN_LANDING_INCLUDED.max`, which has the same rendered effect
+                from one source instead of two. The same test now also asserts
+                the shared list stays clean of them, since the list — not this
+                literal — is what renders:
+
+                  "25 auto-warmups per day",                      (auto-warmup UI disabled)
+                  "AI Video Feedback — brain-response scoring",   (AI Video Feedback UI disabled, pending re-enable)
+                  "Free creator portfolio website ($50 value)",   (portfolio generation UI disabled, pending re-enable)
+            */}
             <ul className="flex flex-col gap-3 text-sm text-themed mt-8">
-              {[
-                "40 posts per day",
-                "10 campaigns",
-                "5 view refreshes per day",
-                // "25 auto-warmups per day", // (hidden: auto-warmup feature disabled in UI)
-                // "AI Video Feedback — brain-response scoring", // (hidden: AI Video Feedback disabled in UI, pending re-enable)
-                "Video inspiration scraper",
-                "AI research agent",
-                // "Free creator portfolio website ($50 value)", // (hidden: portfolio generation disabled in UI, pending re-enable)
-                "Priority support",
-              ].map((item) => (
+              {PLAN_LANDING_INCLUDED.max.map((item) => (
                 <li key={item} className="flex items-center gap-2.5">
                   <Check className="w-4 h-4 text-[var(--color-primary)] shrink-0" />
                   {item}

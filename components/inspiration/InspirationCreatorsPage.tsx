@@ -13,9 +13,23 @@ import { TrendingNowSection } from "./TrendingNowSection";
 import { AskPanel } from "./AskPanel";
 import { NicheFilterChips, type NicheOption } from "./NicheFilterChips";
 
+/**
+ * ⚠️ THERE IS NO `isMax` HERE ANY MORE (2026-08).
+ *
+ * The Ask research console used to be gated on `isMax` while everything else on
+ * this page was gated on `isPro`, so a PRO creator saw a locked "Research agent
+ * is a Max feature" plate. The owner has since directed that PRO and MAX carry
+ * the SAME feature access, and both tiers currently bill at the same legacy
+ * $49/mo, so the whole page is now one `isPro` decision.
+ *
+ * This is the CLIENT half of a pair. Its server twin is
+ * app/api/inspiration/ask(/[id])/route.ts, which moved from `requireMaxUser` to
+ * `requireProUser` in the same commit. Re-introducing a Max-only branch here
+ * without moving that route (or vice versa) is the "enabled button that 403s"
+ * bug this repo has already shipped once.
+ */
 interface PlanState {
   isPro: boolean;
-  isMax: boolean;
   loaded: boolean;
 }
 
@@ -38,7 +52,7 @@ interface NicheApiItem {
  * Free users see a greyed preview with an upgrade CTA (never hidden).
  */
 export function InspirationCreatorsPage() {
-  const [plan, setPlan] = useState<PlanState>({ isPro: false, isMax: false, loaded: false });
+  const [plan, setPlan] = useState<PlanState>({ isPro: false, loaded: false });
   // Full niche taxonomy from the API (with per-section counts).
   const [niches, setNiches] = useState<NicheApiItem[]>([]);
   // Shared niche selection — drives all three discovery sections at once.
@@ -46,7 +60,8 @@ export function InspirationCreatorsPage() {
 
   // Fetch plan status to decide gating. Active trial users have full Pro
   // access (server-side `requireProUser` allows them), so the client gate must
-  // treat `trial.isTrialing` as Pro too — `isPro` alone is only PRO/ADMIN.
+  // treat `trial.isTrialing` as Pro too — `isPro` alone is only PRO/MAX/ADMIN.
+  // `isMax` is deliberately NOT read: nothing on this page is Max-only.
   useEffect(() => {
     let cancelled = false;
     fetch("/api/user/plan")
@@ -54,11 +69,10 @@ export function InspirationCreatorsPage() {
       .then((data) => {
         if (cancelled) return;
         const hasAccess = Boolean(data?.isPro || data?.trial?.isTrialing);
-        const hasMaxAccess = Boolean(data?.isMax);
-        setPlan({ isPro: hasAccess, isMax: hasMaxAccess, loaded: true });
+        setPlan({ isPro: hasAccess, loaded: true });
       })
       .catch(() => {
-        if (!cancelled) setPlan({ isPro: false, isMax: false, loaded: true });
+        if (!cancelled) setPlan({ isPro: false, loaded: true });
       });
     return () => {
       cancelled = true;
@@ -151,7 +165,6 @@ export function InspirationCreatorsPage() {
           selectedNiche={selectedNiche}
           selectedNicheName={selectedNicheName}
           onSelectNiche={setSelectedNiche}
-          isMax={plan.isMax}
         />
       ) : (
         <ProUpgradeGate />
@@ -166,7 +179,6 @@ interface ProContentProps {
   selectedNiche: string | null;
   selectedNicheName: string | null;
   onSelectNiche: (id: string | null) => void;
-  isMax: boolean;
 }
 
 /** The full Pro experience — hero console, shared niche bar, discovery feed. */
@@ -176,12 +188,15 @@ function ProContent({
   selectedNiche,
   selectedNicheName,
   onSelectNiche,
-  isMax,
 }: ProContentProps) {
   return (
     <div className="space-y-12">
-      {/* Hero — research console (Max-only; Pro users see a locked preview) */}
-      {isMax ? <AskPanel /> : <ResearchAgentMaxGate />}
+      {/* Hero — research console. Unconditional: every plan that reaches
+          ProContent (PRO / MAX / ADMIN / active trial) gets the real AskPanel.
+          The `isMax ? <AskPanel/> : <ResearchAgentMaxGate/>` fork that used to
+          live here — and the locked plate it rendered — are gone; see the
+          PlanState docblock at the top of this file. */}
+      <AskPanel />
 
       {/* Discovery zone — one shared niche bar scopes every section below. */}
       <div className="space-y-10">
@@ -222,74 +237,23 @@ function ProContent({
   );
 }
 
-/**
- * Locked research-agent panel shown to PRO users (Max-only feature).
- * Matches the AskPanel's visual footprint so the layout doesn't jump when
- * a user upgrades.
+/*
+ * `ResearchAgentMaxGate` LIVED HERE AND IS DELETED (2026-08).
+ *
+ * It was the locked "Research agent is a Max feature / Upgrade to Max" plate
+ * rendered to PRO creators. PRO and MAX now have identical feature access
+ * (owner directive; both tiers bill at the same legacy $49/mo), so every plan
+ * that reaches `ProContent` gets the real `AskPanel` and this plate had no
+ * remaining caller. Deleted rather than left orphaned so nobody re-wires it.
+ *
+ * The FREE gate below is a different component and is unchanged — free users
+ * still see a greyed preview and an "Upgrade to Pro" CTA. This widening moved
+ * the PRO/MAX boundary only; it did not move the FREE/paid boundary.
+ *
+ * Its only raw palette class (`bg-blue-500`, the accent dot beside "Research
+ * console") went with it, which is why this file came OFF the
+ * `NOT_YET_CONVERTED` allowlist in __tests__/design/no-hardcoded-palette.ts.
  */
-function ResearchAgentMaxGate() {
-  return (
-    <section aria-labelledby="ask-heading-locked">
-      <div className="relative overflow-hidden rounded-2xl border border-themed surface-card">
-        <div className="relative p-6 sm:p-7">
-          <div className="flex items-start gap-3.5">
-            <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]">
-              <Lock
-                className="h-5 w-5 text-[var(--color-primary)]"
-                aria-hidden
-              />
-            </span>
-            <div className="space-y-1">
-              <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--color-primary)]">
-                <span
-                  className="h-1.5 w-1.5 rounded-full bg-blue-500"
-                  aria-hidden
-                />
-                Research console
-              </p>
-              <h2
-                id="ask-heading-locked"
-                className="text-xl font-semibold leading-tight text-themed"
-              >
-                Research agent is a{" "}
-                <span className="font-display italic font-normal text-[1.08em]">
-                  Max
-                </span>{" "}
-                feature
-              </h2>
-              <p className="max-w-xl text-sm leading-relaxed text-themed-muted">
-                Ask the AI research agent anything. It answers grounded in
-                real trending videos, creators, and formats with cited sources.
-                Available on the Max plan.
-              </p>
-            </div>
-          </div>
-
-          {/* Greyed-out composer mock */}
-          <div
-            aria-hidden
-            className="pointer-events-none mt-5 select-none opacity-40"
-          >
-            <div className="flex items-center gap-2 rounded-xl border border-themed surface-secondary px-2.5 py-2">
-              <div className="ml-1 h-4 w-4 rounded-full bg-themed-dim" />
-              <div className="flex-1 h-5 rounded bg-themed-dim/30" />
-              <div className="h-9 w-9 rounded-lg bg-themed-dim/30" />
-            </div>
-          </div>
-
-          <div className="mt-5">
-            <Link
-              href="/pricing"
-              className="inline-flex items-center justify-center rounded-xl bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-[var(--color-primary-foreground)] transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
-            >
-              Upgrade to Max
-            </Link>
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
 
 /** Greyed-out preview + upgrade CTA shown to free users. */
 function ProUpgradeGate() {

@@ -26,7 +26,7 @@ import { getPublicUrl } from "@/lib/storage";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import {
   effectivePlan,
-  isMaxTierPlan,
+  isProTierPlan,
   EFFECTIVE_PLAN_SELECT,
   type EffectivePlanUser,
 } from "@/lib/plan";
@@ -113,16 +113,23 @@ export async function postSharedRejectionFeedback(
       if (!integration.feedbackChannelId) continue;
       // Defense-in-depth plan gate (the setup route also gates enabling, but the
       // webhook + VA reject paths are SESSIONLESS and a brand can downgrade
-      // AFTER setup): auto-feedback via Discord/Slack is a marketed MAX+ feature,
+      // AFTER setup): auto-feedback via Discord/Slack is a marketed PRO+ feature,
       // so skip — never mutate the stored channel — when the owning brand is
-      // below MAX. Fail closed: an unresolved owner also skips.
+      // below PRO. Fail closed: an unresolved owner also skips.
+      //
+      // ⚠️ 2026-08 — WIDENED FROM MAX-ONLY TO PRO-OR-ABOVE, in lockstep with the
+      // setup route (app/api/brand/messaging/[platform]/feedback-channel). Both
+      // ends move together on purpose: a send-time gate stricter than the setup
+      // gate is a brand that can switch the channel on and then never see a
+      // message. FREE and LITE still skip, and a lapsed MAX trial still resolves
+      // to FREE here and skips — that is the half that must never loosen.
       const brandUser = integration.campaign?.user;
       const plan = brandUser
         ? effectivePlan(brandUser as EffectivePlanUser)
         : null;
-      if (!plan || !isMaxTierPlan(plan)) {
+      if (!plan || !isProTierPlan(plan)) {
         console.warn(
-          `[messaging/feedback] skipping shared feedback for post ${postId} via ${integration.platform}: owning brand of campaign ${integration.campaignId} is below MAX (plan=${plan ?? "unresolved"})`,
+          `[messaging/feedback] skipping shared feedback for post ${postId} via ${integration.platform}: owning brand of campaign ${integration.campaignId} is below PRO (plan=${plan ?? "unresolved"})`,
         );
         continue;
       }

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
 const {
-  requireMaxUserMock,
+  requireProUserMock,
   retrieveAskContextMock,
   askQueueAddMock,
   trendAskQueryCreateMock,
@@ -18,7 +18,7 @@ const {
     }
   }
   return {
-    requireMaxUserMock: vi.fn(),
+    requireProUserMock: vi.fn(),
     retrieveAskContextMock: vi.fn(),
     askQueueAddMock: vi.fn(),
     trendAskQueryCreateMock: vi.fn(),
@@ -35,7 +35,7 @@ const {
 const featureFlags = vi.hoisted(() => ({ INSPIRATION_ASK_DISABLED: false }));
 vi.mock("@/lib/feature-flags", () => featureFlags);
 
-vi.mock("@/lib/plan", () => ({ requireMaxUser: requireMaxUserMock }));
+vi.mock("@/lib/plan", () => ({ requireProUser: requireProUserMock }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     trendAskQuery: {
@@ -101,7 +101,7 @@ beforeEach(() => {
 
 describe("GET /api/inspiration/ask", () => {
   it("returns the caller's rows ordered newest-first", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     const now = new Date("2026-01-02T00:00:00Z");
     const older = new Date("2026-01-01T00:00:00Z");
     trendAskQueryFindManyMock.mockResolvedValue([
@@ -128,7 +128,7 @@ describe("GET /api/inspiration/ask", () => {
   });
 
   it("does not return rows belonging to other users", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     // The mock only returns rows matching the prisma query — here we simulate
     // that Prisma returns nothing because no rows belong to u1.
     trendAskQueryFindManyMock.mockResolvedValue([]);
@@ -143,7 +143,7 @@ describe("GET /api/inspiration/ask", () => {
   });
 
   it("returns nextCursor when exactly PAGE_SIZE rows are returned", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     const rows = Array.from({ length: 50 }, (_, i) => ({
       id: `q${i}`,
       question: `Q${i}`,
@@ -161,7 +161,7 @@ describe("GET /api/inspiration/ask", () => {
   });
 
   it("passes the before cursor as a createdAt lt filter", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     trendAskQueryFindManyMock.mockResolvedValue([]);
     const cursor = "2026-01-10T00:00:00.000Z";
 
@@ -171,10 +171,10 @@ describe("GET /api/inspiration/ask", () => {
     expect(call.where.createdAt).toEqual({ lt: new Date(cursor) });
   });
 
-  it("returns 403 for a non-Max user", async () => {
-    requireMaxUserMock.mockResolvedValue({
+  it("returns 403 for a non-Pro user", async () => {
+    requireProUserMock.mockResolvedValue({
       userId: null,
-      error: NextResponse.json({ error: "Max only" }, { status: 403 }),
+      error: NextResponse.json({ error: "Pro only" }, { status: 403 }),
     });
     const res = await GET(makeGetReq());
     expect(res.status).toBe(403);
@@ -185,7 +185,7 @@ describe("GET /api/inspiration/ask", () => {
   // Prisma rejects with an unhandled 500 — and a silently-ignored bad cursor
   // would widen the page instead. Reject it with a clear 400.
   it("returns 400 for an unparseable `before` cursor instead of 500ing", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
 
     const res = await GET(makeGetReq({ before: "garbage" }));
 
@@ -196,7 +196,7 @@ describe("GET /api/inspiration/ask", () => {
 
 describe("POST /api/inspiration/ask", () => {
   it("retrieves context, creates a pending row, enqueues a job (happy path)", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     retrieveAskContextMock.mockResolvedValue({
       citations: [citation],
       videoBlocks: ["[1] ..."],
@@ -234,7 +234,7 @@ describe("POST /api/inspiration/ask", () => {
   });
 
   it("still enqueues the job — flagged corpusEmpty: true — when retrieval finds nothing and no link was pasted (2026-07-24 security-fix follow-up, verifier M1: no canned refusal)", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     retrieveAskContextMock.mockResolvedValue({ citations: [], videoBlocks: [] });
     trendAskQueryCreateMock.mockResolvedValue({ id: "q2", status: "pending" });
 
@@ -263,7 +263,7 @@ describe("POST /api/inspiration/ask", () => {
   });
 
   it("does not set corpusEmpty on the happy path (corpus hits present)", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     retrieveAskContextMock.mockResolvedValue({
       citations: [citation],
       videoBlocks: ["[1] ..."],
@@ -280,7 +280,7 @@ describe("POST /api/inspiration/ask", () => {
 
   describe("user-provided video links (owner: not limited to the corpus)", () => {
     it("still enqueues a job when a video link is pasted, even with zero corpus hits", async () => {
-      requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
       retrieveAskContextMock.mockResolvedValue({ citations: [], videoBlocks: [] });
       trendAskQueryCreateMock.mockResolvedValue({ id: "q3", status: "pending" });
 
@@ -301,7 +301,7 @@ describe("POST /api/inspiration/ask", () => {
     });
 
     it("caps at 5 links and reports the rest as excessVideoLinkCount", async () => {
-      requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
       retrieveAskContextMock.mockResolvedValue({ citations: [], videoBlocks: [] });
       trendAskQueryCreateMock.mockResolvedValue({ id: "q4", status: "pending" });
 
@@ -318,7 +318,7 @@ describe("POST /api/inspiration/ask", () => {
     });
 
     it("a video link with no corpus hits still creates a citable row (not a synchronous done/answer row) and does not flag corpusEmpty", async () => {
-      requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
       retrieveAskContextMock.mockResolvedValue({ citations: [], videoBlocks: [] });
       trendAskQueryCreateMock.mockResolvedValue({ id: "q5", status: "pending" });
 
@@ -340,7 +340,7 @@ describe("POST /api/inspiration/ask", () => {
   });
 
   it("returns 403 for a non-Pro user (error path)", async () => {
-    requireMaxUserMock.mockResolvedValue({
+    requireProUserMock.mockResolvedValue({
       userId: null,
       error: NextResponse.json({ error: "Pro only" }, { status: 403 }),
     });
@@ -350,14 +350,14 @@ describe("POST /api/inspiration/ask", () => {
   });
 
   it("returns 400 when the question is too short", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     const res = await POST(makeReq({ question: "a" }));
     expect(res.status).toBe(400);
     expect(retrieveAskContextMock).not.toHaveBeenCalled();
   });
 
   it("returns 400 for an invalid JSON body", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     const badReq = new NextRequest("http://localhost/api/inspiration/ask", {
       method: "POST",
       body: "{ broken",
@@ -368,14 +368,14 @@ describe("POST /api/inspiration/ask", () => {
   });
 
   it("returns 503 when OpenAI embeddings are unavailable", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     retrieveAskContextMock.mockRejectedValue(new MissingOpenAIKeyError());
     const res = await POST(makeReq({ question: "What hooks work?" }));
     expect(res.status).toBe(503);
   });
 
   it("returns 500 when retrieval throws unexpectedly", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     retrieveAskContextMock.mockRejectedValue(new Error("db exploded"));
     const res = await POST(makeReq({ question: "What hooks work?" }));
     expect(res.status).toBe(500);
@@ -384,7 +384,7 @@ describe("POST /api/inspiration/ask", () => {
   describe("owner kill switch — INSPIRATION_ASK_DISABLED (2026-07-11)", () => {
     it("returns 503 and creates no row / enqueues nothing when disabled", async () => {
       featureFlags.INSPIRATION_ASK_DISABLED = true;
-      requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
 
       const res = await POST(makeReq({ question: "What hooks work best?" }));
 
@@ -403,7 +403,7 @@ describe("POST /api/inspiration/ask", () => {
       // Mutation smoke check, inline: the same request that 503s above must
       // go through the full happy path once disabled flips off.
       featureFlags.INSPIRATION_ASK_DISABLED = false;
-      requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
       retrieveAskContextMock.mockResolvedValue({
         citations: [citation],
         videoBlocks: ["[1] ..."],
@@ -419,7 +419,7 @@ describe("POST /api/inspiration/ask", () => {
 
     it("does not gate GET (history reading stays available while disabled)", async () => {
       featureFlags.INSPIRATION_ASK_DISABLED = true;
-      requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
       trendAskQueryFindManyMock.mockResolvedValue([]);
 
       const res = await GET(makeGetReq());
@@ -437,7 +437,7 @@ describe("POST /api/inspiration/ask", () => {
 // from the question text and passes it down.
 describe("POST /api/inspiration/ask — campaign scope", () => {
   beforeEach(() => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     retrieveAskContextMock.mockResolvedValue({
       citations: [citation],
       videoBlocks: ["[1] ..."],

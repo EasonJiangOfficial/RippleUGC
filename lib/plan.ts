@@ -741,6 +741,27 @@ export async function requireProUser(): Promise<{
   return requirePlanAccess(PRO_TIER_PLANS, "Pro");
 }
 
+/**
+ * ⚠️ TOMBSTONE — NO FEATURE GATE MAY CALL THIS (2026-08).
+ *
+ * As of the PRO/MAX feature-parity pass this has ZERO non-test callers, and
+ * that is enforced, not incidental: `lib/__tests__/plan-pro-max-feature-parity.test.ts`
+ * walks the tree and fails if any source file outside this module calls it.
+ * The owner's directive is that PRO and MAX have the SAME feature access
+ * ("insp section, auto editing, auto posting, all the features"), and every
+ * tier currently on PRO or MAX bills at the same legacy $49/mo.
+ *
+ * It is KEPT rather than deleted for two reasons. First, `MAX_TIER_PLANS` is
+ * still a meaningful TIER-MEMBERSHIP question (admin, revenue, the still-open
+ * portfolio waiver in lib/portfolio/entitlement.ts), and a plan-access guard
+ * over that set should exist in one audited place rather than be re-derived
+ * inline the day it is needed. Second, deleting it would delete the guard
+ * tests that pin its 403 shape, which is how a re-introduced MAX-only gate
+ * ends up subtly wrong.
+ *
+ * If you genuinely need a MAX-only gate again, you must edit the parity guard
+ * to say so. That edit is the review, and it is the point.
+ */
 export async function requireMaxUser(): Promise<{
   userId: string | null;
   error: NextResponse | null;
@@ -780,6 +801,7 @@ export async function redirectIfNotPro(): Promise<void> {
   await redirectIfMissingAccess(PRO_TIER_PLANS);
 }
 
+/** ⚠️ TOMBSTONE — see {@link requireMaxUser}. Zero non-test callers, enforced. */
 export async function redirectIfNotMax(): Promise<void> {
   await redirectIfMissingAccess(MAX_TIER_PLANS);
 }

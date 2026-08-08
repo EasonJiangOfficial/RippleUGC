@@ -103,7 +103,12 @@ const NOT_YET_CONVERTED = [
   "components/engagement/BatchLinkCookiesModal.tsx",
   "components/inspiration/AskPanel.tsx",
   "components/inspiration/CitationCard.tsx",
-  "components/inspiration/InspirationCreatorsPage.tsx",
+  // `components/inspiration/InspirationCreatorsPage.tsx` CAME OFF this list
+  // (2026-08, the PRO/MAX feature-parity lane). Its only offender was the
+  // `bg-blue-500` accent dot inside `ResearchAgentMaxGate` — the locked
+  // "Research agent is a Max feature" plate — and that whole component was
+  // deleted when PRO gained the research agent. The ratchet only shrinks, so
+  // the entry had to go with it or the stale-entry assertion would fire.
   "components/inspiration/InspirationThumb.tsx",
   "components/inspiration/SectionHeader.tsx",
   "components/inspiration/ask-shared.tsx",

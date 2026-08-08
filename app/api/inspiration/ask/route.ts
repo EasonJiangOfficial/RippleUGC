@@ -40,7 +40,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { requireMaxUser } from "@/lib/plan";
+// PRO-OR-ABOVE, not Max-only (2026-08). The research agent used to be the
+// headline MAX-only feature; the owner has since directed that PRO and MAX
+// carry the SAME feature access ("insp section, auto editing, auto posting, all
+// the features"), and both tiers currently bill at the same legacy $49/mo. The
+// client twin is components/inspiration/InspirationCreatorsPage.tsx, which
+// gates the Ask console on `isPro` — the two moved in the same commit and must
+// never diverge, or a PRO user gets a live button that 403s. FREE and LITE are
+// still refused by PRO_TIER_PLANS.
+import { requireProUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { inspirationAskQueue } from "@/lib/queue";
@@ -124,10 +132,10 @@ const PAGE_SIZE = 50;
  *
  * Returns the current user's Ask history, newest-first, 50 per page.
  * Cursor-based pagination: pass `?before=<ISO createdAt>` to get the next
- * page. Only returns the caller's own rows (Max-gated).
+ * page. Only returns the caller's own rows (Pro-gated).
  */
 export async function GET(req: NextRequest) {
-  const { userId, error } = await requireMaxUser();
+  const { userId, error } = await requireProUser();
   if (error) return error;
 
   const { searchParams } = new URL(req.url);
@@ -175,7 +183,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const { userId, error } = await requireMaxUser();
+  const { userId, error } = await requireProUser();
   if (error) return error;
 
   // Owner kill switch (2026-07-11): fail fast BEFORE creating any

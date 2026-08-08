@@ -26,7 +26,7 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Finances** (/finances) — Track earnings across all campaigns. See per-video view counts, base pay, view bonuses, and total earnings, set date ranges, and drill into a single video.
 
-**Inspiration** (/inspiration) — Research content: track competitor creators, browse popular creators by niche, study trending video formats, and (on Max) ask the AI research agent questions about what's working. Pro/Max only; Free users see a greyed preview with an upgrade CTA.
+**Inspiration** (/inspiration) — Research content: track competitor creators, browse popular creators by niche, study trending video formats, and ask the AI research agent questions about what's working. Pro/Max only (the research agent included — it is no longer Max-only); Free users see a greyed preview with an upgrade CTA.
 
 **Portfolio Maker** (/portfolio-maker) — Generate a bespoke AI-built portfolio website for your creator brand. Free 3-day preview, then a one-time $50 to keep it forever — included free for Max and Admin users.
 
@@ -50,7 +50,7 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Reference videos & transcription** — Attach an inspiration video to a planned post as a reference, and transcribe any video to use its script as a writing prompt.
 
-**Inspiration** — Track competitor/creator accounts, browse popular creators by niche, and study trending formats. The system scrapes and transcribes trending videos so you can study what's working. The AI research agent ("AI Ask") answers research questions and is Max-only.
+**Inspiration** — Track competitor/creator accounts, browse popular creators by niche, and study trending formats. The system scrapes and transcribes trending videos so you can study what's working. The AI research agent ("AI Ask") answers research questions and is available on Pro and Max.
 
 **Google Drive auto-import** (Pro/Max) — Link a Google Drive folder to a campaign. New videos dropped in the folder are auto-detected and scheduled for you, up to the campaign's daily video cap.
 
@@ -66,9 +66,9 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Free Plan** — Post scheduling, 3 posts/day, 1 campaign, account connections, 1 view refresh/day, basic dashboard.
 
-**Pro Plan** ($29/mo, or $19/mo billed yearly) — Everything in Free plus: inspiration research, Google Drive auto-import, Discord/Slack auto-feedback, up to 3 campaigns, 10 posts/day, 3 view refreshes/day.
+**Pro Plan** ($29/mo, or $19/mo billed yearly) — Everything in Free plus: inspiration research, the AI research agent, Google Drive auto-import, Discord/Slack auto-feedback, up to 3 campaigns, 10 posts/day, 3 view refreshes/day.
 
-**Max Plan** ($49/mo, or $39/mo billed yearly) — Everything in Pro plus: the AI research agent, free Portfolio Maker, up to 10 campaigns, 30 posts/day, 5 view refreshes/day.
+**Max Plan** ($49/mo, or $39/mo billed yearly) — The SAME features as Pro, at higher volume: up to 10 campaigns, 30 posts/day, 5 view refreshes/day, plus the free Portfolio Maker. Pro and Max are no longer separated by which features you can use.
 
 To upgrade: go to Settings → Billing, or visit the Pricing page.
 

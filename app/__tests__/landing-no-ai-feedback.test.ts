@@ -17,6 +17,8 @@
 import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 
+import { PLAN_LANDING_INCLUDED } from "@/lib/pricing-display";
+
 /** Strip JSX comments {/* … *​/}, block comments, and // line comments. */
 function stripComments(src: string): string {
   return src
@@ -46,5 +48,56 @@ describe("landing page renders no AI Video Feedback copy (feature UI disabled)",
   it("no ACTIVE portfolio-generation copy survives in the feature list", () => {
     expect(active).not.toContain("Free creator portfolio website");
     expect(active.toLowerCase()).not.toContain("portfolio");
+  });
+});
+
+/**
+ * ── EXTENDED 2026-08 (PRO/MAX feature-parity pass) ────────────────────────
+ *
+ * The Max card's bullet list used to be a hand-written array INSIDE
+ * app/page.tsx, which is why scanning the page source was sufficient. It now
+ * reads `PLAN_LANDING_INCLUDED.max` — the same record the Pro card beside it
+ * has always read — so the copy that actually renders no longer lives in this
+ * file at all, and the source scan above would miss a re-added bullet.
+ *
+ * These assertions close that hole, and they close it for BOTH cards: the Pro
+ * card was rendering from the shared list the whole time and was never covered.
+ * Strictly stronger than what it replaces, not a relaxation.
+ */
+describe("the shared landing bullet lists carry no disabled-feature copy", () => {
+  const TIERS_ON_THE_LANDING_PAGE = ["pro", "max"] as const;
+
+  /** Lower-cased so a re-worded bullet ("AI video feedback") is still caught. */
+  const DISABLED_FEATURE_PHRASES = [
+    "ai video feedback",
+    "brain-response",
+    "portfolio",
+    "auto-warmup",
+    "auto warmup",
+  ] as const;
+
+  it("both tiers still have bullets (precondition — this cannot pass vacuously)", () => {
+    for (const tier of TIERS_ON_THE_LANDING_PAGE) {
+      expect(PLAN_LANDING_INCLUDED[tier].length).toBeGreaterThan(3);
+    }
+  });
+
+  it.each(TIERS_ON_THE_LANDING_PAGE)(
+    "PLAN_LANDING_INCLUDED.%s advertises no feature whose UI is disabled",
+    (tier) => {
+      const bullets = PLAN_LANDING_INCLUDED[tier].join(" | ").toLowerCase();
+      for (const phrase of DISABLED_FEATURE_PHRASES) {
+        expect(bullets, `${tier} bullets must not mention "${phrase}"`).not.toContain(
+          phrase,
+        );
+      }
+    },
+  );
+
+  it("the Max card renders from the shared list rather than a second literal", () => {
+    // The consolidation itself. If someone re-inlines a literal here, the
+    // assertions above stop covering what renders — so pin the wiring.
+    expect(active).toContain("PLAN_LANDING_INCLUDED.max.map");
+    expect(active).toContain("PLAN_LANDING_INCLUDED.pro.map");
   });
 });

@@ -9,10 +9,15 @@ export const metadata: Metadata = {
 
 /**
  * Inspiration Creators — visible to all logged-in users. Free users land here
- * and see a greyed preview with an "Upgrade to Pro" CTA; Pro users see the
- * full research workspace (with the research agent greyed for non-Max).
- * Every /api/inspiration/* route stays guarded by requireProUser() /
- * requireMaxUser() for defense in depth.
+ * and see a greyed preview with an "Upgrade to Pro" CTA; Pro users (PRO / MAX /
+ * ADMIN / active trial) see the full research workspace, research agent
+ * INCLUDED. Every /api/inspiration/* route stays guarded by requireProUser()
+ * for defense in depth.
+ *
+ * The research agent used to be greyed out for non-Max. That fork is gone
+ * (2026-08, owner: Pro and Max have the same feature access) — the Ask routes
+ * moved from requireMaxUser to requireProUser and the client stopped reading
+ * `isMax` in the same commit.
  */
 export default function Page() {
   return <InspirationCreatorsPage />;
