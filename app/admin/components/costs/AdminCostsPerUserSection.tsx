@@ -18,6 +18,11 @@ interface UsageEntry {
 }
 
 type MrrBasis = "subscription" | "trial" | "granted" | "none";
+type MrrQuality =
+  | "billed-exact"
+  | "list-price"
+  | "list-price-estimate"
+  | "unavailable";
 
 interface CostPerUserRow {
   userId: string;
@@ -30,7 +35,21 @@ interface CostPerUserRow {
   estCostCents: number;
   currentMrrCents: number;
   mrrBasis?: MrrBasis;
+  /** How well the AMOUNT is known (server: lib/admin/costs-per-user.ts). */
+  mrrQuality?: MrrQuality;
   marginCents: number;
+}
+
+/**
+ * Is this row's revenue a GUESS? True only for "list-price-estimate": no
+ * recorded billed amount and a missing or RETIRED Stripe price id, so the tier's
+ * CURRENT list price is standing in for a number we do not have.
+ *
+ * Optional on the wire, so a stale/cached API response that predates the field
+ * degrades to "not flagged" rather than crashing or flagging everything.
+ */
+function isEstimatedRevenue(row: CostPerUserRow): boolean {
+  return row.mrrQuality === "list-price-estimate";
 }
 
 /**
@@ -301,10 +320,20 @@ export default function AdminCostsPerUserSection() {
                         row.marginCents >= 0 ? "text-[var(--color-success)]" : "text-[var(--color-danger)]"
                       }`}
                     >
-                      {formatCents(row.marginCents)}
+                      {formatCents(row.marginCents)}{" "}
+                      {/* Margin is currentMrrCents - estCostCents, so an
+                          ESTIMATED revenue makes the margin wrong by exactly
+                          that error — the few-dollar margins that exposed this
+                          bug were list-price revenue minus real cost. Badged
+                          only in that case: the cost side's own estimation is
+                          already stated by the "Est. cost" column header. */}
+                      {isEstimatedRevenue(row) && <CostQualityBadge quality="list-price-estimate" />}
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap text-themed">
-                      {formatCents(row.currentMrrCents)}
+                      {formatCents(row.currentMrrCents)}{" "}
+                      {row.mrrQuality && row.mrrQuality !== "unavailable" && (
+                        <CostQualityBadge quality={row.mrrQuality} />
+                      )}
                     </td>
                     <td className="sticky right-0 z-10 bg-[var(--surface)] px-3 py-2 text-right tabular-nums whitespace-nowrap font-semibold text-themed">
                       {formatCents(row.estCostCents)}

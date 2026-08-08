@@ -289,4 +289,80 @@ describe("POST /api/stripe/webhook", () => {
       }),
     );
   });
+
+  // ═══ RECORD WHAT THEY ACTUALLY PAY (admin cost/revenue defect, 2026-08) ════
+  // The price id says WHICH price; only the amount says HOW MUCH. Without this
+  // write, admin revenue falls back to the tier's CURRENT list price, which is
+  // wrong for every grandfathered subscriber (spec P4 keeps them on retired
+  // prices) — a creator paying the early-bird $49/mo was reported at $349/mo.
+  it("persists the REAL billed amount + interval from the subscription's price", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_amount",
+      type: "checkout.session.completed",
+      data: {
+        object: { mode: "subscription", customer: "cus_1", subscription: "sub_1" },
+      },
+    });
+    mockSubRetrieve.mockResolvedValue({
+      id: "sub_1",
+      cancel_at: null,
+      items: {
+        data: [
+          {
+            // A RETIRED early-bird MAX price: still tier MAX, but $49/mo.
+            price: {
+              id: "price_retired_earlybird_max",
+              unit_amount: 4900,
+              recurring: { interval: "month" },
+            },
+          },
+        ],
+      },
+    });
+    mockPlanForPriceId.mockReturnValue("MAX");
+    mockUserFindMany.mockResolvedValue([{ id: "u1" }]);
+    mockUserUpdate.mockResolvedValue({});
+
+    const res = await POST(makeReq("{}", "sig"));
+
+    expect(res.status).toBe(200);
+    expect(mockUserUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          plan: "MAX",
+          stripePriceId: "price_retired_earlybird_max",
+          stripePriceAmountCents: 4900,
+          stripePriceInterval: "month",
+        }),
+      }),
+    );
+  });
+
+  it("writes NULL (unknown), never 0, when the price exposes no unit_amount", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_no_amount",
+      type: "checkout.session.completed",
+      data: {
+        object: { mode: "subscription", customer: "cus_1", subscription: "sub_1" },
+      },
+    });
+    mockSubRetrieve.mockResolvedValue({
+      id: "sub_1",
+      cancel_at: null,
+      items: { data: [{ price: { id: "price_max_monthly" } }] },
+    });
+    mockPlanForPriceId.mockReturnValue("MAX");
+    mockUserFindMany.mockResolvedValue([{ id: "u1" }]);
+    mockUserUpdate.mockResolvedValue({});
+
+    await POST(makeReq("{}", "sig"));
+
+    const { data } = mockUserUpdate.mock.calls.at(-1)![0] as {
+      data: Record<string, unknown>;
+    };
+    // 0 would read as "this customer pays nothing" — a confident wrong number,
+    // which is the precise failure this column exists to end.
+    expect(data.stripePriceAmountCents).toBeNull();
+    expect(data.stripePriceInterval).toBeNull();
+  });
 });

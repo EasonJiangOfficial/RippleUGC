@@ -142,6 +142,10 @@ describe("POST /api/pricing/decision/free", () => {
         trialDecisionMade: true,
         stripeSubscriptionId: null,
         stripePriceId: null,
+        // The RECORDED BILLED AMOUNT is cleared with the price id — a retained
+        // amount would keep pricing a user who no longer has a subscription.
+        stripePriceAmountCents: null,
+        stripePriceInterval: null,
         planExpiresAt: null,
       },
     });
@@ -174,6 +178,10 @@ describe("POST /api/pricing/decision/free", () => {
         trialDecisionMade: true,
         stripeSubscriptionId: null,
         stripePriceId: null,
+        // The RECORDED BILLED AMOUNT is cleared with the price id — a retained
+        // amount would keep pricing a user who no longer has a subscription.
+        stripePriceAmountCents: null,
+        stripePriceInterval: null,
         planExpiresAt: null,
       },
     });

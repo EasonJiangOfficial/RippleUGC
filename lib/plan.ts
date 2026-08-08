@@ -33,6 +33,7 @@ import {
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { planForPriceId, stripe } from "@/lib/stripe";
+import { subscriptionBilledAmount } from "@/lib/stripe-billed-amount";
 import { needsTrialDecision, TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 import { isCreditMeteredPlan } from "@/lib/credits/plans";
 
@@ -513,6 +514,15 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
           plan,
           stripeSubscriptionId: activeSub.id,
           stripePriceId: priceId,
+          // Record WHAT IS BILLED, not just which price — the tier alone
+          // cannot price a grandfathered subscriber (see lib/pricing-revenue.ts).
+          ...(() => {
+            const billed = subscriptionBilledAmount(activeSub);
+            return {
+              stripePriceAmountCents: billed.amountCents,
+              stripePriceInterval: billed.interval,
+            };
+          })(),
           planExpiresAt,
         },
       });
@@ -586,6 +596,16 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
             plan,
             stripeSubscriptionId: trialingSub.id,
             stripePriceId: priceId,
+            // Recorded on a TRIALING sub too: the amount is what they will be
+            // billed when the trial converts. Revenue gating is a separate
+            // question (costs-per-user zeroes MRR during an active trial).
+            ...(() => {
+              const billed = subscriptionBilledAmount(trialingSub);
+              return {
+                stripePriceAmountCents: billed.amountCents,
+                stripePriceInterval: billed.interval,
+              };
+            })(),
             planExpiresAt,
           },
         });
@@ -611,6 +631,9 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
           plan: "FREE",
           stripeSubscriptionId: null,
           stripePriceId: null,
+          // Cleared with the price id — see the webhook's deactivatePro.
+          stripePriceAmountCents: null,
+          stripePriceInterval: null,
           planExpiresAt: null,
         },
       });

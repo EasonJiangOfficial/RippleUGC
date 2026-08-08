@@ -12,7 +12,10 @@ import { startOfDay, subDays } from "date-fns";
 import { requireAdmin } from "@/lib/admin-auth";
 import { ADMIN_OVERRIDE_SUBSCRIPTION_ID, cancelStripeSubscription } from "@/lib/plan";
 import { z } from "zod";
-import { monthlyRevenueForSubscription } from "@/lib/pricing-revenue";
+import {
+  monthlyRevenueDetail,
+  monthlyRevenueForSubscription,
+} from "@/lib/pricing-revenue";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 
@@ -235,7 +238,16 @@ export async function GET(_req: NextRequest) {
         stripeSubscriptionId: { startsWith: "sub_" },
         OR: [{ trialEndsAt: null }, { trialEndsAt: { lte: now } }],
       },
-      select: { plan: true, stripePriceId: true },
+      // stripePriceAmountCents/Interval = what Stripe ACTUALLY bills. Without
+      // them a grandfathered subscriber (spec P4: retired price, kept forever)
+      // is priced at their tier's CURRENT list price, which inflated this MRR
+      // total — an early-bird MAX at $49/mo counted as $349/mo.
+      select: {
+        plan: true,
+        stripePriceId: true,
+        stripePriceAmountCents: true,
+        stripePriceInterval: true,
+      },
     }),
 
     // Signup trend — raw query to group by date
@@ -353,10 +365,17 @@ export async function GET(_req: NextRequest) {
   const avgPostsPerUser =
     totalUsers > 0 ? Math.round((totalPosts / totalUsers) * 10) / 10 : 0;
   const activeSubscriptions = activeSubscriptionUsers.length;
-  const mrr = activeSubscriptionUsers.reduce(
-    (sum, user) => sum + monthlyRevenueForSubscription(user),
-    0,
-  );
+  // Per-subscriber provenance, summed. `mrr` is unchanged in shape; the new
+  // counter says how much of it is a GUESS rather than a known amount, so the
+  // headline can never launder estimates into a confident total.
+  const mrrDetails = activeSubscriptionUsers.map(monthlyRevenueDetail);
+  const mrr = mrrDetails.reduce((sum, d) => sum + d.amount, 0);
+  const mrrEstimatedSubscribers = mrrDetails.filter(
+    (d) => d.basis === "list-price-estimate",
+  ).length;
+  const mrrEstimatedAmount = mrrDetails
+    .filter((d) => d.basis === "list-price-estimate")
+    .reduce((sum, d) => sum + d.amount, 0);
 
   return NextResponse.json({
     users: {
@@ -400,6 +419,11 @@ export async function GET(_req: NextRequest) {
     revenue: {
       activeSubscriptions,
       mrr,
+      /** Subscribers inside `mrr` priced from LIST PRICE because their real
+       *  amount is unknown (no recorded amount + missing/RETIRED price id). */
+      mrrEstimatedSubscribers,
+      /** How many dollars of `mrr` those estimated subscribers contribute. */
+      mrrEstimatedAmount,
     },
     brands: {
       total: totalBrands,
@@ -517,6 +541,9 @@ async function patchHandler(req: NextRequest) {
       await cancelStripeSubscription(userId);
       updateData.stripeSubscriptionId = null;
       updateData.stripePriceId = null;
+      // Cleared with the price id — see the webhook's deactivatePro.
+      updateData.stripePriceAmountCents = null;
+      updateData.stripePriceInterval = null;
       updateData.planExpiresAt = null;
     } else if (plan === "LITE" || plan === "PRO" || plan === "MAX" || plan === "ADMIN") {
       // Mark as admin-override so syncPlanFromStripe doesn't downgrade.

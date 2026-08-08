@@ -124,6 +124,9 @@ async function postHandler() {
         trialDecisionMade: true,
         stripeSubscriptionId: null,
         stripePriceId: null,
+        // Cleared with the price id — see the webhook's deactivatePro.
+        stripePriceAmountCents: null,
+        stripePriceInterval: null,
         planExpiresAt: null,
       },
     });

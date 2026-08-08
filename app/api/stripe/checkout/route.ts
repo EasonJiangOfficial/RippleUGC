@@ -14,6 +14,7 @@ import { requireSession } from "@/lib/session";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { stripe, PLANS, planForPriceId } from "@/lib/stripe";
+import { subscriptionBilledAmount } from "@/lib/stripe-billed-amount";
 import { getOrCreateStripeCustomer } from "@/lib/stripe-customer";
 import { isRealStripeSubscriptionId } from "@/lib/plan";
 import { recordAlert } from "@/lib/alerts/record";
@@ -222,6 +223,16 @@ export async function POST(req: NextRequest) {
             plan: updatedPlan,
             stripeSubscriptionId: updatedSubscription.id,
             stripePriceId: updatedPriceId,
+            // Record WHAT IS BILLED after the in-place item swap — this path
+            // returns to /dashboard without waiting for the webhook, so it must
+            // leave the amount as fresh as the price id it just wrote.
+            ...(() => {
+              const billed = subscriptionBilledAmount(updatedSubscription);
+              return {
+                stripePriceAmountCents: billed.amountCents,
+                stripePriceInterval: billed.interval,
+              };
+            })(),
             planExpiresAt,
             trialDecisionMade: true,
           },
