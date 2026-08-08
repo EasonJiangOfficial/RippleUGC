@@ -165,6 +165,53 @@ async function choosePath(user: ReturnType<typeof userEvent.setup>, path: "Post"
   await user.click(screen.getByRole("button", { name: new RegExp(`^${path}`) }));
 }
 
+/**
+ * Press Continue until the screen titled `heading` is showing.
+ *
+ * DERIVED, NOT COUNTED — 2026-08-03. These walks used to be literal runs of
+ * `await user.click(continueButton())` with a `// → caption` comment on each,
+ * and adding the Plan-only `assets` step broke eight of them at once, none for
+ * a reason that had anything to do with what they assert. The flow's length is
+ * already data-dependent by design (`stepsForPath` drops the campaign step),
+ * so a hard-coded step count was never a property worth pinning HERE; the
+ * shape is pinned exactly once, in `__tests__/lib/planner/composer-steps.test.ts`,
+ * and in the one test below whose actual subject is the sequence of screens.
+ *
+ * The cap is a real assertion, not a convenience: it fails loudly if the target
+ * screen is unreachable, so a broken flow cannot make a test silently pass by
+ * spinning forever or by stopping somewhere else.
+ */
+async function advanceTo(
+  user: ReturnType<typeof userEvent.setup>,
+  heading: string,
+  maxSteps = 8,
+) {
+  for (let i = 0; i < maxSteps; i++) {
+    if (stepHeading() === heading) return;
+    await user.click(continueButton());
+  }
+  expect({ reached: stepHeading(), wanted: heading }).toEqual({
+    reached: heading,
+    wanted: heading,
+  });
+}
+
+/** The same walk, backwards. Same reasoning as `advanceTo`. */
+async function backTo(
+  user: ReturnType<typeof userEvent.setup>,
+  heading: string,
+  maxSteps = 8,
+) {
+  for (let i = 0; i < maxSteps; i++) {
+    if (stepHeading() === heading) return;
+    await user.click(screen.getByRole("button", { name: /Back/ }));
+  }
+  expect({ reached: stepHeading(), wanted: heading }).toEqual({
+    reached: heading,
+    wanted: heading,
+  });
+}
+
 describe("the campaign is the FIRST step on both paths", () => {
   it("Post opens on the campaign screen, not the uploader", async () => {
     const user = userEvent.setup();
@@ -235,10 +282,13 @@ describe("neither the one-campaign nor the no-campaign creator is trapped", () =
     // friction, not a decision.
     expect(stepHeading()).toBe("Start from a reference");
     expect(screen.queryByRole("radiogroup", { name: "Campaign" })).toBeNull();
-    expect(screen.getByText("1/4")).toBeTruthy();
+    // 1/5, not 1/4, since 2026-08-03: the Plan path gained the `assets` step.
+    // The COUNTER is what this asserts — that the creator is told where they
+    // are in a flow whose length is data-dependent — not the number 4.
+    expect(screen.getByText("1/5")).toBeTruthy();
 
     // …and the flow is still SCOPED: the campaign's defaults seeded.
-    await user.click(continueButton());
+    await advanceTo(user, "What does this post say?");
     expect(
       (screen.getByLabelText("Hashtags") as HTMLInputElement).value,
     ).toBe("#glowskincare #grwm");
@@ -255,8 +305,7 @@ describe("neither the one-campaign nor the no-campaign creator is trapped", () =
     // a dead end, so there isn't one.
     expect(continueButton().hasAttribute("disabled")).toBe(false);
 
-    await user.click(continueButton()); // → caption
-    await user.click(continueButton()); // → platforms
+    await advanceTo(user, "Where should it post?");
     expect(stepHeading()).toBe("Where should it post?");
     expect(
       screen.getByText("Create a campaign first, then connect an account to it."),
@@ -292,8 +341,7 @@ describe("caption and hashtags are ONE step", () => {
     renderComposer(TWO);
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
-    await user.click(continueButton()); // → reference
-    await user.click(continueButton()); // → caption + hashtags
+    await advanceTo(user, "What does this post say?");
 
     expect(stepHeading()).toBe("What does this post say?");
     expect(screen.getByLabelText("Caption")).toBeTruthy();
@@ -305,15 +353,21 @@ describe("caption and hashtags are ONE step", () => {
     expect(stepHeading()).toBe("Where should it post?");
   });
 
-  it("the whole Plan flow is five screens, and hashtags is not one of them", async () => {
+  it("the whole Plan flow is SIX screens, and hashtags is not one of them", async () => {
+    // UPDATED 2026-08-03 — was five. Owner: "if someone clicks the plan mode
+    // they should be able to upload assets… for an optional auto editing
+    // stage". The new screen is `assets`, and its POSITION is the assertion:
+    // after the reference (say what you're going for) and before the caption
+    // (write what it says). This is the ONE test in this file that legitimately
+    // pins the sequence — every other walk now derives it via `advanceTo`.
     const user = userEvent.setup();
     renderComposer(TWO);
     await choosePath(user, "Plan");
     const seen: string[] = [];
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       seen.push(stepHeading()!);
-      if (i === 3) {
+      if (i === 4) {
         // platforms blocks until an account is picked
         await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
       }
@@ -323,11 +377,31 @@ describe("caption and hashtags are ONE step", () => {
     expect(seen).toEqual([
       "Which campaign is this for?",
       "Start from a reference",
+      "Hand the editor your material",
       "What does this post say?",
       "Where should it post?",
       "When should it go out?",
     ]);
     expect(seen).not.toContain("Add hashtags");
+  });
+
+  it("the Post path did NOT gain the assets step — it already has the video", async () => {
+    // Scope check, not a style check. Ingredients brief an edit that has not
+    // happened; the Post path's `video` step IS the finished cut. Walking the
+    // whole Post flow and never seeing that heading is what proves it.
+    const user = userEvent.setup();
+    renderComposer(TWO);
+    await choosePath(user, "Post");
+    await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
+    const seen: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      seen.push(stepHeading()!);
+      if (stepHeading() === "Add your video") break;
+      await user.click(continueButton());
+    }
+    expect(seen).not.toContain("Hand the editor your material");
+    // The uploader is where the assets step would have been.
+    expect(seen).toContain("Add your video");
   });
 });
 
@@ -337,9 +411,7 @@ describe("the platforms step keeps the accounts and loses the campaign control",
     renderComposer(TWO);
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
-    await user.click(continueButton()); // → reference
-    await user.click(continueButton()); // → caption
-    await user.click(continueButton()); // → platforms
+    await advanceTo(user, "Where should it post?");
 
     expect(stepHeading()).toBe("Where should it post?");
     expect(screen.getByRole("button", { name: /@sunnyhaul/ })).toBeTruthy();
@@ -354,9 +426,7 @@ describe("the platforms step keeps the accounts and loses the campaign control",
     renderComposer(TWO);
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: /Northbound Coffee/ }));
-    await user.click(continueButton());
-    await user.click(continueButton());
-    await user.click(continueButton());
+    await advanceTo(user, "Where should it post?");
 
     expect(screen.getByRole("button", { name: /@north\.bound/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /@sunnyhaul/ })).toBeNull();
@@ -370,8 +440,7 @@ describe("campaign default hashtags still seed, and still never overwrite typing
   ) {
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: campaignName }));
-    await user.click(continueButton()); // → reference
-    await user.click(continueButton()); // → caption
+    await advanceTo(user, "What does this post say?");
   }
 
   it("seeds from the campaign chosen in step ①", async () => {
@@ -392,11 +461,9 @@ describe("campaign default hashtags still seed, and still never overwrite typing
     fireEvent.change(box, { target: { value: "#mine #only" } });
 
     // Back to step ① and switch campaigns — the seeding effect re-runs.
-    await user.click(screen.getByRole("button", { name: /Back/ })); // → reference
-    await user.click(screen.getByRole("button", { name: /Back/ })); // → campaign
+    await backTo(user, "Which campaign is this for?");
     await user.click(screen.getByRole("radio", { name: /Northbound Coffee/ }));
-    await user.click(continueButton());
-    await user.click(continueButton());
+    await advanceTo(user, "What does this post say?");
 
     expect(
       (screen.getByLabelText("Hashtags") as HTMLInputElement).value,
@@ -412,11 +479,9 @@ describe("campaign default hashtags still seed, and still never overwrite typing
     renderComposer(TWO);
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
-    await user.click(continueButton()); // → reference
-    await user.click(continueButton()); // → caption
-    await user.click(continueButton()); // → platforms
+    await advanceTo(user, "Where should it post?");
     await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
-    await user.click(continueButton()); // → schedule
+    await advanceTo(user, "When should it go out?");
     await user.click(screen.getByRole("button", { name: "Schedule it" }));
 
     // Back at the fork — one full pass done.
@@ -426,9 +491,8 @@ describe("campaign default hashtags still seed, and still never overwrite typing
       ).toBeTruthy(),
     );
 
-    await choosePath(user, "Plan");
-    await user.click(continueButton()); // campaign is remembered → reference
-    await user.click(continueButton()); // → caption
+    await choosePath(user, "Plan"); // campaign is remembered
+    await advanceTo(user, "What does this post say?");
     expect(
       (screen.getByLabelText("Hashtags") as HTMLInputElement).value,
     ).toBe("#glowskincare #grwm");
@@ -442,13 +506,11 @@ describe("campaign default hashtags still seed, and still never overwrite typing
       (screen.getByLabelText("Hashtags") as HTMLInputElement).value,
     ).toBe("#glowskincare #grwm");
 
-    await user.click(screen.getByRole("button", { name: /Back/ }));
-    await user.click(screen.getByRole("button", { name: /Back/ }));
+    await backTo(user, "Which campaign is this for?");
     // Northbound has no defaults — leaving Glow's tags behind would silently
     // publish the wrong campaign's hashtags.
     await user.click(screen.getByRole("radio", { name: /Northbound Coffee/ }));
-    await user.click(continueButton());
-    await user.click(continueButton());
+    await advanceTo(user, "What does this post say?");
 
     expect((screen.getByLabelText("Hashtags") as HTMLInputElement).value).toBe("");
   });

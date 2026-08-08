@@ -8,8 +8,8 @@
  *
  * Two paths, forked by one question — "do you already have the video?" (D2):
  *
- *   Post → ① campaign  ② video      ③ caption + hashtags  ④ platforms  ⑤ schedule
- *   Plan → ① campaign  ② reference  ③ caption + hashtags  ④ platforms  ⑤ schedule
+ *   Post → ① campaign ② video     ③ caption + hashtags ④ platforms ⑤ schedule
+ *   Plan → ① campaign ② reference ③ assets ④ caption + hashtags ⑤ platforms ⑥ schedule
  *
  * ── Why the campaign comes FIRST (owner, 2026-08-02) ───────────────────────
  * *"since the flow is different when you plan a video or make it, the first
@@ -46,6 +46,52 @@
  * optional but still show it"*). That is the whole reason it is a step rather
  * than a field: keeping it visible is what keeps Inspiration discoverable, and
  * making it skippable is what stops it being a wall.
+ *
+ * ── Why `assets` is its OWN step and not part of `reference` ───────────────
+ * Owner, 2026-08-03: *"if someone clicks the plan mode they should be able to
+ * upload assets, images, videos, sound effects, etc, and that should be sent to
+ * the editor for an optional auto editing stage."*
+ *
+ * The tempting cheap move is to bolt a file tray onto the `reference` step,
+ * since both are "stuff about the video you have not shot yet". It was rejected
+ * against rule (a) above, on three counts:
+ *
+ *   1. THEY ARE DIFFERENT DECISIONS. `reference` answers *"what should this
+ *      look like?"* — one pick, from a curated Inspiration list, read-only.
+ *      `assets` answers *"what raw material am I handing over?"* — an N-file
+ *      upload the creator assembles, removes from, and re-adds to. Putting a
+ *      single-select picker and a multi-file tray on one screen is two
+ *      decisions on one screen, which is the thing this module exists to stop.
+ *   2. THE MODALITY IS DIFFERENT AND SO IS THE FAILURE MODE. The picker cannot
+ *      fail slowly; an upload can (progress, refusal by type, refusal by size,
+ *      partial failure of file 3 of 5). A screen that owns a fallible,
+ *      long-running action must be able to say so without a picker's state
+ *      competing for the same space.
+ *   3. THE SAME ARGUMENT THAT MADE `reference` A STEP APPLIES AGAIN. It is a
+ *      step rather than a field *because that is what keeps it discoverable*.
+ *      Ingredients are the input to a PAID editing request; a tray tucked under
+ *      a picker is exactly the "nobody found it" outcome that reasoning rejects.
+ *
+ * `assets` therefore sits BETWEEN `reference` and `caption`: after the creator
+ * has said what they are going for, before they write what it says. It NEVER
+ * blocks — attaching nothing is the overwhelmingly common case and the Plan
+ * path must stay walkable end to end without touching it.
+ *
+ * ── The auto-edit toggle is NOT a step ─────────────────────────────────────
+ * It is rendered ON the `assets` step and only once at least one file is
+ * staged. It is not a second decision: it is a MODIFIER of the decision that
+ * screen already owns ("what happens to the material I just handed over"), and
+ * it is meaningless with nothing attached. Giving a single OFF-by-default
+ * checkbox its own full screen would add a step that most creators answer by
+ * pressing Continue — more friction, not less. It stays out of `ComposerStepId`
+ * for that reason, and out of `canAdvance` because it can never block.
+ *
+ * ── Why `assets` is PLAN-only ──────────────────────────────────────────────
+ * Not an oversight and not a both-sides-should-match omission. The Post path's
+ * `video` step IS the finished cut — the creator already has the thing an
+ * editor would produce. Ingredients exist to brief an edit that has not
+ * happened yet, so they are genuinely specific to the path where the video does
+ * not exist. The owner's instruction names Plan mode explicitly.
  */
 
 export type ComposerPath = "post" | "plan";
@@ -54,6 +100,7 @@ export type ComposerStepId =
   | "campaign"
   | "video"
   | "reference"
+  | "assets"
   | "caption"
   | "platforms"
   | "schedule";
@@ -68,6 +115,7 @@ const POST_TAIL: ReadonlyArray<ComposerStepId> = [
 
 const PLAN_TAIL: ReadonlyArray<ComposerStepId> = [
   "reference",
+  "assets",
   "caption",
   "platforms",
   "schedule",
@@ -76,7 +124,12 @@ const PLAN_TAIL: ReadonlyArray<ComposerStepId> = [
 /** The FULL Post flow — what a creator with more than one campaign walks. */
 export const POST_STEPS: ReadonlyArray<ComposerStepId> = ["campaign", ...POST_TAIL];
 
-/** The FULL Plan flow — same, with the reference step in the video's place. */
+/**
+ * The FULL Plan flow. It is deliberately LONGER than the Post flow: the Post
+ * path hands over a finished file in one step, the Plan path separates "what
+ * am I copying" from "what am I handing the editor". Nothing may assert the two
+ * paths are the same length.
+ */
 export const PLAN_STEPS: ReadonlyArray<ComposerStepId> = ["campaign", ...PLAN_TAIL];
 
 /**
@@ -108,6 +161,7 @@ export const COMPOSER_STEP_TITLES: Record<ComposerStepId, string> = {
   campaign: "Which campaign is this for?",
   video: "Add your video",
   reference: "Start from a reference",
+  assets: "Hand the editor your material",
   caption: "What does this post say?",
   platforms: "Where should it post?",
   schedule: "When should it go out?",
@@ -118,6 +172,8 @@ export const COMPOSER_STEP_HINTS: Record<ComposerStepId, string> = {
     "It decides which accounts you can post to, and fills in your default hashtags.",
   video: "Upload the file you want Ripple to post for you.",
   reference: "Optional — pick a video to model this one on, or skip it.",
+  assets:
+    "Optional — images, clips and sound effects an editor can cut from. Skip it if you have nothing yet.",
   caption: "The caption, and the hashtags that go under it. Both are editable later.",
   platforms: "Pick the accounts this video publishes to.",
   schedule: "Pick a time in the future. Ripple posts it for you.",
@@ -146,12 +202,19 @@ export interface ComposerState {
  *                   planner already has to warn about).
  *   - `schedule`  — a time is required to schedule.
  *
- * `reference` and `caption` NEVER block. The reference is optional by
+ * `reference`, `assets` and `caption` NEVER block. The reference is optional by
  * decision; an empty caption is recoverable (the row still gets a real title —
  * see lib/planner/post-title.ts) and forcing copy out of someone before they
  * have picked a platform is the "one long form" this replaces. Hashtags live
  * on the caption step and are optional there, exactly as they were when they
  * had a step of their own.
+ *
+ * `assets` is the one worth spelling out, because "attach files" reads like a
+ * requirement: it is NOT. Attaching nothing is the common case, the Plan path
+ * has to stay walkable end to end without ever touching it, and a creator who
+ * uploads nothing simply gets a planned post with no editing request attached.
+ * Blocking here would make an OPTIONAL paid add-on mandatory to reach the
+ * schedule step — the exact opposite of what the owner asked for.
  */
 export function canAdvance(step: ComposerStepId, state: ComposerState): boolean {
   switch (step) {
@@ -164,6 +227,7 @@ export function canAdvance(step: ComposerStepId, state: ComposerState): boolean 
     case "schedule":
       return state.scheduledAt.trim().length > 0;
     case "reference":
+    case "assets":
     case "caption":
       return true;
   }

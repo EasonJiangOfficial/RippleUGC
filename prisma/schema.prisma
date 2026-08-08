@@ -1588,6 +1588,12 @@ model ScheduledPost {
   // Durable revision-iteration ledger (owner directive 2026-07-10): one row per
   // revision request against this post, regardless of source. Additive.
   revisionEvents     PostRevisionEvent[]
+  // Editing-marketplace requests raised FROM this planner row (the New-video
+  // composer's Plan path). Empty for every row created any other way. An array
+  // rather than a 1:1 because a re-cut of the same planned post is a SECOND
+  // request — a `@unique` here would make asking for one impossible, and
+  // `EditRequest.scheduledPostId` is SetNull so the link is advisory anyway.
+  plannedEditRequests EditRequest[]      @relation("EditRequestPlannedPost")
 
   // Inc 9: a PARTIAL unique index on (campaignId, scheduledAt) over the
   // OCCUPYING statuses (SCHEDULED | PENDING_APPROVAL | PUBLISHING), WHERE
@@ -6584,6 +6590,48 @@ model EditRequest {
   /// lib/credits/refund.ts warns against).
   refundedAt DateTime?
 
+  /// ─── THE PLANNER ROW THIS REQUEST WAS RAISED FROM (composer Plan path) ──
+  /// NULL for a request submitted from /editing, which is the Q12.5 flow: there
+  /// the planner row is created LATER, by "Add to Post Planner" on the DELIVERED
+  /// video. NON-NULL when the New-video composer's Plan path raised the request,
+  /// because there the ScheduledPost already exists — it is the post being
+  /// planned, and the ingredients are raw material FOR it.
+  ///
+  /// The link therefore runs the OPPOSITE way to Q12.6's, and that is the point
+  /// of having it: `addDeliveredEditToPlanner` reads this column and returns THIS
+  /// row instead of minting a second one, so a composer-originated request can
+  /// never produce two planner rows for one video. Before this column that
+  /// function's docblock said "there is no EditRequest.scheduledPostId column to
+  /// key on" and composed Video.storagePath uniqueness with an advisory lock
+  /// instead; that path is UNCHANGED and still governs /editing requests.
+  ///
+  /// SetNull, not Cascade: deleting a planner row must never destroy a paid-for
+  /// editing request (and must never cascade into an EditorEarning that
+  /// EditorEarning_editRequestId_fkey deliberately RESTRICTs).
+  scheduledPostId String?
+
+  /// ─── THE OPTIONAL AUTOMATED EDITING STAGE (owner, 2026-08-03) ───────────
+  /// "that should be sent to the editor for an optional auto editing stage,
+  /// have a toggle for people to enable it."
+  ///
+  /// ⚠️ DEFAULT false, AND THAT IS A PRODUCT DECISION, NOT A PLACEHOLDER. The
+  /// owner said "optional… have a toggle for people to enable it" — enable, not
+  /// disable. An automated edit that ran because nobody opted OUT would be a
+  /// surprise performed on a creator's raw material.
+  autoEdit Boolean @default(false)
+
+  /// PENDING | RUNNING | COMPLETE | FAILED | SKIPPED, or NULL when `autoEdit` is
+  /// false. CHECK-constrained in the migration BOTH to that set and to the
+  /// pairing `autoEdit = false ⇔ autoEditStage IS NULL`.
+  ///
+  /// DELIBERATELY ORTHOGONAL TO `status`. An auto-edit request is created
+  /// AVAILABLE like any other, stays in the human pool, and is still governed by
+  /// both Q14 sweeps — so enabling the toggle can never strand a request that has
+  /// already been charged 4 credits, which matters enormously because there is NO
+  /// automated editing engine in this repo yet. See lib/editor/auto-edit.ts for
+  /// the transition table and the full argument against a fifth `status`.
+  autoEditStage String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -6593,6 +6641,9 @@ model EditRequest {
   editor   User?     @relation("EditRequestEditor", fields: [editorUserId], references: [id], onDelete: SetNull)
   brand    User?     @relation("EditRequestBrand", fields: [brandId], references: [id], onDelete: SetNull)
   campaign Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+
+  /// The planner row this request was raised from — composer Plan path only.
+  scheduledPost ScheduledPost? @relation("EditRequestPlannedPost", fields: [scheduledPostId], references: [id], onDelete: SetNull)
 
   assets  EditRequestAsset[]
   /// At most one earning accrual per request (EditorEarning.editRequestId is
@@ -6610,6 +6661,11 @@ model EditRequest {
   @@index([editorUserId, status])
   /// "My requests" (creator board).
   @@index([creatorUserId, status])
+  /// "Does this planner row already have an editing request?" — the composer's
+  /// re-entry read and `addDeliveredEditToPlanner`'s reuse lookup.
+  @@index([scheduledPostId])
+  /// A future auto-edit worker's PENDING queue read, oldest first.
+  @@index([autoEditStage, createdAt])
 }
 
 /// ONE INGREDIENT FILE belonging to one EditRequest (spec Q11/Q12: "images,
