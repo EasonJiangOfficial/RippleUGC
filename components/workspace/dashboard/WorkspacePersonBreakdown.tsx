@@ -5,7 +5,7 @@
  *
  * Rows are hairline-ruled, never tinted plates: no zebra, no pills, radius 0.
  * The magnitude bar is a data mark, so it takes the themed Klein data-viz
- * anchor (`--chart-1` — 9.80:1 in Day, 7.26:1 in Night) rather than the raw
+ * anchor (`--chart-1` — 10.24:1 in Day, 7.26:1 in Night) rather than the raw
  * `--color-primary` fill, which measures 1.86:1 on the Night ground.
  */
 

@@ -469,7 +469,7 @@ function Header({
             Alerts
             {unreadCount !== null && unreadCount > 0 && (
               // Tag, not a filled pill: 1px current-colour border, 2px radius,
-              // mono figures (visual spec § Status). Day #BE123C 5.76:1 /
+              // mono figures (visual spec § Status). Day #BE123C 6.02:1 /
               // Night #F26D7E 6.89:1 on their grounds.
               <span className="nums inline-flex items-center rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro text-[var(--color-danger)]">
                 {unreadCount > 99 ? "99+" : unreadCount}

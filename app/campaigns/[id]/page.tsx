@@ -2638,7 +2638,9 @@ export default function CampaignDetailPage() {
           <div className="absolute inset-0 z-10 flex items-center justify-center bg-[var(--scrim)]">
             <Link
               href="/pricing"
-              className="inline-flex h-9 items-center gap-1.5 border border-[var(--accent-fill-border)] bg-[var(--accent-fill)] px-4 text-body-sm font-medium text-[var(--accent-fill-label)] transition-colors duration-state ease-state hover:border-[#7C96FF]"
+              // Hover edge: `--loud-link`, the lifted Klein that is legal on a
+              // theme-stable Klein fill. Was a raw `#7C96FF` here.
+              className="inline-flex h-9 items-center gap-1.5 border border-[var(--accent-fill-border)] bg-[var(--accent-fill)] px-4 text-body-sm font-medium text-[var(--accent-fill-label)] transition-colors duration-state ease-state hover:border-[var(--loud-link)]"
             >
               <Sparkles className="h-3.5 w-3.5" />
               Upgrade to Pro

@@ -311,7 +311,7 @@ function PlatformHandle({
   }
   // See BrandTopVideosSection#PlatformInline: `--chart-youtube` is a series
   // colour (3.76:1 on the light card) and fails the 4.5:1 body floor, so this
-  // TEXT keeps the measured red pair (4.83:1 light / 6.80:1 dark).
+  // TEXT keeps the measured red pair (6.29:1 light / 6.46:1 dark).
   return (
     <span className="inline-flex min-w-0 items-center gap-1 font-medium text-[var(--color-danger)]">
       <YouTubeIcon className={cls} />

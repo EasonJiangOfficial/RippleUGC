@@ -542,7 +542,7 @@ function PlatformInline({ platform }: { platform: DashboardPlatform }) {
   // NOT `--chart-youtube`: that token (#ef4444 / #f87171) is a chart SERIES
   // colour and measures 3.76:1 on the light card — fine for a glyph (≥3:1),
   // below the 4.5:1 body floor for this label. The literal pair measures
-  // 4.83:1 (light, on --surface) and 6.80:1 (dark, on raised). The palette has
+  // 6.29:1 (light, on --surface) and 6.46:1 (dark, on raised). The palette has
   // no AA-passing YouTube TEXT token yet; reported as a token gap.
   return (
     <span className="inline-flex items-center gap-1 font-medium text-[var(--color-danger)]">

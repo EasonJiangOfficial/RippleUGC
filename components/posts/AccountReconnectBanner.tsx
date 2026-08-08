@@ -17,7 +17,7 @@ import {
  *
  * V2.1 (Signal · Grid · Klein): depth is STRUCTURAL, so this is a raised plate
  * with a load-bearing `--color-warning` frame and a 2px inset warning edge —
- * not a tinted amber wash. `--color-warning` measures 5.43:1 (Day) / 11.34:1
+ * not a tinted amber wash. `--color-warning` measures 5.68:1 (Day) / 11.33:1
  * (Night) against the ground, well clear of the 3:1 non-text floor the frame
  * and the glyph need. Copy stays in the neutral text tokens so the warning
  * colour is spent on the STRUCTURE, once.

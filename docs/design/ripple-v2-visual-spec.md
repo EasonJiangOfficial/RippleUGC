@@ -93,6 +93,8 @@ In the dark, the pigment does not change — only its *readable* uses lift to `#
 | `border` | `rgba(47,41,31,0.55)` | input/button borders (load-bearing) | 3.43:1 on bg (≥3:1 non-text) |
 | `sel` | `rgba(0,47,167,0.08)` | selected row tint | ink text on tint 11.80:1 |
 | `loud` | `#0C1428` | display surfaces: scope panels, empty states, footer bar | chalk `#E6E8EE` on it 14.95:1; `#A3AABF` 7.90:1; `#7C96FF` 6.69:1 |
+| `loud-link` | `#7C96FF` | readable Klein ON a display surface — links, traces, progress fills, the CTA's hover edge. Declared identically in BOTH themes, because `loud` is; Day's `accent` is 1.71:1 there and invisible | 6.69:1 on loud |
+| `loud-border` | `rgba(124,150,255,0.45)` | the edge that gives an `accent` fill its shape on a display surface. Both themes — `accent-fill-border` is `transparent` in Day and cannot be reused | 3.17:1 on loud, composited over the fill |
 | `elevated` | `#1B2A4A` | ink as a surface (used by Night modals) | chalk 11.62:1 |
 | `gridline` | `rgba(47,41,31,0.10)` | the graticule on light panels | decorative |
 | `ok` | `#077453` | posted / paid | 5.54:1 on bg; white label 5.78:1 |

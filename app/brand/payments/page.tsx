@@ -2127,7 +2127,7 @@ export default function BrandCreatorPaymentsPage() {
                         className={`border px-3 py-2 text-left text-body-sm transition-colors duration-state ease-state ${
                           paymentSettings.cyclePayoutMode === value
                             ? // Klein = selection. The tint is `--sel` (ink text
-                              // on it measures 11.27:1); the edge carries the
+                              // on it measures 11.79:1); the edge carries the
                               // accent so the chosen mode is unmistakable
                               // without spending a filled accent on a chooser.
                               "border-[var(--color-primary)] bg-[var(--sel)] text-themed"

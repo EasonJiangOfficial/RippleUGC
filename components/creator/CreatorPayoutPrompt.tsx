@@ -129,7 +129,10 @@ export function CreatorPayoutPrompt() {
         <button
           onClick={() => void connect()}
           disabled={connecting}
-          className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 border border-[var(--accent-fill-border)] bg-[var(--accent-fill)] px-4 text-body-sm font-medium text-[var(--accent-fill-label)] transition-colors duration-state ease-state hover:border-[#7C96FF] disabled:opacity-60"
+          // The hover edge is `--loud-link` (lifted Klein, identical in both
+          // themes) because `--accent-fill` is identical in both themes; it was
+          // a raw `#7C96FF` here until that token existed.
+          className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 border border-[var(--accent-fill-border)] bg-[var(--accent-fill)] px-4 text-body-sm font-medium text-[var(--accent-fill-label)] transition-colors duration-state ease-state hover:border-[var(--loud-link)] disabled:opacity-60"
         >
           {connecting && <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />}
           {started ? "Continue setup" : "Connect bank"}

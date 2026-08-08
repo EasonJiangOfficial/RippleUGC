@@ -358,10 +358,10 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
     // literal rgba(230,232,238,0.16); they happened to still be right, which is
     // exactly how a copy survives long enough to go wrong.
     //
-    // The fill stays a literal: it is the lifted Klein (6.69:1 on the display
-    // fill), and there is no token for that — --link is #002FA7 in Day, only
-    // 1.86:1 here. Adding a --loud-link token is app/globals.css's call.
-    return `<div style="margin-bottom:8px">${desc}</div><div style="display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:8px;border-top:1px solid var(--loud-hairline)"><div style="flex:1;height:4px;background:var(--loud-hairline);overflow:hidden"><div style="height:100%;background:#7C96FF;width:${pct}%"></div></div><span style="font-family:var(--font-geist-mono),ui-monospace,monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--loud-muted);white-space:nowrap">Step ${phaseIndex + 1} of ${BRAND_TOTAL_PHASES}: ${BRAND_PHASE_LABELS[phase]}</span></div>`;
+    // The progress fill is --loud-link: the lifted Klein (6.69:1 on the
+    // display fill). It cannot be --link, which is #002FA7 in Day and only
+    // 1.71:1 here. This was a #7C96FF literal until that token was added.
+    return `<div style="margin-bottom:8px">${desc}</div><div style="display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:8px;border-top:1px solid var(--loud-hairline)"><div style="flex:1;height:4px;background:var(--loud-hairline);overflow:hidden"><div style="height:100%;background:var(--loud-link);width:${pct}%"></div></div><span style="font-family:var(--font-geist-mono),ui-monospace,monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--loud-muted);white-space:nowrap">Step ${phaseIndex + 1} of ${BRAND_TOTAL_PHASES}: ${BRAND_PHASE_LABELS[phase]}</span></div>`;
   };
 
   switch (phase) {
@@ -2554,7 +2554,7 @@ export default function BrandOnboardingPage() {
             <div className="flex-1 max-w-md flex items-center gap-3">
               <div className="flex-1 h-1.5 bg-[var(--loud-hairline)] overflow-hidden">
                 <motion.div
-                  className="h-full origin-left bg-[#7C96FF]"
+                  className="h-full origin-left bg-[var(--loud-link)]"
                   initial={false}
                   animate={{ scaleX: progressPct / 100 }}
                   transition={{ type: "spring", stiffness: 120, damping: 20 }}

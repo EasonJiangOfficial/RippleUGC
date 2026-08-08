@@ -115,6 +115,19 @@
     --loud-text: #E6E8EE;                     /* 14.95:1 on loud */
     --loud-muted: #A3AABF;                    /* 7.90:1 on loud */
     --loud-hairline: rgba(230, 232, 238, 0.16);
+    /* READABLE KLEIN ON A DISPLAY SURFACE. --loud is the same fill in both
+       themes ("an instrument screen does not change with the room lights"),
+       so this is too: Day's --link (#002FA7) measures 1.71:1 on it and is
+       invisible there, which makes the lifted Klein the only legal value.
+       Before this token existed the hex was copied into seven files. */
+    --loud-link: #7C96FF;                     /* 6.69:1 on the display fill */
+    /* …and the EDGE that gives an --accent-fill button its shape on that
+       surface. --accent-fill-border cannot be reused: it is `transparent` in
+       Day, while a display surface is a night surface in BOTH themes. The
+       ratio is the border COMPOSITED OVER THE FILL, measured against --loud —
+       the same construction --accent-fill-border documents in the Night
+       block, because it is the same edge doing the same job. */
+    --loud-border: rgba(124, 150, 255, 0.45); /* over the fill, 3.17:1 on --loud */
     --gridline: rgba(47, 41, 31, 0.10);       /* the graticule */
     --scrim: rgba(31, 26, 19, 0.45);
     --accent-fill: #002FA7;                   /* white label 10.69:1 */
@@ -243,6 +256,8 @@
     --loud-text: #E6E8EE;
     --loud-muted: #A3AABF;
     --loud-hairline: rgba(230, 232, 238, 0.16);
+    --loud-link: #7C96FF;                       /* shared with Day */
+    --loud-border: rgba(124, 150, 255, 0.45);   /* shared with Day */
     --gridline: rgba(234, 232, 228, 0.08);
     --scrim: rgba(0, 0, 0, 0.60);
     /* The pigment does not change in the dark. The FILL stays true Klein and

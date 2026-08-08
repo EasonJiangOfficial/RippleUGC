@@ -95,7 +95,7 @@ export function CreatorEditorRoster() {
                         {label}
                       </span>
                       {editor.assignedToYou ? (
-                        // Tag, not a filled pill. Day ok #077453 5.30:1 /
+                        // Tag, not a filled pill. Day ok #077453 5.54:1 /
                         // Night #3FCFA4 10.12:1 — both above 4.5:1.
                         <span className="inline-flex items-center rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase text-[var(--color-success)]">
                           Assigned to you
@@ -108,7 +108,7 @@ export function CreatorEditorRoster() {
                         {editor.pendingEdits} in queue
                       </span>
                       {editor.yourPendingEdits > 0 ? (
-                        // Day warn #8A5A00 5.43:1 / Night #E2C14B 11.34:1.
+                        // Day warn #8A5A00 5.68:1 / Night #E2C14B 11.34:1.
                         <span className="inline-flex items-center gap-1.5 tabular-nums text-[var(--color-warning)]">
                           {editor.yourPendingEdits} yours
                         </span>

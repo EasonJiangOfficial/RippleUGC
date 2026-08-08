@@ -224,7 +224,7 @@ const LAPSE_META: Record<
     note: (r: EditorRequestDto) => string;
   }
 > = {
-  // warn — Day #8A5A00 5.43:1, Night #E2C14B 11.34:1.
+  // warn — Day #8A5A00 5.68:1, Night #E2C14B 11.34:1.
   CLAIM_TIMEOUT: {
     label: "Expired — nobody claimed it",
     text: "text-[var(--color-warning)]",
@@ -233,7 +233,7 @@ const LAPSE_META: Record<
     note: () =>
       "This sat in the pool until its claim window ran out. No editor took it, and the creator was refunded.",
   },
-  // danger — Day #BE123C 5.76:1, Night #F26D7E 6.89:1.
+  // danger — Day #BE123C 6.02:1, Night #F26D7E 6.89:1.
   DELIVERY_TIMEOUT: {
     label: "Dropped — claimed, never delivered",
     text: "text-[var(--color-danger)]",
@@ -680,7 +680,7 @@ function PoolRow({
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <ReferenceLink request={request} />
         {/* A countdown is a figure: mono, tabular. Under four hours it takes
-            the warn token (Day #8A5A00 5.43:1 / Night #E2C14B 11.34:1) — the
+            the warn token (Day #8A5A00 5.68:1 / Night #E2C14B 11.34:1) — the
             colour is the alarm, the shape never changes. */}
         <span
           data-testid="editor-claim-deadline"

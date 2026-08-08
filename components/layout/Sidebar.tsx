@@ -1206,7 +1206,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               // Opaque background, in both themes — a floating menu over the
               // sidebar must not let the page through. V2.1 popovers sit on
               // `raised` in Day and on the ink `elevated` surface in Night
-              // (chalk 11.59:1, lifted Klein 5.19:1), inside a load-bearing
+              // (chalk 11.62:1, lifted Klein 5.19:1), inside a load-bearing
               // 1px border. Depth is that border, never a blur shadow.
               className="absolute bottom-full left-4 mb-2 z-50 min-w-[200px] whitespace-nowrap border border-[var(--border-strong)] bg-[var(--surface)] p-2 dark:bg-[var(--elevated)]"
             >

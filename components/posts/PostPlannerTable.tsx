@@ -3244,7 +3244,7 @@ function Row({
             {post.footageApprovedAt && phase === "FEEDBACK" ? (
               /* Status TAG per spec: 1px current-colour border, 2px radius,
                  transparent fill — never a filled pill. `--color-success` is
-                 5.30:1 in Day / 10.12:1 in Night on their grounds. */
+                 5.54:1 in Day / 10.11:1 in Night on their grounds. */
               <span
                 className="mt-1 inline-flex items-center rounded-sm border border-current px-2 py-0.5 text-micro font-mono uppercase text-[var(--color-success)]"
                 data-testid="footage-approved-tag"

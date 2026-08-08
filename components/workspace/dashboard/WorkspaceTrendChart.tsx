@@ -4,7 +4,7 @@
  * Recharts area chart for workspace dashboard trends (V2.1 · Signal · Grid · Klein).
  * Lazy-loaded from dashboard views via next/dynamic (ssr: false).
  *
- * A trace over a grid: the Klein data-viz anchor (`--chart-1`, themed — 9.80:1
+ * A trace over a grid: the Klein data-viz anchor (`--chart-1`, themed — 10.24:1
  * in Day, 7.26:1 in Night), the graticule's own gridline for chrome, mono
  * numerals on the axes, and a hard-edged tooltip. Callers no longer pass a
  * bespoke hex; `color` stays for the odd chart that needs a second series.
