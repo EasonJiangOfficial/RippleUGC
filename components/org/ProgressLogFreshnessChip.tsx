@@ -29,7 +29,16 @@ export function ProgressLogFreshnessChip({
   if (freshness.kind === "today") {
     return (
       <span className="inline-flex items-center gap-1.5 text-xs text-themed-dim">
-        <span aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+        {/* `ok`, the same token the spec spends on "posted" — the freshness
+            counterpart of the `--color-warning` stale state below, which was
+            already converted. It was a raw `bg-emerald-500`: a frozen hue that
+            cannot flip with the theme, so in Night it stayed the Day green.
+            The dot keeps `rounded-full` to match its immediate neighbour,
+            MemberStatusPill's status dot, which sits on the same row. */}
+        <span
+          aria-hidden
+          className="h-2 w-2 shrink-0 rounded-full bg-[var(--color-success)]"
+        />
         Logged today
       </span>
     );

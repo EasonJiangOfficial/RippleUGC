@@ -115,7 +115,12 @@ const NOT_YET_CONVERTED = [
   "components/leaderboard/CreatorLeaderboard.tsx",
   "components/leaderboard/RankedCreatorRows.tsx",
   "components/notifications/NotificationInbox.tsx",
-  "components/org/ProgressLogFreshnessChip.tsx",
+  // `components/org/ProgressLogFreshnessChip.tsx` CAME OFF this list (2026-08,
+  // the token-cleanup lane). Its only offender was the `bg-emerald-500`
+  // "Logged today" dot, and the file's OTHER state was already on
+  // `--color-warning`, so half of one four-line component was converted and
+  // half was not. It is `--color-success` now — the spec's `ok`, which the
+  // palette tables spend on "posted / paid". The ratchet only shrinks.
   "components/posts/PostCard.tsx",
   "components/posts/ReviewOutcomePanel.tsx",
   "components/posts/ScheduledPostsPagination.tsx",

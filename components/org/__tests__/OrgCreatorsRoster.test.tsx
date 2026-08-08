@@ -1004,14 +1004,47 @@ const LINK_TOKEN = "--link";
 
 describe("OrgCreatorsRoster · the money accent is not a link accent", () => {
   it("the money token really is on the money affordance (the guard is not vacuous)", () => {
-    const { container } = renderRoster();
+    /* REPLACED, not deleted (2026-08, the token-cleanup lane). This used to
+       assert that EVERY element carrying `--color-success` sits inside the
+       Total Paid line. That was only ever true because the default fixture
+       renders no `latestEntry`: `--color-success` is the spec's `ok` token and
+       the spec spends it on "posted / paid", so the freshness chip's "Logged
+       today" dot is a second, legitimate carrier — it was a raw
+       `bg-emerald-500` when the old assertion was written, which is exactly
+       the frozen hue the palette ratchet exists to remove.
+
+       So the fixture below now DOES render a today-entry, and the rule is
+       stated as what it always meant: money marks are not INTERACTIVE. The
+       defect this describe-block exists for was a creator-name link with a
+       money-coloured hover — "hovering a name read as a money affordance" —
+       which is about anchors and buttons, not about every span on the card. */
+    const today = new Date().toISOString().slice(0, 10);
+    const { container } = renderRoster({
+      creators: sample().map((c) => ({
+        ...c,
+        latestEntry: {
+          authorRole: "MEMBER" as const,
+          entryDate: `${today}T00:00:00.000Z`,
+          bodyPreview: "Posted a reel",
+        },
+      })),
+    });
+    // The chip really is on screen, so the widened fixture is not a no-op.
+    expect(screen.getAllByText("Logged today").length).toBeGreaterThan(0);
+
     const moneyMarked = Array.from(
       container.querySelectorAll<HTMLElement>("*"),
     ).filter((el) => el.getAttribute("class")?.includes(MONEY_TOKEN));
     expect(moneyMarked.length).toBeGreaterThan(0);
-    // …and every one of them sits inside the Total Paid line, not elsewhere.
+
+    // Non-vacuous: at least one carrier IS the Total Paid figure.
+    expect(
+      moneyMarked.some((el) => /paid/i.test(el.closest("p")?.textContent ?? "")),
+    ).toBe(true);
+
+    // …and not one of them is something you can click.
     for (const el of moneyMarked) {
-      expect(el.closest("p")?.textContent ?? "").toMatch(/paid/i);
+      expect(el.closest("a, button")).toBeNull();
     }
   });
 
