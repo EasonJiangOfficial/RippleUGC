@@ -35,6 +35,9 @@ import {
 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+// PURE (no Prisma, no server-only imports) — safe in a client bundle. The ONE
+// place credits meet dollars: owner 2026-08-08, "One credit is $1 USD".
+import { formatCredits } from "@/lib/credits/cash-value";
 import { AdminToggle } from "./AdminPrimitives";
 
 interface EditorRow {
@@ -485,7 +488,16 @@ function EditorEarningsSection() {
                       <div className="text-xs text-themed-dim">{row.editor.email}</div>
                     </td>
                     <td className="py-2.5 pr-4 text-themed-muted">
-                      ${(row.amountCents / 100).toFixed(2)} {row.currency}
+                      <div>
+                        ${(row.amountCents / 100).toFixed(2)} {row.currency}
+                      </div>
+                      {/* The owner states editor pay in CREDITS ("3.5 credits
+                          per vid"), and 1 credit = $1, so show both — an admin
+                          reconciling a payout against the spec should not have
+                          to do the conversion in their head. */}
+                      <div className="text-xs text-themed-dim">
+                        {formatCredits(row.amountCents)} credits
+                      </div>
                     </td>
                     <td className="py-2.5 pr-4 text-themed-muted">
                       {new Date(row.createdAt).toLocaleDateString()}

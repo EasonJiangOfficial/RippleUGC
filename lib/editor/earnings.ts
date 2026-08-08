@@ -17,6 +17,15 @@
  *   - NO touch of `PAYMENT_MODE`. Q13 is explicit that editor payouts must not
  *     become the reason someone flips it.
  *
+ * ═══ ⛔ "WITHDRAWN AS MONEY" IS A DIFFERENT LANE, AND IT IS NOT THIS ONE ════
+ * Owner, 2026-08-08: *"Editor should get credits and then the credits can be
+ * withdrawn as money. One credit is $1 USD."* The SECOND sentence lands here —
+ * it is what makes `EDITOR_PAY_RATE_CENTS_V3 = 350` a derived number instead of
+ * a guess. The FIRST describes a WITHDRAWAL, which is money movement, and this
+ * module still records and stops. Nothing below withdraws, and the accrual path
+ * gained no money capability from that sentence. A withdrawal would go through
+ * the flag-gated rail in lib/editor/payout.ts, in its own reviewed unit.
+ *
  * `EDITOR_PAYOUTS_ENABLED` below is the flag, and it is a hard-coded `false`
  * rather than an env read ON PURPOSE: an env-driven flag can be turned on by
  * configuration in an environment nobody reviewed, whereas this one cannot
@@ -45,6 +54,12 @@
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+// Both PURE (no Prisma, no Next) — the worker-safety of this module is intact.
+// Imported from the leaf modules rather than the `@/lib/credits` barrel, the
+// same way lib/credits/packs.ts reads the rate table, so the accrual path does
+// not drag the whole credit engine in behind it.
+import { CREDIT_CENTS, formatCredits } from "@/lib/credits/cash-value";
+import { priceCredits } from "@/lib/credits/rates";
 
 type PrismaOrTx = typeof prisma | Prisma.TransactionClient;
 
@@ -78,7 +93,7 @@ export const EDITOR_EARNING_STATUS_RECORDED = "RECORDED" as const;
  * Which rate table priced an accrual, so a past accrual stays explainable after
  * a rate change. Same versioning discipline as `CREDIT_RATE_VERSION`.
  */
-export const EDITOR_PAY_RATE_VERSION = 2;
+export const EDITOR_PAY_RATE_VERSION = 3;
 
 /**
  * ⚠️ SUPERSEDED BY V2 — RETAINED, NOT DELETED, AND NOT EDITABLE.
@@ -92,8 +107,19 @@ export const EDITOR_PAY_RATE_VERSION = 2;
 export const EDITOR_PAY_RATE_CENTS_V1 = 1500;
 
 /**
- * THE CURRENT RATE — $2.00 per delivered edit. One line, one number; changing
- * the rate is changing this constant and nothing else.
+ * ⚠️ SUPERSEDED BY V3 (owner, 2026-08-08) — RETAINED, NOT DELETED, NOT EDITABLE.
+ *
+ * $2.00/job was a DECIDED DEFAULT chosen while the dollar value of a credit was
+ * explicitly unknown ("the actual rate is still underdetermined — it depends on
+ * the dollar value of a credit", Q16). The owner has since SET that value — "One
+ * credit is $1 USD" — so the rate is now DERIVED rather than guessed. See
+ * `EDITOR_PAY_RATE_CENTS_V3` below.
+ *
+ * Every v2 row in the database was priced at THIS number and must keep
+ * reporting $2.00 forever; correcting a rate ADDS a version. The reasoning below
+ * is preserved verbatim because it is the record of why $15 fell and what the
+ * constraint was at the time — all of it still holds, v3 simply has a real
+ * number to plug into it.
  *
  * ═══ WHY $15 COULD NOT STAND (spec Q16's own arithmetic) ═══════════════════
  * Q16: "Lower editor pay to fit 4 credits" and "Editor pay must be set low
@@ -132,6 +158,77 @@ export const EDITOR_PAY_RATE_CENTS_V1 = 1500;
 export const EDITOR_PAY_RATE_CENTS_V2 = 200;
 
 /**
+ * THE CURRENT RATE — **3.5 credits = $3.50 per delivered edit**, in whole cents.
+ *
+ * ═══ THE OWNER'S TWO SENTENCES, AND WHAT THEY DECIDE ═══════════════════════
+ * 2026-08-08, verbatim:
+ *   1. *"look at the credit system, it should cost 4 credits to edit and ripple
+ *      takes a .50 credit cut."*
+ *   2. *"when the user pays it should just give 3.5 credits per vid it doesnt
+ *      have to send .5 credits to the platform I dont think right?"*
+ *   3. *"Editor should get credits and then the credits can be withdrawn as
+ *      money. One credit is $1 USD."*
+ *
+ * Together those fix every number in the edit economy:
+ *
+ *     creator is charged   4    credits = $4.00   (unchanged — rates.ts V1)
+ *     editor accrues       3.5  credits = $3.50   ← THIS CONSTANT
+ *     Ripple retains       0.5  credits = $0.50   (the DIFFERENCE, see below)
+ *
+ * ═══ ⛔ THE 0.50 IS NOT A TRANSFER, AND MUST NEVER BECOME ONE ══════════════
+ * Sentence 2 is an explicit instruction: nothing is SENT to a platform account.
+ * Ripple keeps its half-credit by NOT PAYING IT OUT. So there is deliberately:
+ *   - NO platform CreditAccount, and no house account of any kind;
+ *   - NO second CreditLedgerEntry, no "platform cut" row, no `rippleCut` field;
+ *   - NO second rate on the debit side.
+ * The creator's ledger sees ONE integer debit of 4 credits, exactly as it always
+ * has. `rippleRetainedCentsPerEdit()` below computes the margin as a
+ * SUBTRACTION when a human wants to see it, and writes nothing anywhere. A
+ * credit that goes nowhere must not be recorded as if it went somewhere.
+ *
+ * ═══ WHY THIS NEEDS NO FRACTIONAL-CREDIT TYPE ══════════════════════════════
+ * 3.5 credits is the only fractional quantity in the design, and at $1/credit it
+ * is EXACTLY 350 cents. A cent already IS a credit's subunit (1/100), so the
+ * existing `Int` cents column expresses it precisely: no fixed-point type, no
+ * rounding rule, no remainder to allocate, no float. The rate table's
+ * integer-only contract ("always a positive integer") is untouched, because the
+ * fraction never appears as a RATE — the creator is still charged 4 whole
+ * credits.
+ *
+ * If a future rate is NOT expressible in whole cents, the rule is stated once,
+ * here: round the EDITOR's share DOWN to a whole cent and let **Ripple absorb
+ * the remainder**, because Ripple's take is defined as whatever is left after
+ * the editor is credited. Never "whoever". No such rate exists today and nothing
+ * in this module divides.
+ *
+ * ═══ 350 IS A FROZEN LITERAL, NOT `creditsToCents(3.5)` ════════════════════
+ * It must NOT be computed from `priceCredits("EDIT")` or from `CREDIT_CENTS` at
+ * runtime. A published rate that recomputes itself silently re-prices every
+ * historical accrual the day a new rate table or a new credit value lands —
+ * which is the single failure this whole versioning scheme exists to prevent.
+ * The derivation is pinned in a TEST instead (lib/editor/__tests__/pay-rate.
+ * test.ts), so changing the edit price or the credit's cash value turns that
+ * test RED and forces a deliberate v4 rather than mutating history.
+ *
+ * ═══ ⚠️ WHAT THIS DOES *NOT* SETTLE — THE MARGIN IS STILL UNVERIFIED ═══════
+ * Q16's constraint is `rate < (plan price ÷ max edits per month)`. With a credit
+ * worth $1:
+ *     PRO  = 100 credits/mo = $100 face value =  25 edits × $3.50 = $87.50
+ *     MAX  = 500 credits/mo = $500 face value = 125 edits × $3.50 = $437.50
+ * i.e. the editing margin is 12.5% OF THE CREDITS SPENT ON EDITING — but only if
+ * a credit is actually SOLD for $1. Plan prices and credit-pack prices live in
+ * Stripe (see lib/credits/packs.ts, which deliberately stores price IDs and not
+ * amounts), so NOTHING IN THIS REPO CAN VERIFY IT. If PRO sells for less than
+ * $100/month, credits go out below face value and this margin is illusory.
+ * Flagged for the owner; see docs/plans/ripple-v2-spec-decisions.md.
+ *
+ * ⚠️ The Q16 claim-rate risk still stands, but the dial moved the RIGHT way:
+ * $3.50 is 75% more than the $2.00 default it replaces, so a rate too low to
+ * attract Ripple's 2 editors is now less likely, not more.
+ */
+export const EDITOR_PAY_RATE_CENTS_V3 = 350;
+
+/**
  * Price one delivered job, in whole cents.
  *
  * Every historical version stays answerable forever: an accrual recorded under
@@ -144,8 +241,53 @@ export function editorPayCents(
 ): number {
   if (version === 1) return EDITOR_PAY_RATE_CENTS_V1;
   if (version === 2) return EDITOR_PAY_RATE_CENTS_V2;
+  if (version === 3) return EDITOR_PAY_RATE_CENTS_V3;
   // Fails CLOSED: an unknown version is never silently free.
   throw new Error(`editorPayCents: unknown EDITOR_PAY_RATE_VERSION ${version}`);
+}
+
+/**
+ * The same accrual expressed in CREDITS, as a display string: `"3.50"`.
+ *
+ * The owner talks in credits ("3.5 credits per vid"), the ledger and the payout
+ * rail talk in cents, and `CREDIT_CENTS` is the single named bridge. This
+ * formats through it with integer arithmetic so a UI never has to divide by 100
+ * itself and never has to know the exchange rate.
+ */
+export function editorPayCreditsLabel(
+  version: number = EDITOR_PAY_RATE_VERSION,
+): string {
+  return formatCredits(editorPayCents(version));
+}
+
+/**
+ * ⛔ RIPPLE'S RETAINED MARGIN ON ONE EDIT — **DERIVED, NEVER STORED, NEVER MOVED.**
+ *
+ * Owner, 2026-08-08: *"it doesnt have to send .5 credits to the platform"*. So
+ * this is a SUBTRACTION performed on demand for a human or an admin report:
+ *
+ *     what the creator paid  −  what the editor accrued
+ *
+ * and it is the ONLY definition of the cut in the codebase. It writes nothing,
+ * posts nothing, and has no account behind it. Ripple retains the difference by
+ * never paying it out — there is no third party to this transaction.
+ *
+ * ⚠️ BOTH VERSIONS MUST BE PASSED TO REPRODUCE A HISTORICAL MARGIN. The charge
+ * side is versioned by `CreditLedgerEntry.rateVersion` and the pay side by
+ * `EditorEarning.rateVersion`; they move independently, so a margin computed
+ * from today's defaults is today's margin, not the one that applied to a row
+ * accrued last year. Pass the row's OWN stamps.
+ *
+ * Can be NEGATIVE if a future pay rate is ever set above the charge — that is a
+ * loss, and it is returned honestly rather than clamped to 0, because a silently
+ * floored margin is how an unprofitable rate hides.
+ */
+export function rippleRetainedCentsPerEdit(
+  payRateVersion: number = EDITOR_PAY_RATE_VERSION,
+  creditRateVersion?: number,
+): number {
+  const chargedCredits = priceCredits("EDIT", 1, creditRateVersion);
+  return chargedCredits * CREDIT_CENTS - editorPayCents(payRateVersion);
 }
 
 /**
@@ -223,14 +365,24 @@ export async function recordEditorEarningInTx(
 export async function getEditorEarningsSummary(
   editorUserId: string,
   client: PrismaOrTx = prisma,
-): Promise<{ totalCents: number; jobCount: number; paidOut: false }> {
+): Promise<{
+  totalCents: number;
+  /** The SAME total in credits, formatted: 350 cents -> "3.50". */
+  totalCredits: string;
+  jobCount: number;
+  paidOut: false;
+}> {
   const agg = await client.editorEarning.aggregate({
     where: { editorUserId },
     _sum: { amountCents: true },
     _count: { _all: true },
   });
+  const totalCents = agg._sum.amountCents ?? 0;
   return {
-    totalCents: agg._sum.amountCents ?? 0,
+    totalCents,
+    // Not a second stored figure — the same cents through the one named
+    // conversion, because the owner (and the editor) think in credits.
+    totalCredits: formatCredits(totalCents),
     jobCount: agg._count._all,
     // Always false in this unit — nothing has been or can be paid.
     paidOut: false,

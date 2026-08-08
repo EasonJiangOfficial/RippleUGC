@@ -1,0 +1,115 @@
+/**
+ * lib/credits/__tests__/cash-value.test.ts
+ *
+ * WHAT A CREDIT IS WORTH (lib/credits/cash-value.ts).
+ *
+ * Owner, verbatim (2026-08-08): *"Editor should get credits and then the credits
+ * can be withdrawn as money. One credit is $1 USD."*
+ *
+ * This is the first cash value a credit has ever had in this repo — Q16 said
+ * outright that it was unspecified, and lib/credits/packs.ts deliberately stores
+ * Stripe price IDs instead of amounts so no second source of truth could exist.
+ * So the point of this file is not "100 is a nice number": it is that the
+ * conversion exists in exactly ONE place, that it is integer-exact, and that it
+ * never leaks a float into a money figure.
+ */
+import { describe, it, expect } from "vitest";
+import { CREDIT_CENTS, creditsToCents, formatCredits } from "@/lib/credits/cash-value";
+import { InvalidCreditEntryError } from "@/lib/credits/errors";
+import { CREDIT_PACKS } from "@/lib/credits/packs";
+import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
+import { priceCredits } from "@/lib/credits/rates";
+
+describe("the owner's number", () => {
+  it("1 credit = $1.00 USD = 100 cents", () => {
+    expect(CREDIT_CENTS).toBe(100);
+  });
+
+  it("converts WHOLE credits exactly", () => {
+    expect(creditsToCents(1)).toBe(100);
+    expect(creditsToCents(4)).toBe(400);
+    expect(creditsToCents(0)).toBe(0);
+    expect(creditsToCents(500)).toBe(50_000);
+  });
+
+  it("REFUSES a fractional credit rather than laundering a float through it", () => {
+    // A caller holding 3.5 already has a float. The fix is to declare the figure
+    // in cents (350), which is exact — not to convert it here.
+    expect(() => creditsToCents(3.5)).toThrow(InvalidCreditEntryError);
+    expect(() => creditsToCents(0.5)).toThrow(InvalidCreditEntryError);
+    expect(() => creditsToCents(Number.NaN)).toThrow(InvalidCreditEntryError);
+    expect(() => creditsToCents(Number.POSITIVE_INFINITY)).toThrow(InvalidCreditEntryError);
+  });
+});
+
+describe("formatting is INTEGER arithmetic, never a float divide", () => {
+  it("renders the figures this design actually uses", () => {
+    expect(formatCredits(350)).toBe("3.50"); // the editor's share
+    expect(formatCredits(50)).toBe("0.50"); // Ripple's retained margin
+    expect(formatCredits(400)).toBe("4.00"); // what the creator paid
+    expect(formatCredits(0)).toBe("0.00");
+  });
+
+  it("pads the fraction rather than truncating it", () => {
+    expect(formatCredits(105)).toBe("1.05");
+    expect(formatCredits(100)).toBe("1.00");
+    expect(formatCredits(1)).toBe("0.01");
+    expect(formatCredits(9)).toBe("0.09");
+  });
+
+  it("renders a negative honestly (a margin CAN be negative)", () => {
+    expect(formatCredits(-50)).toBe("-0.50");
+    expect(formatCredits(-1100)).toBe("-11.00");
+  });
+
+  it("is exact at the top of the safe-integer range, where `x / 100` is not", () => {
+    // The whole point of the modulo-subtraction form: the quotient is computed
+    // from an EXACT multiple of 100, so no intermediate rounding can occur.
+    const big = 9_007_199_254_740_900; // a multiple of 100, still a safe integer
+    expect(formatCredits(big)).toBe("90071992547409.00");
+    expect(formatCredits(big + 7)).toBe("90071992547409.07");
+  });
+
+  it("refuses a fractional cent instead of rounding it silently", () => {
+    expect(() => formatCredits(3.5)).toThrow(InvalidCreditEntryError);
+    expect(() => formatCredits(Number.NaN)).toThrow(InvalidCreditEntryError);
+  });
+
+  it("round-trips whole credits through both helpers", () => {
+    for (const credits of [0, 1, 4, 7, 100, 500, 750]) {
+      expect(formatCredits(creditsToCents(credits))).toBe(`${credits}.00`);
+    }
+  });
+});
+
+describe("what a $1 credit IMPLIES elsewhere — the half of this pair that lives in Stripe", () => {
+  /**
+   * ⚠️ FINDING, ENCODED RATHER THAN LEFT IN PROSE. A credit's cash value is only
+   * meaningful if credits are SOLD at that value. Every price in this product
+   * lives in Stripe behind an env-var price id, by deliberate design
+   * (lib/credits/packs.ts: "the money lives in Stripe, and a dollar figure
+   * duplicated here would be a second source of truth"). So this repo can state
+   * the face value and CANNOT check the sale price. These tests pin the implied
+   * numbers so the discrepancy is visible to the next person instead of being
+   * rediscovered.
+   */
+  it("implies pack prices of $100 / $300 / $750 — NOT verifiable from this repo", () => {
+    const implied = CREDIT_PACKS.map((p) => creditsToCents(p.credits) / 100);
+    expect(implied).toEqual([100, 300, 750]);
+    // And there is genuinely no amount stored next to them to compare against —
+    // only a price-id env var name. That absence is the design, not an omission.
+    for (const pack of CREDIT_PACKS) {
+      expect(pack).not.toHaveProperty("priceCents");
+      expect(pack.priceEnvVar).toMatch(/^STRIPE_/);
+    }
+  });
+
+  it("implies $100 (PRO) and $500 (MAX) of credit face value per month", () => {
+    expect(creditsToCents(MONTHLY_CREDIT_ALLOTMENT.PRO)).toBe(10_000);
+    expect(creditsToCents(MONTHLY_CREDIT_ALLOTMENT.MAX)).toBe(50_000);
+  });
+
+  it("prices one edit at $4.00 of face value to the creator", () => {
+    expect(creditsToCents(priceCredits("EDIT", 1))).toBe(400);
+  });
+});

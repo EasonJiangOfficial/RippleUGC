@@ -80,6 +80,15 @@ export function estimateCredits(videos: number, edited: number): UsageEstimate {
  * source of truth that silently goes stale after a price change. A pack whose
  * env var is unset is NOT sellable in this runtime and the page says so instead
  * of opening a checkout that 503s.
+ *
+ * ⚠️ A CREDIT NOW HAS A CASH VALUE, AND THESE PACKS IMPLY PRICES.
+ * Owner, 2026-08-08: "One credit is $1 USD" (`CREDIT_CENTS`,
+ * lib/credits/cash-value.ts). At that value these packs must sell for **$100 /
+ * $300 / $750**. That is NOT asserted here and CANNOT be: the amounts live in
+ * Stripe, which is the whole point of the paragraph above. Selling a pack below
+ * its face value silently erases the 12.5% editing margin the editor pay rate
+ * was derived from (lib/editor/earnings.ts, EDITOR_PAY_RATE_CENTS_V3). Flagged
+ * for the owner in docs/plans/ripple-v2-spec-decisions.md, Q16.
  */
 export interface CreditPack {
   /** Stable token. The topup route maps it to a price from a CLOSED table. */

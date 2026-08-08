@@ -540,6 +540,88 @@ moment Q5/Q7 pricing lands.
 times out and auto-refunds (Q14) and the feature quietly does nothing. Claim rate is the
 leading indicator to watch, not editor headcount.
 
+### DECIDED (owner, 2026-08-08) — 3.5 credits/edit, and **1 credit = $1 USD**
+
+Three owner sentences, verbatim, in the order they arrived:
+
+1. *"look at the credit system, it should cost 4 credits to edit and ripple takes a .50
+   credit cut."*
+2. *"when the user pays it should just give 3.5 credits per vid it doesnt have to send .5
+   credits to the platform I dont think right?"*
+3. *"Editor should get credits and then the credits can be withdrawn as money. **One
+   credit is $1 USD**."*
+
+Together these close the open question the 2026-07-31 entry above could not: the dollar
+value of a credit. The whole edit economy is now fixed:
+
+| | credits | cents | where |
+|---|---|---|---|
+| creator is charged | 4 | 400 | `RATE_TABLE_V1.rates.EDIT` — **unchanged** |
+| editor accrues | 3.5 | 350 | `EDITOR_PAY_RATE_CENTS_V3` |
+| Ripple retains | 0.5 | 50 | nowhere — it is the DIFFERENCE |
+
+**The 0.50 is IMPLICIT MARGIN, not a transfer.** Sentence 2 is explicit that nothing is
+sent to a platform account, so there is no house `CreditAccount`, no platform ledger
+entry, no `rippleCut` column and no second rate on the debit side. The creator's ledger
+still shows exactly one integer `DEBIT` of 4 credits.
+`rippleRetainedCentsPerEdit(payVersion, rateVersion)` computes the margin as a
+subtraction when a human asks, and writes nothing.
+
+**No fractional-credit type was needed, and the ledger's integer contract is intact.** At
+100 cents per credit, 3.5 credits is exactly 350 cents, and a cent already *is* a
+credit's subunit. So `EditorEarning.amountCents` (an `Int`) expresses every figure in the
+design exactly: no fixed-point type, no rounding rule, no remainder to allocate, no
+float, **no migration**. `lib/credits/rates.ts` keeps its "always a positive integer"
+contract because the fraction never becomes a rate.
+
+*Rounding rule, stated once for the future:* if a rate is ever not expressible in whole
+cents, round the **editor's** share DOWN to a whole cent and let **Ripple absorb the
+remainder** — Ripple's take is defined as what is left after the editor is credited.
+Never "whoever". No such rate exists today and nothing in the module divides.
+
+**Versioning.** `EDITOR_PAY_RATE_VERSION = 3`. v1 ($15.00) and v2 ($2.00) are retained
+and untouched, so every historical accrual still reports what it was worth when it was
+earned — pinned through the live accrual path, not just the pure function
+(`lib/editor/__tests__/editor-credit-economics.test.ts`). `EDITOR_PAY_RATE_CENTS_V3` is a
+frozen literal `350`, **not** `creditsToCents(3.5)`: a published rate that recomputed
+itself would silently re-price history the day a new rate table lands. The derivation
+(4 × 100 − 50 = 350) is pinned in `lib/editor/__tests__/pay-rate.test.ts` instead, so
+changing the edit price or the credit's cash value turns that test red and forces a
+deliberate v4.
+
+`CREDIT_CENTS = 100` lives in **`lib/credits/cash-value.ts`** — the one named
+credits↔money bridge. It is deliberately NOT versioned: nothing stamps it (unlike
+`CreditLedgerEntry.rateVersion` / `EditorEarning.rateVersion`), and every figure derived
+from it is frozen into a versioned pay constant at the point of derivation.
+
+#### ⚠️ OPEN — the other half of "$1 a credit" lives in Stripe and cannot be checked here
+A credit is only worth $1 if credits are **sold** at $1. Every price in this product is a
+Stripe price id behind an env var, by deliberate design (`lib/credits/packs.ts`: "the
+money lives in Stripe, and a dollar figure duplicated here would be a second source of
+truth"). So the code can state face value and cannot verify sale price:
+
+- credit packs of 100 / 300 / 750 credits imply **$100 / $300 / $750**;
+- PRO's 100-credit and MAX's 500-credit monthly allotments (Q7) imply **$100 / $500 of
+  face value per month**;
+- worst-case editor cost at $3.50/job is **$87.50** (PRO, 25 edits) and **$437.50** (MAX,
+  125 edits), i.e. a 12.5% margin *on credits spent on editing*.
+
+**If PRO sells for less than $100/month, credits go out below face value and that margin
+is illusory.** Needs the owner to confirm plan and pack pricing against $1/credit. The
+arithmetic is encoded in `pay-rate.test.ts` so it re-opens on any allotment or edit-price
+change rather than rotting in prose.
+
+#### ⛔ NOT BUILT — "withdrawn as money"
+Sentence 3's first half describes a **withdrawal**, which is money movement.
+`lib/editor/earnings.ts` remains "RECORDED, NEVER PAID" (Q13) and gained no money
+capability. A withdrawal is its own reviewed lane: it would run through the existing
+flag-gated rail (`lib/editor/payout.ts` + `EDITOR_PAYOUT_ENABLED`, currently the
+admin-triggered `/api/admin/editor-earnings` POST), and what is missing is an
+editor-initiated request, a stored payout destination (deliberately absent today — the
+W-9 / 1099 question in Q13 is unresolved), a minimum-withdrawal threshold, and a
+balance/withdrawn split on `EditorEarning` (its `status` CHECK constraint currently
+bounds it to RECORDED/PAID/FAILED).
+
 ---
 
 ## ⚠️ Build constraints discovered during the scheduling refactor (`919b2eff`)

@@ -51,6 +51,11 @@
  * debits. Anything hooked into it debits nothing.
  */
 
+// ─── WHAT A CREDIT IS WORTH IN MONEY (owner, 2026-08-08: 1 credit = $1 USD) ─
+// The ONE place credits meet dollars. Read lib/credits/cash-value.ts before
+// deriving a cash figure from a plan price, a pack price, or an editor rate.
+export { CREDIT_CENTS, creditsToCents, formatCredits } from "./cash-value";
+
 // ─── Pricing ───────────────────────────────────────────────────────────────
 export {
   BILLABLE_ACTIONS,

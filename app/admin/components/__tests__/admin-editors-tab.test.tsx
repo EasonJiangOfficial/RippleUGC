@@ -218,6 +218,24 @@ describe("AdminEditorsTab — editor earnings payout wiring", () => {
     expect(screen.getByText(/currently OFF/i)).toBeTruthy();
   });
 
+  /**
+   * THE ENTRY POINT for the 2026-08-08 credit economics. `EDITOR_PAY_RATE_CENTS_V3
+   * = 350` is stated by the owner in CREDITS ("3.5 credits per vid"), and this
+   * table is the only surface in the app where an editor accrual is ever shown.
+   * Rendering cents alone would leave an admin converting in their head against
+   * a spec written in credits. Both units, one row.
+   */
+  it("renders an accrual in DOLLARS and in CREDITS (1 credit = $1)", async () => {
+    stubFetch({
+      listEditors: () => [],
+      listEarnings: () => [makeEarning({ amountCents: 350 })],
+    });
+    render(<AdminEditorsTab />);
+
+    expect(await screen.findByText("$3.50 USD")).toBeTruthy();
+    expect(screen.getByText("3.50 credits")).toBeTruthy();
+  });
+
   it("shows the flag as ON when the route reports it enabled", async () => {
     stubFetch({ listEditors: () => [], listEarnings: () => [makeEarning()], payoutsEnabled: true });
     render(<AdminEditorsTab />);
