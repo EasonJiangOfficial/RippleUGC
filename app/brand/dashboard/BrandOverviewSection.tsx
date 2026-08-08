@@ -11,11 +11,16 @@
  *     Heading ("Overview") · [All time · Day · Week · Month · Cycle ▾ · Custom]
  *     → Videos · Views · Audience · Payouts tiles, each with per-platform
  *       IG/TT/YT (and, when non-zero, FB) chips under the number.
- *   COMMUNITY (`variant="community"`, MONEY-FREE):
+ *   COMMUNITY (`variant="community"`):
  *     Heading · [All time · Day · Week · Month · Custom] — NO Cycle tab (a
  *     pay-cycle window is a money construct)
- *     → Members · Videos · Views · Audience tiles — NO Payouts tile. Data
- *       comes from `GET /api/community/overview` (member-scoped, no pay keys).
+ *     → Members · Videos · Views · Audience · Payouts tiles. Data comes from
+ *       `GET /api/community/overview` (member-scoped). That route is
+ *       `requireCommunityLeader`-gated and DOES carry a leader-only `payouts`
+ *       rollup (total earned by the members) — money never reaches the
+ *       member-facing lens, but the leader dashboard shows the SAME Payouts
+ *       tile the brand does, with the SAME missing-data behavior ($0, never a
+ *       vanished tile — see TILE_COUNT).
  *
  * Data comes from `GET /api/brand/overview` (brand-scoped server-side) on the
  * brand variant. No CPM tile by owner decision — CPM lives inside the payout
@@ -67,6 +72,29 @@ import { SECONDARY_BUTTON } from "./card-chrome";
 
 /** Which org lens the band renders — picks endpoint, tabs and tiles. */
 export type OverviewVariant = "brand" | "community";
+
+/**
+ * How many tiles each lens renders — the SINGLE source of truth the loading
+ * skeleton count AND the xl column count both derive from.
+ *
+ * Every tile is rendered UNCONDITIONALLY for its variant (a missing optional
+ * payload key degrades to a zero value, it never drops the tile): brand =
+ * Videos · Views · Audience · Payouts; community = Members · Videos · Views ·
+ * Audience · Payouts. Keeping the three numbers tied together is what stops
+ * the band from drawing N skeletons and then settling into N-1 tiles inside an
+ * N-column grid (the empty trailing column bug).
+ */
+const TILE_COUNT: Readonly<Record<OverviewVariant, number>> = {
+  brand: 4,
+  community: 5,
+};
+
+/** Tailwind xl column class per lens — must stay in lockstep with
+ *  {@link TILE_COUNT} (the literals are static so Tailwind can see them). */
+const GRID_COLS: Readonly<Record<OverviewVariant, string>> = {
+  brand: "xl:grid-cols-4",
+  community: "xl:grid-cols-5",
+};
 
 /**
  * Internal payload shape covering BOTH lenses: the brand response carries
@@ -414,7 +442,7 @@ function OverviewTile({
   children,
 }: OverviewTileProps) {
   return (
-    <div className="chart-card flex flex-col p-5">
+    <div data-testid="overview-tile" className="chart-card flex flex-col p-5">
       <div className="flex items-start justify-between gap-3">
         <span className="font-mono text-micro uppercase text-themed-muted">
           {label}
@@ -456,9 +484,11 @@ interface BrandOverviewSectionProps {
   /**
    * Org lens. `"brand"` (default — existing behavior, byte-identical) fetches
    * `/api/brand/overview` and renders Videos · Views · Audience · Payouts with
-   * the Cycle ▾ tab. `"community"` fetches the MONEY-FREE
-   * `/api/community/overview` and renders Members · Videos · Views · Audience
-   * with no Cycle tab and no Payouts tile.
+   * the Cycle ▾ tab. `"community"` fetches the leader-gated
+   * `/api/community/overview` and renders Members · Videos · Views · Audience ·
+   * Payouts with no Cycle tab (a pay CYCLE is a money construct the community
+   * lens never offers — the leader-only payouts TOTAL still renders, exactly
+   * like the brand's).
    */
   variant?: OverviewVariant;
   /** Emits the active, complete period whenever this component fires a fetch. */
@@ -633,16 +663,19 @@ export function BrandOverviewSection({
         <div
           aria-busy="true"
           aria-label="Loading overview"
-          className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${
-            isCommunity ? "xl:grid-cols-5" : "xl:grid-cols-4"
-          }`}
+          className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${GRID_COLS[variant]}`}
         >
-          {/* One placeholder per real tile: brand = 4 (Videos·Views·Audience·
-              Payouts), community = 5 (Members·Videos·Views·Audience·Payouts).
-              STATIC, like ui/StatCard's — the shimmer is an infinite loop and
-              motion is an event, never an ambience. */}
-          {Array.from({ length: isCommunity ? 5 : 4 }).map((_, i) => (
-            <div key={i} className="chart-card h-[172px] p-5">
+          {/* One placeholder per real tile — count and columns BOTH derive
+              from TILE_COUNT/GRID_COLS, so the settled band can never come
+              back a tile short of the boxes the skeleton drew. STATIC, like
+              ui/StatCard's — the shimmer is an infinite loop and motion is an
+              event, never an ambience. */}
+          {Array.from({ length: TILE_COUNT[variant] }).map((_, i) => (
+            <div
+              key={i}
+              data-testid="overview-skeleton"
+              className="chart-card h-[172px] p-5"
+            >
               <div className="h-3 w-16 bg-[var(--surface-secondary)]" />
               <div className="mt-4 h-7 w-24 bg-[var(--surface-secondary)]" />
               <div className="mt-4 h-4 w-32 bg-[var(--surface-secondary)]" />
@@ -653,13 +686,13 @@ export function BrandOverviewSection({
         <div
           aria-busy={isLoading || awaitingInput}
           className={`grid grid-cols-1 gap-4 transition-opacity sm:grid-cols-2 ${
-            isCommunity ? "xl:grid-cols-5" : "xl:grid-cols-4"
+            GRID_COLS[variant]
           } ${isLoading || awaitingInput ? "opacity-60" : ""}`}
         >
           {/* COMMUNITY-only lead tile: the roster headline (a point-in-time
               snapshot — membership isn't range-filtered here, so no delta).
-              It takes the slot the money-free variant frees by dropping
-              Payouts, keeping the band a clean 4-up. */}
+              It is the 5th tile the community lens adds on top of the brand's
+              four (hence TILE_COUNT.community === 5). */}
           {isCommunity && (
             <OverviewTile
               label="Members"
@@ -708,54 +741,37 @@ export function BrandOverviewSection({
             <PlatformChips split={data.audience.byPlatform} />
           </OverviewTile>
 
-          {/* Payouts — BRAND only. Money never crosses to the community
-              variant (hard rule); its payload doesn't even carry the key. */}
-          {!isCommunity && (
-            <OverviewTile
-              label="Payouts"
-              value={fmtCurrency(data.payouts?.total ?? 0)}
-              icon={Wallet}
-              accent={ACCENT.earnings}
-              delta={null}
-              caption="paid + pending in range"
-            >
-              {/* Payments are per-creator, not per-platform — the split here is
-                  settlement state instead of platform chips. Status is
-                  typographic: the tag variant in the status colour, no fill. */}
-              <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                <span className={cn(SETTLEMENT_TAG, "text-[var(--color-success)]")}>
-                  Paid {fmtCurrency(data.payouts?.paid ?? 0)}
-                </span>
-                <span className={cn(SETTLEMENT_TAG, "text-[var(--color-warning)]")}>
-                  Pending {fmtCurrency(data.payouts?.pending ?? 0)}
-                </span>
-              </div>
-            </OverviewTile>
-          )}
-
-          {/* Payouts — COMMUNITY leader-only: total $ paid to ALL members
-              (owner-requested). Money stays off the member-facing path; this
-              route is leader-gated and the payload only carries `payouts` here. */}
-          {isCommunity && data.payouts && (
-            <OverviewTile
-              label="Payouts"
-              value={fmtCurrency(data.payouts.total)}
-              icon={Wallet}
-              accent={ACCENT.earnings}
-              delta={null}
-              caption="total earned by members"
-            >
-              <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                <span className={cn(SETTLEMENT_TAG, "text-[var(--color-success)]")}>
-                  Paid {fmtCurrency(data.payouts.paid)}
-                </span>
-                <span className={cn(SETTLEMENT_TAG, "text-[var(--color-warning)]")}>
-                  Pending {fmtCurrency(data.payouts.pending)}
-                </span>
-              </div>
-            </OverviewTile>
-          )}
-
+          {/* Payouts — ONE tile for BOTH lenses (it used to be two forks that
+              behaved differently on a payload with no `payouts`: brand showed
+              $0, community DROPPED the tile and left a hole in the 5-column
+              grid the skeleton had already filled). Both now render the zero
+              tile: the number is genuinely $0 (nothing paid / nothing earned),
+              and a stable tile count is what keeps the band from re-flowing
+              between the skeleton and the settled state.
+              Community: leader-only — that route is requireCommunityLeader-
+              gated and the member-facing lens never renders this section. */}
+          <OverviewTile
+            label="Payouts"
+            value={fmtCurrency(data.payouts?.total ?? 0)}
+            icon={Wallet}
+            accent={ACCENT.earnings}
+            delta={null}
+            caption={
+              isCommunity ? "total earned by members" : "paid + pending in range"
+            }
+          >
+            {/* Payments are per-creator, not per-platform — the split here is
+                settlement state instead of platform chips. Status is
+                typographic: the tag variant in the status colour, no fill. */}
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              <span className={cn(SETTLEMENT_TAG, "text-[var(--color-success)]")}>
+                Paid {fmtCurrency(data.payouts?.paid ?? 0)}
+              </span>
+              <span className={cn(SETTLEMENT_TAG, "text-[var(--color-warning)]")}>
+                Pending {fmtCurrency(data.payouts?.pending ?? 0)}
+              </span>
+            </div>
+          </OverviewTile>
         </div>
       )}
     </section>

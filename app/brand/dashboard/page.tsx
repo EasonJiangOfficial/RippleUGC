@@ -211,6 +211,40 @@ export default function BrandDashboardPage() {
     }
   }, [isSyncing, toast, fetchData, window]);
 
+  // Start a read-only "View as" session from the leaderboard — the SAME
+  // affordance the community dashboard's leaderboard has always had, and the
+  // same starter the brand creators page uses (POST sets the signed httpOnly
+  // rc_impersonate cookie server-side, then we soft-navigate into the creator
+  // dashboard; middleware enforces read-only regardless).
+  const [viewingAs, setViewingAs] = useState<string | null>(null);
+  const viewAs = useCallback(
+    async (creatorId: string) => {
+      // One session at a time — a second click while one is being minted is a
+      // no-op (mirrors the community dashboard's guard).
+      if (viewingAs !== null) return;
+      setViewingAs(creatorId);
+      try {
+        const res = await fetch(`/api/brand/impersonate/${creatorId}`, {
+          method: "POST",
+        });
+        if (!res.ok) {
+          const body = await res
+            .json()
+            .catch(() => ({ error: "Could not start view-as session" }));
+          throw new Error(body.error ?? `HTTP ${res.status}`);
+        }
+        const body: { redirect?: string } = await res.json();
+        router.push(body.redirect ?? "/dashboard");
+      } catch (err: unknown) {
+        toast.error(
+          err instanceof Error ? err.message : "Could not start view-as session",
+        );
+        setViewingAs(null);
+      }
+    },
+    [router, toast, viewingAs],
+  );
+
   // Top-Videos control fetcher — drives the Content band's range tabs + "Show
   // more" pagination off the focused `/api/brand/top-videos` endpoint (NOT a full
   // dashboard refetch). Brand-scoped server-side; throws on a non-2xx so the
@@ -419,8 +453,10 @@ export default function BrandDashboardPage() {
           all-creators medal rows, with the Most Views / Most Videos toggle
           (client-side re-sort over the FULL roster payload). It starts from
           the baked all-time payload for first paint, then refetches from the
-          windowed endpoint keyed by the Overview selector. Cards/rows open the
-          creator's detail page. */}
+          windowed endpoint keyed by the Overview selector.
+          Affordances are IDENTICAL to the community dashboard's leaderboard:
+          the card/row opens the creator's detail page, and the explicit
+          per-card/row "View as" starts a read-only session. */}
       <WindowedCreatorLeaderboard
         key={`leaderboard-${refreshNonce}`}
         initialEntries={data.leaderboard}
@@ -428,6 +464,7 @@ export default function BrandDashboardPage() {
         period={period}
         showAllCreatorsView
         onSelect={(creatorId) => router.push(`/brand/creators/${creatorId}`)}
+        onViewAs={viewAs}
       />
 
       {/* Top Videos + Top Creators — side by side >=lg, stacked on mobile

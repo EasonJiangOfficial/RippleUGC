@@ -13,10 +13,13 @@
  *  - The Top-Videos fetcher targets /api/community/top-videos and the
  *    Latest-Posts fetcher targets /api/community/latest-posts (community
  *    scope — never the brand endpoints).
- *  - A leaderboard row/card select STARTS a read-only View-as session
- *    (POST /api/community/impersonate/[id] → router.push(redirect)) — ported
- *    from the pre-redesign suite; the leaderboard is now the ONLY view-as
- *    entry point (the Members table is gone).
+ *  - A leaderboard row/card SELECT opens the member's detail page
+ *    (/community/creators/[id]) and its explicit "View as" action STARTS the
+ *    read-only session (POST /api/community/impersonate/[id] →
+ *    router.push(redirect)). INVERTED from the old pin (select === view-as):
+ *    the leaderboard is still the only view-as entry point here, but it is no
+ *    longer the ONLY thing a click can do — brand and community leaders get
+ *    the SAME two affordances on the SAME shared leaderboard.
  *  - The leader payload's per-member earnings flow through to the
  *    leaderboard entries (owner: money on the coach dashboard).
  *
@@ -67,9 +70,11 @@ vi.mock("@/components/leaderboard/WindowedCreatorLeaderboard", () => ({
   WindowedCreatorLeaderboard: ({
     initialEntries,
     onSelect,
+    onViewAs,
   }: {
     initialEntries: { creatorId: string; totalEarnings?: number }[];
     onSelect?: (creatorId: string) => void;
+    onViewAs?: (creatorId: string) => void;
   }) => {
     const entries = initialEntries;
     return React.createElement(
@@ -93,6 +98,18 @@ vi.mock("@/components/leaderboard/WindowedCreatorLeaderboard", () => ({
           onClick: () => onSelect?.(entries[1]?.creatorId ?? ""),
         },
         "select-second-row",
+      ),
+      // The SECONDARY affordance the page must also wire (the real component
+      // renders one of these per card/row; its own suite covers the markup).
+      React.createElement(
+        "button",
+        {
+          type: "button",
+          "data-testid": "lb-view-as",
+          disabled: !onViewAs,
+          onClick: () => onViewAs?.(entries[1]?.creatorId ?? ""),
+        },
+        "view-as-second-row",
       ),
     );
   },
@@ -329,8 +346,31 @@ describe("CommunityDashboardPage — Members section removal", () => {
   });
 });
 
-describe("CommunityDashboardPage — leaderboard view-as (the ONLY entry point)", () => {
-  it("a leaderboard select STARTS a read-only View-as session (POST + redirect)", async () => {
+describe("CommunityDashboardPage — leaderboard affordances (brand parity)", () => {
+  it("a leaderboard SELECT opens the member's detail page — it no longer starts a session", async () => {
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL) => ({
+      ok: true,
+      json: async () => payload(),
+      text: async () => JSON.stringify(payload()),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<CommunityDashboardPage />);
+    await waitFor(() =>
+      expect(screen.getByText("Creator Catalyst")).toBeTruthy(),
+    );
+
+    fireEvent.click(screen.getByTestId("lb-select")); // creator-b (rank 2)
+
+    expect(push).toHaveBeenCalledWith("/community/creators/creator-b");
+    expect(
+      fetchMock.mock.calls.filter((c) =>
+        String(c[0]).includes("/api/community/impersonate/"),
+      ),
+    ).toHaveLength(0);
+  });
+
+  it("the explicit View-as action STARTS a read-only session (POST + redirect)", async () => {
     const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       if (String(url).includes("/api/community/impersonate/")) {
         expect(init?.method).toBe("POST");
@@ -353,7 +393,11 @@ describe("CommunityDashboardPage — leaderboard view-as (the ONLY entry point)"
       expect(screen.getByText("Creator Catalyst")).toBeTruthy(),
     );
 
-    fireEvent.click(screen.getByTestId("lb-select")); // creator-b (rank 2)
+    // The page must actually pass `onViewAs` — the stub disables its button
+    // when the prop is missing, so a dropped wiring fails here.
+    const viewAsButton = screen.getByTestId("lb-view-as");
+    expect(viewAsButton).toBeEnabled();
+    fireEvent.click(viewAsButton); // creator-b (rank 2)
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(

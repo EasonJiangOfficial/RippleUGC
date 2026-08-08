@@ -1,12 +1,28 @@
 /**
  * GET /api/community/[communityId]/members-view
  *
- * CREATOR-FACING community leaderboard. `[communityId]` is the COMMUNITY org id
- * directly (a `User` with `orgType === "COMMUNITY"`). Returns the ranked
- * leaderboard of the viewer's PEERS — every member's views, de-duped video
- * count, avg views, posting cadence, engagement rate, follower count, the
- * platforms they post to, and their individual videos — with the viewer's own
- * row flagged (`isViewer`) and their rank surfaced.
+ * CREATOR-FACING community view. `[communityId]` is the COMMUNITY org id
+ * directly (a `User` with `orgType === "COMMUNITY"`). Returns:
+ *  - `roster` — the community's members, IDENTITY ONLY (creatorId · name ·
+ *    image · isViewer), name-sorted, with the viewer's entry flagged.
+ *  - `viewerStats` + `viewerRank` — the viewer's OWN metrics and standing.
+ *  - community-WIDE totals + a money-free, peer-free `dashboard` bundle.
+ *
+ * PEER-ANALYTICS PRIVACY (owner, 2026-08-08: "on student view can you remove
+ * them being able to see the other members analytics?"). This route used to
+ * return a ranked LEADERBOARD carrying every peer's views, de-duped video count,
+ * avg views, posting cadence, engagement rate, follower count, platforms and
+ * individual videos. It no longer does — and the fix is at the SERVER, not in
+ * the client: the ranked pass still runs (it is what produces `viewerRank` and
+ * the community-wide totals), but peers are PROJECTED down to
+ * {@link MemberRosterEntry} before serialization, so no peer metric ever
+ * reaches the browser to be un-hidden with devtools. The roster is sorted by
+ * NAME, not by views, so the ORDER leaks nothing either.
+ *
+ * The members LIST itself was kept: the ask was to remove the analytics, not
+ * the roster. Leaders are untouched — this route is member-facing only; the
+ * leader lenses (app/api/community/dashboard, .../creators) still show member
+ * analytics as before.
  *
  * MEMBER-GUARDED (security-critical):
  *  - the caller is resolved from the SESSION (`requireSession().userId`) — we
@@ -15,12 +31,14 @@
  *    creatorId=sessionUserId)` member of THIS community, else 403. A creator
  *    cannot view a community they don't belong to even by guessing the id.
  *
- * It ALSO returns a MONEY-FREE dashboard bundle (`dashboard`) — the rich
- * community visuals a creator may see (hero KPIs · reach/cadence/growth trends ·
- * roster health · top content), built by {@link buildMemberDashboard}. That
- * builder mirrors the leader dashboard's NON-MONEY sections and OMITS every
- * earnings/spend lane (no Earnings KPI, no earnings trend band, no Campaigns
- * band); `?window=30d|90d` widens the trend series only.
+ * It ALSO returns a MONEY-FREE, PEER-FREE dashboard bundle (`dashboard`) — the
+ * COMMUNITY-WIDE visuals a creator may see (hero KPIs · reach/cadence/growth
+ * trends · platform mix · view distribution), built by
+ * {@link buildMemberDashboard}. That builder mirrors the leader dashboard's
+ * NON-MONEY sections and OMITS every earnings/spend lane (no Earnings KPI, no
+ * earnings trend band, no Campaigns band) AND every per-peer band (no
+ * creators-health rows, no top-videos grid — both name other members);
+ * `?window=30d|90d` widens the trend series only.
  *
  * Money is NEVER included — the member-view shapes carry no earnings field by
  * design and no Payment/Decimal/pay-snapshot is read on this path (the route
@@ -44,7 +62,46 @@ import { buildMemberDashboard } from "@/lib/community/member-view/dashboard";
 import { parseBrandThemeColors } from "@/lib/brand-theme";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import type { DashboardWindow } from "@/lib/community/dashboard-types";
-import type { MemberViewResponse } from "@/lib/community/member-view/types";
+import type {
+  MemberLeaderboardRow,
+  MemberRosterEntry,
+  MemberViewResponse,
+} from "@/lib/community/member-view/types";
+
+/**
+ * PEER PROJECTION (the privacy boundary — owner, 2026-08-08).
+ *
+ * Narrows a fully-computed member row down to the four IDENTITY fields a peer
+ * may see. Written as an explicit allowlist, NOT `delete`/rest-spread, so a new
+ * metric added to `MemberLeaderboardRow` later cannot ride along into the member
+ * payload: it simply is not copied. Sorted by name by the caller, so the ORDER
+ * carries no performance signal either.
+ */
+function toRosterEntry(row: MemberLeaderboardRow): MemberRosterEntry {
+  return {
+    creatorId: row.creatorId,
+    name: row.name,
+    image: row.image,
+    isViewer: row.isViewer,
+  };
+}
+
+/**
+ * The community roster a member may see: every member as identity only, sorted
+ * by display name (unnamed members last, then by id for a stable order) —
+ * deliberately NOT by views, which would re-expose the ranking the peer metrics
+ * were removed for.
+ */
+function buildRoster(rows: readonly MemberLeaderboardRow[]): MemberRosterEntry[] {
+  return rows.map(toRosterEntry).sort((a, b) => {
+    const an = a.name?.trim() ?? "";
+    const bn = b.name?.trim() ?? "";
+    if (!an && bn) return 1;
+    if (an && !bn) return -1;
+    const byName = an.localeCompare(bn);
+    return byName !== 0 ? byName : a.creatorId.localeCompare(b.creatorId);
+  });
+}
 
 interface RouteContext {
   params: Promise<{ communityId: string }>;
@@ -179,24 +236,33 @@ export async function GET(
       totalVideos: 0,
       totalViews: 0,
       viewerRank: null,
-      leaderboard: [],
+      roster: [],
+      viewerStats: null,
       dashboard: null,
     };
     return NextResponse.json(empty);
   }
 
-  const leaderboard = await aggregateMemberLeaderboard(memberIds, userId);
+  // The ranked pass still runs SERVER-SIDE — it is what yields the viewer's own
+  // rank, the viewer's own stats row, and the community-wide totals. What
+  // changed is what gets SERIALIZED: peers are projected to identity-only
+  // roster entries below and their metrics never leave this process.
+  const rankedRows = await aggregateMemberLeaderboard(memberIds, userId);
 
-  const viewerRank = leaderboard.find((r) => r.isViewer)?.rank ?? null;
+  const viewerRow = rankedRows.find((r) => r.isViewer) ?? null;
+  const viewerRank = viewerRow?.rank ?? null;
 
   // OWNER VISIBILITY GATE (defense-in-depth, primary): when the org owner has
   // hidden community-wide analytics (showMemberCommunityAnalytics=false),
   // WITHHOLD the community-WIDE surfaces at the SERVER so the data never reaches
-  // the browser — not merely hidden CSS. We DROP the peer leaderboard rows
-  // (`leaderboard: []`), skip the heavy dashboard builder entirely
+  // the browser — not merely hidden CSS. We DROP the roster (`roster: []`) and
+  // the viewer's own stats card, skip the heavy dashboard builder entirely
   // (`dashboard: null`), and zero the community-wide totals. The member's OWN
   // standing is preserved: `viewerRank` + `totalMembers` still surface "You're
-  // #N of M". Absent/true → full analytics (default, current behavior).
+  // #N of M". Absent/true → full (peer-free) analytics — the default.
+  //
+  // Orthogonal to the peer-analytics rule below: this flag is the OWNER's
+  // control over COMMUNITY-WIDE surfaces. Peer METRICS are withheld either way.
   if (community.showMemberCommunityAnalytics === false) {
     const hidden: MemberViewResponse = {
       communityName,
@@ -206,19 +272,20 @@ export async function GET(
       totalVideos: 0,
       totalViews: 0,
       viewerRank,
-      leaderboard: [],
+      roster: [],
+      viewerStats: null,
       dashboard: null,
       communityAnalyticsHidden: true,
     };
     return NextResponse.json(hidden);
   }
 
-  // Money-free dashboard bundle scoped to THIS community's members. The
-  // leaderboard rows already carry every member's identity (name + image), so
-  // the dashboard's health/content label maps need no extra `User` query. This
-  // builder NEVER computes or serializes money (see
-  // `lib/community/member-view/dashboard.ts`).
-  const identities = leaderboard.map((r) => ({
+  // Money-free, peer-free dashboard bundle scoped to THIS community's members.
+  // The ranked rows already carry every member's identity (name + image), so the
+  // dashboard's content label map needs no extra `User` query. This builder
+  // NEVER computes or serializes money, and no longer emits the per-peer bands
+  // (see `lib/community/member-view/dashboard.ts`).
+  const identities = rankedRows.map((r) => ({
     creatorId: r.creatorId,
     name: r.name,
     image: r.image,
@@ -230,8 +297,11 @@ export async function GET(
     window,
   );
 
-  const totalVideos = leaderboard.reduce((sum, r) => sum + r.videoCount, 0);
-  const totalViews = leaderboard.reduce((sum, r) => sum + r.totalViews, 0);
+  // Community-WIDE totals (not per-peer): summed from the ranked rows here, on
+  // the server, precisely so the per-member numbers they are summed from don't
+  // have to be shipped for the client to add up.
+  const totalVideos = rankedRows.reduce((sum, r) => sum + r.videoCount, 0);
+  const totalViews = rankedRows.reduce((sum, r) => sum + r.totalViews, 0);
 
   const response: MemberViewResponse = {
     communityName,
@@ -241,7 +311,11 @@ export async function GET(
     totalVideos,
     totalViews,
     viewerRank,
-    leaderboard,
+    // Identity-only projection — the ONE place peers cross the wire.
+    roster: buildRoster(rankedRows),
+    // The viewer's OWN row keeps its full metrics ("other members' analytics"
+    // was the ask). Exactly one row can be flagged `isViewer`.
+    viewerStats: viewerRow,
     dashboard,
     communityAnalyticsHidden: false,
   };

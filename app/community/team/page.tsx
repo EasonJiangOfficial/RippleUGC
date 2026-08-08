@@ -3,8 +3,10 @@
 /**
  * Community team page — the UNIFIED leadership-team surface.
  *
- * - CommunityLeadersCard: invite staff (Manager / Editor / VA via the role
- *   selector), manage roles, and the shareable invite-link panel.
+ * - OrgTeamCard (components/org/OrgTeamCard, orgKind="community"): invite staff
+ *   (Manager / Editor / Head editor / VA), manage roles, remove seats, and the
+ *   shareable invite-link panel. The SAME component the brand team page
+ *   renders — this used to be CommunityLeadersCard, one half of a fork.
  * - EditorManager / VaManager: fold in the editor↔student and VA↔creator
  *   ASSIGNMENT management that previously lived on the separate
  *   /community/team/editors and /community/team/va pages (now redirects). The
@@ -13,12 +15,12 @@
  *   org kinds.
  *
  * CREATOR invites live on the community **Creators** tab
- * (components/community/CommunityInviteCard), not here.
+ * (components/org/OrgInviteCreatorsCard), not here.
  *
  * See docs/plans/community-routing.md (LANE team).
  */
 import { PageHeader } from "@/components/ui/PageHeader";
-import { CommunityLeadersCard } from "@/components/community/CommunityLeadersCard";
+import { OrgTeamCard } from "@/components/org/OrgTeamCard";
 import { EditorManager } from "@/components/editor/EditorManager";
 import { VaManager } from "@/components/va/VaManager";
 
@@ -34,7 +36,7 @@ export default function CommunityTeamPage() {
         description="Manage the leadership team that runs your community, and assign editors and VAs to your creators. To invite creators, head to the Creators tab."
       />
 
-      <CommunityLeadersCard />
+      <OrgTeamCard orgKind="community" />
 
       <div className="border-t border-[var(--hairline)] pt-6">
         <EditorManager inviteEndpoint="/api/community/team" hideInvite />

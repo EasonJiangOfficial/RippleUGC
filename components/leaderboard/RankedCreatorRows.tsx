@@ -5,9 +5,12 @@
  * unified leaderboard's "All creators" view (brand + community dashboards) and
  * the windowed full list on /community/leaderboard.
  *
- * Each row: rank chip · avatar · name · per-platform @handles · right-aligned
- * primary metric (per the active Most Views / Most Videos sort) with the other
- * metric quiet beneath. Rank #1 carries the gold "top" chip; #2/#3 (and the
+ * Each row: rank chip · name · per-platform @handles · right-aligned primary
+ * metric (per the active Most Views / Most Videos sort) with the other metric
+ * quiet beneath. Identity is TEXT ONLY — there is deliberately NO avatar image
+ * and no initial circle between the chip and the name (owner: "remove the
+ * visuals for the user names"); `entry.image` is carried by the payload and
+ * rendered by nobody here. Rank #1 carries the gold "top" chip; #2/#3 (and the
  * rest) are neutral numbered chips. Long lists collapse to `pageSize` rows
  * (~15) with a "Show more" expander — purely client-side, the caller already
  * holds the full roster.
@@ -18,13 +21,17 @@
  * never re-sorts (and never mutates its inputs).
  *
  * Clickable rows are real <button>s (keyboard + AT for free) and delegate to
- * `onSelect(creatorId)` — the caller owns the per-surface behavior (brand →
- * creator detail page; community → "View as" session). Money- and email-free
- * by type.
+ * `onSelect(creatorId)` — the PRIMARY, non-destructive action, which on every
+ * surface opens the creator/member DETAIL page. `onViewAs` adds the SECONDARY
+ * explicit "View as" control as a SIBLING button (never nested inside the row
+ * button — that would be invalid HTML), so brand and community leaders get the
+ * SAME two affordances instead of one side getting navigation and the other
+ * getting impersonation. Money- and email-free by type.
  */
 import { useState } from "react";
 import {
   AccountHandle,
+  ViewAsButton,
   fmtCompact,
   fmtMoney,
   type CreatorLeaderboardEntry,
@@ -39,8 +46,15 @@ interface RankedCreatorRowsProps {
   entries: ReadonlyArray<CreatorLeaderboardEntry>;
   /** Which metric leads the right-hand column. Defaults to views. */
   metric?: LeaderboardMetric;
-  /** Optional click handler per row (e.g. "View as" / detail page). */
+  /** PRIMARY row click — the creator/member detail page on every surface. */
   onSelect?: (creatorId: string) => void;
+  /**
+   * SECONDARY per-row "View as" action (read-only impersonation). Optional and
+   * backwards-compatible: surfaces that don't pass it render exactly the rows
+   * they always did. Both leader dashboards DO pass it — the affordance is not
+   * side-specific.
+   */
+  onViewAs?: (creatorId: string) => void;
   /** Collapse depth for long lists. Defaults to {@link RANKED_ROWS_PAGE_SIZE}. */
   pageSize?: number;
 }
@@ -67,7 +81,7 @@ function rankBadgeClass(rank: number): string {
   return "border-themed bg-[var(--surface)] text-themed-muted";
 }
 
-/** One ranked row's body (chip · avatar · identity · metrics). */
+/** One ranked row's body (chip · identity · metrics — no avatar). */
 function RowBody({
   entry,
   rank,
@@ -93,21 +107,8 @@ function RowBody({
         {rank}
       </span>
 
-      {/* Avatar — image, or an initial fallback. */}
-      {entry.image ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={entry.image}
-          alt={entry.name ?? "Creator"}
-          className="h-8 w-8 shrink-0 rounded-full object-cover"
-        />
-      ) : (
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full surface-secondary text-xs font-bold text-themed-muted">
-          {(entry.name ?? "?")[0]?.toUpperCase()}
-        </span>
-      )}
-
-      {/* Identity: name + per-platform @handles. */}
+      {/* Identity: name + per-platform @handles (no avatar — the chip is
+          followed directly by the text). */}
       <span className="min-w-0 flex-1 text-left">
         <span className="block truncate text-sm font-semibold text-themed">
           {entry.name ?? "Unknown Creator"}
@@ -160,6 +161,7 @@ export function RankedCreatorRows({
   entries,
   metric = "views",
   onSelect,
+  onViewAs,
   pageSize = RANKED_ROWS_PAGE_SIZE,
 }: RankedCreatorRowsProps) {
   const rosterKey = rosterKeyOf(entries);
@@ -194,14 +196,19 @@ export function RankedCreatorRows({
   const visible = entries.slice(0, boundedVisibleCount);
   const remaining = entries.length - visible.length;
 
+  // `min-w-0` lets the row shrink beside the optional View-as sibling (a flex
+  // item's default min-width:auto would otherwise refuse to give up space and
+  // push the control off the card).
   const rowClass =
-    "flex w-full items-center gap-3 rounded-xl px-2 py-2 transition-colors";
+    "flex w-full min-w-0 items-center gap-3 rounded-xl px-2 py-2 transition-colors";
 
   return (
     <>
       <ol className="space-y-1.5">
         {visible.map((entry, i) => (
-          <li key={entry.creatorId}>
+          // The row button and the "View as" button are SIBLINGS (a button
+          // inside a button is invalid HTML and swallows the inner click).
+          <li key={entry.creatorId} className="flex items-center gap-1">
             {onSelect ? (
               <button
                 type="button"
@@ -216,6 +223,9 @@ export function RankedCreatorRows({
               <div data-testid="lb-row" data-rank={i + 1} className={rowClass}>
                 <RowBody entry={entry} rank={i + 1} metric={metric} />
               </div>
+            )}
+            {onViewAs && (
+              <ViewAsButton entry={entry} onViewAs={onViewAs} withLabel />
             )}
           </li>
         ))}

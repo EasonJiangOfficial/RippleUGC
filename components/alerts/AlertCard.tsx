@@ -161,7 +161,7 @@ export function AlertCard({
           href:
             variant === "brand"
               ? `/brand/creators/${alert.creatorId}`
-              : "/community/creators",
+              : `/community/creators/${alert.creatorId}`,
           label: "View Creator →",
           unknownName: "Unknown creator",
           ariaKind: "creator",

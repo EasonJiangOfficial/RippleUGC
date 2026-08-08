@@ -148,12 +148,14 @@ describe("CreatorProgramNav · community programs", () => {
     expect(
       screen.getByRole("link", { name: /opportunities/i }).getAttribute("href"),
     ).toBe("/community-view/community-1?tab=opportunities");
-    expect(screen.getByRole("link", { name: /to-dos/i }).getAttribute("href")).toBe(
-      "/community-view/community-1?tab=todos",
-    );
-    expect(
-      screen.getByRole("link", { name: /weekly goals/i }).getAttribute("href"),
-    ).toBe("/community-view/community-1?tab=weekly-goals");
+    // To-Dos + Weekly Goals are withheld by the TEMPORARY owner hide
+    // (2026-08-08, lib/community/hidden-tabs.ts) — the same one switch the
+    // member tab bar reads, so the sidebar must not deep-link at tabs that no
+    // longer exist. These two assertions were INVERTED, not deleted; see
+    // components/community/__tests__/temporarily-hidden-tabs.test.tsx for the
+    // switch-off direction.
+    expect(screen.queryByRole("link", { name: /to-dos/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /weekly goals/i })).toBeNull();
   });
 
   it("omits the Roadmap tab when the org's roadmapEnabled master toggle is off", async () => {

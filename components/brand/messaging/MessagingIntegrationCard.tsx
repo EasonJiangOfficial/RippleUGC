@@ -1,8 +1,13 @@
 "use client";
 
 /**
- * MessagingIntegrationCard — one messaging platform (Discord or Slack) in brand
- * settings (Auto Feedback).
+ * MessagingIntegrationCard — one messaging platform (Discord or Slack) inside
+ * the shared Messaging Integrations section (MessagingSettingsCard).
+ *
+ * Rendered on BOTH org lenses. `lens` swaps the one-line purpose blurb only —
+ * see PURPOSE_BY_LENS — because a COMMUNITY org has no held-post/approval
+ * queue. WHICH platforms a lens gets is decided by the caller from
+ * MESSAGING_PLATFORMS_BY_LENS, not here.
  *
  * Not connected → a "Connect <platform>" button that starts the OAuth flow
  * (GET /api/oauth/discord | /api/oauth/slack — built in parallel; we link to the
@@ -33,12 +38,32 @@ import {
   type ChannelMapping,
   type ChannelsResponse,
   type MessagingCreator,
+  type MessagingLens,
   type MessagingPlatform,
 } from "@/lib/approval/messaging-types";
 
 interface MessagingIntegrationCardProps {
   readonly platform: MessagingPlatform;
+  /**
+   * Which org lens is rendering this card. COPY ONLY — it does not change the
+   * chrome, the controls, or the endpoints. Defaults to the brand wording.
+   */
+  readonly lens?: MessagingLens;
 }
+
+/**
+ * The one-line "what this connection is for" blurb under the platform name.
+ *
+ * A COMMUNITY org is metrics-only: it has no Post Approval card
+ * (components/settings/CommunitySettingsSections) and no held-post queue at
+ * all, so the brand's "Send held posts … for Approve / Reject" would name a
+ * feature the reader does not have.
+ */
+const PURPOSE_BY_LENS: Record<MessagingLens, (label: string) => string> = {
+  brand: (label) => `Send held posts to ${label} for Approve / Reject.`,
+  community: (label) =>
+    `Send each member their daily digest and alerts in ${label}.`,
+};
 
 const META: Record<
   MessagingPlatform,
@@ -61,6 +86,7 @@ const SECTION_LABEL = "mb-3 font-mono text-micro uppercase text-themed-muted";
 
 export function MessagingIntegrationCard({
   platform,
+  lens = "brand",
 }: MessagingIntegrationCardProps) {
   const meta = META[platform];
   const Icon = meta.icon;
@@ -171,7 +197,7 @@ export function MessagingIntegrationCard({
               {meta.label}
             </h3>
             <p className="text-body-sm text-themed-dim">
-              Send held posts to {meta.label} for Approve / Reject.
+              {PURPOSE_BY_LENS[lens](meta.label)}
             </p>
           </div>
         </div>

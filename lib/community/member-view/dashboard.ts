@@ -9,11 +9,24 @@
  * earnings (hero Earnings KPI, the earnings trend band, the per-campaign/brand
  * spend, and per-member `totalEarnings`).
  *
+ * HOW NO PEER'S ANALYTICS CAN LEAK (owner, 2026-08-08 — "remove them being able
+ * to see the other members analytics"):
+ *  1. The creators-health band (per-member engagement / momentum / avg-views,
+ *     each row NAMED) is not built at all — `aggregateCreatorsHealth` is no
+ *     longer imported, so those queries never even run.
+ *  2. The top-videos grid is dropped from the content band: every card carries
+ *     `creatorId`/`creatorName` + that post's views. The surviving keys are
+ *     copied EXPLICITLY (an allowlist, not a spread), so a future
+ *     identity-bearing field on `ContentData` cannot flow through by accident.
+ *  3. `MemberDashboardData` has no field for either — the same "nothing to fill"
+ *     type-level boundary the money rule uses.
+ * A member's OWN metrics are unaffected: they travel on
+ * `MemberViewResponse.viewerStats`, built by the route from the ranked pass.
+ *
  * HOW NO MONEY CAN LEAK (defense in depth):
  *  1. It calls ONLY money-free aggregators:
  *       - `aggregateMemberHeroKpis` / `aggregateMemberTrends` — money-free
  *         variants that select NO pay column and never run the pay calc.
- *       - `aggregateCreatorsHealth` — already 100% money-free (no pay reads).
  *       - `aggregateContent` — already 100% money-free (views/likes/comments only).
  *  2. It NEVER calls `buildOrgDashboard`, `aggregateHeroKpis`/`aggregateTrends`
  *     (the leader variants that compute earnings), `aggregateMemberEarnings`,
@@ -32,15 +45,17 @@
  * See docs/plans/community-feature.md.
  */
 import type { DashboardWindow } from "@/lib/community/dashboard-types";
-import type { MemberDashboardData } from "@/lib/community/member-view/dashboard-types";
+import type {
+  MemberContentData,
+  MemberDashboardData,
+} from "@/lib/community/member-view/dashboard-types";
 import {
   aggregateMemberTrends,
   aggregateMemberHeroKpis,
 } from "@/lib/community/dashboard/trends";
-import { aggregateCreatorsHealth } from "@/lib/community/dashboard/creators-health";
 import { aggregateContent } from "@/lib/community/dashboard/content";
 
-/** Member identity passed in so the health/content label maps need no re-query. */
+/** Member identity passed in so the content label map needs no re-query. */
 export interface MemberDashboardIdentity {
   creatorId: string;
   name: string | null;
@@ -48,13 +63,15 @@ export interface MemberDashboardIdentity {
 }
 
 /**
- * Build the money-free community dashboard bundle for the member view.
+ * Build the money-free, peer-free community dashboard bundle for the member view.
  *
  * @param communityId the community org id (drives the new-members series + the
  *                    membership-count hero KPI; ALSO the `BrandMembership.brandId`).
  * @param memberIds   every member's creatorId (resolved by the caller).
- * @param identities  member identities (name + image) so every member renders in
- *                    the roster-health + content visuals even with zero content.
+ * @param identities  member identities (name + image). Kept on the signature
+ *                    because `aggregateContent` still labels its internal
+ *                    top-videos pass with them — that pass's OUTPUT is dropped
+ *                    below and never reaches a member.
  * @param window      trend-series window (30d default / 90d) — widens the trend
  *                    charts only; hero deltas stay fixed at 30d-vs-prior-30d.
  *
@@ -71,10 +88,9 @@ export async function buildMemberDashboard(
 ): Promise<MemberDashboardData> {
   const ids = [...memberIds];
 
-  const [hero, trends, creators, content] = await Promise.all([
+  const [hero, trends, fullContent] = await Promise.all([
     aggregateMemberHeroKpis(ids, communityId),
     aggregateMemberTrends(ids, window, communityId),
-    aggregateCreatorsHealth(ids, identities, 30),
     aggregateContent(
       ids,
       identities.map((m) => ({ creatorId: m.creatorId, name: m.name })),
@@ -82,5 +98,17 @@ export async function buildMemberDashboard(
     ),
   ]);
 
-  return { window, hero, trends, creators, content };
+  // EXPLICIT allowlist, never a spread: `aggregateContent` also computes the
+  // top-videos grid (each card names the member who posted it), which a member
+  // may not see. Copying the identity-free keys one by one means a future
+  // per-creator addition to `ContentData` has to be added HERE to reach a
+  // member — it cannot ride along silently.
+  const content: MemberContentData = {
+    platformViews: fullContent.platformViews,
+    platformVideos: fullContent.platformVideos,
+    totalVideosDeduped: fullContent.totalVideosDeduped,
+    viewDistribution: fullContent.viewDistribution,
+  };
+
+  return { window, hero, trends, content };
 }

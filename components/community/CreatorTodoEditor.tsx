@@ -1,16 +1,22 @@
 "use client";
 
 /**
- * Leader-facing PERSONAL to-do editor for one member, on the community
- * creator-detail page. The leader assigns to-dos with an optional start→due date
- * range; the member checks them off on their own dashboard. Backed by
- * /api/community/creators/[id]/todos(+/[todoId]). Always rendered (the leader
- * needs an empty state to add the first to-do).
+ * Leader-facing PERSONAL to-do editor for one member, on BOTH leader
+ * creator-detail pages (community + brand). The leader assigns to-dos with an
+ * optional start→due date range; the member checks them off on their own
+ * dashboard. Backed by `${apiPrefix}/[id]/todos(+/[todoId])`. Always rendered
+ * (the leader needs an empty state to add the first to-do).
+ *
+ * `readOnly` (read-only "View as") drops EVERY mutation control — the add
+ * composer and the per-row edit/delete affordances — because the impersonation
+ * middleware 403s every non-GET /api/* while that cookie is present. Same rule
+ * and prop name as ProgressLogTimeline / CreatorTracker on the same pages.
  */
 import { useEffect, useState } from "react";
 import { ListChecks, Plus, Trash2, Pencil, CheckCircle2, Circle, AlertCircle, X } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { DateField, todayLocalISODate } from "@/components/ui/DateField";
+import type { MemberOpsApiPrefix } from "@/components/community/member-ops-api";
 
 type Status = "done" | "overdue" | "due" | "upcoming";
 interface Todo {
@@ -45,10 +51,15 @@ const inputCls = "glass-input w-full px-3 py-2 text-body-sm";
 
 export function CreatorTodoEditor({
   memberId,
+  apiPrefix,
+  /** Read-only "View as": render the list WITHOUT any mutation control. */
+  readOnly = false,
   /** When true (tab pane): skip GlassCard shell + title header. */
   embedded = false,
 }: {
   memberId: string;
+  apiPrefix: MemberOpsApiPrefix;
+  readOnly?: boolean;
   embedded?: boolean;
 }) {
   const [todos, setTodos] = useState<Todo[] | null>(null);
@@ -63,18 +74,18 @@ export function CreatorTodoEditor({
   const [dueDate, setDueDate] = useState(() => todayLocalISODate());
 
   async function reload() {
-    const res = await fetch(`/api/community/creators/${memberId}/todos`);
+    const res = await fetch(`${apiPrefix}/${memberId}/todos`);
     if (res.ok) setTodos((await res.json()).todos ?? []);
     else setTodos([]);
   }
   useEffect(() => {
     void reload();
-  }, [memberId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [memberId, apiPrefix]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function add() {
     if (!title.trim() || !dueDate || busy) return;
     setBusy(true);
-    const res = await fetch(`/api/community/creators/${memberId}/todos`, {
+    const res = await fetch(`${apiPrefix}/${memberId}/todos`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -97,7 +108,7 @@ export function CreatorTodoEditor({
   async function remove(id: string) {
     if (busy) return;
     setBusy(true);
-    await fetch(`/api/community/creators/${memberId}/todos/${id}`, { method: "DELETE" });
+    await fetch(`${apiPrefix}/${memberId}/todos/${id}`, { method: "DELETE" });
     setBusy(false);
     await reload();
   }
@@ -105,7 +116,7 @@ export function CreatorTodoEditor({
   async function saveEdit(id: string, patch: { title: string; description: string; startDate: string; dueDate: string }) {
     if (!patch.title.trim() || !patch.dueDate || busy) return;
     setBusy(true);
-    const res = await fetch(`/api/community/creators/${memberId}/todos/${id}`, {
+    const res = await fetch(`${apiPrefix}/${memberId}/todos/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -146,7 +157,7 @@ export function CreatorTodoEditor({
       {todos && todos.length > 0 ? (
         <ul className="mb-5 space-y-2">
           {todos.map((t) =>
-            editingId === t.id ? (
+            editingId === t.id && !readOnly ? (
               <TodoEditRow
                 key={t.id}
                 todo={t}
@@ -179,78 +190,85 @@ export function CreatorTodoEditor({
                     )}
                   </p>
                 </div>
-                <div className="flex shrink-0 gap-1">
-                  <button
-                    onClick={() => setEditingId(t.id)}
-                    className="p-1.5 text-themed-dim transition-colors duration-state ease-state hover:text-themed"
-                    aria-label="Edit to-do"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    onClick={() => void remove(t.id)}
-                    className="p-1.5 text-themed-dim transition-colors duration-state ease-state hover:text-[var(--color-danger)]"
-                    aria-label="Delete to-do"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+                {!readOnly && (
+                  <div className="flex shrink-0 gap-1">
+                    <button
+                      onClick={() => setEditingId(t.id)}
+                      className="p-1.5 text-themed-dim transition-colors duration-state ease-state hover:text-themed"
+                      aria-label="Edit to-do"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      onClick={() => void remove(t.id)}
+                      className="p-1.5 text-themed-dim transition-colors duration-state ease-state hover:text-[var(--color-danger)]"
+                      aria-label="Delete to-do"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
               </li>
             ),
           )}
         </ul>
       ) : (
         <p className="mb-5 text-body-sm text-themed-muted">
-          No personal to-dos yet. Add one below — it shows up on this creator&apos;s dashboard.
+          {readOnly
+            ? "No personal to-dos yet."
+            : "No personal to-dos yet. Add one below — it shows up on this creator’s dashboard."}
         </p>
       )}
 
-      {/* Add form */}
-      <div className="space-y-2 border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3">
-        <input
-          className={inputCls}
-          placeholder="To-do title (e.g. Post 3 reels this week)"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          maxLength={200}
-        />
-        <input
-          className={inputCls}
-          placeholder="Description (optional)"
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          maxLength={2000}
-        />
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <div className="flex-1 text-xs text-themed-dim">
-            Start (optional)
-            <DateField
-              value={startDate}
-              onChange={setStartDate}
-              size="sm"
-              placeholder="Start date"
-              className="mt-1 w-full"
-            />
+      {/* Add form — the leader's only write path here, so it goes entirely
+          under "View as" (the middleware would 403 the POST anyway). */}
+      {!readOnly && (
+        <div className="space-y-2 border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3">
+          <input
+            className={inputCls}
+            placeholder="To-do title (e.g. Post 3 reels this week)"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            maxLength={200}
+          />
+          <input
+            className={inputCls}
+            placeholder="Description (optional)"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            maxLength={2000}
+          />
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <div className="flex-1 text-xs text-themed-dim">
+              Start (optional)
+              <DateField
+                value={startDate}
+                onChange={setStartDate}
+                size="sm"
+                placeholder="Start date"
+                className="mt-1 w-full"
+              />
+            </div>
+            <div className="flex-1 text-xs text-themed-dim">
+              Due
+              <DateField
+                value={dueDate}
+                onChange={setDueDate}
+                size="sm"
+                placeholder="Due date"
+                className="mt-1 w-full"
+              />
+            </div>
           </div>
-          <div className="flex-1 text-xs text-themed-dim">
-            Due
-            <DateField
-              value={dueDate}
-              onChange={setDueDate}
-              size="sm"
-              placeholder="Due date"
-              className="mt-1 w-full"
-            />
-          </div>
+          <button
+            onClick={() => void add()}
+            disabled={!title.trim() || !dueDate || busy}
+            className="inline-flex items-center gap-1.5 border border-[var(--accent-fill-border)] bg-[var(--color-primary)] px-3 py-2 text-body-sm font-medium text-[var(--color-primary-foreground)] transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)] disabled:opacity-40"
+          >
+            <Plus className="h-4 w-4" /> Add to-do
+          </button>
         </div>
-        <button
-          onClick={() => void add()}
-          disabled={!title.trim() || !dueDate || busy}
-          className="inline-flex items-center gap-1.5 border border-[var(--accent-fill-border)] bg-[var(--color-primary)] px-3 py-2 text-body-sm font-medium text-[var(--color-primary-foreground)] transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)] disabled:opacity-40"
-        >
-          <Plus className="h-4 w-4" /> Add to-do
-        </button>
-      </div>
+      )}
     </>
   );
 

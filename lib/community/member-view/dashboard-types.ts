@@ -8,13 +8,21 @@
  * field exists to fill) AND at the data level (the money-free aggregators in
  * `lib/community/dashboard/trends.ts` never read a pay column).
  *
- * What's brought over from the leader dashboard, money-stripped:
+ * PEER-ANALYTICS PRIVACY (owner, 2026-08-08): money is not the only thing a
+ * member may not see about their PEERS. Every band that attributes metrics to a
+ * NAMED other member is gone from this bundle too — the creators-health rows
+ * (per-member engagement / momentum / avg-views) and the top-videos grid (each
+ * card carries `creatorId` + `creatorName` + that post's views). What remains is
+ * strictly COMMUNITY-WIDE: totals, trends, platform mix, view distribution.
+ *
+ * What's brought over from the leader dashboard, money- AND peer-stripped:
  *  - Hero KPIs: Members · Videos · Views (NO Earnings card).
  *  - Trends: views-by-platform · posting cadence · new members (NO earnings band).
- *  - Creators health (5–8): active/dormant · engagement · momentum · avg-views —
- *    these are already 100% money-free, reused verbatim (`CreatorsHealthData`).
- *  - Content (13–15): top videos · platform donut · view histogram — already
- *    money-free, reused verbatim (`ContentData`).
+ *  - Content (14–15): platform donuts · view histogram — money-free AND
+ *    identity-free (see {@link MemberContentData}); the top-videos grid (13) is
+ *    OMITTED because every card names the member who posted it.
+ *  - Creators health (5–8) is OMITTED ENTIRELY: all four visuals are per-peer
+ *    metrics with names attached.
  *  - The Campaigns band (9–12) is OMITTED ENTIRELY: every one of its visuals
  *    carries earnings/spend, so it has no money-free counterpart.
  *
@@ -30,7 +38,6 @@ import type {
   ViewsByPlatformPoint,
   CadencePoint,
   NewMembersPoint,
-  CreatorsHealthData,
   ContentData,
 } from "@/lib/community/dashboard-types";
 
@@ -63,17 +70,31 @@ export interface MemberTrendsData {
 }
 
 /**
- * The MONEY-FREE community dashboard bundle attached to the member-view
- * response. Reuses the already-money-free `CreatorsHealthData` + `ContentData`
- * shapes verbatim; the hero + trends are the money-stripped variants above. NO
- * campaigns band, NO members table (the leader's members table carries
- * earnings) — the member view keeps its own leaderboard for the per-creator
- * view metrics.
+ * The IDENTITY-FREE slice of the leader `ContentData` a member may see: the
+ * platform donuts, the de-duped video total, and the view-distribution
+ * histogram — all community-wide aggregates with no creator attached.
+ *
+ * `topVideos` is deliberately EXCLUDED (`Omit`, so this shape tracks
+ * `ContentData` automatically): every `TopVideo` carries `creatorId`,
+ * `creatorName`, and that post's views/likes/comments, i.e. a named peer's
+ * analytics. Excluding it at the TYPE level means the member payload has no
+ * field to fill, and `buildMemberDashboard` copies the surviving keys
+ * EXPLICITLY, so a future identity-bearing addition to `ContentData` cannot
+ * silently flow to members.
+ */
+export type MemberContentData = Omit<ContentData, "topVideos">;
+
+/**
+ * The MONEY-FREE, PEER-FREE community dashboard bundle attached to the
+ * member-view response: the money-stripped hero + trends above, plus the
+ * identity-free content mix. NO campaigns band, NO members table (the leader's
+ * carries earnings), NO creators-health band and NO top-videos grid (both are
+ * per-peer analytics — owner, 2026-08-08). A member's OWN metrics travel
+ * separately on `MemberViewResponse.viewerStats`.
  */
 export interface MemberDashboardData {
   window: DashboardWindow;
   hero: MemberHeroKpis;
   trends: MemberTrendsData;
-  creators: CreatorsHealthData;
-  content: ContentData;
+  content: MemberContentData;
 }

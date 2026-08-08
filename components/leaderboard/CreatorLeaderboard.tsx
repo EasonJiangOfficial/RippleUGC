@@ -8,11 +8,14 @@
  *
  * - **Top 5** (default): the original card row — header with a trophy +
  *   right-aligned "Most Views" / "Most Videos" segmented toggle, then FIVE
- *   creator cards (5-up desktop → 2-up → 1-up). Each card: large avatar circle
- *   (initial fallback in a neutral blue hue), a numbered rank chip under
- *   the avatar, the name, per-platform @handles, and the big metric value in
- *   blue. Rank styling: #1 keeps the gold border + soft gold gradient + crown
- *   above the avatar (the deliberate "top" accent); all other ranks neutral.
+ *   creator cards (5-up desktop → 2-up → 1-up). Each card: a numbered rank
+ *   chip, the name, per-platform @handles, and the big metric value in blue.
+ *   Identity is TEXT ONLY — there is deliberately NO avatar image and no
+ *   coloured initial circle beside the name (owner: "remove the visuals for
+ *   the user names"); `entry.image` is carried by the payload and rendered by
+ *   nobody here. Rank styling: #1 keeps the gold border + soft gold gradient +
+ *   the crown beside its rank chip (the deliberate "top" accent); all other
+ *   ranks neutral.
  * - **All creators** (opt-in via `showAllCreatorsView`): EVERY creator as
  *   ranked ROWS (shared `RankedCreatorRows`) with GOLD / SILVER / BRONZE medal
  *   chips on ranks 1/2/3, ~15 rows then "Show more". Same metric toggle —
@@ -23,6 +26,12 @@
  * and the all-creators view stay honest without a refetch; the card view
  * always DISPLAYS the top 5 per sort.
  *
+ * Click affordances are the SAME on every surface that mounts this section:
+ * the card/row itself is the PRIMARY, non-destructive open-the-detail-page
+ * action (`onSelect`), and `onViewAs` adds an explicit SECONDARY "View as"
+ * (read-only impersonation) control to each card and row. Brand and community
+ * leaders get both; only the endpoint behind `onViewAs` differs per side.
+ *
  * Client-safe and money-free by type: rows carry views / videos / handles —
  * no earnings, no emails.
  */
@@ -32,6 +41,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { RankedCreatorRows } from "./RankedCreatorRows";
 import {
   AccountHandle,
+  ViewAsButton,
   fmtCompact,
   fmtMoney,
   type CreatorLeaderboardEntry,
@@ -47,8 +57,15 @@ interface CreatorLeaderboardProps {
   title?: string;
   /** Renders skeleton cards while the caller is still fetching. */
   isLoading?: boolean;
-  /** Optional click handler per creator card/row (e.g. "View as" / detail page). */
+  /** PRIMARY click per creator card/row — the creator/member detail page. */
   onSelect?: (creatorId: string) => void;
+  /**
+   * SECONDARY explicit "View as" action rendered on every card AND row
+   * (read-only impersonation). Optional and backwards-compatible: surfaces
+   * that omit it render exactly what they always did. Both leader dashboards
+   * pass it — this affordance is NOT side-specific.
+   */
+  onViewAs?: (creatorId: string) => void;
   /**
    * Offers the "Top 5" / "All creators" view toggle (the combined dashboards).
    * Leave unset where a fuller list already lives elsewhere on the page
@@ -78,23 +95,17 @@ const VIEWS: ReadonlyArray<{ value: LeaderboardView; label: string }> = [
 /** The card view always displays the top FIVE of the active sort. */
 const DISPLAY_COUNT = 5;
 
-/** Distinct initial-avatar hue per rank — #1 gold ("top"), the rest neutral
- *  blue (off-palette sky/violet/orange/emerald rank tints collapsed to the
- *  single blue identity accent).
+/**
+ * ⚠️ The #1 gold below (`rankChipClass`, `cardClass`, the crown) is a MEDAL hue
+ * and is deliberately exempt from the semantic-token palette. It is not
+ * `--color-warning`: nothing is wrong with placing first, and binding it to the
+ * warning token means any future retune of warnings silently restyles the
+ * podium. Gold stays literal amber in all three, so change them together or
+ * not at all.
  *
- *  ⚠️ The #1 gold is a MEDAL hue and is deliberately exempt from the
- *  semantic-token palette. It is not `--color-warning`: nothing is wrong with
- *  placing first, and binding it to the warning token means any future retune
- *  of warnings silently restyles the podium. Gold stays literal amber here and
- *  in `rankChipClass` / `cardClass` / the crown / the #1 ring — all five must
- *  agree, so change them together or not at all. */
-const RANK_AVATAR_HUES = [
-  "bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300",
-  "bg-blue-100 text-[var(--color-primary)] dark:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)]",
-  "bg-blue-100 text-[var(--color-primary)] dark:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)]",
-  "bg-blue-100 text-[var(--color-primary)] dark:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)]",
-  "bg-blue-100 text-[var(--color-primary)] dark:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)]",
-] as const;
+ * (The per-rank initial-avatar hues this note used to head are gone — the
+ * cards are TEXT-ONLY identity now, owner 2026-08.)
+ */
 
 /** Rank-chip treatment — gold #1 ("top"), neutral otherwise. */
 function rankChipClass(rank: number): string {
@@ -115,55 +126,40 @@ function LeaderCard({
   rank,
   metric,
   onSelect,
+  onViewAs,
 }: {
   entry: CreatorLeaderboardEntry;
   rank: number;
   metric: LeaderboardMetric;
   onSelect?: (creatorId: string) => void;
+  onViewAs?: (creatorId: string) => void;
 }) {
   const accounts = entry.accounts ?? [];
   const body = (
     <>
-      {/* Crown above the #1 avatar; a spacer keeps other avatars aligned. */}
-      {rank === 1 ? (
-        <Crown
-          data-testid="top5-crown"
-          aria-label="1st place"
-          className="mb-1 h-5 w-5 text-amber-500"
-        />
-      ) : (
-        <span aria-hidden className="mb-1 h-5 w-5" />
-      )}
-
-      {/* Big avatar — image, or an initial in the rank's hue. */}
-      {entry.image ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={entry.image}
-          alt={entry.name ?? "Creator"}
-          className={`h-16 w-16 rounded-full object-cover ${
-            rank === 1 ? "ring-2 ring-amber-400" : ""
-          }`}
-        />
-      ) : (
+      {/* Rank row — the numbered chip, with the crown alongside it on #1.
+          The avatar this used to hang off is gone, so the chip is now the
+          card's TOP element and the crown sits BESIDE it rather than above:
+          the row is exactly one chip tall (h-6 ≥ the h-5 crown) on EVERY
+          card, which keeps the names aligned across the grid without the
+          old invisible spacer. */}
+      <span className="flex h-6 items-center justify-center gap-1">
+        {rank === 1 && (
+          <Crown
+            data-testid="top5-crown"
+            aria-label="1st place"
+            className="h-5 w-5 text-amber-500"
+          />
+        )}
         <span
-          className={`flex h-16 w-16 items-center justify-center rounded-full text-xl font-bold ${
-            RANK_AVATAR_HUES[(rank - 1) % RANK_AVATAR_HUES.length]
-          } ${rank === 1 ? "ring-2 ring-amber-400" : ""}`}
+          data-testid="top5-rank-chip"
+          aria-label={`Rank ${rank}`}
+          className={`flex h-6 w-6 items-center justify-center rounded-full border text-xs font-bold shadow-sm ${rankChipClass(
+            rank,
+          )}`}
         >
-          {(entry.name ?? "?")[0]?.toUpperCase()}
+          {rank}
         </span>
-      )}
-
-      {/* Numbered rank chip, tucked under the avatar. */}
-      <span
-        data-testid="top5-rank-chip"
-        aria-label={`Rank ${rank}`}
-        className={`z-10 -mt-2.5 flex h-6 w-6 items-center justify-center rounded-full border text-xs font-bold shadow-sm ${rankChipClass(
-          rank,
-        )}`}
-      >
-        {rank}
       </span>
 
       <span className="mt-2 w-full truncate text-sm font-semibold text-themed">
@@ -212,7 +208,7 @@ function LeaderCard({
 
   // Clickable cards are real <button>s (keyboard + AT for free); static cards
   // stay plain <div>s. Both carry data hooks for the rank-styling tests.
-  return onSelect ? (
+  const card = onSelect ? (
     <button
       type="button"
       data-testid="top5-card"
@@ -225,6 +221,19 @@ function LeaderCard({
   ) : (
     <div data-testid="top5-card" data-rank={rank} className={className}>
       {body}
+    </div>
+  );
+
+  if (!onViewAs) return card;
+  // "View as" is a SIBLING pinned to the card's top-right corner (the rank
+  // row and the name are centered, so the corner is free) — never nested
+  // inside the card button.
+  return (
+    <div className="relative flex">
+      {card}
+      <span className="absolute right-2 top-2 z-10">
+        <ViewAsButton entry={entry} onViewAs={onViewAs} />
+      </span>
     </div>
   );
 }
@@ -271,6 +280,7 @@ export function CreatorLeaderboard({
   title = "All-Time Leaderboard",
   isLoading = false,
   onSelect,
+  onViewAs,
   showAllCreatorsView = false,
 }: CreatorLeaderboardProps) {
   const [metric, setMetric] = useState<LeaderboardMetric>("views");
@@ -352,6 +362,7 @@ export function CreatorLeaderboard({
             entries={rankedAll}
             metric={metric}
             onSelect={onSelect}
+            onViewAs={onViewAs}
           />
         ) : (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
@@ -362,6 +373,7 @@ export function CreatorLeaderboard({
                 rank={i + 1}
                 metric={metric}
                 onSelect={onSelect}
+                onViewAs={onViewAs}
               />
             ))}
           </div>

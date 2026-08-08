@@ -1,25 +1,18 @@
 // @vitest-environment jsdom
 /**
- * Component tests for the brand team page — ui-card-overflow hardening, and
- * the org wiring of the shared roster card.
+ * Route-level test for the brand team page.
  *
- * This page USED to carry its own inline duplicate of the CommunityLeadersCard
- * member row; redesign unit 4.3 collapsed the two onto one component rendered
- * with `org="brand"`. Both guards below still earn their keep through that
- * seam: the overflow fix (the row packs a role select + trash cluster next to
- * a min-w-0 flex-1 identity block, so it must wrap — jsdom cannot measure
- * layout, so this locks the CLASS CONTRACT) and the preview-role start, which
- * proves the brand page really does pass org="brand" through to the shared
- * card (`?orgKind=brand`, not the component's community default).
+ * The page used to carry a 434-line INLINE fork of the community leadership
+ * card; the member-row / preview-role assertions that used to live here now
+ * live ONCE, parameterised over orgKind, in
+ * components/org/__tests__/OrgTeamCard.test.tsx. What is still this page's own
+ * responsibility — and what this file now pins — is the WIRING: it mounts the
+ * shared card for the BRAND org, and the staff-assignment managers point at the
+ * brand team API.
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
-import {
-  render,
-  screen,
-  waitFor,
-  fireEvent,
-  cleanup,
-} from "@testing-library/react";
+import { render, screen, cleanup } from "@testing-library/react";
+import { ToastProvider } from "@/lib/toast-context";
 
 vi.mock("next-auth/react", () => ({
   useSession: () => ({
@@ -31,139 +24,107 @@ vi.mock("@/components/team/ShareableInviteLink", () => ({
   ShareableInviteLink: () => null,
 }));
 vi.mock("@/components/editor/EditorManager", () => ({
-  EditorManager: () => null,
+  EditorManager: ({ inviteEndpoint }: { inviteEndpoint: string }) => (
+    <div data-testid="editor-manager">{inviteEndpoint}</div>
+  ),
 }));
 vi.mock("@/components/va/VaManager", () => ({
-  VaManager: () => null,
+  VaManager: ({ inviteEndpoint }: { inviteEndpoint: string }) => (
+    <div data-testid="va-manager">{inviteEndpoint}</div>
+  ),
 }));
 
 import BrandTeamPage from "@/app/brand/team/page";
 
+const BODY = {
+  team: [
+    {
+      id: "m1",
+      userId: "owner-1",
+      name: "Owner Person",
+      email: "owner@example.com",
+      image: null,
+      role: "OWNER",
+      isOwner: true,
+      emailOnCreatorAlerts: false,
+    },
+    {
+      id: "m2",
+      userId: "u2",
+      name: "Manager Person",
+      email: "manager@example.com",
+      image: null,
+      role: "MANAGER",
+      isOwner: false,
+      emailOnCreatorAlerts: true,
+    },
+  ],
+  viewerRole: "OWNER",
+  viewerMembershipRole: "OWNER",
+};
+
+/**
+ * Stub `fetch` with the brand team payload. The parameters are declared even
+ * though the stub ignores them: that is what gives `fetchMock.mock.calls` a
+ * `[input, init?]` tuple type, so the URL assertion below type-checks against
+ * the real call shape instead of an empty tuple.
+ */
 function mockFetch() {
-  const body = {
-    team: [
-      {
-        id: "m1",
-        userId: "owner-1",
-        name: "Owner Person",
-        email: "owner@example.com",
-        image: null,
-        role: "OWNER",
-        isOwner: true,
-        emailOnCreatorAlerts: false,
-      },
-      {
-        id: "m2",
-        userId: "u2",
-        name: "Manager Person",
-        email: "manager@example.com",
-        image: null,
-        role: "MANAGER",
-        isOwner: false,
-        emailOnCreatorAlerts: true,
-      },
-    ],
-    viewerRole: "OWNER",
-    viewerMembershipRole: "OWNER",
-  };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => ({
-      ok: true,
-      json: async () => body,
-      // safeJson (lib/safe-json.ts) reads the body via `.text()` first,
-      // not `.json()` — a real Response supports both, the mock must too.
-      text: async () => JSON.stringify(body),
-    })),
-  );
+  const fetchMock = vi.fn(async (_input: string | URL, _init?: RequestInit) => ({
+    ok: true,
+    json: async () => BODY,
+    // safeJson (lib/safe-json.ts) reads the body via `.text()` first.
+    text: async () => JSON.stringify(BODY),
+  }));
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
 }
 
-describe("BrandTeamPage · overflow hardening", () => {
-  it("member row carries flex-wrap", async () => {
-    mockFetch();
-    render(<BrandTeamPage />);
-
-    const managerEmail = await screen.findByText("manager@example.com");
-    const row = managerEmail.closest(
-      "[data-testid='team-member-row']",
-    ) as HTMLElement;
-    expect(row).toBeTruthy();
-    expect(row.className).toMatch(/flex-wrap/);
-
-    await waitFor(() => {
-      expect(screen.getByText("MANAGER")).toBeInTheDocument();
-    });
-  });
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
 });
 
-describe("BrandTeamPage · Preview as a role (owner-only entry point)", () => {
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
+describe("BrandTeamPage · renders the SHARED org team card", () => {
+  it("mounts the shared card against the BRAND team API", async () => {
+    const fetchMock = mockFetch();
+    render(
+      <ToastProvider>
+        <BrandTeamPage />
+      </ToastProvider>,
+    );
+
+    expect(await screen.findByText("manager@example.com")).toBeInTheDocument();
+    expect(fetchMock.mock.calls[0]![0]).toBe("/api/brand/team");
+    // Same card heading the community team page renders — one component.
+    expect(screen.getByText("Leadership team")).toBeInTheDocument();
   });
 
-  it("shows a 'View as this role' button on a non-owner row and POSTs the start route", async () => {
-    const assignMock = vi.fn();
-    Object.defineProperty(window, "location", {
-      value: { assign: assignMock },
-      writable: true,
-    });
+  it("points the editor/VA assignment managers at the brand team API", async () => {
+    mockFetch();
+    render(
+      <ToastProvider>
+        <BrandTeamPage />
+      </ToastProvider>,
+    );
 
-    const team = {
-      team: [
-        {
-          id: "m1",
-          userId: "owner-1",
-          name: "Owner",
-          email: "owner@example.com",
-          image: null,
-          role: "OWNER",
-          isOwner: true,
-          emailOnCreatorAlerts: false,
-        },
-        {
-          id: "m2",
-          userId: "u2",
-          name: "Manager Person",
-          email: "manager@example.com",
-          image: null,
-          role: "MANAGER",
-          isOwner: false,
-          emailOnCreatorAlerts: true,
-        },
-      ],
-      viewerRole: "OWNER",
-      viewerMembershipRole: "OWNER",
-    };
-    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === "POST" && String(url).includes("/api/org/preview-role")) {
-        return { ok: true, json: async () => ({ ok: true, redirect: "/brand/dashboard" }) };
-      }
-      return {
-        ok: true,
-        json: async () => team,
-        text: async () => JSON.stringify(team),
-      };
-    });
-    vi.stubGlobal("fetch", fetchMock);
+    expect(screen.getByTestId("editor-manager").textContent).toBe(
+      "/api/brand/team",
+    );
+    expect(screen.getByTestId("va-manager").textContent).toBe(
+      "/api/brand/team",
+    );
+  });
 
-    render(<BrandTeamPage />);
-    const btn = await screen.findByRole("button", { name: /view as this role/i });
-
-    fireEvent.click(btn);
-
-    await waitFor(() => {
-      const call = fetchMock.mock.calls.find(
-        ([u, init]) =>
-          String(u).includes("/api/org/preview-role") &&
-          (init as RequestInit | undefined)?.method === "POST",
-      );
-      expect(call).toBeTruthy();
-      expect(String(call![0])).toContain("orgKind=brand");
-      expect(JSON.parse((call![1] as RequestInit).body as string)).toEqual({
-        targetUserId: "u2",
-      });
-    });
-    await waitFor(() => expect(assignMock).toHaveBeenCalledWith("/brand/dashboard"));
+  it("points creators at the Creators tab (both sides say so now)", async () => {
+    mockFetch();
+    render(
+      <ToastProvider>
+        <BrandTeamPage />
+      </ToastProvider>,
+    );
+    expect(
+      screen.getByText(/To invite creators, head to the Creators tab\./i),
+    ).toBeInTheDocument();
   });
 });

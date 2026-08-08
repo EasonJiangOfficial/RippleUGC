@@ -9,9 +9,14 @@
  *    below IS the all-creators view for this page.
  *  - The "Top members" list keeps its 7d/30d/all WINDOW control and renders
  *    the shared medal-badge rows (gold/silver/bronze on 1/2/3).
- *  - Clicking a row (or hero card) STARTS a read-only View-as session
- *    (POST /api/community/impersonate/[id]) and navigates to the redirect —
- *    unchanged surface behavior.
+ *  - Clicking a row (or hero card) opens the MEMBER'S DETAIL PAGE
+ *    (/community/creators/[id]) — the primary, non-destructive action. This
+ *    INVERTS the old pin (row click === start a View-as session), which made
+ *    the detail page unreachable from every community ranking while the brand
+ *    ranking navigated to its equivalent page.
+ *  - The explicit per-row / per-card "View as" control STARTS the read-only
+ *    session (POST /api/community/impersonate/[id] → redirect). Both
+ *    affordances exist on BOTH sides now.
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -127,7 +132,7 @@ describe("CommunityLeaderboardPage · Top members list", () => {
     expect(badges[3].getAttribute("data-medal")).toBeNull();
   });
 
-  it("a row click starts a View-as session and navigates to the redirect", async () => {
+  it("a row click opens the MEMBER'S DETAIL PAGE (not a View-as session)", async () => {
     const fetchMock = stubFetch();
     render(<CommunityLeaderboardPage />);
     await waitFor(() =>
@@ -137,6 +142,27 @@ describe("CommunityLeaderboardPage · Top members list", () => {
     const row2 = screen.getAllByTestId("lb-row")[1];
     fireEvent.click(within(row2).getByText("Member 2"));
 
+    expect(push).toHaveBeenCalledWith("/community/creators/m2");
+    // The primary click must NOT mint an impersonation session.
+    expect(
+      fetchMock.mock.calls.filter((c) =>
+        String(c[0]).includes("/api/community/impersonate/"),
+      ),
+    ).toHaveLength(0);
+  });
+
+  it("the row's explicit 'View as' control starts the read-only session and navigates to the redirect", async () => {
+    const fetchMock = stubFetch();
+    render(<CommunityLeaderboardPage />);
+    await waitFor(() =>
+      expect(screen.getAllByTestId("lb-row")).toHaveLength(7),
+    );
+
+    // Row 2's View-as sits BESIDE the row button (never nested inside it).
+    const viewAs = screen.getAllByRole("button", { name: /^View as / })[1];
+    expect(viewAs).toHaveAccessibleName("View as Member 2");
+    fireEvent.click(viewAs);
+
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/community/impersonate/m2",
@@ -144,5 +170,29 @@ describe("CommunityLeaderboardPage · Top members list", () => {
       ),
     );
     await waitFor(() => expect(push).toHaveBeenCalledWith("/dashboard"));
+  });
+});
+
+describe("CommunityLeaderboardPage · hero cards carry the same pair of affordances", () => {
+  it("a hero card click opens the detail page; its View-as control starts the session", async () => {
+    const fetchMock = stubFetch();
+    render(<CommunityLeaderboardPage />);
+    await waitFor(() =>
+      expect(screen.getAllByTestId("top5-card")).toHaveLength(5),
+    );
+
+    fireEvent.click(screen.getAllByTestId("top5-card")[0]);
+    expect(push).toHaveBeenCalledWith("/community/creators/m1");
+
+    // The FIRST "View as" in DOM order belongs to the hero card of Member 1.
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "View as Member 1" })[0],
+    );
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/community/impersonate/m1",
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
   });
 });

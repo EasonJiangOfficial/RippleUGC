@@ -79,6 +79,7 @@ import { Button } from "@/components/ui/Button";
 import { Avatar } from "@/components/ui/Avatar";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { StatCard, statToneClass, type StatTone } from "@/components/ui/StatCard";
+import { INVITE_STATUS_TAG_CLASS } from "@/components/org/OrgInviteCreatorsCard";
 import { Tabs } from "@/components/ui/Tabs";
 
 // ─── Demo data ────────────────────────────────────────────────────────────
@@ -319,6 +320,13 @@ function DemoCardHeader({
 const DEMO_TAG_CLASS =
   "inline-flex items-center rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase";
 
+/** Field label + read-only identifier field — the same pair the real shared
+ *  invite card (components/org/OrgInviteCreatorsCard) renders. */
+const DEMO_FIELD_LABEL =
+  "mb-1.5 block font-mono text-micro uppercase text-themed-muted";
+const DEMO_FIELD =
+  "min-w-0 flex-1 truncate border border-themed bg-[var(--surface-secondary)] px-4 py-2.5 font-mono text-body-sm";
+
 // ─── Driver.js steps per phase ─────────────────────────────────────────────
 
 interface BrandDriveStep {
@@ -425,7 +433,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
           element: '[data-tutorial="invite-creators-card"]',
           popover: {
             title: "Invite Creators",
-            description: progressHtml("Share an invite code or send email invites to bring creators into your program. They'll join with one click."),
+            description: progressHtml("Share an invite code or link, or send an email invite, to bring creators into your program. Sent invites are listed underneath with their status, so you can see who hasn't joined yet."),
             side: "top",
             align: "start",
           },
@@ -943,7 +951,6 @@ const LEADERBOARD_TABS = [
 function BrandCreatorsView() {
   const [leaderboardExpanded, setLeaderboardExpanded] = useState(true);
   const [leaderboardView, setLeaderboardView] = useState<"creators" | "videos">("creators");
-  const [inviteExpanded, setInviteExpanded] = useState(false);
   const totalCreators = DEMO_CREATORS.length;
   const totalVideos = DEMO_CREATORS.reduce((s, c) => s + c.videos, 0);
   const totalViews = DEMO_CREATORS.reduce((s, c) => s + c.views, 0);
@@ -1126,79 +1133,132 @@ function BrandCreatorsView() {
         </div>
       </motion.div>
 
-      {/* Invite Creators Card — 1:1 mirror of InviteCreatorsCard: collapsed
-          by default (matches real default state), header button toggles
-          expand with Mail icon + "Invite Creators" title + chevron. */}
+      {/* Invite Creators — a STATIC tour prop, not the real surface, but a
+          1:1 mirror of what /brand/creators actually renders today: the shared
+          components/org/OrgInviteCreatorsCard. That means ALWAYS OPEN (no
+          accordion), an inline email form (the old InviteCreatorModal is gone)
+          and a sent-invites list — the retired brand fork had none of the
+          three, so the tour was teaching a screen that no longer exists.
+
+          The `data-tutorial="invite-creators-card"` hook stays on this wrapper
+          and now spans BOTH cards, exactly as the real surface is two stacked
+          cards inside one section.
+
+          Regenerate is shown because the tour audience is the brand OWNER (a
+          first-run brand account is its own org owner); on the real surface a
+          MANAGER does not get that control — the server is requireBrandOwner.
+          The demo is static: nothing here fetches or mutates. */}
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ type: "spring", damping: 25, stiffness: 300, delay: 0.1 }}
         data-tutorial="invite-creators-card"
+        className="space-y-6"
       >
         <div className="surface-card p-5">
-          <button
-            type="button"
-            onClick={() => setInviteExpanded((v) => !v)}
-            className="flex items-center gap-3 w-full text-left"
-            aria-expanded={inviteExpanded}
-          >
-            <Mail className="h-5 w-5 text-[var(--color-primary)]" />
-            <h2 className="text-heading-3 text-themed flex-1">
-              Invite Creators
-            </h2>
-            <ChevronDown
-              className={`h-4 w-4 text-themed-dim transition-transform ${
-                inviteExpanded ? "rotate-180" : ""
-              }`}
-            />
-          </button>
-          {inviteExpanded && (
-            <div className="pt-4 mt-4 border-t border-[var(--hairline)] space-y-4">
-              <div>
-                <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">
-                  Invite Code
-                </label>
-                <div className="flex items-center gap-2">
-                  <code className="flex-1 surface-secondary border border-[var(--hairline)] px-4 py-2.5 font-mono text-body-sm text-[var(--color-primary)]">
-                    ACME-SUMMER-2026
-                  </code>
-                  <Button size="sm" variant="secondary">
-                    <Copy size={14} />
-                    <span className="ml-1.5">Copy</span>
-                  </Button>
-                  <Button size="sm" variant="ghost">
-                    <RefreshCw size={14} className="mr-1.5" />
-                    Regenerate
-                  </Button>
-                </div>
-                <p className="mt-1.5 text-body-sm text-themed-muted">
-                  Regenerating will invalidate the current code. Creators with the
-                  old code won&apos;t be able to join.
-                </p>
-              </div>
+          <DemoCardHeader icon={UserPlus} title="Invite creators" />
 
-              <div>
-                <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">
-                  Invite Link
-                </label>
-                <div className="flex items-center gap-2">
-                  <div className="flex-1 truncate surface-secondary border border-[var(--hairline)] px-4 py-2.5 font-mono text-body-sm text-themed-muted">
-                    https://rippleugc.com/invite/ACME-SUMMER-2026
-                  </div>
-                  <Button size="sm" variant="ghost">
-                    <Copy size={14} />
-                  </Button>
-                </div>
-              </div>
-
-              <div>
-                <Button variant="secondary">
-                  <Mail size={16} className="mr-1.5" />
-                  Invite by email
-                </Button>
-              </div>
+          <div>
+            <label className={DEMO_FIELD_LABEL}>Invite Code</label>
+            <div className="flex flex-wrap items-center gap-2">
+              <code className={cn(DEMO_FIELD, "text-themed")}>
+                ACME-SUMMER-2026
+              </code>
+              <Button size="sm" variant="secondary">
+                <Copy size={14} />
+                <span className="ml-1.5">Copy</span>
+              </Button>
+              <Button size="sm" variant="ghost">
+                <RefreshCw size={14} className="mr-1.5" />
+                Regenerate
+              </Button>
             </div>
-          )}
+            <p className="mt-1.5 text-body-sm text-themed-dim">
+              Share this code or the link below. Creators who join with it land
+              in this program&apos;s roster. Regenerating invalidates the
+              current code — creators with the old code won&apos;t be able to
+              join.
+            </p>
+          </div>
+
+          <div className="mt-4">
+            <label className={DEMO_FIELD_LABEL}>Invite Link</label>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className={cn(DEMO_FIELD, "text-themed-muted")}>
+                https://rippleugc.com/invite/ACME-SUMMER-2026
+              </div>
+              <Button size="sm" variant="ghost">
+                <Copy size={14} />
+              </Button>
+            </div>
+          </div>
+
+          {/* Email invite — inline on the real surface, not behind a modal. */}
+          <div className="mt-5 border-t border-[var(--hairline)] pt-5">
+            <label className={DEMO_FIELD_LABEL}>Or invite by email</label>
+            <div className="flex flex-wrap gap-3">
+              <div className="glass-input flex h-10 min-w-0 flex-1 items-center px-3 text-body-sm text-themed-dim">
+                creator@example.com
+              </div>
+              <Button size="sm">
+                <Mail size={14} className="mr-1.5" />
+                Send invite
+              </Button>
+            </div>
+            <p className="mt-2 text-body-sm text-themed-dim">
+              Invites expire in 7 days. If the creator doesn&apos;t have an
+              account yet, they&apos;ll be prompted to sign up.
+            </p>
+          </div>
+        </div>
+
+        {/* Sent invites — the retired brand card showed none at all, so a
+            brand owner could not see or chase a pending invite.
+
+            The status tags below carry the SAME `label`/`className` the real
+            card's `inviteStatusBadge` returns; the tour guard compares them,
+            so restyling one side forces the other along. */}
+        <div className="surface-card p-5">
+          <DemoCardHeader icon={Users} title="Invites" />
+          <div className="space-y-2">
+            {[
+              {
+                email: "maya@example.com",
+                sent: "Apr 4, 2026",
+                label: "Pending",
+                className: "border-current text-[var(--color-warning)]",
+                Icon: Clock,
+              },
+              {
+                email: "devon@example.com",
+                sent: "Apr 1, 2026",
+                label: "Accepted",
+                className: "border-current text-[var(--color-success)]",
+                Icon: CheckCircle2,
+              },
+            ].map((inv) => (
+              <div
+                key={inv.email}
+                className="flex flex-wrap items-center gap-4 border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3"
+              >
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center border border-[var(--accent-fill-border)] bg-[var(--accent-fill)] font-mono text-body-sm font-medium text-[var(--accent-fill-label)]">
+                  {inv.email[0]?.toUpperCase()}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-body-sm font-medium text-themed">
+                    {inv.email}
+                  </p>
+                  <p className="font-mono text-mono-data tabular-nums text-themed-muted">
+                    Invited {inv.sent}
+                  </p>
+                </div>
+                <span className={cn(INVITE_STATUS_TAG_CLASS, inv.className)}>
+                  <inv.Icon className="h-3.5 w-3.5" />
+                  {inv.label}
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
       </motion.div>
     </div>
