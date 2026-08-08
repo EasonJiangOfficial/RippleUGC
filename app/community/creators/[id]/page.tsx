@@ -190,6 +190,12 @@ export default function CommunityCreatorDetailPage({
   const [data, setData] = useState<CreatorResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
+  // Mount-time load only. The brand twin also carries a `{ silent }` variant
+  // (its matching library refetches the hero payload after a match/override
+  // without collapsing the page into the spinner), but that caller is
+  // money-side and BRAND-ONLY — nothing on this page mutates the hero payload.
+  // An unused `silent` parameter here would be dead code, so it is not carried
+  // over; add it back together with the first real caller.
   const loadDetail = useCallback(async () => {
     setLoading(true);
     try {
@@ -396,8 +402,17 @@ export default function CommunityCreatorDetailPage({
         </div>
       </div>
 
-      {/* Roadmap / to-dos / weekly goals / notes — one tabbed card. */}
-      <CreatorMemberOpsCard memberId={creatorId} />
+      {/* Roadmap / to-dos / weekly goals / notes — one tabbed card. The brand
+          twin mounts the SAME card with its own apiPrefix. `readOnly` comes
+          from the same View-as hook the progress log below already uses: under
+          impersonation the middleware 403s every mutation these panes fire, so
+          their controls must not render at all. */}
+      <CreatorMemberOpsCard
+        memberId={creatorId}
+        apiPrefix="/api/community/creators"
+        orgLabel="community"
+        readOnly={readOnly}
+      />
 
       {/* Daily progress log — the member's own dated check-ins, plus any
           leader notes added alongside them. */}

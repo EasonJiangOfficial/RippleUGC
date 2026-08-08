@@ -22,6 +22,8 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 // back into its loading spinner.
 const state = vi.hoisted(() => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+  // Mutable so a case can put the page into a read-only "View as" session.
+  impersonation: { readOnly: false },
 }));
 
 vi.mock("framer-motion", () => {
@@ -83,13 +85,23 @@ vi.mock("@/lib/toast-context", () => ({
 }));
 
 vi.mock("@/components/ImpersonationBanner", () => ({
-  useImpersonation: () => ({ readOnly: false, viewingName: null }),
+  useImpersonation: () => ({
+    readOnly: state.impersonation.readOnly,
+    viewingName: null,
+  }),
 }));
 
 // Heavy leader-only cards — each self-fetches and is covered by its own
-// suite; stub to no-ops so this page's own tree/fetches stay isolated.
+// suite; stub to no-ops so this page's own tree/fetches stay isolated. The
+// member-ops stub ECHOES the props this page is responsible for wiring.
+const memberOpsProps = vi.hoisted(
+  () => ({ current: null as Record<string, unknown> | null }),
+);
 vi.mock("@/components/community/CreatorMemberOpsCard", () => ({
-  CreatorMemberOpsCard: () => null,
+  CreatorMemberOpsCard: (props: Record<string, unknown>) => {
+    memberOpsProps.current = props;
+    return null;
+  },
 }));
 vi.mock("@/components/org/ProgressLogTimeline", () => ({
   ProgressLogTimeline: () => null,
@@ -222,8 +234,10 @@ function renderPage() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  state.impersonation.readOnly = false;
   topVideosProps.current = null;
   latestPostsProps.current = null;
+  memberOpsProps.current = null;
 });
 
 describe("CommunityCreatorDetailPage — Top Videos + Latest Posts parity", () => {
@@ -279,5 +293,28 @@ describe("CommunityCreatorDetailPage — Top Videos + Latest Posts parity", () =
     expect(lpHeal("db-heal-1")).toBe(
       "/api/thumbnail?id=db-heal-1&type=PLATFORM_POST",
     );
+  });
+});
+
+describe("CommunityCreatorDetailPage — View-as threads readOnly into the member-ops card", () => {
+  // Identical wiring to the brand twin: the card's To-dos / Weekly goals /
+  // Notes panes all mutate, and the impersonation middleware 403s every one of
+  // them, so the page hands the card the SAME readOnly flag it already hands
+  // the progress log.
+  it("passes readOnly=true during a read-only View-as session", async () => {
+    state.impersonation.readOnly = true;
+    installFetch();
+    renderPage();
+    expect(await screen.findByTestId("top-videos")).toBeInTheDocument();
+    expect(memberOpsProps.current?.readOnly).toBe(true);
+  });
+
+  it("passes readOnly=false in a normal leader session (the guard can fail)", async () => {
+    installFetch();
+    renderPage();
+    expect(await screen.findByTestId("top-videos")).toBeInTheDocument();
+    expect(memberOpsProps.current?.readOnly).toBe(false);
+    // Still this org's own route family, not the brand twin's.
+    expect(memberOpsProps.current?.apiPrefix).toBe("/api/community/creators");
   });
 });
