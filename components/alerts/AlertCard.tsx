@@ -335,8 +335,11 @@ export function AlertCard({
                 // Hover strengthens the border rather than lightening the
                 // fill — mirrors ui/EmptyState's CTA. There is no
                 // `--accent-fill-hover`, and Night's `--color-primary-hover`
-                // (#96ABFF) under a white label would fail contrast.
-                className="inline-flex h-9 items-center gap-1.5 border border-[var(--accent-fill-border)] bg-[var(--accent-fill)] px-4 text-body-sm font-medium text-[var(--accent-fill-label)] transition-colors duration-state ease-state hover:border-[#7C96FF] active:translate-y-px disabled:opacity-50"
+                // (#96ABFF) under a white label would fail contrast. The hover
+                // edge is `--loud-link`: the fill is theme-stable Klein, so the
+                // edge that has to show up on it must be too (it was a raw
+                // `#7C96FF` here until that token existed).
+                className="inline-flex h-9 items-center gap-1.5 border border-[var(--accent-fill-border)] bg-[var(--accent-fill)] px-4 text-body-sm font-medium text-[var(--accent-fill-label)] transition-colors duration-state ease-state hover:border-[var(--loud-link)] active:translate-y-px disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
                 {pinging ? "Sending…" : "Send"}

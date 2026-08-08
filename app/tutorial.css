@@ -47,13 +47,14 @@
 
 /* Primary: the Klein fill + white label. On the display fill the fill itself
    is only 1.71:1, so the lifted-Klein border is what defines the button. That
-   border is --accent-fill-border, which is `transparent` in Day — the popover
-   is a night surface in BOTH themes, so it needs the Night value
-   unconditionally and states it here. */
+   edge is --loud-border, NOT --accent-fill-border: the latter is `transparent`
+   in Day, and this popover is a night surface in BOTH themes. It used to
+   restate the Night rgba() literal here for exactly that reason — the token
+   now carries it, so the value can no longer drift out from under this file. */
 .tutorial-popover button {
   background: var(--accent-fill) !important;
   color: var(--accent-fill-label) !important;
-  border: 1px solid rgba(124, 150, 255, 0.45) !important;
+  border: 1px solid var(--loud-border) !important;
   border-radius: 0 !important;
   padding: 6px 16px !important;
   font-weight: 500 !important;

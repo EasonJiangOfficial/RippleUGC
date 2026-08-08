@@ -291,7 +291,10 @@ export function LiveLogStream({
               className={`whitespace-pre-wrap ${levelClass(r.level)} ${isLatest ? "" : "opacity-80"}`}
             >
               {r.level === "PHASE" ? (
-                <span className="my-1 inline-block w-full border-y border-[#7C96FF]/40 bg-[#7C96FF]/10 px-2 py-1 text-[#7C96FF]">
+                // PHASE banner. `--loud-link` is the readable Klein on this
+                // display fill; Tailwind cannot slash-alpha a var(), so the
+                // tint and the rule go through color-mix (the repo idiom).
+                <span className="my-1 inline-block w-full border-y border-[color-mix(in_srgb,var(--loud-link)_40%,transparent)] bg-[color-mix(in_srgb,var(--loud-link)_10%,transparent)] px-2 py-1 text-[var(--loud-link)]">
                   ▸ {r.message}
                 </span>
               ) : (

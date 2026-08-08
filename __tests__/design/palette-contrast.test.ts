@@ -129,6 +129,14 @@ const PAIRS: ReadonlyArray<{
   floor: number;
   /** Themes this pairing is meaningful in. Defaults to both. */
   themes?: ReadonlyArray<string>;
+  /**
+   * Composite an alpha `token` over THIS token instead of over `against`.
+   * A border drawn on a button is composited over the BUTTON FILL and then
+   * measured against the surface the button sits on; without this the maths
+   * silently measures the edge against the thing it was already blended into,
+   * which is a ratio nobody can see.
+   */
+  over?: string;
 }> = [
   { token: "--foreground", against: "--background", floor: TEXT },
   { token: "--glass-text", against: "--background", floor: TEXT },
@@ -148,6 +156,11 @@ const PAIRS: ReadonlyArray<{
   { token: "--elevated", against: "--foreground", floor: TEXT, themes: ["Night"] },
   { token: "--loud-text", against: "--loud", floor: TEXT },
   { token: "--loud-muted", against: "--loud", floor: TEXT },
+  /* The display surface's own accent pair. --loud is theme-stable, so both of
+     these are declared identically in Day and Night; the floors are asserted
+     in both anyway, so a future edit that flips only one theme is caught. */
+  { token: "--loud-link", against: "--loud", floor: TEXT },
+  { token: "--loud-border", against: "--loud", over: "--accent-fill", floor: GRAPHIC },
   { token: "--accent-fill-label", against: "--accent-fill", floor: TEXT },
   { token: "--danger-fill-label", against: "--danger-fill", floor: TEXT },
   { token: "--input-text", against: "--input-bg", floor: TEXT },
@@ -221,11 +234,11 @@ describe("V2.2 palette — contrast floors, recomputed from app/globals.css", ()
 
   for (const [themeName, theme] of THEMES) {
     describe(themeName, () => {
-      for (const { token, against, floor, themes } of PAIRS) {
+      for (const { token, against, floor, themes, over } of PAIRS) {
         if (themes && !themes.includes(themeName)) continue;
         it(`${token} clears ${floor.toFixed(1)}:1 against ${against}`, () => {
           const label = `${themeName} ${token}`;
-          const a = resolve(theme, token, against, label);
+          const a = resolve(theme, token, over ?? against, label);
           const b = resolve(theme, against, token, label);
           const ratio = contrast(a, b);
           expect(
@@ -264,6 +277,9 @@ describe("V2.2 palette — the documented ratios are not stale", () => {
   const DECL_CLAIMS: Record<string, ReadonlyArray<Claim>> = {
     "--accent-fill": [{ a: "--accent-fill-label", b: "--accent-fill" }],
     "--danger-fill": [{ a: "--danger-fill-label", b: "--danger-fill" }],
+    /* The edge is composited over the FILL, then measured against the display
+       surface the button sits on — same construction as --accent-fill-border. */
+    "--loud-border": [{ a: "--loud-border", aOver: "--accent-fill", b: "--loud" }],
   };
   const byToken = new Map(PAIRS.map((p) => [p.token, p]));
 
@@ -317,6 +333,11 @@ describe("V2.2 palette — the documented ratios are not stale", () => {
       find: "its READABLE uses lift to #7C96FF, which is unchanged at",
       theme: "Night",
       claims: [{ a: "--link", b: "--background" }],
+    },
+    {
+      find: "so this is too: Day's --link (#002FA7) measures",
+      theme: "Day",
+      claims: [{ a: "--link", b: "--loud" }],
     },
     {
       find: "is only 1.86:1 against the ground, so it MUST carry",
@@ -736,8 +757,19 @@ describe("V2.2 palette — the visual spec agrees with the CSS", () => {
       claims: [
         { a: "--loud-text", b: "--loud" },
         { a: "--loud-muted", b: "--loud" },
-        { a: "--link", aTheme: "Night", b: "--loud" },
+        { a: "--loud-link", b: "--loud" },
       ],
+    },
+    "loud-link": {
+      token: "--loud-link",
+      claims: [
+        { a: "--link", aTheme: "Day", b: "--loud" },
+        { a: "--loud-link", b: "--loud" },
+      ],
+    },
+    "loud-border": {
+      token: "--loud-border",
+      claims: [{ a: "--loud-border", aOver: "--accent-fill", b: "--loud" }],
     },
     elevated: {
       token: "--elevated",

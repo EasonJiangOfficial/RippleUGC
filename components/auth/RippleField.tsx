@@ -7,9 +7,10 @@ import { cn } from "@/lib/utils";
  * RippleField — pixel-grid water panel for the auth pages.
  *
  * V2.1: the field is a DISPLAY SURFACE — the near-black instrument fill
- * `--loud` (#0C1428) with the wave train in lifted Klein (#7C96FF). Both are
- * fixed, in both themes: "an instrument screen does not change with the room
- * lights" (visual spec § Color tokens). This also closes a real Night defect —
+ * `--loud` (#0C1428) with the wave train in `--loud-link`, the lifted Klein
+ * that is readable on it (#7C96FF, 6.69:1). Both are fixed, in both themes:
+ * "an instrument screen does not change with the room lights" (visual
+ * spec § Color tokens). This also closes a real Night defect —
  * the field used to read `--color-primary` onto a hardcoded WHITE ground, so
  * the dark auth pages showed a blinding white panel next to a near-black form
  * column. Nothing here is brand-themed: no auth route mounts a
@@ -44,10 +45,37 @@ const PIXEL = 8;
 const GAP = 1;
 const MAX_DROPS = 14;
 const POINTER_THROTTLE_MS = 160;
-/** Display-surface fill (`--loud`) — identical in Day and Night. */
-const FIELD_BG = "#0C1428";
-/** Lifted Klein (`--link` in Night) — the readable pigment on the loud fill. */
-const RIPPLE_RGB = "124, 150, 255";
+/**
+ * A <canvas> cannot take a `var()`, so the two display-surface colours are
+ * READ OFF the document element once per mount and the literals below are only
+ * the fallback for when they cannot be (SSR, jsdom, a stylesheet that has not
+ * applied yet). They are `--loud` and `--loud-link`; before `--loud-link`
+ * existed this file held the only copy of that value with no way to name it,
+ * which is exactly how a copy drifts.
+ */
+const FIELD_BG_FALLBACK = "#0C1428";
+const RIPPLE_RGB_FALLBACK = "124, 150, 255";
+
+/** Read a custom property off <html>; "" when unset or unavailable. */
+function readToken(name: string): string {
+  if (typeof window === "undefined" || !window.getComputedStyle) return "";
+  try {
+    return window
+      .getComputedStyle(document.documentElement)
+      .getPropertyValue(name)
+      .trim();
+  } catch {
+    return "";
+  }
+}
+
+/** `#7C96FF` → `"124, 150, 255"`, so the canvas can spend it at any alpha. */
+function hexToRgbTriplet(hex: string): string | null {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
+}
 /** A crest below this height is invisible — the fade-out death threshold. */
 const MIN_VISIBLE = 0.012;
 const HEIGHT_GAIN = 0.6;
@@ -103,6 +131,13 @@ export function RippleField({ className }: { className?: string }) {
     }
     if (!ctx) return;
     const c = ctx;
+
+    // The tokens, resolved once per mount. Both are theme-STABLE (`--loud` and
+    // `--loud-link` are declared identically in Day and Night), so there is
+    // nothing to re-read when the theme flips.
+    const fieldBg = readToken("--loud") || FIELD_BG_FALLBACK;
+    const rippleRgb =
+      hexToRgbTriplet(readToken("--loud-link")) ?? RIPPLE_RGB_FALLBACK;
 
     let w = 0;
     let h = 0;
@@ -167,7 +202,7 @@ export function RippleField({ className }: { className?: string }) {
     };
 
     const drawBackground = () => {
-      c.fillStyle = FIELD_BG;
+      c.fillStyle = fieldBg;
       c.fillRect(0, 0, w, h);
     };
 
@@ -191,7 +226,7 @@ export function RippleField({ className }: { className?: string }) {
             0.95,
             Math.max(0.012, base + ambient + height[idx] * HEIGHT_GAIN),
           );
-          c.fillStyle = `rgba(${RIPPLE_RGB}, ${alpha})`;
+          c.fillStyle = `rgba(${rippleRgb}, ${alpha})`;
           c.fillRect(gx * PIXEL, gy * PIXEL, cell, cell);
         }
       }
@@ -330,7 +365,10 @@ export function RippleField({ className }: { className?: string }) {
   return (
     <div
       className="relative h-full w-full overflow-hidden"
-      style={{ backgroundColor: FIELD_BG }}
+      // The DOM half needs no fallback — this is plain CSS and resolves the
+      // token directly, so the panel is the display fill even before (or
+      // without) a 2D context.
+      style={{ backgroundColor: "var(--loud)" }}
     >
       <canvas
         ref={canvasRef}

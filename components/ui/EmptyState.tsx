@@ -25,10 +25,12 @@
  *      `repeat: Infinity` glow, one call site) is retired with the framer
  *      dependency it needed.
  *
- * The trace colour is hardcoded lifted-Klein rather than `var(--link)`: the
- * display fill is the SAME in both themes ("an instrument screen does not
- * change with the room lights"), and Day's `--link` (#002FA7) measures 1.71:1
- * on it — invisible. #7C96FF is 6.69:1 there.
+ * The trace colour is `var(--loud-link)`, not `var(--link)`: the display fill
+ * is the SAME in both themes ("an instrument screen does not change with the
+ * room lights"), and Day's `--link` (#002FA7) measures 1.71:1 on it —
+ * invisible. `--loud-link` is the lifted Klein in BOTH themes, 6.69:1 there.
+ * It used to be a `#7C96FF` literal in this file and six others; the token in
+ * app/globals.css is now the single place that value lives.
  */
 
 import type { ComponentType, SVGProps } from "react";
@@ -56,7 +58,6 @@ function wavePoints(w: number, h: number, amp: number, lambda: number, tau: numb
 const TRACE_W = 800;
 const TRACE_H = 120;
 const TRACE_POINTS = wavePoints(TRACE_W, TRACE_H, 38, 56, 170);
-const TRACE_COLOR = "#7C96FF";
 
 export interface EmptyStateProps {
   /** Lucide (or any) icon component, above the headline. */
@@ -103,7 +104,7 @@ export function EmptyState({
         <polyline
           points={TRACE_POINTS}
           fill="none"
-          stroke={TRACE_COLOR}
+          stroke="var(--loud-link)"
           strokeWidth={1.5}
           vectorEffect="non-scaling-stroke"
         />
@@ -124,10 +125,10 @@ export function EmptyState({
             href={action.href}
             className={cn(
               "mt-7 inline-flex h-9 items-center justify-center px-4",
-              "border border-[rgba(124,150,255,0.45)] bg-[var(--accent-fill)]",
+              "border border-[var(--loud-border)] bg-[var(--accent-fill)]",
               "text-body-sm font-medium text-[var(--accent-fill-label)]",
-              "transition-colors duration-state ease-state hover:border-[#7C96FF]",
-              "focus-visible:outline-[#7C96FF]",
+              "transition-colors duration-state ease-state hover:border-[var(--loud-link)]",
+              "focus-visible:outline-[var(--loud-link)]",
             )}
           >
             {action.label}
