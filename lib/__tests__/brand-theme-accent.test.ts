@@ -33,11 +33,15 @@ import { join } from "node:path";
 import {
   buildBrandThemeCss,
   readableOnGround,
+  readableOnSurfaces,
+  resolveSurfaces,
   accentFillLabel,
   contrastRatio,
   DEFAULT_DAY_GROUND,
   DEFAULT_NIGHT_GROUND,
   DEFAULT_ACCENT_PIGMENT,
+  DEFAULT_DAY_SURFACES,
+  DEFAULT_NIGHT_SURFACES,
 } from "@/lib/brand-theme";
 
 const ROOT = join(__dirname, "..", "..");
@@ -76,6 +80,61 @@ function generatedBlock(css: string, selector: string): Record<string, string> {
 }
 const day = (css: string) => generatedBlock(css, ":root, .light");
 const night = (css: string) => generatedBlock(css, ".dark");
+/** The custom-background block — `backgroundCss`'s own surface overrides. */
+const grounds = (css: string) => generatedBlock(css, ":root, .light, .dark");
+
+/* ── compositing, so a TRANSLUCENT surface is measured as it RENDERS ────────
+   `--surface: rgba(255,255,255,0.07)` is not a colour a link lands on; the
+   colour it lands on is that white composited over the org's ground. */
+type RGB = [number, number, number];
+const parseHexRgb = (hex: string): RGB | null => {
+  const m = /^#([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex.trim());
+  return m ? ([1, 2, 3].map((i) => parseInt(m[i], 16)) as RGB) : null;
+};
+function compositeOver(value: string, ground: string): string {
+  const hex = parseHexRgb(value);
+  if (hex) return value;
+  const m = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)?\)$/i.exec(
+    value.trim(),
+  );
+  if (!m) throw new Error(`not a colour: ${value}`);
+  const bg = parseHexRgb(ground);
+  if (!bg) throw new Error(`ground is not an opaque hex: ${ground}`);
+  const a = m[4] === undefined ? 1 : parseFloat(m[4]);
+  return `#${[1, 2, 3]
+    .map((i) => Math.round(parseInt(m[i], 10) * a + bg[i - 1] * (1 - a))
+      .toString(16)
+      .padStart(2, "0"))
+    .join("")}`;
+}
+/** WCAG relative luminance — used ONLY for the satisfiability predicate. */
+function relLuminance(hex: string): number {
+  const rgb = parseHexRgb(hex) as RGB;
+  const [r, g, b] = rgb.map((c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+/**
+ * Is there ANY colour that clears `floor` against every one of `surfaces`?
+ *
+ * Derived here from first principles rather than taken from the module, so
+ * this cannot agree with a bug in it. A colour clearing the floor everywhere
+ * must be darker than all of them or lighter than all of them, so:
+ *   a dark answer exists  iff min(luminance) >= floor*0.05 - 0.05
+ *   a light answer exists iff max(luminance) <= 1.05/floor - 0.05
+ * Mid-luminance grounds satisfy NEITHER — that is a fact about the ground,
+ * not a licence for the derivation to stop trying (see the floors asserted
+ * for the unsatisfiable case below).
+ */
+function aaAchievableOnAll(surfaces: readonly string[], floor: number): boolean {
+  const lums = surfaces.map(relLuminance);
+  return (
+    Math.min(...lums) >= floor * 0.05 - 0.05 ||
+    Math.max(...lums) <= 1.05 / floor - 0.05
+  );
+}
 
 /** The six tokens the V2 redesign rebound accents onto. */
 const ACCENT_TOKENS = [
@@ -113,6 +172,49 @@ describe("accent tokens — the module derives against the SHIPPED palette", () 
     expect(norm(CSS_DAY["--background"])).toBe(norm(DEFAULT_DAY_GROUND));
     expect(norm(CSS_NIGHT["--background"])).toBe(norm(DEFAULT_NIGHT_GROUND));
     expect(norm(CSS_DAY["--accent-fill"])).toBe(norm(DEFAULT_ACCENT_PIGMENT));
+  });
+
+  /* A link does not only sit on the ground, so the module carries the WHOLE
+     surface list per scheme. Every entry is re-read from globals.css here:
+     change --surface or --elevated there and this fails instead of deriving
+     against a plate that no longer renders. */
+  it("every surface in its default lists is the one globals.css declares", () => {
+    for (const [themeName, shipped, expected] of [
+      ["Day", CSS_DAY, DEFAULT_DAY_SURFACES],
+      ["Night", CSS_NIGHT, DEFAULT_NIGHT_SURFACES],
+    ] as const) {
+      for (const [token, value] of Object.entries(expected)) {
+        expect(
+          norm(shipped[token]),
+          `${themeName} ${token} in globals.css is ${shipped[token]}, module says ${value}`,
+        ).toBe(norm(value));
+      }
+    }
+    // Night adds the modal plate; Day's --elevated is dormant (all three
+    // consumers write `dark:bg-[var(--elevated)]`) AND is Day's own ink, so
+    // no light-ground link could ever clear it. Pin that asymmetry.
+    expect(Object.keys(DEFAULT_DAY_SURFACES)).not.toContain("--elevated");
+    expect(Object.keys(DEFAULT_NIGHT_SURFACES)).toContain("--elevated");
+    expect(norm(CSS_DAY["--elevated"])).toBe(norm(CSS_DAY["--foreground"]));
+  });
+
+  it("resolveSurfaces returns exactly those defaults when no ground is set", () => {
+    for (const background of [null, undefined, "garbage", "#fff"]) {
+      expect(resolveSurfaces("day", background)).toEqual(
+        Object.values(DEFAULT_DAY_SURFACES),
+      );
+      expect(resolveSurfaces("night", background)).toEqual(
+        Object.values(DEFAULT_NIGHT_SURFACES),
+      );
+    }
+  });
+
+  it("globals.css itself keeps --surface-solid the opaque twin of --surface", () => {
+    // The invariant the generated theme is held to above, checked on the
+    // palette it is derived from — so it is a property of the design system,
+    // not a rule invented for org themes.
+    expect(norm(CSS_DAY["--surface-solid"])).toBe(norm(CSS_DAY["--surface"]));
+    expect(norm(CSS_NIGHT["--surface-solid"])).toBe(norm(CSS_NIGHT["--surface"]));
   });
 
   it("globals.css really does declare all six accent tokens in both schemes", () => {
@@ -294,13 +396,172 @@ describe("(b) the derived tokens hold their contrast floors", () => {
   });
 
   it("the derivation holds HUE — the org still recognises its own colour", () => {
-    // Cream #FDF0D5 is hue ≈40 degrees. Made legible on bone paper it must stay
+    // Cream #FDF0D5 is hue ≈40 degrees. Made legible on the paper it must stay
     // a warm gold, not drift blue and not go grey.
     const derived = readableOnGround("#FDF0D5", DEFAULT_DAY_GROUND);
     const rgb = /^#(..)(..)(..)$/.exec(derived)!.slice(1).map((h) => parseInt(h, 16));
     expect(rgb[0], `${derived} lost its warmth`).toBeGreaterThan(rgb[2]);
     expect(rgb[1]).toBeGreaterThan(rgb[2]);
     expect(contrastRatio(derived, DEFAULT_DAY_GROUND)).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe("(b2) --link is legible on EVERY surface, not just the ground", () => {
+  /* THE BUG THIS PINS: `--link` used to be walked until it cleared 4.5:1
+     against `--background` ALONE. Links also render inside `.surface-card`
+     (--surface), `.glass-panel` (--glass-bg), opaque plates
+     (--surface-solid) and Night modals/popovers (--elevated), which are
+     DIFFERENT colours. Shipped example: pigment #FDF0D5 on a custom ground
+     #6F6F6F derived #FDF2DB — 4.52:1 on the ground but 3.92:1 on the card.
+     Button labels were never exposed to this (they are measured against the
+     fill); links were. */
+  const GROUND_CASES: ReadonlyArray<string | null> = [
+    null,
+    "#231b16",
+    "#fdfbf7",
+    "#0e0b08",
+    "#6F6F6F", // the reviewer's worked example
+    "#767676", // luminance ≈0.179 — the global minimax ground
+    "#101820",
+    "#f6f1e7",
+  ];
+
+  /* The derivation is only worth anything if it measures the surfaces that
+     actually RENDER. This re-reads them out of the generated CSS. */
+  it("resolveSurfaces is what backgroundCss actually paints — composited", () => {
+    for (const background of GROUND_CASES) {
+      if (background === null) continue;
+      const css = buildBrandThemeCss({ primary: "#FDF0D5", background })!;
+      const block = grounds(css);
+      expect(norm(block["--background"])).toBe(norm(background));
+      const dayResolved = resolveSurfaces("day", background);
+      const nightResolved = resolveSurfaces("night", background);
+      const emitted = [
+        block["--background"],
+        block["--surface"],
+        block["--surface-solid"],
+        block["--glass-bg"],
+      ].map((v) => compositeOver(v, background));
+      expect(dayResolved.map(norm)).toEqual(emitted.map(norm));
+      expect(nightResolved.map(norm)).toEqual(
+        [...emitted, compositeOver(block["--elevated"], background)].map(norm),
+      );
+      // --elevated MUST be overridden for a custom ground: left at Night's
+      // shipped warm brown it is dark ink on a dark plate under a light org
+      // ground, and no link can be AA on both.
+      expect(block["--elevated"], "backgroundCss must override --elevated").toBeDefined();
+      expect(norm(block["--elevated"])).not.toBe(norm(CSS_NIGHT["--elevated"]));
+      // …and --surface-solid is the OPAQUE TWIN of --surface, exactly as
+      // globals.css ships it in both themes. A fixed zinc plate here (what
+      // used to be emitted) is a colour the org never chose sitting next to
+      // a ground-tinted card, and a surface the link derivation would have
+      // to satisfy for no design reason.
+      expect(norm(block["--surface-solid"])).toBe(
+        norm(compositeOver(block["--surface"], background)),
+      );
+    }
+  });
+
+  for (const background of GROUND_CASES) {
+    const groundLabel = background ?? "default palette";
+    for (const [label, primary] of ORG_COLOURS) {
+      it(`${groundLabel} · ${label} ${primary}: --link holds its floors on every surface`, () => {
+        const css = buildBrandThemeCss(
+          background ? { primary, background } : { primary },
+        )!;
+        for (const [scheme, block] of [
+          ["day", day(css)],
+          ["night", night(css)],
+        ] as const) {
+          const surfaces = resolveSurfaces(scheme, background);
+          const link = block["--link"];
+          const ratios = surfaces.map((s) => contrastRatio(link, s));
+          const detail = surfaces
+            .map((s, i) => `${s} ${ratios[i].toFixed(2)}:1`)
+            .join(", ");
+
+          // 1. The ground is never negotiable — this is the old guarantee.
+          expect(
+            ratios[0],
+            `${scheme} --link ${link} on the ground: ${detail}`,
+          ).toBeGreaterThanOrEqual(4.5);
+
+          // 2. AA on EVERY surface whenever any colour could be. The
+          //    predicate is recomputed from the surfaces, so this cannot
+          //    quietly excuse a case it should have caught.
+          if (aaAchievableOnAll(surfaces, 4.5)) {
+            expect(
+              Math.min(...ratios),
+              `${scheme} --link ${link} is sub-AA on a surface: ${detail}`,
+            ).toBeGreaterThanOrEqual(4.5);
+          } else {
+            // 3. A mid-luminance ground admits NO colour that is AA on both
+            //    itself and its own card (see readableOnSurfaces). The floor
+            //    that must still hold is the 3:1 non-text one, and the answer
+            //    must be the max-min optimum available at that hue.
+            expect(
+              Math.min(...ratios),
+              `${scheme} --link ${link} is below the 3:1 graphic floor: ${detail}`,
+            ).toBeGreaterThanOrEqual(3);
+            expect(readableOnSurfaces(primary, surfaces)).toBe(link);
+          }
+        }
+      });
+    }
+  }
+
+  it("the AA-on-every-surface branch is the common case, not a dead one", () => {
+    /* Guards the guard, order-independently: if `aaAchievableOnAll` ever
+       returned false everywhere the assertions above would collapse to the
+       3:1 floor and pass vacuously. Recomputed here over the same matrix. */
+    const verdicts = GROUND_CASES.flatMap((background) =>
+      (["day", "night"] as const).map((scheme) =>
+        aaAchievableOnAll(resolveSurfaces(scheme, background), 4.5),
+      ),
+    );
+    const satisfiable = verdicts.filter(Boolean).length;
+    expect(satisfiable, "no ground admits an AA-everywhere link").toBeGreaterThanOrEqual(
+      GROUND_CASES.length,
+    );
+    // …and it is not vacuously TRUE either: the mid-luminance grounds in the
+    // matrix are there precisely because no colour can satisfy them.
+    expect(
+      verdicts.length - satisfiable,
+      "the unsatisfiable branch is never exercised",
+    ).toBeGreaterThanOrEqual(2);
+  });
+
+  it("the ground-only derivation is REJECTED by this guard", () => {
+    // The exact regression, stated as arithmetic: the colour the old
+    // ground-only walk produced is sub-AA on the surface that ground
+    // resolves to, so a revert cannot pass the assertions above.
+    const groundOnly = readableOnGround("#FDF0D5", "#6F6F6F");
+    expect(norm(groundOnly)).toBe("#fdf2db");
+    const surfaces = resolveSurfaces("day", "#6F6F6F");
+    expect(contrastRatio(groundOnly, surfaces[0])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(groundOnly, surfaces[1])).toBeLessThan(4.5);
+    // …and the surface-aware answer is strictly better on the worst surface.
+    const aware = readableOnSurfaces("#FDF0D5", surfaces);
+    const worst = (c: string) =>
+      Math.min(...surfaces.map((s) => contrastRatio(c, s)));
+    expect(worst(aware)).toBeGreaterThan(worst(groundOnly));
+  });
+
+  it("a legible pigment is still returned BYTE-IDENTICAL across all surfaces", () => {
+    // The "nearest" property must survive the extra constraints: cream on its
+    // own dark-brown ground clears 4.5:1 on every plate that ground resolves
+    // to, so it must not be "improved".
+    const surfaces = resolveSurfaces("night", "#231b16");
+    expect(Math.min(...surfaces.map((s) => contrastRatio("#FDF0D5", s)))).toBeGreaterThanOrEqual(4.5);
+    expect(norm(readableOnSurfaces("#FDF0D5", surfaces))).toBe("#fdf0d5");
+  });
+
+  it("the derivation still holds HUE once every surface is in play", () => {
+    const surfaces = resolveSurfaces("day", null);
+    const derived = readableOnSurfaces("#FDF0D5", surfaces);
+    const rgb = /^#(..)(..)(..)$/.exec(derived)!.slice(1).map((h) => parseInt(h, 16));
+    expect(rgb[0], `${derived} lost its warmth`).toBeGreaterThan(rgb[2]);
+    expect(rgb[1]).toBeGreaterThan(rgb[2]);
   });
 });
 
@@ -337,9 +598,53 @@ describe("(c) an org with NO custom colour is byte-identical to today", () => {
 });
 
 describe("(d) brand and community get IDENTICAL treatment", () => {
-  it("the derivation is workspace-agnostic — same colours in, same CSS out", () => {
+  /* This used to call the same deterministic function twice with equivalent
+     objects and assert the results matched — a tautology that could not fail
+     and therefore guarded nothing. What actually has to hold is that there is
+     NO CHANNEL by which a workspace could reach the derivation, so that is
+     what is asserted: an arity check on the entry point, a behavioural check
+     that an extra `workspace` key is inert, and the injector-level check that
+     the one prop naming a workspace never touches the theme. */
+  it("no workspace can reach the derivation — it takes colours and nothing else", () => {
+    expect(
+      buildBrandThemeCss.length,
+      "buildBrandThemeCss grew a second parameter — a workspace could now branch it",
+    ).toBe(1);
     const colors = { primary: "#FDF0D5", background: "#231b16" };
-    expect(buildBrandThemeCss(colors)).toBe(buildBrandThemeCss({ ...colors }));
+    const asBrand = buildBrandThemeCss({ ...colors, workspace: "brand" } as never);
+    const asCommunity = buildBrandThemeCss({
+      ...colors,
+      workspace: "community",
+    } as never);
+    expect(asBrand).toBe(asCommunity);
+    // …and both are the plain-colours result, so the extra key is ignored
+    // rather than quietly making BOTH sides wrong in the same way.
+    expect(asBrand).toBe(buildBrandThemeCss(colors));
+  });
+
+  it("the injector spends `workspace` on access + endpoint ONLY, never on colour", () => {
+    /* The portal-level assertion that does the real work. `workspace` is a
+       legitimate prop (it selects the access rule and the settings URL), so
+       the guard is not "the word must not appear" — it is that every use of
+       it is one of those two, and that the themed render is unconditional. */
+    const stripAllComments = (s: string) =>
+      stripComments(s).replace(/(^|[^:])\/\/[^\n]*/g, "$1");
+    const injector = stripAllComments(
+      readFileSync(join(ROOT, "components", "brand", "BrandThemeInjector.tsx"), "utf8"),
+    );
+    const uses = [...injector.matchAll(/workspace\s*===\s*"[a-z]+"\s*\?([\s\S]*?);/g)].map(
+      (m) => m[1],
+    );
+    expect(uses.length, "no workspace branch found — has the prop been renamed?").toBe(2);
+    for (const branch of uses) {
+      expect(branch).toMatch(/sessionHas(Community|Brand)Access|\/api\/(community|brand)\/settings/);
+      expect(branch, `workspace branch reaches theming: ${branch}`).not.toMatch(
+        /color|theme|css|primary|background/i,
+      );
+    }
+    // The themed render itself carries no workspace at all.
+    expect(injector).toContain("<BrandThemeStyle colors={colors} />");
+    expect(injector.match(/<BrandThemeStyle/g)?.length).toBe(1);
   });
 
   it("lib/brand-theme.ts contains no brand/community branch at all", () => {
