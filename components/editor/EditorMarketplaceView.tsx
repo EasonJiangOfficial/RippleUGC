@@ -67,12 +67,32 @@ export function EditorMarketplaceView() {
       const res = await fetch(`/api/editor/requests/${id}/claim`, {
         method: "POST",
       });
-      if (res.ok) return { ok: true, status: res.status };
-      const data = (await res.json().catch(() => null)) as { error?: string } | null;
-      // The status is carried through UNCHANGED so the board can tell the RACE
-      // (409 — normal) apart from a genuine failure. Collapsing it to a bare
-      // message is what makes a working marketplace look broken.
-      return { ok: false, status: res.status, error: data?.error };
+      const data = (await res.json().catch(() => null)) as {
+        error?: string;
+        reason?: string;
+        activeClaims?: number;
+        maxActiveClaims?: number;
+      } | null;
+      if (res.ok) {
+        return {
+          ok: true,
+          status: res.status,
+          activeClaims: data?.activeClaims,
+        };
+      }
+      // The status AND the server's machine-readable `reason` are carried
+      // through UNCHANGED so the board can tell three different outcomes apart:
+      // the RACE (409 — normal), the CAP (429 — normal, but a different normal),
+      // and a genuine failure. Collapsing any of them to a bare message is what
+      // makes a working marketplace look broken.
+      return {
+        ok: false,
+        status: res.status,
+        error: data?.error,
+        reason: data?.reason,
+        activeClaims: data?.activeClaims,
+        maxActiveClaims: data?.maxActiveClaims,
+      };
     } catch {
       return { ok: false, error: "Network error — please try again." };
     }

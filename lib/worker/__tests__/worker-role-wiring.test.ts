@@ -219,7 +219,16 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // reconciliation sweep that is idempotent by construction and self-heals.
     // That makes the registration load-bearing in the 46->47 sense — the whole
     // feature is the tick. See worker/discord-member-provision.ts.
-    expect(cronLineIdxs.length).toBe(49);
+    //
+    // 49 -> 50 (Ripple V2, editor marketplace): "editor-job-digest",
+    // "0 */4 * * *", gated on roles.has("housekeeping"). Owner ask: "also make
+    // sure editors get email notifications too." The per-request in-app fan-out
+    // deliberately sends NO email (one message per editor per request is how an
+    // editor gets forty a day and the sending domain gets a spam complaint), so
+    // the email half only exists as this batched window — which makes the
+    // registration the whole feature in the 46->47 sense again. See
+    // worker/editor-job-digest.ts.
+    expect(cronLineIdxs.length).toBe(50);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {

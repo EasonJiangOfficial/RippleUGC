@@ -49,6 +49,39 @@ const notify = vi.hoisted(() => {
   return state;
 });
 
+/**
+ * The EMAIL send layer, instrumented rather than stubbed.
+ *
+ * ⚠️ MOCKED AT lib/editor/request-emails.ts, WHICH IS THE LAYER ABOVE THE
+ * OUTBOX AND TWO LAYERS ABOVE ANY PROVIDER. Nothing in this suite can reach
+ * Resend or SES even in principle. What it records is WHICH message
+ * notifications.ts asked for and with what arguments — the only thing this file
+ * is the right place to assert. Whether the outbox row is idempotent, escaped
+ * and preference-gated is lib/editor/__tests__/marketplace-emails.test.ts's job.
+ */
+const emails = vi.hoisted(() => ({
+  calls: [] as Array<{ fn: string; params: Record<string, unknown> }>,
+}));
+
+vi.mock("@/lib/editor/request-emails", () => {
+  const record =
+    (fn: string) => async (params: Record<string, unknown>) => {
+      emails.calls.push({ fn, params });
+      return { sent: true, deduped: false };
+    };
+  return {
+    sendEditorClaimConfirmedEmail: vi.fn(record("editorClaimConfirmed")),
+    sendEditorClaimReturnedEmail: vi.fn(record("editorClaimReturned")),
+    sendCreatorRequestClaimedEmail: vi.fn(record("creatorClaimed")),
+    sendCreatorRequestDeliveredEmail: vi.fn(record("creatorDelivered")),
+    sendCreatorRequestReturnedEmail: vi.fn(record("creatorReturned")),
+    sendCreatorRequestCancelledEmail: vi.fn(record("creatorCancelled")),
+    sendCreatorPostHeldEmail: vi.fn(record("creatorPostHeld")),
+    sendCreatorPostRescheduleEmail: vi.fn(record("creatorPostReschedule")),
+    resolveMailableUser: vi.fn(async () => ({ email: "e@x.test", name: "E" })),
+  };
+});
+
 vi.mock("@/lib/notification-service", () => ({
   createNotification: vi.fn(async (params: Record<string, unknown>) => {
     notify.calls.push(params as never);
@@ -123,6 +156,7 @@ beforeEach(() => {
   notify.inFlight = 0;
   notify.mode = "ok";
   notify.delayMs = 0;
+  emails.calls.length = 0;
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -175,7 +209,29 @@ describe("the recipient set — exactly the editors who could take the job", () 
     expect(recipientsOfType("EDITOR_REQUEST_AVAILABLE")).toEqual(["ed_both"]);
   });
 
-  it("every editor message is in-app ONLY — email is out of scope this wave", async () => {
+  /**
+   * ⚠️ THIS GUARD WAS INVERTED, NOT DELETED, WHEN EMAIL SHIPPED (owner
+   * 2026-08-08). It used to read "email is out of scope this wave", and after
+   * the marketplace emails landed that sentence would have asserted the WRONG
+   * contract — a green test claiming no mail is sent while mail is very much
+   * being sent.
+   *
+   * The rule it now guards is stronger and is the actual design decision:
+   *   1. `skipEmail: true` STAYS on every `createNotification` call, forever.
+   *      It switches off `createNotification`'s GENERIC one-shell-fits-all
+   *      email path (lib/notification-service.ts). Turning that on would ship
+   *      unreviewed copy AND put a `User.findUnique` + an outbox write per
+   *      recipient inside the creator's charged submit — the exact hazard the
+   *      original opt-out existed for.
+   *   2. The REAL templates go out through lib/editor/request-emails.ts
+   *      instead, which is asserted separately in
+   *      lib/editor/__tests__/marketplace-emails.test.ts against a mocked
+   *      OUTBOX (never a provider).
+   *
+   * Deleting (1) would silently re-enable the generic path on top of the real
+   * one and DOUBLE every message.
+   */
+  it("the GENERIC notification-service email path stays switched off on every call", async () => {
     await seedFundedCreator(ORG_A);
     fake.seedEditor("ed_global", { globalScope: true });
     const created = await submitRequest(ORG_A);
@@ -186,6 +242,59 @@ describe("the recipient set — exactly the editors who could take the job", () 
     for (const call of notify.calls) {
       expect(call.skipEmail, `type=${call.type}`).toBe(true);
     }
+  });
+
+  /**
+   * The other half of the same contract, and the half that would otherwise be
+   * unobservable: the module must not have quietly stopped calling the real
+   * email layer. Asserted at the SEND-LAYER boundary (mocked at the top of this
+   * file) rather than by counting outbox rows, because what matters here is
+   * that notifications.ts still invokes it for the two directions the owner
+   * named — the editor's confirmation and the creator's "it's ready".
+   */
+  it("the REAL marketplace email layer IS invoked for both sides of a claim", async () => {
+    await seedFundedCreator(ORG_A);
+    fake.seedEditor("ed_global", { globalScope: true });
+    const created = await submitRequest(ORG_A);
+
+    emails.calls.length = 0;
+    await claimEditRequest(created.editRequestId, "ed_global", null);
+
+    expect(emails.calls.map((c) => c.fn).sort()).toEqual([
+      "creatorClaimed",
+      "editorClaimConfirmed",
+    ]);
+    const editorMail = emails.calls.find((c) => c.fn === "editorClaimConfirmed")!;
+    expect(editorMail.params.editorUserId).toBe("ed_global");
+    // The count comes from the claim transaction (which read it under the
+    // advisory lock), NOT from a second query — so it is exactly what the cap
+    // was enforced against.
+    expect(editorMail.params.activeClaims).toBe(1);
+  });
+
+  /**
+   * ⚠️ THE FAN-OUT DELIBERATELY SENDS NO EMAIL, and this is the guard that
+   * keeps it that way. One email per editor per request is how an editor gets
+   * forty a day and the sending domain collects a spam complaint; the email
+   * half is the batched worker/editor-job-digest.ts instead. A future "just add
+   * an email here too" would be a one-line change to a bounded loop that runs
+   * inside a CHARGED creator submit, and nothing else in the suite would
+   * notice.
+   */
+  it("notifyEditorsRequestAvailable enqueues NO email, however many editors are in scope", async () => {
+    await seedFundedCreator(ORG_A);
+    for (let i = 0; i < 12; i += 1) {
+      fake.seedEditor(`ed_fan_${i}`, { globalScope: true });
+    }
+
+    emails.calls.length = 0;
+    const res = await notifyEditorsRequestAvailable("er_fan", ORG_A, "A job");
+
+    // The IN-APP fan-out really did reach all twelve...
+    expect(res.attempted).toBe(12);
+    expect(res.delivered).toBe(12);
+    // ...and produced zero email work on the creator's request path.
+    expect(emails.calls).toEqual([]);
   });
 
   it("editor notifications deep-link to the marketplace page that exists", async () => {

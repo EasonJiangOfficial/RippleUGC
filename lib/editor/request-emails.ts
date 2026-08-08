@@ -1,0 +1,505 @@
+/**
+ * lib/editor/request-emails.ts — THE SEND LAYER FOR THE MARKETPLACE EMAILS.
+ *
+ * Owner, 2026-08-08: *"implement notifications for each step"* / *"also make
+ * sure editors get email notifications too"*.
+ *
+ * ═══ WHY THIS IS A SEPARATE MODULE FROM notifications.ts ═══════════════════
+ * `lib/editor/notifications.ts` owns the IN-APP transport and its three
+ * fan-out bounds. This owns the EMAIL transport: recipient resolution, the
+ * preference/suppression gate, the deterministic idempotency key, and the
+ * outbox insert. Splitting them is what keeps the fan-out's bounds readable —
+ * and it makes the ONE structural rule below enforceable in one place.
+ *
+ * ═══ THE ONE STRUCTURAL RULE: EMAIL CANNOT BREAK ANYTHING ══════════════════
+ * Every export here returns a RESULT and NEVER THROWS. Not by convention — by
+ * construction: each is a single `try`/`catch` around everything, and the
+ * catch returns `{ sent: false, reason: "ERROR" }`. A creator's charged POST, an
+ * editor's claim, a delivery and the Q14 sweep all call into here, and none of
+ * them may be rolled back, retried, or slowed by a mail problem.
+ *
+ * ═══ WHY NOT JUST FLIP `skipEmail` OFF? ════════════════════════════════════
+ * `createNotification`'s built-in email path (lib/notification-service.ts)
+ * renders ONE generic shell — eyebrow, title, body, "View details" — for every
+ * notification type in the product. That is right for a long tail of one-off
+ * messages and wrong for these: the owner asked for the delivery email by name,
+ * and "how much time do I have" (2026-08-08) is a whole paragraph of derived
+ * copy that a title/body pair cannot carry. So `skipEmail: true` STAYS on every
+ * `createNotification` call in notifications.ts — the generic path remains
+ * switched off, deliberately — and the real templates are enqueued from here
+ * instead. See lib/editor/__tests__/marketplace-notifications.test.ts, whose
+ * guard now asserts BOTH halves of that contract.
+ *
+ * ═══ IDEMPOTENCY: THE OUTBOX KEY MIRRORS THE IN-APP DEDUPE KEY ═════════════
+ * `enqueueEmail` is idempotent on `messageKey` (a second insert with the same
+ * key returns `deduped: true` and writes nothing). Every key built here is a
+ * PURE function of the same identifiers the in-app `dedupeKey` uses, so a
+ * retried sweep tick, a redelivered BullMQ job and a double-clicked claim all
+ * collapse to one email — the same guarantee the inbox rows already have.
+ *
+ * ═══ SUPPRESSION IS CHECKED TWICE, AND THAT IS NOT REDUNDANT ═══════════════
+ * `drainOutbox` refuses to send to a bounced/complained address. We ALSO check
+ * it here, before enqueuing, because a suppressed recipient that reaches the
+ * outbox becomes a FAILED row and a `EMAIL_RECIPIENT_REJECTED` alert on every
+ * event — noise that says nothing new. Checking at enqueue keeps the outbox a
+ * record of mail we actually intended to send.
+ *
+ * lib-only + WORKER-SAFE: Prisma + lib/email/* only. The Q14 sweep and the
+ * digest cron both run in the Railway worker, so this module must never import
+ * next/*, next-auth, or lib/plan.ts.
+ */
+import { prisma } from "@/lib/prisma";
+import { enqueueEmail, normaliseEmail } from "@/lib/email/outbox";
+import {
+  buildCreatorPostHeldEmail,
+  buildCreatorPostRescheduleEmail,
+  buildCreatorRequestCancelledEmail,
+  buildCreatorRequestClaimedEmail,
+  buildCreatorRequestDeliveredEmail,
+  buildCreatorRequestReturnedEmail,
+  buildEditorClaimConfirmedEmail,
+  buildEditorClaimReturnedEmail,
+  type JobClocks,
+  type MarketplaceEmail,
+} from "@/lib/email/editor-marketplace";
+
+/**
+ * Why an email was or was not enqueued. Reported so a caller (and a test) can
+ * tell "we chose not to" apart from "it broke" — the distinction the in-app
+ * `NotificationResult` already makes for the same reason.
+ */
+export type MarketplaceEmailResult =
+  | { sent: true; deduped: boolean }
+  | {
+      sent: false;
+      reason:
+        | "NO_RECIPIENT"
+        | "SUPPRESSED"
+        | "OPTED_OUT"
+        | "NOT_FOUND"
+        | "ERROR";
+    };
+
+const NOT_FOUND: MarketplaceEmailResult = Object.freeze({
+  sent: false,
+  reason: "NOT_FOUND",
+});
+const ERRORED: MarketplaceEmailResult = Object.freeze({
+  sent: false,
+  reason: "ERROR",
+});
+
+/**
+ * One user's mail-worthiness, in ONE read.
+ *
+ * Returns `null` for every reason not to send (no row, no address, a bounced or
+ * complained address). `name` rides along because every template greets the
+ * person by first name and a second query for it would double the per-event
+ * cost of the whole feature.
+ */
+export interface MailableUser {
+  readonly email: string;
+  readonly name: string | null;
+}
+
+export async function resolveMailableUser(
+  userId: string,
+): Promise<MailableUser | null> {
+  const row = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { email: true, name: true, emailDeliveryStatus: true },
+  });
+  if (!row?.email) return null;
+  // `emailDeliveryStatus` is written by the Resend webhook. Anything other than
+  // "ok" (and null, which is the pre-webhook default) means the address has
+  // bounced or complained and must not be mailed again.
+  if (row.emailDeliveryStatus && row.emailDeliveryStatus !== "ok") return null;
+  return { email: normaliseEmail(row.email), name: row.name ?? null };
+}
+
+/**
+ * The ONE place an outbox row is inserted for this feature.
+ *
+ * `costOwnerUserId` is the user whose action INCURRED the send, which is not
+ * always the recipient (lib/email/outbox.ts's own contract): a creator's
+ * submission is what causes an editor's mail, so the creator owns that cost.
+ */
+async function enqueue(
+  messageKey: string,
+  to: string,
+  mail: MarketplaceEmail,
+  costOwnerUserId: string,
+): Promise<MarketplaceEmailResult> {
+  const res = await enqueueEmail({
+    messageKey,
+    to,
+    subject: mail.subject,
+    html: mail.html,
+    costOwnerUserId,
+  });
+  return { sent: true, deduped: res.deduped };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE REQUEST READ — one shape, every caller
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Everything the templates need about one request, in a SINGLE query.
+ *
+ * ⚠️ `scheduledPost.scheduledAt` IS THE JOIN THE OWNER ASKED FOR (2026-08-08:
+ * *"editors should be able to see when the creator has it scheduled"*).
+ * `EditRequest.scheduledPostId` is nullable — every request raised from the old
+ * standalone /editing board has none, and `onDelete: SetNull` clears it if the
+ * planner row is deleted — so this is `null` far more often than not and every
+ * consumer must render that as "not scheduled", never as a wrong clock.
+ */
+const REQUEST_SELECT = {
+  id: true,
+  creatorUserId: true,
+  editorUserId: true,
+  title: true,
+  caption: true,
+  deliveryDeadlineAt: true,
+  deliveryNote: true,
+  scheduledPostId: true,
+  creator: { select: { name: true } },
+  editor: { select: { name: true } },
+  scheduledPost: { select: { scheduledAt: true } },
+  _count: { select: { assets: true } },
+} as const;
+
+interface RequestRow {
+  id: string;
+  creatorUserId: string;
+  editorUserId: string | null;
+  title: string | null;
+  caption: string | null;
+  deliveryDeadlineAt: Date | null;
+  deliveryNote: string | null;
+  scheduledPostId: string | null;
+  creator?: { name: string | null } | null;
+  editor?: { name: string | null } | null;
+  scheduledPost?: { scheduledAt: Date | null } | null;
+  _count?: { assets: number } | null;
+}
+
+async function readRequest(editRequestId: string): Promise<RequestRow | null> {
+  const row = await prisma.editRequest.findUnique({
+    where: { id: editRequestId },
+    select: REQUEST_SELECT,
+  });
+  return (row as unknown as RequestRow) ?? null;
+}
+
+/** The job's display label: title, else caption, else null (templates default). */
+function labelOf(row: RequestRow): string | null {
+  return row.title?.trim() || row.caption?.trim() || null;
+}
+
+/** The two clocks, as the templates consume them. */
+export function clocksOf(row: RequestRow): JobClocks {
+  return {
+    deliveryDeadlineAt: row.deliveryDeadlineAt ?? null,
+    scheduledAt: row.scheduledPost?.scheduledAt ?? null,
+  };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// EDITOR-FACING
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * "The job is yours." Sent to the WINNER of the claim race only — the loser
+ * took the 409 branch and never reaches here, so this can never tell two
+ * editors the same job is theirs.
+ *
+ * NOT gated on `emailOnNewJobs`: that preference silences the DIGEST (an
+ * invitation to take work), not confirmations about work already accepted. An
+ * editor cannot opt out of being told a 72-hour clock has started on something
+ * they clicked.
+ */
+export async function sendEditorClaimConfirmedEmail(params: {
+  editRequestId: string;
+  editorUserId: string;
+  /** Counted by the claim transaction under the advisory lock. Omitted ⇒ the
+   *  email makes NO capacity claim, rather than guessing one. */
+  activeClaims?: number;
+  maxActiveClaims: number;
+  marketplacePath: string;
+  now?: Date;
+}): Promise<MarketplaceEmailResult> {
+  try {
+    const [row, user] = await Promise.all([
+      readRequest(params.editRequestId),
+      resolveMailableUser(params.editorUserId),
+    ]);
+    if (!row) return NOT_FOUND;
+    if (!user) return { sent: false, reason: "NO_RECIPIENT" };
+
+    const mail = buildEditorClaimConfirmedEmail({
+      editorName: user.name,
+      title: labelOf(row),
+      creatorName: row.creator?.name ?? null,
+      clocks: clocksOf(row),
+      activeClaims: params.activeClaims,
+      maxActiveClaims: params.maxActiveClaims,
+      assetCount: row._count?.assets ?? 0,
+      marketplacePath: params.marketplacePath,
+      now: params.now ?? new Date(),
+    });
+    // Mirrors the in-app dedupeKey `editor-request-claimed:{id}:{editor}` — a
+    // re-offered request claimed AGAIN by the SAME editor is a genuinely new
+    // event, but a retried claim is not, and only the editor id can tell them
+    // apart... so the key deliberately includes the delivery deadline, which
+    // is reset on every fresh claim.
+    const stamp = row.deliveryDeadlineAt?.getTime() ?? 0;
+    return await enqueue(
+      `editor-claim-confirmed:${row.id}:${params.editorUserId}:${stamp}`,
+      user.email,
+      mail,
+      params.editorUserId,
+    );
+  } catch {
+    return ERRORED;
+  }
+}
+
+/**
+ * ⚠️ THE MESSAGE THAT EXISTED IN NO TRANSPORT AT ALL.
+ *
+ * `sweepAbandonedClaims` told the CREATOR their job went back to the pool and
+ * re-offered it to every editor in scope — and said NOTHING to the editor whose
+ * claim had just been taken away. Their row simply vanished from "Your active
+ * jobs" between two page loads.
+ *
+ * `reclaimStamp` is the delivery deadline that JUST expired, which is what
+ * makes the key unique per claim-and-lose cycle: the same editor can claim,
+ * lose, re-claim and lose the same request again, and those are two distinct
+ * events that must both be delivered.
+ */
+export async function sendEditorClaimReturnedEmail(params: {
+  editRequestId: string;
+  editorUserId: string;
+  title: string | null;
+  cancelled: boolean;
+  reclaimStamp: number;
+  marketplacePath: string;
+}): Promise<MarketplaceEmailResult> {
+  try {
+    const user = await resolveMailableUser(params.editorUserId);
+    if (!user) return { sent: false, reason: "NO_RECIPIENT" };
+    const mail = buildEditorClaimReturnedEmail({
+      editorName: user.name,
+      title: params.title,
+      cancelled: params.cancelled,
+      marketplacePath: params.marketplacePath,
+    });
+    return await enqueue(
+      `editor-claim-returned:${params.editRequestId}:${params.editorUserId}:${params.reclaimStamp}`,
+      user.email,
+      mail,
+      params.editorUserId,
+    );
+  } catch {
+    return ERRORED;
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// CREATOR-FACING
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** "An editor picked up your request." */
+export async function sendCreatorRequestClaimedEmail(params: {
+  editRequestId: string;
+  linkPath: string;
+  now?: Date;
+}): Promise<MarketplaceEmailResult> {
+  try {
+    const row = await readRequest(params.editRequestId);
+    if (!row) return NOT_FOUND;
+    const user = await resolveMailableUser(row.creatorUserId);
+    if (!user) return { sent: false, reason: "NO_RECIPIENT" };
+
+    const mail = buildCreatorRequestClaimedEmail({
+      creatorName: user.name,
+      title: labelOf(row),
+      editorName: row.editor?.name ?? null,
+      clocks: clocksOf(row),
+      linkPath: params.linkPath,
+      now: params.now ?? new Date(),
+    });
+    const stamp = row.deliveryDeadlineAt?.getTime() ?? 0;
+    return await enqueue(
+      `creator-request-claimed:${row.id}:${stamp}`,
+      user.email,
+      mail,
+      // The EDITOR's claim caused this send; when the row has somehow lost its
+      // editor, the creator owns the cost rather than nobody.
+      row.editorUserId ?? row.creatorUserId,
+    );
+  } catch {
+    return ERRORED;
+  }
+}
+
+/**
+ * THE ONE THE OWNER NAMED: *"is there notifications for editing job finished
+ * for the creator to their email."*
+ */
+export async function sendCreatorRequestDeliveredEmail(params: {
+  editRequestId: string;
+  linkPath: string;
+  now?: Date;
+}): Promise<MarketplaceEmailResult> {
+  try {
+    const row = await readRequest(params.editRequestId);
+    if (!row) return NOT_FOUND;
+    const user = await resolveMailableUser(row.creatorUserId);
+    if (!user) return { sent: false, reason: "NO_RECIPIENT" };
+
+    const mail = buildCreatorRequestDeliveredEmail({
+      creatorName: user.name,
+      title: labelOf(row),
+      editorName: row.editor?.name ?? null,
+      deliveryNote: row.deliveryNote ?? null,
+      scheduledAt: row.scheduledPost?.scheduledAt ?? null,
+      linkPath: params.linkPath,
+      now: params.now ?? new Date(),
+    });
+    // Delivery is terminal, so the request id alone is a complete key.
+    return await enqueue(
+      `creator-request-delivered:${row.id}`,
+      user.email,
+      mail,
+      row.editorUserId ?? row.creatorUserId,
+    );
+  } catch {
+    return ERRORED;
+  }
+}
+
+/** "Your edit request is back in the pool." */
+export async function sendCreatorRequestReturnedEmail(params: {
+  editRequestId: string;
+  creatorUserId: string;
+  title: string | null;
+  linkPath: string;
+}): Promise<MarketplaceEmailResult> {
+  try {
+    const user = await resolveMailableUser(params.creatorUserId);
+    if (!user) return { sent: false, reason: "NO_RECIPIENT" };
+    const mail = buildCreatorRequestReturnedEmail({
+      creatorName: user.name,
+      title: params.title,
+      linkPath: params.linkPath,
+    });
+    // Q14 caps this at ONE reclaim (EDIT_REQUEST_MAX_RECLAIMS = 1) before the
+    // request is cancelled outright, so a request-scoped key cannot collide
+    // across two distinct return-to-pool events — the same argument the in-app
+    // dedupeKey makes.
+    return await enqueue(
+      `creator-request-returned:${params.editRequestId}`,
+      user.email,
+      mail,
+      params.creatorUserId,
+    );
+  } catch {
+    return ERRORED;
+  }
+}
+
+/** "Cancelled + refunded" — with the two timeout causes kept apart. */
+export async function sendCreatorRequestCancelledEmail(params: {
+  editRequestId: string;
+  creatorUserId: string;
+  title: string | null;
+  refundedCredits: number;
+  cause: "CLAIM_TIMEOUT" | "DELIVERY_TIMEOUT";
+  linkPath: string;
+}): Promise<MarketplaceEmailResult> {
+  try {
+    const user = await resolveMailableUser(params.creatorUserId);
+    if (!user) return { sent: false, reason: "NO_RECIPIENT" };
+    const mail = buildCreatorRequestCancelledEmail({
+      creatorName: user.name,
+      title: params.title,
+      refundedCredits: params.refundedCredits,
+      cause: params.cause,
+      linkPath: params.linkPath,
+    });
+    return await enqueue(
+      `creator-request-cancelled:${params.editRequestId}`,
+      user.email,
+      mail,
+      params.creatorUserId,
+    );
+  } catch {
+    return ERRORED;
+  }
+}
+
+/**
+ * "Your post is on hold."
+ *
+ * ⚠️ THE KEY CARRIES THE GATE, exactly as the in-app dedupeKey does. The hold
+ * is re-evaluated on every sweep tick, so a per-post key would announce the
+ * FIRST blocking gate and then go silent forever — including when the situation
+ * changes ("the editor delivered, now it's waiting on approval"), which is
+ * precisely when a new message is informative. Three gates ⇒ at most three
+ * emails per post for an entire hold.
+ */
+export async function sendCreatorPostHeldEmail(params: {
+  scheduledPostId: string;
+  creatorUserId: string;
+  gate: string;
+  gateLabel: string;
+  gateExplanation: string;
+  linkPath: string;
+}): Promise<MarketplaceEmailResult> {
+  try {
+    const user = await resolveMailableUser(params.creatorUserId);
+    if (!user) return { sent: false, reason: "NO_RECIPIENT" };
+    const mail = buildCreatorPostHeldEmail({
+      creatorName: user.name,
+      gateLabel: params.gateLabel,
+      gateExplanation: params.gateExplanation,
+      linkPath: params.linkPath,
+    });
+    return await enqueue(
+      `creator-post-held:${params.scheduledPostId}:${params.gate}`,
+      user.email,
+      mail,
+      params.creatorUserId,
+    );
+  } catch {
+    return ERRORED;
+  }
+}
+
+/** "Your edited post needs a new time." One such moment per post. */
+export async function sendCreatorPostRescheduleEmail(params: {
+  scheduledPostId: string;
+  creatorUserId: string;
+  explanation: string;
+  linkPath: string;
+}): Promise<MarketplaceEmailResult> {
+  try {
+    const user = await resolveMailableUser(params.creatorUserId);
+    if (!user) return { sent: false, reason: "NO_RECIPIENT" };
+    const mail = buildCreatorPostRescheduleEmail({
+      creatorName: user.name,
+      explanation: params.explanation,
+      linkPath: params.linkPath,
+    });
+    return await enqueue(
+      `creator-post-reschedule:${params.scheduledPostId}`,
+      user.email,
+      mail,
+      params.creatorUserId,
+    );
+  } catch {
+    return ERRORED;
+  }
+}

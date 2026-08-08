@@ -253,6 +253,7 @@ import { evaluateAllVaTrends } from "./va-trend-alerts";
 import { evaluateAllCampaignTrends } from "./campaign-pace-alerts";
 import { runCreatorPerformanceEmails } from "./creator-performance-emails";
 import { runPostMilestoneEmails } from "./post-milestone-emails";
+import { runEditorJobDigest } from "./editor-job-digest";
 import { runRoadmapReminderEmails } from "./roadmap-reminder-emails";
 import { runCreatorTodoReminders } from "./creator-todo-reminders";
 import { runWeeklyGoalReminders } from "./weekly-goal-reminders";
@@ -3674,6 +3675,55 @@ if (roles.has("housekeeping")) cron.schedule("45 6 * * *", () => {
       await recordAlert({
         severity: "ERROR",
         source: ALERT_SOURCES.CRON_POST_MILESTONE_EMAILS,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
+// ─── Editing-marketplace "new jobs waiting" digest — every 4h on the hour ──
+// The BATCHED half of the Q12.4 editor fan-out (owner 2026-08-08: "also make
+// sure editors get email notifications too"). The per-request in-app
+// notification is instant and unchanged; this is the email nudge for an editor
+// who is not looking at the board.
+//
+// ⚠️ `0 */4 * * *` MUST STAY IN STEP WITH `DIGEST_INTERVAL_MS` (4h) in
+// worker/editor-job-digest.ts — cron cannot import a constant, so the two are
+// one number written twice and worker/__tests__/editor-job-digest.test.ts
+// asserts they still agree. The window the run covers is CLOSED and ALIGNED, so
+// a late tick still covers exactly its own interval; the outbox messageKey
+// carries the bucket, so two replicas produce one email.
+//
+// Hard ceiling: 6 emails per editor per day, and only for windows in which new
+// work actually arrived.
+
+if (roles.has("housekeeping")) cron.schedule("0 */4 * * *", () => {
+  // 30 min TTL — a capped sweep over a tiny editor population, well under the
+  // 4h cadence.
+  void safeWithCronLock("editor-job-digest", 30 * 60 * 1000, async () => {
+    console.log("[cron] Running editor job digest...");
+    const start = Date.now();
+    try {
+      const r = await runEditorJobDigest();
+      await heartbeat(
+        "editor-job-digest",
+        "ok",
+        `Window ${r.windowStart.toISOString()}→${r.windowEnd.toISOString()}: scanned ${r.scanned} editors — ${r.emailed} emailed, ${r.deduped} deduped, ${r.skippedNoNewJobs} nothing new, ${r.skippedAtCapacity} at capacity, ${r.skippedUnmailable} unmailable, ${r.overflow} deferred, ${r.errors} errors`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Editor job digest error:", err);
+      await heartbeat(
+        "editor-job-digest",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_EDITOR_JOB_DIGEST,
         code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
         message: err instanceof Error ? err.message : String(err),
         error: err,

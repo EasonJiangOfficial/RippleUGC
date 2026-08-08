@@ -17,6 +17,7 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, within, waitFor, fireEvent } from "@testing-library/react";
 import { EditorMarketplaceBoard } from "@/components/editor/EditorMarketplaceBoard";
 import {
+  AT_CAPACITY_QUEUE,
   CLAIMED_ONLY_QUEUE,
   DELIVERED_ONLY_QUEUE,
   EMPTY_QUEUE,
@@ -279,5 +280,183 @@ describe("scope and empty states", () => {
     const { container } = renderBoard({ queue: null, loading: true });
     expect(screen.getByTestId("editor-marketplace-loading")).toBeTruthy();
     expect(container.querySelector(".animate-spin")).toBeNull();
+  });
+});
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * THE 6-JOB CAP, AS THE EDITOR EXPERIENCES IT (owner, 2026-08-08: *"editors
+ * cant have more than 6 jobs active in their queue"*).
+ *
+ * ⚠️ THE CONTROL IS DRIVEN BY THE SERVER'S COUNT, NEVER BY `claimed.length`.
+ * `AT_CAPACITY_QUEUE` is byte-for-byte `POPULATED_QUEUE` with a different
+ * `capacity` — the claimed LIST is identical in both — so any implementation
+ * that tallied the list instead would render the two identically and every
+ * assertion below would fail. That is the property this block exists for; this
+ * repo has already shipped a client control more permissive than its server.
+ */
+describe("the 6-job active cap", () => {
+  it("always shows the count, even with headroom — a limit discovered by refusal reads as a bug", () => {
+    renderBoard();
+    const strip = screen.getByTestId("editor-capacity-strip");
+    expect(strip).toHaveAttribute("data-at-capacity", "false");
+    expect(strip.textContent).toMatch(/2 of 6 active jobs/i);
+    expect(strip.textContent).toMatch(/can claim 4 more/i);
+    // And says what does NOT count, because "delivered still blocks me" is the
+    // wrong mental model to let an editor form.
+    expect(strip.textContent).toMatch(/delivered jobs don't count/i);
+  });
+
+  it("at the limit, EVERY Accept control is disabled and carries the reason", () => {
+    renderBoard({ queue: AT_CAPACITY_QUEUE, onClaim: async () => ({ ok: true }) });
+
+    const strip = screen.getByTestId("editor-capacity-strip");
+    expect(strip).toHaveAttribute("data-at-capacity", "true");
+    expect(strip.textContent).toMatch(/at the limit of 6 active jobs/i);
+
+    const buttons = screen.getAllByTestId("editor-claim-button");
+    expect(buttons.length).toBeGreaterThan(0);
+    for (const b of buttons) {
+      expect(b).toBeDisabled();
+      expect(b).toHaveAttribute("data-disabled-reason", "AT_CAPACITY");
+    }
+  });
+
+  it("⚠️ the SAME claimed list with headroom leaves the controls ENABLED", () => {
+    // The ONLY difference between this render and the one above is the server's
+    // `capacity`. If the board derived the cap locally, both would look the same.
+    expect(AT_CAPACITY_QUEUE.claimed).toEqual(POPULATED_QUEUE.claimed);
+    renderBoard({ onClaim: async () => ({ ok: true }) });
+    for (const b of screen.getAllByTestId("editor-claim-button")) {
+      expect(b).not.toBeDisabled();
+    }
+  });
+
+  it("every capped row explains itself, rather than leaving a dead button", () => {
+    renderBoard({ queue: AT_CAPACITY_QUEUE, onClaim: async () => ({ ok: true }) });
+    const notes = screen.getAllByTestId("editor-claim-capped");
+    expect(notes.length).toBe(AT_CAPACITY_QUEUE.available.length);
+    expect(notes[0].textContent).toMatch(/holding 6 of 6 active jobs/i);
+  });
+
+  it("a 429 from the server renders as the CAP, not as the 409 race and not as an error", async () => {
+    // The three outcomes are three different messages. Rendering a hard limit as
+    // "another editor got there first" is a lie an editor acts on — they'd try
+    // the next row, and the next.
+    const onRefresh = vi.fn();
+    renderBoard({
+      onRefresh,
+      onClaim: async () => ({
+        ok: false,
+        status: 429,
+        reason: "AT_CAPACITY",
+        activeClaims: 6,
+        maxActiveClaims: 6,
+        error: "You're already working on 6 jobs.",
+      }),
+    });
+
+    fireEvent.click(screen.getAllByTestId("editor-claim-button")[0]);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-claim-refused-cap")).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId("editor-claim-lost")).toBeNull();
+    expect(screen.queryByTestId("editor-row-error")).toBeNull();
+    // A stale local view is how we got the 429 at all, so re-read the server.
+    expect(onRefresh).toHaveBeenCalled();
+  });
+
+  it("⚠️ a payload with NO capacity fails CLOSED", () => {
+    // An old cached response or a partial failure must not hand out a seventh
+    // job. Refusing a claim the server would have allowed costs one refresh;
+    // allowing one it would have refused is unrecoverable.
+    const { capacity: _dropped, ...noCapacity } = POPULATED_QUEUE;
+    void _dropped;
+    renderBoard({
+      queue: noCapacity as typeof POPULATED_QUEUE,
+      onClaim: async () => ({ ok: true }),
+    });
+    expect(screen.getByTestId("editor-capacity-strip")).toHaveAttribute(
+      "data-at-capacity",
+      "true",
+    );
+    for (const b of screen.getAllByTestId("editor-claim-button")) {
+      expect(b).toBeDisabled();
+    }
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * "WHEN HAS THE CREATOR GOT THIS SCHEDULED, AND HOW LONG HAVE I GOT?"
+ * (owner, 2026-08-08).
+ *
+ * The two clocks — the 72h SLA and the creator's post time — can disagree, and
+ * the disagreement is the interesting case. These assert the RENDERED SENTENCE,
+ * not a class name, because "shows the scheduled time" and "shows the RIGHT
+ * scheduled time in a form an editor in another country can read" are different
+ * claims.
+ */
+describe("the creator's scheduled time and the binding deadline", () => {
+  it("shows the post time on an UNCLAIMED job, so an editor can judge before spending a slot", () => {
+    renderBoard();
+    const lines = screen.getAllByTestId("editor-scheduled-time");
+    const set = lines.filter((l) => l.getAttribute("data-scheduled") === "set");
+    expect(set.length).toBeGreaterThan(0);
+    expect(set[0].textContent).toMatch(/creator has this scheduled for/i);
+    // The relative span too — an absolute instant alone makes the reader do the
+    // arithmetic.
+    expect(set[0].textContent).toMatch(/from now/i);
+  });
+
+  it("⚠️ NO scheduled time renders as that, never as a missing or defaulted clock", () => {
+    renderBoard();
+    const none = screen
+      .getAllByTestId("editor-scheduled-time")
+      .filter((l) => l.getAttribute("data-scheduled") === "none");
+    // Most requests have no planner row at all — the standalone-board flow mints
+    // one later — so this is the COMMON case, not an edge case.
+    expect(none.length).toBeGreaterThan(0);
+    expect(none[0].textContent).toMatch(/no scheduled post time yet/i);
+    expect(none[0].textContent).not.toMatch(/invalid date|nan|1970/i);
+  });
+
+  it("names the timezone, so a shared inbox or a colleague abroad cannot misread it", () => {
+    renderBoard();
+    const set = screen
+      .getAllByTestId("editor-scheduled-time")
+      .find((l) => l.getAttribute("data-scheduled") === "set")!;
+    // A bare "2:00 PM" is only unambiguous to someone who already knows which
+    // zone rendered it — the wrong assumption for a marketplace whose editors
+    // and creators are in different countries by design.
+    expect(set.textContent).toMatch(/[A-Z]{2,5}(\+|-)?\d*\b|GMT|UTC/);
+  });
+
+  it("when the creator's time is TIGHTER than the SLA, the row says the post time binds", () => {
+    renderBoard({ queue: CLAIMED_ONLY_QUEUE });
+    const binding = screen.getByTestId("editor-binding-deadline");
+    expect(binding).toHaveAttribute("data-binding", "SCHEDULED");
+    expect(binding.textContent).toMatch(/creator's post time comes first/i);
+  });
+
+  it("⚠️ a PASSED post time says HELD, never 'expired' — the job is still worth finishing", () => {
+    renderBoard({ queue: POPULATED_QUEUE });
+    const past = screen
+      .getAllByTestId("editor-scheduled-time")
+      .find((l) => /that time has passed/i.test(l.textContent ?? ""));
+    expect(past).toBeTruthy();
+    // The edit gates HOLD the post rather than publishing late, and the creator
+    // re-times it. "Expired" would make an editor abandon recoverable work.
+    expect(past!.textContent).toMatch(/post is held until the edit lands/i);
+    expect(past!.textContent).not.toMatch(/expired|useless|too late/i);
+  });
+
+  it("does not claim a binding conflict when the SLA is the tighter clock", () => {
+    // r5 is past due on the SLA AND past its post time; r4 is the divergence
+    // case. Only genuine "schedule sooner than SLA" rows carry the banner.
+    renderBoard({ queue: DELIVERED_ONLY_QUEUE });
+    expect(screen.queryByTestId("editor-binding-deadline")).toBeNull();
   });
 });

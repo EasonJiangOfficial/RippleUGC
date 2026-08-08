@@ -206,6 +206,10 @@ function editorRow(over: Partial<EditorRequestDto> = {}): EditorRequestDto {
     mine: true,
     reclaimCount: 0,
     createdAt: new Date().toISOString(),
+    // This suite is about the INGREDIENT DOWNLOAD, not the clocks — a request
+    // raised from the standalone board has no planner row, which is also the
+    // most common real shape.
+    scheduledAt: null,
     ...over,
   };
 }
@@ -217,6 +221,10 @@ function queue(over: Partial<EditorMarketplaceQueueDto> = {}): EditorMarketplace
     delivered: [],
     lapsed: [],
     scope: { globalScope: true, active: true, actingBrandId: null },
+    // Headroom, so nothing in this suite is disabled by the 6-job cap. A
+    // fixture defaulting to at-capacity would silently turn every download
+    // assertion here into an assertion about the cap.
+    capacity: { activeClaims: 1, maxActiveClaims: 6, atCapacity: false },
     ...over,
   };
 }
