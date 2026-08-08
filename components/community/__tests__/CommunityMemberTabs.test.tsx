@@ -100,11 +100,13 @@ describe("CommunityMemberTabs · roadmapEnabled gating", () => {
     render(<CommunityMemberTabs communityId="c1" roadmapEnabled={false} />);
 
     expect(screen.queryByRole("button", { name: /roadmap/i })).toBeNull();
-    // The other tabs are unaffected.
+    // The other STILL-VISIBLE tabs are unaffected. (To-Dos + Weekly Goals are
+    // no longer among them — the temporary owner hide withholds both; see the
+    // dedicated describe below. This assertion was INVERTED, not deleted.)
     expect(screen.getByRole("button", { name: /members/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /course/i })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /to-dos/i })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /weekly goals/i })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /to-dos/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /weekly goals/i })).toBeNull();
   });
 
   it("roadmapEnabled=false + ?tab=roadmap deep-link: falls back to Members, not a disabled Roadmap pane", () => {
@@ -139,5 +141,66 @@ describe("CommunityMemberTabs · roadmapEnabled gating", () => {
     render(<CommunityMemberTabs communityId="c1" roadmapEnabled={true} />);
 
     expect(screen.getByTestId("view-roadmap")).toBeTruthy();
+  });
+});
+
+// ────────── TEMPORARY To-Dos / Weekly Goals hide (owner, 2026-08-08) ───────
+// The third tab gate, alongside opportunitiesEnabled / roadmapEnabled: the ONE
+// switch in lib/community/hidden-tabs.ts. Same mechanism (drop the entry, don't
+// disable it), so a deep-link to a hidden tab resets to Members exactly like a
+// disabled `?tab=opportunities`.
+//
+// The REVERSE direction (switch off → both tabs return, panes mount) is pinned
+// in components/community/__tests__/temporarily-hidden-tabs.test.tsx, which
+// mocks the module — this suite runs against the REAL switch.
+describe("CommunityMemberTabs · temporary To-Dos / Weekly Goals hide", () => {
+  it("neither tab button renders (both are withheld by the one switch)", () => {
+    searchParams.tab = null;
+    render(
+      <CommunityMemberTabs
+        communityId="c-1"
+        opportunitiesEnabled
+        roadmapEnabled
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: /to-dos/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /weekly goals/i })).toBeNull();
+    // The tabs that are NOT hidden all still render (the hide is scoped).
+    for (const label of [/members/i, /course/i, /roadmap/i, /opportunities/i]) {
+      expect(screen.getByRole("button", { name: label })).toBeTruthy();
+    }
+  });
+
+  it("`?tab=todos` deep-link RESETS to Members (no hidden tab, no MemberTodoView)", () => {
+    searchParams.tab = "todos";
+    render(<CommunityMemberTabs communityId="c-1" />);
+
+    expect(screen.getByTestId("view-members")).toBeTruthy();
+    expect(screen.queryByTestId("view-todos")).toBeNull();
+    expect(screen.queryByRole("button", { name: /to-dos/i })).toBeNull();
+  });
+
+  it("`?tab=weekly-goals` deep-link RESETS to Members (no hidden tab, no MemberWeeklyGoalsView)", () => {
+    searchParams.tab = "weekly-goals";
+    render(<CommunityMemberTabs communityId="c-1" />);
+
+    expect(screen.getByTestId("view-members")).toBeTruthy();
+    expect(screen.queryByTestId("view-weekly-goals")).toBeNull();
+    expect(screen.queryByRole("button", { name: /weekly goals/i })).toBeNull();
+  });
+
+  it("a deep-link that arrives AFTER mount is refused too (the effect uses the same visible-tab list)", () => {
+    // Mount on Members, then re-render as if `?tab=todos` was pushed (the
+    // roadmap-lesson deep-link pattern). The sync effect must not honor it.
+    searchParams.tab = null;
+    const { rerender } = render(<CommunityMemberTabs communityId="c-1" />);
+    expect(screen.getByTestId("view-members")).toBeTruthy();
+
+    searchParams.tab = "todos";
+    rerender(<CommunityMemberTabs communityId="c-1" />);
+
+    expect(screen.getByTestId("view-members")).toBeTruthy();
+    expect(screen.queryByTestId("view-todos")).toBeNull();
   });
 });

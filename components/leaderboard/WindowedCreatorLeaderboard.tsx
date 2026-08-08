@@ -19,7 +19,10 @@ interface WindowedCreatorLeaderboardProps {
   /** Overview selector period. */
   period?: OverviewPeriod;
   title?: string;
+  /** PRIMARY card/row click — the creator/member detail page. */
   onSelect?: (creatorId: string) => void;
+  /** SECONDARY explicit "View as" action per card/row (read-only session). */
+  onViewAs?: (creatorId: string) => void;
   showAllCreatorsView?: boolean;
 }
 
@@ -29,6 +32,7 @@ export function WindowedCreatorLeaderboard({
   period,
   title,
   onSelect,
+  onViewAs,
   showAllCreatorsView,
 }: WindowedCreatorLeaderboardProps) {
   const [entries, setEntries] =
@@ -78,6 +82,7 @@ export function WindowedCreatorLeaderboard({
       title={resolvedTitle}
       isLoading={isLoading && entries.length === 0}
       onSelect={onSelect}
+      onViewAs={onViewAs}
       showAllCreatorsView={showAllCreatorsView}
     />
   );
