@@ -167,8 +167,8 @@ twice.
 | Unit | Scope | Size |
 |---|---|---|
 | 4.1 | `/brand/dashboard` — converge onto `workspace/dashboard/*` primitives (§3A #9); it is the only dashboard that ignores them | L |
-| 4.2 | `/brand/creators`, `/community/creators` — collapse `BrandCreatorsLeaderboard` vs the community inline `<table>` (§3A #7), and `InviteCreatorsCard` (177L) vs `CommunityInviteCard` (353L) (§3A #6) | M |
-| 4.3 | `/brand/team`, `/community/team` — the brand invite/roster block is **396L inline** reimplementing `CommunityLeadersCard` (§3A #5) | M |
+| 4.2 | ~~`/brand/creators`, `/community/creators` — collapse `BrandCreatorsLeaderboard` vs the community inline `<table>` (§3A #7), and `InviteCreatorsCard` (177L) vs `CommunityInviteCard` (353L) (§3A #6)~~ **The COLLAPSE landed on `main` first** (2026-08): all four are deleted, replaced by `components/org/OrgCreatorsRoster` + `components/org/OrgInviteCreatorsCard`. What remained for this line was only the RESTYLE of the replacements, done in the main→V2 catch-up merge. | M |
+| 4.3 | ~~`/brand/team`, `/community/team` — the brand invite/roster block is **396L inline** reimplementing `CommunityLeadersCard` (§3A #5)~~ **The COLLAPSE landed on `main` first** (2026-08): both sides render `components/org/OrgTeamCard`; the inline fork and `CommunityLeadersCard` are deleted. `CommunityLeadersCard`'s V2.1 treatment (RoleTag, hairline-divided rows, `ui/Avatar`) was re-applied to `OrgTeamCard` in the catch-up merge. | M |
 | 4.4 | `/brand/payments` (**2203L**) | L |
 | 4.5 | `/brand/settings`, `/brand/alerts`, `/community/settings`, `/community/alerts` | M |
 | 4.6 | `/community/roadmap`, `/community/course` — the shared units brand re-exports; restyle once, both sides benefit | M |
