@@ -1,0 +1,236 @@
+/**
+ * The per-user Discord link flow — start + callback.
+ *
+ * This flow is NEW and is the only reason a membership check is possible at
+ * all, so the tests are about what it must never do: request more scope than
+ * `identify`, accept a state minted for the OTHER Discord OAuth flow, bind a
+ * Discord account to the wrong Ripple user, or store a Discord token.
+ *
+ * All HTTP is mocked. Nothing here reaches discord.com.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { NextRequest, NextResponse } from "next/server";
+
+const requireSession = vi.fn();
+vi.mock("@/lib/session", () => ({ requireSession: () => requireSession() }));
+
+const httpRequest = vi.fn();
+vi.mock("@/lib/messaging/http", () => ({
+  httpRequest: (...a: unknown[]) => httpRequest(...a),
+  MessagingApiError: class extends Error {},
+}));
+
+const prismaMock = vi.hoisted(() => ({
+  user: { findUnique: vi.fn(), update: vi.fn() },
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
+
+import { GET as START } from "../route";
+import { GET as CALLBACK } from "../callback/route";
+import { createDiscordLinkState } from "@/lib/discord/link-state";
+import { createBrandOAuthState } from "@/lib/messaging/oauth-state";
+
+const DISCORD_ID = "222222222222222222";
+
+function req(params: Record<string, string> = {}): NextRequest {
+  const url = new URL("https://app/api/oauth/discord/link/callback");
+  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+  return new NextRequest(url, { method: "GET" });
+}
+
+function locationOf(res: NextResponse): string {
+  return res.headers.get("location") ?? "";
+}
+
+let saved: Record<string, string | undefined>;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  saved = {
+    NEXTAUTH_URL: process.env.NEXTAUTH_URL,
+    NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL,
+    NEXTAUTH_SECRET: process.env.NEXTAUTH_SECRET,
+    DISCORD_CLIENT_ID: process.env.DISCORD_CLIENT_ID,
+    DISCORD_CLIENT_SECRET: process.env.DISCORD_CLIENT_SECRET,
+    DISCORD_APP_ID: process.env.DISCORD_APP_ID,
+  };
+  delete process.env.NEXT_PUBLIC_APP_URL;
+  process.env.NEXTAUTH_URL = "https://app";
+  process.env.NEXTAUTH_SECRET = "test-secret";
+  process.env.DISCORD_CLIENT_ID = "client-id-1";
+  process.env.DISCORD_CLIENT_SECRET = "client-secret-1";
+  requireSession.mockResolvedValue({ userId: "user-1", session: {}, error: null });
+  prismaMock.user.findUnique.mockResolvedValue(null);
+  prismaMock.user.update.mockResolvedValue({});
+});
+
+afterEach(() => {
+  for (const [k, v] of Object.entries(saved)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+});
+
+describe("GET /api/oauth/discord/link — starting the flow", () => {
+  it("requests ONLY the identify scope", async () => {
+    const res = await START();
+    const url = new URL(locationOf(res as NextResponse));
+    expect(url.searchParams.get("scope")).toBe("identify");
+  });
+
+  it("does NOT request email, guilds, or guilds.members.read", async () => {
+    // `guilds` would list every server the person is in — a large privacy ask
+    // for one bit about one server, which the bot token already answers.
+    const scope = new URL(locationOf((await START()) as NextResponse)).searchParams.get("scope");
+    expect(scope).not.toContain("email");
+    expect(scope).not.toContain("guilds");
+    expect(scope).not.toContain("bot");
+  });
+
+  it("sends a signed state bound to the SESSION user", async () => {
+    const url = new URL(locationOf((await START()) as NextResponse));
+    const { verifyDiscordLinkState } = await import("@/lib/discord/link-state");
+    expect(verifyDiscordLinkState(url.searchParams.get("state"))).toBe("user-1");
+  });
+
+  it("uses the canonical app URL for redirect_uri (no trailing-slash drift)", async () => {
+    process.env.NEXTAUTH_URL = "https://app/";
+    const url = new URL(locationOf((await START()) as NextResponse));
+    expect(url.searchParams.get("redirect_uri")).toBe(
+      "https://app/api/oauth/discord/link/callback",
+    );
+  });
+
+  it("refuses unauthenticated callers", async () => {
+    requireSession.mockResolvedValue({
+      userId: null,
+      session: null,
+      error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+    });
+    expect((await START()).status).toBe(401);
+  });
+
+  it("fails closed with a clear 503 when DISCORD_CLIENT_ID is unset", async () => {
+    delete process.env.DISCORD_CLIENT_ID;
+    delete process.env.DISCORD_APP_ID;
+    const res = await START();
+    expect(res.status).toBe(503);
+    expect((await res.json()).error).toMatch(/DISCORD_CLIENT_ID/);
+  });
+
+  it("fails closed when it cannot SIGN the state", async () => {
+    delete process.env.NEXTAUTH_SECRET;
+    const res = await START();
+    expect(res.status).toBe(503);
+    expect((await res.json()).error).toMatch(/NEXTAUTH_SECRET/);
+  });
+});
+
+describe("GET /api/oauth/discord/link/callback", () => {
+  function happyDiscord(id = DISCORD_ID) {
+    httpRequest
+      .mockResolvedValueOnce({ access_token: "user-access-token" })
+      .mockResolvedValueOnce({ id });
+  }
+
+  it("stores the Discord snowflake on the signed-in user", async () => {
+    happyDiscord();
+    const res = await CALLBACK(req({ code: "c", state: createDiscordLinkState("user-1") }));
+    expect(locationOf(res)).toBe("https://app/settings?discord=linked");
+    expect(prismaMock.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "user-1" },
+        data: expect.objectContaining({ discordUserId: DISCORD_ID }),
+      }),
+    );
+  });
+
+  it("stores NO Discord access or refresh token", async () => {
+    happyDiscord();
+    await CALLBACK(req({ code: "c", state: createDiscordLinkState("user-1") }));
+    const written = prismaMock.user.update.mock.calls[0][0].data as Record<string, unknown>;
+    expect(Object.keys(written).sort()).toEqual(["discordLinkedAt", "discordUserId"]);
+  });
+
+  it("REJECTS a state minted for another user (IDOR)", async () => {
+    const res = await CALLBACK(req({ code: "c", state: createDiscordLinkState("user-99") }));
+    expect(locationOf(res)).toContain("discord=invalid_state");
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+  });
+
+  it("REJECTS a brand bot-install state replayed here", async () => {
+    const res = await CALLBACK(req({ code: "c", state: createBrandOAuthState("user-1") }));
+    expect(locationOf(res)).toContain("discord=invalid_state");
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+  });
+
+  it("REJECTS a missing state", async () => {
+    const res = await CALLBACK(req({ code: "c" }));
+    expect(locationOf(res)).toContain("discord=invalid_state");
+  });
+
+  it("refuses a Discord account already linked to a DIFFERENT Ripple user", async () => {
+    // Two Ripple accounts sharing one guild membership would both pass the
+    // auto-editing gate.
+    happyDiscord();
+    prismaMock.user.findUnique.mockResolvedValue({ id: "someone-else" });
+    const res = await CALLBACK(req({ code: "c", state: createDiscordLinkState("user-1") }));
+    expect(locationOf(res)).toContain("discord=already_linked");
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+  });
+
+  it("allows RE-linking the same Discord account to the same user", async () => {
+    happyDiscord();
+    prismaMock.user.findUnique.mockResolvedValue({ id: "user-1" });
+    const res = await CALLBACK(req({ code: "c", state: createDiscordLinkState("user-1") }));
+    expect(locationOf(res)).toContain("discord=linked");
+    expect(prismaMock.user.update).toHaveBeenCalled();
+  });
+
+  it("handles the user denying consent", async () => {
+    const res = await CALLBACK(req({ error: "access_denied" }));
+    expect(locationOf(res)).toContain("discord=denied");
+    expect(httpRequest).not.toHaveBeenCalled();
+  });
+
+  it("redirects (never 500s) when the token exchange fails", async () => {
+    httpRequest.mockRejectedValueOnce(new Error("bad code"));
+    const res = await CALLBACK(req({ code: "c", state: createDiscordLinkState("user-1") }));
+    expect(locationOf(res)).toContain("discord=exchange_failed");
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+  });
+
+  it("redirects when /users/@me returns something that is not a snowflake", async () => {
+    httpRequest
+      .mockResolvedValueOnce({ access_token: "t" })
+      .mockResolvedValueOnce({ id: "not-an-id" });
+    const res = await CALLBACK(req({ code: "c", state: createDiscordLinkState("user-1") }));
+    expect(locationOf(res)).toContain("discord=identify_failed");
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when the client credentials are unset", async () => {
+    delete process.env.DISCORD_CLIENT_SECRET;
+    const res = await CALLBACK(req({ code: "c", state: createDiscordLinkState("user-1") }));
+    expect(locationOf(res)).toContain("discord=not_configured");
+    expect(httpRequest).not.toHaveBeenCalled();
+  });
+
+  it("uses the SAME redirect_uri in the exchange as the authorize step", async () => {
+    happyDiscord();
+    await CALLBACK(req({ code: "c", state: createDiscordLinkState("user-1") }));
+    const body = String((httpRequest.mock.calls[0][1] as { body: string }).body);
+    expect(body).toContain(
+      encodeURIComponent("https://app/api/oauth/discord/link/callback"),
+    );
+  });
+
+  it("refuses unauthenticated callers", async () => {
+    requireSession.mockResolvedValue({
+      userId: null,
+      session: null,
+      error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+    });
+    expect((await CALLBACK(req({ code: "c" }))).status).toBe(401);
+  });
+});

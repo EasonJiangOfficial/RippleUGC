@@ -207,7 +207,19 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // refused INSUFFICIENT_CREDITS on their first schedule. `runCreditCycle`
     // (lib/credits/cycle-driver.ts) is the caller, and this count is what stops
     // it from being silently unregistered again.
-    expect(cronLineIdxs.length).toBe(48);
+    //
+    // 48 -> 49 (Ripple V2, Discord): "discord-member-provision", */10 * * * *,
+    // gated on roles.has("housekeeping"). Owner ask: when someone joins the
+    // Ripple Discord the bot should auto-create their private support +
+    // editing channels. Discord has NO outbound webhook for a member join, and
+    // the only push path (the GUILD_MEMBER_ADD gateway event) needs a
+    // persistent WebSocket — which cannot live on Vercel, would need a new
+    // dependency here, would be duplicated across worker replicas, and loses
+    // events across a deploy. So the delivery mechanism IS this cron: a REST
+    // reconciliation sweep that is idempotent by construction and self-heals.
+    // That makes the registration load-bearing in the 46->47 sense — the whole
+    // feature is the tick. See worker/discord-member-provision.ts.
+    expect(cronLineIdxs.length).toBe(49);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {

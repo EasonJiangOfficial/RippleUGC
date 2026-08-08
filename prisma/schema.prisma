@@ -431,6 +431,29 @@ model User {
   /// sees the card until they act on it once).
   joinDiscordDismissed Boolean @default(false)
 
+  /// ─── Discord identity link (the ONLY thing that makes a membership check
+  /// possible) ────────────────────────────────────────────────────────────
+  /// The user's Discord snowflake, captured by the per-user link flow
+  /// (app/api/oauth/discord/link, `scope=identify` ONLY). Before this column
+  /// existed the repo held NO user->Discord mapping at all: the pre-existing
+  /// /api/oauth/discord flow requests `scope=bot`, which authorises a BOT
+  /// INSTALL into a guild and never reveals who the human is.
+  ///
+  /// `@unique` so one Discord account can back at most one Ripple account —
+  /// otherwise two Ripple users could share one guild membership and both
+  /// pass the auto-editing gate. Postgres allows unlimited NULLs under a
+  /// UNIQUE index, so "not linked" stays the unconstrained default for every
+  /// existing row (no backfill).
+  ///
+  /// This is an IDENTITY, not a permission: it says nothing about whether the
+  /// user is in our guild. That question is answered live (and cached
+  /// briefly) by lib/discord/membership.ts against the bot token.
+  discordUserId   String?   @unique
+  /// When the link above was established/refreshed. Null iff discordUserId is
+  /// null. Kept separate from createdAt so "linked, unlinked, relinked" is
+  /// legible in support.
+  discordLinkedAt DateTime?
+
   /// Delivery status from Resend / SES bounce + complaint webhooks.
   /// "ok"         — no delivery problems recorded
   /// "bounced"    — hard bounce (mailbox full / does-not-exist / blocked)
@@ -610,6 +633,14 @@ model User {
   // each creator (by userId) to a distinct Discord/Slack channel; these are
   // the rows where this user is the CREATOR being routed.
   creatorApprovalChannels CreatorApprovalChannel[] @relation("CreatorApprovalChannels")
+
+  // Ripple-community Discord: the auto-provisioned private support/editing
+  // channel pair for this user, if the bot has seen them in the guild. The
+  // row is keyed on (guildId, discordUserId) — NOT on userId — because the
+  // bot meets a Discord member who may have no Ripple account yet, so
+  // `userId` is attached later (onDelete: SetNull keeps the channel record
+  // after an account deletion instead of orphaning real channels).
+  discordMemberProvisions DiscordMemberProvision[] @relation("DiscordMemberProvisions")
 
   // Creator trend alerts — rows this user OWNS as the org (brand/community)
   // and rows ABOUT this user as the creator. See lib/alerts/creator-trends.
@@ -3205,6 +3236,69 @@ model ApprovalRecord {
   scheduledPost ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
 
   @@index([scheduledPostId])
+}
+
+// ─── Ripple community Discord — auto-provisioned private channels ───────────
+//
+// ONE row per (guild, Discord user). Written by the reconciliation sweep in
+// worker/discord-member-provision.ts (core in lib/discord/provisioning.ts).
+// This table IS the idempotency ledger for channel creation: the sweep refuses
+// to create a channel whose id is already recorded here, so a rejoin, a
+// duplicate tick, a crash mid-provision, or two concurrent replicas can never
+// mint a second pair.
+//
+// Keyed on (guildId, discordUserId) and NOT on userId ON PURPOSE: the bot
+// observes a DISCORD member, who may not have linked (or even created) a
+// Ripple account. `userId` is attached opportunistically once
+// User.discordUserId matches, and is SetNull on account deletion — deleting a
+// Ripple account must not erase the record of two real channels that still
+// exist in the owner's server.
+//
+// LEAVE POLICY (deliberate, conservative): when a member leaves we stamp
+// `leftAt` and touch NOTHING in Discord. No delete, no archive, no permission
+// churn — the transcript is support history and destroying it is
+// unrecoverable. A rejoin clears `leftAt` and REUSES the same pair.
+model DiscordMemberProvision {
+  id            String @id @default(cuid())
+  /// The guild this provisioning happened in (DISCORD_COMMUNITY_GUILD_ID at
+  /// the time of the sweep). Stored rather than assumed so moving guilds
+  /// re-provisions instead of silently reusing dead channel ids.
+  guildId       String
+  /// The member's Discord snowflake — the natural key the bot sees.
+  discordUserId String
+
+  /// The Ripple account this Discord user resolves to, once linked. Nullable:
+  /// a guild member with no linked Ripple account still gets channels.
+  userId String?
+  user   User?   @relation("DiscordMemberProvisions", fields: [userId], references: [id], onDelete: SetNull)
+
+  /// Created channel ids. Each is persisted the INSTANT its channel is created
+  /// (not in one write at the end) so a crash between the two creations
+  /// resumes rather than duplicating.
+  supportChannelId String?
+  editingChannelId String?
+
+  /// Stamped once BOTH channels exist. A row with a null `provisionedAt` is
+  /// resumable work, not a failure.
+  provisionedAt DateTime?
+  /// Consecutive failed provisioning attempts. A poison row (a member the
+  /// Discord API keeps rejecting) is skipped past MAX_PROVISION_ATTEMPTS
+  /// instead of burning the whole tick's rate-limit budget every 10 minutes.
+  failedAttempts Int     @default(0)
+  lastError      String?
+
+  /// First tick that saw this member, and the most recent tick that saw them
+  /// still present. `leftAt` is set when a sweep no longer finds them.
+  firstSeenAt DateTime  @default(now())
+  lastSeenAt  DateTime  @default(now())
+  leftAt      DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([guildId, discordUserId])
+  @@index([userId])
+  @@index([guildId, provisionedAt])
 }
 
 // ─── Drive Watch Folders (Google Drive auto-schedule) ───────────────────────

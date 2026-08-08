@@ -1,0 +1,206 @@
+/**
+ * lib/discord/rest — classification, and the one unit bug that matters.
+ *
+ * Discord's 429 body is `{ retry_after: <SECONDS, possibly fractional> }`.
+ * Reading it as milliseconds turns a 750 ms backoff into 750 ms of hammering
+ * a bucket that is already angry — so the seconds->ms conversion has its own
+ * cases, including the fractional one.
+ *
+ * All HTTP is a MOCKED global fetch. Nothing here touches the real Discord API.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import {
+  retryAfterMs,
+  classifyDiscordError,
+  fetchGuildMember,
+  listGuildMembers,
+  createGuildChannel,
+  postChannelMessage,
+  MAX_RETRY_AFTER_MS,
+  DISCORD_API,
+} from "../rest";
+import { MessagingApiError } from "@/lib/messaging/http";
+
+function res(body: unknown, status = 200): Response {
+  return new Response(status === 204 ? null : JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+let fetchMock: ReturnType<typeof vi.fn>;
+beforeEach(() => {
+  fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+describe("retryAfterMs — Discord sends SECONDS, not milliseconds", () => {
+  it("converts whole seconds", () => {
+    expect(retryAfterMs({ retry_after: 3 })).toBe(3000);
+  });
+  it("converts a FRACTIONAL second, rounding up (never down to zero)", () => {
+    expect(retryAfterMs({ retry_after: 0.75 })).toBe(750);
+    expect(retryAfterMs({ retry_after: 0.0001 })).toBe(1);
+  });
+  it("accepts a stringified number (Discord has shipped both)", () => {
+    expect(retryAfterMs({ retry_after: "2" })).toBe(2000);
+  });
+  it("falls back to a 1s floor on a missing / garbage value", () => {
+    expect(retryAfterMs({})).toBe(1000);
+    expect(retryAfterMs(null)).toBe(1000);
+    expect(retryAfterMs({ retry_after: "soon" })).toBe(1000);
+    expect(retryAfterMs({ retry_after: -5 })).toBe(1000);
+  });
+  it("clamps an absurd value so a tick cannot be wedged for hours", () => {
+    expect(retryAfterMs({ retry_after: 86_400 })).toBe(MAX_RETRY_AFTER_MS);
+  });
+});
+
+describe("classifyDiscordError", () => {
+  it("separates 401/403 (our bot is broken) from 404 (not found)", () => {
+    expect(classifyDiscordError(new MessagingApiError("x", 401)).kind).toBe("unauthorized");
+    expect(classifyDiscordError(new MessagingApiError("x", 403)).kind).toBe("forbidden");
+    expect(classifyDiscordError(new MessagingApiError("x", 404)).kind).toBe("not_found");
+  });
+  it("carries the retry-after through a 429", () => {
+    const f = classifyDiscordError(new MessagingApiError("x", 429, { retry_after: 1.5 }));
+    expect(f.kind).toBe("rate_limited");
+    if (f.kind !== "rate_limited") throw new Error("unreachable");
+    expect(f.retryAfterMs).toBe(1500);
+  });
+  it("treats a 500 and a raw network error alike as 'unavailable'", () => {
+    expect(classifyDiscordError(new MessagingApiError("x", 500)).kind).toBe("unavailable");
+    expect(classifyDiscordError(new TypeError("fetch failed")).kind).toBe("unavailable");
+  });
+  it("never leaks a credential into the failure message", () => {
+    const f = classifyDiscordError(
+      new MessagingApiError("https://discord.com/api/v10/x responded 403: {}", 403),
+    );
+    expect(f.message).not.toContain("Bot ");
+    expect(f.message).not.toMatch(/token/i);
+  });
+});
+
+describe("fetchGuildMember", () => {
+  it("sends the BOT authorization header and returns the member on 200", async () => {
+    fetchMock.mockResolvedValueOnce(res({ user: { id: "222222222222222222" } }));
+    const out = await fetchGuildMember("bot-tok", "111111111111111111", "222222222222222222");
+    expect(out.ok).toBe(true);
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${DISCORD_API}/guilds/111111111111111111/members/222222222222222222`);
+    expect(init.method).toBe("GET");
+    expect((init.headers as Record<string, string>).Authorization).toBe("Bot bot-tok");
+  });
+
+  it("reports a 404 as not_found — the clean 'not a member' answer", async () => {
+    fetchMock.mockResolvedValueOnce(res({ message: "Unknown Member" }, 404));
+    const out = await fetchGuildMember("t", "111111111111111111", "222222222222222222");
+    expect(out.ok).toBe(false);
+    if (out.ok) throw new Error("unreachable");
+    expect(out.failure.kind).toBe("not_found");
+  });
+
+  it("reports a 403 (missing SERVER MEMBERS intent) as forbidden, NOT as not_found", async () => {
+    // This distinction is the whole point: a misconfigured bot must never be
+    // reported to a creator as "you have not joined".
+    fetchMock.mockResolvedValueOnce(res({ message: "Missing Access" }, 403));
+    const out = await fetchGuildMember("t", "111111111111111111", "222222222222222222");
+    if (out.ok) throw new Error("unreachable");
+    expect(out.failure.kind).toBe("forbidden");
+  });
+
+  it("never throws on a network failure", async () => {
+    fetchMock.mockRejectedValueOnce(new Error("ECONNRESET"));
+    const out = await fetchGuildMember("t", "111111111111111111", "222222222222222222");
+    if (out.ok) throw new Error("unreachable");
+    expect(out.failure.kind).toBe("unavailable");
+  });
+});
+
+describe("listGuildMembers", () => {
+  it("clamps limit to Discord's max of 1000 and passes the after cursor", async () => {
+    fetchMock.mockResolvedValueOnce(res([]));
+    await listGuildMembers("t", "111111111111111111", { limit: 99999, after: "123" });
+    const url = String(fetchMock.mock.calls[0][0]);
+    expect(url).toContain("limit=1000");
+    expect(url).toContain("after=123");
+  });
+
+  it("omits the cursor on the first page", async () => {
+    fetchMock.mockResolvedValueOnce(res([]));
+    await listGuildMembers("t", "111111111111111111");
+    expect(String(fetchMock.mock.calls[0][0])).not.toContain("after=");
+  });
+
+  it("normalises a non-array body to an empty page instead of crashing", async () => {
+    fetchMock.mockResolvedValueOnce(res({ message: "weird" }));
+    const out = await listGuildMembers("t", "111111111111111111");
+    expect(out).toEqual({ ok: true, value: [] });
+  });
+});
+
+describe("createGuildChannel", () => {
+  it("POSTs the payload as JSON with the bot header", async () => {
+    fetchMock.mockResolvedValueOnce(res({ id: "999", name: "support-x-2222" }));
+    const out = await createGuildChannel("bot-tok", "111111111111111111", {
+      name: "support-x-2222",
+      type: 0,
+      permission_overwrites: [],
+    });
+    expect(out.ok).toBe(true);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${DISCORD_API}/guilds/111111111111111111/channels`);
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string).name).toBe("support-x-2222");
+  });
+
+  it("treats a 200 with no channel id as a failure, not a success", async () => {
+    fetchMock.mockResolvedValueOnce(res({}));
+    const out = await createGuildChannel("t", "111111111111111111", {
+      name: "n",
+      type: 0,
+      permission_overwrites: [],
+    });
+    expect(out.ok).toBe(false);
+  });
+
+  it("classifies a 429 with its retry-after", async () => {
+    fetchMock.mockResolvedValueOnce(res({ retry_after: 2.5 }, 429));
+    const out = await createGuildChannel("t", "111111111111111111", {
+      name: "n",
+      type: 0,
+      permission_overwrites: [],
+    });
+    if (out.ok) throw new Error("unreachable");
+    expect(out.failure.kind).toBe("rate_limited");
+    if (out.failure.kind !== "rate_limited") throw new Error("unreachable");
+    expect(out.failure.retryAfterMs).toBe(2500);
+  });
+});
+
+describe("postChannelMessage", () => {
+  it("always sends allowed_mentions as an ALLOWLIST (no @everyone, no roles)", async () => {
+    fetchMock.mockResolvedValueOnce(res({ id: "m1" }));
+    await postChannelMessage("t", "999", "hi <@222222222222222222>", ["222222222222222222"]);
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.allowed_mentions).toEqual({ parse: [], users: ["222222222222222222"] });
+  });
+
+  it("pings nobody when no user ids are passed", async () => {
+    fetchMock.mockResolvedValueOnce(res({ id: "m1" }));
+    await postChannelMessage("t", "999", "hello");
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.allowed_mentions).toEqual({ parse: [], users: [] });
+  });
+
+  it("returns a failure rather than throwing when the bot cannot post", async () => {
+    fetchMock.mockResolvedValueOnce(res({ message: "Missing Permissions" }, 403));
+    const out = await postChannelMessage("t", "999", "hi");
+    expect(out.ok).toBe(false);
+  });
+});
