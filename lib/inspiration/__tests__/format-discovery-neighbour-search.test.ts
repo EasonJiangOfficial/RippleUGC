@@ -16,11 +16,14 @@
  *      same order, same cluster ordering) over a fixed fixture corpus;
  *   2. pgvector's float32 arithmetic can never change a verdict, because pairs
  *      near the threshold are re-scored in float64 — proven in BOTH directions;
- *   3. the corpus statement does not project a vector, and the number of
- *      vectors that reach JS equals the number of cluster members, not the
- *      corpus size (the actual disk-IO fix, asserted by behaviour);
+ *   3. the corpus statement does not project a vector, and the number of vector
+ *      ROWS FETCHED (not distinct ids — a Set here would mask the duplicate
+ *      hydration that actually existed) equals the number of cluster members,
+ *      not the corpus size (the actual disk-IO fix, asserted by behaviour);
  *   4. neighbours are found in ONE statement — no per-seed query storm;
- *   5. a truncated adjacency list throws instead of publishing wrong formats.
+ *   5. every read, hydration included, happens inside the ONE snapshot, so the
+ *      float64 re-check and the centroid score the vectors pgvector compared;
+ *   6. a truncated adjacency list throws instead of publishing wrong formats.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -255,7 +258,7 @@ describe("discoverFormatCandidates — the corpus vectors stay in Postgres", () 
     expect(corpusStatements[0].text).not.toContain("transcript");
   });
 
-  it("hydrates exactly the cluster members' vectors, not the corpus", async () => {
+  it("fetches each vector AT MOST ONCE, and only for cluster members", async () => {
     const corpus = buildCorpus();
     const db = createFakeDb(corpus);
     wire(db);
@@ -263,11 +266,27 @@ describe("discoverFormatCandidates — the corpus vectors stay in Postgres", () 
     const candidates = await discoverFormatCandidates({ maxCandidates: 50 });
     const memberIds = new Set(candidates.flatMap((c) => c.videoRefs.map((r) => r.id)));
 
-    const hydrated = new Set(
-      db.queries
-        .filter((q) => q.text.includes('"embedding"::text'))
-        .flatMap((q) => q.values as string[]),
+    // COUNT the ids actually put to Postgres, WITH multiplicity. An earlier
+    // version of this guard collected them into a Set first, which made it
+    // structurally incapable of noticing duplicate hydration — and there WAS
+    // duplicate hydration: the ambiguity-band endpoints are fetched to run the
+    // float64 re-check, and a promoted pair's endpoints are adjacent by
+    // construction, so they land in a surviving cluster and were fetched again
+    // for the centroid. Distinct-id assertions pass either way; row counts do
+    // not. Duplicate egress on the one path this module exists to shrink is
+    // exactly the bug class worth a guard.
+    const hydrationStatements = db.queries.filter((q) =>
+      q.text.includes('"embedding"::text'),
     );
+    const fetchedIds = hydrationStatements.flatMap((q) => q.values as string[]);
+    const distinctIds = new Set(fetchedIds);
+
+    expect(hydrationStatements.length).toBeGreaterThan(0);
+    expect(
+      fetchedIds.length,
+      `hydration fetched ${fetchedIds.length} rows for ${distinctIds.size} ` +
+        `distinct videos — some vector was pulled over the wire more than once`,
+    ).toBe(distinctIds.size);
 
     // The corpus is strictly bigger than what we hydrate — that difference IS
     // the disk-IO fix. The fixture's one ambiguity-band pair (t1/t2) is itself
@@ -275,7 +294,62 @@ describe("discoverFormatCandidates — the corpus vectors stay in Postgres", () 
     // and the two sets come out exactly equal here.
     expect(memberIds.size).toBeGreaterThan(0);
     expect(memberIds.size).toBeLessThan(corpus.length);
-    expect([...hydrated].sort()).toEqual([...memberIds].sort());
+    expect([...distinctIds].sort()).toEqual([...memberIds].sort());
+  });
+
+  it("exercises the overlap that duplicate hydration would show up in", async () => {
+    // The guard above only bites if the two hydration sites genuinely ask for
+    // overlapping ids. Pin that they do, so it can never quietly become a
+    // tautology: t1/t2 sit in the ambiguity band AND survive as a cluster.
+    const corpus = buildCorpus();
+    const db = createFakeDb(corpus);
+    wire(db);
+
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...a: unknown[]) => {
+      logs.push(a.map(String).join(" "));
+    });
+    let candidates;
+    try {
+      candidates = await discoverFormatCandidates({ maxCandidates: 50 });
+    } finally {
+      spy.mockRestore();
+    }
+
+    const band = logs.find((l) => l.includes("ambiguity-band pairs"));
+    expect(band, "no ambiguity-band pair in the fixture — guard is vacuous").toBeTruthy();
+    const hydratedInBand = Number(/\((\d+) vectors hydrated/.exec(band ?? "")?.[1]);
+    expect(hydratedInBand).toBeGreaterThan(0);
+
+    const memberIds = new Set(candidates.flatMap((c) => c.videoRefs.map((r) => r.id)));
+    expect(memberIds.has("t1")).toBe(true);
+    expect(memberIds.has("t2")).toBe(true);
+  });
+
+  it("hydrates vectors INSIDE the snapshot that produced the pairs", async () => {
+    // The pair query scores float32 similarities over the snapshot's vectors;
+    // the float64 re-check and the centroid must score the SAME vectors. The
+    // enrichment workers UPDATE these columns continuously
+    // (lib/inspiration/enrich.ts#writeEmbedding /
+    // #writePublicCreatorVideoEmbedding) and the dedupe scripts DELETE rows,
+    // so a hydration issued after the transaction committed could adjudicate a
+    // pair on vectors that are not the ones Postgres compared — or find no row
+    // and silently drop the whole cluster.
+    const corpus = buildCorpus();
+    const db = createFakeDb(corpus);
+    wire(db);
+    await discoverFormatCandidates({ maxCandidates: 50 });
+
+    const escaped = db.queries.filter((q) => !q.inTransaction);
+    expect(
+      escaped.map((q) => q.text.trim().slice(0, 120)),
+      "these statements ran OUTSIDE the REPEATABLE READ snapshot",
+    ).toEqual([]);
+    // Non-vacuous: something really was recorded, and it really was hydration.
+    expect(db.queries.length).toBeGreaterThan(3);
+    expect(
+      db.queries.filter((q) => q.text.includes('"embedding"::text')).length,
+    ).toBeGreaterThan(0);
   });
 
   it("finds every neighbour in ONE pgvector statement, inside a snapshot", async () => {

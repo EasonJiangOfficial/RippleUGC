@@ -96,6 +96,14 @@ function corpusOrder(rows: FixtureRow[]): FixtureRow[] {
 interface RecordedQuery {
   text: string;
   values: unknown[];
+  /**
+   * True when the statement was issued through the `tx` handed to the
+   * `$transaction` callback, false when it went straight at the client.
+   * Load-bearing: a vector read issued on `prisma` has LEFT the REPEATABLE READ
+   * snapshot the corpus and pair queries were taken in, so it can see a value a
+   * concurrent enrichment worker wrote afterwards — or no row at all.
+   */
+  inTransaction: boolean;
 }
 
 export interface FakeDb {
@@ -125,11 +133,11 @@ export function createFakeDb(
   const queries: RecordedQuery[] = [];
   let transactionOptions: Record<string, unknown> | undefined;
 
-  const queryRaw = async (q: unknown): Promise<unknown[]> => {
+  const run = (inTransaction: boolean) => async (q: unknown): Promise<unknown[]> => {
     const sql = q as { text?: string; values?: unknown[] };
     const text = String(sql?.text ?? "");
     const values = sql?.values ?? [];
-    queries.push({ text, values });
+    queries.push({ text, values, inTransaction });
 
     if (text.includes("set_config")) return [{ set_config: values[0] }];
 
@@ -203,12 +211,18 @@ export function createFakeDb(
     throw new Error(`fake db: unrecognised statement:\n${text}`);
   };
 
+  // Two distinct callables so a statement's provenance is recorded, not
+  // assumed: `queryRaw` stands in for `prisma.$queryRaw` (outside any
+  // snapshot), `txQueryRaw` for the `tx.$queryRaw` inside `$transaction`.
+  const queryRaw = run(false);
+  const txQueryRaw = run(true);
+
   const transaction = async (
     fn: (tx: { $queryRaw: (q: unknown) => Promise<unknown[]> }) => Promise<unknown>,
     opts?: Record<string, unknown>,
   ) => {
     transactionOptions = opts;
-    return fn({ $queryRaw: queryRaw });
+    return fn({ $queryRaw: txQueryRaw });
   };
 
   return {
