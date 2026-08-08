@@ -28,13 +28,22 @@ import { GET, PUT } from "@/app/api/brand/messaging/[platform]/feedback-channel/
 
 const BRAND = "brand-1";
 
-/** Owning brand user fixtures for the setup MAX+ gate (EFFECTIVE_PLAN_SELECT). */
+/** Owning brand user fixtures for the setup PRO+ gate (EFFECTIVE_PLAN_SELECT). */
 const PLAN_USER = {
   MAX: { plan: "MAX", trialEndsAt: null, stripeSubscriptionId: "sub_max", trialDecisionMade: true },
   ULTRA: { plan: "ULTRA", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true },
   ADMIN: { plan: "ADMIN", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true },
   FREE: { plan: "FREE", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true },
   PRO: { plan: "PRO", trialEndsAt: null, stripeSubscriptionId: "sub_pro", trialDecisionMade: true },
+  LITE: { plan: "LITE", trialEndsAt: null, stripeSubscriptionId: "sub_lite", trialDecisionMade: true },
+  // Expired trial, undecided, no paid sub → effectivePlan FREE even though the
+  // stored column still says MAX. The gate must key off the EFFECTIVE plan.
+  TRIAL_LAPSED: {
+    plan: "MAX",
+    trialEndsAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+    stripeSubscriptionId: null,
+    trialDecisionMade: false,
+  },
 } as const;
 
 function ctx(platform = "discord") {
@@ -185,7 +194,7 @@ describe("feedback-channel · PUT", () => {
   });
 });
 
-describe("feedback-channel · plan gate (setup is MAX+)", () => {
+describe("feedback-channel · plan gate (setup is PRO+)", () => {
   it("resolves the OWNING brand user's plan (brandId), not a session plan", async () => {
     await PUT(putReq({ channelId: "chan-9" }), ctx());
     expect(mockPrisma.user.findUnique).toHaveBeenCalledWith({
@@ -199,14 +208,43 @@ describe("feedback-channel · plan gate (setup is MAX+)", () => {
     const res = await PUT(putReq({ channelId: "chan-9" }), ctx());
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({
-      error: "Auto-feedback via Discord & Slack is a Max feature. Upgrade to access it.",
+      error:
+        "Auto-feedback via Discord & Slack is a Pro and Max feature. Upgrade to access it.",
     });
     expect(mockPrisma.campaignMessaging.update).not.toHaveBeenCalled();
   });
 
-  it("PRO brand ENABLING a channel → 403, row NOT written (Max+, not self-serve Pro)", async () => {
+  // ── INVERTED 2026-08 ──────────────────────────────────────────────────
+  // This case read "PRO brand ENABLING a channel → 403, row NOT written
+  // (Max+, not self-serve Pro)". The owner has since directed that PRO and MAX
+  // carry the same feature access, so the assertion is inverted rather than
+  // deleted: PRO now WRITES the row. Its send-time twin
+  // (lib/messaging/__tests__/dispatcher-shared-feedback.test.ts) was inverted
+  // in the same commit — a brand that can enable the channel here but gets no
+  // messages there is the bug both halves exist to prevent.
+  it("PRO brand ENABLING a channel → 200, row written (was 403 until 2026-08)", async () => {
     mockPrisma.user.findUnique.mockResolvedValue({ ...PLAN_USER.PRO });
     const res = await PUT(putReq({ channelId: "chan-9", channelName: "x" }), ctx());
+    expect(res.status).toBe(200);
+    expect(mockPrisma.campaignMessaging.update).toHaveBeenCalledWith({
+      where: { id: "cm-1" },
+      data: { feedbackChannelId: "chan-9", feedbackChannelName: "x" },
+    });
+  });
+
+  // The widening moved the PRO/MAX boundary and NOTHING else. LITE is the tier
+  // most at risk of being swept along (it is a PAID tier, so "paid ⇒ allowed"
+  // reasoning would admit it) and it is outside PRO_TIER_PLANS by design.
+  it("LITE brand ENABLING a channel → 403, row NOT written", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ ...PLAN_USER.LITE });
+    const res = await PUT(putReq({ channelId: "chan-9" }), ctx());
+    expect(res.status).toBe(403);
+    expect(mockPrisma.campaignMessaging.update).not.toHaveBeenCalled();
+  });
+
+  it("a LAPSED MAX trial (stored MAX, effective FREE) → 403, row NOT written", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ ...PLAN_USER.TRIAL_LAPSED });
+    const res = await PUT(putReq({ channelId: "chan-9" }), ctx());
     expect(res.status).toBe(403);
     expect(mockPrisma.campaignMessaging.update).not.toHaveBeenCalled();
   });

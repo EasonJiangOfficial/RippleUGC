@@ -216,8 +216,14 @@ function campaignLabel(count: number): string {
  */
 export const PLAN_CARD_TAGLINES: Record<SoldTier, string> = {
   lite: "Auto-posting essentials. No credits, no inspiration tools.",
-  pro: "For creators scaling real output.",
-  max: "Maximum reach & the AI research agent.",
+  // ⚠️ PRO and MAX have the SAME feature access as of 2026-08 (owner
+  // directive; see the PRO-vs-MAX note in lib/plan-features.ts). So neither
+  // tagline may name a feature as its differentiator any more — MAX's used to
+  // read "Maximum reach & the AI research agent", which is now a feature PRO
+  // has too. What still separates them is VOLUME: credits (100 vs 500,
+  // lib/credits/plans.ts) and the PLAN_LIMITS caps.
+  pro: "Every feature, at Pro volume.",
+  max: "Every feature, at maximum volume.",
 };
 
 /** Three bullet highlights per tier — derived from PLAN_LIMITS. */
@@ -227,10 +233,13 @@ export const PLAN_CARD_HIGHLIGHTS: Record<SoldTier, readonly string[]> = {
     `${PLAN_LIMITS.lite.postsPerDay} posts / day`,
     "Manual upload only",
   ],
+  // PRO and MAX list the SAME third bullet on purpose (2026-08): the research
+  // agent is no longer a MAX-only feature, so using it as MAX's differentiator
+  // would advertise a distinction that no longer exists.
   pro: [
     campaignLabel(PLAN_LIMITS.pro.campaigns),
     `${PLAN_LIMITS.pro.postsPerDay} posts / day`,
-    "Video inspiration scraper",
+    "AI research agent",
   ],
   max: [
     campaignLabel(PLAN_LIMITS.max.campaigns),
@@ -266,20 +275,33 @@ export const PLAN_LANDING_INCLUDED: Record<SoldTier, readonly string[]> = {
     "Auto-post to Instagram, TikTok, YouTube & Facebook",
     "Manual video upload",
   ],
+  // ⚠️ PRO's and MAX's FEATURE bullets are now identical, and the ONLY
+  // differences between these two lists are the three derived NUMBERS
+  // (2026-08 — owner: Pro and Max get the same feature access). "AI research
+  // agent" was added to PRO because PRO now genuinely has it; "Google Drive
+  // batch import" was added to MAX because MAX always had it and the card had
+  // simply never said so. Adding a feature to one list without the other is
+  // how this page starts lying again.
+  //
+  // "Priority support" is NOT in either list any more: it is a human-service
+  // promise with no gate anywhere in this codebase, so it could not be shown
+  // to be true for MAX and false for PRO. If the owner wants it back it needs
+  // to be a real, stated policy first.
   pro: [
     `${PLAN_LIMITS.pro.postsPerDay} posts per day`,
     campaignLabel(PLAN_LIMITS.pro.campaigns),
     `${PLAN_LIMITS.pro.refreshesPerDay} view refreshes per day`,
     "Google Drive batch import",
     "Video inspiration scraper",
+    "AI research agent",
   ],
   max: [
     `${PLAN_LIMITS.max.postsPerDay} posts per day`,
     campaignLabel(PLAN_LIMITS.max.campaigns),
     `${PLAN_LIMITS.max.refreshesPerDay} view refreshes per day`,
+    "Google Drive batch import",
     "Video inspiration scraper",
     "AI research agent",
-    "Priority support",
   ],
 };
 

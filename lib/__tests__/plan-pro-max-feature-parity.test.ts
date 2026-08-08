@@ -1,0 +1,405 @@
+/**
+ * PRO AND MAX HAVE THE SAME FEATURE ACCESS — THE RATCHET.
+ *
+ * ═══ WHY THIS FILE EXISTS ══════════════════════════════════════════════════
+ * Owner, 2026-08, verbatim: "also make sure the pro and max plans have access
+ * to the same things now — insp section, auto editing, auto posting, all the
+ * features." The context that makes it coherent: every account currently on PRO
+ * or MAX sits on the SAME pre-V2 legacy plan at $49/mo (lib/pricing-legacy.ts).
+ * They pay the same, so they must get the same.
+ *
+ * Three gates were MAX-only and are now PRO-or-above:
+ *   · the Inspiration Ask research agent  — app/api/inspiration/ask(/[id])
+ *   · AI Video Feedback                   — lib/sapient/access.ts
+ *   · Discord/Slack auto-feedback         — the setup route AND the send path
+ *
+ * Unit tests on each of those live beside them and pin the behaviour. What they
+ * structurally CANNOT pin is the thing that actually regresses: a FOURTH gate
+ * appearing somewhere else. So this file walks the tree.
+ *
+ * ═══ WHAT "SAME FEATURES" DOES *NOT* MEAN ══════════════════════════════════
+ * It is not "same quota". PRO gets 100 credits/month and MAX 500
+ * (lib/credits/plans.ts); PLAN_LIMITS still gives them different campaign,
+ * post and view-refresh caps. Those are volume, they are the owner's stated
+ * differentiator, and equalising them silently would be a real money change.
+ * This guard deliberately asserts NOTHING about them — see the explicit
+ * "still differ on purpose" block at the bottom, which pins that they are
+ * still different so a later pass cannot flatten them by accident either.
+ *
+ * ═══ THE OTHER DIRECTION IS THE DANGEROUS ONE ══════════════════════════════
+ * Every change here WIDENS access. The failure mode is not "PRO still can't do
+ * X", which a customer reports in an hour; it is a gate that goes from "MAX
+ * only" to "everyone" and hands a FREE or LITE account a paid feature silently.
+ * So every parity assertion below is paired with a refusal assertion naming
+ * FREE and LITE.
+ *
+ * LITE especially: it is a PAID tier, so "paid ⇒ allowed" reasoning admits it,
+ * and it is outside the credit system entirely (spec Q8 — it must never see a
+ * credit check or an insufficient-credits block). It is not in PRO_TIER_PLANS
+ * and must stay out.
+ */
+import { describe, it, expect } from "vitest";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import path from "node:path";
+
+import {
+  PRO_TIER_PLANS,
+  MAX_TIER_PLANS,
+  isProTierPlan,
+  isMaxTierPlan,
+} from "@/lib/plan-entitlement";
+import { PLAN_FEATURES, PLAN_LIMITS } from "@/lib/plan-features";
+import { PLAN_LANDING_INCLUDED } from "@/lib/pricing-display";
+import { MONTHLY_CREDIT_ALLOTMENT, isCreditMeteredPlan } from "@/lib/credits/plans";
+import { isEditRequestEligiblePlan } from "@/lib/editor/requests";
+import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
+import { PLAN_TIERS } from "@/lib/plan-tiers";
+
+const REPO_ROOT = path.resolve(__dirname, "../..");
+
+// ═══════════════════════════════════════════════════════════════════════════
+// The derived file set. Everything below scans THIS, never a hand-written list.
+// ═══════════════════════════════════════════════════════════════════════════
+
+const SCAN_ROOTS = ["app", "lib", "components", "hooks", "worker"] as const;
+const SKIP_DIRS = new Set(["node_modules", ".next", "__tests__", "_generated"]);
+
+function listSourceFiles(absDir: string): string[] {
+  const out: string[] = [];
+  let entries: string[];
+  try {
+    entries = readdirSync(absDir);
+  } catch {
+    return out; // an optional root (e.g. hooks/) may not exist
+  }
+  for (const entry of entries) {
+    if (SKIP_DIRS.has(entry)) continue;
+    const full = path.join(absDir, entry);
+    if (statSync(full).isDirectory()) {
+      out.push(...listSourceFiles(full));
+      continue;
+    }
+    if (!/\.(ts|tsx)$/.test(entry)) continue;
+    if (/\.test\.(ts|tsx)$/.test(entry)) continue;
+    if (/\.d\.ts$/.test(entry)) continue;
+    out.push(full);
+  }
+  return out;
+}
+
+/**
+ * STRIP COMMENTS BEFORE MATCHING.
+ *
+ * Non-negotiable here: the whole point of the change was to leave a paper
+ * trail, so `isMaxTierPlan`, `requireMaxUser` and "Max-only" appear in a dozen
+ * docblocks EXPLAINING that they must not be used. A raw substring scan would
+ * flag every one of those explanations and nothing else — the guard would fire
+ * on the documentation and stay silent on the code. Comments have outranked
+ * real code in this repo's scans more than once.
+ */
+function codeOnly(source: string): string {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:])\/\/.*$/gm, "$1");
+}
+
+const SOURCE_FILES = SCAN_ROOTS.flatMap((root) =>
+  listSourceFiles(path.join(REPO_ROOT, root)),
+);
+
+function rel(full: string): string {
+  return path.relative(REPO_ROOT, full).split(path.sep).join("/");
+}
+
+const CODE_BY_FILE = new Map<string, string>(
+  SOURCE_FILES.map((full) => [rel(full), codeOnly(readFileSync(full, "utf8"))]),
+);
+
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("the walker itself is not silently empty", () => {
+  it("found a realistic number of source files across every root", () => {
+    // Anti-vacuity. A guard that scans zero files passes every assertion below
+    // and protects nothing — which is the exact failure mode this repo calls
+    // "a guard that cannot fail is worse than no guard".
+    expect(SOURCE_FILES.length).toBeGreaterThan(800);
+    for (const root of ["app", "lib", "components"] as const) {
+      const inRoot = [...CODE_BY_FILE.keys()].filter((f) =>
+        f.startsWith(`${root}/`),
+      );
+      expect(inRoot.length, `no files scanned under ${root}/`).toBeGreaterThan(50);
+    }
+  });
+
+  it("comment stripping actually removes a known docblock mention", () => {
+    // Proves `codeOnly` works on real input rather than trivially. lib/plan.ts
+    // documents `requireMaxUser` as a tombstone in prose AND defines it in
+    // code, so the stripped text must still contain the definition while the
+    // raw text contains strictly more mentions.
+    const raw = readFileSync(path.join(REPO_ROOT, "lib/plan.ts"), "utf8");
+    const stripped = CODE_BY_FILE.get("lib/plan.ts")!;
+    const count = (s: string) => s.split("requireMaxUser").length - 1;
+    expect(count(raw)).toBeGreaterThan(count(stripped));
+    expect(stripped).toContain("export async function requireMaxUser");
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 1. NO SOURCE FILE MAY GATE A FEATURE ON "MAX ONLY".
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * The four MAX-only access primitives. Their DEFINITION and RE-EXPORT sites are
+ * allowed (they are still tier-membership helpers — see the docblock on
+ * `MAX_TIER_PLANS`); a CALL from anywhere else is a feature gate by definition,
+ * because there is nothing else in this codebase to use them for.
+ */
+const MAX_ONLY_PRIMITIVES = [
+  "isMaxTierPlan",
+  "MAX_TIER_PLANS",
+  "requireMaxUser",
+  "redirectIfNotMax",
+] as const;
+
+/** The two modules that legitimately define or re-export them. */
+const PRIMITIVE_HOME_FILES = new Set(["lib/plan-entitlement.ts", "lib/plan.ts"]);
+
+describe("no feature gates on a MAX-only predicate", () => {
+  it.each(MAX_ONLY_PRIMITIVES)(
+    "`%s` has no call site outside its defining module",
+    (name) => {
+      const offenders = [...CODE_BY_FILE.entries()]
+        .filter(([file]) => !PRIMITIVE_HOME_FILES.has(file))
+        .filter(([, code]) => new RegExp(`\\b${name}\\b`).test(code))
+        .map(([file]) => file)
+        .sort();
+
+      // If you are here because you ADDED a legitimately Max-only feature:
+      // that contradicts the owner's standing directive that Pro and Max have
+      // the same feature access. Get an owner decision first, then amend this
+      // guard in the same commit — do not delete it.
+      expect(offenders).toEqual([]);
+    },
+  );
+
+  it("the three widened gates route through the PRO-or-above predicate", () => {
+    // Positive half — without this, deleting the gates entirely would pass the
+    // negative assertions above. Each file must still HAVE a gate.
+    const sapient = CODE_BY_FILE.get("lib/sapient/access.ts")!;
+    expect(sapient).toContain("isProTierPlan(plan)");
+
+    const feedbackSend = CODE_BY_FILE.get("lib/messaging/feedback.ts")!;
+    expect(feedbackSend).toContain("isProTierPlan(plan)");
+
+    const feedbackSetup = CODE_BY_FILE.get(
+      "app/api/brand/messaging/[platform]/feedback-channel/route.ts",
+    )!;
+    expect(feedbackSetup).toMatch(/isProTierPlan\(effectivePlan\(/);
+  });
+
+  it("both Ask routes call requireProUser, and neither still calls requireMaxUser", () => {
+    // Their own suites MOCK the gate, so only a source-level check can pin
+    // WHICH gate the route reaches for.
+    for (const file of [
+      "app/api/inspiration/ask/route.ts",
+      "app/api/inspiration/ask/[id]/route.ts",
+    ]) {
+      const code = CODE_BY_FILE.get(file);
+      expect(code, `${file} not scanned`).toBeDefined();
+      expect(code).toContain("requireProUser()");
+      expect(code).not.toContain("requireMaxUser");
+    }
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 2. THE CLIENT TWINS AGREE WITH THEIR SERVERS.
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("no client control is gated on isMax while its server is Pro-gated", () => {
+  it("the Inspiration page does not read isMax at all", () => {
+    const page = CODE_BY_FILE.get(
+      "components/inspiration/InspirationCreatorsPage.tsx",
+    )!;
+    // The Ask console is the whole reason `isMax` was ever read here. Its
+    // server twin is requireProUser now; reading isMax again would restore the
+    // "enabled button that 403s" class of bug from the opposite direction.
+    expect(page).not.toMatch(/\bisMax\b/);
+    expect(page).not.toContain("ResearchAgentMaxGate");
+    // …and it must still render the real console (precondition: this test
+    // cannot pass by the page having lost its Ask panel).
+    expect(page).toContain("<AskPanel />");
+  });
+
+  it("no component gates rendering on a plan literal of MAX alone", () => {
+    // A `plan === "MAX"` that is not ALSO accepting "PRO" on the same
+    // expression is a UI-side Max-only gate — the client half of exactly what
+    // section 1 forbids on the server.
+    const offenders: string[] = [];
+    for (const [file, code] of CODE_BY_FILE) {
+      if (!file.startsWith("components/")) continue;
+      for (const line of code.split("\n")) {
+        if (!/===\s*"MAX"/.test(line)) continue;
+        // Allowed when the surrounding expression also admits PRO (a
+        // tier-badge / billing-portal style check), which is parity, not a gate.
+        const window = code.split("\n");
+        const idx = window.indexOf(line);
+        const context = window.slice(Math.max(0, idx - 3), idx + 4).join("\n");
+        if (/===\s*"PRO"/.test(context)) continue;
+        offenders.push(`${file}: ${line.trim()}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 3. THE PREDICATES THEMSELVES ANSWER IDENTICALLY FOR PRO AND MAX.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Every FEATURE-ACCESS predicate in the codebase, as a callable. Listed rather
+ * than reflected because they live in five modules with different signatures —
+ * but each entry is the REAL exported function, so a policy change inside any
+ * of them fails here rather than needing this list to be updated.
+ */
+const FEATURE_PREDICATES: ReadonlyArray<
+  readonly [name: string, fn: (plan: (typeof PLAN_TIERS)[number]) => boolean]
+> = [
+  ["isProTierPlan (Pro-gated routes, Drive import, VA invites)", isProTierPlan],
+  ["isEditRequestEligiblePlan (AUTO EDITING)", isEditRequestEligiblePlan],
+  ["isExternalHandoffPlan (AUTO POSTING / Sheet handoff)", isExternalHandoffPlan],
+  ["isCreditMeteredPlan (credit system membership)", isCreditMeteredPlan],
+];
+
+describe("every feature predicate answers the same for PRO and MAX", () => {
+  it.each(FEATURE_PREDICATES)("%s", (_name, fn) => {
+    expect(fn("PRO")).toBe(fn("MAX"));
+  });
+
+  it("PRO_TIER_PLANS contains both PRO and MAX", () => {
+    expect(PRO_TIER_PLANS).toContain("PRO");
+    expect(PRO_TIER_PLANS).toContain("MAX");
+  });
+
+  it("MAX_TIER_PLANS still means MAX-or-better (it is a membership set, not a gate)", () => {
+    // Pinned so the "retire it" instinct doesn't quietly redefine the set to
+    // include PRO — which would make every future reader of `isMaxTierPlan`
+    // wrong about what it answers.
+    expect([...MAX_TIER_PLANS].sort()).toEqual(["ADMIN", "MAX"]);
+    expect(isMaxTierPlan("PRO")).toBe(false);
+    expect(isMaxTierPlan("MAX")).toBe(true);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 4. THE WIDENING GAVE FREE AND LITE NOTHING.
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("FREE and LITE gained nothing", () => {
+  it.each(FEATURE_PREDICATES)("%s refuses FREE and LITE", (_name, fn) => {
+    expect(fn("FREE")).toBe(false);
+    expect(fn("LITE")).toBe(false);
+  });
+
+  it("LITE is not in PRO_TIER_PLANS or MAX_TIER_PLANS", () => {
+    expect(PRO_TIER_PLANS).not.toContain("LITE");
+    expect(MAX_TIER_PLANS).not.toContain("LITE");
+  });
+
+  it("LITE is still OUTSIDE the credit system, not a zero balance", () => {
+    // Spec Q8. A LITE user must never reach a credit check. Asking for its
+    // allotment must be a type error, which shows up at runtime as the key
+    // simply not existing — never as 0.
+    expect(isCreditMeteredPlan("LITE")).toBe(false);
+    expect(Object.keys(MONTHLY_CREDIT_ALLOTMENT).sort()).toEqual(["MAX", "PRO"]);
+  });
+
+  it("LITE still auto-publishes via Post-for-Me rather than handing off", () => {
+    // Spec Q4, verbatim: "for lite it uses postforme still". The auto-posting
+    // parity work touched PRO/MAX only.
+    expect(isExternalHandoffPlan("LITE")).toBe(false);
+    expect(isExternalHandoffPlan("PRO")).toBe(true);
+    expect(isExternalHandoffPlan("MAX")).toBe(true);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 5. THE MARKETED COPY MATCHES THE GATES.
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("the pricing table does not advertise a difference that no longer exists", () => {
+  /**
+   * Only BOOLEAN rows. A string row is a quota ("10 / day"), and quotas still
+   * differ on purpose — see section 6.
+   */
+  const booleanRows = PLAN_FEATURES.filter(
+    (row) => typeof row.pro === "boolean" && typeof row.max === "boolean",
+  );
+
+  it("has boolean feature rows to check (precondition)", () => {
+    expect(booleanRows.length).toBeGreaterThan(3);
+  });
+
+  it.each(booleanRows.map((r) => [r.name, r] as const))(
+    "%s is claimed identically for pro and max",
+    (_name, row) => {
+      expect(row.pro).toBe(row.max);
+    },
+  );
+
+  it("the one MAX-only row left is the portfolio waiver, and it is a STRING row", () => {
+    // lib/portfolio/entitlement.ts records spec Q17 item 3 as explicitly OPEN
+    // pending an owner answer — it is a real $50 waiver, not a feature flag.
+    // Pinned by name so "flatten the table" cannot swallow it silently.
+    const portfolio = PLAN_FEATURES.find(
+      (r) => r.name === "Creator portfolio website",
+    );
+    expect(portfolio).toBeDefined();
+    expect(portfolio!.pro).not.toBe(portfolio!.max);
+    expect(typeof portfolio!.pro).toBe("string");
+  });
+
+  it("the landing cards list the same FEATURES for pro and max", () => {
+    // Numbers legitimately differ; feature bullets must not. A bullet is a
+    // "number bullet" iff it starts with a digit.
+    const features = (bullets: readonly string[]) =>
+      bullets.filter((b) => !/^\d/.test(b)).sort();
+    expect(features(PLAN_LANDING_INCLUDED.pro)).toEqual(
+      features(PLAN_LANDING_INCLUDED.max),
+    );
+  });
+
+  it("no marketed surface still calls the research agent Max-only", () => {
+    const claims = [
+      ...PLAN_LANDING_INCLUDED.pro,
+      ...PLAN_LANDING_INCLUDED.max,
+    ].join(" | ");
+    expect(claims).toContain("AI research agent");
+    const researchRow = PLAN_FEATURES.find((r) => r.name === "Research agent");
+    expect(researchRow!.pro).toBe(true);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 6. WHAT STILL DIFFERS, AND MUST KEEP DIFFERING UNTIL AN OWNER SAYS OTHERWISE.
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("VOLUME still differs — equalising it is a money change, not a parity fix", () => {
+  it("the monthly credit allotment is still PRO 100 / MAX 500", () => {
+    // Owner spec Q7 ("lite is 0, pro 100, max 500"). Handing every PRO account
+    // 5x its credits is real money and was NOT what "same features" asked for.
+    // Flagged to the owner rather than acted on.
+    expect(MONTHLY_CREDIT_ALLOTMENT.PRO).toBe(100);
+    expect(MONTHLY_CREDIT_ALLOTMENT.MAX).toBe(500);
+    expect(MONTHLY_CREDIT_ALLOTMENT.PRO).not.toBe(MONTHLY_CREDIT_ALLOTMENT.MAX);
+  });
+
+  it("PLAN_LIMITS still gives MAX more capacity than PRO on every axis", () => {
+    expect(PLAN_LIMITS.max.campaigns).toBeGreaterThan(PLAN_LIMITS.pro.campaigns);
+    expect(PLAN_LIMITS.max.postsPerDay).toBeGreaterThan(PLAN_LIMITS.pro.postsPerDay);
+    expect(PLAN_LIMITS.max.refreshesPerDay).toBeGreaterThan(
+      PLAN_LIMITS.pro.refreshesPerDay,
+    );
+  });
+});

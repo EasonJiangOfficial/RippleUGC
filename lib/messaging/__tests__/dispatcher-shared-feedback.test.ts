@@ -147,9 +147,13 @@ function seedHeldPost(id: string, extra: Partial<Record<string, unknown>> = {}) 
 }
 
 /**
- * Owning-brand user fixtures for the send-time MAX+ gate. The feedback poster
- * now joins CampaignMessaging → campaign → user and skips a send when the
- * owner's effectivePlan is below MAX. Shapes mirror EFFECTIVE_PLAN_SELECT.
+ * Owning-brand user fixtures for the send-time PRO+ gate. The feedback poster
+ * joins CampaignMessaging → campaign → user and skips a send when the owner's
+ * effectivePlan is below PRO. Shapes mirror EFFECTIVE_PLAN_SELECT.
+ *
+ * ⚠️ The threshold was MAX+ until 2026-08. Owner: PRO and MAX must have the
+ * same feature access. This gate and its SETUP twin
+ * (app/api/brand/messaging/[platform]/feedback-channel) moved together.
  */
 const PLAN_USER = {
   MAX: { plan: "MAX", trialEndsAt: null, stripeSubscriptionId: "sub_max", trialDecisionMade: true },
@@ -157,6 +161,7 @@ const PLAN_USER = {
   ADMIN: { plan: "ADMIN", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true },
   FREE: { plan: "FREE", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true },
   PRO: { plan: "PRO", trialEndsAt: null, stripeSubscriptionId: "sub_pro", trialDecisionMade: true },
+  LITE: { plan: "LITE", trialEndsAt: null, stripeSubscriptionId: "sub_lite", trialDecisionMade: true },
   // Active MAX trial (registration default, not yet decided) → effectivePlan MAX.
   TRIAL_ACTIVE: {
     plan: "MAX",
@@ -449,7 +454,7 @@ describe("shared feedback channel — failure isolation + winner-only", () => {
   });
 });
 
-describe("shared feedback channel — MAX+ plan gate (send-time)", () => {
+describe("shared feedback channel — PRO+ plan gate (send-time)", () => {
   async function reject(postId: string) {
     return handleApprovalDecision(
       postId,
@@ -493,11 +498,28 @@ describe("shared feedback channel — MAX+ plan gate (send-time)", () => {
     warnSpy.mockRestore();
   });
 
-  it("a PRO owning brand sends NOTHING (auto-feedback is Max+, not self-serve Pro)", async () => {
+  // ── INVERTED 2026-08 ──────────────────────────────────────────────────
+  // Was "a PRO owning brand sends NOTHING (auto-feedback is Max+, not
+  // self-serve Pro)". PRO and MAX now have identical feature access (owner
+  // directive), so PRO sends. Inverted, not deleted: the point of the case is
+  // still to pin PRO's treatment, and the setup route's twin case was inverted
+  // in the same commit so a brand can never enable a channel that never posts.
+  it("a PRO owning brand sends exactly once (was skipped until 2026-08)", async () => {
     seedHeldPost("post-pro");
     seedDiscordIntegration({ campaign: { user: { ...PLAN_USER.PRO } } });
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const res = await reject("post-pro");
+    expect(res.success).toBe(true);
+    expect(discordFeedbackSend).toHaveBeenCalledTimes(1);
+  });
+
+  // The widening moved the PRO/MAX boundary only. LITE is a PAID tier and is
+  // still outside PRO_TIER_PLANS, so it must remain skipped — this is the case
+  // that fails if someone "simplifies" the gate to `plan !== "FREE"`.
+  it("a LITE owning brand sends NOTHING", async () => {
+    seedHeldPost("post-lite");
+    seedDiscordIntegration({ campaign: { user: { ...PLAN_USER.LITE } } });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const res = await reject("post-lite");
     expect(res.success).toBe(true);
     expect(discordFeedbackSend).not.toHaveBeenCalled();
     warnSpy.mockRestore();

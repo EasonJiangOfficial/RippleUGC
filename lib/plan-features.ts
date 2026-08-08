@@ -171,13 +171,27 @@ export const LITE_LIMITS_ARE_PROVISIONAL = true;
  * then flip the column.
  *
  * ⚠️ PRO vs MAX: spec Q17 says the two are "differentiated by credit volume
- * only, not by feature access". That is stated about the ULTRA entitlements
- * being implemented in BOTH, and it is NOT yet true of the rows below — the
- * research agent, AI Video Feedback, Discord/Slack feedback and the portfolio
- * waiver are still MAX-only, and Q17 item 3 explicitly leaves the portfolio
- * waiver OPEN pending an owner answer. This table reflects what the code
- * enforces TODAY. Flattening it is a separate, owner-gated unit; do not do it
- * as a side effect of a pricing change.
+ * only, not by feature access". As of 2026-08 that is TRUE of the FEATURE rows
+ * below — the owner directed it explicitly ("make sure the pro and max plans
+ * have access to the same things now — insp section, auto editing, auto
+ * posting, all the features"), on the finding that every current PRO and MAX
+ * subscriber is on the SAME legacy $49/mo plan. The research agent, AI Video
+ * Feedback and Discord/Slack auto-feedback gates were widened to PRO-or-above
+ * in the same commit that flipped their `pro:` columns here.
+ *
+ * TWO ROWS ARE STILL NOT FLAT, AND BOTH ARE DELIBERATE:
+ *   · The NUMERIC rows (campaigns, posts/day, view refreshes) still differ.
+ *     Those are QUOTA, not feature access, and they mirror `PLAN_LIMITS` which
+ *     the enforcement side still applies. "Same features" ≠ "same quota" — the
+ *     credit allotment (PRO 100 / MAX 500, lib/credits/plans.ts) is the same
+ *     axis and is likewise untouched. Both await an owner number.
+ *   · "Creator portfolio website" is still MAX-only. It is a real $50 waiver,
+ *     and lib/portfolio/entitlement.ts records Q17 item 3 as explicitly OPEN
+ *     pending an owner answer. Do not flip it without one.
+ *
+ * A row here must never claim MORE than the gate allows, and must never claim
+ * LESS either — a PRO customer reading `false` beside a feature their plan now
+ * unlocks is a page that lies in the other direction.
  */
 
 export const PLAN_FEATURES: readonly PlanFeature[] = [
@@ -226,26 +240,34 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     max: true,
   },
   {
+    // PRO gained this on 2026-08 (owner: Pro and Max get the same features).
+    // The gate is app/api/inspiration/ask(/[id])/route.ts → `requireProUser`,
+    // and its client twin is components/inspiration/InspirationCreatorsPage.tsx.
     feature: "Research agent",
     name: "Research agent",
     lite: false,
-    pro: false,
+    pro: true,
     max: true,
   },
   {
+    // PRO gained this on 2026-08. Gate: lib/sapient/access.ts → `isProTierPlan`.
+    // (The creator-facing PAGE is separately disabled right now —
+    // app/video-feedback/page.tsx redirects — but the API gate is live and the
+    // marketed claim must match the gate, not the temporary UI closure.)
     feature: "AI Video Feedback (brain-response scoring)",
     name: "AI Video Feedback (brain-response scoring)",
     lite: false,
-    pro: false,
+    pro: true,
     max: true,
   },
   {
-    // Discord/Slack auto-feedback is a managed Max+ capability — not on
-    // self-serve Pro (landing/pricing surfaces hide it for Pro).
+    // PRO gained this on 2026-08. TWO gates move together and both are PRO+:
+    // the setup route (app/api/brand/messaging/[platform]/feedback-channel)
+    // and the sessionless send path (lib/messaging/feedback.ts).
     feature: "Auto-feedback via Discord & Slack",
     name: "Auto-feedback via Discord & Slack",
     lite: false,
-    pro: false,
+    pro: true,
     max: true,
   },
   {

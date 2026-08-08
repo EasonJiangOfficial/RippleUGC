@@ -60,9 +60,49 @@ describe("requireSapientAccess", () => {
     expect(r.isAdmin).toBe(true);
   });
 
-  it("403s a FREE/PRO user with an upgrade flag", async () => {
+  // ── INVERTED 2026-08 ──────────────────────────────────────────────────
+  // This case used to be "403s a FREE/PRO user with an upgrade flag" and it
+  // asserted the OLD contract: Video Feedback was MAX-only. The owner has
+  // since directed that PRO and MAX carry the same feature access, so the
+  // assertion is inverted rather than deleted — PRO is now ADMITTED, and the
+  // tiers that must still be refused get their own explicit cases below.
+  it("ALLOWS a PRO user (was Max-only until the 2026-08 plan-parity change)", async () => {
     mockFindUnique.mockResolvedValue({ plan: "PRO", trialEndsAt: null, adminRole: null });
     mockEffectivePlan.mockReturnValue("PRO");
+    const { requireSapientAccess } = await load(true);
+    const r = await requireSapientAccess();
+    expect(r.error).toBeNull();
+    expect(r.userId).toBe("u1");
+    expect(r.plan).toBe("PRO");
+  });
+
+  // The other half of the widening, and the half that matters more: it moved
+  // the MAX/PRO boundary and NOTHING else. A gate that goes from "MAX only" to
+  // "everyone" is the failure mode; each tier below PRO is pinned by name.
+  it.each(["FREE", "LITE"] as const)(
+    "still 403s a %s user with an upgrade flag",
+    async (plan) => {
+      mockFindUnique.mockResolvedValue({ plan, trialEndsAt: null, adminRole: null });
+      mockEffectivePlan.mockReturnValue(plan);
+      const { requireSapientAccess } = await load(true);
+      const r = await requireSapientAccess();
+      expect(r.error?.status).toBe(403);
+      const body = await r.error!.json();
+      expect(body.upgrade).toBe(true);
+      // The copy must not still say "Max-plan feature" now that Pro has it.
+      expect(body.error).toBe("Video Feedback is a Pro and Max feature.");
+    },
+  );
+
+  it("a LAPSED MAX trial (effectivePlan FREE) is still refused", async () => {
+    // The stored column says MAX; only the EFFECTIVE plan may admit. Widening
+    // to PRO must not turn this into a free-rider hole.
+    mockFindUnique.mockResolvedValue({
+      plan: "MAX",
+      trialEndsAt: new Date(Date.now() - 86_400_000),
+      adminRole: null,
+    });
+    mockEffectivePlan.mockReturnValue("FREE");
     const { requireSapientAccess } = await load(true);
     const r = await requireSapientAccess();
     expect(r.error?.status).toBe(403);

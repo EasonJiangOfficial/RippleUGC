@@ -100,11 +100,24 @@ export function effectivePlan(user: EffectivePlanUser): Plan {
 }
 
 /**
- * The tiers that unlock a marketed MAX-level feature. ADMIN counts as allowed
- * (unlimited operator tier). Single source of truth for the "MAX or better"
- * membership test used by session-based (requireMaxUser) and sessionless (e.g.
- * the shared-feedback poster) gates alike, so the set can never drift between
- * call sites.
+ * The tiers that are MAX-or-better. ADMIN counts (unlimited operator tier).
+ *
+ * ⚠️ THIS IS A TIER-MEMBERSHIP SET, NOT A FEATURE GATE (2026-08).
+ *
+ * It used to be described as "the tiers that unlock a marketed MAX-level
+ * feature", and three gates keyed off it: AI Video Feedback
+ * (lib/sapient/access.ts), the Discord/Slack auto-feedback setup route, and
+ * that feature's sessionless send path. All three now key off
+ * {@link PRO_TIER_PLANS} instead — the owner directed that PRO and MAX carry
+ * the SAME feature access, and every subscriber on either tier currently bills
+ * at the same legacy $49/mo (lib/pricing-legacy.ts). Same price, same access.
+ *
+ * So this set — and {@link isMaxTierPlan} — now have ZERO feature-gate callers,
+ * and `lib/__tests__/plan-pro-max-feature-parity.test.ts` walks the tree to
+ * keep it that way. They survive because "is this account on MAX or better?"
+ * is still a real question for admin/revenue surfaces and for the portfolio
+ * waiver that spec Q17 item 3 leaves open. Answering it is fine; gating a
+ * FEATURE on it is what the guard refuses.
  *
  * ULTRA used to sit above MAX in this list. Spec Q17 deleted the tier, and a
  * residual ULTRA row now resolves to MAX through `effectivePlan`, so it is still
@@ -112,7 +125,10 @@ export function effectivePlan(user: EffectivePlanUser): Plan {
  */
 export const MAX_TIER_PLANS: readonly Plan[] = ["MAX", "ADMIN"];
 
-/** True when an already-resolved effective plan may use a MAX-tier feature. */
+/**
+ * True when an already-resolved effective plan is MAX or better.
+ * ⚠️ Not a feature gate — see {@link MAX_TIER_PLANS}.
+ */
 export function isMaxTierPlan(plan: Plan): boolean {
   return MAX_TIER_PLANS.includes(plan);
 }
