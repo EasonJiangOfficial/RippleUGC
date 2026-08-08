@@ -7,6 +7,50 @@
 
 export type MessagingPlatform = "DISCORD" | "SLACK";
 
+/**
+ * Which org lens is rendering the messaging surface. Same two values as
+ * `AlertsVariant`; declared here because the ALLOWLIST below is a data
+ * question (which integrations may this lens reach?), not an alerts one.
+ */
+export type MessagingLens = "brand" | "community";
+
+/**
+ * PLATFORM ALLOWLIST — which integrations each lens may see and operate.
+ *
+ * The CHROME of the messaging surface is shared verbatim between the lenses
+ * (components/brand/messaging/MessagingSettingsCard); THIS is the seam, and it
+ * is deliberately narrow.
+ *
+ * COMMUNITY is DISCORD-ONLY, for two independent reasons:
+ *
+ *  1. WRONG-ORG WRITES. Every messaging/OAuth endpoint behind these cards is
+ *     guarded by `requireBrandSession()`, which is `requireOrgSession()` with
+ *     NO org-kind filter and which deliberately PREFERS a BRAND membership
+ *     (lib/brand-auth.ts — `orgType !== COMMUNITY_ORG_TYPE`). A user who leads
+ *     BOTH a brand and a community would therefore, from a COMMUNITY surface,
+ *     read and mutate their BRAND org's connection. The Slack OAuth callback
+ *     also lands the user back on `/brand/settings`, a brand destination.
+ *     Community-scoped equivalents would have to resolve through
+ *     `requireCommunityLeader()` (lib/community/auth.ts); they do not exist.
+ *  2. DEAD END. Nothing on the community side CONSUMES a Slack connection —
+ *     the community alert consumers (AlertsDigestToggle, AlertRoutingMatrix)
+ *     are Discord-only — so a connected Slack workspace would route nothing.
+ *
+ * KNOWN, PRE-EXISTING, NOT FIXED HERE: reason (1) applies to DISCORD on the
+ * community lens too, and has since that card first shipped there. Community
+ * keeps Discord because it is the integration the community digest/routing
+ * features actually consume; closing the wrong-org hole properly needs
+ * community-scoped `/api/community/messaging/*` routes, which is a separate
+ * piece of work. This allowlist at least stops the blast radius from GROWING.
+ */
+export const MESSAGING_PLATFORMS_BY_LENS: Record<
+  MessagingLens,
+  readonly MessagingPlatform[]
+> = {
+  brand: ["DISCORD", "SLACK"],
+  community: ["DISCORD"],
+};
+
 /** A creator in the brand's roster (mappable to a channel). */
 export interface MessagingCreator {
   readonly id: string;
