@@ -1251,6 +1251,25 @@ export function lessonTranscodeJobId(
  * optimisation into an outage. A `false` return costs the lesson nothing: it
  * keeps `videoTranscodeStatus = PENDING` and plays from its original, and the
  * backfill script re-enqueues stuck PENDING rows.
+ *
+ * ## The two `false`s are NOT the same event, and both are logged
+ *
+ * `false` means "Redis did not confirm this job", which arrives two ways:
+ *
+ *   - REJECTED — Redis answered and refused. The `.catch` warns.
+ *   - UNCONFIRMED — Redis never answered at all. `add()` is still pending when
+ *     the timer fires, so the `.catch` never runs. This path used to `resolve(
+ *     false)` with NO log of any kind, and because a dropped enqueue also
+ *     writes nothing to the DB (the row is already PENDING either way, which is
+ *     indistinguishable from "queued, not yet picked up"), the job vanished
+ *     with no trace in the logs OR the database. That is the same defect that
+ *     was fixed for `enqueueVideoMirror`/`enqueueVideoMirrorWarm`; it was left
+ *     here because this is a different subsystem. It is fixed here now.
+ *
+ * The caller sees only the boolean, so the WARN is what tells an operator
+ * which of the two happened — and the lesson PATCH route logs the `false`
+ * itself, so a stuck PENDING row can be traced to the save that caused it.
+ * Still never throws: a Redis outage must not fail a leader's save.
  */
 export async function enqueueLessonTranscode(
   data: LessonTranscodeJobData,
@@ -1271,7 +1290,17 @@ export async function enqueueLessonTranscode(
 
     const timedOut = new Promise<boolean>((resolve) => {
       const timer = setTimeout(
-        () => resolve(false),
+        () => {
+          // THE SILENT DROP, same shape as the two video-mirror enqueues. An
+          // UNREACHABLE Redis leaves `add()` PENDING rather than rejecting, so
+          // the `.catch` above never fires and this timer wins. Warn, never
+          // throw: the leader's save is the product, the transcode is an
+          // optimisation.
+          console.warn(
+            `[lesson-transcode] enqueue NOT CONFIRMED within ${VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS}ms for lesson ${data.lessonId} — Redis unreachable or saturated; the lesson stays PENDING and plays from its original until scripts/enqueue-lesson-transcodes.ts re-enqueues it`,
+          );
+          resolve(false);
+        },
         VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS,
       );
       if (typeof timer === "object" && typeof timer.unref === "function") {
