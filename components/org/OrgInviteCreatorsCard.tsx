@@ -24,24 +24,20 @@
  * AUTHORITY. Every control here gates on the SERVER-resolved `viewerRole` that
  * GET /api/{kind}/invites echoes back — never on `session.user.role`, and never
  * on "a code loaded". The retired brand fork enabled Regenerate for ANY brand
- * session, so a brand MANAGER was shown a button whose POST necessarily 403s
- * (requireBrandOwner). Carrying that into this shared card would have made the
- * lie the shared contract. Same rule as components/org/OrgTeamCard.tsx.
+ * session, which is a lie about the caller's authority whatever the route
+ * guard happens to be. Same rule as components/org/OrgTeamCard.tsx.
  *
- * OPEN QUESTION (deliberately NOT resolved here): the two servers genuinely
- * DISAGREE about who may rotate the code —
- *   - brand     POST /api/brand/campaign/regenerate-code   → requireBrandOwner
- *               (OWNER only; its own comment calls rotation "a brand-level
- *               security control, not a day-to-day program operation")
- *   - community POST /api/community/invites/regenerate-code → requireCommunityLeader
- *               (OWNER **or** MANAGER)
- * This card MIRRORS each side's server rather than silently picking one:
- * loosening the brand gate would grant managers a security control the brand
- * route deliberately withholds, and tightening the community gate would take a
- * control away from community managers who have it today. Both are product
- * decisions for the owner, not a component's to make. See
- * {@link canRegenerateInviteCode}; both lenses are pinned in
- * components/org/__tests__/OrgInviteCreatorsCard.test.tsx.
+ * RESOLVED (2026-08, product owner): "only the team can generate an invite
+ * link, not the student… community and brand should match". The two servers
+ * used to disagree — brand POST /api/brand/campaign/regenerate-code was
+ * `requireBrandOwner` (OWNER only) while community POST
+ * /api/community/invites/regenerate-code was `requireCommunityLeader` (OWNER
+ * *or* MANAGER) — and this card mirrored each side rather than picking one,
+ * because it was a product decision, not a component's to make. The decision
+ * came back as "team level, both sides", the BRAND server was widened to
+ * `requireBrandManager`, and the per-lens branch here collapsed into ONE rule.
+ * See {@link canRegenerateInviteCode}; both route guards are re-derived from
+ * their SOURCE in components/org/__tests__/OrgInviteCreatorsCard.test.tsx.
  */
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -86,12 +82,6 @@ interface OrgInviteEndpoints {
    * The ONLY structural difference between the two org kinds here.
    */
   code: string | null;
-  /**
-   * Whether THIS side's rotate route requires a true OWNER seat. Mirrors the
-   * route guard — see {@link canRegenerateInviteCode} and this file's header
-   * for the brand/community discrepancy this encodes.
-   */
-  regenerateRequiresOwner: boolean;
 }
 
 const ENDPOINTS: Record<OrgInviteKind, OrgInviteEndpoints> = {
@@ -99,22 +89,36 @@ const ENDPOINTS: Record<OrgInviteKind, OrgInviteEndpoints> = {
     invites: "/api/brand/invites",
     regenerate: "/api/brand/campaign/regenerate-code",
     code: "/api/brand/campaign",
-    // app/api/brand/campaign/regenerate-code/route.ts → requireBrandOwner.
-    regenerateRequiresOwner: true,
   },
   community: {
     invites: "/api/community/invites",
     regenerate: "/api/community/invites/regenerate-code",
     code: null,
-    // app/api/community/invites/regenerate-code/route.ts →
-    // requireCommunityLeader (OWNER *or* MANAGER).
-    regenerateRequiresOwner: false,
   },
 };
 
 /**
+ * The seats that may rotate the shareable invite code: the TEAM, i.e. the org
+ * OWNER or a MANAGER — never a creator/student, never a staff-only
+ * EDITOR/HEAD_EDITOR/VA seat.
+ *
+ * ONE rule for both lenses, because the two servers now agree:
+ *   - brand     POST /api/brand/campaign/regenerate-code   → requireBrandManager
+ *   - community POST /api/community/invites/regenerate-code → requireCommunityLeader
+ * Both admit OWNER *or* MANAGER. This used to be a per-lens branch, because
+ * the brand route was OWNER-only while the community route was not; the
+ * product owner resolved that split in 2026-08 ("only the team can generate an
+ * invite link, not the student… community and brand should match") and the
+ * brand server was widened to match, so the branch is gone rather than
+ * papered over. Both route guards are re-derived FROM THEIR SOURCE in
+ * components/org/__tests__/OrgInviteCreatorsCard.test.tsx, which fails if
+ * either one drifts away from this rule again.
+ */
+const REGENERATE_SEATS = ["OWNER", "MANAGER"] as const;
+
+/**
  * Does `viewerRole` — the seat the SERVER resolved for this caller, echoed by
- * GET /api/{kind}/invites — satisfy this side's rotate guard?
+ * GET /api/{kind}/invites — satisfy the rotate guard?
  *
  * FAIL CLOSED: an unknown/absent role hides the control. A hidden control that
  * should have shown is a nuisance; a shown control that necessarily 403s is a
@@ -122,18 +126,19 @@ const ENDPOINTS: Record<OrgInviteKind, OrgInviteEndpoints> = {
  *
  * `viewerRole` is already the CAPPED effective role — `requireOrgSession`
  * lowers an org account's OWNER to MANAGER while a "Preview as a role" cookie
- * is live (lib/org/preview-role.ts) — so a previewing brand owner correctly
- * loses the control exactly as the route would 403 them.
+ * is live (lib/org/preview-role.ts). Both servers admit a MANAGER now, so a
+ * previewing owner keeps the control exactly as the route would let them
+ * through.
+ *
+ * `orgKind` is kept in the signature deliberately: the two lenses agree TODAY,
+ * and every caller/test still names which side it is asking about, so a future
+ * divergence has an obvious place to land instead of being wedged in silently.
  */
 export function canRegenerateInviteCode(
-  orgKind: OrgInviteKind,
+  _orgKind: OrgInviteKind,
   viewerRole: string | null | undefined,
 ): boolean {
-  if (viewerRole === "OWNER") return true;
-  if (viewerRole === "MANAGER") {
-    return !ENDPOINTS[orgKind].regenerateRequiresOwner;
-  }
-  return false;
+  return (REGENERATE_SEATS as readonly string[]).includes(viewerRole ?? "");
 }
 
 /** The org noun used in the card's explanatory copy. */

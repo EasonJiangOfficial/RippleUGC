@@ -289,13 +289,18 @@ function routeAdmits(orgKind: OrgInviteKind): "OWNER" | "OWNER_OR_MANAGER" {
 }
 
 describe("OrgInviteCreatorsCard · rotate authority mirrors the server", () => {
-  it("the two rotate routes DISAGREE today — pinned so the split stays visible", () => {
-    // Not a blessing: a real product question (may a manager invalidate every
-    // outstanding invite link?) that the two sides answer differently. The card
-    // mirrors each server instead of picking one; changing either answer is a
-    // deliberate act that must update this line.
-    expect(routeAdmits("brand")).toBe("OWNER");
+  it("the two rotate routes now AGREE: the TEAM may rotate on both lenses", () => {
+    // INVERTED, deliberately. This assertion used to read `brand → "OWNER"`,
+    // `community → "OWNER_OR_MANAGER"` and existed to keep that split visible
+    // as an unanswered product question (may a manager invalidate every
+    // outstanding invite link?). The product owner answered it in 2026-08 —
+    // "only the team can generate an invite link, not the student… community
+    // and brand should match" — and the BRAND server was widened to match the
+    // community one. Still derived from the route SOURCE, so narrowing either
+    // side again turns this red instead of silently re-forking the card.
+    expect(routeAdmits("brand")).toBe("OWNER_OR_MANAGER");
     expect(routeAdmits("community")).toBe("OWNER_OR_MANAGER");
+    expect(routeAdmits("brand")).toBe(routeAdmits("community"));
   });
 
   it.each(["brand", "community"] as const)(
@@ -357,15 +362,44 @@ describe("OrgInviteCreatorsCard · rotate authority mirrors the server", () => {
     },
   );
 
-  it("the brand card no longer enables rotate for 'any session with a code'", async () => {
-    // The exact retired rule: a loaded code + a brand session. A MANAGER has
-    // both, and must still not see the control.
-    stubFetch("brand", [], "MANAGER");
-    renderCard("brand");
+  it.each(["brand", "community"] as const)(
+    "%s: a code loaded is NOT authority — a staff-only seat still never sees Regenerate",
+    async (orgKind) => {
+      // REPLACES the old "the brand card no longer enables rotate for 'any
+      // session with a code'" test, which asserted a brand MANAGER is refused.
+      // Managers are now admitted on BOTH lenses by owner decision, so that
+      // assertion would have been wrong — but the DEFECT it guarded (a loaded
+      // code standing in for authority) is unchanged, and is pinned here for
+      // both lenses instead of one. EDITOR / HEAD_EDITOR / VA are the staff
+      // seats `requireOrgSession` refuses to resolve as org authority at all.
+      for (const seat of ["EDITOR", "HEAD_EDITOR", "VA"]) {
+        cleanup();
+        stubFetch(orgKind, [], seat);
+        renderCard(orgKind);
 
-    expect(await screen.findByText("CODE1234")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /regenerate/i })).toBeNull();
-    // ...and the copy that only makes sense next to the control goes with it.
-    expect(screen.queryByText(/regenerating invalidates/i)).toBeNull();
-  });
+        // The code IS loaded — the retired rule would have shown the control.
+        expect(await screen.findByText("CODE1234")).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: /regenerate/i })).toBeNull();
+        // …and the copy that only makes sense next to the control goes too.
+        expect(screen.queryByText(/regenerating invalidates/i)).toBeNull();
+      }
+    },
+  );
+
+  it.each(["brand", "community"] as const)(
+    "%s: a creator/student never sees Regenerate — only the team may rotate",
+    async (orgKind) => {
+      // The owner's decision widened the gate to the TEAM, and stops there:
+      // "only the team can generate an invite link, not the student".
+      // A member/student session resolves NO org seat, so `viewerRole` is
+      // absent and the control fails closed.
+      stubFetch(orgKind, [], null);
+      renderCard(orgKind);
+
+      expect(await screen.findByText("CODE1234")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /regenerate/i })).toBeNull();
+      expect(canRegenerateInviteCode(orgKind, "CREATOR")).toBe(false);
+      expect(canRegenerateInviteCode(orgKind, "MEMBER")).toBe(false);
+    },
+  );
 });
