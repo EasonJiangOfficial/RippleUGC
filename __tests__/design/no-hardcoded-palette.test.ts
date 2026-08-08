@@ -113,7 +113,16 @@ const NOT_YET_CONVERTED = [
   "components/inspiration/SectionHeader.tsx",
   "components/inspiration/ask-shared.tsx",
   "components/leaderboard/CreatorLeaderboard.tsx",
-  "components/leaderboard/RankedCreatorRows.tsx",
+  // `components/leaderboard/RankedCreatorRows.tsx` CAME OFF this list
+  // (2026-08, the student/team leaderboard parity lane). Its ONLY offender was
+  // the rank chip's `border-amber-400 bg-amber-400 text-white`, and that chip
+  // moved into `components/leaderboard/shared.tsx` as the single shared
+  // `RankBadge` when the creator-facing member view's forked emoji-medal copy
+  // was deleted. The shared one is on `--color-warning`, so it re-themes.
+  // NOTE the sibling above is still here on purpose: the Top-5 CARD view keeps
+  // its amber, and its guard (identity-visuals.test.tsx) actively ASSERTS
+  // `border-amber-400`/`ring-amber-400` on card #1 — converting it means
+  // inverting that guard, which is a separate lane.
   "components/notifications/NotificationInbox.tsx",
   // `components/org/ProgressLogFreshnessChip.tsx` CAME OFF this list (2026-08,
   // the token-cleanup lane). Its only offender was the `bg-emerald-500`

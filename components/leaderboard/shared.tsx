@@ -19,6 +19,64 @@
 import { Eye } from "lucide-react";
 import type { LeaderboardAccount } from "@/lib/community/types";
 
+/** Podium semantics, exposed as `data-medal` for tests and styling hooks. */
+const MEDALS = ["gold", "silver", "bronze"] as const;
+
+/**
+ * Rank chip classes. #1 carries the "top" accent; #2/#3 (and the rest) are the
+ * neutral themed plate — the podium is still legible via `data-medal`, but
+ * off-palette silver/bronze tints have no token and are not invented here.
+ *
+ * TOKENS ONLY. This used to be `border-amber-400 bg-amber-400 text-white`,
+ * which is why `components/leaderboard/RankedCreatorRows.tsx` sat on the
+ * hardcoded-palette allowlist; that entry is now DELETED, because raw amber
+ * cannot respond to Day/Night while `--color-warning` does. The gold reads as
+ * an OUTLINE + tint rather than a filled chip on purpose: Night's
+ * `--color-warning` is a bright #E2C14B, and white-on-that fails the text
+ * contrast floor, whereas the token as FOREGROUND clears it in both themes
+ * (pinned by __tests__/design/palette-contrast.test.ts).
+ */
+export function rankBadgeClass(rank: number): string {
+  if (rank === 1) {
+    return "border-[var(--color-warning)] bg-[color-mix(in_srgb,var(--color-warning)_14%,transparent)] text-[var(--color-warning)]";
+  }
+  return "border-[var(--hairline)] bg-[var(--surface)] text-themed-muted";
+}
+
+/**
+ * THE rank marker — ONE implementation for every leaderboard surface.
+ *
+ * HISTORY (owner, 2026-08-08, looking at a screenshot: "why does the student
+ * view of the community dashboard leaderboard thing look different than the
+ * team member view"). It looked different because it WAS different: the
+ * team/staff rows rendered this styled chip, while
+ * `app/community-view/[communityId]/MemberLeaderboardClient.tsx` kept a private
+ * `RankBadge` that painted EMOJI MEDALS on ranks 1-3. Emoji ignore the palette
+ * completely, cannot be tinted, and rasterise differently on every OS — three
+ * reasons a rank marker cannot be one. One concept had two implementations and
+ * had already drifted, so it now has exactly one, and it lives in the shared
+ * leaderboard barrel with the other shared primitives.
+ *
+ * The V2.1 data voice: a square hairline plate with a mono, tabular numeral —
+ * an identifier, not a grey bubble (the rationale the member view documented
+ * for its own sub-podium ranks, now applied to every rank on both sides).
+ */
+export function RankBadge({ rank }: { rank: number }) {
+  const medal = rank <= 3 ? MEDALS[rank - 1] : undefined;
+  return (
+    <span
+      data-testid="lb-rank-badge"
+      data-medal={medal}
+      aria-label={medal ? `Rank ${rank}, ${medal} medal` : `Rank ${rank}`}
+      className={`flex h-7 w-7 shrink-0 items-center justify-center border font-mono text-mono-data font-medium tabular-nums ${rankBadgeClass(
+        rank,
+      )}`}
+    >
+      {rank}
+    </span>
+  );
+}
+
 // Pure formatters live in ./format (no "use client" boundary) so SERVER
 // components can call them; re-exported here so the many client consumers that
 // import `{ fmtCompact, fmtMoney }` from this module keep working unchanged.

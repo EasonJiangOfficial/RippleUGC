@@ -31,6 +31,14 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
+// The SHARED rank marker — the same component the team/staff leaderboard rows
+// render. This view used to keep a private fork that painted emoji medals; see
+// the docblock on RankBadge for why one concept now has one implementation.
+import { RankBadge } from "@/components/leaderboard/shared";
+// The community platform label map (the one app/community/dashboard/charts/*
+// already uses, now in its pure module so importing it does not drag the lazy
+// recharts bundle into the initial paint).
+import { platformLabel } from "@/lib/community/platform-labels";
 import {
   Trophy,
   Eye,
@@ -92,29 +100,6 @@ function fmtCadence(perWeek: number): string {
   return `${perWeek.toFixed(1)}/wk`;
 }
 
-/**
- * Rank marker. Medals on 1/2/3 stay — they are CONTENT, the same treatment the
- * shared `RankedCreatorRows` gives the dashboards. Everything below 3rd is a
- * mono numeral on a hairline plate: an identifier in the data voice, square,
- * not a grey bubble.
- */
-function RankBadge({ rank }: { rank: number }) {
-  if (rank <= 3) {
-    const medal = ["\u{1F947}", "\u{1F948}", "\u{1F949}"][rank - 1];
-    const ordinal = ["1st", "2nd", "3rd"][rank - 1];
-    return (
-      <span className="w-7 text-center text-lg" title={`${ordinal} place`}>
-        {medal}
-      </span>
-    );
-  }
-  return (
-    <span className="flex h-7 w-7 shrink-0 items-center justify-center border border-[var(--hairline)] font-mono text-mono-data tabular-nums text-themed-muted">
-      {rank}
-    </span>
-  );
-}
-
 /** One labelled metric in the viewer's own breakdown. */
 function MetricChip({
   label,
@@ -156,8 +141,15 @@ function VideoCard({ video }: { video: MemberVideo }) {
         />
         {/* Sits ON the artwork, so it keeps an opaque plate of its own rather
             than a token surface — the thumbnail behind it is arbitrary. */}
+        {/* Same defect as the platforms line above, same fix: the community
+            LEADER's identical chip (charts/ContentSection) already renders
+            `PLATFORM_LABELS[video.platform]`, this one printed the raw enum.
+            The chip stays micro-caps (a small, quiet, non-interactive label),
+            but the STRING is now the human label, so a platform whose label
+            differs from its enum renders correctly instead of leaking the
+            column value. */}
         <span className="absolute left-1.5 top-1.5 bg-[var(--loud)] px-1.5 py-0.5 font-mono text-micro uppercase text-[var(--loud-text)]">
-          {video.platform}
+          {platformLabel(video.platform)}
         </span>
       </div>
       <div className="flex items-center justify-between gap-2 p-2 font-mono text-mono-data tabular-nums">
@@ -184,6 +176,10 @@ function VideoCard({ video }: { video: MemberVideo }) {
  * server fills from the viewer's own row only.
  */
 function ViewerStatsCard({ row }: { row: MemberLeaderboardRow }) {
+  // De-duped because two raw values can share one label (and a payload may
+  // repeat a platform); `platformLabel` falls back to the raw value so a NEW,
+  // unmapped platform reads oddly rather than disappearing from the list.
+  const platformNames = Array.from(new Set(row.platforms.map(platformLabel)));
   return (
     <div className="overflow-hidden border border-[var(--hairline)] bg-[var(--surface)]">
       <div className="flex items-center gap-2 border-b border-[var(--border-strong)] px-5 py-3">
@@ -209,8 +205,15 @@ function ViewerStatsCard({ row }: { row: MemberLeaderboardRow }) {
                 <span className="font-mono tabular-nums">{row.videoCount}</span>{" "}
                 videos
               </span>
-              {row.platforms.length > 0 && (
-                <span className="truncate font-mono">{row.platforms.join(" · ")}</span>
+              {platformNames.length > 0 && (
+                // HUMAN labels, not the raw Prisma enum. This line used to be
+                // `row.platforms.join(" · ")`, which printed
+                // "INSTAGRAM · TIKTOK · YOUTUBE" — a database value, shouted,
+                // on a customer's screen, while every other community surface
+                // rendered "Instagram · TikTok · YouTube" through the shared
+                // map. Dropped `font-mono` with it: a platform NAME is prose in
+                // the UI voice, not a datum in the mono data voice.
+                <span className="truncate">{platformNames.join(" · ")}</span>
               )}
             </div>
           </div>

@@ -33,6 +33,7 @@
 import { useState } from "react";
 import { Avatar } from "@/components/ui/Avatar";
 import {
+  RankBadge,
   ViewAsButton,
   fmtCompact,
   fmtMoney,
@@ -61,8 +62,6 @@ interface RankedCreatorRowsProps {
   pageSize?: number;
 }
 
-const MEDALS = ["gold", "silver", "bronze"] as const;
-
 /** NUL is not a legal character in a creatorId, so it's a safe join separator
  *  for deriving a stable roster identity from the ordered id sequence. */
 const ROSTER_KEY_SEPARATOR = "\u0000";
@@ -75,14 +74,6 @@ function rosterKeyOf(entries: ReadonlyArray<CreatorLeaderboardEntry>): string {
   return entries.map((entry) => entry.creatorId).join(ROSTER_KEY_SEPARATOR);
 }
 
-/** Rank chips — gold #1 keeps the deliberate "top" accent; #2/#3 (and the rest)
- *  are neutralized to the themed surface chip (off-palette silver/bronze tints
- *  dropped per the single blue + semantic identity). */
-function rankBadgeClass(rank: number): string {
-  if (rank === 1) return "border-amber-400 bg-amber-400 text-white";
-  return "border-themed bg-[var(--surface)] text-themed-muted";
-}
-
 /** One ranked row's body (chip · avatar · name · metrics). */
 function RowBody({
   entry,
@@ -93,20 +84,12 @@ function RowBody({
   rank: number;
   metric: LeaderboardMetric;
 }) {
-  const medal = rank <= 3 ? MEDALS[rank - 1] : undefined;
   return (
     <>
-      {/* Rank chip — medal-colored for the podium, plain number beyond. */}
-      <span
-        data-testid="lb-rank-badge"
-        data-medal={medal}
-        aria-label={medal ? `Rank ${rank}, ${medal} medal` : `Rank ${rank}`}
-        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-bold shadow-sm ${rankBadgeClass(
-          rank,
-        )}`}
-      >
-        {rank}
-      </span>
+      {/* Rank chip — the SHARED marker (components/leaderboard/shared.tsx), the
+          very same component the creator-facing member view renders, so the
+          two sides cannot drift apart again. */}
+      <RankBadge rank={rank} />
 
       {/* Profile picture — the shared V2 Avatar plate: the payload image, or
           the mono monogram on the hairline surface when there is none. It is

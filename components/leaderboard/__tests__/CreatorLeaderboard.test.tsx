@@ -304,7 +304,27 @@ describe("CreatorLeaderboard · Top 5 / All creators view toggle", () => {
 });
 
 describe("CreatorLeaderboard · all-creators medal rows", () => {
-  it("keeps the podium data-medal semantics; only #1 gets the amber 'top' hue", () => {
+  /**
+   * INVERTED (2026-08, the student/team leaderboard parity lane), NOT deleted.
+   *
+   * This asserted `badges[0].className).toContain("amber")` — the row chip's
+   * `border-amber-400 bg-amber-400 text-white`, which is exactly why
+   * RankedCreatorRows.tsx sat on the hardcoded-palette allowlist. The chip is
+   * now the SHARED `RankBadge` in components/leaderboard/shared.tsx (one
+   * implementation for the team rows AND the creator-facing member view, which
+   * used to fork it into emoji medals), and its "top" accent is the
+   * `--color-warning` TOKEN, so it re-themes for Day/Night.
+   *
+   * Everything else this test guarded is UNCHANGED and still asserted: the
+   * podium data-medal semantics, #2/#3 staying neutral, plain chips past the
+   * podium. Only the pigment claim flipped — and it flipped to its opposite
+   * (raw amber is now FORBIDDEN here), so the guard still has teeth.
+   *
+   * NOTE the CARD view above (`top5-rank-chip`) still legitimately asserts
+   * amber: `CreatorLeaderboard.tsx` was NOT converted by that lane and remains
+   * on the allowlist. Converting it is a separate piece of work.
+   */
+  it("keeps the podium data-medal semantics; only #1 gets the TOKEN 'top' hue", () => {
     render(<CreatorLeaderboard entries={TEN} showAllCreatorsView />);
     switchToAllCreators();
 
@@ -314,17 +334,20 @@ describe("CreatorLeaderboard · all-creators medal rows", () => {
     expect(badges[0].getAttribute("data-medal")).toBe("gold");
     expect(badges[1].getAttribute("data-medal")).toBe("silver");
     expect(badges[2].getAttribute("data-medal")).toBe("bronze");
-    // …but only #1 keeps the deliberate amber "top" hue; #2/#3 are neutralized
-    // (off-palette silver/bronze tints dropped for the single blue identity).
-    expect(badges[0].className).toContain("amber");
+    // …and only #1 keeps the deliberate "top" hue — now the semantic token,
+    // never the raw palette class it used to be.
+    expect(badges[0].className).toContain("--color-warning");
+    expect(badges[0].className).not.toContain("amber");
     expect(badges[1].className).not.toContain("slate");
-    expect(badges[1].className).not.toContain("amber");
+    expect(badges[1].className).not.toContain("--color-warning");
     expect(badges[2].className).not.toContain("orange");
-    expect(badges[2].className).not.toContain("amber");
+    expect(badges[2].className).not.toContain("--color-warning");
+    // No chip anywhere in this view may carry a raw palette pigment again.
+    for (const badge of badges) expect(badge.className).not.toContain("amber");
     // Plain numbered chips beyond the podium.
     for (const plain of badges.slice(3)) {
       expect(plain.getAttribute("data-medal")).toBeNull();
-      expect(plain.className).not.toContain("amber");
+      expect(plain.className).not.toContain("--color-warning");
       expect(plain.className).not.toContain("orange");
     }
     expect(badges[3].textContent).toBe("4");
