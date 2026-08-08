@@ -117,11 +117,19 @@ const bodySchema = z.object({
    */
   scheduledPostId: z.string().trim().min(1).max(255).nullish(),
   /**
-   * ⚠️ THE AUTO-EDIT TOGGLE. `.default(false)` is the product decision in the
-   * schema: the owner asked for an OPTIONAL stage with "a toggle for people to
-   * enable it", so a body that omits the field — every existing client, and the
-   * /editing board — creates a request with the automated pass OFF. Only an
-   * explicit `true` opts a creator in.
+   * ⚠️ THE EDITOR TOGGLE — "auto-editing" in the owner's words, which mean the
+   * HUMAN editing service (2026-08-08: *"auto editing is human editing… the
+   * editor is doing it for them"*). NOT the machine pre-pass
+   * `lib/editor/auto-edit.ts` describes, which shares this column's name and
+   * has no engine.
+   *
+   * `.default(false)` is still the schema-level product decision: a body that
+   * omits the field creates a request with the toggle off. Only an explicit
+   * `true` opts a creator in.
+   *
+   * ⚠️ AND IT IS NOW PAIRED WITH `storagePaths`. `evaluateEditRequestReadiness`
+   * refuses `true` with an empty list AND a non-empty list with `false` —
+   * *"material is exclusive to auto edit input"*.
    */
   autoEdit: z.boolean().default(false),
 });
@@ -188,6 +196,11 @@ async function postHandler(req: NextRequest) {
     requiredCredits: gate.requiredCredits,
     hasReferenceVideo: parsed.data.referenceVideoId.trim().length > 0,
     ingredientCount: storagePaths.length,
+    // The material/editor pairing (owner, 2026-08-08). This is the ONLY place
+    // the browser-reachable half of it is enforced — see the ⚠️ in
+    // `createEditRequest` step (2c) for why the domain layer holds only one
+    // direction of it.
+    autoEdit: parsed.data.autoEdit,
     // Byte totals are re-derived from S3 below; at this point we only know the
     // count, so pass 0 and let `verifyIngredientObjects` own the size verdict.
     ingredientBytes: 0,
@@ -319,6 +332,10 @@ function blockerMessage(blocker: string): string {
       return "You don't have enough credits to send this request.";
     case "NO_REFERENCE_VIDEO":
       return "Attach a reference video before sending this request to the editors.";
+    case "AUTO_EDIT_WITHOUT_MATERIAL":
+      return "Add at least one clip, photo or sound effect — an editor needs material to cut from.";
+    case "MATERIAL_WITHOUT_AUTO_EDIT":
+      return "Turn on editing to send this material, or remove the files first.";
     case "TOO_MANY_INGREDIENTS":
       return `A request can hold at most ${MAX_INGREDIENTS_PER_REQUEST} ingredients.`;
     default:

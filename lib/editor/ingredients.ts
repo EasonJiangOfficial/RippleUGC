@@ -255,6 +255,10 @@ export type EditRequestBlocker =
   | "PLAN_NOT_ELIGIBLE"
   | "INSUFFICIENT_CREDITS"
   | "NO_REFERENCE_VIDEO"
+  /** The editor toggle is ON and the tray is empty. See {@link EditRequestReadinessInput.autoEdit}. */
+  | "AUTO_EDIT_WITHOUT_MATERIAL"
+  /** Material is staged and the editor toggle is OFF. The other half of the pair. */
+  | "MATERIAL_WITHOUT_AUTO_EDIT"
   | "TOO_MANY_INGREDIENTS"
   | "REQUEST_TOO_LARGE";
 
@@ -278,6 +282,47 @@ export interface EditRequestReadinessInput {
   hasReferenceVideo: boolean;
   ingredientCount: number;
   ingredientBytes: number;
+  /**
+   * ═══ THE EDITOR TOGGLE — `EditRequest.autoEdit` (owner, 2026-08-08) ══════
+   *
+   * ⚠️ READ THIS BEFORE TOUCHING THE TWO BLOCKERS BELOW. "Auto-editing" is the
+   * OWNER'S NAME FOR THE HUMAN EDITING SERVICE, not for a machine:
+   *
+   *   *"yes material is exclusive to auto edit input, auto editing is human
+   *   editing im not sure why youre confused, thats what the feature is called,
+   *   the creator is not editing, but the editor is doing it for them"*
+   *
+   * It is "auto" from the CREATOR'S side — they do not have to edit, someone
+   * edits for them. (`lib/editor/auto-edit.ts` uses the same word for an
+   * OPTIONAL AUTOMATED PRE-PASS that has no engine in this repository. Two
+   * concepts, one column name; the rename is a follow-up lane, not this one.)
+   *
+   * ═══ THE PAIRING IS THE RULE, AND IT RUNS BOTH WAYS ═════════════════════
+   *   *"for autoediting material is required not optional, if the toggle is off
+   *   then dont allow user to upload material"*
+   *
+   * So `autoEdit === true  ⇔  ingredientCount > 0` for anything a creator
+   * submits, and BOTH directions are blockers here rather than one being a
+   * client-side nicety:
+   *
+   *   ON with nothing attached  — a paid job an editor cannot start. The 4
+   *                               credits are charged at submit, so this is a
+   *                               charge for work with no input.
+   *   OFF with material staged  — reachable only by staging files and THEN
+   *                               flipping the toggle back off. It is refused
+   *                               because `autoEdit` is also what puts the post
+   *                               under the publish gates (lib/posts/edit-gates.ts):
+   *                               material handed to an editor on a request
+   *                               that does NOT hold the post is exactly the
+   *                               "unreviewed cut reaches Instagram" shape
+   *                               those gates exist to prevent.
+   *
+   * ⚠️ REQUIRED, NOT OPTIONAL-WITH-A-DEFAULT. A defaulted `false` would make
+   * every caller that forgot the field silently assert "the creator did not ask
+   * for an editor", which is the wrong answer for the two surfaces that DO ask.
+   * Every call site states it.
+   */
+  autoEdit: boolean;
 }
 
 export interface EditRequestReadiness {
@@ -302,7 +347,8 @@ export interface EditRequestReadiness {
  *      the buy-top-ups upsell in front of the creator BEFORE they assemble a
  *      request (owner spec Q6: "the block must be visible BEFORE the user
  *      composes a post, not only when they press Schedule").
- *   3. Then the assembly blockers.
+ *   3. Then the assembly blockers — reference video, then the material/editor
+ *      pairing (see `autoEdit` above), then the count and byte caps.
  *
  * This function NEVER charges, reads, or writes anything. A `canSubmit: true`
  * is permission to ATTEMPT — the server still re-runs the real gate inside
@@ -328,6 +374,19 @@ export function evaluateEditRequestReadiness(
   if (shortfall > 0) blockers.push("INSUFFICIENT_CREDITS");
 
   if (!input.hasReferenceVideo) blockers.push("NO_REFERENCE_VIDEO");
+
+  // ── THE MATERIAL/EDITOR PAIRING (owner, 2026-08-08). ────────────────────
+  // Reported AFTER the reference video because the reference is the older and
+  // harder precondition (NOT NULL in the database), and blockers[0] is what the
+  // surfaces render — telling someone to attach material for a request that can
+  // never be persisted would send them to the wrong screen.
+  if (input.autoEdit && input.ingredientCount === 0) {
+    blockers.push("AUTO_EDIT_WITHOUT_MATERIAL");
+  }
+  if (!input.autoEdit && input.ingredientCount > 0) {
+    blockers.push("MATERIAL_WITHOUT_AUTO_EDIT");
+  }
+
   if (input.ingredientCount > MAX_INGREDIENTS_PER_REQUEST) {
     blockers.push("TOO_MANY_INGREDIENTS");
   }

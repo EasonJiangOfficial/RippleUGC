@@ -88,13 +88,21 @@ function renderPanel(props: Partial<React.ComponentProps<typeof PostEditRequestP
     hasReferenceVideo: true,
     postHasVideo: false,
     assets: [],
-    autoEdit: false,
+    // ⚠️ TRUE, matching the real `PostEditRequestSection` since 2026-08-08. In
+    // THIS surface the creator arrives by pressing "Send this to an editor", so
+    // the opt-in already happened; the composer's Plan path starts it false
+    // because there the creator merely walks onto the step. A `false` default
+    // here would silently make every assertion below an assertion about a
+    // disabled uploader.
+    autoEdit: true,
+    notes: "",
     uploading: false,
     submitting: false,
     error: null,
     onPickFiles: vi.fn(),
     onRemoveAsset: vi.fn(),
     onToggleAutoEdit: vi.fn(),
+    onNotesChange: vi.fn(),
     onSubmit: vi.fn(),
   };
   return render(<PostEditRequestPanel {...defaults} {...props} />);

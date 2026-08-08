@@ -93,6 +93,11 @@
  * three places that must agree on what "held" means.
  */
 import type { Prisma } from "@prisma/client";
+// A LEAF with no imports of its own — see AUTO_EDIT_SCHEDULE_NOTICE below for
+// why the durations are derived rather than restated as prose. This file must
+// stay importable from the worker AND from a client component, which is why it
+// cannot reach for lib/editor/requests.ts (Prisma client, credit ledger).
+import { EDIT_TURNAROUND_WORST_CASE_HOURS } from "@/lib/editor/windows";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // THE THREE GATES
@@ -482,12 +487,32 @@ export function editGateSurface(
  * module implements, because a creator who is told "up to 24 hours" but not
  * "it will not go out until then" would read a late post as a bug.
  *
- * ⚠️ 24 HOURS IS THE OWNER'S NUMBER, NOT A SYSTEM CONSTANT. It is deliberately
- * NOT derived from `EDIT_REQUEST_CLAIM_WINDOW_MS` (24h) or
- * `EDIT_REQUEST_DELIVERY_WINDOW_MS` (72h): those are the marketplace's TIMEOUT
- * bounds — when a request is cancelled and refunded — not a promise about how
- * long an edit takes, and wiring the copy to one of them would silently rewrite
- * the owner's sentence the next time a timeout is re-tuned.
+ * ⚠️ IT IS NOW DERIVED, AND THE OLD REASONING FOR NOT DERIVING IT IS RECORDED
+ * BECAUSE IT WAS WRONG IN A WAY WORTH REMEMBERING:
+ *
+ *   > "24 HOURS IS THE OWNER'S NUMBER, NOT A SYSTEM CONSTANT. It is deliberately
+ *   > NOT derived from EDIT_REQUEST_CLAIM_WINDOW_MS (24h) or
+ *   > EDIT_REQUEST_DELIVERY_WINDOW_MS (72h): those are the marketplace's TIMEOUT
+ *   > bounds… not a promise about how long an edit takes."
+ *
+ * The distinction is real, but the conclusion made this sentence a promise the
+ * product does not keep. The timeouts are not a forecast — they are the
+ * OUTER BOUND, and a creator picking a publish time needs the outer bound, not
+ * an optimistic median. A post whose request sits in the pool for the full
+ * claim window and is then delivered on the last hour of the delivery window
+ * has taken {@link EDIT_TURNAROUND_WORST_CASE_HOURS} hours, and until this
+ * change the composer told that creator "up to 24 hours".
+ *
+ * So: derived from the same two constants the sweeps enforce, via the leaf
+ * module `lib/editor/windows.ts` (this file must stay Prisma-free, so it cannot
+ * import lib/editor/requests.ts). Re-tuning a timeout now re-tunes the sentence,
+ * which is the behaviour the old comment feared and the right one.
+ *
+ * ⚠️⚠️ AND THE NUMBER DISAGREES WITH THE OWNER. He said 24 hours, twice. The
+ * enforced delivery window is 72 and the enforced claim window is another 24.
+ * That is an OWNER DECISION to make (tightening it triples the pressure on
+ * every editor), and it is a one-line change in `lib/editor/windows.ts`. What
+ * is NOT acceptable is copy that promises 24 while the sweep refunds at 96.
  */
 export const AUTO_EDIT_SCHEDULE_NOTICE =
-  "Editing can take up to 24 hours — take that into account when you pick a time. This post won't go out until the edit is back and approved.";
+  `Editing can take up to ${EDIT_TURNAROUND_WORST_CASE_HOURS} hours — take that into account when you pick a time. This post won't go out until the edit is back and approved.`;

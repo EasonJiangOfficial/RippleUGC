@@ -280,12 +280,22 @@ describe("DELETE /api/editing/requests/upload-url — staged cleanup", () => {
 describe("POST /api/editing/requests", () => {
   const OWN = `edit-requests/${CREATOR}/cuid1/clip.mp4`;
 
+  // ⚠️ EVERY BODY BELOW THAT CARRIES `storagePaths` ALSO CARRIES
+  // `autoEdit: true`, AND THAT IS NOT NOISE. Since 2026-08-08 the two are ONE
+  // decision — owner: *"material is exclusive to auto edit input… for
+  // autoediting material is required not optional, if the toggle is off then
+  // dont allow user to upload material"* — so `storagePaths` with the toggle
+  // off is a shape this route now REFUSES (`MATERIAL_WITHOUT_AUTO_EDIT`).
+  // Without the flag every assertion below would silently have become an
+  // assertion about that refusal instead of about the thing it names.
+  // The pairing itself is pinned in its own describe at the end of this file.
+
   it("charges 4 credits and creates the request, with S3's values recorded", async () => {
     await seedCreator("MAX", 100);
     s3Holds("video/quicktime", 987_654);
 
     const res = await SUBMIT(
-      jsonReq({ referenceVideoId: "ref_1", title: "A cut", storagePaths: [OWN] }),
+      jsonReq({ autoEdit: true, referenceVideoId: "ref_1", title: "A cut", storagePaths: [OWN] }),
     );
     expect(res.status).toBe(200);
 
@@ -309,7 +319,7 @@ describe("POST /api/editing/requests", () => {
     await seedCreator();
     for (const bad of [undefined, "", "   "]) {
       const res = await SUBMIT(
-        jsonReq({ referenceVideoId: bad, storagePaths: [OWN] }),
+        jsonReq({ autoEdit: true, referenceVideoId: bad, storagePaths: [OWN] }),
       );
       expect(res.status).toBe(400);
       expect((await res.json()).reason).toBe("NO_REFERENCE_VIDEO");
@@ -322,7 +332,7 @@ describe("POST /api/editing/requests", () => {
   it("REJECTS a foreign-prefix path, charges nothing, and DELETES NOTHING", async () => {
     await seedCreator();
     const res = await SUBMIT(
-      jsonReq({
+      jsonReq({ autoEdit: true,
         referenceVideoId: "ref_1",
         storagePaths: [`edit-requests/${OTHER}/cuid9/victim.mp4`],
       }),
@@ -341,7 +351,7 @@ describe("POST /api/editing/requests", () => {
   it("REJECTS a traversal path", async () => {
     await seedCreator();
     const res = await SUBMIT(
-      jsonReq({
+      jsonReq({ autoEdit: true,
         referenceVideoId: "ref_1",
         storagePaths: [`edit-requests/${CREATOR}/../${OTHER}/victim.mp4`],
       }),
@@ -357,7 +367,7 @@ describe("POST /api/editing/requests", () => {
     await seedCreator();
     s3Holds("application/pdf", 1000);
     const res = await SUBMIT(
-      jsonReq({ referenceVideoId: "ref_1", storagePaths: [OWN] }),
+      jsonReq({ autoEdit: true, referenceVideoId: "ref_1", storagePaths: [OWN] }),
     );
     expect(res.status).toBe(415);
     expect(fake.editRequests.size).toBe(0);
@@ -369,7 +379,7 @@ describe("POST /api/editing/requests", () => {
     await seedCreator();
     s3Holds("image/png", 900 * 1024 * 1024);
     const res = await SUBMIT(
-      jsonReq({ referenceVideoId: "ref_1", storagePaths: [OWN] }),
+      jsonReq({ autoEdit: true, referenceVideoId: "ref_1", storagePaths: [OWN] }),
     );
     expect(res.status).toBe(413);
     expect(fake.editRequests.size).toBe(0);
@@ -380,7 +390,7 @@ describe("POST /api/editing/requests", () => {
     await seedCreator();
     s3.headObject.mockResolvedValue(null);
     const res = await SUBMIT(
-      jsonReq({ referenceVideoId: "ref_1", storagePaths: [OWN] }),
+      jsonReq({ autoEdit: true, referenceVideoId: "ref_1", storagePaths: [OWN] }),
     );
     expect(res.status).toBe(404);
     expect(fake.editRequests.size).toBe(0);
@@ -393,7 +403,7 @@ describe("POST /api/editing/requests", () => {
     // object, where deleting either breaks the other.
     await seedCreator();
     const res = await SUBMIT(
-      jsonReq({ referenceVideoId: "ref_1", storagePaths: [OWN, OWN, OWN] }),
+      jsonReq({ autoEdit: true, referenceVideoId: "ref_1", storagePaths: [OWN, OWN, OWN] }),
     );
     expect(res.status).toBe(200);
     expect(fake.editRequestAssets.size).toBe(1);
@@ -403,7 +413,7 @@ describe("POST /api/editing/requests", () => {
   it("BLOCKS an insufficient balance BEFORE any charge and leaves NO partial request", async () => {
     await seedCreator("MAX", 2); // an edit costs 4
     const res = await SUBMIT(
-      jsonReq({ referenceVideoId: "ref_1", storagePaths: [OWN] }),
+      jsonReq({ autoEdit: true, referenceVideoId: "ref_1", storagePaths: [OWN] }),
     );
     expect(res.status).toBe(402);
     const body = await res.json();
@@ -430,7 +440,7 @@ describe("POST /api/editing/requests", () => {
     // Deliberately NO credit account seeded.
 
     const res = await SUBMIT(
-      jsonReq({ referenceVideoId: "ref_1", storagePaths: [OWN] }),
+      jsonReq({ autoEdit: true, referenceVideoId: "ref_1", storagePaths: [OWN] }),
     );
     expect(res.status).toBe(403);
     expect((await res.json()).reason).toBe("PLAN_NOT_ELIGIBLE");
@@ -458,9 +468,94 @@ describe("POST /api/editing/requests", () => {
       { length: MAX_INGREDIENTS_PER_REQUEST + 1 },
       (_, i) => `edit-requests/${CREATOR}/c${i}/f${i}.png`,
     );
-    const res = await SUBMIT(jsonReq({ referenceVideoId: "ref_1", storagePaths: paths }));
+    const res = await SUBMIT(jsonReq({ autoEdit: true, referenceVideoId: "ref_1", storagePaths: paths }));
     expect(res.status).toBe(400);
     expect(fake.editRequests.size).toBe(0);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE MATERIAL/EDITOR PAIRING, AT THE HTTP BOUNDARY (owner, 2026-08-08)
+//
+//   *"on the planning flow in the editor material part there should be a toggle
+//    for auto editing on then it allows importing material which is required,
+//    for autoediting material is required not optional, if the toggle is off
+//    then dont allow user to upload material"*
+//   *"material is exclusive to auto edit input"*
+//
+// The UI enforces this too, but a client-only requirement is not a requirement:
+// this endpoint is public to any authenticated creator, and a stale browser tab
+// left open across the deploy is the ordinary way the old shape still arrives.
+// ═══════════════════════════════════════════════════════════════════════════
+describe("POST /api/editing/requests — the material/editor pairing", () => {
+  const OWN = `edit-requests/${CREATOR}/cuid1/clip.mp4`;
+
+  it("REFUSES the toggle ON with no storagePaths, charging nothing", async () => {
+    await seedCreator();
+    const res = await SUBMIT(
+      jsonReq({ autoEdit: true, referenceVideoId: "ref_1", storagePaths: [] }),
+    );
+    expect(res.status).toBe(400);
+    expect((await res.json()).reason).toBe("AUTO_EDIT_WITHOUT_MATERIAL");
+    expect(fake.editRequests.size).toBe(0);
+    expect(fake.credits.ledgerEntries.size).toBe(0);
+    // Refused BEFORE any S3 I/O — the predicate runs before HeadObject.
+    expect(s3.headObject).not.toHaveBeenCalled();
+  });
+
+  it("REFUSES the toggle ON with the field OMITTED entirely", async () => {
+    // `storagePaths` is optional in the schema, so "absent" and "empty" are two
+    // different payloads that must land on the same refusal.
+    await seedCreator();
+    const res = await SUBMIT(jsonReq({ autoEdit: true, referenceVideoId: "ref_1" }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).reason).toBe("AUTO_EDIT_WITHOUT_MATERIAL");
+    expect(fake.editRequests.size).toBe(0);
+  });
+
+  it("REFUSES material with the toggle OFF — the stale-tab shape", async () => {
+    // This is what a browser loaded before the deploy still sends. It is not a
+    // 500 and not a silent success: it is a named 400 with copy that tells the
+    // creator which control to move.
+    await seedCreator();
+    const res = await SUBMIT(
+      jsonReq({ referenceVideoId: "ref_1", storagePaths: [OWN] }),
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.reason).toBe("MATERIAL_WITHOUT_AUTO_EDIT");
+    expect(body.error).toMatch(/turn on editing/i);
+    expect(fake.editRequests.size).toBe(0);
+    expect(fake.credits.ledgerEntries.size).toBe(0);
+  });
+
+  it("STILL accepts the toggle OFF with no material at all", async () => {
+    // ⚠️ THE ONE OFF-PATH SHAPE THE API STILL ACCEPTS, and it is deliberate:
+    // it is every request the retired /editing board raised, and the domain
+    // layer documents it ("a creator may want a re-cut of footage already in
+    // Drive"). NO UI PRODUCES IT any more — the composer never calls this
+    // endpoint with the toggle off, and the slideout's send button requires it.
+    await seedCreator();
+    const res = await SUBMIT(jsonReq({ referenceVideoId: "ref_1" }));
+    expect(res.status).toBe(200);
+    expect(fake.editRequests.size).toBe(1);
+  });
+
+  it("carries the creator's notes through to the stored request", async () => {
+    // Owner: "allow a place for notes/directions along with material upload".
+    // The column and the schema already existed; nothing ever sent it.
+    await seedCreator();
+    const res = await SUBMIT(
+      jsonReq({
+        autoEdit: true,
+        referenceVideoId: "ref_1",
+        storagePaths: [OWN],
+        notes: "Punchy first three seconds, no music.",
+      }),
+    );
+    expect(res.status).toBe(200);
+    const row = [...fake.editRequests.values()][0]!;
+    expect(row.notes).toBe("Punchy first three seconds, no music.");
   });
 });
 

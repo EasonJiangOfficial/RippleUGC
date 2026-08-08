@@ -66,6 +66,12 @@ import {
   acquireEditorClaimLock,
   countActiveClaims,
 } from "@/lib/editor/capacity";
+// Imported as well as re-exported below: `export … from` publishes a binding
+// without introducing one, and both windows are USED in this file.
+import {
+  EDIT_REQUEST_CLAIM_WINDOW_MS,
+  EDIT_REQUEST_DELIVERY_WINDOW_MS,
+} from "@/lib/editor/windows";
 
 /** The request lifecycle. CHECK-constrained in the DB to exactly these four. */
 export const EDIT_REQUEST_STATUS = {
@@ -152,15 +158,23 @@ export const poolEligibleCreatorPreFilter: Prisma.UserWhereInput = {
 };
 
 /**
- * ═══ THE Q14 TIMERS ════════════════════════════════════════════════════════
+ * ═══ THE Q14 TIMERS — DECLARED IN A LEAF, RE-EXPORTED HERE ════════════════
  * ⚠️⚠️ BOTH VALUES ARE PROPOSED DEFAULTS AND ARE **NOT OWNER-CONFIRMED**.
- * Q14 says "auto-refund on timeout, both cases" and specifies NO windows; 24h /
- * 72h are this unit's proposal and are flagged in the unit report as needing an
- * owner decision. They are module constants (not env vars, not literals sprayed
- * across call sites) precisely so confirming them is a one-line change.
+ *
+ * They MOVED to `lib/editor/windows.ts` on 2026-08-08 and are re-exported from
+ * here so every existing importer is untouched — the same shape as the
+ * `lib/editor/capacity.ts` re-export below, and for the same class of reason.
+ * The move was forced by copy: the composer (a client component) and
+ * `lib/posts/edit-gates.ts` (pure, worker-importable) both have to TELL a
+ * creator how long an edit takes, and neither can import this module, which
+ * pulls in the Prisma client. They were restating the duration as prose, and
+ * that prose had drifted — read `lib/editor/windows.ts` for the 24h-vs-72h
+ * discrepancy that found.
  */
-export const EDIT_REQUEST_CLAIM_WINDOW_MS = 24 * 60 * 60 * 1000;
-export const EDIT_REQUEST_DELIVERY_WINDOW_MS = 72 * 60 * 60 * 1000;
+export {
+  EDIT_REQUEST_CLAIM_WINDOW_MS,
+  EDIT_REQUEST_DELIVERY_WINDOW_MS,
+} from "@/lib/editor/windows";
 
 /**
  * How many times an abandoned request is returned to the pool before it is
@@ -334,9 +348,15 @@ export interface CreateEditRequestInput {
   title?: string | null;
   caption?: string | null;
   notes?: string | null;
-  /** The ingredient bundle. May be empty — the reference video is the hard
-   *  requirement, ingredients are not (a creator may want a re-cut of footage
-   *  already in Drive). */
+  /**
+   * The ingredient bundle.
+   *
+   * ⚠️ MAY BE EMPTY ONLY WHEN `autoEdit` IS OFF. Until 2026-08-08 an empty
+   * bundle was unconditionally fine — "the reference video is the hard
+   * requirement, ingredients are not (a creator may want a re-cut of footage
+   * already in Drive)" — and that is still true of a request with the editor
+   * toggle off. It is NOT true with it on; see `autoEdit` below.
+   */
   assets?: ReadonlyArray<{
     kind: "IMAGE" | "VIDEO" | "AUDIO";
     storagePath: string;
@@ -357,13 +377,30 @@ export interface CreateEditRequestInput {
    */
   scheduledPostId?: string | null;
   /**
-   * The creator's consent to an OPTIONAL automated first pass.
+   * ⚠️ TWO CONCEPTS WEAR THIS NAME. READ BOTH BEFORE CHANGING ANYTHING.
+   *
+   *   (1) THE OWNER'S "AUTO-EDITING" — the HUMAN editing service, 2026-08-08:
+   *       *"auto editing is human editing im not sure why youre confused,
+   *       thats what the feature is called, the creator is not editing, but the
+   *       editor is doing it for them"*. It is "auto" from the creator's side.
+   *       This is what the composer's toggle means, and it is REAL: it is what
+   *       puts the post under the publish gates (lib/posts/edit-gates.ts keys
+   *       `LIVE_AUTO_EDIT_REQUEST` on `autoEdit: true`).
+   *   (2) `lib/editor/auto-edit.ts`'s automated PRE-pass — a machine stage with
+   *       NO ENGINE anywhere in this repository. `autoEditStage` is its
+   *       advisory column and it is CHECK-constrained against this flag.
+   *
+   * They share one column, so this lane did NOT rename it (a rename is a
+   * migration plus every reader). The composer keeps writing `true` here
+   * because meaning (1) is load-bearing for the publish hold.
    *
    * ⚠️ OMITTED MEANS OFF. `initialAutoEditStage` maps anything that is not an
    * explicit `true` to a null stage, so every existing caller — and every
-   * future one that forgets this field — creates a request with no automated
-   * stage. That is the owner's "optional… have a toggle for people to enable
-   * it", made structural rather than conventional.
+   * future one that forgets this field — creates a request with no stage.
+   *
+   * ⚠️ AND IT NOW REQUIRES MATERIAL. Owner, 2026-08-08: *"for autoediting
+   * material is required not optional"*. `true` with an empty `assets` bundle
+   * is refused BEFORE the debit — see step (2c) of `createEditRequest`.
    */
   autoEdit?: boolean | null;
 }
@@ -379,6 +416,8 @@ export type CreateEditRequestResult =
       reason:
         | "NO_REFERENCE_VIDEO"
         | "INVALID_ASSET_PATH"
+        /** `autoEdit: true` with an empty ingredient bundle (owner, 2026-08-08). */
+        | "AUTO_EDIT_WITHOUT_MATERIAL"
         | "PLAN_NOT_ELIGIBLE"
         | "INSUFFICIENT_CREDITS"
         | "CREDITS_HALTED"
@@ -398,6 +437,8 @@ export type CreateEditRequestResult =
  *      entered. (Q8: a credit check must NEVER run for a LITE user.)
  *   2. REFERENCE VIDEO second (Q12.3) — refused before money moves, so a
  *      malformed request can never charge and then fail.
+ *   2a. AN EDITOR JOB NEEDS MATERIAL (owner, 2026-08-08) — same reason: the
+ *      charge happens at submit, so an empty job must never reach it.
  *   3. Only then the debit, inside the creating transaction.
  *
  * The id is minted up-front so the debit's idempotency key and reference can be
@@ -429,6 +470,31 @@ export async function createEditRequest(
       reason: "NO_REFERENCE_VIDEO",
       message:
         "Attach a reference video before sending this request to the editors.",
+    };
+  }
+
+  // ── (2a) AN EDITOR JOB NEEDS SOMETHING TO EDIT (owner, 2026-08-08). ─────
+  // *"for autoediting material is required not optional"*.
+  //
+  // BEFORE THE DEBIT, deliberately: the 4 credits are charged at submit, so
+  // accepting this shape would charge a creator for a job an editor opens and
+  // finds empty. `evaluateEditRequestReadiness` refuses it one layer up (and
+  // refuses the mirror shape, material with the toggle off, which only a stale
+  // browser tab can still produce) — this is the authority, and it is the half
+  // the owner stated in words.
+  //
+  // ⚠️ THE MIRROR IS DELIBERATELY *NOT* ENFORCED HERE. A request carrying
+  // material with `autoEdit` off is the shape every pre-2026-08-08 row already
+  // has, and this module is the ingestion point for those; refusing it would
+  // make an existing, persisted shape unconstructible. The only path a BROWSER
+  // can reach is `POST /api/editing/requests`, which does refuse it.
+  if (input.autoEdit === true && (input.assets?.length ?? 0) === 0) {
+    return {
+      ok: false,
+      status: 400,
+      reason: "AUTO_EDIT_WITHOUT_MATERIAL",
+      message:
+        "Add at least one clip, photo or sound effect — an editor needs material to cut from.",
     };
   }
 

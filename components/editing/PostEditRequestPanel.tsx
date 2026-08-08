@@ -161,13 +161,19 @@ export interface PostEditRequestPanelProps {
 
   // ── creation (mirrors the composer's assets step, prop for prop) ─────────
   readonly assets: ReadonlyArray<StagedIngredient>;
+  /** "Have an editor edit this for me". ⚠️ Defaults ON here — see the note on
+   *  `PostEditRequestSection`'s state: the creator got in by pressing a button
+   *  that says "Send this to an editor", so the opt-in already happened. */
   readonly autoEdit: boolean;
+  /** The creator's directions for the editor (owner, 2026-08-08). */
+  readonly notes: string;
   readonly uploading: boolean;
   readonly submitting: boolean;
   readonly error: string | null;
   readonly onPickFiles: (files: FileList) => void;
   readonly onRemoveAsset: (storagePath: string) => void;
   readonly onToggleAutoEdit: (next: boolean) => void;
+  readonly onNotesChange: (next: string) => void;
   readonly onSubmit: () => void;
 
   // ── an existing request ─────────────────────────────────────────────────
@@ -190,12 +196,14 @@ export function PostEditRequestPanel({
   canRaiseRequest = true,
   assets,
   autoEdit,
+  notes,
   uploading,
   submitting,
   error,
   onPickFiles,
   onRemoveAsset,
   onToggleAutoEdit,
+  onNotesChange,
   onSubmit,
   busy = false,
   onWithdraw,
@@ -214,8 +222,25 @@ export function PostEditRequestPanel({
     hasReferenceVideo,
     ingredientCount: assets.length,
     ingredientBytes: assets.reduce((n, a) => n + a.sizeBytes, 0),
+    // The material/editor pairing (owner, 2026-08-08). Passing the REAL toggle
+    // is what makes this button and `POST /api/editing/requests` agree about
+    // "on with an empty tray" and "material with it off".
+    autoEdit,
   });
   const blockedOnCredits = readiness.blockers.includes("INSUFFICIENT_CREDITS");
+  /**
+   * ⚠️ THE ONE RULE THIS SURFACE ADDS ON TOP OF THE SHARED PREDICATE.
+   *
+   * `autoEdit: false` with an EMPTY tray is a shape the API still accepts — it
+   * is every request the retired /editing board ever raised, and the domain
+   * layer documents it ("a creator may want a re-cut of footage already in
+   * Drive"). It is no longer a shape this PRODUCT offers: owner, 2026-08-08,
+   * *"material is exclusive to auto edit input… if the toggle is off then dont
+   * allow user to upload material"*, and a request with neither material nor
+   * the toggle is an editor job with nothing in it. So the button requires the
+   * toggle, and the step below says why it is off.
+   */
+  const canSend = readiness.canSubmit && autoEdit;
 
   return (
     <div data-testid="post-edit-request">
@@ -288,11 +313,13 @@ export function PostEditRequestPanel({
                 hasReferenceVideo={hasReferenceVideo}
                 assets={assets}
                 autoEdit={autoEdit}
+                notes={notes}
                 uploading={uploading}
                 error={error}
                 onPickFiles={onPickFiles}
                 onRemove={onRemoveAsset}
                 onToggleAutoEdit={onToggleAutoEdit}
+                onNotesChange={onNotesChange}
               />
 
               {/* Q6 — THE BLOCK COMES BEFORE THE WORK, NOT AFTER IT. The
@@ -317,7 +344,7 @@ export function PostEditRequestPanel({
                   size="sm"
                   onClick={onSubmit}
                   isLoading={submitting}
-                  disabled={!readiness.canSubmit || submitting || busy}
+                  disabled={!canSend || submitting || busy}
                   data-testid="post-edit-request-submit"
                 >
                   Send to editors

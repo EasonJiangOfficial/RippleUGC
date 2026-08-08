@@ -75,8 +75,36 @@ const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
   const href = String(url);
   calls.push({ url: href, init });
   if (href.includes("/edit-request")) return respond(readBody);
+  // The presign half of the ingredient handshake. Needed since 2026-08-08:
+  // material is no longer optional on a request, so a submit test that never
+  // staged a file would be asserting against a DISABLED button.
+  if (href.includes("/api/editing/requests/upload-url")) {
+    return respond({
+      uploadUrl: "https://s3.example/signed",
+      storagePath: "edit-requests/u1/abc/clip.mp4",
+      filename: "clip.mp4",
+      kind: "VIDEO",
+      contentType: "video/mp4",
+    });
+  }
   return respond({ ok: true });
 });
+
+/**
+ * Put one file in the tray THROUGH THE REAL COMPONENT PATH — the file input the
+ * panel renders, the shared staging client, the presign stub above. A fixture
+ * that shoved state in directly would not prove the uploader is reachable, and
+ * "the uploader is reachable" is now a conditional fact (owner, 2026-08-08:
+ * *"if the toggle is off then dont allow user to upload material"*).
+ */
+async function stageOneFile() {
+  const input = screen.getByLabelText(
+    /Add images, clips or sound effects/i,
+  ) as HTMLInputElement;
+  const file = new File(["x"], "clip.mp4", { type: "video/mp4" });
+  fireEvent.change(input, { target: { files: [file] } });
+  await screen.findByText("clip.mp4");
+}
 
 function renderSection(over: Partial<React.ComponentProps<typeof PostEditRequestSection>> = {}) {
   return render(
@@ -132,6 +160,7 @@ describe("creating the request for this row", () => {
     renderSection();
     await screen.findByTestId("post-edit-request-open");
     fireEvent.click(screen.getByTestId("post-edit-request-open"));
+    await stageOneFile();
     fireEvent.click(screen.getByTestId("post-edit-request-submit"));
 
     await waitFor(() =>
@@ -145,15 +174,72 @@ describe("creating the request for this row", () => {
     expect(body.referenceVideoId).toBe("https://www.tiktok.com/@ref/video/1");
     expect(body.referenceVideoType).toBe("TREND_VIDEO");
     expect(body.campaignId).toBe("c1");
-    // OFF unless the creator ticked the box — the owner said "optional…  have a
-    // toggle for people to enable it", and enable is not disable.
-    expect(body.autoEdit).toBe(false);
+    expect(body.storagePaths).toEqual(["edit-requests/u1/abc/clip.mp4"]);
+    // ⚠️ INVERTED 2026-08-08. This assertion used to read `toBe(false)` —
+    // "OFF unless the creator ticked the box". It is TRUE here now, and the
+    // reason is not a default flip: in THIS surface the creator got in by
+    // pressing a button that says "Send this to an editor", so the opt-in
+    // already happened. ("Auto-editing" is the owner's name for the HUMAN
+    // editing service — "the editor is doing it for them".) The composer's
+    // Plan path still starts it false, because there the creator merely walks
+    // onto the step; `__tests__/lib/planner/composer-steps.test.ts` pins that.
+    expect(body.autoEdit).toBe(true);
+  });
+
+  it("carries the creator's directions to the editor", async () => {
+    // Owner, 2026-08-08: *"also allow a place for notes/directions along with
+    // material upload"*. `EditRequest.notes` already existed and already
+    // reached the editor's board — nothing ever WROTE it.
+    renderSection();
+    await screen.findByTestId("post-edit-request-open");
+    fireEvent.click(screen.getByTestId("post-edit-request-open"));
+    await stageOneFile();
+    fireEvent.change(screen.getByLabelText(/Notes for the editor/i), {
+      target: { value: "  Punchy first three seconds, no music.  " },
+    });
+    fireEvent.click(screen.getByTestId("post-edit-request-submit"));
+
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === "/api/editing/requests")).toBe(true),
+    );
+    const body = bodyOf(calls.find((c) => c.url === "/api/editing/requests")!);
+    // Trimmed — a box holding only spaces must not become a blank note block on
+    // the editor's row.
+    expect(body.notes).toBe("Punchy first three seconds, no music.");
+  });
+
+  it("sends NULL notes when the creator wrote none", async () => {
+    renderSection();
+    await screen.findByTestId("post-edit-request-open");
+    fireEvent.click(screen.getByTestId("post-edit-request-open"));
+    await stageOneFile();
+    fireEvent.click(screen.getByTestId("post-edit-request-submit"));
+
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === "/api/editing/requests")).toBe(true),
+    );
+    expect(bodyOf(calls.find((c) => c.url === "/api/editing/requests")!).notes).toBeNull();
+  });
+
+  it("will NOT send an empty tray — material is required, not optional", async () => {
+    // Owner, 2026-08-08: *"for autoediting material is required not optional"*.
+    // The server refuses it too (AUTO_EDIT_WITHOUT_MATERIAL); this is the half
+    // that stops a creator spending a round trip to be told so.
+    renderSection();
+    await screen.findByTestId("post-edit-request-open");
+    fireEvent.click(screen.getByTestId("post-edit-request-open"));
+
+    const submit = screen.getByTestId("post-edit-request-submit") as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    fireEvent.click(submit);
+    expect(calls.some((c) => c.url === "/api/editing/requests")).toBe(false);
   });
 
   it("re-reads the row afterwards, so the state replaces the uploader", async () => {
     renderSection();
     await screen.findByTestId("post-edit-request-open");
     fireEvent.click(screen.getByTestId("post-edit-request-open"));
+    await stageOneFile();
 
     readBody = { gate: GATE, request: { ...DELIVERED_REQUEST, state: "AVAILABLE", hasDelivery: false } };
     fireEvent.click(screen.getByTestId("post-edit-request-submit"));

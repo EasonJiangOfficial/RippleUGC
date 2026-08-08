@@ -3,26 +3,68 @@
 /**
  * ComposerAssetsStep — the Plan path's "hand the editor your material" screen.
  *
- * Owner, 2026-08-03: *"if someone clicks the plan mode they should be able to
- * upload assets, images, videos, sound effects, etc, and that should be sent to
- * the editor for an optional auto editing stage, have a toggle for people to
- * enable it."*
+ * ═══ ⚠️ WHAT "AUTO-EDITING" MEANS HERE. READ THIS FIRST. ═══════════════════
+ * Owner, 2026-08-08, verbatim: *"yes material is exclusive to auto edit input,
+ * auto editing is human editing im not sure why youre confused, thats what the
+ * feature is called, the creator is not editing, but the editor is doing it for
+ * them"*.
+ *
+ * So the toggle on this screen means **"have an editor edit this for me"**. It
+ * is "auto" from the CREATOR'S side — they do not have to edit; a human does it
+ * for them. It is NOT a machine. `lib/editor/auto-edit.ts` uses the same word
+ * for an OPTIONAL AUTOMATED PRE-PASS that has no engine anywhere in this
+ * repository; that concept and this one share the `EditRequest.autoEdit`
+ * column, and untangling the name is a follow-up lane (a migration plus every
+ * reader). The COPY on this screen is the owner's language, not the column's.
+ *
+ * ═══ ⚠️ THE ORDER AND THE DEPENDENCY WERE INVERTED ON 2026-08-08 ═══════════
+ * Owner, verbatim: *"on the planning flow in the editor material part there
+ * should be a toggle for auto editing on then it allows importing material
+ * which is required, for autoediting material is required not optional, if the
+ * toggle is off then dont allow user to upload material"*.
+ *
+ * THIS FILE PREVIOUSLY ARGUED THE EXACT OPPOSITE, and that argument is recorded
+ * here rather than silently deleted, because it was coherent and it lost on
+ * product grounds, not on logic:
+ *
+ *   > "Shown only once there is something to auto-edit. With an empty tray it
+ *   > is a control with no subject."
+ *
+ * That reasoning made the toggle a MODIFIER of an upload that had already
+ * happened, so material was optional and editing was optional. The owner's
+ * model is the reverse: material EXISTS ONLY TO BE EDITED. Uploading footage
+ * that nobody will cut is not a feature — it is a file the creator paid storage
+ * for and nobody ever opens. So:
+ *
+ *   TOGGLE FIRST → material second.  ON ⇒ material REQUIRED.  OFF ⇒ NO UPLOAD.
+ *
+ * ⚠️ AND ITS CONSEQUENCE, STATED PLAINLY SO NOBODY REDISCOVERS IT AS A BUG:
+ * with the toggle OFF this step can no longer produce ANY editor request from
+ * the Plan flow. The old "off + material = your editor cuts it by hand" path is
+ * GONE, deliberately — under the owner's definition that path was the SAME
+ * product as the toggle being on, described in the opposite words.
+ *
+ * ═══ THE UPLOADER IS DISABLED, NEVER HIDDEN ════════════════════════════════
+ * A control that vanishes teaches nobody anything; a disabled control with a
+ * reason teaches the rule in one read. That is the same standard this file has
+ * always applied to the toggle's own off-state copy, and it now applies to the
+ * uploader too.
  *
  * ═══ PRESENTATIONAL. EVERY FETCH IS THE PARENT'S. ══════════════════════════
  * Transport lives in the caller, pixels live here, and every input arrives as a
- * prop. The retired /editing board used the same split, and the planner row
- * slideout (components/editing/PostEditRequestPanel.tsx) now MOUNTS THIS VERY
- * COMPONENT for its own uploader — owner, 2026-08-08: "editing shouldnt be it's
- * own page. this should be built into the plan post flow and also the auto
- * poster slideout when I click on a row." One uploader, two homes. That is what lets the states that matter — ineligible plan,
- * short on credits, no reference video, a refused upload — be rendered and
- * asserted without a session, a database, or S3.
+ * prop. The planner row slideout (components/editing/PostEditRequestPanel.tsx)
+ * MOUNTS THIS VERY COMPONENT for its own uploader — owner, 2026-08-08:
+ * "editing shouldnt be it's own page. this should be built into the plan post
+ * flow and also the auto poster slideout when I click on a row." One uploader,
+ * two homes. That is what lets the states that matter — ineligible plan, short
+ * on credits, no reference video, a refused upload, the toggle off — be
+ * rendered and asserted without a session, a database, or S3.
  *
- * ═══ WHY IT IS ITS OWN STEP, AND WHY THE TOGGLE IS NOT ═════════════════════
- * Argued in full in `lib/planner/composer-steps.ts`' docblock, which owns the
- * flow's shape. In short: the reference picker and a multi-file tray are two
- * different decisions, so they get two screens; the auto-edit toggle is a
- * MODIFIER of the decision this screen already owns, so it gets none of its own.
+ * ⚠️ THE TWO HOMES DIFFER IN ONE THING ONLY: the toggle's INITIAL value. The
+ * composer starts it OFF (the creator WALKS onto this step; nothing they did
+ * asked for an editor). The slideout starts it ON, because the creator got here
+ * by pressing a button that says "Send this to an editor" — the opt-in already
+ * happened. Both are the parent's state, not this component's.
  *
  * ═══ THE ELIGIBILITY COPY IS DERIVED, NOT DUPLICATED ═══════════════════════
  * `evaluateEditRequestReadiness` (lib/editor/ingredients.ts) is THE predicate —
@@ -33,15 +75,31 @@
  * and that defect is the reason that module is Prisma-free and importable from
  * both sides. An uploader we enable is an upload the server will accept.
  *
+ * ⚠️ `assetsStepRefusal` DELIBERATELY EVALUATES THE PREDICATE WITH THE PAIRING
+ * SWITCHED OFF (`autoEdit: false, assetCount: 0`). It answers "can this screen
+ * take a file at all?", NOT "can this request be sent?". Feeding the real
+ * toggle into it would deadlock the screen: "you have not attached material"
+ * would render as a refusal, and a refusal disables the uploader, so the one
+ * action that clears the blocker becomes unreachable. The pairing is surfaced
+ * BELOW instead, next to the control that resolves it.
+ *
+ * ═══ THE DELIVERY PROMISE IS DERIVED FROM THE TIMER THAT ENFORCES IT ═══════
+ * Owner, 2026-08-08: *"also mention that the editor will get the video to you
+ * within 24 hours after an editor has taken your job request"*. The sentence
+ * comes from `lib/editor/windows.ts`, which reads the real
+ * `EDIT_REQUEST_DELIVERY_WINDOW_MS`. ⚠️ THAT CONSTANT IS 72 HOURS, NOT 24 —
+ * see that module for the discrepancy. Copy that promised 24h while the sweep
+ * refunds at 72h would be a promise the product does not keep.
+ *
  * ═══ NO SECOND UPLOAD PATH ═════════════════════════════════════════════════
  * The presign → PUT → server-minted-key handshake is `onUpload`'s job and it is
- * the SAME `POST /api/editing/requests/upload-url` the /editing board uses. This
+ * the SAME `POST /api/editing/requests/upload-url` the /editing board used. This
  * component never names a storage key, never sees a URL, and never learns what
  * bucket anything is in.
  */
 
 import { useRef } from "react";
-import { Film, Image as ImageIcon, Music, Sparkles, UploadCloud, X } from "lucide-react";
+import { Film, Image as ImageIcon, Music, Scissors, UploadCloud, X } from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
   INGREDIENT_ACCEPT_ATTRIBUTE,
@@ -50,6 +108,10 @@ import {
   formatBytes,
   type IngredientKind,
 } from "@/lib/editor/ingredients";
+import {
+  EDITOR_CLAIM_WINDOW_NOTE,
+  EDITOR_DELIVERY_PROMISE,
+} from "@/lib/editor/windows";
 import type {
   EditRequestGateDto,
   StagedIngredient,
@@ -67,18 +129,30 @@ const KIND_LABEL: Record<IngredientKind, string> = {
   AUDIO: "Sound",
 };
 
+/**
+ * Longest brief we accept. Mirrors `notes: z.string().max(5000)` in
+ * `app/api/editing/requests/route.ts` — the server is the authority, this is
+ * the half that stops a creator writing 6,000 characters and losing them to a
+ * 400. Stated as a constant so the two cannot drift by a hand edit.
+ */
+export const MAX_EDITOR_NOTES_LENGTH = 5000;
+
 export interface ComposerAssetsStepProps {
   /** `null` while the gate is still loading. */
   readonly gate: EditRequestGateDto | null;
   /** Did the creator pick a reference on the previous step? */
   readonly hasReferenceVideo: boolean;
   readonly assets: ReadonlyArray<StagedIngredient>;
+  /** "Have an editor edit this for me" — owned by the parent. */
   readonly autoEdit: boolean;
+  /** The creator's directions for the editor. Optional even when the toggle is on. */
+  readonly notes: string;
   readonly uploading: boolean;
   readonly error: string | null;
   readonly onPickFiles: (files: FileList) => void;
   readonly onRemove: (storagePath: string) => void;
   readonly onToggleAutoEdit: (next: boolean) => void;
+  readonly onNotesChange: (next: string) => void;
 }
 
 /**
@@ -89,6 +163,10 @@ export interface ComposerAssetsStepProps {
  * before credits and credits before assembly, so a LITE creator is told about
  * their plan and never shown a credit upsell for a product they are not metered
  * on (Q8). Reusing that ordering rather than re-deciding it here is the point.
+ *
+ * ⚠️ IT DOES NOT CONSIDER THE TOGGLE. See the deadlock note in the module
+ * docblock: the material/editor pairing is a thing the creator RESOLVES on this
+ * screen, not a reason the screen is closed.
  */
 export function assetsStepRefusal(input: {
   gate: EditRequestGateDto | null;
@@ -105,6 +183,17 @@ export function assetsStepRefusal(input: {
     hasReferenceVideo: input.hasReferenceVideo,
     ingredientCount: input.assetCount,
     ingredientBytes: 0,
+    // ⚠️ NOT THE REAL TOGGLE — DERIVED SO THE PAIRING CAN NEVER FIRE HERE.
+    // Both halves of it would be wrong in this position:
+    //   `true`  → an empty tray becomes a refusal, a refusal disables the
+    //             uploader, and the only action that clears it is unreachable.
+    //   `false` → staged material becomes a refusal, which disables the
+    //             uploader the creator just used and hides the toggle that
+    //             would resolve it.
+    // Agreeing with the tray makes this predicate answer the only question this
+    // helper asks: "can this screen take a file at all?" The pairing is
+    // surfaced below, next to the controls that resolve it.
+    autoEdit: input.assetCount > 0,
   });
   if (readiness.canSubmit) return null;
 
@@ -120,7 +209,7 @@ export function assetsStepRefusal(input: {
         title: `You need ${readiness.shortfallCredits} more credit${
           readiness.shortfallCredits === 1 ? "" : "s"
         }`,
-        detail: `Sending material to an editor costs ${input.gate.requiredCredits} credits. Planning the post itself is free.`,
+        detail: `Having an editor cut this costs ${input.gate.requiredCredits} credits. Planning the post itself is free.`,
       };
     case "NO_REFERENCE_VIDEO":
       // Q12.3, and it is NOT NULL in the database — a request without one
@@ -144,11 +233,13 @@ export function ComposerAssetsStep({
   hasReferenceVideo,
   assets,
   autoEdit,
+  notes,
   uploading,
   error,
   onPickFiles,
   onRemove,
   onToggleAutoEdit,
+  onNotesChange,
 }: ComposerAssetsStepProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const refusal = assetsStepRefusal({
@@ -157,7 +248,21 @@ export function ComposerAssetsStep({
     assetCount: assets.length,
   });
   const full = assets.length >= MAX_INGREDIENTS_PER_REQUEST;
-  const canUpload = gate !== null && refusal === null && !full && !uploading;
+  /**
+   * ⚠️ `autoEdit &&` IS THE INVERSION. Upload used to be unconditional and the
+   * toggle used to depend on it; the dependency now runs the other way.
+   */
+  const canUpload =
+    gate !== null && refusal === null && autoEdit && !full && !uploading;
+  /** ON with an empty tray — the request cannot be sent, and the server agrees. */
+  const needsMaterial = autoEdit && assets.length === 0 && refusal === null;
+  /**
+   * OFF with material already staged. Only reachable by staging files and THEN
+   * turning the toggle back off — including for a creator who was mid-flow when
+   * this shipped. It is a resolvable state with two one-click exits (turn it
+   * back on, or drop the files), never a trap.
+   */
+  const strandedMaterial = !autoEdit && assets.length > 0;
 
   return (
     <div className="space-y-4">
@@ -165,6 +270,104 @@ export function ComposerAssetsStep({
         <div className="rounded-xl border border-themed bg-black/[0.03] px-4 py-3 dark:bg-white/[0.04]">
           <p className="text-sm font-medium text-themed">{refusal.title}</p>
           <p className="mt-1 text-xs text-themed-muted">{refusal.detail}</p>
+        </div>
+      )}
+
+      {/* ── ① THE EDITOR TOGGLE — FIRST, AND UNCONDITIONAL ────────────────
+          It is the decision this screen exists to take, and everything below
+          depends on it, so it cannot be gated on the thing that depends on it.
+          It is NOT gated on `assets.length` (the 2026-08-08 inversion) and it
+          is NOT gated on the toggle's own value.
+
+          It IS hidden while the step is REFUSING, and that guard is kept on its
+          original merit: opting into a paid editor job on a request that can
+          never be sent (wrong plan, no credits, no reference video) is consent
+          collected for nothing. The refusal panel above already says why.
+
+          THE PRICE AND THE PROMISE ARE ON THE CONTROL ITSELF, because this is
+          the moment the creator decides whether credits are spent at all — and
+          a cost disclosed after the decision is not a disclosure. */}
+      {refusal === null && (
+        <div className="rounded-xl border border-themed px-4 py-3">
+          <label className="flex cursor-pointer items-start gap-3">
+            <input
+              type="checkbox"
+              checked={autoEdit}
+              onChange={(e) => onToggleAutoEdit(e.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-primary)]"
+            />
+            <span className="min-w-0">
+              <span className="flex items-center gap-1.5 text-sm font-medium text-themed">
+                <Scissors className="h-3.5 w-3.5" aria-hidden />
+                Have an editor edit this for me
+              </span>
+              <span className="mt-1 block text-control text-themed-muted">
+                Turn this on to hand your raw clips, photos and sound to
+                Ripple&apos;s editors. They cut it and the finished video comes
+                back onto this post.
+              </span>
+              {/* Owner: "mention that the editor will get the video to you
+                  within 24 hours after an editor has taken your job request".
+                  DERIVED from the delivery window that is actually enforced —
+                  see lib/editor/windows.ts. */}
+              <span className="mt-1 block text-control text-themed-dim">
+                {EDITOR_DELIVERY_PROMISE}
+              </span>
+              {/* ⚠️ Q8 — THE CREDIT SENTENCES ARE METERED-PLANS-ONLY, INCLUDING
+                  THE REFUND ONE. "Your credits come back" is a statement ABOUT
+                  CREDITS, and a plan outside the credit system must never be
+                  shown one: they are not at a zero balance, they are not
+                  metered at all. The delivery promise above is true for
+                  everyone and is stated for everyone. */}
+              {gate?.creditMetered && (
+                <span className="mt-1 block text-control text-themed-dim">
+                  Costs {gate.requiredCredits} credit
+                  {gate.requiredCredits === 1 ? "" : "s"} when the post is
+                  scheduled — nothing is charged while this is off, and planning
+                  the post itself is free. {EDITOR_CLAIM_WINDOW_NOTE}
+                </span>
+              )}
+              {/* A toggle whose OFF state is unexplained reads as broken. */}
+              {!autoEdit && (
+                <span className="mt-1 block text-control text-themed-dim">
+                  Leave it off and no editor is involved — you post the video
+                  yourself, and there is nothing to upload here.
+                </span>
+              )}
+            </span>
+          </label>
+        </div>
+      )}
+
+      {/* ── ② THE BRIEF (owner, 2026-08-08: "allow a place for notes/directions
+          along with material upload") ──────────────────────────────────────
+          Only with the toggle on: with it off there is no request, so there is
+          nowhere for the words to go. OPTIONAL even then — the owner made
+          MATERIAL required, not prose, and an editor with clips and no note can
+          still work from the reference video. It is stored on
+          `EditRequest.notes`, which already existed and already reaches the
+          editor's board. */}
+      {autoEdit && refusal === null && (
+        <div className="space-y-1.5">
+          <label
+            htmlFor="composer-editor-notes"
+            className="block text-control font-medium text-themed-muted"
+          >
+            Notes for the editor
+          </label>
+          <textarea
+            id="composer-editor-notes"
+            value={notes}
+            onChange={(e) => onNotesChange(e.target.value)}
+            rows={3}
+            maxLength={MAX_EDITOR_NOTES_LENGTH}
+            placeholder="What are you going for? The hook, the pacing, clips to skip…"
+            aria-label="Notes for the editor"
+            className="w-full resize-y rounded-xl border border-themed bg-black/5 px-4 py-3 text-sm text-themed placeholder:text-themed-dim transition-all focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] dark:bg-white/5"
+          />
+          <p className="text-control text-themed-dim">
+            Optional. The editor sees this with your files when they take the job.
+          </p>
         </div>
       )}
 
@@ -201,6 +404,37 @@ export function ComposerAssetsStep({
         </ul>
       )}
 
+      {/* ── THE IN-FLIGHT DRAFT CASE, NAMED ───────────────────────────────
+          Someone who staged files and then turned the toggle off — including
+          anyone mid-composer when this change shipped — is told exactly what
+          will happen and given both ways out. Their files are NEVER discarded
+          for them: deleting a creator's uploads to resolve our own rule change
+          would be the worse failure. */}
+      {strandedMaterial && (
+        <div
+          data-testid="assets-stranded-material"
+          className="rounded-xl border border-themed px-4 py-3"
+        >
+          <p className="text-control text-themed">
+            {assets.length} file{assets.length === 1 ? "" : "s"} won&apos;t be
+            sent while editing is off.
+          </p>
+          <p className="mt-1 text-control text-themed-muted">
+            Turn editing back on to send them, or remove them to carry on
+            without an editor.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              for (const a of assets) onRemove(a.storagePath);
+            }}
+            className="mt-2 text-control font-medium text-[var(--link)] hover:text-[var(--color-primary-hover)]"
+          >
+            Remove all files
+          </button>
+        </div>
+      )}
+
       {uploading && (
         <div className="flex items-center gap-2 rounded-xl border border-themed px-4 py-3 text-sm text-themed">
           <RippleLoader
@@ -214,6 +448,7 @@ export function ComposerAssetsStep({
         </div>
       )}
 
+      {/* ── ③ THE UPLOADER — DISABLED WHEN THE TOGGLE IS OFF, NEVER HIDDEN ─ */}
       {!full && (
         <>
           <button
@@ -247,6 +482,30 @@ export function ComposerAssetsStep({
               e.target.value = "";
             }}
           />
+          {/* WHY it is disabled, at the control that is disabled. An
+              unexplained dead dropzone reads as a broken product. */}
+          {!autoEdit && refusal === null && (
+            <p
+              data-testid="assets-upload-locked"
+              className="text-control text-themed-muted"
+            >
+              Turn on &ldquo;Have an editor edit this for me&rdquo; to add
+              material. Material only exists to be edited, so with editing off
+              there is nowhere for it to go.
+            </p>
+          )}
+          {/* ON with nothing attached: the step is INCOMPLETE, and saying so
+              here is what stops the Continue button reading as broken. The same
+              rule is enforced by `canAdvance` and, independently, by the
+              server (`AUTO_EDIT_WITHOUT_MATERIAL`). */}
+          {needsMaterial && (
+            <p
+              data-testid="assets-material-required"
+              className="text-control text-themed-muted"
+            >
+              Add at least one file — an editor needs material to cut from.
+            </p>
+          )}
         </>
       )}
 
@@ -261,39 +520,6 @@ export function ComposerAssetsStep({
         <p role="alert" className="text-xs text-[var(--color-danger)]">
           {error}
         </p>
-      )}
-
-      {/* ── THE AUTO-EDIT TOGGLE ────────────────────────────────────────────
-          Shown only once there is something to auto-edit. With an empty tray it
-          is a control with no subject, and putting it on screen before the
-          creator has attached anything is the "overwhelm the user" failure the
-          whole step machine exists to avoid.
-
-          OFF BY DEFAULT — `autoEdit` is owned by the parent and initialised
-          false. The copy says what OFF means as well as what ON means, because
-          a toggle whose off-state is unexplained reads as broken. */}
-      {assets.length > 0 && refusal === null && (
-        <div className="rounded-xl border border-themed px-4 py-3">
-          <label className="flex cursor-pointer items-start gap-3">
-            <input
-              type="checkbox"
-              checked={autoEdit}
-              onChange={(e) => onToggleAutoEdit(e.target.checked)}
-              className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-primary)]"
-            />
-            <span className="min-w-0">
-              <span className="flex items-center gap-1.5 text-sm font-medium text-themed">
-                <Sparkles className="h-3.5 w-3.5" aria-hidden />
-                Try an automatic first pass
-              </span>
-              <span className="mt-1 block text-xs text-themed-muted">
-                Optional. Leave this off and your editor cuts it by hand, exactly
-                as they do today. Turn it on and the request is queued for an
-                automatic pass first — an editor still picks it up either way.
-              </span>
-            </span>
-          </label>
-        </div>
       )}
     </div>
   );

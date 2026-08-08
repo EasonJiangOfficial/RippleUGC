@@ -212,6 +212,12 @@ describe("admitIngredientUpload — type, size and count caps", () => {
 });
 
 describe("evaluateEditRequestReadiness — THE shared submit predicate", () => {
+  // ⚠️ `autoEdit: true` IS NOT DECORATION. Since 2026-08-08 the toggle and the
+  // tray are ONE decision — owner: *"material is exclusive to auto edit input…
+  // for autoediting material is required not optional"* — so a fixture with two
+  // ingredients and the toggle off is a shape the predicate now BLOCKS, and
+  // every assertion below would have been about that block instead of about
+  // what it says it is about.
   const metered = {
     planEligible: true,
     creditMetered: true,
@@ -220,6 +226,7 @@ describe("evaluateEditRequestReadiness — THE shared submit predicate", () => {
     hasReferenceVideo: true,
     ingredientCount: 2,
     ingredientBytes: 1000,
+    autoEdit: true,
   };
 
   it("lets a funded, eligible creator with a reference video submit", () => {
@@ -313,12 +320,97 @@ describe("evaluateEditRequestReadiness — THE shared submit predicate", () => {
     ).toEqual(["REQUEST_TOO_LARGE"]);
   });
 
-  it("an EMPTY ingredient list is allowed — only the reference video is mandatory", () => {
-    // Deliberate: a creator may want a re-cut of footage already in Drive.
-    // Q12.3 makes the REFERENCE mandatory; nothing makes ingredients mandatory.
-    expect(
-      evaluateEditRequestReadiness({ ...metered, ingredientCount: 0, ingredientBytes: 0 })
-        .canSubmit,
-    ).toBe(true);
+  // ═════════════════════════════════════════════════════════════════════════
+  // ⚠️ INVERTED 2026-08-08. The test this replaces read:
+  //
+  //   it("an EMPTY ingredient list is allowed — only the reference video is
+  //      mandatory", …) — "a creator may want a re-cut of footage already in
+  //      Drive. Q12.3 makes the REFERENCE mandatory; nothing makes ingredients
+  //      mandatory."
+  //
+  // That is now true of ONE of the two shapes and false of the other, so the
+  // guard is replaced by the pair of them rather than deleted. Owner, verbatim:
+  //   *"for autoediting material is required not optional, if the toggle is off
+  //    then dont allow user to upload material"*
+  //   *"material is exclusive to auto edit input"*
+  // ═════════════════════════════════════════════════════════════════════════
+  describe("the material/editor pairing", () => {
+    it("an EMPTY list is STILL allowed when the editor toggle is OFF", () => {
+      // The surviving half of the old guard, and the shape of every request the
+      // retired /editing board ever raised.
+      const r = evaluateEditRequestReadiness({
+        ...metered,
+        autoEdit: false,
+        ingredientCount: 0,
+        ingredientBytes: 0,
+      });
+      expect(r.canSubmit).toBe(true);
+      expect(r.blockers).toEqual([]);
+    });
+
+    it("BLOCKS the toggle ON with an empty tray", () => {
+      // A paid editor job with nothing to edit. The 4 credits are charged at
+      // submit, so this would be a charge for work with no input.
+      const r = evaluateEditRequestReadiness({
+        ...metered,
+        autoEdit: true,
+        ingredientCount: 0,
+        ingredientBytes: 0,
+      });
+      expect(r.canSubmit).toBe(false);
+      expect(r.blockers).toEqual(["AUTO_EDIT_WITHOUT_MATERIAL"]);
+    });
+
+    it("BLOCKS material with the toggle OFF", () => {
+      // Reachable only by staging files and then turning the toggle back off.
+      // `autoEdit` is also what puts the post under the publish gates, so
+      // material on a request that does NOT hold the post is the shape
+      // lib/posts/edit-gates.ts exists to prevent.
+      const r = evaluateEditRequestReadiness({ ...metered, autoEdit: false });
+      expect(r.canSubmit).toBe(false);
+      expect(r.blockers).toEqual(["MATERIAL_WITHOUT_AUTO_EDIT"]);
+    });
+
+    it("reports the pairing AFTER the reference video, never before it", () => {
+      // blockers[0] is what the surfaces render. Telling someone to attach
+      // material for a request that can never be persisted (no reference video
+      // — NOT NULL in the database) would send them to the wrong screen.
+      const r = evaluateEditRequestReadiness({
+        ...metered,
+        hasReferenceVideo: false,
+        autoEdit: true,
+        ingredientCount: 0,
+        ingredientBytes: 0,
+      });
+      expect(r.blockers).toEqual([
+        "NO_REFERENCE_VIDEO",
+        "AUTO_EDIT_WITHOUT_MATERIAL",
+      ]);
+    });
+
+    it("never reports BOTH halves of the pairing at once", () => {
+      // They are mutually exclusive by construction; a run that produced both
+      // would mean the predicate had stopped reading one of its inputs.
+      for (const autoEdit of [true, false]) {
+        for (const ingredientCount of [0, 1, 5]) {
+          const { blockers } = evaluateEditRequestReadiness({
+            ...metered,
+            autoEdit,
+            ingredientCount,
+            ingredientBytes: ingredientCount * 10,
+          });
+          const pairing = blockers.filter(
+            (b) =>
+              b === "AUTO_EDIT_WITHOUT_MATERIAL" ||
+              b === "MATERIAL_WITHOUT_AUTO_EDIT",
+          );
+          expect({ autoEdit, ingredientCount, pairing: pairing.length }).toEqual({
+            autoEdit,
+            ingredientCount,
+            pairing: autoEdit === ingredientCount > 0 ? 0 : 1,
+          });
+        }
+      }
+    });
   });
 });
