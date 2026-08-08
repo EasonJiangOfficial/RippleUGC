@@ -349,7 +349,10 @@ describe("POST /api/inspiration/ask", () => {
   // and that an UNTIMED question is left exactly as it was.
   describe("time-window scoping", () => {
     beforeEach(() => {
-      requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+      // NOTE: renamed from requireMaxUserMock when the PRO/MAX parity lane
+      // moved the Ask route off requireMaxUser — the research agent is now a
+      // PRO-and-above feature. Semantic conflict: both lanes merged cleanly.
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
       retrieveAskContextMock.mockResolvedValue({
         citations: [citation],
         videoBlocks: ["[1] ..."],
