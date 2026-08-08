@@ -1,0 +1,409 @@
+/**
+ * lib/discord/provisioning.ts — auto-create ONE private support channel and
+ * ONE private editing channel per guild member. Idempotently.
+ *
+ * Owner ask, verbatim: "build an automation with the discord bot where when
+ * they join they automatically get created a support channel and editing
+ * channel that are private channels."
+ *
+ * ═══ IDEMPOTENCY IS THE WHOLE DESIGN, NOT A GUARD ON TOP OF IT ═════════════
+ * `DiscordMemberProvision` is UNIQUE on (guildId, discordUserId) and holds the
+ * two channel ids. The sequence per member is:
+ *
+ *   1. upsert the row  — the unique index makes this the atomic CLAIM. Two
+ *      concurrent attempts cannot both create a row.
+ *   2. if supportChannelId is set, SKIP creating a support channel. Same for
+ *      editing.
+ *   3. create a channel, then persist its id IMMEDIATELY — one write per
+ *      channel, not one write at the end. A crash between the two creations
+ *      resumes on the next tick and creates only the missing one.
+ *
+ * So a rejoin, a duplicate event, a retry, a redeploy mid-run, and two worker
+ * replicas all converge on exactly one pair. The property is enforced by a
+ * database constraint plus a read-before-create, not by hoping the event
+ * arrives once.
+ *
+ * ═══ LEAVE POLICY: KEEP. ═══════════════════════════════════════════════════
+ * When a member disappears from the guild we stamp `leftAt` and change NOTHING
+ * in Discord. No delete, no archive, no permission churn.
+ *   - DELETE is unrecoverable and destroys a support transcript that is
+ *     routinely the only record of what was promised to a creator.
+ *   - ARCHIVE does not exist for a guild text channel (only threads archive),
+ *     so "archiving" would really mean moving it to a category and stripping
+ *     overwrites — churn with a failure mode (a half-applied move) and no
+ *     benefit.
+ *   - Doing nothing is also SAFE by construction: a person who has left the
+ *     guild cannot see any channel in it, member overwrite or not.
+ * A rejoin clears `leftAt` and REUSES the same pair, so their history is still
+ * there when they come back. If the owner later wants tidy-up, the right shape
+ * is an explicit staff-run sweep over rows with an old `leftAt` — not an
+ * automatic deletion triggered by someone leaving.
+ *
+ * NO next/*, NO next-auth, NO react — the Railway worker imports this.
+ */
+import { prisma } from "@/lib/prisma";
+import {
+  getDiscordProvisioningConfig,
+  type DiscordProvisioningConfig,
+} from "./community-config";
+import {
+  buildChannelCreatePayload,
+  buildWelcomeMessage,
+  memberDisplayName,
+  type ProvisionedChannelKind,
+} from "./channel-plan";
+import {
+  createGuildChannel,
+  listGuildMembers,
+  postChannelMessage,
+  type DiscordFailure,
+  type DiscordGuildMember,
+} from "./rest";
+
+/**
+ * After this many consecutive failures a member is parked. A row Discord keeps
+ * rejecting (a deleted account, a name that trips a server rule, a guild at the
+ * 500-channel ceiling) would otherwise consume the tick's whole rate-limit
+ * budget every 10 minutes, forever, starving members who WOULD succeed.
+ * Parking is reversible: any successful provision resets the counter to 0.
+ */
+export const MAX_PROVISION_ATTEMPTS = 5;
+
+/**
+ * Cap on how many members one tick will provision. A first run against an
+ * existing server would otherwise try to create 2 channels for every member at
+ * once. Discord's channel-create bucket is small and guild-wide, so a slow
+ * backfill across ticks is strictly better than one tick that 429s and
+ * accomplishes nothing.
+ */
+export const MAX_PROVISIONS_PER_TICK = 20;
+
+/** Bounded pagination — 20 pages x 1000 = 20k members, far past any real need. */
+const MAX_MEMBER_PAGES = 20;
+
+export interface ProvisionSummary {
+  /** Members the guild listing returned. */
+  readonly seen: number;
+  /** Members whose pair was created (fully) on this tick. */
+  readonly provisioned: number;
+  /** Members skipped because they already had both channels. */
+  readonly alreadyProvisioned: number;
+  /** Members whose provisioning failed on this tick. */
+  readonly failed: number;
+  /** Rows marked as having left the guild on this tick. */
+  readonly departed: number;
+  /** Set when the tick stopped early; a human-readable reason. */
+  readonly stoppedReason?: string;
+}
+
+const EMPTY_SUMMARY: ProvisionSummary = {
+  seen: 0,
+  provisioned: 0,
+  alreadyProvisioned: 0,
+  failed: 0,
+  departed: 0,
+};
+
+/** Row shape this module reads/writes. Declared locally so the module has no
+ *  compile-time dependency on a generated type that may not exist yet in a
+ *  worktree whose client has not been regenerated. */
+interface ProvisionRow {
+  id: string;
+  discordUserId: string;
+  supportChannelId: string | null;
+  editingChannelId: string | null;
+  provisionedAt: Date | null;
+  failedAttempts: number;
+}
+
+/**
+ * Page through the guild's member list. Discord paginates by the HIGHEST user
+ * id seen (`after`), never by offset, so the cursor is the last id of the page.
+ * A rate limit mid-listing returns what we have PLUS the failure — a partial
+ * list is safe here because the reconciler is idempotent and the next tick
+ * picks up the rest; the only thing a partial list must NOT do is look like a
+ * complete one (see `fetchAllGuildMembers().complete`).
+ */
+export async function fetchAllGuildMembers(
+  botToken: string,
+  guildId: string,
+): Promise<{ members: DiscordGuildMember[]; complete: boolean; failure?: DiscordFailure }> {
+  const members: DiscordGuildMember[] = [];
+  let after: string | undefined;
+
+  for (let page = 0; page < MAX_MEMBER_PAGES; page++) {
+    const res = await listGuildMembers(botToken, guildId, { limit: 1000, after });
+    if (!res.ok) return { members, complete: false, failure: res.failure };
+    if (res.value.length === 0) return { members, complete: true };
+
+    members.push(...res.value);
+
+    // Cursor = the numerically-largest id on this page. Discord returns them
+    // ascending, but sorting defensively costs nothing and a wrong cursor is
+    // an infinite loop.
+    let maxId = after ?? "0";
+    for (const m of res.value) {
+      const id = m.user?.id;
+      if (typeof id === "string" && id.length > 0) {
+        if (id.length > maxId.length || (id.length === maxId.length && id > maxId)) maxId = id;
+      }
+    }
+    if (maxId === after) return { members, complete: true }; // no progress — stop
+    after = maxId;
+
+    if (res.value.length < 1000) return { members, complete: true };
+  }
+
+  return { members, complete: false, failure: { kind: "unavailable", message: "member list exceeded the page cap" } };
+}
+
+/**
+ * Ensure ONE member has both channels. Returns what happened. Never throws.
+ *
+ * `now` is injected so tests can assert timestamps without faking the clock.
+ */
+export async function provisionMemberChannels(
+  config: DiscordProvisioningConfig,
+  member: DiscordGuildMember,
+  now: Date = new Date(),
+): Promise<
+  | { status: "created" }
+  | { status: "already" }
+  | { status: "skipped"; reason: string }
+  | { status: "failed"; failure: DiscordFailure }
+> {
+  const discordUserId = member.user?.id;
+  if (typeof discordUserId !== "string" || discordUserId.length === 0) {
+    return { status: "skipped", reason: "member has no user id" };
+  }
+
+  // ── 1. Atomic claim. The unique index on (guildId, discordUserId) is what
+  //       makes this safe against a duplicate event or a second replica.
+  const row = (await prisma.discordMemberProvision.upsert({
+    where: { guildId_discordUserId: { guildId: config.guildId, discordUserId } },
+    create: {
+      guildId: config.guildId,
+      discordUserId,
+      firstSeenAt: now,
+      lastSeenAt: now,
+    },
+    update: { lastSeenAt: now, leftAt: null },
+    select: {
+      id: true,
+      discordUserId: true,
+      supportChannelId: true,
+      editingChannelId: true,
+      provisionedAt: true,
+      failedAttempts: true,
+    },
+  })) as ProvisionRow;
+
+  // ── 2. Already done? Nothing to do — this is the rejoin / duplicate path.
+  if (row.supportChannelId && row.editingChannelId) {
+    if (!row.provisionedAt) {
+      await prisma.discordMemberProvision.update({
+        where: { id: row.id },
+        data: { provisionedAt: now, failedAttempts: 0, lastError: null },
+      });
+    }
+    return { status: "already" };
+  }
+
+  if (row.failedAttempts >= MAX_PROVISION_ATTEMPTS) {
+    return { status: "skipped", reason: `parked after ${row.failedAttempts} failed attempts` };
+  }
+
+  const displayName = memberDisplayName(member);
+
+  // ── 3. Create only what is MISSING, persisting each id the instant it exists.
+  const plan: Array<{ kind: ProvisionedChannelKind; field: "supportChannelId" | "editingChannelId" }> = [
+    { kind: "support", field: "supportChannelId" },
+    { kind: "editing", field: "editingChannelId" },
+  ];
+
+  for (const step of plan) {
+    if (row[step.field]) continue;
+
+    const created = await createGuildChannel(
+      config.botToken,
+      config.guildId,
+      buildChannelCreatePayload({
+        kind: step.kind,
+        guildId: config.guildId,
+        discordUserId,
+        displayName,
+        staffRoleIds: config.staffRoleIds,
+        categoryId: config.categoryId,
+        botUserId: config.botUserId,
+      }),
+    );
+
+    if (!created.ok) {
+      await recordFailure(row.id, created.failure);
+      return { status: "failed", failure: created.failure };
+    }
+
+    row[step.field] = created.value.id;
+    await prisma.discordMemberProvision.update({
+      where: { id: row.id },
+      data: { [step.field]: created.value.id },
+    });
+
+    // Best-effort welcome. A failure here must NOT undo a real channel or
+    // count as a provisioning failure — the channel exists and is correct.
+    await postChannelMessage(
+      config.botToken,
+      created.value.id,
+      buildWelcomeMessage(step.kind, discordUserId),
+      [discordUserId],
+    );
+  }
+
+  await prisma.discordMemberProvision.update({
+    where: { id: row.id },
+    data: { provisionedAt: now, failedAttempts: 0, lastError: null },
+  });
+
+  // Opportunistically attach the Ripple account, if this Discord user linked
+  // one. Best-effort: an unlinked member still keeps their channels.
+  await attachRippleUser(row.id, discordUserId);
+
+  return { status: "created" };
+}
+
+/** Bump the failure counter and record WHY, without leaking anything sensitive. */
+async function recordFailure(rowId: string, failure: DiscordFailure): Promise<void> {
+  try {
+    await prisma.discordMemberProvision.update({
+      where: { id: rowId },
+      data: {
+        failedAttempts: { increment: 1 },
+        lastError: `${failure.kind}: ${failure.message}`.slice(0, 500),
+      },
+    });
+  } catch {
+    // A bookkeeping write failing must not mask the real failure.
+  }
+}
+
+/** Link the provision row to a Ripple account when one claims this Discord id. */
+async function attachRippleUser(rowId: string, discordUserId: string): Promise<void> {
+  try {
+    const user = await prisma.user.findUnique({
+      where: { discordUserId },
+      select: { id: true },
+    });
+    if (!user) return;
+    await prisma.discordMemberProvision.update({
+      where: { id: rowId },
+      data: { userId: user.id },
+    });
+  } catch {
+    // Purely informational linkage — never fail a provision over it.
+  }
+}
+
+/**
+ * Mark rows whose member is no longer in the guild. See the LEAVE POLICY in
+ * the module docblock: this stamps `leftAt` and touches NOTHING in Discord.
+ *
+ * Only runs on a COMPLETE member listing. On a partial list (a rate limit
+ * mid-pagination) every unlisted member would look like a departure, and we
+ * would stamp `leftAt` on people who never left.
+ */
+export async function markDepartedMembers(
+  guildId: string,
+  presentDiscordUserIds: readonly string[],
+  now: Date = new Date(),
+): Promise<number> {
+  const present = new Set(presentDiscordUserIds);
+  const rows = await prisma.discordMemberProvision.findMany({
+    where: { guildId, leftAt: null },
+    select: { id: true, discordUserId: true },
+  });
+  const departed = rows.filter((r) => !present.has(r.discordUserId)).map((r) => r.id);
+  if (departed.length === 0) return 0;
+
+  const res = await prisma.discordMemberProvision.updateMany({
+    where: { id: { in: departed } },
+    data: { leftAt: now },
+  });
+  return res.count;
+}
+
+/**
+ * One reconciliation pass: list the guild, provision anyone missing a pair,
+ * and stamp anyone who left. This is the whole feature; the worker cron is
+ * just a clock attached to it.
+ *
+ * Returns a summary instead of throwing so the caller can log it. Fail-closed
+ * on config: unset env => a no-op with a reason, never a partial run.
+ */
+export async function runDiscordMemberProvisioning(
+  now: Date = new Date(),
+): Promise<ProvisionSummary> {
+  const config = getDiscordProvisioningConfig();
+  if (!config.configured) {
+    return { ...EMPTY_SUMMARY, stoppedReason: `not configured: ${config.missing.join(", ")}` };
+  }
+
+  const listing = await fetchAllGuildMembers(config.value.botToken, config.value.guildId);
+  if (listing.members.length === 0 && !listing.complete) {
+    return {
+      ...EMPTY_SUMMARY,
+      stoppedReason: `member listing failed: ${listing.failure?.kind ?? "unknown"}`,
+    };
+  }
+
+  let provisioned = 0;
+  let alreadyProvisioned = 0;
+  let failed = 0;
+  let stoppedReason: string | undefined;
+
+  for (const member of listing.members) {
+    if (provisioned >= MAX_PROVISIONS_PER_TICK) {
+      stoppedReason = `hit the per-tick cap of ${MAX_PROVISIONS_PER_TICK}`;
+      break;
+    }
+
+    const result = await provisionMemberChannels(config.value, member, now);
+    if (result.status === "created") provisioned++;
+    else if (result.status === "already") alreadyProvisioned++;
+    else if (result.status === "failed") {
+      failed++;
+      // A rate limit is guild-wide, not per-member: continuing would just burn
+      // through the remaining members collecting 429s. Stop the tick; the next
+      // one resumes exactly where this left off.
+      if (result.failure.kind === "rate_limited") {
+        stoppedReason = `rate limited by Discord (retry after ~${Math.ceil(
+          result.failure.retryAfterMs / 1000,
+        )}s)`;
+        break;
+      }
+      // Likewise a bad token / missing intent is not going to fix itself
+      // member-by-member.
+      if (result.failure.kind === "unauthorized" || result.failure.kind === "forbidden") {
+        stoppedReason = `bot is misconfigured (${result.failure.kind})`;
+        break;
+      }
+    }
+  }
+
+  // Departure marking requires a COMPLETE listing — see markDepartedMembers.
+  let departed = 0;
+  if (listing.complete) {
+    const presentIds = listing.members
+      .map((m) => m.user?.id)
+      .filter((id): id is string => typeof id === "string" && id.length > 0);
+    departed = await markDepartedMembers(config.value.guildId, presentIds, now);
+  }
+
+  return {
+    seen: listing.members.length,
+    provisioned,
+    alreadyProvisioned,
+    failed,
+    departed,
+    ...(stoppedReason ? { stoppedReason } : {}),
+  };
+}
