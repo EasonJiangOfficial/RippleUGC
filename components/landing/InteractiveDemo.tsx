@@ -196,12 +196,16 @@ function DemoDashboard() {
           <MiniDualAreaChart
             data1={[120, 180, 160, 240, 200, 300, 260, 340, 280, 320, 380, 350]}
             data2={[60, 90, 70, 120, 100, 140, 110, 160, 130, 150, 180, 160]}
-            color1="#002FA7"
-            color2="#E1306C"
+            /* --chart-1 is the ramp's Klein anchor, so the trace and its
+               legend dot below are the same token in both themes. The second
+               series is Instagram's own brand hue (--color-instagram), which
+               is a platform identity, not a palette slot. */
+            color1="var(--chart-1)"
+            color2="var(--color-instagram)"
             height={72}
           />
           <div className="flex items-center gap-3 mt-2 pt-1.5 border-t border-[var(--hairline)]">
-            <div className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-fill)]" /><span className="text-[7px] text-themed-dim">Summer Skincare</span></div>
+            <div className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-[var(--chart-1)]" /><span className="text-[7px] text-themed-dim">Summer Skincare</span></div>
             <div className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-instagram" /><span className="text-[7px] text-themed-dim">Morning Routine</span></div>
           </div>
         </div>
@@ -236,12 +240,17 @@ function DemoDashboard() {
                 <div className="flex items-center gap-1"><Instagram className="h-2.5 w-2.5 text-instagram" /><span className="text-themed">Instagram</span></div>
                 <span className="font-semibold text-themed tabular-nums">18.2K</span>
               </div>
-              <MiniBar value={18200} max={24800} color="#E1306C" />
+              <MiniBar value={18200} max={24800} color="var(--color-instagram)" />
               <div className="flex items-center justify-between text-[8px] mt-1">
                 <div className="flex items-center gap-1"><TikTokIcon className="h-2.5 w-2.5 text-themed" /><span className="text-themed">TikTok</span></div>
                 <span className="font-semibold text-themed tabular-nums">6.6K</span>
               </div>
-              <MiniBar value={6600} max={24800} color="#00f2ea" />
+              {/* --chart-tiktok, not TikTok's #00f2ea neon: globals.css keeps a
+                  deep slate-cyan for exactly this case ("tuned for chart
+                  legibility, to avoid glare"). --color-tiktok is the glyph
+                  colour and flips black/white, which reads as "no data" beside
+                  a coloured bar. */}
+              <MiniBar value={6600} max={24800} color="var(--chart-tiktok)" />
             </div>
           </div>
         </div>
@@ -339,10 +348,13 @@ function DemoInspiration() {
 }
 
 function DemoPostPlanner() {
+  /* Campaign identity dots — arbitrary, separable series colours, which is
+     exactly what --chart-N is for. "Morning Routine" was #3E64D4: a copy of
+     the V2.1 --chart-2 navy step, a colour V2.2 no longer has anywhere. */
   const campaigns = [
-    { name: "Summer Skincare", color: "#002FA7" },
-    { name: "Morning Routine", color: "#3E64D4" },
-    { name: "Date Night Looks", color: "#8A5A00" },
+    { name: "Summer Skincare", color: "var(--chart-1)" },
+    { name: "Morning Routine", color: "var(--chart-2)" },
+    { name: "Date Night Looks", color: "var(--chart-4)" },
   ];
   const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   const grid: ("published" | "scheduled" | "empty")[][][] = [
@@ -382,7 +394,7 @@ function DemoPostPlanner() {
             ))}
           </div>
         </div>
-        <MiniAreaChart data={[12, 18, 14, 22, 19, 28, 24, 31, 27, 35, 30, 38]} color="#077453" gradientId="plannerPerf" height={48} />
+        <MiniAreaChart data={[12, 18, 14, 22, 19, 28, 24, 31, 27, 35, 30, 38]} color="var(--color-success)" gradientId="plannerPerf" height={48} />
         <div className="flex items-center gap-3 mt-1.5 pt-1.5 border-t border-[var(--hairline)]">
           <div className="flex items-center gap-1"><CheckCircle2 className="h-2 w-2 text-[var(--color-success)]" /><span className="text-[7px] text-themed-dim">38 published this week</span></div>
           <div className="flex items-center gap-1"><CalendarClock className="h-2 w-2 text-[var(--color-primary)]" /><span className="text-[7px] text-themed-dim">12 scheduled</span></div>
@@ -522,7 +534,7 @@ function DemoFinances() {
       {/* Earnings chart — real SVG area chart */}
       <div className="bg-[var(--surface)] border border-[var(--hairline)] p-2.5">
         <div className="text-[9px] font-semibold text-themed mb-2">Earnings Over Time</div>
-        <MiniAreaChart data={[120, 180, 150, 220, 190, 280, 240, 320]} color="#077453" gradientId="demoEarningsGrad" height={52} />
+        <MiniAreaChart data={[120, 180, 150, 220, 190, 280, 240, 320]} color="var(--color-success)" gradientId="demoEarningsGrad" height={52} />
       </div>
 
       {/* Filters */}
@@ -566,26 +578,40 @@ function DemoFinances() {
    REEL WAVE — scroll-driven video cards flowing behind the demo
    ════════════════════════════════════════════════════════════════ */
 
+/* Platform badge fills for the reel wave. Both carry a WHITE glyph, so both
+   have to stay dark enough for one in EITHER theme:
+   - Instagram keeps its own brand hue (--color-instagram, #E1306C in both
+     themes) — a platform identity is not a palette slot.
+   - TikTok was #00237E, which is not a TikTok colour at all: it was a copy of
+     the V2.1 --chart-3 navy step, a value V2.2 no longer has anywhere.
+     --color-tiktok cannot be used here because it flips to white in Night and
+     would erase the glyph; --chart-tiktok is a slate-cyan tuned for chart fills
+     and only reaches 2.96:1 behind white. TikTok's mark is black-on-white, so
+     the badge takes the theme-stable display fill (--loud, white glyph
+     14.95:1), which is what the language already spends on instrument chips. */
+const IG_BADGE = "var(--color-instagram)";
+const TT_BADGE = "var(--loud)";
+
 // Two sets of cards — one per wave path
 const REEL_CARDS_TOP = [
-  { platform: "ig", color: "#E1306C", label: "Morning Routine", views: "24.8K" },
-  { platform: "tt", color: "#00237E", label: "GRWM Date Night", views: "102K" },
-  { platform: "ig", color: "#E1306C", label: "Product Review", views: "58.3K" },
-  { platform: "tt", color: "#00237E", label: "Day in My Life", views: "312K" },
-  { platform: "ig", color: "#E1306C", label: "Skincare Haul", views: "89.1K" },
-  { platform: "tt", color: "#00237E", label: "Study With Me", views: "47.2K" },
-  { platform: "ig", color: "#E1306C", label: "Outfit Inspo", views: "156K" },
-  { platform: "tt", color: "#00237E", label: "Cooking Hack", views: "203K" },
+  { platform: "ig", color: IG_BADGE, label: "Morning Routine", views: "24.8K" },
+  { platform: "tt", color: TT_BADGE, label: "GRWM Date Night", views: "102K" },
+  { platform: "ig", color: IG_BADGE, label: "Product Review", views: "58.3K" },
+  { platform: "tt", color: TT_BADGE, label: "Day in My Life", views: "312K" },
+  { platform: "ig", color: IG_BADGE, label: "Skincare Haul", views: "89.1K" },
+  { platform: "tt", color: TT_BADGE, label: "Study With Me", views: "47.2K" },
+  { platform: "ig", color: IG_BADGE, label: "Outfit Inspo", views: "156K" },
+  { platform: "tt", color: TT_BADGE, label: "Cooking Hack", views: "203K" },
 ];
 const REEL_CARDS_BOTTOM = [
-  { platform: "tt", color: "#00237E", label: "Apartment Tour", views: "71.5K" },
-  { platform: "ig", color: "#E1306C", label: "Get Ready", views: "445K" },
-  { platform: "tt", color: "#00237E", label: "Workout Vlog", views: "33.9K" },
-  { platform: "ig", color: "#E1306C", label: "Unboxing", views: "267K" },
-  { platform: "tt", color: "#00237E", label: "Date Night", views: "189K" },
-  { platform: "ig", color: "#E1306C", label: "Haul Video", views: "92.4K" },
-  { platform: "tt", color: "#00237E", label: "Room Tour", views: "341K" },
-  { platform: "ig", color: "#E1306C", label: "Meal Prep", views: "78.6K" },
+  { platform: "tt", color: TT_BADGE, label: "Apartment Tour", views: "71.5K" },
+  { platform: "ig", color: IG_BADGE, label: "Get Ready", views: "445K" },
+  { platform: "tt", color: TT_BADGE, label: "Workout Vlog", views: "33.9K" },
+  { platform: "ig", color: IG_BADGE, label: "Unboxing", views: "267K" },
+  { platform: "tt", color: TT_BADGE, label: "Date Night", views: "189K" },
+  { platform: "ig", color: IG_BADGE, label: "Haul Video", views: "92.4K" },
+  { platform: "tt", color: TT_BADGE, label: "Room Tour", views: "341K" },
+  { platform: "ig", color: IG_BADGE, label: "Meal Prep", views: "78.6K" },
 ];
 
 function ReelCard({ reel, elRef }: { reel: typeof REEL_CARDS_TOP[number]; elRef: (el: HTMLDivElement | null) => void }) {
@@ -598,8 +624,13 @@ function ReelCard({ reel, elRef }: { reel: typeof REEL_CARDS_TOP[number]; elRef:
         minWidth: "140px",
         maxWidth: "220px",
         aspectRatio: "9/16",
-        background: `linear-gradient(145deg, ${reel.platform === "ig" ? "#f9f0f3" : "#eef0ff"}, white)`,
-        border: `1.5px solid ${reel.platform === "ig" ? "#f0c0d0" : "#c7c9f7"}`,
+        /* The plate is the app surface tinted by the card's own platform hue.
+           It used to be a fixed light gradient ending in literal `white`, with
+           `text-themed` labels on top — so in Night the labels were warm chalk
+           on a white card. Deriving both from --surface fixes that and keeps
+           the tint matched to whatever the badge is. */
+        background: `linear-gradient(145deg, color-mix(in srgb, ${reel.color} 10%, var(--surface)), var(--surface))`,
+        border: `1.5px solid color-mix(in srgb, ${reel.color} 35%, var(--surface))`,
         boxShadow: "0 8px 32px rgba(0,0,0,0.12)",
         opacity: 0,
         willChange: "transform, opacity",

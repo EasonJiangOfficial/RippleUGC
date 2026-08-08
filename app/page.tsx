@@ -68,35 +68,49 @@ const stagger = {
 /* ─── Hero-specific spring config ──────────────────────────────── */
 const SPRING_CONFIG = { stiffness: 150, damping: 20, mass: 0.5 };
 
-/* ─── Social icon SVG paths — all blue shades ─────────────────── */
+/* ─── Social icon SVG paths ────────────────────────────────────
+ * The hero particle field, in the Klein family. Every colour here is a TOKEN
+ * reference, never a literal: this ramp used to be seven hand-picked blues,
+ * two of which (#3E64D4, #00237E) were copies of the V2.1 --chart-2 / --chart-3
+ * navy steps. V2.2 replaced that eight-step navy ramp with eight real hues, and
+ * the copies stayed behind — so the hero was rendering two shades that no
+ * longer exist anywhere else in the product.
+ *
+ * The blue-family slots of the new ramp are --chart-1 (Klein), --chart-5
+ * (indigo) and --chart-7 (deep sky). The lighter steps that give the field its
+ * depth are DERIVED from those by mixing toward the ground, so they stay
+ * legible against it in both themes and can never drift from the pigment.
+ * These are inline SVG stroke/fill values, not Tailwind classes, so there is no
+ * safelist to keep in sync.
+ */
 const SOCIAL_ICONS = [
   { // Heart
     path: "M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z",
-    color: "#3E64D4", fill: true,
+    color: "var(--chart-5)", fill: true,
   },
   { // Comment bubble
     path: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z",
-    color: "#7C96FF", fill: true,
+    color: "var(--chart-1)", fill: true,
   },
   { // Share/repost
     path: "M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8 M16 6l-4-4-4 4 M12 2v13",
-    color: "#002FA7", fill: false,
+    color: "var(--link)", fill: false,
   },
   { // Send
     path: "M22 2L11 13 M22 2l-7 20-4-9-9-4z",
-    color: "#A8B9FF", fill: false,
+    color: "color-mix(in srgb, var(--chart-1) 45%, var(--background))", fill: false,
   },
   { // Bookmark
     path: "M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z",
-    color: "#00237E", fill: true,
+    color: "var(--chart-7)", fill: true,
   },
   { // Eye/view
     path: "M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
-    color: "#5C86E8", fill: false,
+    color: "color-mix(in srgb, var(--chart-5) 70%, var(--background))", fill: false,
   },
   { // Thumbs up
     path: "M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3H14zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3",
-    color: "#96A9F0", fill: false,
+    color: "color-mix(in srgb, var(--chart-7) 55%, var(--background))", fill: false,
   },
 ];
 

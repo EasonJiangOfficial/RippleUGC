@@ -348,10 +348,20 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
   const progressHtml = (desc: string): string => {
     const pct = ((phaseIndex + 1) / BRAND_TOTAL_PHASES) * 100;
     // Inline styles, because driver.js injects this HTML into a popover that
-    // lives outside the React tree (and outside Tailwind's scan). The popover
-    // is a display surface, so the fill is lifted Klein — 6.69:1 on it —
-    // and the rail is square like every other edge in the language.
-    return `<div style="margin-bottom:8px">${desc}</div><div style="display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:8px;border-top:1px solid rgba(230,232,238,0.16)"><div style="flex:1;height:4px;background:rgba(230,232,238,0.16);overflow:hidden"><div style="height:100%;background:#7C96FF;width:${pct}%"></div></div><span style="font-family:var(--font-geist-mono),ui-monospace,monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#A3AABF;white-space:nowrap">Step ${phaseIndex + 1} of ${BRAND_TOTAL_PHASES}: ${BRAND_PHASE_LABELS[phase]}</span></div>`;
+    // lives outside the React tree (and outside Tailwind's scan). It is NOT
+    // outside the cascade though — driver.js appends to <body>, a child of the
+    // <html> the tokens are declared on — so these are var() references, not
+    // copies. The popover is a display surface: --loud-hairline for the rail
+    // and the rule, --loud-muted for the caption (7.90:1 on the fill), both
+    // theme-stable, and the rail is square like every other edge in the
+    // language. The caption used to be a literal #A3AABF and the rule a
+    // literal rgba(230,232,238,0.16); they happened to still be right, which is
+    // exactly how a copy survives long enough to go wrong.
+    //
+    // The fill stays a literal: it is the lifted Klein (6.69:1 on the display
+    // fill), and there is no token for that — --link is #002FA7 in Day, only
+    // 1.86:1 here. Adding a --loud-link token is app/globals.css's call.
+    return `<div style="margin-bottom:8px">${desc}</div><div style="display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:8px;border-top:1px solid var(--loud-hairline)"><div style="flex:1;height:4px;background:var(--loud-hairline);overflow:hidden"><div style="height:100%;background:#7C96FF;width:${pct}%"></div></div><span style="font-family:var(--font-geist-mono),ui-monospace,monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--loud-muted);white-space:nowrap">Step ${phaseIndex + 1} of ${BRAND_TOTAL_PHASES}: ${BRAND_PHASE_LABELS[phase]}</span></div>`;
   };
 
   switch (phase) {
