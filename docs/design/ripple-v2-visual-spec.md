@@ -1,9 +1,9 @@
-# Ripple V2.2 visual spec — Signal · Grid · Klein (warm ground)
+# Ripple V2.2 visual spec — Signal · Grid · Klein (neutral off-white ground)
 
 Living render: `/review/harness/design-language` (dev only; `?theme=dark` for Night).
 Every contrast ratio in this document is computed (WCAG 2.x relative luminance), not eyeballed.
 
-## The revision (V2.1 → V2.2): warm ground, polychrome data
+## The revision (V2.1 → V2.2): neutral off-white ground, polychrome data
 
 Owner, 2026-08-08: *"I don't really like the grayish background, unsaturated. The intent is for
 creators to use this platform. I want it to seem more lively… replace the background with a more
@@ -13,21 +13,22 @@ Two measured causes, both fixed here; nothing else about V2.1 changes.
 
 1. **The ground was literally a cool grey.** `#F4F5F7` was described in `globals.css` as a "cool
    neutral ground" — that IS the complaint. It moves to **`#FAFAFA` (off-white)**. Every ratio
-   improves slightly (ink 13.04→13.62, muted 6.35→6.64, faint 5.09→5.27, link 9.80→10.24), so the
+   improves slightly (ink 13.04→13.62:1, muted 6.35→6.64:1, faint 5.09→5.32:1, link 9.80→10.24:1), so the
    warming costs no legibility.
 2. **Every dashboard rendered monochrome.** `--chart-1..8` were eight lightness steps of one navy.
    They become eight genuine hues — see *Data-viz series* below. This was the bigger half.
 
 Consequence: every alpha tint had to be re-keyed. The tints were `rgba(27,42,74,α)` — COOL ink.
 Over off-white that decays to R−B +5 → 0 → −23 as α rises, i.e. the hairline goes dead grey and
-the load-bearing border goes actively BLUE on warm paper. The new base is **`rgba(47,41,31,α)`**
-(`#2F291F`), whose hue is 37.5° — exactly the ground's own hue — so shading reads as "less light
-on the same paper". It lands on the same structural ratios (3.38 / 3.47), so this is also free.
+the load-bearing border goes actively BLUE on paper. The new base is **`rgba(47,41,31,α)`**
+(`#2F291F`), a warm neutral at hue 37.5°. It is NOT "the ground's own hue" — the shipped ground
+is achromatic `#FAFAFA` and has no hue at all — it is the SHADE, so shading reads as "less light
+on the same paper". It lands on the structural ratios 3.43:1 on bg / 3.47:1 on raised, so this is also free.
 
 **Night is warmed by the same rule but with its own hexes, never Day's.** The ground, the raised
 surface, the elevated surface and the tint base were re-solved at hue ~37.5° while HOLDING each
-token's luminance, so every documented Night ratio is preserved or improved (16.23→16.26,
-8.59→8.58, 5.86→5.85, border 3.50→3.53). `link`/`focus` stay `#7C96FF` at 7.26:1 — the lifted
+token's luminance, so every documented Night ratio is preserved or improved (16.23→16.26:1,
+8.59→8.58:1, 5.86→5.85:1, border 3.50→3.53:1). `link`/`focus` stay `#7C96FF` at 7.26:1 — the lifted
 Klein is what keeps a warm room techno rather than sepia.
 
 Klein `#002FA7` is untouched as the primary/link/accent-fill pigment: this is a warming and
@@ -85,17 +86,17 @@ In the dark, the pigment does not change — only its *readable* uses lift to `#
 | `raised` | `#FFFFFF` | cards, table frames | — |
 | `text` | `#1B2A4A` | body/headings (ink — the secondary voice) | 13.62:1 on bg, 14.22:1 on raised |
 | `muted` | `#4E5A72` | secondary text | 6.64:1 on bg, 6.93:1 on raised |
-| `faint` | `#5E6883` | captions, specs | 5.27:1 on bg |
+| `faint` | `#5E6883` | captions, specs | 5.32:1 on bg |
 | `accent` | `#002FA7` | primary fill, links, focus, active nav, selection | link 10.24:1 on bg; white label on fill 10.69:1 |
 | `accent-hover` | `#00278C` | primary hover | white label 12.58:1 |
 | `hairline` | `rgba(47,41,31,0.14)` | table rules, card borders (decorative) | intentionally sub-3:1; never load-bearing |
-| `border` | `rgba(47,41,31,0.55)` | input/button borders (load-bearing) | 3.41:1 on bg (≥3:1 non-text) |
-| `sel` | `rgba(0,47,167,0.08)` | selected row tint | ink text on tint 11.31:1 |
-| `loud` | `#0C1428` | display surfaces: scope panels, empty states, footer bar | chalk `#E6E8EE` on it 14.95:1; `#A3AABF` 7.90:1; `#7C96FF` 6.97:1 |
-| `elevated` | `#1B2A4A` | ink as a surface (used by Night modals) | chalk 11.59:1 |
+| `border` | `rgba(47,41,31,0.55)` | input/button borders (load-bearing) | 3.43:1 on bg (≥3:1 non-text) |
+| `sel` | `rgba(0,47,167,0.08)` | selected row tint | ink text on tint 11.80:1 |
+| `loud` | `#0C1428` | display surfaces: scope panels, empty states, footer bar | chalk `#E6E8EE` on it 14.95:1; `#A3AABF` 7.90:1; `#7C96FF` 6.69:1 |
+| `elevated` | `#1B2A4A` | ink as a surface (used by Night modals) | chalk 11.62:1 |
 | `gridline` | `rgba(47,41,31,0.10)` | the graticule on light panels | decorative |
-| `ok` | `#077453` | posted / paid | 5.49:1 on bg; white label 6.02:1 |
-| `warn` | `#8A5A00` | review / expiring | 5.63:1 on bg; white label 5.93:1 |
+| `ok` | `#077453` | posted / paid | 5.54:1 on bg; white label 5.78:1 |
+| `warn` | `#8A5A00` | review / expiring | 5.68:1 on bg; white label 5.93:1 |
 | `danger` | `#BE123C` | failed / destructive | text 6.02:1 on bg; white label on fill 6.29:1 |
 | `scrim` | `rgba(31,26,19,0.45)` | modal scrim | — |
 
@@ -166,7 +167,7 @@ are already spent as text (e.g. `CostPerDownloadTile` colours a figure with `--c
 `--chart-positive`/`--chart-negative` are SEMANTIC (trend up/down), never decorative — coral is
 deliberately not used for a neutral metric. The platform hues (`instagram` `#e1306c`, `tiktok`
 `#0ea5b7`, `youtube` `#ef4444`, `facebook` `#1877f2`) are BRAND and are pinned unchanged; note
-they sit at 2.7–4.0:1 on the Day ground and are therefore graphic-weight, a pre-existing
+they sit at 2.84:1–4.16:1 on the Day ground and are therefore graphic-weight, a pre-existing
 condition this pass did not alter.
 
 All of the above is enforced by `__tests__/design/palette-contrast.test.ts`, which parses
@@ -260,7 +261,7 @@ the levels must stay distinct — flattening them is the defect, not the fix.
   frame, scrim per theme; actions right-aligned, destructive keeps its crimson.
 - **Empty states**: display surface — `#0C1428` fill + graticule + the signal trace as a
   readout band along the bottom + display-2 headline + one Klein primary (with the lifted
-  border — Klein fill is 1.86:1 against the display fill, so the border defines the shape).
+  border — Klein fill is 1.71:1 against the display fill, so the border defines the shape).
   Body copy on the grid sits on a solid shield plate. The one poster moment in the workspace.
 - **Loaders**: `RippleLoader`, unchanged — it already is the motif. It inherits Klein via
   `--color-primary` (`#002FA7` light / `#7C96FF` dark). `animate-spin` remains banned.

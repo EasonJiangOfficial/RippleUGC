@@ -1,12 +1,16 @@
 /**
- * Palette contrast guard — Ripple V2.2 (warm bone / warm near-black).
+ * Palette contrast guard — Ripple V2.2 (neutral off-white Day / warm near-black Night).
  *
  * Owner, 2026-08-08: "I don't really like the grayish background, unsaturated…
  * I want it to seem more lively… more warm… lively, techno, modern, minimal."
  *
  * Two things shipped in response, and BOTH are guarded here:
- *   1. the ground moved #F4F5F7 (a literal cool grey) -> #F8F5F0 (warm bone),
- *      and every alpha tint moved off the cool ink base onto a warm one;
+ *   1. the ground moved off #F4F5F7 (a literal cool grey), and every alpha
+ *      tint moved off the cool ink base onto a warm one. Two WARM BONE
+ *      grounds were tried and rejected by the owner (#F8F5F0, then #FAF9F7);
+ *      what shipped is the NEUTRAL off-white #FAFAFA they asked for
+ *      ("slightly off white"). The tints stayed warm — they are the shade,
+ *      not the paper;
  *   2. --chart-1..8, which were EIGHT LIGHTNESS STEPS OF ONE NAVY (so every
  *      dashboard rendered monochrome), became eight genuine hues.
  *
@@ -167,6 +171,46 @@ const PAIRS: ReadonlyArray<{
   { token: "--chart-members", against: "--background", floor: TEXT },
 ];
 
+/* ── THE CLAIM MACHINERY ──────────────────────────────────────────────────
+   Shared by the globals.css guard and the spec guard below: a "claim" is a
+   documented ratio plus the PAIR it is a ratio between. Colours always come
+   out of globals.css; only the pairing lives here. */
+const RATIO_RE = /(\d+\.\d+):1/g;
+
+/** One measurable claim: contrast(a, b), each side optionally composited. */
+type Claim = {
+  a: string;
+  b: string;
+  /** Composite an alpha `a`/`b` over this token instead of the other side. */
+  aOver?: string;
+  bOver?: string;
+  /** Read the side from the OTHER theme (Day's crimson on the Night ground). */
+  aTheme?: string;
+  bTheme?: string;
+};
+const THEME_BY_NAME: Record<string, Record<string, string>> = { Day: DAY, Night: NIGHT };
+
+function sideColour(
+  themeName: string,
+  ref: string,
+  over: string | undefined,
+  other: string,
+  label: string,
+): RGB {
+  const hex = parseHex(ref);
+  if (hex) return hex;
+  const theme = THEME_BY_NAME[themeName];
+  return resolve(theme, ref, over ?? other, label);
+}
+function measure(themeName: string, claim: Claim, label: string): number {
+  const aTheme = claim.aTheme ?? themeName;
+  const bTheme = claim.bTheme ?? themeName;
+  return contrast(
+    sideColour(aTheme, claim.a, claim.aOver, claim.b, label),
+    sideColour(bTheme, claim.b, claim.bOver, claim.a, label),
+  );
+}
+
 describe("V2.2 palette — contrast floors, recomputed from app/globals.css", () => {
   it("parses both theme blocks out of globals.css", () => {
     expect(Object.keys(DAY).length).toBeGreaterThan(40);
@@ -195,81 +239,336 @@ describe("V2.2 palette — contrast floors, recomputed from app/globals.css", ()
 });
 
 describe("V2.2 palette — the documented ratios are not stale", () => {
-  /* Re-derives EVERY "N.NN:1" written in a comment in globals.css from the
-     colours in globals.css. The pairing for a claim is taken from PAIRS, so a
-     claim on a token nobody measures is itself a failure. */
-  const CLAIM_RE = /^\s*(--[a-z0-9-]+)\s*:\s*([^;]+);\s*\/\*(.*?)\*\//;
+  /* ── WHAT CHANGED, AND WHY ─────────────────────────────────────────────
+     The first version of this guard read the FIRST "N.NN:1" of an inline
+     declaration comment and nothing else. It therefore never looked at:
+       - the second and third ratios on a line ("chalk 14.95:1; 7.90:1; 6.97:1"),
+       - any ratio written in PROSE rather than next to a declaration,
+       - the spec's own tables.
+     Seven live claims were stale behind that hole when it was found, several
+     of them introduced by the very edit that moved the ground. This version
+     scans EVERY "N.NN:1" in the file and, crucially, asserts COMPLETENESS:
+     each occurrence must be accounted for by a registered claim or by an
+     explicitly-registered non-measurement (a floor, or a design target). Add
+     a ratio comment without registering its pairing and the test fails; there
+     is no "skip what I don't recognise" path left.
+
+     A number written `13.04→13.62:1` is an arrow: the LEFT value is the
+     historical one and carries no `:1`, so only the live right-hand value is
+     scanned. That convention is what keeps before/after prose checkable. */
+  /* Declaration comments. The default pairing is the one PAIRS already owns —
+     the design contract, not a restatement of the palette. These are the
+     tokens whose comment documents the ratio FROM THE OTHER SIDE (a fill
+     describing its own label), plus any line carrying more than one ratio;
+     the array is ordered, one entry per ratio on the line. */
+  const DECL_CLAIMS: Record<string, ReadonlyArray<Claim>> = {
+    "--accent-fill": [{ a: "--accent-fill-label", b: "--accent-fill" }],
+    "--danger-fill": [{ a: "--danger-fill-label", b: "--danger-fill" }],
+  };
   const byToken = new Map(PAIRS.map((p) => [p.token, p]));
-  const blocks: ReadonlyArray<readonly [string, Record<string, string>, string, string]> = [
-    ["Day", DAY, "  :root,\n  .light {", "  .dark {"],
-    ["Night", NIGHT, "  .dark {", "\n  /* Fluid root font size"],
+
+  /* Prose comments. Keyed by a unique substring of the line so the entry
+     cannot silently detach from the sentence it is checking. `null` marks a
+     mention that is NOT a measurement — a floor being stated, or a design
+     target — and each one says which. */
+  const PROSE: ReadonlyArray<{
+    find: string;
+    theme: string;
+    claims: ReadonlyArray<Claim | null>;
+  }> = [
+    {
+      find: "). The 12 `text-destructive` sites are handled by the Night",
+      theme: "Day",
+      claims: [{ a: "--danger-fill-label", b: "--danger-fill" }],
+    },
+    {
+      find: "the structural ratios 3.43:1 on bg / 3.47:1 on raised",
+      theme: "Day",
+      claims: [
+        { a: "--border-strong", b: "--background" },
+        { a: "--border-strong", b: "--surface" },
+      ],
+    },
+    {
+      find: "marks. The two marked GRAPHIC ONLY are below",
+      theme: "Day",
+      claims: [null], // states the AA floor, does not measure anything
+    },
+    {
+      find: "colours a figure with --chart-earnings), so each must clear",
+      theme: "Day",
+      claims: [null], // states the AA floor
+    },
+    {
+      find: "preserved or improved (16.23",
+      theme: "Night",
+      claims: [
+        { a: "--foreground", b: "--background" },
+        { a: "--glass-text-muted", b: "--background" },
+        { a: "--glass-text-dim", b: "--background" },
+      ],
+    },
+    {
+      find: "— the arrow's LEFT number is the historical value",
+      theme: "Night",
+      claims: [{ a: "--border-strong", b: "--background" }],
+    },
+    {
+      find: "its READABLE uses lift to #7C96FF, which is unchanged at",
+      theme: "Night",
+      claims: [{ a: "--link", b: "--background" }],
+    },
+    {
+      find: "is only 1.86:1 against the ground, so it MUST carry",
+      theme: "Night",
+      claims: [{ a: "--accent-fill", b: "--background" }],
+    },
+    {
+      find: "that border, composited over the fill, measures",
+      theme: "Night",
+      claims: [
+        { a: "--accent-fill-border", aOver: "--accent-fill", b: "--background" },
+      ],
+    },
+    {
+      find: "fill in Night. The fill lives in --accent-fill above; the",
+      theme: "Night",
+      claims: [{ a: "--accent-fill", b: "--background" }],
+    },
+    {
+      find: "Klein, so the label is ink, not white: #0C1428 measures",
+      theme: "Night",
+      claims: [{ a: "--color-primary-foreground", b: "--color-primary" }],
+    },
+    {
+      find: "white would be",
+      theme: "Night",
+      claims: [{ a: "#FFFFFF", b: "--color-primary" }],
+    },
+    {
+      find: "night steps are tuned to a common",
+      theme: "Night",
+      claims: [null], // "~7.25:1" is the design target the eight are tuned to
+    },
+    {
+      find: "focus treatment still get this as the floor. Day",
+      theme: "Day",
+      claims: [
+        { a: "--focus", b: "--background" },
+        { a: "--focus", b: "--background", aTheme: "Night", bTheme: "Night" },
+      ],
+    },
+    {
+      find: "+ white label,",
+      theme: "Day",
+      claims: [{ a: "--danger-fill-label", b: "--danger-fill" }],
+    },
+    {
+      find: "un-lifted crimson only reaches",
+      theme: "Night",
+      claims: [{ a: "--danger-fill", aTheme: "Day", b: "--background" }],
+    },
+    {
+      find: "12 sites at the lifted rose (--color-danger,",
+      theme: "Night",
+      claims: [{ a: "--color-danger", b: "--background" }],
+    },
   ];
 
-  for (const [themeName, theme, start, stop] of blocks) {
-    const seg = CSS.slice(CSS.indexOf(start), CSS.indexOf(stop, CSS.indexOf(start)));
-    for (const line of seg.split("\n")) {
-      const m = CLAIM_RE.exec(line);
-      if (!m) continue;
-      const claim = /(\d+\.\d+):1/.exec(m[3]);
-      if (!claim) continue;
-      const token = m[1];
-      const pair = byToken.get(token);
-      if (!pair) continue; // fills/labels documented from the other side
-      it(`${themeName} ${token} really is ${claim[1]}:1 against ${pair.against}`, () => {
-        const label = `${themeName} ${token}`;
-        const a = resolve(theme, token, pair.against, label);
-        const b = resolve(theme, pair.against, token, label);
-        const actual = contrast(a, b);
-        expect(
-          actual,
-          `globals.css claims ${claim[1]}:1 for ${label} but it measures ${actual.toFixed(2)}:1 — fix the comment or the colour`,
-        ).toBeCloseTo(parseFloat(claim[1]), 1);
-        expect(Math.abs(actual - parseFloat(claim[1]))).toBeLessThanOrEqual(0.02);
-      });
+  /* Which theme block a line belongs to, so a declaration comment is measured
+     against the right palette. */
+  const DAY_START = CSS.indexOf("  :root,\n  .light {");
+  const NIGHT_START = CSS.indexOf("  .dark {");
+  const NIGHT_END = CSS.indexOf("\n  /* Fluid root font size");
+
+  type Site = { line: string; index: number; themeName: string; claims: ReadonlyArray<Claim | null> };
+  const sites: Site[] = [];
+  const unregistered: string[] = [];
+  let totalRatios = 0;
+
+  {
+    const DECL_RE = /^\s*(--[a-z0-9-]+)\s*:\s*([^;]+);\s*\/\*(.*?)\*\//;
+    let offset = 0;
+    for (const line of CSS.split("\n")) {
+      const start = offset;
+      offset += line.length + 1;
+      const ratios = line.match(RATIO_RE);
+      if (!ratios) continue;
+      totalRatios += ratios.length;
+      /* Lines inside the `.dark` block are Night; everything else (the Day
+         block, the bridge notes at the top, the utilities layer at the
+         bottom) documents Day values unless a PROSE entry says otherwise. */
+      const themeName =
+        start >= NIGHT_START && start < NIGHT_END ? "Night" : "Day";
+      const decl = DECL_RE.exec(line);
+      if (decl) {
+        const token = decl[1];
+        const registered =
+          DECL_CLAIMS[token] ??
+          (byToken.has(token)
+            ? [{ a: token, b: byToken.get(token)!.against }]
+            : undefined);
+        if (!registered || registered.length !== ratios.length) {
+          unregistered.push(line.trim());
+          continue;
+        }
+        sites.push({ line, index: start, themeName, claims: registered });
+        continue;
+      }
+      const prose = PROSE.find((p) => line.includes(p.find));
+      if (!prose || prose.claims.length !== ratios.length) {
+        unregistered.push(line.trim());
+        continue;
+      }
+      sites.push({ line, index: start, themeName: prose.theme, claims: prose.claims });
     }
+  }
+
+  it("every ratio written in globals.css is REGISTERED — nothing is skipped", () => {
+    expect(
+      unregistered,
+      `globals.css states a contrast ratio this guard has no pairing for. Register it in DECL_CLAIMS/PROSE (or as null if it is a floor, not a measurement):\n  ${unregistered.join("\n  ")}`,
+    ).toEqual([]);
+    const covered = sites.reduce((n, s) => n + s.claims.length, 0);
+    expect(covered).toBe(totalRatios);
+    // The scan must actually be finding things — a broken regex would make
+    // every assertion below vanish silently.
+    expect(totalRatios).toBeGreaterThan(50);
+  });
+
+  for (const site of sites) {
+    const ratios = [...site.line.matchAll(RATIO_RE)].map((m) => parseFloat(m[1]));
+    site.claims.forEach((claim, i) => {
+      if (!claim) return;
+      const label = `${site.themeName} ${claim.a} vs ${claim.b}`;
+      it(`${label} really is ${ratios[i].toFixed(2)}:1 (${site.line.trim().slice(0, 60)})`, () => {
+        const actual = measure(site.themeName, claim, label);
+        expect(
+          Math.abs(actual - ratios[i]),
+          `globals.css claims ${ratios[i]}:1 for ${label} but it measures ${actual.toFixed(2)}:1 — RECOMPUTE the comment, never hand-edit it`,
+        ).toBeLessThanOrEqual(0.02);
+      });
+    });
   }
 });
 
-describe("V2.2 palette — the owner's two complaints cannot silently regress", () => {
-  /* "grayish": the ground must NEVER be a COOL grey — red channel at or ahead
-     of blue. #F4F5F7 (the rejected V2.1 ground) has R-B = -3 and fails this.
-     The bound is >= rather than > because the owner walked the Day ground back
-     twice: #F8F5F0 (R-B +8) and then #FAF9F7 (+3) both still "look bone" to
-     them, and they asked for "slightly off white". The Day ground is therefore
-     NEUTRAL #FAFAFA (R-B 0), which is the requirement, not a regression — a
-     cool cast is still caught, which is what the complaint was about.
-     Night keeps its warm near-black, so it stays strictly warm and this
-     assertion is not vacuous for it. */
-  for (const [themeName, theme] of THEMES) {
-    it(`${themeName} ground is never a COOL grey (R >= B)`, () => {
-      const bg = parseHex(theme["--background"]);
-      expect(bg, `${themeName} --background must be an opaque hex`).not.toBeNull();
-      const [r, g, b] = bg as RGB;
-      expect(r, `${themeName} --background ${theme["--background"]} has a cool cast`).toBeGreaterThanOrEqual(b);
-      expect(r).toBeGreaterThanOrEqual(g);
-      expect(g).toBeGreaterThanOrEqual(b);
-    });
 
-    /* "unsaturated": the eight chart slots must be genuinely different HUES,
-       not eight lightness steps of one. The rejected V2.1 ramp put all eight
-       inside a single 30-degree bucket and would score 1 here. */
-    it(`${themeName} chart ramp is polychrome, not eight shades of one hue`, () => {
+describe("V2.2 palette — the owner's two complaints cannot silently regress", () => {
+  /* ── "grayish" — WHAT THE OWNER ACTUALLY ASKED FOR ─────────────────────
+     This assertion used to be `R >= B` ("never a COOL grey"), which was too
+     weak to guard the requirement: BOTH of the grounds the owner explicitly
+     REJECTED satisfy R >= G >= B and would pass it.
+
+       #F4F5F7  the V2.1 cool grey     — "I don't really like the grayish
+                                          background"        (R-B −3)
+       #F8F5F0  warm bone, attempt 1   — REJECTED, still reads bone (R-B +8)
+       #FAF9F7  warm bone, attempt 2   — REJECTED, still reads bone (R-B +3)
+
+     After the second rejection the owner asked for "slightly off white". So
+     the requirement is NEUTRALITY, not warmth: the Day ground must have no
+     warm cast AND no cool cast. The bound is on total chroma (max channel −
+     min channel), which is the only form that rejects all three rejected
+     grounds — #FAF9F7 is only 3 levels of chroma and any `>=`-shaped rule
+     lets it back in. DO NOT relax this back to a signed comparison; that is
+     precisely the "fix" that reintroduces bone.
+
+     NIGHT IS DIFFERENT ON PURPOSE. Its near-black ground is warm by design
+     ("warm near-black", the whole Night identity), so it is asserted
+     STRICTLY WARM here — which also stops this pair of tests from being
+     satisfiable by making everything neutral. */
+  const DAY_GROUND_MAX_CHROMA = 1;
+
+  it("Day ground is NEUTRAL — no warm cast and no cool cast", () => {
+    const bg = parseHex(DAY["--background"]);
+    expect(bg, "Day --background must be an opaque hex").not.toBeNull();
+    const [r, g, b] = bg as RGB;
+    const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+    expect(
+      chroma,
+      `Day --background ${DAY["--background"]} has a colour cast (chroma ${chroma}). The owner rejected #F8F5F0 (chroma 8) and #FAF9F7 (chroma 3) as "bone" and asked for "slightly off white"`,
+    ).toBeLessThanOrEqual(DAY_GROUND_MAX_CHROMA);
+    // …and "slightly off white", not white: paper, not a blown highlight.
+    expect(DAY["--background"].toLowerCase()).not.toBe("#ffffff");
+    expect(Math.max(r, g, b)).toBeLessThan(255);
+    expect(Math.min(r, g, b)).toBeGreaterThanOrEqual(244);
+  });
+
+  it("the neutrality bound actually rejects every ground the owner turned down", () => {
+    /* A bound nobody can fail is worse than no bound. These are the three
+       real rejected grounds, run through the same rule. */
+    for (const rejected of ["#F4F5F7", "#F8F5F0", "#FAF9F7"]) {
+      const [r, g, b] = parseHex(rejected) as RGB;
+      expect(
+        Math.max(r, g, b) - Math.min(r, g, b),
+        `${rejected} would pass the Day neutrality bound — the bound is too loose`,
+      ).toBeGreaterThan(DAY_GROUND_MAX_CHROMA);
+    }
+    // …and the shipped ground passes it, so the rule is satisfiable.
+    const [r, g, b] = parseHex(DAY["--background"]) as RGB;
+    expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeLessThanOrEqual(DAY_GROUND_MAX_CHROMA);
+  });
+
+  it("Night ground stays WARM near-black — its identity, not a dimmed Day", () => {
+    const [r, g, b] = parseHex(NIGHT["--background"]) as RGB;
+    expect(r, `Night --background ${NIGHT["--background"]} lost its warm cast`).toBeGreaterThan(b);
+    expect(g).toBeGreaterThan(b);
+    expect(luminance([r, g, b]), "Night --background is not near-black").toBeLessThan(0.02);
+  });
+
+  for (const [themeName, theme] of THEMES) {
+    /* "unsaturated": the goal is EIGHT DISTINCT HUES, so that is what is
+       asserted — the old 30-degree bucket count alone let duplicate slots
+       through (eight identical hexes occupy one bucket per pair and could
+       still reach the bucket floor). The rejected V2.1 ramp was eight
+       lightness steps of one navy: one bucket, one hue. */
+    it(`${themeName} chart ramp is eight DISTINCT hues, not eight shades of one`, () => {
+      const hexes: string[] = [];
       const hues: number[] = [];
       for (let i = 1; i <= 8; i++) {
-        const rgb = parseHex(theme[`--chart-${i}`]);
+        const raw = theme[`--chart-${i}`];
+        const rgb = parseHex(raw);
         expect(rgb, `--chart-${i} must be an opaque hex`).not.toBeNull();
         const h = hueOf(rgb as RGB);
         expect(h, `--chart-${i} is achromatic`).not.toBeNull();
+        hexes.push(raw.toLowerCase());
         hues.push(h as number);
       }
+
+      // 1. Eight distinct COLOURS — no slot may repeat another.
+      expect(
+        new Set(hexes).size,
+        `chart ramp has duplicate slots (${hexes.join(", ")}) — two series would be indistinguishable`,
+      ).toBe(8);
+
+      // 2. Eight distinct HUES, separated enough to actually read apart. The
+      //    shipped minimum gap is 10.58 degrees (Night --chart-1 228 vs
+      //    --chart-5 239); duplicates score 0 and fail here first.
+      const MIN_HUE_SEPARATION = 10;
+      let closest = 360;
+      let closestPair = "";
+      for (let i = 0; i < hues.length; i++) {
+        for (let j = i + 1; j < hues.length; j++) {
+          const d = Math.abs(hues[i] - hues[j]);
+          const gap = Math.min(d, 360 - d);
+          if (gap < closest) {
+            closest = gap;
+            closestPair = `--chart-${i + 1} (${Math.round(hues[i])}) and --chart-${j + 1} (${Math.round(hues[j])})`;
+          }
+        }
+      }
+      expect(new Set(hues).size, `chart ramp reuses a hue exactly`).toBe(8);
+      expect(
+        closest,
+        `${closestPair} are only ${closest.toFixed(1)} degrees apart — the ramp is collapsing back toward one hue`,
+      ).toBeGreaterThanOrEqual(MIN_HUE_SEPARATION);
+
+      // 3. …and the original spread bound, kept so this can only get stricter.
       const bucketCount = new Set(hues.map((h) => Math.floor(h / 30))).size;
       expect(
         bucketCount,
         `chart ramp occupies only ${bucketCount} distinct 30-degree hue buckets (${hues
           .map((h) => Math.round(h))
-          .join(", ")}) — this is the monochrome dashboard the owner rejected. The
-       shipped ramp occupies 6; anything less means a series has collapsed back
-       into the blue family`,
+          .join(", ")}) — this is the monochrome dashboard the owner rejected`,
       ).toBeGreaterThanOrEqual(6);
     });
 
@@ -328,20 +627,28 @@ describe("V2.2 palette — the owner's two complaints cannot silently regress", 
 });
 
 describe("V2.2 palette — the visual spec agrees with the CSS", () => {
-  /* docs/design/ripple-v2-visual-spec.md restates the data-viz palette in a
-     table. A spec that disagrees with the shipped tokens is how "the spec was
-     not the problem, ADOPTION was" happens; this re-derives both sides. Every
-     hex AND every ratio in that table is checked against globals.css, so the
-     doc cannot drift and neither can the comment convention. */
+  /* docs/design/ripple-v2-visual-spec.md restates the palette in tables. A
+     spec that disagrees with the shipped tokens is how "the spec was not the
+     problem, ADOPTION was" happens; this re-derives both sides.
+
+     The data-viz table was already covered. The MAIN Day/Night palette tables
+     and the surrounding prose were NOT, which is where most of the stale
+     claims were hiding when the ground moved. They are covered now, and — as
+     in globals.css — COMPLETENESS is asserted: every "N.NN:1" anywhere in the
+     document must be accounted for, so a new claim cannot be added without a
+     pairing. */
   const SPEC = readFileSync(
     join(__dirname, "..", "..", "docs", "design", "ripple-v2-visual-spec.md"),
     "utf8",
   );
+  const SPEC_LINES = SPEC.split("\n");
+
+  /* ── the data-viz table (unchanged contract) ───────────────────────────── */
   const ROW =
     /^\|\s*`(--chart-[a-z0-9-]+)`\s*\|\s*`(#[0-9A-Fa-f]{6})`[^|]*\|\s*([\d.]+):1\s*\|\s*`(#[0-9A-Fa-f]{6})`[^|]*\|\s*([\d.]+):1\s*\|/;
-  const rows = SPEC.split("\n")
-    .map((l) => ROW.exec(l))
-    .filter((m): m is RegExpExecArray => m !== null);
+  const rows = SPEC_LINES.map((l) => ROW.exec(l)).filter(
+    (m): m is RegExpExecArray => m !== null,
+  );
 
   it("finds the data-viz table in the spec", () => {
     // If the table is renamed or removed this must fail loudly, not vacuously pass.
@@ -373,6 +680,351 @@ describe("V2.2 palette — the visual spec agrees with the CSS", () => {
         Math.abs(nightActual - parseFloat(nightRatio)),
         `spec claims Night ${token} ${nightRatio}:1, measures ${nightActual.toFixed(2)}:1`,
       ).toBeLessThanOrEqual(0.02);
+    });
+  }
+
+  /* ── the MAIN palette tables ────────────────────────────────────────────
+     Rows are named symbolically (`text`, `faint`, `sel`…). The name→token map
+     and the ordered pairing per ratio are the contract; every colour is still
+     read out of globals.css. `null` = a mention that states a floor rather
+     than measuring anything. The hex in each row is checked against the token
+     too, so the table cannot name one colour and measure another. */
+  type SpecRow = { token: string | null; claims: ReadonlyArray<Claim | null> };
+  const DAY_ROWS: Record<string, SpecRow> = {
+    bg: { token: "--background", claims: [] },
+    raised: { token: "--surface", claims: [] },
+    text: {
+      token: "--foreground",
+      claims: [
+        { a: "--foreground", b: "--background" },
+        { a: "--foreground", b: "--surface" },
+      ],
+    },
+    muted: {
+      token: "--glass-text-muted",
+      claims: [
+        { a: "--glass-text-muted", b: "--background" },
+        { a: "--glass-text-muted", b: "--surface" },
+      ],
+    },
+    faint: {
+      token: "--glass-text-dim",
+      claims: [{ a: "--glass-text-dim", b: "--background" }],
+    },
+    accent: {
+      token: "--link",
+      claims: [
+        { a: "--link", b: "--background" },
+        { a: "#FFFFFF", b: "--accent-fill" },
+      ],
+    },
+    "accent-hover": {
+      token: "--color-primary-hover",
+      claims: [{ a: "#FFFFFF", b: "--color-primary-hover" }],
+    },
+    hairline: { token: "--hairline", claims: [] },
+    border: {
+      token: "--border-strong",
+      claims: [{ a: "--border-strong", b: "--background" }],
+    },
+    sel: {
+      token: "--sel",
+      claims: [{ a: "--foreground", b: "--sel", bOver: "--background" }],
+    },
+    loud: {
+      token: "--loud",
+      claims: [
+        { a: "--loud-text", b: "--loud" },
+        { a: "--loud-muted", b: "--loud" },
+        { a: "--link", aTheme: "Night", b: "--loud" },
+      ],
+    },
+    elevated: {
+      token: "--elevated",
+      claims: [{ a: "--foreground", aTheme: "Night", b: "--elevated" }],
+    },
+    gridline: { token: "--gridline", claims: [] },
+    ok: {
+      token: "--color-success",
+      claims: [
+        { a: "--color-success", b: "--background" },
+        { a: "#FFFFFF", b: "--color-success" },
+      ],
+    },
+    warn: {
+      token: "--color-warning",
+      claims: [
+        { a: "--color-warning", b: "--background" },
+        { a: "#FFFFFF", b: "--color-warning" },
+      ],
+    },
+    danger: {
+      token: "--color-danger",
+      claims: [
+        { a: "--color-danger", b: "--background" },
+        { a: "#FFFFFF", b: "--danger-fill" },
+      ],
+    },
+    scrim: { token: "--scrim", claims: [] },
+  };
+  const NIGHT_ROWS: Record<string, SpecRow> = {
+    bg: { token: "--background", claims: [] },
+    raised: { token: "--surface", claims: [{ a: "--foreground", b: "--surface" }] },
+    elevated: {
+      token: "--elevated",
+      claims: [{ a: "--foreground", b: "--elevated" }],
+    },
+    text: { token: "--foreground", claims: [{ a: "--foreground", b: "--background" }] },
+    muted: {
+      token: "--glass-text-muted",
+      claims: [
+        { a: "--glass-text-muted", b: "--background" },
+        { a: "--glass-text-muted", b: "--surface" },
+      ],
+    },
+    faint: {
+      token: "--glass-text-dim",
+      claims: [
+        { a: "--glass-text-dim", b: "--background" },
+        { a: "--glass-text-dim", b: "--surface" },
+      ],
+    },
+    "accent (fill)": {
+      token: "--accent-fill",
+      claims: [
+        { a: "--accent-fill", b: "--background" },
+        { a: "#FFFFFF", b: "--accent-fill" },
+      ],
+    },
+    "accent-hover": { token: null, claims: [] },
+    "link / focus": {
+      token: "--link",
+      claims: [
+        { a: "--link", b: "--background" },
+        { a: "--link", b: "--elevated" },
+      ],
+    },
+    hairline: { token: "--hairline", claims: [] },
+    border: {
+      token: "--border-strong",
+      claims: [{ a: "--border-strong", b: "--background" }],
+    },
+    sel: {
+      token: "--sel",
+      claims: [{ a: "--foreground", b: "--sel", bOver: "--background" }],
+    },
+    loud: { token: "--loud", claims: [] },
+    ok: { token: "--color-success", claims: [{ a: "--color-success", b: "--background" }] },
+    warn: {
+      token: "--color-warning",
+      claims: [
+        { a: "--color-warning", b: "--background" },
+        { a: "--color-warning", b: "--elevated" },
+      ],
+    },
+    danger: {
+      token: "--color-danger",
+      claims: [
+        { a: "--color-danger", b: "--background" },
+        { a: "--color-danger", b: "--elevated" },
+      ],
+    },
+    "danger (fill)": {
+      token: "--danger-fill",
+      claims: [{ a: "#FFFFFF", b: "--danger-fill" }],
+    },
+  };
+
+  /** Prose claims, keyed by a unique substring of the line they appear on. */
+  const SPEC_PROSE: ReadonlyArray<{
+    find: string;
+    theme: string;
+    claims: ReadonlyArray<Claim | null>;
+  }> = [
+    {
+      find: "improves slightly (ink 13.04",
+      theme: "Day",
+      claims: [
+        { a: "--foreground", b: "--background" },
+        { a: "--glass-text-muted", b: "--background" },
+        { a: "--glass-text-dim", b: "--background" },
+        { a: "--link", b: "--background" },
+      ],
+    },
+    {
+      find: "It lands on the structural ratios",
+      theme: "Day",
+      claims: [
+        { a: "--border-strong", b: "--background" },
+        { a: "--border-strong", b: "--surface" },
+      ],
+    },
+    {
+      find: "token's luminance, so every documented Night ratio is preserved",
+      theme: "Night",
+      claims: [{ a: "--foreground", b: "--background" }],
+    },
+    {
+      find: "border 3.50",
+      theme: "Night",
+      claims: [
+        { a: "--glass-text-muted", b: "--background" },
+        { a: "--glass-text-dim", b: "--background" },
+        { a: "--border-strong", b: "--background" },
+        { a: "--link", b: "--background" },
+      ],
+    },
+    {
+      find: "measures better:",
+      theme: "Day",
+      claims: [
+        { a: "#FFFFFF", b: "--accent-fill" },
+        { a: "--link", b: "--background" },
+      ],
+    },
+    {
+      find: "text. In Night the eight are tuned to a common",
+      theme: "Night",
+      claims: [null], // the design target the eight are tuned to, not a measurement
+    },
+    {
+      find: "**Semantic slots keep their meaning and are text-safe",
+      theme: "Day",
+      claims: [null], // states the AA floor
+    },
+    {
+      find: "they sit at 2.84",
+      theme: "Day",
+      claims: [
+        { a: "--chart-tiktok", b: "--background" },
+        { a: "--chart-instagram", b: "--background" },
+      ],
+    },
+    {
+      find: "- Body text ≥ **4.5:1**",
+      theme: "Day",
+      claims: [null], // the accessibility floors themselves
+    },
+    {
+      find: "border — Klein fill is",
+      theme: "Night",
+      claims: [{ a: "--accent-fill", b: "--loud" }],
+    },
+  ];
+
+  /* ── scan + completeness ────────────────────────────────────────────────
+     Every ratio in the document must land in exactly one bucket: a palette
+     row, a data-viz row, or a registered prose line. */
+  /** A row's cells, backticks stripped — `| \`accent\` (fill) | …` → "accent (fill)". */
+  function cells(line: string): string[] {
+    return line
+      .split("|")
+      .slice(1, -1)
+      .map((cell) => cell.replace(/`/g, " ").replace(/\s+/g, " ").trim());
+  }
+  const DAY_TABLE_AT = SPEC.indexOf("### Day (light)");
+  const NIGHT_TABLE_AT = SPEC.indexOf("### Night (dark)");
+  const CHART_TABLE_AT = SPEC.indexOf("| Slot | Day | Day ratio");
+
+  type SpecSite = { line: string; themeName: string; claims: ReadonlyArray<Claim | null> };
+  const specSites: SpecSite[] = [];
+  const specUnregistered: string[] = [];
+  let specTotal = 0;
+  {
+    let offset = 0;
+    for (const line of SPEC_LINES) {
+      const start = offset;
+      offset += line.length + 1;
+      const ratios = line.match(RATIO_RE);
+      if (!ratios) continue;
+      specTotal += ratios.length;
+
+      // Data-viz rows: the two ratios the ROW contract already checks, plus
+      // any "(<4.5:1)" graphic-only note, which states a floor.
+      if (ROW.test(line)) {
+        const extra = ratios.length - 2;
+        if (extra < 0) {
+          specUnregistered.push(line.trim());
+          continue;
+        }
+        specSites.push({
+          line,
+          themeName: "Day",
+          claims: [null, null, ...Array<null>(extra).fill(null)],
+        });
+        continue;
+      }
+
+      if (line.startsWith("|") && start > DAY_TABLE_AT && start < CHART_TABLE_AT) {
+        const inNight = start > NIGHT_TABLE_AT;
+        const themeName = inNight ? "Night" : "Day";
+        const table = inNight ? NIGHT_ROWS : DAY_ROWS;
+        const name = cells(line)[0];
+        const row = name === undefined ? undefined : table[name];
+        if (!row || row.claims.length !== ratios.length) {
+          specUnregistered.push(line.trim());
+          continue;
+        }
+        specSites.push({ line, themeName, claims: row.claims });
+        continue;
+      }
+
+      const prose = SPEC_PROSE.find((p) => line.includes(p.find));
+      if (!prose || prose.claims.length !== ratios.length) {
+        specUnregistered.push(line.trim());
+        continue;
+      }
+      specSites.push({ line, themeName: prose.theme, claims: prose.claims });
+    }
+  }
+
+  it("every ratio written in the spec is REGISTERED — nothing is skipped", () => {
+    expect(
+      specUnregistered,
+      `the spec states a contrast ratio this guard has no pairing for. Register it in DAY_ROWS/NIGHT_ROWS/SPEC_PROSE (or as null if it states a floor):\n  ${specUnregistered.join("\n  ")}`,
+    ).toEqual([]);
+    expect(specSites.reduce((n, s) => n + s.claims.length, 0)).toBe(specTotal);
+    expect(specTotal, "the spec scan found almost nothing — check the regex").toBeGreaterThan(60);
+  });
+
+  it("the palette tables name the same colours globals.css declares", () => {
+    /* A row may not name one hex and measure another; this is what makes the
+       ratio checks below meaningful rather than self-consistent. */
+    let checked = 0;
+    for (const [table, theme, themeName, at, until] of [
+      [DAY_ROWS, DAY, "Day", DAY_TABLE_AT, NIGHT_TABLE_AT],
+      [NIGHT_ROWS, NIGHT, "Night", NIGHT_TABLE_AT, CHART_TABLE_AT],
+    ] as const) {
+      const segment = SPEC.slice(at, until);
+      for (const line of segment.split("\n")) {
+        if (!line.startsWith("|")) continue;
+        const [name, value] = cells(line);
+        const row = table[name];
+        if (!row || !row.token || !value) continue;
+        const declared = theme[row.token];
+        expect(declared, `${themeName} ${row.token} missing from globals.css`).toBeDefined();
+        expect(
+          declared.replace(/\s+/g, "").toLowerCase(),
+          `spec row \`${name}\` says ${value} but globals.css declares ${row.token}: ${declared}`,
+        ).toBe(value.replace(/\s+/g, "").toLowerCase());
+        checked += 1;
+      }
+    }
+    expect(checked, "no palette rows matched — the tables have moved").toBeGreaterThanOrEqual(30);
+  });
+
+  for (const site of specSites) {
+    const ratios = [...site.line.matchAll(RATIO_RE)].map((m) => parseFloat(m[1]));
+    site.claims.forEach((claim, i) => {
+      if (!claim) return;
+      const label = `spec ${site.themeName} ${claim.a} vs ${claim.b}`;
+      it(`${label} really is ${ratios[i].toFixed(2)}:1 (${site.line.trim().slice(0, 56)})`, () => {
+        const actual = measure(site.themeName, claim, label);
+        expect(
+          Math.abs(actual - ratios[i]),
+          `the spec claims ${ratios[i]}:1 for ${label} but it measures ${actual.toFixed(2)}:1 — RECOMPUTE, never hand-edit`,
+        ).toBeLessThanOrEqual(0.02);
+      });
     });
   }
 });
