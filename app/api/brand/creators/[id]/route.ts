@@ -27,6 +27,7 @@ import { removeCreatorFromOrg } from "@/lib/remove-creator";
 import { RemoveCreatorConflictError } from "@/lib/remove-creator-errors";
 import { buildPlatformVideos } from "@/lib/community/dashboard/content";
 import { buildProfileUrlMap } from "@/lib/account-profile-url";
+import { getPublicProfileUrls } from "@/lib/marketplace/public-url";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import type { DashboardPlatform } from "@/lib/community/dashboard-types";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
@@ -116,6 +117,7 @@ export async function GET(
     connectedAccounts,
     platformPosts,
     payments,
+    profileUrls,
   ] = await Promise.all([
     // Header accounts block + platform glyphs — the same visibility rule as
     // the stats below (an account on another brand's campaign must not even
@@ -170,6 +172,12 @@ export async function GET(
       },
       select: { amount: true, createdAt: true, sentAt: true, confirmedAt: true },
     }),
+    // PUBLIC marketplace profile link for the header's "View profile ↗"
+    // button — the same batch helper the brand ROSTER (GET /api/brand/creators)
+    // and the community creator-detail route already use. Resolves to null
+    // unless the creator has a LISTED, non-deleted portfolio, so the button
+    // simply doesn't render for unlisted creators.
+    getPublicProfileUrls([creatorId]),
   ]);
 
   // Base stats — total reach (every platform copy counts) + de-duped video
@@ -337,6 +345,9 @@ export async function GET(
       totalPaid,
       platforms: Array.from(platformSet).sort(),
       connectedAccountCount: connectedAccounts.length,
+      // Public marketplace profile (/creators/[slug]) when the creator is
+      // listed, else null — mirrors the community creator-detail payload.
+      publicProfileUrl: profileUrls.get(creatorId) ?? null,
       // Per-account handles (platform + username) so the page can render
       // clickable links to each connected social profile, not just glyphs.
       // Same visibility lens as the glyphs (visibleAccountWhere); deduped on

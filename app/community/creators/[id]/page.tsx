@@ -190,19 +190,31 @@ export default function CommunityCreatorDetailPage({
   const [data, setData] = useState<CreatorResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const loadDetail = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/community/creators/${creatorId}`);
-      if (!res.ok) throw new Error("load-failed");
-      const body: CreatorResponse = await res.json();
-      setData(body);
-    } catch {
-      toast.error("Failed to load creator");
-    } finally {
-      setLoading(false);
-    }
-  }, [creatorId, toast]);
+  // `silent` skips the loading flip so a refetch never collapses the mounted
+  // page into the full-page spinner (that would unmount every child card
+  // mid-session and wipe its state). Stale data stays visible until the fresh
+  // payload lands. SAME signature as the brand twin
+  // (app/brand/creators/[id]/page.tsx) — that page already had it and this one
+  // didn't, so any refetch added here would have silently regressed to a
+  // full-page spinner. Nothing on THIS page mutates the hero payload yet (the
+  // brand twin's caller is its matching library, which is money-side and
+  // brand-only), so today only the `silent: false` mount path runs.
+  const loadDetail = useCallback(
+    async ({ silent = false }: { silent?: boolean } = {}) => {
+      if (!silent) setLoading(true);
+      try {
+        const res = await fetch(`/api/community/creators/${creatorId}`);
+        if (!res.ok) throw new Error("load-failed");
+        const body: CreatorResponse = await res.json();
+        setData(body);
+      } catch {
+        toast.error("Failed to load creator");
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [creatorId, toast],
+  );
 
   // Top Videos + Latest Posts fetchers — SHARED BrandTopVideos /
   // LatestPostsSection pointed at this ONE member.
@@ -396,8 +408,13 @@ export default function CommunityCreatorDetailPage({
         </div>
       </div>
 
-      {/* Roadmap / to-dos / weekly goals / notes — one tabbed card. */}
-      <CreatorMemberOpsCard memberId={creatorId} />
+      {/* Roadmap / to-dos / weekly goals / notes — one tabbed card. The brand
+          twin mounts the SAME card with its own apiPrefix. */}
+      <CreatorMemberOpsCard
+        memberId={creatorId}
+        apiPrefix="/api/community/creators"
+        orgLabel="community"
+      />
 
       {/* Daily progress log — the member's own dated check-ins, plus any
           leader notes added alongside them. */}
