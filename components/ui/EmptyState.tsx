@@ -126,7 +126,10 @@ export function EmptyState({
             className={cn(
               "mt-7 inline-flex h-9 items-center justify-center px-4",
               "border border-[var(--loud-border)] bg-[var(--accent-fill)]",
-              "text-body-sm font-medium text-[var(--accent-fill-label)]",
+              // `text-control` (12px), not `text-body-sm` (13px): this Link
+              // IS a button — h-9 px-4 is `Button`'s `md` geometry — and a
+              // control takes the control step.
+              "text-control font-medium text-[var(--accent-fill-label)]",
               "transition-colors duration-state ease-state hover:border-[var(--loud-link)]",
               "focus-visible:outline-[var(--loud-link)]",
             )}

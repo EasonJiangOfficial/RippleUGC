@@ -58,7 +58,26 @@ export function PageHeader({
         )}
       </div>
       {actions && (
-        <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>
+        /**
+         * OVERFLOW (owner 2026-08-08, /dashboard at a narrow viewport: "the
+         * refresh veiews button goes off screen").
+         *
+         * This block used to be `shrink-0`. Per CSS Flexbox §9.3 a wrapped
+         * line either holds items that all FIT, or exactly one item that does
+         * not — so `flex-shrink` on this block can only ever matter in that
+         * second case, the lone-item-on-its-own-line case. `shrink-0` is
+         * therefore not "keep the actions from being squished on desktop"
+         * (nothing squishes them there); it is precisely "let this block stay
+         * WIDER than the viewport", which is the horizontal overflow.
+         *
+         * Dropping it — plus `min-w-0`, so the automatic min-content floor
+         * cannot re-impose the same overflow — lets the block shrink to the
+         * line and its own `flex-wrap` do the wrapping. Desktop layout is
+         * unchanged by construction: on a line where every item fits, no item
+         * is shrunk at all. The design intent ("wrapping, never stacking")
+         * survives — this wraps harder, it never switches to a column.
+         */
+        <div className="flex min-w-0 flex-wrap items-center gap-2">{actions}</div>
       )}
     </header>
   );

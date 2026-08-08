@@ -739,7 +739,13 @@ export default function DashboardPage() {
                 />
               )}
               {showRefreshControls && (
-                <div className="flex items-center gap-3">
+                // `flex-wrap`: the button and the remaining-refreshes counter
+                // are both `whitespace-nowrap`, so without it this cluster's
+                // min-content width is button + gap + counter and it is the
+                // last thing that can still push the header past the viewport
+                // once PageHeader stopped being `shrink-0`. Wrapping (never
+                // stacking) is the header's stated intent.
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                   {/* Bell moved to the global AppLayout header (owner 2026-07-02). */}
                   <div className="relative">
                     <Button
@@ -761,7 +767,9 @@ export default function DashboardPage() {
                           <RefreshCw className="h-4 w-4" />
                         </span>
                       )}
-                      Refresh Views
+                      {/* Sentence case: a CONTROL is not a heading (V2 § Type
+                          — "Refresh Views" read as Title Case chrome). */}
+                      Refresh views
                     </Button>
                     {/* THE ECHO (spec § Motif): a one-shot expanding SQUARE
                         outline in Klein, 600ms on the echo curve. Was a

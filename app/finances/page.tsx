@@ -923,7 +923,8 @@ export default function FinancesPage() {
           <>
             <Button variant="secondary" size="sm" onClick={handleRefreshViews} isLoading={isRefreshing} disabled={isRefreshing}>
               {!isRefreshing && <RefreshCw className="w-4 h-4 mr-2" />}
-              {isRefreshing ? "Refreshing..." : "Refresh Views"}
+              {/* Sentence case — same control, same rule as /dashboard. */}
+              {isRefreshing ? "Refreshing..." : "Refresh views"}
             </Button>
             <Button variant="secondary" size="sm" onClick={exportCSV}>
               <Download className="w-4 h-4 mr-2" />

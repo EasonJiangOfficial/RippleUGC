@@ -56,6 +56,45 @@ describe("PageHeader", () => {
     expect(screen.getByRole("heading", { level: 1 }).parentElement!.children).toHaveLength(1);
   });
 
+  it("lets the actions block SHRINK instead of pushing the page sideways", () => {
+    // OWNER, 2026-08-08, /dashboard at a narrow viewport: "if I decrease the
+    // viewport width the refresh veiews button goes off screen".
+    //
+    // The actions block used to carry `shrink-0`. Per CSS Flexbox §9.3 a
+    // wrapped line holds either items that all FIT or exactly ONE item that
+    // does not, so `flex-shrink` on this block can only ever apply in that
+    // second case. `shrink-0` therefore bought nothing on desktop and meant
+    // exactly one thing at narrow widths: this block is allowed to be wider
+    // than the viewport. /dashboard puts a 6-option range selector, a refresh
+    // button and a counter in here, so it was.
+    render(
+      <PageHeader
+        title="Dashboard"
+        actions={<button type="button">Refresh views</button>}
+      />,
+    );
+    const row = screen.getByRole("button", { name: "Refresh views" })
+      .parentElement!;
+    expect(row.className).not.toContain("shrink-0");
+    expect(row.className).toContain("min-w-0");
+    // …and it degrades by WRAPPING, never by stacking into a column.
+    expect(row.className).toContain("flex-wrap");
+    expect(row.className).not.toContain("flex-col");
+  });
+
+  it("keeps the header itself a wrapping row, so actions drop to their own line", () => {
+    const { container } = render(
+      <PageHeader title="Dashboard" actions={<button type="button">Go</button>} />,
+    );
+    const header = container.querySelector("header")!;
+    expect(header.className).toContain("flex-wrap");
+    expect(header.className).not.toContain("flex-col");
+    // The title column must stay shrinkable or the actions can never win room.
+    expect(
+      screen.getByRole("heading", { level: 1 }).parentElement!.className,
+    ).toContain("min-w-0");
+  });
+
   it("renders a leading icon and keeps it out of the accessible name", () => {
     render(<PageHeader title="Today's runsheet" icon={Icon} />);
     expect(screen.getByTestId("icon").getAttribute("aria-hidden")).toBe("true");
