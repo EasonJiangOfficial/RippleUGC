@@ -29,6 +29,7 @@ import {
 } from "@/components/editor/EditorMarketplaceBoard";
 import { EditorMarketplaceView } from "@/components/editor/EditorMarketplaceView";
 import {
+  AT_CAPACITY_QUEUE,
   CLAIMED_ONLY_QUEUE,
   DELIVERED_ONLY_QUEUE,
   EMPTY_QUEUE,
@@ -51,6 +52,13 @@ export type EditorMarketplaceCase =
   | "timeouts"
   /** Q15 — a team seat with no admin grant. */
   | "inactive"
+  /**
+   * ⚠️ THE 6-JOB CAP. Byte-for-byte the `populated` pool, with the SERVER's
+   * capacity at 6/6: every Accept disabled, the strip warn-toned, each row
+   * explaining itself. Diffing the two captures isolates the entire cap feature
+   * — nothing else on the page moves between them.
+   */
+  | "capacity"
   /** Failure to load. */
   | "error"
   /** The REAL container over a stubbed fetch — proves the wiring. */
@@ -63,6 +71,7 @@ const QUEUES: Record<string, EditorMarketplaceQueueDto> = {
   delivered: DELIVERED_ONLY_QUEUE,
   timeouts: LAPSED_ONLY_QUEUE,
   inactive: INACTIVE_QUEUE,
+  capacity: AT_CAPACITY_QUEUE,
 };
 
 /**
@@ -73,6 +82,15 @@ const QUEUES: Record<string, EditorMarketplaceQueueDto> = {
  * The claim endpoint returns 409 for the second job in the pool, so the
  * harness can capture BOTH branches of the race from the same surface.
  */
+function capacityAfterClaim(activeClaims: number) {
+  const maxActiveClaims = 6;
+  return {
+    activeClaims,
+    maxActiveClaims,
+    atCapacity: activeClaims >= maxActiveClaims,
+  };
+}
+
 function installFetchStub(): void {
   // The initialiser also runs during SSR, where there is no `window` and no
   // fetch to intercept. Bailing here (rather than in the caller) keeps the
@@ -100,6 +118,21 @@ function installFetchStub(): void {
       if (id === "r2") {
         return json({ error: "Another editor already claimed this request." }, 409);
       }
+      // The CAP, from the live wiring's point of view. Once the stubbed queue
+      // reports no headroom the container must surface the server's 429 (and
+      // its `reason`) rather than the 409 race — capturing that from the REAL
+      // container is the only way a screenshot proves the two are wired apart.
+      if (queue.capacity.atCapacity) {
+        return json(
+          {
+            error: `You're already working on ${queue.capacity.activeClaims} jobs. Deliver one before claiming another — the limit is ${queue.capacity.maxActiveClaims}.`,
+            reason: "AT_CAPACITY",
+            activeClaims: queue.capacity.activeClaims,
+            maxActiveClaims: queue.capacity.maxActiveClaims,
+          },
+          429,
+        );
+      }
       const row = queue.available.find((r) => r.id === id);
       if (row) {
         queue = {
@@ -117,9 +150,17 @@ function installFetchStub(): void {
               ).toISOString(),
             },
           ],
+          // The server's count advances with the claim, exactly as
+          // `claimEditRequest` returns it — so the capacity strip in the LIVE
+          // capture moves for the same reason it moves in production.
+          capacity: capacityAfterClaim(queue.capacity.activeClaims + 1),
         };
       }
-      return json({ ok: true, editRequestId: id });
+      return json({
+        ok: true,
+        editRequestId: id,
+        activeClaims: queue.capacity.activeClaims + 1,
+      });
     }
 
     if (/\/api\/editor\/requests\/[^/]+\/upload-url$/.test(url)) {
@@ -165,9 +206,19 @@ export function EditorMarketplaceStates({ kase }: { kase: string }) {
       // Real callbacks so the busy/lost/done states are reachable by driving
       // the REAL controls, not by feeding a different fixture.
       onClaim={async (id) =>
-        id === "r2"
-          ? { ok: false, status: 409 }
-          : { ok: true, status: 200 }
+        // Three reachable outcomes from the REAL control, so all three
+        // treatments are capturable: the cap (429), the race (409), success.
+        queue.capacity.atCapacity
+          ? {
+              ok: false,
+              status: 429,
+              reason: "AT_CAPACITY",
+              activeClaims: queue.capacity.activeClaims,
+              maxActiveClaims: queue.capacity.maxActiveClaims,
+            }
+          : id === "r2"
+            ? { ok: false, status: 409 }
+            : { ok: true, status: 200 }
       }
       onDeliver={async () => ({ ok: true, status: 200 })}
       onRefresh={() => {}}

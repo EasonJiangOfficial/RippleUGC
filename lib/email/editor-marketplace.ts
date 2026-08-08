@@ -1,0 +1,679 @@
+/**
+ * lib/email/editor-marketplace.ts — THE EDITING-MARKETPLACE EMAIL TEMPLATES.
+ *
+ * Owner, 2026-08-08, three statements this file serves:
+ *   · "is there notifications for editing job finished for the creator to their
+ *      email, implement notifications for each step"
+ *   · "also make sure editors get email notifications too"
+ *   · "for jobs editors should be able to see when the creator has it scheduled
+ *      and it should tell them how much time they have to edit it"
+ *
+ * ═══ PURE BUILDERS. NO PRISMA, NO OUTBOX, NO PROVIDER. ═════════════════════
+ * Every export here is `(params) => { subject, html }` and nothing else — the
+ * same shape as lib/email/creator-todos.ts, lib/email/roadmap.ts,
+ * lib/email/weekly-goals.ts and lib/email/post-milestone.ts. Sending lives in
+ * lib/editor/request-emails.ts (recipient resolution + preference + outbox);
+ * the SEND is what has failure modes, so keeping the COPY separable means the
+ * wording is testable without mocking a transport, and a template can never
+ * accidentally acquire a database read.
+ *
+ * ⚠️ EVERY CALLER-SUPPLIED STRING IS ESCAPED HERE, AT THE POINT OF
+ * INTERPOLATION. `emailShell`/`emailParagraph`/`emailButton` take RAW HTML by
+ * contract (see lib/email/brand.ts's own docblock: "callers must escape any
+ * user-controlled content"). A request title, a creator's display name and an
+ * editor's delivery note are all user-controlled and all end up in these
+ * bodies, so `escapeHtml` wraps each one individually rather than the composed
+ * string — escaping the composite would destroy the markup we just built.
+ *
+ * ═══ TIME IS RENDERED TWICE, ON PURPOSE ════════════════════════════════════
+ * An editor is not necessarily in the creator's timezone, and an email has no
+ * `Intl` runtime on the reader's side — whatever we bake in is what they see.
+ * So every deadline in these emails is rendered as an ABSOLUTE UTC instant
+ * ("Sat, Aug 9, 14:00 UTC") *and* as a RELATIVE span ("in 2d 6h"). The absolute
+ * form is unambiguous; the relative form is the one a person actually acts on.
+ * The board (components/editor/EditorMarketplaceBoard.tsx) renders the same two
+ * instants in the *viewer's local* zone, because there `Intl` is available.
+ */
+import { emailShell, emailButton, emailFootnote, EMAIL_BRAND } from "@/lib/email/brand";
+import { escapeHtml } from "@/lib/email/video-card";
+import { appUrl } from "@/lib/email/app-url";
+
+/** What every builder returns. Deliberately the same tuple the outbox takes. */
+export interface MarketplaceEmail {
+  readonly subject: string;
+  readonly html: string;
+}
+
+/**
+ * The two clocks an editor lives under, as the SEND layer hands them over.
+ *
+ * `deliveryDeadlineAt` is the SLA (claim + EDIT_REQUEST_DELIVERY_WINDOW_MS).
+ * `scheduledAt` is the creator's planned publish instant, when the request was
+ * raised from a planner row. EITHER may be absent, and they may disagree — see
+ * `describeDeadlines` for what we do about that.
+ */
+export interface JobClocks {
+  readonly deliveryDeadlineAt?: Date | null;
+  readonly scheduledAt?: Date | null;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// TIME FORMATTING — shared by every template below
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * An UNAMBIGUOUS absolute instant. Always UTC, always labelled `UTC`.
+ *
+ * ⚠️ `timeZone: "UTC"` is not a default, it is a REQUIREMENT. Without it
+ * `toLocaleString` uses the SENDING PROCESS's zone — a worker running on
+ * Railway in whatever region it happens to be in — so the same email would
+ * render differently depending on where it was generated, and would silently be
+ * wrong for every reader. The existing `fmtDate` in creator-todos.ts pins
+ * `timeZone: "UTC"` for exactly this reason.
+ */
+export function formatInstantUtc(d: Date): string {
+  if (Number.isNaN(d.getTime())) return "an unknown time";
+  return d.toLocaleString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "UTC",
+  }) + " UTC";
+}
+
+/**
+ * A coarse relative span: `2d 6h` / `4h 20m` / `18m`.
+ *
+ * Matches `formatDuration` in components/editor/EditorMarketplaceBoard.tsx
+ * character-for-character so the email and the board never disagree about how
+ * long is left. Deliberately coarse — a to-the-second countdown inside an email
+ * is stale before it is read.
+ */
+export function formatSpan(ms: number): string {
+  const totalMinutes = Math.max(0, Math.floor(ms / 60_000));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours >= 24) return `${Math.floor(hours / 24)}d ${hours % 24}h`;
+  if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  return `${minutes}m`;
+}
+
+/**
+ * ═══ THE BINDING DEADLINE — the answer to "how much time do I have?" ═══════
+ *
+ * Owner, 2026-08-08: *"it should tell them how much time they have to edit
+ * it."* There are up to TWO answers and they can disagree, so this returns the
+ * one that actually binds plus an explanation of the other.
+ *
+ *   · the SLA (`deliveryDeadlineAt`) — claim time + 72h. Miss it and the Q14
+ *     sweep takes the job back (lib/editor/request-sweep.ts).
+ *   · the creator's SCHEDULED TIME (`scheduledAt`) — when they wanted it live.
+ *
+ * THE BINDING ONE IS THE EARLIER ONE, and when the scheduled time is the
+ * earlier one that fact is stated rather than implied: an SLA that runs past
+ * the moment the creator wanted to post invites an editor to deliver work at
+ * hour 71 that the creator can no longer use on the day they planned.
+ *
+ * ⚠️ MISSING THE SCHEDULED TIME IS NOT THE SAME AS MISSING THE SLA, AND THE
+ * COPY SAYS SO. A sibling lane's edit gates HOLD a post whose edit has not
+ * landed rather than publishing it late (lib/posts/edit-gates.ts), and the
+ * creator is then asked to pick a new time (`notifyCreatorPostNeedsReschedule`).
+ * So a late-but-delivered edit is RECOVERABLE — it costs the creator a
+ * reschedule, not the video. Telling an editor the post is "lost" at
+ * `scheduledAt` would be false, and would make them abandon a job that is still
+ * worth finishing. Hence "the creator wanted this live by X", not "expires X".
+ *
+ * PURE. No `Date.now()` — `now` is a parameter so the copy is deterministic in
+ * a test and identical for every recipient of one batch.
+ */
+export interface DeadlineDescription {
+  /** The earlier of the two live clocks, or null when neither is known. */
+  readonly bindingAt: Date | null;
+  /** Which clock bound. `null` when there is no clock at all. */
+  readonly binding: "SLA" | "SCHEDULED" | null;
+  /** One sentence, ready to interpolate. Never empty. */
+  readonly sentence: string;
+}
+
+export function describeDeadlines(clocks: JobClocks, now: Date): DeadlineDescription {
+  const sla = validDate(clocks.deliveryDeadlineAt);
+  const sched = validDate(clocks.scheduledAt);
+
+  if (!sla && !sched) {
+    return {
+      bindingAt: null,
+      binding: null,
+      sentence:
+        "This job has no delivery clock running yet — it starts the moment you claim it.",
+    };
+  }
+
+  // Only the creator's plan is known: the job is not claimed (or the SLA has
+  // been cleared), so there is no SLA to compare against.
+  if (!sla && sched) {
+    return {
+      bindingAt: sched,
+      binding: "SCHEDULED",
+      sentence: `The creator has this scheduled to go live ${formatInstantUtc(sched)} (${relativeClause(sched, now)}).`,
+    };
+  }
+
+  if (sla && !sched) {
+    return {
+      bindingAt: sla,
+      binding: "SLA",
+      sentence: `You have until ${formatInstantUtc(sla)} to deliver (${relativeClause(sla, now)}). The creator has not scheduled a post time for this one.`,
+    };
+  }
+
+  // Both known. The EARLIER one binds.
+  const slaFirst = sla!.getTime() <= sched!.getTime();
+  if (slaFirst) {
+    return {
+      bindingAt: sla!,
+      binding: "SLA",
+      sentence: `You have until ${formatInstantUtc(sla!)} to deliver (${relativeClause(sla!, now)}). The creator has it scheduled for ${formatInstantUtc(sched!)}, which is after your delivery deadline — so the deadline is what binds.`,
+    };
+  }
+  return {
+    bindingAt: sched!,
+    binding: "SCHEDULED",
+    sentence: `The creator wants this live ${formatInstantUtc(sched!)} (${relativeClause(sched!, now)}) — sooner than your ${formatInstantUtc(sla!)} delivery deadline, so aim for the post time. If it lands late the post is held rather than published late, and the creator is asked to pick a new time.`,
+  };
+}
+
+/** `in 2d 6h` / `2d 6h ago`. */
+function relativeClause(at: Date, now: Date): string {
+  const ms = at.getTime() - now.getTime();
+  return ms >= 0 ? `in ${formatSpan(ms)}` : `${formatSpan(-ms)} ago`;
+}
+
+function validDate(d: Date | null | undefined): Date | null {
+  if (!d) return null;
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SHARED CHROME
+// ═══════════════════════════════════════════════════════════════════════════
+
+function firstName(name: string | null | undefined): string {
+  return name?.trim().split(/\s+/)[0] || "there";
+}
+
+/** A job's human label, already escaped. Never empty. */
+function jobLabel(title: string | null | undefined): string {
+  const t = title?.trim();
+  return escapeHtml(t && t.length > 0 ? t : "an edit request");
+}
+
+function para(html: string): string {
+  return `<p style="color:${EMAIL_BRAND.body};margin:0 0 16px;line-height:1.55;font-size:15px;">${html}</p>`;
+}
+
+function heading(text: string): string {
+  return `<h1 style="margin:0 0 10px;font-family:Georgia,'Times New Roman',serif;font-size:26px;font-weight:400;color:${EMAIL_BRAND.ink};line-height:1.25;">${escapeHtml(text)}</h1>`;
+}
+
+function eyebrow(text: string, color: string = EMAIL_BRAND.accent): string {
+  return `<p style="margin:0 0 6px;color:${color};font-size:12px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;">${escapeHtml(text)}</p>`;
+}
+
+/**
+ * The EDITOR footer. Names the opt-out that actually exists
+ * (`EditorProfile.emailOnNewJobs`) and where it lives, because a footer that
+ * promises an unsubscribe the product does not have is worse than none.
+ */
+function editorFootnote(optOutable: boolean): string {
+  return emailFootnote(
+    optOutable
+      ? `You're getting this because you're an active editor in the Ripple editing marketplace. You can turn these job digests off from your editor settings — the messages about jobs you already hold will keep coming.`
+      : `You're getting this because it's about a job you claimed in the Ripple editing marketplace.`,
+  );
+}
+
+/** The CREATOR footer. These are all about a request the creator paid for. */
+function creatorFootnote(): string {
+  return emailFootnote(
+    "You're getting this because of an editing request on your RippleUGC account.",
+  );
+}
+
+function link(path: string): string {
+  return escapeHtml(`${appUrl()}${path}`);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// EDITOR-FACING
+// ═══════════════════════════════════════════════════════════════════════════
+
+export interface EditorJobDigestEmail {
+  editorName: string | null;
+  /** Jobs that entered the pool inside this digest's window. */
+  newJobs: number;
+  /** Everything claimable in this editor's scope right now — context. */
+  totalWaiting: number;
+  /** How many of `maxActive` slots the editor is currently holding. */
+  activeClaims: number;
+  maxActiveClaims: number;
+  /** Up to a handful of the new jobs, most urgent first. */
+  samples: ReadonlyArray<{
+    title: string | null;
+    creatorName: string | null;
+    clocks: JobClocks;
+  }>;
+  marketplacePath: string;
+  now: Date;
+}
+
+/**
+ * ═══ THE FAN-OUT EMAIL, AND WHY IT IS A DIGEST ═════════════════════════════
+ *
+ * `notifyEditorsRequestAvailable` writes one IN-APP row per (editor, request),
+ * immediately, inside the creator's charged submit. Doing the same with EMAIL
+ * would be the exact failure lib/editor/notifications.ts's `skipEmail: true`
+ * was protecting against: a `User.findUnique` + an outbox insert PER EDITOR on
+ * the critical path of a paid request, and — at any real editor count — one
+ * editor receiving dozens of emails a day about jobs a colleague claimed
+ * ninety seconds later.
+ *
+ * So the email half is BATCHED and lives in a worker
+ * (worker/editor-job-digest.ts): one message per editor per interval, listing
+ * what arrived. The in-app notification stays instant; the email is the nudge
+ * for someone who is not looking at the board.
+ *
+ * `activeClaims` / `maxActiveClaims` are in the body because the cap
+ * (EDITOR_MAX_ACTIVE_CLAIMS) makes "6 new jobs" meaningless on its own — an
+ * editor holding 6 cannot take any of them, and the digest says so rather than
+ * inviting a click that ends in a refusal.
+ */
+export function buildEditorJobDigestEmail(p: EditorJobDigestEmail): MarketplaceEmail {
+  const atCap = p.activeClaims >= p.maxActiveClaims;
+  const plural = p.newJobs === 1 ? "job" : "jobs";
+  const subject =
+    p.newJobs === 1
+      ? "1 new edit job is waiting in the Ripple marketplace"
+      : `${p.newJobs} new edit jobs are waiting in the Ripple marketplace`;
+
+  const rows = p.samples
+    .map((s) => {
+      const d = describeDeadlines(s.clocks, p.now);
+      return `<tr><td style="padding:10px 0;border-bottom:1px solid ${EMAIL_BRAND.border};">
+        <div style="font-size:15px;font-weight:600;color:${EMAIL_BRAND.ink};">${jobLabel(s.title)}</div>
+        <div style="font-size:13px;color:${EMAIL_BRAND.faint};margin-top:2px;">${escapeHtml(s.creatorName ?? "A Ripple creator")}</div>
+        <div style="font-size:13px;color:${EMAIL_BRAND.body};margin-top:4px;line-height:1.5;">${escapeHtml(d.sentence)}</div>
+      </td></tr>`;
+    })
+    .join("");
+
+  const inner = [
+    eyebrow("Editing marketplace"),
+    heading(
+      p.newJobs === 1 ? "A new edit job is open" : `${p.newJobs} new edit jobs are open`,
+    ),
+    para(`Hi ${escapeHtml(firstName(p.editorName))},`),
+    para(
+      `${p.newJobs} new ${plural} ${p.newJobs === 1 ? "has" : "have"} entered the pool since the last digest. ` +
+        `${p.totalWaiting} ${p.totalWaiting === 1 ? "job is" : "jobs are"} claimable in your scope right now — first editor to claim owns it.`,
+    ),
+    rows
+      ? `<table role="presentation" style="width:100%;border-collapse:collapse;margin:0 0 16px;">${rows}</table>`
+      : "",
+    atCap
+      ? para(
+          `<strong style="color:${EMAIL_BRAND.warning};">You're at your limit of ${p.maxActiveClaims} active jobs.</strong> ` +
+            `Deliver one before you can claim another — these will still be there (or gone to another editor) when you have a free slot.`,
+        )
+      : para(
+          `You're holding ${p.activeClaims} of ${p.maxActiveClaims} active jobs, so you can claim ${p.maxActiveClaims - p.activeClaims} more.`,
+        ),
+    emailButton(link(p.marketplacePath), atCap ? "Open the marketplace" : "Claim a job"),
+    editorFootnote(true),
+  ].join("");
+
+  return { subject, html: emailShell(inner) };
+}
+
+export interface EditorClaimConfirmedEmail {
+  editorName: string | null;
+  title: string | null;
+  creatorName: string | null;
+  clocks: JobClocks;
+  /**
+   * How many jobs the editor holds AFTER this claim.
+   *
+   * ⚠️ OPTIONAL, AND AN ABSENT VALUE MUST PRODUCE NO CAPACITY SENTENCE AT ALL.
+   * The claim transaction counts this under the advisory lock and passes it
+   * through; a caller that does not have it has NO number, and inventing one
+   * (defaulting to the max, say) would tell a working editor "that's your
+   * limit" on their first job. Saying nothing is the only honest fallback.
+   */
+  activeClaims?: number;
+  maxActiveClaims: number;
+  assetCount: number;
+  marketplacePath: string;
+  now: Date;
+}
+
+/**
+ * THE CLAIM CONFIRMATION — the durable half of winning a race.
+ *
+ * Not opt-out-able, and that is deliberate: this is about work the editor now
+ * OWNS and is on a 72-hour clock for. The digest they can silence; a deadline
+ * they have accepted, they cannot.
+ */
+export function buildEditorClaimConfirmedEmail(
+  p: EditorClaimConfirmedEmail,
+): MarketplaceEmail {
+  const d = describeDeadlines(p.clocks, p.now);
+  const label = p.title?.trim() || "an edit request";
+  const inner = [
+    eyebrow("Editing marketplace"),
+    heading("The job is yours"),
+    para(`Hi ${escapeHtml(firstName(p.editorName))},`),
+    para(
+      `You claimed <strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> for ${escapeHtml(p.creatorName ?? "a Ripple creator")}. Nobody else can take it now.`,
+    ),
+    para(escapeHtml(d.sentence)),
+    p.assetCount > 0
+      ? para(
+          `${p.assetCount} ingredient file${p.assetCount === 1 ? "" : "s"} came with it — download them from the job on your marketplace board.`,
+        )
+      : para(
+          "No ingredient files came with this one, so work from the reference video on the job.",
+        ),
+    typeof p.activeClaims === "number"
+      ? para(
+          `This takes you to ${p.activeClaims} of ${p.maxActiveClaims} active jobs.` +
+            (p.activeClaims >= p.maxActiveClaims
+              ? " That's your limit — deliver one to free a slot."
+              : ""),
+        )
+      : "",
+    emailButton(link(p.marketplacePath), "Open the job"),
+    editorFootnote(false),
+  ].join("");
+  return { subject: `You claimed “${label}”`, html: emailShell(inner) };
+}
+
+export interface EditorClaimReturnedEmail {
+  editorName: string | null;
+  title: string | null;
+  /** TRUE ⇒ the request was cancelled outright, not re-offered. */
+  cancelled: boolean;
+  marketplacePath: string;
+}
+
+/**
+ * ⚠️ THE MESSAGE THAT DID NOT EXIST IN ANY TRANSPORT.
+ *
+ * When the Q14 sweep takes an abandoned claim back, `sweepAbandonedClaims` told
+ * the CREATOR (`notifyCreatorRequestReturnedToPool`) and re-offered the job to
+ * the POOL — and said nothing at all to the editor whose job it was. From their
+ * seat the row simply disappeared. An editor who was mid-edit and missed the
+ * deadline by an hour has to be told, both so they stop working on something
+ * that is no longer theirs and so a missed deadline is a visible event rather
+ * than a silent one.
+ */
+export function buildEditorClaimReturnedEmail(
+  p: EditorClaimReturnedEmail,
+): MarketplaceEmail {
+  const label = p.title?.trim() || "an edit request";
+  const inner = [
+    eyebrow("Editing marketplace", EMAIL_BRAND.warning),
+    heading("Your claim expired"),
+    para(`Hi ${escapeHtml(firstName(p.editorName))},`),
+    para(
+      `The delivery window on <strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> ran out before a cut came back, so it is no longer yours.`,
+    ),
+    para(
+      p.cancelled
+        ? "It had already been re-offered once, so it has now been cancelled and the creator refunded. There is nothing further to deliver."
+        : "It has gone back into the pool for another editor to pick up. If you still want it, you can claim it again — but so can anyone else.",
+    ),
+    para("This also frees one of your active job slots."),
+    emailButton(link(p.marketplacePath), "Open the marketplace"),
+    editorFootnote(false),
+  ].join("");
+  return {
+    subject: p.cancelled
+      ? `“${label}” was cancelled — the delivery window ran out`
+      : `“${label}” went back to the pool`,
+    html: emailShell(inner),
+  };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// CREATOR-FACING
+// ═══════════════════════════════════════════════════════════════════════════
+
+export interface CreatorRequestClaimedEmail {
+  creatorName: string | null;
+  title: string | null;
+  editorName: string | null;
+  clocks: JobClocks;
+  linkPath: string;
+  now: Date;
+}
+
+/**
+ * "AN EDITOR PICKED UP YOUR REQUEST" — also new in every transport.
+ *
+ * The creator paid 4 credits and then heard nothing until delivery. The gap
+ * between "submitted" and "delivered" is up to 24h of claim window plus 72h of
+ * editing; a creator with no signal in that gap cannot tell a working
+ * marketplace from a broken one, and the ONE thing that resolves it is "someone
+ * took it, and here is when it is due".
+ */
+export function buildCreatorRequestClaimedEmail(
+  p: CreatorRequestClaimedEmail,
+): MarketplaceEmail {
+  const d = describeDeadlines(p.clocks, p.now);
+  const inner = [
+    eyebrow("Editing"),
+    heading("An editor picked up your request"),
+    para(`Hi ${escapeHtml(firstName(p.creatorName))},`),
+    para(
+      `<strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> has been claimed by ${escapeHtml(p.editorName ?? "a Ripple editor")} and is being worked on now.`,
+    ),
+    para(escapeHtml(d.sentence)),
+    para(
+      "If it doesn't come back in time, we return it to the pool automatically and tell you — and if nobody else takes it, your credits go back.",
+    ),
+    emailButton(link(p.linkPath), "View the request"),
+    creatorFootnote(),
+  ].join("");
+  return { subject: "An editor picked up your edit request", html: emailShell(inner) };
+}
+
+export interface CreatorRequestDeliveredEmail {
+  creatorName: string | null;
+  title: string | null;
+  editorName: string | null;
+  deliveryNote: string | null;
+  scheduledAt?: Date | null;
+  linkPath: string;
+  now: Date;
+}
+
+/**
+ * THE ONE THE OWNER NAMED EXPLICITLY: *"is there notifications for editing job
+ * finished for the creator to their email."*
+ *
+ * Carries the delivery NOTE verbatim (escaped). The editor wrote it for the
+ * creator and it is usually the difference between "a file arrived" and "here
+ * are two hook options, I used the second".
+ */
+export function buildCreatorRequestDeliveredEmail(
+  p: CreatorRequestDeliveredEmail,
+): MarketplaceEmail {
+  const sched = validDate(p.scheduledAt);
+  const late = sched !== null && sched.getTime() < p.now.getTime();
+  const inner = [
+    eyebrow("Editing", EMAIL_BRAND.success),
+    heading("Your edited video is ready"),
+    para(`Hi ${escapeHtml(firstName(p.creatorName))},`),
+    para(
+      `${escapeHtml(p.editorName ?? "Your editor")} delivered <strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong>. It's waiting on the post.`,
+    ),
+    p.deliveryNote?.trim()
+      ? `<div style="border-left:3px solid ${EMAIL_BRAND.border};padding:2px 0 2px 14px;margin:0 0 16px;">
+           <div style="font-size:12px;letter-spacing:1px;text-transform:uppercase;color:${EMAIL_BRAND.faint};margin-bottom:4px;">Note from your editor</div>
+           <div style="font-size:15px;color:${EMAIL_BRAND.body};line-height:1.55;white-space:pre-wrap;">${escapeHtml(p.deliveryNote.trim())}</div>
+         </div>`
+      : "",
+    sched
+      ? para(
+          late
+            ? `This one was scheduled for ${escapeHtml(formatInstantUtc(sched))}, which has already passed — the post was held rather than published without the edit, so pick a new time when you add the cut.`
+            : `You have this scheduled for ${escapeHtml(formatInstantUtc(sched))}, so there's still time to get it on the post.`,
+        )
+      : "",
+    emailButton(link(p.linkPath), "Watch the edit"),
+    creatorFootnote(),
+  ].join("");
+  return { subject: "Your edited video is ready", html: emailShell(inner) };
+}
+
+export interface CreatorRequestReturnedEmail {
+  creatorName: string | null;
+  title: string | null;
+  linkPath: string;
+}
+
+export function buildCreatorRequestReturnedEmail(
+  p: CreatorRequestReturnedEmail,
+): MarketplaceEmail {
+  const inner = [
+    eyebrow("Editing", EMAIL_BRAND.warning),
+    heading("Your edit request is back in the pool"),
+    para(`Hi ${escapeHtml(firstName(p.creatorName))},`),
+    para(
+      `The editor who claimed <strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> didn't deliver in time, so it's been reopened for another editor to pick up.`,
+    ),
+    para(
+      "<strong>You were not charged again.</strong> If nobody claims it this time round, it's cancelled and your credits go back automatically.",
+    ),
+    emailButton(link(p.linkPath), "View the request"),
+    creatorFootnote(),
+  ].join("");
+  return {
+    subject: "Your edit request is back in the pool",
+    html: emailShell(inner),
+  };
+}
+
+export interface CreatorRequestCancelledEmail {
+  creatorName: string | null;
+  title: string | null;
+  refundedCredits: number;
+  cause: "CLAIM_TIMEOUT" | "DELIVERY_TIMEOUT";
+  linkPath: string;
+}
+
+/**
+ * ⚠️ THE TWO TIMEOUT OUTCOMES GET DIFFERENT COPY, exactly as the in-app
+ * notification does. "Nobody wanted it" and "somebody took it and vanished"
+ * lead a creator to two different next actions, and flattening them into one
+ * "cancelled" is the mistake lib/editor/notifications.ts calls out by name.
+ */
+export function buildCreatorRequestCancelledEmail(
+  p: CreatorRequestCancelledEmail,
+): MarketplaceEmail {
+  const refund =
+    p.refundedCredits > 0
+      ? `<strong style="color:${EMAIL_BRAND.ink};">${p.refundedCredits} credit${p.refundedCredits === 1 ? "" : "s"}</strong> went straight back to your balance.`
+      : "Nothing was charged for this one, so there is nothing to refund.";
+  const delivery = p.cause === "DELIVERY_TIMEOUT";
+  const inner = [
+    eyebrow("Editing", EMAIL_BRAND.danger),
+    heading(
+      delivery
+        ? "Edit request cancelled — the editor didn't deliver"
+        : "Edit request cancelled — nobody claimed it",
+    ),
+    para(`Hi ${escapeHtml(firstName(p.creatorName))},`),
+    para(
+      delivery
+        ? `An editor claimed <strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> and the delivery window ran out before a cut came back. It had already been re-offered once, so it's now cancelled.`
+        : `<strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> sat in the pool until its claim window ran out and no editor took it.`,
+    ),
+    para(refund),
+    para(
+      delivery
+        ? "You can raise it again whenever you like — it goes back to the front of an empty queue rather than behind the editor who dropped it."
+        : "Raising it again with a shorter brief, or fewer ingredients, usually gets it claimed faster.",
+    ),
+    emailButton(link(p.linkPath), "Raise it again"),
+    creatorFootnote(),
+  ].join("");
+  return {
+    subject: delivery
+      ? "Edit request cancelled — the editor didn't deliver"
+      : "Edit request cancelled — nobody claimed it",
+    html: emailShell(inner),
+  };
+}
+
+export interface CreatorPostHeldEmail {
+  creatorName: string | null;
+  gateLabel: string;
+  gateExplanation: string;
+  linkPath: string;
+}
+
+/**
+ * THE PUBLISH HOLD. A post that silently fails to publish is indistinguishable
+ * from a post that vanished, and the creator's next move depends entirely on
+ * WHICH gate is blocking — so the gate's own label and explanation are carried
+ * verbatim from lib/posts/edit-gates.ts rather than paraphrased here.
+ */
+export function buildCreatorPostHeldEmail(p: CreatorPostHeldEmail): MarketplaceEmail {
+  const inner = [
+    eyebrow("Posting", EMAIL_BRAND.warning),
+    heading("Your post is on hold"),
+    para(`Hi ${escapeHtml(firstName(p.creatorName))},`),
+    para(
+      `It reached its scheduled time but didn't go out, because <strong style="color:${EMAIL_BRAND.ink};">${escapeHtml(p.gateLabel.toLowerCase())}</strong>.`,
+    ),
+    para(escapeHtml(p.gateExplanation)),
+    para(
+      "Nothing was published and nothing was lost — the post is waiting for you.",
+    ),
+    emailButton(link(p.linkPath), "Open the post"),
+    creatorFootnote(),
+  ].join("");
+  return {
+    subject: `Post on hold — ${p.gateLabel.toLowerCase()}`,
+    html: emailShell(inner),
+  };
+}
+
+export interface CreatorPostRescheduleEmail {
+  creatorName: string | null;
+  explanation: string;
+  linkPath: string;
+}
+
+export function buildCreatorPostRescheduleEmail(
+  p: CreatorPostRescheduleEmail,
+): MarketplaceEmail {
+  const inner = [
+    eyebrow("Posting"),
+    heading("Your edited post needs a new time"),
+    para(`Hi ${escapeHtml(firstName(p.creatorName))},`),
+    para(escapeHtml(p.explanation)),
+    para(
+      "We deliberately don't auto-publish a post whose time has already passed — posting a 9am video at 4pm is its own problem — so the call is yours.",
+    ),
+    emailButton(link(p.linkPath), "Pick a new time"),
+    creatorFootnote(),
+  ].join("");
+  return {
+    subject: "Your edited post needs a new time",
+    html: emailShell(inner),
+  };
+}

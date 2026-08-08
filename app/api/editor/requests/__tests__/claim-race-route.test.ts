@@ -105,12 +105,26 @@ describe("POST /api/editor/requests/[id]/claim — the race", () => {
 
     // Both responses carry a JSON body — the boundary's whole purpose, and the
     // loser's message is the one an editor actually reads.
+    //
+    // ⚠️ `reason` IS ASSERTED, NOT TOLERATED. The 6-job cap (owner 2026-08-08)
+    // added a SECOND way to be refused, and the board renders the two
+    // completely differently — a lost race keeps the Accept control live, a cap
+    // refusal disables it. `toEqual` (not `toMatchObject`) so a refusal that
+    // silently starts arriving without the machine-readable reason, or with the
+    // WRONG one, fails here rather than in a UI nobody re-tests.
     const loser = a.status === 409 ? a : b;
     const winner = a.status === 200 ? a : b;
     await expect(loser.json()).resolves.toEqual({
       error: "Another editor already claimed this request.",
+      reason: "ALREADY_CLAIMED",
     });
-    await expect(winner.json()).resolves.toEqual({ ok: true, editRequestId: id });
+    // The winner's count feeds the board's capacity strip without a second
+    // round trip. 1, because this editor held nothing before the claim.
+    await expect(winner.json()).resolves.toEqual({
+      ok: true,
+      editRequestId: id,
+      activeClaims: 1,
+    });
 
     // ── STATE, not call counts: the row is owned by exactly ONE of them. ────
     const row = fake.editRequests.get(id)!;

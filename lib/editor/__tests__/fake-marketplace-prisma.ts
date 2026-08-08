@@ -84,10 +84,26 @@ export interface FakeEditorProfileRow {
   userId: string;
   globalScope: boolean;
   active: boolean;
+  /** The editor's opt-out for the batched "new jobs waiting" digest email.
+   *  Mirrors the column default (true) so a test that omits it exercises the
+   *  same opted-IN state a real insert would produce. */
+  emailOnNewJobs: boolean;
   grantedByUserId: string | null;
   grantedAt: Date;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/**
+ * The planner row an EditRequest may have been raised from. Present ONLY so the
+ * `scheduledPost: { select: { scheduledAt } }` join that carries the creator's
+ * intended publish instant (owner, 2026-08-08) resolves to a real value rather
+ * than silently to `undefined` — which would let "the board shows the scheduled
+ * time" pass while the join was broken.
+ */
+export interface FakeScheduledPostRow {
+  id: string;
+  scheduledAt: Date | null;
 }
 
 export interface FakeEditorEarningRow {
@@ -113,6 +129,13 @@ export interface FakeUserRow {
   trialEndsAt: Date | null;
   stripeSubscriptionId: string | null;
   trialDecisionMade: boolean;
+  /** Display name — every marketplace email greets by first name. */
+  name: string | null;
+  /** `null` ⇒ this user has no address and can never be mailed. */
+  email: string | null;
+  /** Written by the Resend webhook. Anything but "ok"/null is SUPPRESSED, and
+   *  the send layer must refuse before it ever reaches the outbox. */
+  emailDeliveryStatus: string | null;
 }
 
 export interface FakeBrandTeamMemberRow {
@@ -224,12 +247,53 @@ export function createFakeMarketplacePrisma() {
 
   const editRequests = new Map<string, FakeEditRequestRow>();
   const editRequestAssets = new Map<string, Record<string, unknown>>();
+  const scheduledPosts = new Map<string, FakeScheduledPostRow>();
+  const outboxRows = new Map<string, Record<string, unknown>>();
+  const outboxByKey = new Map<string, Record<string, unknown>>();
   const editorProfiles = new Map<string, FakeEditorProfileRow>();
   const profilesByUser = new Map<string, string>();
   const editorEarnings = new Map<string, FakeEditorEarningRow>();
   const earningsByRequest = new Map<string, string>();
   const users = new Map<string, FakeUserRow>();
   const teamMembers = new Map<string, FakeBrandTeamMemberRow>();
+
+  /**
+   * Resolve the RELATION keys a `select` asked for.
+   *
+   * ⚠️ ONLY the keys explicitly requested are attached. A fake that eagerly
+   * attached every relation would let production code read `row.scheduledPost`
+   * without selecting it and still pass here, while real Prisma returns
+   * `undefined` — the class of bug where a test proves the opposite of
+   * production. Unrecognised relation keys are IGNORED rather than thrown on,
+   * because `select` also carries scalar keys.
+   */
+  function hydrate(
+    row: FakeEditRequestRow,
+    select?: Record<string, unknown>,
+  ): Record<string, unknown> {
+    const out: Record<string, unknown> = { ...row };
+    if (!select) return out;
+    if (select.creator) {
+      const u = row.creatorUserId ? users.get(row.creatorUserId) : undefined;
+      out.creator = u ? { name: u.name } : null;
+    }
+    if (select.editor) {
+      const u = row.editorUserId ? users.get(row.editorUserId) : undefined;
+      out.editor = u ? { name: u.name } : null;
+    }
+    if (select.scheduledPost) {
+      const p = row.scheduledPostId ? scheduledPosts.get(row.scheduledPostId) : undefined;
+      out.scheduledPost = p ? { scheduledAt: p.scheduledAt } : null;
+    }
+    if (select._count) {
+      let assets = 0;
+      for (const a of editRequestAssets.values()) {
+        if ((a as { editRequestId?: string }).editRequestId === row.id) assets += 1;
+      }
+      out._count = { assets };
+    }
+    return out;
+  }
 
   const editRequest = {
     async create({ data }: { data: Record<string, unknown> }) {
@@ -292,28 +356,45 @@ export function createFakeMarketplacePrisma() {
       }
       return { ...row };
     },
-    async findUnique({ where }: { where: { id: string } }) {
+    async findUnique({
+      where,
+      select,
+    }: {
+      where: { id: string };
+      select?: Record<string, unknown>;
+    }) {
       const row = editRequests.get(where.id);
-      return row ? { ...row } : null;
+      return row ? hydrate(row, select) : null;
     },
-    async findFirst({ where }: { where: Record<string, unknown> }) {
+    async findFirst({
+      where,
+      select,
+    }: {
+      where: Record<string, unknown>;
+      select?: Record<string, unknown>;
+    }) {
       for (const row of editRequests.values()) {
-        if (matches(row as unknown as Record<string, unknown>, where)) return { ...row };
+        if (matches(row as unknown as Record<string, unknown>, where)) {
+          return hydrate(row, select);
+        }
       }
       return null;
     },
     async findMany({
       where = {},
+      select,
       take,
     }: {
       where?: Record<string, unknown>;
-      select?: unknown;
+      select?: Record<string, unknown>;
       orderBy?: unknown;
       take?: number;
     } = {}) {
-      const out: FakeEditRequestRow[] = [];
+      const out: Record<string, unknown>[] = [];
       for (const row of editRequests.values()) {
-        if (matches(row as unknown as Record<string, unknown>, where)) out.push({ ...row });
+        if (matches(row as unknown as Record<string, unknown>, where)) {
+          out.push(hydrate(row, select));
+        }
       }
       return typeof take === "number" ? out.slice(0, take) : out;
     },
@@ -364,6 +445,7 @@ export function createFakeMarketplacePrisma() {
         userId,
         globalScope: (data.globalScope as boolean) ?? false,
         active: (data.active as boolean) ?? true,
+        emailOnNewJobs: (data.emailOnNewJobs as boolean | undefined) ?? true,
         grantedByUserId: (data.grantedByUserId as string | null) ?? null,
         grantedAt: now,
         createdAt: now,
@@ -487,6 +569,9 @@ export function createFakeMarketplacePrisma() {
         trialEndsAt: null,
         stripeSubscriptionId: null,
         trialDecisionMade: true,
+        name: (data.name as string | null) ?? null,
+        email: (data.email as string | null) ?? null,
+        emailDeliveryStatus: (data.emailDeliveryStatus as string | null) ?? null,
       };
       users.set(row.id, row);
       return { ...row };
@@ -550,9 +635,45 @@ export function createFakeMarketplacePrisma() {
     },
   };
 
+  const scheduledPost = {
+    async findUnique({ where }: { where: { id: string } }) {
+      const row = scheduledPosts.get(where.id);
+      return row ? { ...row } : null;
+    },
+  };
+
+  const emailOutbox = {
+    async findUnique({ where }: { where: { messageKey: string } }) {
+      const row = outboxByKey.get(where.messageKey);
+      return row ? { ...row } : null;
+    },
+    async create({ data }: { data: Record<string, unknown> }) {
+      const key = data.messageKey as string;
+      // PROPERTY (2): `EmailOutbox.messageKey` is @unique, and that uniqueness
+      // IS the "a retried job must not send twice" guarantee. A fake that let a
+      // duplicate through would make every idempotency assertion meaningless.
+      if (outboxByKey.has(key)) throw p2002("EmailOutbox_messageKey_key");
+      const row = {
+        id: nextId("ob"),
+        messageKey: key,
+        to: data.to as string,
+        subject: data.subject as string,
+        htmlBody: data.html ?? data.htmlBody,
+        status: (data.status as string) ?? "PENDING",
+        costOwnerUserId: (data.costOwnerUserId as string | null) ?? null,
+        createdAt: new Date(),
+      };
+      outboxByKey.set(key, row);
+      outboxRows.set(row.id, row);
+      return { ...row };
+    },
+  };
+
   const client: Record<string, unknown> = {
     editRequest,
     editorProfile,
+    scheduledPost,
+    emailOutbox,
     editorEarning,
     user,
     brandTeamMember,
@@ -584,8 +705,33 @@ export function createFakeMarketplacePrisma() {
     },
   };
 
+  /**
+   * The delegate map, typed for the ONE thing a test legitimately needs it for:
+   * temporarily REPLACING a method so it throws, or so a call is traced.
+   *
+   * ⚠️ A SINGLE, CONTAINED CAST, exactly like the credit fake's own `tx` cast —
+   * not a claim that this object satisfies the Prisma client. It exists because
+   * `client` is a `Record<string, unknown>` (deliberately: the fake implements a
+   * SUBSET of Prisma), and the properties two failure-isolation tests and one
+   * call-ORDER test need are the only ones worth naming. Both classes of test
+   * are unwritable without it: "an email failure can never break a claim" needs
+   * a write that throws, and "the advisory lock is taken BEFORE the count" needs
+   * the two calls interleaved into one ordered trace.
+   */
+  const mutable = client as unknown as {
+    editRequest: {
+      count: (args?: unknown) => Promise<number>;
+      findMany: (args?: unknown) => Promise<unknown[]>;
+    };
+    user: { findUnique: (args?: unknown) => Promise<unknown> };
+    emailOutbox: { create: (args: { data: Record<string, unknown> }) => Promise<unknown> };
+    $executeRaw: (...args: unknown[]) => Promise<number>;
+  };
+
   return {
     client,
+    /** See the docblock above — for stubbing a delegate, never for reading. */
+    mutable,
     credits,
     editRequests,
     editRequestAssets,
@@ -593,6 +739,18 @@ export function createFakeMarketplacePrisma() {
     editorEarnings,
     users,
     teamMembers,
+    scheduledPosts,
+    /** Every enqueued email, keyed by its outbox `messageKey`. THE evidence for
+     *  "a retried job does not send twice" and for what a template actually
+     *  rendered — asserted as ROWS, never as a spy call count. */
+    outbox: outboxByKey,
+
+    /** Seed the planner row an EditRequest was raised from. */
+    seedScheduledPost(id: string, scheduledAt: Date | null) {
+      const row: FakeScheduledPostRow = { id, scheduledAt };
+      scheduledPosts.set(id, row);
+      return row;
+    },
 
     /** Seed a user (defaults to a credit-metered MAX creator). */
     seedUser(partial: Partial<FakeUserRow> & { id: string }) {
@@ -605,6 +763,13 @@ export function createFakeMarketplacePrisma() {
         trialEndsAt: null,
         stripeSubscriptionId: null,
         trialDecisionMade: true,
+        name: null,
+        // ⚠️ DEFAULTS TO A REAL ADDRESS. A default of `null` would make every
+        // email assertion in every suite silently vacuous ("no recipient" is a
+        // legitimate no-send), which is the opposite of what a fake should do.
+        // A test that wants the unmailable case sets it explicitly.
+        email: `${partial.id}@example.test`,
+        emailDeliveryStatus: "ok",
         ...partial,
       };
       users.set(row.id, row);
@@ -614,7 +779,13 @@ export function createFakeMarketplacePrisma() {
     /** Seed a marketplace editor. */
     seedEditor(
       userId: string,
-      opts: { globalScope?: boolean; active?: boolean; brandId?: string | null } = {},
+      opts: {
+        globalScope?: boolean;
+        active?: boolean;
+        brandId?: string | null;
+        /** The digest opt-out. Defaults to the column default (true). */
+        emailOnNewJobs?: boolean;
+      } = {},
     ) {
       const id = nextId("ep");
       const now = new Date();
@@ -623,6 +794,7 @@ export function createFakeMarketplacePrisma() {
         userId,
         globalScope: opts.globalScope ?? false,
         active: opts.active ?? true,
+        emailOnNewJobs: opts.emailOnNewJobs ?? true,
         grantedByUserId: "admin_1",
         grantedAt: now,
         createdAt: now,
@@ -671,6 +843,9 @@ export function createFakeMarketplacePrisma() {
       earningsByRequest.clear();
       users.clear();
       teamMembers.clear();
+      scheduledPosts.clear();
+      outboxRows.clear();
+      outboxByKey.clear();
       idCounter = 0;
       credits.reset();
     },

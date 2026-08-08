@@ -11,6 +11,7 @@
  * every re-capture a diff.
  */
 import type {
+  EditorCapacityDto,
   EditorMarketplaceQueueDto,
   EditorRequestDto,
   EditorScopeDto,
@@ -42,6 +43,36 @@ export const INACTIVE_SCOPE: EditorScopeDto = {
   actingBrandId: "org_nova",
 };
 
+/**
+ * The 6-job cap, with headroom. Matches the two `MY_CLAIMED` rows below, but
+ * is stated INDEPENDENTLY on purpose: the server counts every CLAIMED row with
+ * the editor's id on it, while `claimed` here is a scope-filtered page, so the
+ * fixture must be able to express the two disagreeing.
+ */
+export const HEADROOM_CAPACITY: EditorCapacityDto = {
+  activeClaims: 2,
+  maxActiveClaims: 6,
+  atCapacity: false,
+};
+
+/**
+ * ⚠️ AT THE LIMIT. The state every Accept control is disabled in and the
+ * capacity strip turns warn-toned — owner, 2026-08-08: *"editors cant have more
+ * than 6 jobs active in their queue."* A screenshot of this is the evidence
+ * that a capped editor is TOLD rather than merely refused.
+ */
+export const AT_CAPACITY: EditorCapacityDto = {
+  activeClaims: 6,
+  maxActiveClaims: 6,
+  atCapacity: true,
+};
+
+export const EMPTY_CAPACITY: EditorCapacityDto = {
+  activeClaims: 0,
+  maxActiveClaims: 6,
+  atCapacity: false,
+};
+
 function base(over: Partial<EditorRequestDto>): EditorRequestDto {
   return {
     id: "r0",
@@ -65,6 +96,10 @@ function base(over: Partial<EditorRequestDto>): EditorRequestDto {
     mine: false,
     reclaimCount: 0,
     createdAt: at(-4 * HOUR),
+    // Most requests have NO planner row (the standalone-board flow mints one
+    // later), so the default is the honest one: not scheduled. Rows that
+    // exercise the scheduled-time copy set it explicitly.
+    scheduledAt: null,
     ...over,
   };
 }
@@ -87,6 +122,9 @@ export const OPEN_JOBS: EditorRequestDto[] = [
     // the state Q16 says to watch, so it has to be legible at a glance.
     claimDeadlineAt: at(3 * HOUR),
     createdAt: at(-21 * HOUR),
+    // Owner, 2026-08-08 — the creator's post time on an UNCLAIMED job, so an
+    // editor can judge before spending one of their six slots.
+    scheduledAt: at(10 * HOUR),
   }),
   base({
     id: "r3",
@@ -110,6 +148,12 @@ export const MY_CLAIMED: EditorRequestDto[] = [
     assetCount: 5,
     claimedAt: at(-6 * HOUR),
     deliveryDeadlineAt: at(66 * HOUR),
+    // ⚠️ THE DIVERGENCE CASE, and the reason this fixture exists: the creator
+    // wants it live in 8h but the 72h SLA does not expire for another 66h. The
+    // SCHEDULED time is the binding one, and the row has to say so — an SLA that
+    // runs past the post time invites a delivery at hour 71 the creator cannot
+    // use on the day they planned.
+    scheduledAt: at(8 * HOUR),
   }),
   base({
     id: "r5",
@@ -121,6 +165,10 @@ export const MY_CLAIMED: EditorRequestDto[] = [
     claimedAt: at(-71 * HOUR),
     // Past due: this is about to return to the pool.
     deliveryDeadlineAt: at(-1 * HOUR),
+    // The post time has ALSO passed. Copy must say "held, re-time it", never
+    // "expired" — the edit gates hold the post rather than publishing late, so
+    // this job is still worth finishing.
+    scheduledAt: at(-5 * HOUR),
   }),
 ];
 
@@ -186,6 +234,7 @@ export const EMPTY_QUEUE: EditorMarketplaceQueueDto = {
   delivered: [],
   lapsed: [],
   scope: GLOBAL_SCOPE,
+  capacity: EMPTY_CAPACITY,
 };
 
 export const POPULATED_QUEUE: EditorMarketplaceQueueDto = {
@@ -194,6 +243,22 @@ export const POPULATED_QUEUE: EditorMarketplaceQueueDto = {
   delivered: MY_DELIVERED,
   lapsed: LAPSED,
   scope: GLOBAL_SCOPE,
+  capacity: HEADROOM_CAPACITY,
+};
+
+/**
+ * ⚠️ THE SAME POOL, SEEN BY AN EDITOR AT THE LIMIT. Identical rows, every
+ * Accept disabled, the strip warn-toned. Pairing it with `POPULATED_QUEUE` is
+ * the point: the difference between the two screenshots is the entire cap
+ * feature, and nothing else on the page moves.
+ */
+export const AT_CAPACITY_QUEUE: EditorMarketplaceQueueDto = {
+  available: OPEN_JOBS,
+  claimed: MY_CLAIMED,
+  delivered: MY_DELIVERED,
+  lapsed: LAPSED,
+  scope: GLOBAL_SCOPE,
+  capacity: AT_CAPACITY,
 };
 
 /** One claimed job and nothing else — the "I took a job" state on its own. */
@@ -203,6 +268,11 @@ export const CLAIMED_ONLY_QUEUE: EditorMarketplaceQueueDto = {
   delivered: [],
   lapsed: [],
   scope: BRAND_SCOPE,
+  // ⚠️ 3, not 1. The `claimed` bucket is SCOPE-FILTERED; the cap counts every
+  // CLAIMED row with this editor's id on it, in scope or out of it. The fixture
+  // states them independently precisely so a future refactor cannot quietly
+  // replace the server count with `claimed.length` and stay green.
+  capacity: { activeClaims: 3, maxActiveClaims: 6, atCapacity: false },
 };
 
 /** A finished job — the state right after a successful delivery. */
@@ -212,6 +282,9 @@ export const DELIVERED_ONLY_QUEUE: EditorMarketplaceQueueDto = {
   delivered: MY_DELIVERED,
   lapsed: [],
   scope: BRAND_SCOPE,
+  // A DELIVERED job occupies NO slot — the editor is finished and the row is
+  // waiting on the creator. See lib/editor/capacity.ts.
+  capacity: EMPTY_CAPACITY,
 };
 
 /** Q14 on its own, so the two outcomes are the ONLY thing in frame. */
@@ -221,6 +294,7 @@ export const LAPSED_ONLY_QUEUE: EditorMarketplaceQueueDto = {
   delivered: [],
   lapsed: LAPSED,
   scope: GLOBAL_SCOPE,
+  capacity: EMPTY_CAPACITY,
 };
 
 /** Q15 — no admin grant. */
@@ -230,4 +304,5 @@ export const INACTIVE_QUEUE: EditorMarketplaceQueueDto = {
   delivered: [],
   lapsed: [],
   scope: INACTIVE_SCOPE,
+  capacity: EMPTY_CAPACITY,
 };

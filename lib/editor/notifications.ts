@@ -19,15 +19,44 @@
  *      String column with no enum and no UI switch — the inbox renders
  *      title/body/linkUrl generically), so adding one needs no migration.
  *
- * ═══ EMAIL IS OUT OF SCOPE THIS WAVE — AND THAT IS ENFORCED, NOT ASSUMED ═══
- * Every call below passes `skipEmail: true`. `createNotification`'s DEFAULT is
- * to enqueue an email (lib/notification-service.ts:172), so "we didn't build the
- * email" would NOT have meant "no email is sent" — it would have meant an
- * unreviewed email template going out to every editor on every request, plus a
- * `User.findUnique` and an outbox write per recipient inside the creator's
- * request. Opting out is therefore both the scope-correct and the latency-correct
- * choice. ⚠️ FOLLOW-UP: an editor-facing "new job" email and a creator-facing
- * "your edit is ready" email are unbuilt. See the unit report.
+ * ═══ EMAIL — THE FOLLOW-UP, BUILT (owner, 2026-08-08) ══════════════════════
+ * *"implement notifications for each step"* / *"also make sure editors get email
+ * notifications too"*. The follow-up this docblock used to flag is now shipped,
+ * and — this is the part that matters — it did NOT ship by flipping `skipEmail`.
+ *
+ * ⚠️ `skipEmail: true` IS STILL ON EVERY `createNotification` CALL BELOW, AND
+ * MUST STAY. It switches off `createNotification`'s GENERIC email path
+ * (lib/notification-service.ts: one shell — eyebrow, title, body, "View
+ * details" — for every notification type in the product). That path was never
+ * the missing feature; it was the hazard. Turning it on would have shipped
+ * unreviewed copy to every editor on every request AND put a `User.findUnique`
+ * plus an outbox write per recipient INSIDE the creator's charged submit, which
+ * is precisely what the original opt-out was protecting.
+ *
+ * The real templates live in lib/email/editor-marketplace.ts and are enqueued
+ * through the durable outbox by lib/editor/request-emails.ts. Two rules govern
+ * where each one is called from:
+ *
+ *   1:1 MESSAGES (claim confirmed, an editor claimed your request, your edit is
+ *      ready, back in the pool, cancelled + refunded, post held, needs
+ *      rescheduling) are enqueued INLINE, right here, next to their inbox row.
+ *      Each is exactly ONE recipient and ONE outbox insert, on an event that
+ *      already does several writes — the latency argument does not apply to a
+ *      constant.
+ *
+ *   THE FAN-OUT IS NOT. `notifyEditorsRequestAvailable` writes to EVERY editor
+ *      in scope, and one email per editor per request is how an editor gets
+ *      forty a day and the sending domain gets a spam complaint. Its email half
+ *      is BATCHED into a periodic digest in worker/editor-job-digest.ts —
+ *      one message per editor per interval, gated on
+ *      `EditorProfile.emailOnNewJobs`, and skipping editors who are at the
+ *      active-job cap and therefore could not accept anyway. So the in-app
+ *      fan-out below stays exactly as fast as it was: no email work of any kind
+ *      happens on the creator's request path.
+ *
+ * Every email call is `.catch`-ed and every function in lib/editor/request-emails.ts
+ * is non-throwing by construction, so the failure-isolation property asserted
+ * below extends to mail unchanged.
  *
  * ═══ THE FAN-OUT IS BOUNDED THREE WAYS, AND CANNOT FAIL A REQUEST ══════════
  * Q12.2 sends a request to ALL editors, and `createEditRequest` charges the
@@ -88,6 +117,17 @@ import {
   EDIT_GATE_RESCHEDULE_EXPLANATION,
   type EditGateId,
 } from "@/lib/posts/edit-gates";
+import { EDITOR_MAX_ACTIVE_CLAIMS } from "@/lib/editor/capacity";
+import {
+  sendCreatorPostHeldEmail,
+  sendCreatorPostRescheduleEmail,
+  sendCreatorRequestCancelledEmail,
+  sendCreatorRequestClaimedEmail,
+  sendCreatorRequestDeliveredEmail,
+  sendCreatorRequestReturnedEmail,
+  sendEditorClaimConfirmedEmail,
+  sendEditorClaimReturnedEmail,
+} from "@/lib/editor/request-emails";
 
 /**
  * The deep link every editor-facing marketplace notification points at.
@@ -311,6 +351,7 @@ export async function notifyEditorsRequestAvailable(
 export async function notifyEditorClaimConfirmed(
   editRequestId: string,
   editorUserId: string,
+  opts: { activeClaims?: number } = {},
 ): Promise<boolean> {
   try {
     const row = await prisma.editRequest.findUnique({
@@ -333,6 +374,131 @@ export async function notifyEditorClaimConfirmed(
       dedupeKey: `editor-request-claimed:${editRequestId}:${editorUserId}`,
       skipEmail: true,
     });
+    // The EMAIL half. `activeClaims` comes from the claim transaction (which
+    // counted it under the advisory lock) rather than being re-queried here —
+    // a second COUNT(*) would both cost a query and be able to disagree with
+    // the number the claim actually enforced against.
+    //
+    // Passed through UNDEFENDED: a caller with no count makes the email omit
+    // the capacity sentence entirely. Defaulting to the max here would tell an
+    // editor "that's your limit" on their very first job.
+    await sendEditorClaimConfirmedEmail({
+      editRequestId,
+      editorUserId,
+      activeClaims: opts.activeClaims,
+      maxActiveClaims: EDITOR_MAX_ACTIVE_CLAIMS,
+      marketplacePath: EDITOR_MARKETPLACE_PATH,
+    }).catch(() => undefined);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * ⚠️ THE EDITOR-SIDE MESSAGE THAT EXISTED IN NO TRANSPORT.
+ *
+ * When `sweepAbandonedClaims` (lib/editor/request-sweep.ts) takes an abandoned
+ * claim back, it told the CREATOR and re-offered the job to the whole POOL — and
+ * said NOTHING to the editor whose job it had just been. From their seat the row
+ * silently disappeared from "Your active jobs" between two page loads.
+ *
+ * Two reasons that is not acceptable, and neither is cosmetic:
+ *   1. an editor who is mid-edit and an hour past the deadline keeps working on
+ *      something that is no longer theirs;
+ *   2. with the 6-job cap now in force, losing a claim CHANGES THEIR CAPACITY.
+ *      A slot silently opening (or a job silently vanishing) is exactly the kind
+ *      of unexplained state change that makes a limit feel arbitrary.
+ *
+ * `reclaimStamp` is the delivery deadline that just expired — the same instant
+ * the sweep matched on. It is what makes the key unique per claim-and-lose
+ * cycle: the same editor may claim, lose, re-claim and lose the same request,
+ * and those are two events that must both be delivered.
+ */
+export async function notifyEditorClaimReturned(
+  editRequestId: string,
+  editorUserId: string,
+  label: string,
+  opts: { cancelled: boolean; reclaimStamp: number },
+): Promise<boolean> {
+  try {
+    const res = await createNotification({
+      userId: editorUserId,
+      type: opts.cancelled
+        ? "EDITOR_REQUEST_LAPSED_CANCELLED"
+        : "EDITOR_REQUEST_LAPSED_REOPENED",
+      title: opts.cancelled
+        ? "Your claim expired — the job was cancelled"
+        : "Your claim expired — the job went back to the pool",
+      body: truncate(
+        opts.cancelled
+          ? `The delivery window on ${label} ran out. It had already been re-offered once, so it was cancelled and the creator refunded. This frees one of your active job slots.`
+          : `The delivery window on ${label} ran out, so it is back in the pool for another editor. You can claim it again, but so can anyone else. This frees one of your active job slots.`,
+        280,
+      ),
+      linkUrl: EDITOR_MARKETPLACE_PATH,
+      dedupeKey: `editor-request-lapsed:${editRequestId}:${editorUserId}:${opts.reclaimStamp}`,
+      skipEmail: true,
+    });
+    await sendEditorClaimReturnedEmail({
+      editRequestId,
+      editorUserId,
+      title: label,
+      cancelled: opts.cancelled,
+      reclaimStamp: opts.reclaimStamp,
+      marketplacePath: EDITOR_MARKETPLACE_PATH,
+    }).catch(() => undefined);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * "AN EDITOR PICKED UP YOUR REQUEST" — the creator's half of the claim, and the
+ * gap the owner's *"implement notifications for each step"* names.
+ *
+ * Between paying 4 credits and receiving a cut, a creator could wait the full
+ * 24h claim window plus the full 72h delivery window with NO signal at all —
+ * during which a working marketplace and a broken one look identical. The one
+ * fact that resolves it is "somebody took it, and here is when it is due", so
+ * that is what this says, in both transports.
+ */
+export async function notifyCreatorRequestClaimed(
+  editRequestId: string,
+): Promise<boolean> {
+  try {
+    const row = await prisma.editRequest.findUnique({
+      where: { id: editRequestId },
+      select: {
+        creatorUserId: true,
+        title: true,
+        caption: true,
+        scheduledPostId: true,
+        deliveryDeadlineAt: true,
+      },
+    });
+    if (!row) return false;
+    const label = row.title || row.caption || "your edit request";
+    const due = row.deliveryDeadlineAt
+      ? ` They have until ${formatDeadline(row.deliveryDeadlineAt)} to deliver.`
+      : "";
+    const linkUrl = creatorEditRequestLink(row.scheduledPostId);
+    const res = await createNotification({
+      userId: row.creatorUserId,
+      type: "EDIT_REQUEST_CLAIMED",
+      title: "An editor picked up your request",
+      body: truncate(`${label} is being edited now.${due}`, 200),
+      linkUrl,
+      // A request can be claimed, returned to the pool, and claimed again. The
+      // delivery deadline is reset on every fresh claim, so it is what keeps
+      // the second claim from being deduped away as a repeat of the first.
+      dedupeKey: `edit-request-claimed:${editRequestId}:${row.deliveryDeadlineAt?.getTime() ?? 0}`,
+      skipEmail: true,
+    });
+    await sendCreatorRequestClaimedEmail({ editRequestId, linkPath: linkUrl }).catch(
+      () => undefined,
+    );
     return res.ok;
   } catch {
     return false;
@@ -374,6 +540,12 @@ export async function notifyCreatorRequestDelivered(
       dedupeKey: `edit-request-delivered:${editRequestId}`,
       skipEmail: true,
     });
+    // The email the owner named explicitly: "is there notifications for editing
+    // job finished for the creator to their email".
+    await sendCreatorRequestDeliveredEmail({
+      editRequestId,
+      linkPath: creatorEditRequestLink(row.scheduledPostId),
+    }).catch(() => undefined);
     return res.ok;
   } catch {
     return false;
@@ -417,6 +589,12 @@ export async function notifyCreatorRequestReturnedToPool(
       dedupeKey: `edit-request-returned-to-pool:${editRequestId}`,
       skipEmail: true,
     });
+    await sendCreatorRequestReturnedEmail({
+      editRequestId,
+      creatorUserId,
+      title: label,
+      linkPath: creatorEditRequestLink(row.scheduledPostId),
+    }).catch(() => undefined);
     return res.ok;
   } catch {
     return false;
@@ -456,7 +634,11 @@ export async function notifyCreatorRequestCancelled(
     // empty, so the fallback is the planner.
     const row = await prisma.editRequest.findUnique({
       where: { id: editRequestId },
-      select: { scheduledPostId: true },
+      // `title`/`caption` ride along for the EMAIL's subject line. They are NOT
+      // used by the in-app body, which deliberately keeps its two-cause copy
+      // label-free — adding a title there would change an assertion the Q14
+      // tests make about the two outcomes reading differently.
+      select: { scheduledPostId: true, title: true, caption: true },
     });
     const res = await createNotification({
       userId: creatorUserId,
@@ -470,6 +652,17 @@ export async function notifyCreatorRequestCancelled(
       dedupeKey: `edit-request-cancelled:${editRequestId}`,
       skipEmail: true,
     });
+    await sendCreatorRequestCancelledEmail({
+      editRequestId,
+      creatorUserId,
+      // The point read above is link-only and may legitimately come back empty
+      // (the row can be gone by the time the sweep notifies); the template's own
+      // fallback label covers it rather than this inventing one.
+      title: row?.title || row?.caption || null,
+      refundedCredits,
+      cause,
+      linkPath: creatorEditRequestLink(row?.scheduledPostId),
+    }).catch(() => undefined);
     return res.ok;
   } catch {
     return false;
@@ -514,6 +707,14 @@ export async function notifyCreatorPostHeldByEditGate(
       dedupeKey: `post-held-edit-gate:${scheduledPostId}:${gate}`,
       skipEmail: true,
     });
+    await sendCreatorPostHeldEmail({
+      scheduledPostId,
+      creatorUserId,
+      gate,
+      gateLabel: EDIT_GATE_LABEL[gate],
+      gateExplanation: EDIT_GATE_EXPLANATION[gate],
+      linkPath: `${CREATOR_POST_PATH_PREFIX}${scheduledPostId}`,
+    }).catch(() => undefined);
     return res.ok;
   } catch {
     return false;
@@ -547,6 +748,12 @@ export async function notifyCreatorPostNeedsReschedule(
       dedupeKey: `post-needs-reschedule:${scheduledPostId}`,
       skipEmail: true,
     });
+    await sendCreatorPostRescheduleEmail({
+      scheduledPostId,
+      creatorUserId,
+      explanation: EDIT_GATE_RESCHEDULE_EXPLANATION,
+      linkPath: `${CREATOR_POST_PATH_PREFIX}${scheduledPostId}`,
+    }).catch(() => undefined);
     return res.ok;
   } catch {
     return false;

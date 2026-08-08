@@ -43,7 +43,7 @@
  * caller's already-resolved EFFECTIVE plan as an argument rather than reading
  * `User.plan` itself.
  */
-import type { Plan, Prisma } from "@prisma/client";
+import { Prisma, type Plan } from "@prisma/client";
 import { createId } from "@paralleldrive/cuid2";
 import { prisma } from "@/lib/prisma";
 import { debitCreditsInTx, refundCredits, CREDIT_TX_OPTIONS } from "@/lib/credits";
@@ -55,11 +55,17 @@ import {
 import { recordEditorEarningInTx } from "@/lib/editor/earnings";
 import {
   notifyCreatorRequestCancelled,
+  notifyCreatorRequestClaimed,
   notifyCreatorRequestDelivered,
   notifyEditorClaimConfirmed,
   notifyEditorsRequestAvailable,
 } from "@/lib/editor/notifications";
 import { AUTO_EDIT_STAGE, initialAutoEditStage } from "@/lib/editor/auto-edit";
+import {
+  EDITOR_MAX_ACTIVE_CLAIMS,
+  acquireEditorClaimLock,
+  countActiveClaims,
+} from "@/lib/editor/capacity";
 
 /** The request lifecycle. CHECK-constrained in the DB to exactly these four. */
 export const EDIT_REQUEST_STATUS = {
@@ -166,6 +172,28 @@ export const EDIT_REQUEST_DELIVERY_WINDOW_MS = 72 * 60 * 60 * 1000;
  * spent indefinitely, which is the failure Q14 exists to prevent.
  */
 export const EDIT_REQUEST_MAX_RECLAIMS = 1;
+
+/**
+ * ═══ THE ACTIVE-JOB CAP (owner, 2026-08-08) ════════════════════════════════
+ * *"editors cant have more than 6 jobs active in their queue."*
+ *
+ * Re-exported, NOT re-declared. The constant, the "what counts as active"
+ * predicate, the count and the advisory lock all live in lib/editor/capacity.ts
+ * — a LEAF module — because this file already imports lib/editor/notifications.ts
+ * and notifications needs the cap too. Declaring it here and importing it back
+ * would close a module cycle around a `const`, which is the flavour that
+ * resolves to `undefined` in exactly one bundler configuration and nowhere else.
+ * Read that file for the derivation of "active" and the TOCTOU argument.
+ */
+export {
+  EDITOR_MAX_ACTIVE_CLAIMS,
+  acquireEditorClaimLock,
+  activeClaimWhere,
+  countActiveClaims,
+  editorClaimLockKey,
+  toCapacity,
+} from "@/lib/editor/capacity";
+export type { EditorCapacity } from "@/lib/editor/capacity";
 
 /** Credit ledger reference type for an edit request. */
 export const EDIT_REQUEST_REF_TYPE = "EDIT_REQUEST";
@@ -520,9 +548,53 @@ export async function createEditRequest(
 // CLAIM — the first-to-claim race (Q12.2)
 // ═══════════════════════════════════════════════════════════════════════════
 
+/**
+ * A refusal reason the CLIENT can act on, not just render.
+ *
+ * `AT_CAPACITY` exists because a cap refusal and a lost race are different
+ * events that used to be indistinguishable: both would have been a 4xx with a
+ * sentence in it. The board disables the Accept control on the former and shows
+ * a neutral "someone got there first" on the latter, so it needs the machine
+ * form, not the prose.
+ */
+export const CLAIM_REFUSAL = {
+  /** Not a marketplace editor, or switched off. */
+  NOT_ELIGIBLE: "NOT_ELIGIBLE",
+  /** No such request, or out of this editor's scope (deliberately the same). */
+  NOT_FOUND: "NOT_FOUND",
+  /** Another editor won the compare-and-set. A NORMAL outcome in a pool. */
+  ALREADY_CLAIMED: "ALREADY_CLAIMED",
+  /** The editor is already holding EDITOR_MAX_ACTIVE_CLAIMS jobs. */
+  AT_CAPACITY: "AT_CAPACITY",
+} as const;
+
+export type ClaimRefusal = (typeof CLAIM_REFUSAL)[keyof typeof CLAIM_REFUSAL];
+
 export type ClaimEditRequestResult =
-  | { ok: true; editRequestId: string; creatorUserId: string }
-  | { ok: false; status: 403 | 404 | 409; message: string };
+  | {
+      ok: true;
+      editRequestId: string;
+      creatorUserId: string;
+      /** Including the one just claimed. Feeds the confirmation email + board. */
+      activeClaims: number;
+    }
+  | {
+      ok: false;
+      /**
+       * ⚠️ 429 IS THE CAP, AND IT IS NOT 409 ON PURPOSE. The board already
+       * treats 409 as "you lost the race — normal, try another row"; reusing it
+       * for the cap would make a hard refusal look like bad luck and would keep
+       * the Accept control enabled. 429 ("too many") is the one status whose
+       * plain meaning is "you have too many of these open", and no other branch
+       * of this function returns it.
+       */
+      status: 403 | 404 | 409 | 429;
+      reason: ClaimRefusal;
+      message: string;
+      /** Present on AT_CAPACITY so the client can say "6 of 6" without guessing. */
+      activeClaims?: number;
+      maxActiveClaims?: number;
+    };
 
 /**
  * CLAIM — atomic, and the CAS is copied verbatim from `acceptEditTask`
@@ -534,6 +606,42 @@ export type ClaimEditRequestResult =
  * claiming an out-of-scope request matches 0 rows in one statement — no separate
  * read-then-check window, and no cross-org existence leak (it 404s, exactly as
  * `acceptEditTask` does).
+ *
+ * ═══ THE 6-JOB CAP, AND WHY THE CAS ALONE CANNOT ENFORCE IT ════════════════
+ * Owner, 2026-08-08: *"editors cant have more than 6 jobs active in their
+ * queue."*
+ *
+ * The existing CAS makes it impossible for TWO EDITORS to claim ONE REQUEST. It
+ * says nothing about ONE EDITOR claiming TWO REQUESTS at the same instant, and
+ * that is exactly the shape a cap has to survive: two tabs, two rows, both
+ * count 5, both pass, the editor ends at 7. Row-level locking does not help —
+ * the two statements touch DIFFERENT rows and never conflict, and under
+ * Postgres's default READ COMMITTED each `count` sees a snapshot taken before
+ * the other transaction committed.
+ *
+ * So the count is taken UNDER A TRANSACTION-SCOPED ADVISORY LOCK KEYED ON THE
+ * EDITOR (`pg_advisory_xact_lock`), acquired as the FIRST statement in the
+ * transaction. Concurrent claims by the SAME editor serialise behind it and the
+ * second one re-reads a count that already includes the first; claims by
+ * DIFFERENT editors hash to different keys and never block each other, so the
+ * marketplace's whole point — a fast, contended, first-to-claim pool — is
+ * untouched. The lock releases at COMMIT/ROLLBACK, so a failed claim cannot
+ * strand it. This is the same idiom lib/ultra/schedule-context.ts uses to stop
+ * two dispatches picking one grid slot and lib/campaign-archive.ts uses to stop
+ * two activations over-restoring one headroom.
+ *
+ * ⚠️ THE LOCK IS BEST-EFFORT ONLY IN THE SENSE THAT A CLIENT WITHOUT
+ * `$executeRaw` SKIPS IT (the lighter unit mocks), matching the in-repo
+ * precedent. On real Postgres it is the primary and only guard — there is no
+ * unique-index backstop available for "at most N rows", so do NOT delete the
+ * lock on the theory that the count is enough. `lib/editor/__tests__/claim-cap.test.ts`
+ * asserts the lock is taken, with the editor-scoped key, BEFORE the count.
+ *
+ * ═══ THE CAP IS CHECKED BEFORE THE CAS, NOT AFTER ══════════════════════════
+ * Checking after would mean claiming the row and then rolling back — which
+ * works, but burns a CAS the losing editor of a genuine race would otherwise
+ * have won, and turns a refusal into a phantom claim visible to any concurrent
+ * reader mid-transaction. Refuse first; touch nothing.
  */
 export async function claimEditRequest(
   editRequestId: string,
@@ -549,6 +657,7 @@ export async function claimEditRequest(
     return {
       ok: false,
       status: 403,
+      reason: CLAIM_REFUSAL.NOT_ELIGIBLE,
       message:
         "Your editor account is not active in the Ripple editing marketplace.",
     };
@@ -556,6 +665,31 @@ export async function claimEditRequest(
 
   const now = new Date();
   const result = await prisma.$transaction<ClaimEditRequestResult>(async (tx) => {
+    // ── 1. SERIALISE THIS EDITOR'S CONCURRENT CLAIMS. FIRST STATEMENT. ────
+    // Everything after this point — the count AND the CAS — happens with every
+    // other in-flight claim by the SAME editor queued behind us. A different
+    // editor hashes to a different key and is not delayed at all. Released
+    // automatically at COMMIT/ROLLBACK.
+    await acquireEditorClaimLock(tx, editorUserId);
+
+    // ── 2. THE CAP, READ INSIDE THE LOCK. ────────────────────────────────
+    // Because the lock is held, this count already includes any claim a
+    // concurrent request by this editor committed — which is the whole reason
+    // the lock exists. Outside it, two tabs both read 5 and the editor ends
+    // at 7.
+    const activeClaims = await countActiveClaims(editorUserId, tx);
+    if (activeClaims >= EDITOR_MAX_ACTIVE_CLAIMS) {
+      return {
+        ok: false,
+        status: 429,
+        reason: CLAIM_REFUSAL.AT_CAPACITY,
+        message: `You're already working on ${activeClaims} jobs. Deliver one before claiming another — the limit is ${EDITOR_MAX_ACTIVE_CLAIMS}.`,
+        activeClaims,
+        maxActiveClaims: EDITOR_MAX_ACTIVE_CLAIMS,
+      };
+    }
+
+    // ── 3. THE RACE, UNCHANGED. ──────────────────────────────────────────
     const claim = await tx.editRequest.updateMany({
       where: {
         id: editRequestId,
@@ -605,17 +739,38 @@ export async function claimEditRequest(
         ? {
             ok: false,
             status: 409,
+            reason: CLAIM_REFUSAL.ALREADY_CLAIMED,
             message: "Another editor already claimed this request.",
           }
-        : { ok: false, status: 404, message: "Request not found." };
+        : {
+            ok: false,
+            status: 404,
+            reason: CLAIM_REFUSAL.NOT_FOUND,
+            message: "Request not found.",
+          };
     }
 
     const row = await tx.editRequest.findUnique({
       where: { id: editRequestId },
       select: { creatorUserId: true },
     });
-    if (!row) return { ok: false, status: 404, message: "Request not found." };
-    return { ok: true, editRequestId, creatorUserId: row.creatorUserId };
+    if (!row) {
+      return {
+        ok: false,
+        status: 404,
+        reason: CLAIM_REFUSAL.NOT_FOUND,
+        message: "Request not found.",
+      };
+    }
+    return {
+      ok: true,
+      editRequestId,
+      creatorUserId: row.creatorUserId,
+      // +1 for the one we just took. Counted arithmetically rather than
+      // re-queried: we hold the lock, so no other claim by this editor can have
+      // landed in between, and a second COUNT(*) on the claim path is pure cost.
+      activeClaims: activeClaims + 1,
+    };
   });
 
   // Q12.4 — CLAIM CONFIRMATION to the winner, after the CAS has committed.
@@ -623,9 +778,14 @@ export async function claimEditRequest(
   // took the `claim.count === 0` branch above and never reaches here, so the
   // confirmation can never tell two editors the same job is theirs.
   if (result.ok) {
-    await notifyEditorClaimConfirmed(editRequestId, editorUserId).catch(
-      () => undefined,
-    );
+    await notifyEditorClaimConfirmed(editRequestId, editorUserId, {
+      activeClaims: result.activeClaims,
+    }).catch(() => undefined);
+    // Owner, 2026-08-08: "implement notifications for each step". The CREATOR
+    // heard nothing between paying for a request and its delivery — up to 24h
+    // of claim window plus 72h of editing with no signal at all. Best-effort
+    // and outside the transaction, exactly like every other notification here.
+    await notifyCreatorRequestClaimed(editRequestId).catch(() => undefined);
   }
   return result;
 }
@@ -859,8 +1019,10 @@ export async function refundEditRequestCredits(
  */
 export {
   notifyCreatorRequestCancelled,
+  notifyCreatorRequestClaimed,
   notifyCreatorRequestDelivered,
   notifyEditorClaimConfirmed,
+  notifyEditorClaimReturned,
   notifyEditorsRequestAvailable,
 } from "@/lib/editor/notifications";
 

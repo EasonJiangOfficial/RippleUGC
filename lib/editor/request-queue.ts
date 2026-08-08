@@ -49,6 +49,11 @@ import {
   editRequestScopeWhere,
   resolveEditorScope,
 } from "@/lib/editor/scope";
+import {
+  countActiveClaims,
+  toCapacity,
+  type EditorCapacity,
+} from "@/lib/editor/capacity";
 import { EDIT_REQUEST_STATUS } from "@/lib/editor/requests";
 
 /** Cap each bucket, matching pool-queue's MAX_ROWS. */
@@ -90,6 +95,30 @@ export interface EditorRequestRow {
   /** How many times this request has been abandoned and re-offered (Q14). */
   reclaimCount: number;
   createdAt: Date;
+  /**
+   * ═══ WHEN THE CREATOR HAS THIS SCHEDULED TO GO LIVE ══════════════════════
+   * Owner, 2026-08-08: *"for jobs editors should be able to see when the creator
+   * has it scheduled and it should tell them how much time they have to edit
+   * it."*
+   *
+   * Joined from `EditRequest.scheduledPostId → ScheduledPost.scheduledAt`. NO
+   * schema change was needed — a sibling lane added that column so the
+   * composer's Plan path could link a request to the planner row it was raised
+   * from, which puts the creator's intended publish instant exactly one join
+   * away.
+   *
+   * ⚠️ `null` IS THE COMMON CASE AND MEANS "NOT SCHEDULED", NEVER "unknown" or
+   * "now". Every request raised from the old standalone /editing board has no
+   * planner row at all (Q12.6 mints one LATER, from the delivered video), and
+   * `onDelete: SetNull` clears the link if the creator deletes the post. Both
+   * are ordinary states, and the board is required to render them as such rather
+   * than as an absent or wrong clock.
+   *
+   * A UTC instant on the wire. The board renders it in the VIEWER's zone (an
+   * editor is routinely not in the creator's), and the emails render it as
+   * explicit UTC because an email has no client-side `Intl`.
+   */
+  scheduledAt: Date | null;
 }
 
 export interface EditorRequestQueue {
@@ -99,6 +128,20 @@ export interface EditorRequestQueue {
   lapsed: EditorRequestRow[];
   /** Surfaced so the UI can explain an empty queue truthfully. */
   scope: { globalScope: boolean; active: boolean; actingBrandId: string | null };
+  /**
+   * ═══ THE 6-JOB CAP, COUNTED BY THE SERVER ════════════════════════════════
+   * Owner, 2026-08-08: *"editors cant have more than 6 jobs active in their
+   * queue."*
+   *
+   * ⚠️ THIS IS NOT `claimed.length`, AND THE DIFFERENCE IS THE WHOLE POINT.
+   * `claimed` is SCOPE-FILTERED and capped at `MAX_REQUEST_ROWS`; the cap counts
+   * every CLAIMED row with this editor's id on it, scope or no scope, because a
+   * job claimed before an admin changed their scope still occupies their time
+   * (see lib/editor/capacity.ts). The client-side tally is therefore the MORE
+   * PERMISSIVE of the two, and this repo has already been bitten by a client
+   * control being more permissive than its server. The board reads THIS.
+   */
+  capacity: EditorCapacity;
 }
 
 const SELECT = {
@@ -125,6 +168,11 @@ const SELECT = {
   reclaimCount: true,
   createdAt: true,
   creator: { select: { name: true } },
+  // The creator's intended publish instant, one join away via the planner link.
+  // A nested `select` (not `include`) so the field whitelist discipline this
+  // module's docblock describes still holds across the relation: an editor gets
+  // the scheduled time and nothing else about the creator's post.
+  scheduledPost: { select: { scheduledAt: true } },
   _count: { select: { assets: true } },
 } as const;
 
@@ -152,6 +200,7 @@ type Row = {
   reclaimCount: number;
   createdAt: Date;
   creator?: { name: string | null } | null;
+  scheduledPost?: { scheduledAt: Date | null } | null;
   _count?: { assets: number } | null;
 };
 
@@ -181,6 +230,10 @@ function toRow(r: Row, viewerUserId: string): EditorRequestRow {
     mine: r.editorUserId === viewerUserId,
     reclaimCount: r.reclaimCount,
     createdAt: r.createdAt,
+    // `?? null` collapses "no planner row" and "planner row with no time" into
+    // the one state the board knows how to render. Both genuinely mean "the
+    // creator has not committed to a publish instant for this".
+    scheduledAt: r.scheduledPost?.scheduledAt ?? null,
   };
 }
 
@@ -199,12 +252,28 @@ export async function getEditorRequestQueue(
 
   // Reaches nothing ⇒ EMPTY, never an unfiltered read.
   if (!scopeWhere) {
-    return { available: [], claimed: [], delivered: [], lapsed: [], scope: meta };
+    // ⚠️ THE CAPACITY IS STILL COUNTED FOR AN OUT-OF-SCOPE EDITOR, not faked to
+    // zero. An admin who revokes a seat does NOT release that editor's claims
+    // (lib/editor/provisioning.ts leaves them to the Q14 sweep on purpose), so
+    // "you reach nothing" and "you hold nothing" are different facts and
+    // reporting 0 here would be a lie the board would then render.
+    return {
+      available: [],
+      claimed: [],
+      delivered: [],
+      lapsed: [],
+      scope: meta,
+      capacity: toCapacity(await countActiveClaims(editorUserId)),
+    };
   }
 
   const lapsedSince = new Date(now.getTime() - LAPSED_WINDOW_MS);
 
-  const [available, claimed, delivered, lapsed] = await Promise.all([
+  const [activeClaims, available, claimed, delivered, lapsed] = await Promise.all([
+    // The SERVER's count, on the same predicate the claim gate enforces
+    // against. Deliberately NOT derived from the `claimed` bucket below — see
+    // `EditorRequestQueue.capacity`.
+    countActiveClaims(editorUserId),
     prisma.editRequest.findMany({
       where: { status: EDIT_REQUEST_STATUS.AVAILABLE, ...scopeWhere },
       select: SELECT,
@@ -253,6 +322,7 @@ export async function getEditorRequestQueue(
     delivered: (delivered as unknown as Row[]).map((r) => toRow(r, editorUserId)),
     lapsed: (lapsed as unknown as Row[]).map((r) => toRow(r, editorUserId)),
     scope: meta,
+    capacity: toCapacity(activeClaims),
   };
 }
 

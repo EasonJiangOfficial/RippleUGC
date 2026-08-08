@@ -59,6 +59,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  CalendarClock,
   CheckCircle2,
   Clock,
   Download,
@@ -94,6 +95,18 @@ import { cn } from "@/lib/utils";
 const TAG =
   "inline-flex max-w-full items-center gap-1.5 rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase";
 
+/**
+ * The cap used ONLY when the server did not send one.
+ *
+ * ⚠️ NOT a second source of truth for the number 6 — it is deliberately used to
+ * build a FULL, at-capacity fallback (`activeClaims === maxActiveClaims`), so
+ * the value it holds changes nothing about what the board allows. Every real
+ * render uses `queue.capacity`, which lib/editor/capacity.ts computed. Keeping
+ * the component free of a live literal is what stops the client control drifting
+ * more permissive than the server gate.
+ */
+const DEFAULT_MAX_ACTIVE_CLAIMS = 6;
+
 // ═══════════════════════════════════════════════════════════════════════════
 // WIRE TYPES — the JSON shape GET /api/editor/requests returns
 // ═══════════════════════════════════════════════════════════════════════════
@@ -122,6 +135,35 @@ export interface EditorRequestDto {
   mine: boolean;
   reclaimCount: number;
   createdAt: string;
+  /**
+   * When the CREATOR has this planned to go live (owner, 2026-08-08: *"for jobs
+   * editors should be able to see when the creator has it scheduled"*).
+   *
+   * A UTC instant, or `null`. ⚠️ `null` is the COMMON case and means "the
+   * creator has not scheduled this", never "unknown" and never "now": a request
+   * raised from the old standalone board has no planner row at all, and the
+   * link is cleared if the post is deleted. It is rendered as its own sentence,
+   * not as a missing or defaulted clock.
+   */
+  scheduledAt: string | null;
+}
+
+/**
+ * ═══ THE 6-JOB CAP, AS THE SERVER COUNTS IT ════════════════════════════════
+ * Owner, 2026-08-08: *"editors cant have more than 6 jobs active in their
+ * queue."*
+ *
+ * ⚠️ THIS IS NOT `claimed.length` AND MUST NEVER BE REPLACED BY IT. The
+ * `claimed` bucket is scope-filtered and page-capped; the cap counts every
+ * CLAIMED row with this editor's id on it (lib/editor/capacity.ts). The local
+ * tally is therefore the MORE PERMISSIVE of the two, and a client control that
+ * is more permissive than its server is a bug this repo has already shipped
+ * once.
+ */
+export interface EditorCapacityDto {
+  activeClaims: number;
+  maxActiveClaims: number;
+  atCapacity: boolean;
 }
 
 export interface EditorScopeDto {
@@ -136,9 +178,24 @@ export interface EditorMarketplaceQueueDto {
   delivered: EditorRequestDto[];
   lapsed: EditorRequestDto[];
   scope: EditorScopeDto;
+  capacity: EditorCapacityDto;
 }
 
-export type ActionResult = { ok: boolean; status?: number; error?: string };
+export type ActionResult = {
+  ok: boolean;
+  status?: number;
+  error?: string;
+  /**
+   * The SERVER's machine-readable refusal (`lib/editor/requests.ts`
+   * CLAIM_REFUSAL). Parsing the prose to tell a cap refusal from a lost race is
+   * how a UI silently stops matching its server, so the reason is carried
+   * through unchanged.
+   */
+  reason?: string;
+  /** Present on an AT_CAPACITY refusal, and on a successful claim. */
+  activeClaims?: number;
+  maxActiveClaims?: number;
+};
 
 /**
  * One downloadable ingredient, as `GET /api/editor/requests/[id]/assets`
@@ -254,6 +311,98 @@ const FALLBACK_LAPSE = {
   note: () => "This request was cancelled.",
 };
 
+// ═══════════════════════════════════════════════════════════════════════════
+// THE TWO CLOCKS — "how much time do I have to edit it?"
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * ═══ WHICH DEADLINE ACTUALLY BINDS ═════════════════════════════════════════
+ * Owner, 2026-08-08: *"it should tell them how much time they have to edit
+ * it."* There are up to TWO answers and they can disagree, so this picks the
+ * one that binds — the EARLIER — and names it.
+ *
+ *   SLA        `deliveryDeadlineAt` = claim time + 72h. Miss it and the Q14
+ *              sweep takes the job back (lib/editor/request-sweep.ts). Only
+ *              exists once the job is CLAIMED.
+ *   SCHEDULED  `scheduledAt` = when the creator wants the post live. Exists
+ *              only when the request was raised from a planner row.
+ *
+ * ⚠️ MISSING `scheduledAt` IS NOT THE SAME KIND OF EVENT AS MISSING THE SLA,
+ * AND THE COPY IS REQUIRED TO SAY SO. A sibling lane's edit gates HOLD a post
+ * whose edit has not landed rather than publishing it late, and the creator is
+ * then asked to pick a new time. So a late-but-delivered edit costs the creator
+ * a reschedule, not the video — telling an editor the work is "lost" at
+ * `scheduledAt` would be false, and would make them abandon a job still worth
+ * finishing. Hence "the creator wants this live by X", never "expires X".
+ *
+ * ⚠️ AND THE SLA IS NOT CLAMPED TO `scheduledAt`. That was considered and
+ * REJECTED: clamping would make the sweep yank a job whose post time is two
+ * hours out, burn its one reclaim on a window nobody can fill, and cancel +
+ * refund a request the creator could still have used after a reschedule. The
+ * divergence is surfaced, not legislated away. See the report.
+ *
+ * PURE — `now` is a parameter, so a screenshot and a test are deterministic.
+ */
+export type BindingClock = "SLA" | "SCHEDULED" | null;
+
+export interface DeadlineView {
+  /** The earlier live clock, as an ISO string. `null` when neither exists. */
+  bindingIso: string | null;
+  binding: BindingClock;
+  /** ms until the binding clock. Negative ⇒ past. `null` when none. */
+  remainingMs: number | null;
+  /** TRUE ⇒ the two clocks exist and the creator's is the tighter one. */
+  scheduleIsTighter: boolean;
+}
+
+export function deriveDeadlines(
+  request: Pick<EditorRequestDto, "deliveryDeadlineAt" | "scheduledAt">,
+  now: Date,
+): DeadlineView {
+  const sla = toTime(request.deliveryDeadlineAt);
+  const sched = toTime(request.scheduledAt);
+
+  if (sla === null && sched === null) {
+    return {
+      bindingIso: null,
+      binding: null,
+      remainingMs: null,
+      scheduleIsTighter: false,
+    };
+  }
+  // Only one clock exists — it binds by default.
+  if (sla === null) {
+    return {
+      bindingIso: request.scheduledAt,
+      binding: "SCHEDULED",
+      remainingMs: sched! - now.getTime(),
+      scheduleIsTighter: false,
+    };
+  }
+  if (sched === null) {
+    return {
+      bindingIso: request.deliveryDeadlineAt,
+      binding: "SLA",
+      remainingMs: sla - now.getTime(),
+      scheduleIsTighter: false,
+    };
+  }
+  // Both exist. The EARLIER one binds.
+  const scheduleIsTighter = sched < sla;
+  return {
+    bindingIso: scheduleIsTighter ? request.scheduledAt : request.deliveryDeadlineAt,
+    binding: scheduleIsTighter ? "SCHEDULED" : "SLA",
+    remainingMs: (scheduleIsTighter ? sched : sla) - now.getTime(),
+    scheduleIsTighter,
+  };
+}
+
+function toTime(iso: string | null): number | null {
+  if (!iso) return null;
+  const t = new Date(iso).getTime();
+  return Number.isNaN(t) ? null : t;
+}
+
 export function EditorMarketplaceBoard({
   queue,
   loading = false,
@@ -266,28 +415,56 @@ export function EditorMarketplaceBoard({
 }: EditorMarketplaceBoardProps) {
   const clock = now ?? new Date();
   const [rowState, setRowState] = useState<
-    Record<string, { busy?: boolean; error?: string; lost?: boolean; done?: boolean }>
+    Record<
+      string,
+      { busy?: boolean; error?: string; lost?: boolean; done?: boolean; capped?: boolean }
+    >
   >({});
 
   const setRow = useCallback(
-    (id: string, patch: Partial<{ busy: boolean; error: string; lost: boolean; done: boolean }>) =>
-      setRowState((s) => ({ ...s, [id]: { ...s[id], ...patch } })),
+    (
+      id: string,
+      patch: Partial<{
+        busy: boolean;
+        error: string;
+        lost: boolean;
+        done: boolean;
+        capped: boolean;
+      }>,
+    ) => setRowState((s) => ({ ...s, [id]: { ...s[id], ...patch } })),
     [],
   );
 
   const claim = useCallback(
     async (id: string) => {
       if (!onClaim) return;
-      setRow(id, { busy: true, error: undefined, lost: false });
+      setRow(id, { busy: true, error: undefined, lost: false, capped: false });
       try {
         const res = await onClaim(id);
         if (res.ok) {
           onRefresh?.();
           return;
         }
-        // 409 is the RACE, not a fault. It gets its own neutral treatment.
-        if (res.status === 409) setRow(id, { lost: true });
-        else setRow(id, { error: res.error ?? "Could not claim this job." });
+        // ⚠️ THREE OUTCOMES, THREE TREATMENTS. The cap and the race used to be
+        // indistinguishable to this switch, and rendering a hard limit as
+        // "someone got there first" would be a lie the editor acts on (they'd
+        // try the next row, and the next).
+        //
+        // 429 = the CAP. Keyed on the server's machine-readable `reason` where
+        // it is present, falling back to the status — the status alone is the
+        // contract, the reason is the belt.
+        if (res.status === 429 || res.reason === "AT_CAPACITY") {
+          setRow(id, { capped: true });
+          // Refresh so the capacity strip and every Accept control catch up
+          // with the count the server just enforced against — the local view
+          // was evidently stale, which is how we got here.
+          onRefresh?.();
+        } else if (res.status === 409) {
+          // The RACE, not a fault.
+          setRow(id, { lost: true });
+        } else {
+          setRow(id, { error: res.error ?? "Could not claim this job." });
+        }
       } finally {
         setRow(id, { busy: false });
       }
@@ -326,6 +503,15 @@ export function EditorMarketplaceBoard({
   }
 
   const scope = queue?.scope;
+  // ⚠️ THE SERVER'S NUMBER, NOT `claimed.length`. The fallback is a FULL queue,
+  // not an empty one: a payload with no `capacity` (an old cached response, a
+  // partial failure) must fail CLOSED — refusing a claim the server would have
+  // allowed is recoverable by pressing refresh; allowing a seventh job is not.
+  const capacity: EditorCapacityDto = queue?.capacity ?? {
+    activeClaims: DEFAULT_MAX_ACTIVE_CLAIMS,
+    maxActiveClaims: DEFAULT_MAX_ACTIVE_CLAIMS,
+    atCapacity: true,
+  };
   const available = queue?.available ?? [];
   const claimed = queue?.claimed ?? [];
   const delivered = queue?.delivered ?? [];
@@ -360,6 +546,8 @@ export function EditorMarketplaceBoard({
         <InactiveScopeCard />
       ) : (
         <>
+          <CapacityStrip capacity={capacity} />
+
           {/* The pool's empty state is this page's ONE poster moment (the
               near-black display surface). "You have not claimed anything" is
               deliberately NOT one — it is a normal working status for an editor
@@ -384,7 +572,13 @@ export function EditorMarketplaceBoard({
                 now={clock}
                 state={rowState[r.id] ?? {}}
                 onClaim={() => claim(r.id)}
+                // TWO independent conditions, and they are NOT the same thing:
+                // `onClaim` is "this surface can claim at all" (the harness
+                // renders without it), `atCapacity` is "you personally may not
+                // right now". Collapsing them would lose the reason.
                 claimable={Boolean(onClaim)}
+                atCapacity={capacity.atCapacity}
+                capacity={capacity}
               />
             ))}
           </Section>
@@ -477,6 +671,53 @@ function ScopeBadge({ scope }: { scope: EditorScopeDto }) {
         </>
       )}
     </span>
+  );
+}
+
+/**
+ * ═══ THE CAP, MADE VISIBLE BEFORE IT IS HIT ════════════════════════════════
+ * Owner, 2026-08-08: *"editors cant have more than 6 jobs active in their
+ * queue."*
+ *
+ * A limit an editor only discovers by being refused is a limit that reads as a
+ * bug. This is always on screen — it is a plain "2 of 6" while there is
+ * headroom and a warn-toned statement once there is none — so the disabled
+ * Accept controls below it are already explained by the time they are noticed.
+ *
+ * ⚠️ EVERY NUMBER HERE COMES FROM THE SERVER. Nothing is derived from the
+ * length of the `claimed` list, which is scope-filtered and page-capped and so
+ * can legitimately be SMALLER than the count the claim gate enforces against.
+ */
+function CapacityStrip({ capacity }: { capacity: EditorCapacityDto }) {
+  const { activeClaims, maxActiveClaims, atCapacity } = capacity;
+  const remaining = Math.max(0, maxActiveClaims - activeClaims);
+  return (
+    <div
+      data-testid="editor-capacity-strip"
+      data-at-capacity={atCapacity ? "true" : "false"}
+      data-active-claims={activeClaims}
+      data-max-active-claims={maxActiveClaims}
+      className={cn(
+        "surface-card flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3",
+        atCapacity && "shadow-[inset_2px_0_0_var(--color-warning)]",
+      )}
+    >
+      <span
+        className={cn(
+          TAG,
+          "tabular-nums",
+          atCapacity ? "text-[var(--color-warning)]" : "text-themed-muted",
+        )}
+      >
+        <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        {activeClaims} of {maxActiveClaims} active jobs
+      </span>
+      <p className="min-w-0 text-body-sm text-themed-muted">
+        {atCapacity
+          ? `You're at the limit of ${maxActiveClaims} active jobs. Deliver one to free a slot — open jobs stay in the pool, but another editor can claim them first.`
+          : `You can claim ${remaining} more ${remaining === 1 ? "job" : "jobs"}. Delivered jobs don't count — once you hand a cut back, the slot is free.`}
+      </p>
+    </div>
   );
 }
 
@@ -594,6 +835,115 @@ function RequestHeading({ request }: { request: EditorRequestDto }) {
   );
 }
 
+/**
+ * ═══ "WHEN HAS THE CREATOR GOT THIS SCHEDULED?" ════════════════════════════
+ * Owner, 2026-08-08, verbatim: *"for jobs editors should be able to see when
+ * the creator has it scheduled and it should tell them how much time they have
+ * to edit it."*
+ *
+ * ⚠️ RENDERED IN THE VIEWER'S OWN TIMEZONE, NOT THE CREATOR'S AND NOT UTC. The
+ * payload is a UTC instant; `toLocaleString` with NO explicit `timeZone` uses
+ * the reader's, which is the only zone an editor can act on without doing
+ * arithmetic. The zone NAME is printed alongside it (`timeZoneName: "short"`)
+ * so a screenshot, a shared inbox, or a colleague in another country cannot
+ * silently misread a bare "2:00 PM". The EMAILS do the opposite (explicit UTC)
+ * for the opposite reason: an email has no client-side `Intl` at read time.
+ *
+ * ⚠️ NO SCHEDULED TIME IS ITS OWN SENTENCE. `scheduledAt` is null for every
+ * request raised from the old standalone board and for any whose planner row
+ * was deleted — far more often than not — and rendering that as an absent or
+ * defaulted clock would read as "unknown", which is a different and wrong
+ * claim.
+ */
+function ScheduledLine({
+  request,
+  now,
+}: {
+  request: EditorRequestDto;
+  now: Date;
+}) {
+  const sched = request.scheduledAt ? new Date(request.scheduledAt) : null;
+  const valid = sched && !Number.isNaN(sched.getTime()) ? sched : null;
+
+  if (!valid) {
+    return (
+      <p
+        data-testid="editor-scheduled-time"
+        data-scheduled="none"
+        className="inline-flex items-center gap-1.5 text-body-sm text-themed-muted"
+      >
+        <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        No scheduled post time yet — the creator hasn&apos;t picked one.
+      </p>
+    );
+  }
+
+  const untilPost = valid.getTime() - now.getTime();
+  const past = untilPost <= 0;
+  return (
+    <p
+      data-testid="editor-scheduled-time"
+      data-scheduled="set"
+      className={cn(
+        "inline-flex flex-wrap items-center gap-x-1.5 text-body-sm",
+        past ? "text-[var(--color-warning)]" : "text-themed-muted",
+      )}
+    >
+      <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      {past ? (
+        <>
+          Creator had this scheduled for{" "}
+          <span className="font-mono tabular-nums">{localInstant(valid)}</span> — that
+          time has passed, so the post is held until the edit lands and the creator
+          re-times it.
+        </>
+      ) : (
+        <>
+          Creator has this scheduled for{" "}
+          <span className="font-mono tabular-nums">{localInstant(valid)}</span>
+          <span className="text-themed-dim">
+            ({formatDuration(untilPost)} from now)
+          </span>
+        </>
+      )}
+    </p>
+  );
+}
+
+/**
+ * ═══ THE BINDING CLOCK ON A JOB YOU ALREADY HOLD ═══════════════════════════
+ * The SLA and the creator's post time can disagree, and that disagreement is
+ * the whole point of showing both: an SLA that runs past the moment the creator
+ * wanted to publish invites an editor to deliver at hour 71 work the creator
+ * can no longer use on the day they planned.
+ *
+ * So the EARLIER clock is the headline and the other is stated underneath. The
+ * copy for a passed post time is deliberately NOT "expired" — the edit gates
+ * HOLD the post rather than publishing it late, so a late delivery costs a
+ * reschedule, not the video.
+ */
+function BindingDeadline({
+  request,
+  now,
+}: {
+  request: EditorRequestDto;
+  now: Date;
+}) {
+  const view = deriveDeadlines(request, now);
+  if (!view.scheduleIsTighter) return null;
+  return (
+    <p
+      data-testid="editor-binding-deadline"
+      data-binding={view.binding ?? "NONE"}
+      className="inline-flex items-start gap-1.5 text-body-sm text-[var(--color-warning)]"
+    >
+      <Hourglass className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      The creator&apos;s post time comes first — aim for that, not the delivery
+      deadline. Land it late and the post is held rather than published late.
+    </p>
+  );
+}
+
 function ReferenceLink({ request }: { request: EditorRequestDto }) {
   const href = /^https?:\/\//i.test(request.referenceVideoId)
     ? request.referenceVideoId
@@ -640,12 +990,17 @@ function PoolRow({
   state,
   onClaim,
   claimable,
+  atCapacity,
+  capacity,
 }: {
   request: EditorRequestDto;
   now: Date;
-  state: { busy?: boolean; error?: string; lost?: boolean };
+  state: { busy?: boolean; error?: string; lost?: boolean; capped?: boolean };
   onClaim: () => void;
   claimable: boolean;
+  /** THE SERVER's verdict, never a local tally. See `CapacityStrip`. */
+  atCapacity: boolean;
+  capacity: EditorCapacityDto;
 }) {
   const remaining = msUntil(request.claimDeadlineAt, now);
   return (
@@ -656,8 +1011,20 @@ function PoolRow({
           type="button"
           size="sm"
           onClick={onClaim}
-          disabled={!claimable || state.busy || state.lost}
+          // `atCapacity` joins the disabled set rather than replacing the
+          // control, so the row still reads as claimable-later. The server
+          // refuses it anyway (429) — this only stops the editor discovering
+          // that by being told no.
+          disabled={!claimable || atCapacity || state.busy || state.lost}
           data-testid="editor-claim-button"
+          data-disabled-reason={
+            atCapacity ? "AT_CAPACITY" : state.lost ? "LOST_RACE" : undefined
+          }
+          title={
+            atCapacity
+              ? `You're at your limit of ${capacity.maxActiveClaims} active jobs.`
+              : undefined
+          }
           className="shrink-0"
         >
           {state.busy ? (
@@ -709,9 +1076,41 @@ function PoolRow({
         )}
       </div>
 
+      {/* THE CREATOR'S SCHEDULED TIME, ON AN UNCLAIMED JOB. The owner asked for
+          it here specifically so an editor can judge BEFORE committing a slot —
+          which matters much more now that slots are capped at six. */}
+      <ScheduledLine request={request} now={now} />
+
+      {atCapacity && (
+        <p
+          data-testid="editor-claim-capped"
+          className="inline-flex items-start gap-1.5 text-body-sm text-[var(--color-warning)]"
+        >
+          <Layers className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          You&apos;re holding {capacity.activeClaims} of {capacity.maxActiveClaims}{" "}
+          active jobs. Deliver one to claim this.
+        </p>
+      )}
+
       {request.notes && (
         <p className="surface-secondary line-clamp-3 whitespace-pre-wrap px-3 py-2 text-body-sm text-themed-muted">
           {request.notes}
+        </p>
+      )}
+
+      {/* THE CAP REFUSAL, RENDERED AS ITSELF. A 429 from the server is NOT the
+          409 race below: one says "not right now, and here is why", the other
+          says "bad luck, try the next row". Showing either in the red error
+          tone used for real failures would teach editors the product is broken
+          when it is working exactly as specified. */}
+      {state.capped && (
+        <p
+          data-testid="editor-claim-refused-cap"
+          className="inline-flex items-start gap-1.5 text-body-sm text-[var(--color-warning)]"
+        >
+          <Layers className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          You&apos;re at your limit of {capacity.maxActiveClaims} active jobs — this
+          one is still in the pool for whenever you have a free slot.
         </p>
       )}
 
@@ -779,6 +1178,13 @@ function ClaimedRow({
       </div>
 
       <ReferenceLink request={request} />
+
+      {/* Both clocks, on a job the editor now owns. `ScheduledLine` is the
+          creator's plan; `BindingDeadline` fires only when that plan is TIGHTER
+          than the SLA badge above, which is the case the editor would otherwise
+          have to work out from two timestamps. */}
+      <ScheduledLine request={request} now={now} />
+      <BindingDeadline request={request} now={now} />
 
       {/* THE JOB IS TAKEN, SO THE MATERIAL IS AVAILABLE. This sits ABOVE the
           deliver form on purpose: you download the source, then you upload the
@@ -1157,6 +1563,30 @@ export function formatDuration(ms: number): string {
   if (hours >= 24) return `${Math.floor(hours / 24)}d ${hours % 24}h`;
   if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
   return `${minutes}m`;
+}
+
+/**
+ * An absolute instant in the VIEWER's zone, with the zone named.
+ *
+ * `timeZoneName: "short"` is not decoration — without it, "Aug 9, 2:00 PM" is
+ * only unambiguous to someone who already knows which zone rendered it, which
+ * is exactly the wrong assumption for a marketplace whose editors and creators
+ * are in different countries by design.
+ */
+function localInstant(d: Date): string {
+  try {
+    return d.toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      timeZoneName: "short",
+    });
+  } catch {
+    // A runtime without full ICU still has to render something readable rather
+    // than throw inside a list item.
+    return d.toISOString().replace("T", " ").slice(0, 16) + " UTC";
+  }
 }
 
 function shortDate(iso: string): string {

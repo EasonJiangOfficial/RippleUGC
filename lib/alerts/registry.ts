@@ -68,6 +68,10 @@ export const ALERT_SOURCES = {
   CRON_CAMPAIGN_PACE_ALERTS: "cron/campaign-pace-alerts",
   CRON_CREATOR_PERFORMANCE_EMAILS: "cron/creator-performance-emails",
   CRON_POST_MILESTONE_EMAILS: "cron/post-milestone-emails",
+  // Editing-marketplace "new jobs waiting" digest (worker/editor-job-digest.ts,
+  // every 4h). The BATCHED half of the Q12.4 editor fan-out — see that module
+  // for why the per-request email deliberately does not exist.
+  CRON_EDITOR_JOB_DIGEST: "cron/editor-job-digest",
   CRON_AUTO_PAY_CYCLES: "cron/auto-pay-cycles",
   CRON_PAYDAY_VIEW_REFRESH: "cron/payday-view-refresh",
   CRON_SAPIENT_POLL_SWEEP: "cron/sapient-poll-sweep",

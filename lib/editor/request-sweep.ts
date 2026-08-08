@@ -51,6 +51,7 @@ import {
 import {
   notifyCreatorRequestCancelled,
   notifyCreatorRequestReturnedToPool,
+  notifyEditorClaimReturned,
   notifyEditorsRequestAvailable,
 } from "@/lib/editor/notifications";
 
@@ -182,6 +183,11 @@ async function sweepAbandonedClaims(
       caption: true,
       reclaimCount: true,
       editorUserId: true,
+      // The deadline we are about to spend. It is the ONLY value that makes the
+      // editor-facing "your claim expired" message unique per claim-and-lose
+      // cycle — the same editor can claim, lose, re-claim and lose the same
+      // request, and both events must be delivered rather than deduped into one.
+      deliveryDeadlineAt: true,
     },
     orderBy: { deliveryDeadlineAt: "asc" },
     take: EDIT_REQUEST_SWEEP_BATCH,
@@ -237,6 +243,24 @@ async function sweepAbandonedClaims(
         await notifyCreatorRequestReturnedToPool(row.id, row.creatorUserId).catch(
           () => {},
         );
+        // ⚠️ AND THE EDITOR WHOSE JOB IT WAS. Until this, the sweep told the
+        // creator and re-offered the work to the whole pool, and the person who
+        // actually lost the claim was told NOTHING — the row simply vanished
+        // from "Your active jobs" between two page loads. With the 6-job cap in
+        // force that silence is worse still: losing a claim CHANGES their
+        // capacity, and an unexplained slot opening is what makes a limit feel
+        // arbitrary. Best-effort like every notify in this sweep.
+        if (row.editorUserId) {
+          await notifyEditorClaimReturned(
+            row.id,
+            row.editorUserId,
+            row.title || row.caption || "an edit request",
+            {
+              cancelled: false,
+              reclaimStamp: row.deliveryDeadlineAt?.getTime() ?? 0,
+            },
+          ).catch(() => {});
+        }
         continue;
       }
 
@@ -271,6 +295,19 @@ async function sweepAbandonedClaims(
         credits,
         EDIT_REQUEST_CANCEL_REASON.DELIVERY_TIMEOUT,
       ).catch(() => undefined);
+      // The editor half of the SAME event, with the `cancelled` copy: this one
+      // is not coming back, so "you can claim it again" would be false.
+      if (row.editorUserId) {
+        await notifyEditorClaimReturned(
+          row.id,
+          row.editorUserId,
+          row.title || row.caption || "an edit request",
+          {
+            cancelled: true,
+            reclaimStamp: row.deliveryDeadlineAt?.getTime() ?? 0,
+          },
+        ).catch(() => {});
+      }
     } catch {
       failed += 1;
     }

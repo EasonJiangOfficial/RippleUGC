@@ -6580,6 +6580,29 @@ model EditorProfile {
   /// deleted so `grantedByUserId` provenance survives a revocation.
   active Boolean @default(true)
 
+  /// ─── THE EDITOR'S OPT-OUT FOR THE "NEW JOBS WAITING" DIGEST ─────────────
+  /// Owner, 2026-08-08: "also make sure editors get email notifications too."
+  ///
+  /// ⚠️ IT LIVES HERE, NOT ON `User`, AND THAT IS THE POINT. The digest fan-out
+  /// (worker/editor-job-digest.ts) already reads this table to resolve the
+  /// recipient set (`editorsInScopeForRequest`), so the preference is fetched by
+  /// the SAME query at ZERO extra cost. A `User.emailOn*` column would have
+  /// meant a second per-recipient read on a fan-out whose whole design is about
+  /// not doing per-recipient work.
+  ///
+  /// It also scopes correctly: marketplace participation is an admin grant, so
+  /// "do I want emails about marketplace jobs" is a property of the EDITOR ROLE,
+  /// not of the person's account. Revoking and re-granting a seat should not
+  /// silently resurrect a preference the person set on their creator account.
+  ///
+  /// DEFAULTS TRUE, matching every `User.emailOn*` column: the owner asked for
+  /// editors to BE emailed, so opting out has to be a deliberate act. It gates
+  /// ONLY the periodic "N new jobs" digest — never the 1:1 transactional
+  /// messages (your claim is confirmed, your claim was returned), which are
+  /// about work the editor already holds and which they cannot be opted out of
+  /// any more than a creator can opt out of "your edit is ready".
+  emailOnNewJobs Boolean @default(true)
+
   /// The ADMIN who granted marketplace editor status. Null only for rows created
   /// by the migration backfill of pre-existing editor seats. SetNull so deleting
   /// an admin account never cascades away a working editor.
