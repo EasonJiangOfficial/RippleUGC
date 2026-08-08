@@ -52,13 +52,19 @@ export const PLATFORM_COLORS: Record<DashboardPlatform, string> = {
   FACEBOOK: "var(--chart-facebook)",
 } as const;
 
-/** Human labels for the platform discriminator. */
-export const PLATFORM_LABELS: Record<DashboardPlatform, string> = {
-  INSTAGRAM: "Instagram",
-  TIKTOK: "TikTok",
-  YOUTUBE: "YouTube",
-  FACEBOOK: "Facebook",
-} as const;
+/**
+ * Human labels for the platform discriminator — RE-EXPORTED, not defined here.
+ *
+ * The map itself moved to the pure `@/lib/community/platform-labels` module so
+ * that NON-chart surfaces (the creator-facing member view's own stats card)
+ * can name a platform without importing this "use client" recharts bundle and
+ * undoing their deliberate `dynamic(..., { ssr: false })` split. Every existing
+ * `import { PLATFORM_LABELS } from "./chart-kit"` keeps working unchanged.
+ *
+ * Same arrangement, same reason, as `fmtCompact` just below. SERVER components
+ * must import from the pure module directly.
+ */
+export { PLATFORM_LABELS } from "@/lib/community/platform-labels";
 
 /** Stable platform render order (legends, stacks, donuts). */
 export const PLATFORM_ORDER: readonly DashboardPlatform[] = [
