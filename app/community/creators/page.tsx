@@ -4,12 +4,19 @@
  * Community LEADER creator-list ROSTER.
  *
  * Deliberately convergent with app/brand/creators/page.tsx: the same page
- * chrome, the same summary bar, the same invite surface
- * (components/org/OrgInviteCreatorsCard), the same Roster|Tracker toggle, the
+ * chrome, the SAME hero KPI band (components/org/OrgCreatorsKpiRow), the same
+ * invite surface (components/org/OrgInviteCreatorsCard), the SAME section
+ * header and Roster|Tracker toggle (components/org/CreatorsSectionHeader), the
  * same silent post-removal reconcile, the same Retry card, the same
  * empty-state CTA — and, since the two roster payloads were converged
  * (lib/org/roster-row.ts), the SAME roster component
- * (components/org/OrgCreatorsRoster).
+ * (components/org/OrgCreatorsRoster) — all in the SAME ORDER.
+ *
+ * This page used to open H1 → invite card: no KPI band above the fold (its
+ * three tiles sat BELOW the invite surface) and no section heading over the
+ * roster at all, while /brand/creators opened H1 → four tiles → invite →
+ * "Creator performance". Both bands are shared components now, so the reading
+ * order cannot drift again.
  *
  * MONEY-FREE (CR-8): this page never passes the roster's `showEarnings` flag,
  * which is the single sanctioned difference between the two sides. No
@@ -22,20 +29,19 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Users, Eye, Video, RefreshCw } from "lucide-react";
+import { Users, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { StatCard } from "@/components/ui/StatCard";
 import { useToast } from "@/lib/toast-context";
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import { RemoveCreatorDialog } from "@/components/brand/RemoveCreatorDialog";
 import { OrgInviteCreatorsCard } from "@/components/org/OrgInviteCreatorsCard";
 import { OrgCreatorsRoster } from "@/components/org/OrgCreatorsRoster";
-import { fmtCompact } from "@/components/leaderboard/format";
+import { OrgCreatorsKpiRow } from "@/components/org/OrgCreatorsKpiRow";
 import type { MemberStatusOption } from "@/components/org/MemberStatusPicker";
 import { CreatorTracker } from "@/components/org/CreatorTracker";
-import { CreatorsViewToggle } from "@/components/org/CreatorsViewToggle";
+import { CreatorsSectionHeader } from "@/components/org/CreatorsSectionHeader";
 import type { TrackerPhasePayload } from "@/lib/org/tracker";
 import type { OrgRosterCreator } from "@/lib/org/roster-row";
 
@@ -246,23 +252,6 @@ export default function CommunityCreatorsPage() {
     }
   }, [pendingRemove, removingId, creators, toast, load]);
 
-  // Summary bar — Total Earnings intentionally DROPPED (CR-8). Money-free.
-  // Same tiles, same order, same primitive as /brand/creators; that page has a
-  // fourth (money) tile and this one deliberately does not.
-  const stats = [
-    { label: "Creators", value: String(creators.length), icon: Users },
-    {
-      label: "Total Videos",
-      value: fmtCompact(creators.reduce((s, c) => s + c.videoCount, 0)),
-      icon: Video,
-    },
-    {
-      label: "Total Views",
-      value: fmtCompact(creators.reduce((s, c) => s + c.totalViews, 0)),
-      icon: Eye,
-    },
-  ];
-
   return (
     <div className="space-y-12">
       <PageHeader
@@ -270,10 +259,25 @@ export default function CommunityCreatorsPage() {
         description="Every creator in your community, aggregated across all their brands."
       />
 
+      {/* Hero KPI band — the SAME component /brand/creators renders
+          (components/org/OrgCreatorsKpiRow), in the SAME place: directly under
+          the H1, ABOVE the invite surface. This page used to hand-roll its own
+          three tiles BELOW the invite card, under a different first label
+          ("Creators") and a different formatter, so the two sides opened
+          differently for no product reason.
+
+          MONEY-FREE (CR-8): `showEarnings` is deliberately NOT passed, which is
+          the SAME opt-in the roster below withholds — one flag, not two. The
+          band therefore renders the money-free subset (Total Creators / Total
+          Videos / Total Views) and cannot grow a "Total Paid" tile here. */}
+      <OrgCreatorsKpiRow creators={creators} />
+
       {/* Invite creators — code + link + email, plus the sent-invites list.
-          The SAME card the brand roster renders (components/org/OrgInviteCreatorsCard).
-          Hidden while "viewing as" a member: the acting session is the member's,
-          so the leader-guarded invites API isn't theirs to call. */}
+          The SAME card the brand roster renders (components/org/OrgInviteCreatorsCard),
+          which owns its own "Invite creators" heading — neither page wraps it
+          in a second one. Hidden while "viewing as" a member: the acting
+          session is the member's, so the leader-guarded invites API isn't
+          theirs to call. */}
       {!readOnly && (
         <OrgInviteCreatorsCard
           orgKind="community"
@@ -282,16 +286,66 @@ export default function CommunityCreatorsPage() {
         />
       )}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        {stats.map((stat) => (
-          <StatCard
-            key={stat.label}
-            label={stat.label}
-            value={stat.value}
-            icon={stat.icon}
-          />
-        ))}
-      </div>
+      {/* Roster band: the shared section header (eyebrow + title + the
+          Roster | Tracker toggle) and the roster itself. Rendered whenever
+          members exist — NOT gated on `!loading` — so a refetch (an invite, a
+          Retry, a post-removal reconcile) keeps the roster, the invite card
+          and the KPI band on screen instead of blanking the whole page to a
+          loader. This page used to early-return a full-screen loader for the
+          ENTIRE route on every non-silent load; /brand/creators never did.
+
+          The header used to be a BARE toggle here — no eyebrow, no title —
+          while /brand/creators announced "Creator performance" above the same
+          rows. One component now owns both. */}
+      {creators.length > 0 && (
+        <section className="space-y-5">
+          <CreatorsSectionHeader view={view} onChange={setView} />
+          {view === "roster" ? (
+            /* The SHARED roster — the exact component /brand/creators renders.
+               `showEarnings` is deliberately NOT passed: money never reaches
+               the community lens (CR-8), so no money column, sort option or
+               value exists here. Everything else is identical by construction. */
+            <OrgCreatorsRoster
+              orgKind="community"
+              creators={creators}
+              viewingAs={viewingAs}
+              onViewAs={viewAs}
+              statusOptions={statusOptions}
+              // Status is a mutation — read-only (view-as) sessions get the
+              // static pill only, mirroring canRemove below.
+              onStatusChange={readOnly ? undefined : setMemberStatus}
+              // Hide the destructive Remove entirely while impersonating.
+              canRemove={!readOnly}
+              onRemove={(id) =>
+                setPendingRemove(creators.find((c) => c.id === id) ?? null)
+              }
+              removingId={removingId}
+            />
+          ) : (
+            <CreatorTracker
+              orgKind="community"
+              creators={creators.map((m) => ({
+                id: m.id,
+                name: m.name,
+                image: m.image,
+                tracker: m.tracker,
+              }))}
+              phaseOptions={phaseOptions}
+              readOnly={readOnly}
+            />
+          )}
+        </section>
+      )}
+
+      {/* Remove-member confirm dialog (shared with the brand creators page). */}
+      <RemoveCreatorDialog
+        open={pendingRemove !== null}
+        creatorName={pendingRemove?.name ?? "this member"}
+        noun="member"
+        isRemoving={removingId !== null}
+        onConfirm={confirmRemove}
+        onClose={() => setPendingRemove(null)}
+      />
 
       {/* Load failure — one toast already fired; offer a manual Retry instead
           of auto-refetching. Only shown when we have no roster to display; a
@@ -339,67 +393,6 @@ export default function CommunityCreatorsPage() {
           </div>
         </div>
       )}
-
-      {/* Roster | Tracker segmented toggle, plus the roster itself. Rendered
-          whenever members exist — NOT gated on `!loading` — so a refetch (an
-          invite, a Retry, a post-removal reconcile) keeps the roster, the
-          invite card and the summary bar on screen instead of blanking the
-          whole page to a loader. This page used to early-return a full-screen
-          loader for the ENTIRE route on every non-silent load; /brand/creators
-          never did. */}
-      {creators.length > 0 && (
-        <>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <CreatorsViewToggle view={view} onChange={setView} />
-          </div>
-
-          {view === "roster" ? (
-            /* The SHARED roster — the exact component /brand/creators renders.
-               `showEarnings` is deliberately NOT passed: money never reaches
-               the community lens (CR-8), so no money column, sort option or
-               value exists here. Everything else is identical by construction. */
-            <OrgCreatorsRoster
-              orgKind="community"
-              creators={creators}
-              viewingAs={viewingAs}
-              onViewAs={viewAs}
-              statusOptions={statusOptions}
-              // Status is a mutation — read-only (view-as) sessions get the
-              // static pill only, mirroring canRemove below.
-              onStatusChange={readOnly ? undefined : setMemberStatus}
-              // Hide the destructive Remove entirely while impersonating.
-              canRemove={!readOnly}
-              onRemove={(id) =>
-                setPendingRemove(creators.find((c) => c.id === id) ?? null)
-              }
-              removingId={removingId}
-            />
-          ) : (
-            <CreatorTracker
-              orgKind="community"
-              creators={creators.map((m) => ({
-                id: m.id,
-                name: m.name,
-                image: m.image,
-                tracker: m.tracker,
-              }))}
-              phaseOptions={phaseOptions}
-              readOnly={readOnly}
-            />
-          )}
-        </>
-      )}
-
-
-      {/* Remove-member confirm dialog (shared with the brand creators page). */}
-      <RemoveCreatorDialog
-        open={pendingRemove !== null}
-        creatorName={pendingRemove?.name ?? "this member"}
-        noun="member"
-        isRemoving={removingId !== null}
-        onConfirm={confirmRemove}
-        onClose={() => setPendingRemove(null)}
-      />
     </div>
   );
 }

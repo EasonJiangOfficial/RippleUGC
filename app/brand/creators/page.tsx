@@ -2,33 +2,37 @@
 
 /**
  * Brand creator ROSTER page. Deliberately convergent with
- * app/community/creators/page.tsx — same page chrome, same hero KPI row, same
- * section headings, same Roster|Tracker toggle, the SAME invite surface
- * (components/org/OrgInviteCreatorsCard), the same silent post-removal
- * reconcile, the same Retry card and the same empty-state CTA, and the SAME
- * roster (components/org/OrgCreatorsRoster). The genuinely brand-only parts are
- * money: the "Total Paid" KPI and the roster's Total Paid / CPM, which ride the
- * roster's `showEarnings` flag that the community page simply does not pass.
+ * app/community/creators/page.tsx — same page chrome, the SAME hero KPI band
+ * (components/org/OrgCreatorsKpiRow), the SAME section header
+ * (components/org/CreatorsSectionHeader, which carries the Roster|Tracker
+ * toggle), the SAME invite surface (components/org/OrgInviteCreatorsCard), the
+ * same silent post-removal reconcile, the same Retry card and the same
+ * empty-state CTA, and the SAME roster (components/org/OrgCreatorsRoster) — in
+ * the SAME order. The genuinely brand-only parts are money: the "Total Paid"
+ * KPI tile and the roster's Total Paid / CPM, which both ride the ONE
+ * `showEarnings` opt-in the community page simply does not pass.
+ *
+ * HEADINGS. Exactly one heading per band, and the invite CARD owns its own
+ * title — this page used to wrap the shared card in a section heading reading
+ * "Invite creators" while the card rendered an <h2> with the very same words,
+ * so the brand page announced the invite surface twice in a row. The wrapper
+ * is gone; the card is the single owner on both lenses.
  */
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Users, Eye, Video, DollarSign, RefreshCw } from "lucide-react";
+import { Users, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { StatCard } from "@/components/ui/StatCard";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { useToast } from "@/lib/toast-context";
 import { OrgInviteCreatorsCard } from "@/components/org/OrgInviteCreatorsCard";
 import { OrgCreatorsRoster } from "@/components/org/OrgCreatorsRoster";
+import { OrgCreatorsKpiRow } from "@/components/org/OrgCreatorsKpiRow";
 import { RemoveCreatorDialog } from "@/components/brand/RemoveCreatorDialog";
 import { useImpersonation } from "@/components/ImpersonationBanner";
-import {
-  fmtCompact,
-  fmtCurrency,
-} from "@/app/community/dashboard/charts/chart-kit";
 import type { MemberStatusOption } from "@/components/org/MemberStatusPicker";
 import { CreatorTracker } from "@/components/org/CreatorTracker";
-import { CreatorsViewToggle } from "@/components/org/CreatorsViewToggle";
+import { CreatorsSectionHeader } from "@/components/org/CreatorsSectionHeader";
 import type { TrackerPhasePayload } from "@/lib/org/tracker";
 import type { OrgRosterCreator } from "@/lib/org/roster-row";
 
@@ -245,29 +249,6 @@ export default function BrandCreatorsPage() {
     }
   }, [pendingRemove, removingId, creators, toast, loadCreators]);
 
-  const kpis = [
-    {
-      label: "Total Creators",
-      value: fmtCompact(creators.length),
-      icon: Users,
-    },
-    {
-      label: "Total Videos",
-      value: fmtCompact(creators.reduce((sum, c) => sum + c.videoCount, 0)),
-      icon: Video,
-    },
-    {
-      label: "Total Views",
-      value: fmtCompact(creators.reduce((sum, c) => sum + c.totalViews, 0)),
-      icon: Eye,
-    },
-    {
-      label: "Total Paid",
-      value: fmtCurrency(creators.reduce((sum, c) => sum + (c.totalPaid ?? 0), 0)),
-      icon: DollarSign,
-    },
-  ];
-
   return (
     <div className="space-y-12">
       <PageHeader
@@ -275,35 +256,28 @@ export default function BrandCreatorsPage() {
         description="Manage the creators in your UGC program."
       />
 
-      {/* Hero KPI row — overall program health is the first thing a brand sees. */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {kpis.map((kpi) => (
-          <StatCard
-            key={kpi.label}
-            label={kpi.label}
-            value={kpi.value}
-            icon={kpi.icon}
-          />
-        ))}
-      </div>
+      {/* Hero KPI row — overall program health is the first thing a brand
+          sees, and the SAME band /community/creators renders. The fourth
+          (money) tile is this lens's alone and rides `showEarnings`, the same
+          opt-in the roster below takes. */}
+      <OrgCreatorsKpiRow creators={creators} showEarnings />
 
       {/* Invite creators — ABOVE the roster on both sides, always open, and
           hidden while "viewing as" a member: the acting session is the
-          member's, so the owner-guarded invites API isn't theirs to call. */}
+          member's, so the owner-guarded invites API isn't theirs to call.
+
+          NO wrapper heading. The card OWNS its own "Invite creators" title
+          (icon + rule + <h2>), so a section heading here rendered the exact
+          same words twice in a row — the brand page read "Invite creators /
+          Invite creators / Invites". The community page never wrapped it and
+          therefore always read correctly; the wrapper is gone rather than
+          duplicated onto the other lens. */}
       {!readOnly && (
-        <section className="space-y-5">
-          <div className="min-w-0">
-            <p className="font-mono text-micro uppercase text-themed-muted">
-              Grow
-            </p>
-            <h2 className="mt-1 text-heading-2 text-themed">Invite creators</h2>
-          </div>
-          <OrgInviteCreatorsCard
-            orgKind="brand"
-            onCodeChange={setInviteCode}
-            onInvited={() => loadCreators()}
-          />
-        </section>
+        <OrgInviteCreatorsCard
+          orgKind="brand"
+          onCodeChange={setInviteCode}
+          onInvited={() => loadCreators()}
+        />
       )}
 
       {/* Creator roster — the SHARED components/org/OrgCreatorsRoster, the
@@ -317,20 +291,12 @@ export default function BrandCreatorsPage() {
           (Bugbot). */}
       {creators.length > 0 && (
         <section className="space-y-5">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div className="min-w-0">
-              <p className="font-mono text-micro uppercase text-themed-muted">
-                {view === "roster" ? "Leaderboard" : "Tracker"}
-              </p>
-              <h2 className="mt-1 text-heading-2 text-themed">
-                {view === "roster" ? "Creator performance" : "Progress tracker"}
-              </h2>
-            </div>
-            {/* Roster | Tracker segmented toggle — swaps the view in place; the
-                roster behaviour is untouched. ONE component for both pages
-                (its a11y contract is pinned by the roster-parity suite). */}
-            <CreatorsViewToggle view={view} onChange={setView} />
-          </div>
+          {/* Eyebrow + section title + the Roster | Tracker segmented toggle.
+              ONE component for both pages (components/org/CreatorsSectionHeader)
+              — the community page used to render the bare toggle with no
+              heading at all, so the two sides announced this band differently.
+              Its a11y contract is pinned by the roster-parity suite. */}
+          <CreatorsSectionHeader view={view} onChange={setView} />
           {view === "roster" ? (
             <OrgCreatorsRoster
               orgKind="brand"
