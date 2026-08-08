@@ -15,7 +15,10 @@ import { prisma } from "@/lib/prisma";
 import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { isScheduleCreditsRefusedError } from "@/lib/scheduling/hooks";
 import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
-import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
+import {
+  enqueueScheduledPublish,
+  ExternalSheetHandoffError,
+} from "@/lib/scheduling/enqueue";
 import { canCreatePost, incrementPostUsage, effectivePlan, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
 import { createManagedUltraPost, isVaGridManaged } from "@/lib/ultra/snap-schedule";
 import { mintWarmupTasks } from "@/lib/ultra/dispatch-effects";
@@ -37,6 +40,8 @@ import { postNeedsApproval } from "@/lib/approval/gate";
 import { notifyApprovalRequest } from "@/lib/messaging";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import {
   buildReviewLinkSurface,
   REVIEW_LINK_RAW_COLUMNS,
@@ -605,6 +610,11 @@ export async function POST(req: NextRequest) {
 
   await incrementPostUsage(userId!);
 
+  // Set ONLY by the D3 branch below — a truthful, Q10-safe note that the post
+  // exists but its schedule is unconfirmed. Null on every ordinary create, so
+  // the response body is byte-identical to before for every non-handoff post.
+  let scheduleWarning: string | null = null;
+
   // Enqueue jobs after post creation — failures here shouldn't return 500
   // since the post is already saved in the database.
   try {
@@ -695,8 +705,63 @@ export async function POST(req: NextRequest) {
       });
     }
   } catch (queueErr) {
-    // Post was created — queue/warmup failures are non-fatal
-    console.error("[posts] Failed to enqueue jobs (post was still created):", queueErr);
+    // ── D3: THE STAFF-SHEET HANDOFF FAILURE IS NOT AN ORDINARY QUEUE BLIP ────
+    //
+    // `ExternalSheetHandoffError` (lib/scheduling/enqueue.ts) had ZERO catchers
+    // anywhere in the repo: it fell into this generic branch, which logs
+    // "queue/warmup failures are non-fatal" and returns 201 with a fully normal
+    // post body. That sentence is TRUE of a Redis blip — the overdue sweep heals
+    // it — and FALSE of this error. The row is `SHEET_PENDING`: excluded from
+    // every recovery sweep, blocked at the worker, and absent from the Sheet.
+    // The creator was told their post was scheduled and it was not going out.
+    //
+    // What is honest to say, and no more. Spec Q10 is explicit that "the
+    // customer is never told a human is involved", so the response must NOT
+    // mention staff, a sheet, or a fulfilment queue — the trade Q10 made was
+    // customer-facing silence IN EXCHANGE FOR internal alerting, and this branch
+    // pays both halves: a loud, kind-tagged operator alert, and a truthful
+    // customer-facing warning that the schedule is unconfirmed.
+    //
+    // STILL 201, deliberately. The post EXISTS, the credit was already refunded
+    // by `enqueueScheduledPublish`, and the row is durably parked in a state
+    // `recoverPendingSheetHandoffs` (lib/sheets/handoff-recovery.ts) retries and
+    // alerts on. A 500 would tell the creator to re-create a post that is
+    // already there, which is how you get duplicates.
+    if (queueErr instanceof ExternalSheetHandoffError) {
+      console.error(
+        `[posts] staff-Sheet handoff FAILED for post ${queueErr.postId} ` +
+          `(${queueErr.kind})` +
+          (queueErr.missing.length > 0 ? ` missing: ${queueErr.missing.join(", ")}` : "") +
+          `: ${queueErr.message} — the post is SHEET_PENDING and will NOT ` +
+          `auto-publish; the handoff recovery sweep owns it from here.`,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.API_POSTS_CREATE,
+        code: ALERT_CODES.SHEET_HANDOFF_PENDING_STALE,
+        message:
+          `A scheduled post could not be handed to the staff Sheet (${queueErr.kind}). ` +
+          `It is marked SHEET_PENDING: it will NOT auto-publish and no human has ` +
+          `been shown it yet.`,
+        context: {
+          postId: queueErr.postId,
+          kind: queueErr.kind,
+          missing: [...queueErr.missing],
+        },
+        entityType: "ScheduledPost",
+        entityId: queueErr.postId,
+      });
+      // Flagged rather than returned here: the review-link mint + the campaign
+      // money serialisation below still have to run, and duplicating that tail
+      // inside a catch is how the two responses drift apart.
+      scheduleWarning =
+        "This post was saved, but we could not confirm its publishing " +
+        "schedule. Our team has been alerted and it will be retried " +
+        "automatically — please check back before its scheduled time.";
+    } else {
+      // Post was created — queue/warmup failures are non-fatal
+      console.error("[posts] Failed to enqueue jobs (post was still created):", queueErr);
+    }
   }
 
   // ATTACH PATH 1 of 7 — creator direct upload, row born WITH a video.
@@ -723,7 +788,11 @@ export async function POST(req: NextRequest) {
     // null — but stripping the raw link columns makes that a structural
     // guarantee rather than an ordering coincidence. The token reaches a client
     // only as the derived `reviewLink` URL on the post-detail GET.
-    { ...serializedPost, ...REVIEW_LINK_RAW_COLUMNS },
+    {
+      ...serializedPost,
+      ...REVIEW_LINK_RAW_COLUMNS,
+      ...(scheduleWarning ? { scheduleWarning } : {}),
+    },
     { status: 201 },
   );
   } catch (err: unknown) {
