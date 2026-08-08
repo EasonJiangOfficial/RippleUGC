@@ -310,9 +310,50 @@ describe("lesson transcoding · the enqueue hook and rendition invalidation", ()
   it("a queue outage does not fail the leader's save (enqueue is fire-and-forget)", async () => {
     mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: null }));
     mocks.enqueueLessonTranscode.mockResolvedValue(false);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     const res = await PATCH(patchReq({ videoPath: "new.mp4" }), ctx());
     expect(res.status).toBe(200);
+    warn.mockRestore();
+  });
+
+  /* ── AN UNCONFIRMED ENQUEUE IS NOT AN INVISIBLE ONE ────────────────────
+     `enqueueLessonTranscode` returns false when Redis never confirmed the
+     job, and the DB cannot tell you that happened: a dropped enqueue and a
+     queued-but-unpicked job leave the row at exactly the same PENDING. The
+     route used to discard the boolean, so the only symptom was a lesson
+     stuck at PENDING with nothing to correlate it to. */
+  it("LOGS the lesson when the enqueue is not confirmed", async () => {
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: null }));
+    mocks.enqueueLessonTranscode.mockResolvedValue(false);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await PATCH(patchReq({ videoPath: "new.mp4" }), ctx());
+
+    const lines = warn.mock.calls.map((c) => c.join(" "));
+    warn.mockRestore();
+    expect(
+      lines.some(
+        (l) =>
+          l.includes("lesson-transcode") &&
+          l.includes(LESSON_ID) &&
+          l.includes("new.mp4"),
+      ),
+    ).toBe(true);
+  });
+
+  it("stays QUIET when the enqueue IS confirmed (the log is a signal, not noise)", async () => {
+    // The counterpart that stops the assertion above from being satisfiable by
+    // logging unconditionally.
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: null }));
+    mocks.enqueueLessonTranscode.mockResolvedValue(true);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await PATCH(patchReq({ videoPath: "new.mp4" }), ctx());
+
+    const lines = warn.mock.calls.map((c) => c.join(" "));
+    warn.mockRestore();
+    expect(lines.some((l) => l.includes("lesson-transcode"))).toBe(false);
   });
 });
 
