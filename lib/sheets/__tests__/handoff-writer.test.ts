@@ -22,6 +22,8 @@ vi.mock("@/lib/prisma", () => ({ prisma: db }));
 import {
   writeScheduledPostToHandoffSheet,
   HANDOFF_SHEET_COLUMNS,
+  HANDOFF_SHEET_STAFF_COLUMNS,
+  HANDOFF_SHEET_HEADER_ROW,
 } from "../handoff-writer";
 import {
   getHandoffSheetConfig,
@@ -208,6 +210,27 @@ describe("writeScheduledPostToHandoffSheet — the happy path", () => {
       where: { id: "post-1", publishHandoff: "SHEET_PENDING" },
       data: { publishHandoff: "SHEET_WRITTEN", publishHandoffAt: NOW },
     });
+  });
+
+  it("STOPS at column J — the two staff columns are never overwritten", async () => {
+    // ⛔ Ripple writes A–J; a staff member writes K ("Posted at (UTC)") and L
+    // ("Post URLs"). `values:append` writes as many cells as it is given, so
+    // adding the staff columns to this payload — even as empty strings — would
+    // BLANK a staff member's answer every time a row is re-appended, and the
+    // write-back sweep would then report the post as never published.
+    stubHappyGoogle();
+    await writeScheduledPostToHandoffSheet("post-1", NOW);
+
+    const [, appendInit] = fetchMock.mock.calls[1] as [string, RequestInit];
+    const body = JSON.parse(String(appendInit.body)) as { values: unknown[][] };
+    expect(body.values[0]).toHaveLength(HANDOFF_SHEET_COLUMNS.length);
+    // And the header a human types is genuinely WIDER than what we send.
+    expect(HANDOFF_SHEET_HEADER_ROW.length).toBeGreaterThan(
+      HANDOFF_SHEET_COLUMNS.length,
+    );
+    expect(
+      HANDOFF_SHEET_HEADER_ROW.slice(HANDOFF_SHEET_COLUMNS.length),
+    ).toEqual([...HANDOFF_SHEET_STAFF_COLUMNS]);
   });
 
   it("sends RAW, not USER_ENTERED — a caption starting with `=` is not a formula", async () => {

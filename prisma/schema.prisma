@@ -1296,6 +1296,20 @@ enum PublishHandoff {
   SHEET_PENDING
   /// The Sheet append returned success. Staff will publish it by hand.
   SHEET_WRITTEN
+  /// TERMINAL. A staff member filled the sheet's "Posted at (UTC)" column and
+  /// the write-back sweep (lib/sheets/handoff-writeback.ts) settled the row:
+  /// its PostTargets are PUBLISHED, the parent status was recomputed, and the
+  /// creator-facing publish effects ran. Reached ONLY through the sweep's CAS
+  /// `WHERE publishHandoff = 'SHEET_WRITTEN'`, which is what makes reading the
+  /// same "posted" cell on the next 60s tick a no-op instead of a second
+  /// settlement.
+  ///
+  /// ⚠️ STILL NON-NULL, ON PURPOSE. `NOT_HANDED_OFF_WHERE` is
+  /// `publishHandoff IS NULL`, and the worker's publish claim + the per-target
+  /// retry both refuse ANY non-null value. A post a human already published
+  /// must stay refused by every automated publish path forever — this state is
+  /// the END of the handoff, not a return to Ripple's own rail.
+  SHEET_PUBLISHED
 }
 
 model ScheduledPost {
@@ -1618,6 +1632,13 @@ model ScheduledPost {
   // never actually written" set an operator must chase — spec Q10's stated
   // mitigation is internal alerting on stale rows, and this is the column it
   // reads.
+  //
+  // ⚠️ NOT re-stamped by the SHEET_PUBLISHED transition. This column means
+  // "when the Sheet row was written", and the write-back sweep must not
+  // overwrite that with "when staff published" — the two are days apart on a
+  // post scheduled ahead, and the stale-row sweeps read this one. The moment a
+  // human actually published lands on `PostTarget.publishedAt`, exactly where
+  // Ripple's own publish path writes it.
   publishHandoffAt DateTime?
 
   createdAt DateTime @default(now())

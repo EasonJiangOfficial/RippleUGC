@@ -111,6 +111,7 @@ import {
 } from "@/lib/drive/target-seeds";
 import { recoverDriveTargetlessShells } from "@/lib/drive/recover-targetless-shells";
 import { recoverPendingSheetHandoffs } from "@/lib/sheets/handoff-recovery";
+import { syncStaffPublishedHandoffs } from "@/lib/sheets/handoff-writeback";
 import { shouldSkipPollForNoPublishableTargets } from "@/lib/drive/publishability-gate";
 import { isVideoFile } from "@/lib/drive/video-file";
 import {
@@ -1863,6 +1864,32 @@ if (publishActive) {
       await recoverPendingSheetHandoffs().catch((e) =>
         console.error(
           "[sheet-handoff-recovery] sweep failed:",
+          e instanceof Error ? e.message : e,
+        ),
+      );
+      // ⛔ THE RETURN LEG OF THE SAME HANDOFF, and the half that was missing.
+      // The sweep above gets a post INTO the Sheet. Nothing read back out of
+      // it, so `SHEET_WRITTEN` — "the row is in front of staff" — was the LAST
+      // state a handed-off post ever reached: the moment a human published it,
+      // the ScheduledPost stayed SCHEDULED, every PostTarget stayed SCHEDULED
+      // with a NULL publishedAt, no PlatformPost was ever minted, and the post
+      // earned nothing and showed no views. This reads the staff-filled
+      // "Posted at (UTC)" column and settles the row through the SAME helpers
+      // the ordinary publish path uses.
+      //
+      // Runs INSIDE the same `scheduled-overdue-recovery` lock, and it needs
+      // that lock for the same reason its sibling does: it is the only thing
+      // that turns a spreadsheet cell into PUBLISHED targets + an earnings
+      // record, and two replicas doing that concurrently is the double-count
+      // its per-target CAS exists to prevent (the lock is the cheaper first
+      // line; the CAS is the one that must hold when the lock does not).
+      //
+      // Makes ZERO Google calls when nothing is SHEET_WRITTEN. Isolated so a
+      // malformed staff cell — or a Sheets outage — can never stop the Drive
+      // sweep below from running.
+      await syncStaffPublishedHandoffs().catch((e) =>
+        console.error(
+          "[sheet-handoff-writeback] sweep failed:",
           e instanceof Error ? e.message : e,
         ),
       );
