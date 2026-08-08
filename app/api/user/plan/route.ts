@@ -55,9 +55,18 @@ export async function GET(req: NextRequest) {
   const status = await getPlanStatus(userId!);
   if (!status) return NextResponse.json({ error: "User not found" }, { status: 404 });
 
-  // Drive-gate signals for the planner — OPT-IN via ?drive=1 (only
-  // app/posts/create asks). driveLinked = ANY watch folder with live tokens.
-  // Impersonation views return the plain status above (gate fails open).
+  // Drive STATUS — OPT-IN via ?drive=1. driveLinked = ANY watch folder with
+  // live tokens. Impersonation views return the plain status above.
+  //
+  // ⚠️ CORRECTED 2026-08-08. This said "Drive-GATE signals for the planner …
+  // (only app/posts/create asks)". Both halves were wrong and the first was
+  // misleading enough to matter: there is NO planner Drive gate anywhere in
+  // this codebase — nothing waits on `driveLinked` to unlock anything. And the
+  // sole caller is the signup wizard's tour panel
+  // (components/onboarding/StepTour.tsx), not app/posts/create, which reads
+  // Drive state from DriveAutoPostSettings' own fetches instead.
+  //
+  // The payload is unchanged; only the description of it is.
   if (req.nextUrl.searchParams.get("drive") === "1") {
     const [me, linkedCount] = await Promise.all([
       prisma.user.findUnique({

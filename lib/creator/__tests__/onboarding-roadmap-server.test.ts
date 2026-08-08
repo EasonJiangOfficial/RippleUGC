@@ -138,19 +138,27 @@ describe("loadCreatorOnboardingSignals", () => {
     expect(signals.isTrialing).toBe(false);
   });
 
-  it("sets requiresDrive true for trialing free users", async () => {
+  // ── INVERTED 2026-08-08 ──────────────────────────────────────────────────
+  // These two used to assert `requiresDrive: true` — for trialing FREE users
+  // and for PRO/MAX/ADMIN. Owner: "For the new onboarding flow don't require
+  // people to connect their Google Drive. I'm moving away from that onto just
+  // using Ripple." The LOADER is where that used to be decided, so it is the
+  // right layer to pin the new answer: no plan, and no trial, is told Drive is
+  // required. Cases kept one-for-one so the diff reads as a flip, not as lost
+  // coverage.
+  it("sets requiresDrive FALSE for trialing free users too (was true)", async () => {
     seedPlan("FREE", true);
     const signals = await loadCreatorOnboardingSignals(USER_ID);
-    expect(signals.requiresDrive).toBe(true);
+    expect(signals.requiresDrive).toBe(false);
     expect(signals.isTrialing).toBe(true);
   });
 
   it.each(["PRO", "MAX", "ADMIN"] as const)(
-    "sets requiresDrive true for %s plan",
+    "sets requiresDrive FALSE for %s plan (was true)",
     async (plan) => {
       seedPlan(plan, false);
       const signals = await loadCreatorOnboardingSignals(USER_ID);
-      expect(signals.requiresDrive).toBe(true);
+      expect(signals.requiresDrive).toBe(false);
       expect(signals.effectivePlan).toBe(plan);
     },
   );
@@ -200,25 +208,47 @@ describe("getCreatorOnboardingRoadmap", () => {
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
 
     expect(roadmap.effectivePlan).toBe("PRO");
-    expect(roadmap.requiresDrive).toBe(true);
+    // INVERTED 2026-08-08: was `.toBe(true)` here (a PRO creator), and the
+    // drive step was asserted `skipped: false`. A PRO creator's roadmap now
+    // has no drive step at all.
+    expect(roadmap.requiresDrive).toBe(false);
     expect(roadmap.nextStep?.id).toBe("publish");
     // Plan step is complete (plannedPosts: 2) — owner directive 2026-07-17:
     // focusMode now clears at plan, not publish, so it's false here even
     // though publish is still the nextStep.
     expect(roadmap.focusMode).toBe(false);
-    expect(roadmap.steps.find((s) => s.id === "drive")?.skipped).toBe(false);
+    expect(roadmap.steps.map((s) => s.id)).not.toContain("drive");
   });
 
-  it("skips drive in roadmap for free non-trial users", async () => {
+  it("a PRO roadmap and a FREE roadmap now have the SAME step list (was: drive only on PRO)", async () => {
+    // INVERTED 2026-08-08. This case used to be "skips drive in roadmap for
+    // free non-trial users" — i.e. it asserted the ONE tier-dependent
+    // difference in the checklist. That difference is gone, so the case now
+    // pins its absence: `total` for a plain creator stays 4 (unchanged — the
+    // FREE number was always 4, and PRO has come DOWN to it, so nobody's
+    // denominator grew), and nextStep is still "accounts".
+    // bookingUrl: null on BOTH so the partner-call gate is skipped either way
+    // and the only thing this case can be measuring is the Drive step. (On a
+    // PRO plan with a booking URL the partner call is live, which would make
+    // the two roadmaps differ for a reason that has nothing to do with Drive.)
+    seedGates({ bookingUrl: null });
     seedPlan("FREE", false);
     seedCounts({ campaigns: 1 });
+    const free = await getCreatorOnboardingRoadmap(USER_ID);
 
-    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    seedGates({ bookingUrl: null });
+    seedPlan("PRO", false);
+    seedCounts({ campaigns: 1 });
+    const pro = await getCreatorOnboardingRoadmap(USER_ID);
 
-    expect(roadmap.requiresDrive).toBe(false);
-    expect(roadmap.steps.find((s) => s.id === "drive")?.skipped).toBe(true);
-    expect(roadmap.total).toBe(4);
-    expect(roadmap.nextStep?.id).toBe("accounts");
+    expect(free.requiresDrive).toBe(false);
+    expect(pro.requiresDrive).toBe(false);
+    expect(free.steps.map((s) => s.id)).not.toContain("drive");
+    expect(pro.steps.map((s) => s.id)).toEqual(free.steps.map((s) => s.id));
+    expect(free.total).toBe(4);
+    expect(pro.total).toBe(4);
+    expect(free.nextStep?.id).toBe("accounts");
+    expect(pro.nextStep?.id).toBe("accounts");
   });
 
   it("returns completed roadmap when all signals are satisfied", async () => {

@@ -19,51 +19,84 @@ const base = {
   requiresDrive: false,
 };
 
-describe("requiresDriveForPlan", () => {
+/**
+ * INVERTED 2026-08-08. This block used to assert `true` for
+ * PRO / MAX / ADMIN / any trialing creator. Owner, verbatim: "For the new
+ * onboarding flow don't require people to connect their Google Drive. I'm
+ * moving away from that onto just using Ripple."
+ *
+ * The cases are kept one-for-one (same plans, same trialing flags) so the diff
+ * reads as "the answer flipped", not "coverage vanished". The exhaustive
+ * PLAN_TIERS × trialing sweep lives in
+ * lib/creator/__tests__/no-drive-onboarding.test.ts, which derives its plan
+ * list from the tree instead of hand-listing it.
+ */
+describe("requiresDriveForPlan — now false for EVERYONE (owner directive 2026-08-08)", () => {
   // ULTRA is absent: spec Q17 deleted the tier, and `CreatorPlan` is the
   // app-level `PlanTier` union, so naming it here would not even compile.
   // A residual DB row narrows to MAX before it reaches this function.
   it.each([
-    ["FREE", false, false],
-    ["FREE", true, true],
-    ["PRO", false, true],
-    ["MAX", false, true],
-    ["ADMIN", false, true],
-  ] as const)("plan=%s trialing=%s → %s", (plan, trialing, expected) => {
-    expect(requiresDriveForPlan(plan, trialing)).toBe(expected);
+    ["FREE", false],
+    ["FREE", true],
+    ["LITE", false],
+    ["LITE", true],
+    ["PRO", false],
+    ["PRO", true],
+    ["MAX", false],
+    ["MAX", true],
+    ["ADMIN", false],
+    ["ADMIN", true],
+  ] as const)("plan=%s trialing=%s → false", (plan, trialing) => {
+    expect(requiresDriveForPlan(plan, trialing)).toBe(false);
   });
 });
 
 describe("buildCreatorOnboardingRoadmap", () => {
-  it("skips drive for free non-trial", () => {
-    const r = buildCreatorOnboardingRoadmap({ ...base, campaignCount: 1 });
-    expect(r.steps.find((s) => s.id === "drive")?.skipped).toBe(true);
-    expect(r.total).toBe(4);
-  });
-
-  it("includes drive for PRO users", () => {
-    const r = buildCreatorOnboardingRoadmap(
+  // ── INVERTED 2026-08-08 ──────────────────────────────────────────────────
+  // These four cases used to be "skips drive for free non-trial", "includes
+  // drive for PRO users", "drive step title is 'Connect posting source'" and
+  // "marks drive complete when linked or not required". The Drive step no
+  // longer exists on ANY roadmap, so the assertions become universal rather
+  // than per-tier. The TOTALS are pinned unchanged (4 for a plain creator) —
+  // that is the point: nobody's checklist got longer or shorter.
+  it("no roadmap contains a Drive step, whatever the plan says", () => {
+    const free = buildCreatorOnboardingRoadmap({ ...base, campaignCount: 1 });
+    const pro = buildCreatorOnboardingRoadmap(
+      // A stale caller still shouting `requiresDrive: true` must change NOTHING.
       { ...base, campaignCount: 1, requiresDrive: true },
       "PRO",
     );
-    expect(r.steps.find((s) => s.id === "drive")?.skipped).toBe(false);
-    expect(r.total).toBe(5);
+    for (const r of [free, pro]) {
+      expect(r.steps.map((s) => s.id)).not.toContain("drive");
+      expect(r.total).toBe(4);
+      expect(r.requiresDrive).toBe(false);
+    }
+    expect(free.steps.map((s) => s.id)).toEqual(pro.steps.map((s) => s.id));
   });
 
-  it("drive step title is 'Connect posting source', never 'Connect Google Drive' (owner directive 2026-07-22, matches PR #924's Auto Poster copy)", () => {
+  it("no step is titled 'Connect posting source' or 'Connect Google Drive' any more", () => {
+    // The 2026-07-22 rename (PR #924: "Connect Google Drive" → "Connect
+    // posting source") is preserved as history in the step-id tombstone. What
+    // must NOT come back is either string as a checklist obligation.
     const r = buildCreatorOnboardingRoadmap({ ...base, campaignCount: 1, requiresDrive: true }, "PRO");
-    expect(r.steps.find((s) => s.id === "drive")?.title).toBe("Connect posting source");
+    expect(r.steps.some((s) => s.title === "Connect posting source")).toBe(false);
     expect(r.steps.some((s) => s.title === "Connect Google Drive")).toBe(false);
   });
 
-  it("marks drive complete when linked or not required", () => {
-    const r = buildCreatorOnboardingRoadmap({
+  it("EXISTING DRIVE CREATOR: having Drive linked neither helps nor hurts the checklist", () => {
+    // Someone mid-roadmap who already connected Drive must not see their
+    // progress drop, and must not get a free tick either. The roadmap is
+    // byte-identical apart from the reported `driveLinked` fact.
+    const withDrive = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
       requiresDrive: true,
       driveLinked: true,
     });
-    expect(r.steps.find((s) => s.id === "drive")?.completed).toBe(true);
+    const withoutDrive = buildCreatorOnboardingRoadmap({ ...base, campaignCount: 1 });
+    expect(withDrive.driveLinked).toBe(true);
+    expect(withoutDrive.driveLinked).toBe(false);
+    expect({ ...withDrive, driveLinked: false }).toEqual(withoutDrive);
   });
 
   it("focusMode true while plan step incomplete, even with a planned-post-adjacent state (owner scenario predecessor)", () => {
@@ -191,10 +224,12 @@ describe("focusMode unlocks at the PLAN step, not publish (owner directive 2026-
     expect(r.nextStep?.id).toBe("accounts");
   });
 
-  it("the skipped-drive path does not change focusMode semantics (FREE non-trial: drive auto-skipped)", () => {
-    // base has requiresDrive: false, so drive is skipped for a FREE
-    // non-trialing creator — this must not itself unlock or lock focus
-    // mode; only the plan step's own completed flag does.
+  it("the absent-drive path does not change focusMode semantics (it used to be the skipped-drive path)", () => {
+    // INVERTED 2026-08-08: this case used to assert the drive step was
+    // `skipped: true` for a FREE non-trialing creator. There is no drive step
+    // at all now, so it asserts ABSENCE instead — the property under test is
+    // unchanged: whatever Drive does or does not do, only the plan step's own
+    // completed flag moves focus mode.
     const incomplete = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
@@ -202,7 +237,7 @@ describe("focusMode unlocks at the PLAN step, not publish (owner directive 2026-
       plannedPostCount: 0,
       publishedPostCount: 0,
     });
-    expect(incomplete.steps.find((s) => s.id === "drive")?.skipped).toBe(true);
+    expect(incomplete.steps.map((s) => s.id)).not.toContain("drive");
     expect(incomplete.focusMode).toBe(true);
 
     const complete = buildCreatorOnboardingRoadmap({
@@ -212,7 +247,7 @@ describe("focusMode unlocks at the PLAN step, not publish (owner directive 2026-
       plannedPostCount: 1,
       publishedPostCount: 0,
     });
-    expect(complete.steps.find((s) => s.id === "drive")?.skipped).toBe(true);
+    expect(complete.steps.map((s) => s.id)).not.toContain("drive");
     expect(complete.focusMode).toBe(false);
   });
 
@@ -421,10 +456,11 @@ describe("navLockReason", () => {
   });
 
   it("returns null when the required step is SKIPPED (not just completed)", () => {
-    // The real roadmap builder never marks "campaign" skippable (only
-    // "drive" can be skipped) — this synthetic step array exercises
-    // navLockReason's `completed || skipped` branch directly, proving skip
-    // alone (without completed=true) also unlocks.
+    // The real roadmap builder never marks "campaign" skippable (the steps
+    // that CAN be skipped are "discord" and "partner-call"; "drive" used to be
+    // a third until it was removed 2026-08-08) — this synthetic step array
+    // exercises navLockReason's `completed || skipped` branch directly,
+    // proving skip alone (without completed=true) also unlocks.
     const steps: CreatorOnboardingStep[] = [
       {
         id: "campaign",
@@ -592,9 +628,19 @@ describe("first-post-gated tabs unlock at plan, not publish (owner directive 202
 });
 
 describe("isStepComplete", () => {
-  it("treats skipped drive as complete", () => {
+  // INVERTED 2026-08-08. This used to be `isStepComplete(steps, "drive")` →
+  // true, proving a SKIPPED drive step read as complete. "drive" is no longer
+  // a `CreatorOnboardingStepId`, so that call will not even compile; the
+  // equivalent skipped-step case is now carried by "discord"/"partner-call",
+  // which are the steps that can be skipped today. Kept (not deleted) so the
+  // "skipped ⇒ complete" contract still has coverage in this describe block.
+  it("treats a SKIPPED step as complete (the case the drive step used to cover)", () => {
     const steps = buildCreatorOnboardingRoadmap({ ...base, campaignCount: 1 }).steps;
-    expect(isStepComplete(steps, "drive")).toBe(true);
+    // Neither gate is configured here, so both are skipped, not completed.
+    expect(steps.find((s) => s.id === "discord")?.skipped).toBe(true);
+    expect(steps.find((s) => s.id === "discord")?.completed).toBe(false);
+    expect(isStepComplete(steps, "discord")).toBe(true);
+    expect(isStepComplete(steps, "partner-call")).toBe(true);
   });
 
   it("false for incomplete campaign", () => {
@@ -620,12 +666,17 @@ describe("the two 2026-08-08 onboarding steps (discord + partner call)", () => {
     partnerCallRequired: true,
   };
 
-  it("orders the steps discord → campaign → partner-call → drive → accounts → plan → publish", () => {
+  it("orders the steps discord → campaign → partner-call → accounts → plan → publish", () => {
     // The ORDER is the product decision, not an implementation detail: the
     // owner tied Discord to account creation ("when they create a new account,
     // force them to join the discord") and the partner call to campaign
     // creation ("whenever a person makes a new campaign"), so each sits
     // immediately at the moment it was asked for.
+    //
+    // UPDATED 2026-08-08: "drive" sat between "partner-call" and "accounts"
+    // until the owner dropped the Google Drive onboarding requirement. The
+    // remaining order is untouched — this is a removal from the middle of the
+    // list, not a reshuffle.
     const r = buildCreatorOnboardingRoadmap(
       { ...configured, requiresDrive: true },
       "PRO",
@@ -634,7 +685,6 @@ describe("the two 2026-08-08 onboarding steps (discord + partner call)", () => {
       "discord",
       "campaign",
       "partner-call",
-      "drive",
       "accounts",
       "plan",
       "publish",
@@ -642,11 +692,12 @@ describe("the two 2026-08-08 onboarding steps (discord + partner call)", () => {
   });
 
   it("both steps land in the countable total when they apply", () => {
+    // 7 → 6: exactly one step (drive) left the list, and it was the only one.
     const r = buildCreatorOnboardingRoadmap(
       { ...configured, requiresDrive: true },
       "PRO",
     );
-    expect(r.total).toBe(7);
+    expect(r.total).toBe(6);
   });
 
   it("the partner-call step's href is a real page, not an external calendar link", () => {

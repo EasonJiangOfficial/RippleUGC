@@ -1,14 +1,34 @@
 "use client";
 
 /**
- * Step 6 — Tour the essentials: a 4-panel animated stepper covering ONLY the
- * mandatory pages (campaign page, post planner, Google Drive, finances).
+ * Step 6 — Tour the essentials: a 4-panel animated stepper covering the pages a
+ * new creator uses every day (campaign page, Auto Poster, Google Drive,
+ * finances).
  *
  * The Drive panel is live, not just informational: it opens the existing
- * /api/oauth/google-drive flow for this campaign, and absorbs the planner's
- * new-user Drive gate messaging ("link your Google Drive to unlock the post
- * planner") — linking here satisfies that gate. Ends with a "Go to your
- * campaign" CTA.
+ * /api/oauth/google-drive flow for this campaign.
+ *
+ * ── 2026-08-08: DRIVE IS OFFERED HERE, NEVER REQUIRED ──────────────────────
+ * Owner, verbatim: "For the new onboarding flow don't require people to
+ * connect their Google Drive. I'm moving away from that onto just using
+ * Ripple."
+ *
+ * This docblock used to call these "the mandatory pages" and said the Drive
+ * panel "absorbs the planner's new-user Drive gate messaging ('link your
+ * Google Drive to unlock the post planner') — linking here satisfies that
+ * gate". BOTH claims were stale, and the second was the more damaging: THERE
+ * IS NO PLANNER DRIVE GATE ANYWHERE IN THE CODEBASE. Nothing in the planner,
+ * NAV_RULES, or the onboarding roadmap has ever waited on `driveLinked`. The
+ * panel's success line said "the planner is unlocked", which told a brand-new
+ * creator their planner was locked when it was not — the exact nag the owner
+ * asked us to stop.
+ *
+ * The panel is unchanged in every other respect: "Next" has always advanced
+ * without connecting, so nobody was ever blocked here. Videos get in through
+ * the Auto Poster's composer (panel 2) — "Choose a video file" →
+ * POST /api/videos/presign — and Drive is the optional hands-free alternative.
+ *
+ * Ends with a "Go to your campaign" CTA.
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -53,12 +73,16 @@ const PANELS: readonly TourPanel[] = [
   {
     icon: CalendarDays,
     title: "The Auto Poster",
-    body: "Your daily posting schedule. The planner builds a slot for each video in your daily limit — attach a video, pick a time, and Ripple posts it to your connected accounts automatically.",
+    // THE WAY VIDEOS GET IN. Named explicitly (2026-08-08) now that Google
+    // Drive is no longer presented as a required step: upload straight from
+    // your computer is the default path, and this is the only panel that says
+    // so.
+    body: "Your daily posting schedule, and where you upload. Add a video straight from your computer, pick a time, and Ripple posts it to your connected accounts automatically.",
   },
   {
     icon: HardDrive,
     title: "Google Drive",
-    body: "Optional hands-free workflow: link Google Drive and drop videos into a folder — Ripple schedules and posts them for you automatically.",
+    body: "Completely optional. If you'd rather not upload one at a time, link Google Drive and drop videos into a folder — Ripple schedules and posts them for you automatically. You can skip this and link it any time later.",
   },
   {
     icon: DollarSign,
@@ -278,7 +302,12 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
                 <div className="mt-5">
                   {drive?.linked ? (
                     <span className="inline-flex items-center gap-2 text-body-sm text-[var(--color-success)]">
-                      <CheckCircle2 className="h-4 w-4" /> Google Drive linked — the planner is unlocked.
+                      {/* Was: "Google Drive linked — the planner is unlocked."
+                          The planner was never locked behind Drive (no such
+                          gate exists — see the module docblock), so that line
+                          invented a requirement. It now states what linking
+                          actually does. */}
+                      <CheckCircle2 className="h-4 w-4" /> Google Drive linked — drop videos in the folder and Ripple takes it from there.
                     </span>
                   ) : driveConnecting ? (
                     <span className="inline-flex items-center gap-2 text-body-sm text-themed-muted">
@@ -294,7 +323,7 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
                   ) : drive !== null && !drive.canConnect ? (
                     <p className="text-body-sm text-themed-muted">
                       Drive auto-post is a Pro feature — you can link it later from
-                      the Auto Poster.
+                      the Auto Poster. Uploading videos yourself works on every plan.
                     </p>
                   ) : (
                     <Button type="button" variant="primary" size="sm" onClick={handleConnectDrive}>

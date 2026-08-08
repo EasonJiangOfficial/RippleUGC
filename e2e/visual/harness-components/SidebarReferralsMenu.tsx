@@ -43,7 +43,8 @@ function buildRoadmapSteps(locked: boolean): CreatorOnboardingStep[] {
   // Referrals is gated on) varies with `locked`.
   return [
     { id: "campaign", title: "Set up your campaign", description: "d", href: "/campaigns", completed: true, skipped: false },
-    { id: "drive", title: "Connect posting source", description: "d", href: "/posts/create", completed: true, skipped: false },
+    // The "drive" step was removed 2026-08-08 with the Google Drive onboarding
+    // requirement. It never gated Referrals (that is the "plan" step).
     { id: "accounts", title: "Connect your accounts", description: "d", href: "/accounts", completed: true, skipped: false },
     { id: "plan", title: "Plan your first week", description: "d", href: "/posts/create", completed: !locked, skipped: false },
     { id: "publish", title: "Publish your first video", description: "d", href: "/posts/create", completed: true, skipped: false },

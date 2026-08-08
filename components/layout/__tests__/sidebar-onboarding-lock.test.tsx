@@ -75,14 +75,22 @@ vi.mock("@/components/creator/useCreatorOnboardingRoadmap", () => ({
 
 import { SidebarContent } from "@/components/layout/Sidebar";
 
-/** Full 5-step set, all UNLOCKED by default — tests override the one step
- * under examination via `overrides`. */
+/** Full step set, all UNLOCKED by default — tests override the one step
+ * under examination via `overrides`.
+ *
+ * UPDATED 2026-08-08: this was a 5-step set whose second entry was
+ * `{ id: "drive", … skipped: true }`. The owner dropped the Google Drive
+ * onboarding requirement, so there is no drive step to stub — and it could not
+ * have affected any lock here anyway: NAV_RULES never named "drive", which is
+ * exactly why removing the step could not strand a sidebar item behind a
+ * prerequisite that no longer exists. See
+ * lib/creator/__tests__/no-drive-onboarding.test.ts, which derives that from
+ * the rule table rather than asserting it by hand. */
 function buildSteps(
   overrides: Partial<Record<CreatorOnboardingStep["id"], Partial<CreatorOnboardingStep>>> = {},
 ): CreatorOnboardingStep[] {
   const base: CreatorOnboardingStep[] = [
     { id: "campaign", title: "Set up your campaign", description: "d", href: "/campaigns", completed: true, skipped: false },
-    { id: "drive", title: "Connect posting source", description: "d", href: "/posts/create", completed: true, skipped: true },
     { id: "accounts", title: "Connect your accounts", description: "d", href: ACCOUNTS_SURFACE_PATH, completed: true, skipped: false },
     { id: "plan", title: "Plan your first week", description: "d", href: "/posts/create", completed: true, skipped: false },
     { id: "publish", title: "Publish your first video", description: "d", href: "/posts/create", completed: true, skipped: false },

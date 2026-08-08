@@ -16,11 +16,22 @@ import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 const mockHook = useCreatorOnboardingRoadmap as unknown as ReturnType<typeof vi.fn>;
 
+/**
+ * UPDATED 2026-08-08 — the middle entry used to be
+ * `{ id: "drive", title: "Connect posting source", href: "/posts/create" }`.
+ * The owner dropped the Google Drive onboarding requirement ("I'm moving away
+ * from that onto just using Ripple"), so the step is gone from
+ * `CreatorOnboardingStepId` entirely. It is replaced here by the "publish"
+ * step, which INHERITED its job — "this is how videos get in" — and whose
+ * href now points at the in-Ripple composer (`?tab=new`, the "Choose a video
+ * file" drop zone wired to POST /api/videos/presign). The fixture keeps three
+ * steps so every index-based case below still exercises first / middle / last.
+ */
 const roadmap = {
   steps: [
     { id: "campaign", title: "Set up your campaign", description: "d", href: "/campaigns", completed: false, skipped: false },
-    { id: "drive", title: "Connect posting source", description: "d", href: "/posts/create", completed: false, skipped: false },
     { id: "accounts", title: "Connect your accounts", description: "d", href: ACCOUNTS_SURFACE_PATH, completed: false, skipped: false },
+    { id: "publish", title: "Publish your first video", description: "d", href: "/posts/create?tab=new", completed: false, skipped: false },
   ],
   trail: [
     { status: "upcoming" as const, completed: false },
@@ -117,11 +128,23 @@ describe("CreatorOnboardingRoadmapCard", () => {
     expect(screen.getByText("You're all set — full dashboard unlocked.")).toBeInTheDocument();
   });
 
-  it("says 'Connect posting source', never 'Connect Google Drive', anywhere in the checklist", () => {
+  /**
+   * INVERTED 2026-08-08. This case used to REQUIRE "Connect posting source" to
+   * be present (the 2026-07-22 rename of "Connect Google Drive", PR #924). The
+   * owner has since dropped Google Drive as an onboarding obligation, so the
+   * assertion flips: NEITHER string may appear. The rename history is
+   * preserved in the step-id tombstone in
+   * lib/creator/onboarding-roadmap-shared.ts.
+   *
+   * This does NOT mean Drive is gone from the product — it is still reachable
+   * from the Auto Poster's "Your accounts" button. It means it is not homework.
+   */
+  it("no longer nags about a posting source: neither 'Connect posting source' nor 'Connect Google Drive' appears", () => {
     mockHook.mockReturnValue({ roadmap, loading: false, reload: vi.fn() });
     const { container } = render(<CreatorOnboardingRoadmapCard />);
-    expect(screen.getByText("Connect posting source")).toBeInTheDocument();
+    expect(container.textContent).not.toContain("Connect posting source");
     expect(container.textContent).not.toContain("Connect Google Drive");
+    expect(container.textContent).not.toContain("Google Drive");
   });
 
   it("'Set up your campaign' (the nextStep) CTAs navigate PLAIN to /campaigns — the Campaigns TAB it used to spotlight is gone", () => {
@@ -142,25 +165,38 @@ describe("CreatorOnboardingRoadmapCard", () => {
     );
   });
 
-  it("'Connect posting source' CTA (as nextStep) spotlights the posting-source button on the Auto Poster", () => {
-    const driveNext = {
-      ...roadmap,
-      nextStep: roadmap.steps[1], // drive
-    };
-    mockHook.mockReturnValue({ roadmap: driveNext, loading: false, reload: vi.fn() });
-    render(<CreatorOnboardingRoadmapCard />);
-    const expectedHref = "/posts/create?spotlight=connect-posting-source";
-    expect(screen.getByRole("link", { name: "Start" })).toHaveAttribute("href", expectedHref);
-    expect(screen.getByRole("link", { name: /Continue: Connect posting source/ })).toHaveAttribute(
-      "href",
-      expectedHref,
-    );
+  /**
+   * INVERTED 2026-08-08. This case used to be "'Connect posting source' CTA
+   * (as nextStep) spotlights the posting-source button on the Auto Poster" and
+   * asserted `/posts/create?spotlight=connect-posting-source`. That was the
+   * LAST entry in `SPOTLIGHT_TARGETS`; removing the drive step emptied the
+   * map, so the property worth pinning is now the opposite one — no checklist
+   * CTA smuggles a `?spotlight=` param any more.
+   *
+   * It is a real guard, not a tautology: re-adding any entry to
+   * SPOTLIGHT_TARGETS for a step in this fixture turns it red.
+   */
+  it("NO checklist CTA carries a ?spotlight= param any more (SPOTLIGHT_TARGETS is empty)", () => {
+    for (const step of roadmap.steps) {
+      mockHook.mockReturnValue({
+        roadmap: { ...roadmap, nextStep: step },
+        loading: false,
+        reload: vi.fn(),
+      });
+      const { unmount } = render(<CreatorOnboardingRoadmapCard />);
+      expect(screen.getByRole("link", { name: "Start" })).toHaveAttribute("href", step.href);
+      expect(
+        screen.getByRole("link", { name: new RegExp(`Continue: ${step.title}`) }),
+      ).toHaveAttribute("href", step.href);
+      expect(document.body.innerHTML).not.toContain("spotlight=");
+      unmount();
+    }
   });
 
   it("'Connect your accounts' CTA (as nextStep) navigates PLAIN — no spotlight param (destination has 4 ambiguous connect buttons)", () => {
     const accountsNext = {
       ...roadmap,
-      nextStep: roadmap.steps[2], // accounts
+      nextStep: roadmap.steps[1], // accounts
     };
     mockHook.mockReturnValue({ roadmap: accountsNext, loading: false, reload: vi.fn() });
     render(<CreatorOnboardingRoadmapCard />);
@@ -169,5 +205,32 @@ describe("CreatorOnboardingRoadmapCard", () => {
       "href",
       ACCOUNTS_SURFACE_PATH,
     );
+  });
+
+  /**
+   * REPLACEMENT FOR THE DELETED DRIVE STEP — the point of the whole change.
+   *
+   * Drive was how videos got IN. With the step gone, the roadmap must still
+   * name a way in, and it must be the in-Ripple one. "Publish your first
+   * video" now links to `/posts/create?tab=new`: the Auto Poster's DEFAULT
+   * tab, whose first control is a full-width "Choose a video file" drop zone
+   * backed by `POST /api/videos/presign` (a signed Supabase upload). A bare
+   * "/posts/create" would work today only because "new" happens to be the
+   * fallback tab; the explicit param is what makes it not depend on that.
+   */
+  it("the 'Publish your first video' CTA points at the in-Ripple uploader (?tab=new), which is what replaced Drive", () => {
+    const publishNext = {
+      ...roadmap,
+      nextStep: roadmap.steps[2], // publish
+    };
+    mockHook.mockReturnValue({ roadmap: publishNext, loading: false, reload: vi.fn() });
+    render(<CreatorOnboardingRoadmapCard />);
+    expect(screen.getByRole("link", { name: "Start" })).toHaveAttribute(
+      "href",
+      "/posts/create?tab=new",
+    );
+    expect(
+      screen.getByRole("link", { name: /Continue: Publish your first video/ }),
+    ).toHaveAttribute("href", "/posts/create?tab=new");
   });
 });

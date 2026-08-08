@@ -31,7 +31,34 @@ export type CreatorOnboardingStepId =
   // person makes a new campaign"). SKIPPED for the auto-publishing tiers and
   // whenever no booking URL is configured. See lib/creator/partner-call.ts.
   | "partner-call"
-  | "drive"
+  // ⛔ TOMBSTONE — "drive" was a step here until 2026-08-08.
+  //
+  // Owner, verbatim: "For the new onboarding flow don't require people to
+  // connect their Google Drive. I'm moving away from that onto just using
+  // Ripple."
+  //
+  // MOVING AWAY FROM IS A DIRECTION, NOT A DELETION. Google Drive is still a
+  // fully supported posting source and NOTHING about the feature was removed:
+  // `components/posts/DriveAutoPostSettings.tsx` still ships (reachable from
+  // the Auto Poster's "Your accounts" button → the Google Drive row, which is
+  // its one and only entry point), the batch-import routes
+  // (`/api/videos/from-drive-batch`, `/from-drive-folder`, `/api/drive/folders`),
+  // the `POST /api/campaigns/[id]/drive-watch` cron wiring and the folder
+  // picker are all untouched. What changed is that connecting it is no longer
+  // a CHECKLIST OBLIGATION.
+  //
+  // The step's job — "this is how videos get IN" — is now carried by the
+  // in-Ripple upload path, which is the DEFAULT surface of the page every
+  // creator lands on: /posts/create?tab=new → the composer's "Choose a video
+  // file" drop zone → `POST /api/videos/presign`. The "publish" step below
+  // points straight at it.
+  //
+  // It was REMOVED rather than kept as an optional row because this checklist
+  // renders `steps.filter((s) => !s.skipped)` and drives a percentage: an
+  // always-skipped row is invisible anyway, and a visible-but-uncounted row
+  // would sit permanently unticked next to a "100%" — a checklist that looks
+  // broken forever. See `requiresDriveForPlan` below, which is KEPT (returning
+  // false) so the tier reasoning that used to live here stays readable.
   | "accounts"
   | "plan"
   | "publish";
@@ -41,9 +68,11 @@ export type CreatorOnboardingStepId =
 // stays client-safe with no Prisma/plan server deps.
 //
 // ⚠️ The comment this replaces claimed "LITE inherits the paid-tier path" in
-// `requiresDriveForPlan`. That was WRONG — LITE matches none of that function's
-// branches and falls through to `false`. The behaviour is nonetheless correct
-// (see the note on `requiresDriveForPlan`); only the comment was.
+// `requiresDriveForPlan`. That was WRONG — LITE matched none of that function's
+// branches and fell through to `false`. The behaviour was nonetheless correct;
+// only the comment was. (Moot since 2026-08-08: `requiresDriveForPlan` has no
+// branches left — it returns `false` for every tier. Kept because it records
+// why the ONE canonical union exists, and what a hand-copied enum costs.)
 export type CreatorPlan = import("@/lib/plan-tiers").PlanTier;
 
 export interface CreatorOnboardingStep {
@@ -63,18 +92,49 @@ export interface CreatorOnboardingRoadmap {
   pct: number;
   nextStep: CreatorOnboardingStep | null;
   focusMode: boolean;
-  requiresDrive: boolean;
+  /**
+   * ALWAYS `false` since 2026-08-08 — typed as the literal, not `boolean`, so
+   * reintroducing a required-Drive path is a COMPILE error rather than a
+   * silent product regression.
+   *
+   * Kept (not deleted) precisely because it is the machine-readable statement
+   * of the owner's directive. Deleting the field would delete the very thing a
+   * future regression would have to flip.
+   */
+  requiresDrive: false;
+  /**
+   * Still a REAL fact, still queried, still worth surfacing: this creator has
+   * at least one Google Drive watch folder with live tokens. It is what
+   * distinguishes the existing-Drive cohort (whose integration keeps working
+   * untouched) from everyone else — it just no longer gates anything.
+   */
   driveLinked: boolean;
   effectivePlan: CreatorPlan;
 }
 
 export interface CreatorOnboardingSignals {
   campaignCount: number;
-  driveLinked: boolean;
+  /**
+   * Has a Google Drive watch folder with live tokens. Passed straight through
+   * to `CreatorOnboardingRoadmap.driveLinked`; it no longer completes, skips
+   * or blocks anything, because there is no Drive STEP any more.
+   *
+   * OPTIONAL (2026-08-08) so a caller that does not care about Drive is not
+   * forced to invent a value. Absent ⇒ `false`.
+   */
+  driveLinked?: boolean;
   accountCount: number;
   plannedPostCount: number;
   publishedPostCount: number;
-  requiresDrive: boolean;
+  /**
+   * ⚠️ ACCEPTED AND IGNORED since 2026-08-08.
+   *
+   * The builder no longer reads this. It is still declared (optional) so every
+   * existing caller, fixture and harness keeps compiling, and so that a reader
+   * who goes looking for "where did requiresDrive go" lands on this note
+   * instead of on a type error. See the `"drive"` tombstone above.
+   */
+  requiresDrive?: boolean;
 
   // ── The two 2026-08-08 gates ───────────────────────────────────────────────
   //
@@ -112,34 +172,50 @@ export interface CreatorOnboardingSignals {
 }
 
 /**
- * Does this creator's roadmap include the "link Google Drive" step?
+ * Does this creator's roadmap REQUIRE Google Drive? **No. Never. For anybody.**
  *
- * LITE resolves to FALSE, and that is DELIBERATE, not an oversight. The Drive
+ * ── 2026-08-08, owner, verbatim ────────────────────────────────────────────
+ *   "For the new onboarding flow don't require people to connect their Google
+ *    Drive. I'm moving away from that onto just using Ripple."
+ *
+ * So this returns `false` unconditionally and the "drive" step no longer
+ * exists (see the tombstone on `CreatorOnboardingStepId`). The function is
+ * KEPT rather than deleted for three reasons:
+ *
+ *   1. It is the single named place a reader can grep to find out what
+ *      happened to the Drive requirement.
+ *   2. Its guard suite inverts cleanly — the plan × trialing table that used
+ *      to assert `true` now asserts `false`, so re-introducing ANY true branch
+ *      goes red instead of quietly nagging creators again.
+ *   3. The reasoning below is still TRUE about the FEATURE, and is worth
+ *      keeping as history rather than throwing away.
+ *
+ * ── PRESERVED HISTORY: why FREE and LITE were already false ────────────────
+ * LITE resolved to FALSE, and that was DELIBERATE, not an oversight. The Drive
  * batch-import routes (`/api/videos/from-drive-batch`, `/from-drive-folder`,
  * `/api/drive/folders`, `POST /api/campaigns/[id]/drive-watch`) are all behind
  * `requireProUser()`, whose tier set is PRO|MAX|ADMIN — LITE is not in it.
  * Putting a Drive step on a LITE roadmap would send the creator to a feature
- * their plan cannot use and the API would 403.
+ * their plan cannot use and the API would 403. FREE (non-trialing) was false
+ * for the same reason. That tier fact has NOT changed: Drive remains a PRO+
+ * capability. What changed is that PRO/MAX/ADMIN/trialing creators are no
+ * longer OBLIGED to use it — they are merely allowed to, from the Auto
+ * Poster's "Your accounts" button → the Google Drive row
+ * (`components/posts/DriveAutoPostSettings.tsx`), which is untouched.
  *
- * LITE is listed explicitly below rather than left to fall through the `return`,
- * so this stays a decision a reader can see instead of an accident of which
- * tiers happen to be enumerated.
+ * @deprecated Kept as the tombstone for the Drive onboarding requirement. It
+ * cannot return `true`. Do not add new callers; if you need "can this plan use
+ * Drive at all", ask `requireProUser()` / `PRO_TIER_PLANS`, which is the
+ * authority that actually enforces it.
  */
-export function requiresDriveForPlan(plan: CreatorPlan, isTrialing: boolean): boolean {
-  if (plan === "FREE" && !isTrialing) return false;
-  // LITE cannot reach any Drive route (all are requireProUser / PRO+).
-  if (plan === "LITE" && !isTrialing) return false;
-  return (
-    plan === "PRO" || plan === "MAX" || plan === "ADMIN" || isTrialing
-  );
+export function requiresDriveForPlan(_plan: CreatorPlan, _isTrialing: boolean): false {
+  return false;
 }
 
 export function buildCreatorOnboardingRoadmap(
   signals: CreatorOnboardingSignals,
   effectivePlan: CreatorPlan = "FREE",
 ): CreatorOnboardingRoadmap {
-  const driveDone = !signals.requiresDrive || signals.driveLinked;
-
   const steps: CreatorOnboardingStep[] = [
     {
       id: "discord",
@@ -175,18 +251,11 @@ export function buildCreatorOnboardingRoadmap(
       // Wrong plan, or no booking URL configured ⇒ not a step.
       skipped: signals.partnerCallRequired !== true,
     },
-    {
-      id: "drive",
-      // Renamed from "Connect Google Drive" (owner directive 2026-07-22):
-      // PR #924 already renamed the Auto Poster's own CTA to "Connect
-      // posting source" since Google Drive is one posting-source type among
-      // several — this checklist copy was stale.
-      title: "Connect posting source",
-      description: "Ripple watches a folder and fills your planner automatically.",
-      href: "/posts/create",
-      completed: driveDone,
-      skipped: !signals.requiresDrive,
-    },
+    // ⛔ The "drive" step ("Connect posting source") stood HERE until
+    // 2026-08-08. See the tombstone on `CreatorOnboardingStepId`. Its copy
+    // ("Ripple watches a folder and fills your planner automatically") and its
+    // 2026-07-22 rename from "Connect Google Drive" are preserved there. Drive
+    // itself still works and is still reachable — it is just not homework.
     {
       id: "accounts",
       title: "Connect your accounts",
@@ -207,15 +276,32 @@ export function buildCreatorOnboardingRoadmap(
       // open the planner). Copy describes THAT, not a promise about content.
       title: "Open your planner",
       description: "Visit the planner — Ripple lines up your first few days automatically.",
-      href: "/posts/create",
+      // ⚠️ `?tab=planner` is LOAD-BEARING, not decoration. /posts/create's
+      // tab resolver is `tabParam === "planner" || tabParam === "campaigns"
+      // ? tabParam : "new"`, so a bare "/posts/create" lands on the NEW VIDEO
+      // composer, not the planner. That mattered the moment Drive stopped
+      // being the step before this one: the planner rows this step waits on
+      // (`plannedPostCount > 0`) are written by `PostPlannerTable`'s
+      // `POST /api/posts/ensure-daily`, which only fires when the PLANNER
+      // renders. Sending "Open your planner" to a page that opens the composer
+      // meant the step could never complete from its own CTA — and it gates
+      // six routes via NAV_RULES.
+      href: "/posts/create?tab=planner",
       completed: signals.plannedPostCount > 0,
       skipped: false,
     },
     {
       id: "publish",
       title: "Publish your first video",
-      description: "Your first post goes live.",
-      href: "/posts/create",
+      // THIS STEP INHERITED THE DELETED "drive" STEP'S JOB: it is now the
+      // roadmap's answer to "how do my videos get in?". `?tab=new` is the
+      // composer, whose first control is a full-width "Choose a video file"
+      // drop zone wired to `POST /api/videos/presign` — a signed Supabase
+      // upload straight into Ripple, no Google Drive anywhere in the path.
+      // (Drive is still available for creators who prefer it: Auto Poster →
+      // "Your accounts" → Google Drive.)
+      description: "Upload a video right here in Ripple — your first post goes live.",
+      href: "/posts/create?tab=new",
       completed: signals.publishedPostCount > 0,
       skipped: false,
     },
@@ -244,8 +330,13 @@ export function buildCreatorOnboardingRoadmap(
     pct,
     nextStep,
     focusMode: !planDone,
-    requiresDrive: signals.requiresDrive,
-    driveLinked: signals.driveLinked,
+    // Hardcoded, and deliberately NOT `signals.requiresDrive`: the signal is
+    // accepted-and-ignored (see its docblock) so a stale caller still passing
+    // `requiresDrive: true` cannot resurrect the requirement through the back
+    // door. The literal `false` type on CreatorOnboardingRoadmap makes any
+    // attempt to widen this a compile error.
+    requiresDrive: false,
+    driveLinked: signals.driveLinked === true,
     effectivePlan,
   };
 }
@@ -264,6 +355,12 @@ export function buildCreatorOnboardingRoadmap(
  * ORDER IS MEANINGFUL: `navLockStep` returns the FIRST unmet step, so the
  * creator is told about the earliest thing they can act on rather than the
  * last one in the list.
+ *
+ * NO RULE HAS EVER NAMED "drive" — checked when the Drive step was removed
+ * (2026-08-08). That is the reason removing the step could not strand a route
+ * behind a prerequisite that no longer exists (a permanently locked page).
+ * `lib/creator/__tests__/no-drive-onboarding.test.ts` pins it by DERIVING the
+ * required-step set from this table rather than trusting this sentence.
  */
 const NAV_RULES: Record<string, CreatorOnboardingStepId | readonly CreatorOnboardingStepId[]> = {
   "/finances": "accounts",

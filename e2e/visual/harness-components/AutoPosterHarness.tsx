@@ -187,14 +187,15 @@ function installStubFetch(world: HarnessWorldName) {
       return jsonResponse({
         steps: [
           { id: "campaign", title: "Set up your campaign", description: "", href: "/campaigns", completed: true, skipped: false },
-          { id: "drive", title: "Connect posting source", description: "", href: "/posts/create", completed: true, skipped: false },
+          // "drive" was removed 2026-08-08 with the Google Drive onboarding
+          // requirement — 5 steps became 4.
           { id: "accounts", title: "Connect your accounts", description: "", href: "/posts/create?accounts=1", completed: true, skipped: false },
-          { id: "plan", title: "Open your planner", description: "", href: "/posts/create", completed: true, skipped: false },
-          { id: "publish", title: "Publish your first video", description: "", href: "/posts/create", completed: true, skipped: false },
+          { id: "plan", title: "Open your planner", description: "", href: "/posts/create?tab=planner", completed: true, skipped: false },
+          { id: "publish", title: "Publish your first video", description: "", href: "/posts/create?tab=new", completed: true, skipped: false },
         ],
         trail: [],
-        done: 5,
-        total: 5,
+        done: 4,
+        total: 4,
         pct: 100,
         nextStep: null,
         focusMode: false,

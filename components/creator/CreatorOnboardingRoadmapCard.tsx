@@ -10,33 +10,41 @@ import type { CreatorOnboardingStep, CreatorOnboardingStepId } from "@/lib/creat
 /**
  * Destination overrides for checklist CTAs that should spotlight a specific
  * control on the page they land on (owner directive 2026-07-22). Only steps
- * with a clear, single destination control get an entry:
+ * with a clear, single destination control ever get an entry.
  *
- *  - "drive" ("Connect posting source") → the Auto Poster's Plan tab
- *    (default), where the sticky tab row's Connect posting source button
- *    lives (#924).
- *  - "campaign" ("Set up your campaign") → /campaigns is a thin redirect to
- *    /posts/create?tab=campaigns (UI cleanup batch 2); link straight to the
- *    resolved destination so the spotlight param survives the hop, and
- *    highlight the Campaigns tab in that same sticky tab row.
+ * ── IT IS CURRENTLY EMPTY, AND THAT IS THE CORRECT STATE ───────────────────
+ * All three entries it ever held have been retired, each for a reason worth
+ * keeping legible:
  *
- * "accounts" ("Connect your accounts") is intentionally NOT included: its
- * destination renders FOUR separate platform-connect buttons
- * (Instagram/TikTok/YouTube/Facebook) with no single "the" button to
- * highlight, so it keeps navigating with its plain step.href, unspotlit.
+ *  - "campaign" ("Set up your campaign") → pointed at the Campaigns TAB in the
+ *    Auto Poster's sticky tab row. That tab was cut (Auto Poster redesign §4 —
+ *    two tabs only) and /campaigns became its own route again, so there was no
+ *    control left on the destination to flash.
+ *  - "drive" ("Connect posting source") → pointed at the Auto Poster's
+ *    "Your accounts" button (`connect-posting-source`), which opens the modal
+ *    the Drive watcher lives in (redesign §8.4). REMOVED 2026-08-08 because
+ *    the STEP was removed: the owner dropped the Google Drive onboarding
+ *    requirement ("I'm moving away from that onto just using Ripple"). The
+ *    Drive feature and that button are both still there — see the tombstone in
+ *    lib/creator/onboarding-roadmap-shared.ts.
+ *  - "accounts" ("Connect your accounts") was never included: its destination
+ *    renders FOUR separate platform-connect buttons (Instagram / TikTok /
+ *    YouTube / Facebook) with no single "the" button to highlight.
+ *
+ * The map and `ctaHref` are KEPT rather than inlined so the next step that
+ * earns a spotlight is one line of wiring, not a re-invention. The remaining
+ * steps navigate with their plain `step.href`, which already carries the right
+ * `?tab=` for the surface each one means (see the step definitions).
+ *
+ * NOTE: `useSpotlightTarget("connect-posting-source")` still lives on the Auto
+ * Poster's "Your accounts" button (app/posts/create/page.tsx). It is now a
+ * destination with no in-app source link — deliberately left in place because
+ * it costs nothing, still works for a hand-built deep link, and ripping it out
+ * is a different change from this one.
  */
 const SPOTLIGHT_TARGETS: Partial<
   Record<CreatorOnboardingStepId, { href: string; targetId: string }>
-> = {
-  // The posting source moved INSIDE the accounts modal (Auto Poster redesign,
-  // §8.4 — it is no longer a permanent header button), so this now flashes the
-  // "Your accounts" button that opens it. Still a real, visible target.
-  drive: { href: "/posts/create", targetId: "connect-posting-source" },
-  // "campaign" no longer has a spotlight target: the Campaigns TAB was cut
-  // (§4 — two tabs only) and /campaigns is its own route again, so there is no
-  // control on the destination to flash. The step navigates with its plain
-  // step.href, exactly as "accounts" already did.
-};
+> = {};
 
 /** The href to navigate to for a checklist step's Start/Continue CTA. */
 function ctaHref(step: CreatorOnboardingStep): string {

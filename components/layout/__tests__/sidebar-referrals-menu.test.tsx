@@ -71,14 +71,17 @@ vi.mock("@/components/creator/useCreatorOnboardingRoadmap", () => ({
   useCreatorOnboardingRoadmap: () => mockRoadmapHook(),
 }));
 
-/** Full 5-step set, all UNLOCKED by default — the "plan" step is the one
- *  Referrals is gated on (NAV_RULES["/referrals"] === "plan"). */
+/** Full step set, all UNLOCKED by default — the "plan" step is the one
+ *  Referrals is gated on (NAV_RULES["/referrals"] === "plan").
+ *
+ *  UPDATED 2026-08-08: the "drive" step (2nd entry, always `skipped: true`
+ *  here) was removed with the Google Drive onboarding requirement. It gated
+ *  nothing — Referrals waits on "plan" and always did. */
 function buildSteps(
   overrides: Partial<Record<CreatorOnboardingStep["id"], Partial<CreatorOnboardingStep>>> = {},
 ): CreatorOnboardingStep[] {
   const base: CreatorOnboardingStep[] = [
     { id: "campaign", title: "Set up your campaign", description: "d", href: "/campaigns", completed: true, skipped: false },
-    { id: "drive", title: "Connect posting source", description: "d", href: "/posts/create", completed: true, skipped: true },
     { id: "accounts", title: "Connect your accounts", description: "d", href: "/accounts", completed: true, skipped: false },
     { id: "plan", title: "Plan your first week", description: "d", href: "/posts/create", completed: true, skipped: false },
     { id: "publish", title: "Publish your first video", description: "d", href: "/posts/create", completed: true, skipped: false },
