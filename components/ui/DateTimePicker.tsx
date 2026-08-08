@@ -13,10 +13,13 @@
  * tokens are declared under `:root, .light` and `.dark` (app/globals.css), and
  * <body> is a CHILD of <html> — so a body portal inherits them like any other
  * node. Appending a div to document.body in a real browser and reading its
- * computed style gives:
- *
- *   light   --color-danger #be123c   --surface #fff       text-themed rgb(27,42,74)
- *   dark    --color-danger #f26d7e   --surface #0d1220    text-themed rgb(230,232,236)
+ * computed style gave one value per theme, whatever those values happen to be
+ * — which is the whole point, and why the specimen table that used to sit here
+ * has been removed. It quoted `--surface #0d1220` and `text-themed
+ * rgb(230,232,236)` for Night; V2.2 warmed both (`#16120A`, `rgb(234,232,228)`)
+ * and the table went on advertising the pre-warming palette. A docblock that
+ * restates token values is a second copy of the palette with no test behind it.
+ * app/globals.css is the source; read it there.
  *
  * So every branch was choosing between two values the cascade already knew.
  * The ternaries are gone and the classes are tokens.

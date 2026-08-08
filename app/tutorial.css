@@ -1,19 +1,27 @@
-/* ── Ripple V2.1 · Signal · Grid · Klein ───────────────────────────────────
+/* ── Ripple V2.2 · Signal · Grid · Klein ───────────────────────────────────
    The driver.js popover is the surface a user reads at EVERY step of the
    brand tour, so it is the loudest advertisement for whichever design
    language it wears. It is a display surface: the `--loud` instrument fill
-   (#0C1428, the same in both themes — an instrument screen does not change
-   with the room lights), radius 0, hairline frame, no blur. Values are
-   literal rather than `var(--…)` because driver.js appends the popover to
-   <body>, outside any themed subtree, and the file is loaded by the tour
-   alone (single importer: app/onboarding/brand/page.tsx).
-   Measured on #0C1428: #E6E8EE 14.95:1 · #A3AABF 7.90:1 · white on the
-   Klein fill 10.69:1, with the lifted-Klein border defining its shape. */
+   (the same in both themes — an instrument screen does not change with the
+   room lights), radius 0, hairline frame, no blur.
+
+   These are `var(--…)` references, NOT copies. The earlier version of this
+   file restated every value and justified it with "driver.js appends the
+   popover to <body>, outside any themed subtree" — which is not true of
+   custom properties: <body> is a child of the <html> that
+   lib/theme-context.tsx themes and app/globals.css declares the tokens on, so
+   they inherit here like anywhere else. The literals happened to still be
+   correct, and that is precisely how a copy survives long enough to go wrong
+   (the swatch tables on /review/harness/design-language did not).
+
+   Measured on the display fill: --loud-text 14.95:1 · --loud-muted 7.90:1 ·
+   --accent-fill-label on the Klein fill 10.69:1, with the lifted-Klein border
+   defining its shape. */
 .tutorial-popover {
-  background: #0c1428 !important;
-  border: 1px solid rgba(230, 232, 238, 0.16) !important;
+  background: var(--loud) !important;
+  border: 1px solid var(--loud-hairline) !important;
   border-radius: 0 !important;
-  color: #e6e8ee !important;
+  color: var(--loud-text) !important;
 }
 
 .tutorial-popover .driver-popover-title {
@@ -24,7 +32,7 @@
 }
 
 .tutorial-popover .driver-popover-description {
-  color: #a3aabf;
+  color: var(--loud-muted);
   font-size: 14px;
   line-height: 1.55;
 }
@@ -34,14 +42,17 @@
   font-size: 11px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #a3aabf;
+  color: var(--loud-muted);
 }
 
 /* Primary: the Klein fill + white label. On the display fill the fill itself
-   is only 1.86:1, so the lifted-Klein border is what defines the button. */
+   is only 1.86:1, so the lifted-Klein border is what defines the button. That
+   border is --accent-fill-border, which is `transparent` in Day — the popover
+   is a night surface in BOTH themes, so it needs the Night value
+   unconditionally and states it here. */
 .tutorial-popover button {
-  background: #002fa7 !important;
-  color: #ffffff !important;
+  background: var(--accent-fill) !important;
+  color: var(--accent-fill-label) !important;
   border: 1px solid rgba(124, 150, 255, 0.45) !important;
   border-radius: 0 !important;
   padding: 6px 16px !important;
@@ -55,8 +66,8 @@
 /* Secondary: outline only — one primary per view. */
 .tutorial-popover button.driver-popover-prev-btn {
   background: transparent !important;
-  color: #e6e8ee !important;
-  border: 1px solid rgba(230, 232, 238, 0.42) !important;
+  color: var(--loud-text) !important;
+  border: 1px solid color-mix(in srgb, var(--loud-text) 42%, transparent) !important;
 }
 
 /* ─── "Skip for now" controls ──────────────────────────────────────────────
@@ -72,9 +83,9 @@
   font-size: 13px !important;
   line-height: 1.5 !important;
   white-space: nowrap !important;
-  /* #A3AABF is 7.90:1 on the display fill; the old rgba(255,255,255,0.55)
+  /* --loud-muted is 7.90:1 on the display fill; the old rgba(255,255,255,0.55)
      composited to ~4.4:1 — under the 4.5:1 body floor. */
-  color: #a3aabf !important;
+  color: var(--loud-muted) !important;
   border: none !important;
   padding: 6px 10px !important;
   font-weight: 400 !important;
@@ -84,8 +95,8 @@
 
 .tutorial-popover button.tutorial-skip-btn:hover,
 .tutorial-popover button.tutorial-skip-btn:focus {
-  color: #e6e8ee !important;
-  background: rgba(230, 232, 238, 0.08) !important;
+  color: var(--loud-text) !important;
+  background: color-mix(in srgb, var(--loud-text) 8%, transparent) !important;
 }
 
 /* While a driver.js step is active, driver's stylesheet disables pointer

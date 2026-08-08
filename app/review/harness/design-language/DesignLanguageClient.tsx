@@ -8,17 +8,24 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { StatCard } from "@/components/ui/StatCard";
 import { Tabs, type TabItem } from "@/components/ui/Tabs";
+import type { HarnessPalette, Swatch as SwatchType } from "./palette";
 
 /**
- * RIPPLE V2.1 — SIGNAL · GRID · KLEIN
+ * RIPPLE V2.2 — SIGNAL · GRID · KLEIN
  *
- * A precision-instrument language: cool neutral grounds, hairline structure,
- * mono for everything counted, and one pigment — Klein #002FA7 — spent as the
- * plotted signal (action, selection, focus, the trace). The ripple survives as
- * a diagram of physics, not water: one impulse, a decaying wave train, drawn
- * as a cross-section on a graticule. Texture is structure (the grid), never
- * noise — grain is retired. Every color pairing below is WCAG-measured; the
- * ratios printed on the swatches are computed, not eyeballed.
+ * A precision-instrument language: a warm bone ground under cool ink type,
+ * hairline structure, mono for everything counted, and one pigment —
+ * International Klein Blue — spent as the plotted signal (action, selection,
+ * focus, the trace). The ripple survives as a diagram of physics, not water:
+ * one impulse, a decaying wave train, drawn as a cross-section on a graticule.
+ * Texture is structure (the grid), never noise — grain is retired.
+ *
+ * ⚠️ NO PALETTE VALUE IS AUTHORED IN THIS FILE. Every colour and every printed
+ * ratio is parsed out of app/globals.css (see ./palette.ts) and every --dl-*
+ * below is a var() reference to a real token. The page kept its own copy once
+ * and went on advertising the cool grey ground for a whole release after the
+ * tokens had moved to warm bone — i.e. the page a reviewer opens to check the
+ * change was contradicting it. Guarded by ./__tests__/palette.test.ts.
  */
 
 type Theme = "light" | "dark";
@@ -30,36 +37,57 @@ type Theme = "light" | "dark";
 /* ------------------------------------------------------------------ */
 
 const CSS = `
-.dl-root {
-  /* DAY (light) — cool neutral ground, ink type, Klein trace */
-  --dl-bg: #F4F5F7;
-  --dl-raised: #FFFFFF;
-  --dl-text: #1B2A4A;            /* ink — the secondary voice */
-  --dl-muted: #4E5A72;
-  --dl-faint: #5E6883;
-  --dl-accent: #002FA7;          /* International Klein Blue. The one accent. */
-  --dl-accent-hover: #00278C;
-  --dl-accent-label: #FFFFFF;
-  --dl-accent-border: transparent;
-  --dl-link: #002FA7;
-  --dl-focus: #002FA7;
-  --dl-hairline: rgba(27, 42, 74, 0.14);
-  --dl-border: rgba(27, 42, 74, 0.55);
-  --dl-loud: #0C1428;            /* display — scope panels, empty states, the footer bar */
-  --dl-loud-text: #E6E8EE;
-  --dl-loud-muted: #A3AABF;
-  --dl-loud-hairline: rgba(230, 232, 238, 0.16);
-  --dl-elevated: #1B2A4A;        /* ink as a surface (dark-theme modals) */
-  --dl-gridline: rgba(27, 42, 74, 0.10);
-  --dl-sel: rgba(0, 47, 167, 0.08);
-  --dl-hover-row: rgba(27, 42, 74, 0.04);
-  --dl-ok: #077453;
-  --dl-warn: #8A5A00;
-  --dl-danger: #BE123C;
-  --dl-danger-label: #FFFFFF;
-  --dl-scrim: rgba(16, 21, 30, 0.45);
-  --color-primary: #002FA7;      /* RippleLoader reads this */
+/* -- tokens ---------------------------------------------------------
+ * NOT A COPY OF THE PALETTE. Every --dl-* below is a REFERENCE to the app's
+ * own token in app/globals.css. This block used to restate all 28 values, and
+ * when V2.2 warmed the ground (#F4F5F7 -> #F8F5F0, night #07090F -> #0B0905)
+ * and made --chart-1..8 polychrome, the copy stayed behind — so the one page a
+ * reviewer opens to CHECK that change went on rendering the palette it
+ * replaced. A review surface that can disagree with the thing it reviews is
+ * worse than no review surface.
+ *
+ * The theme scope is the app's own class: .dl-root carries the light or dark
+ * class (see the render below), which is exactly what lib/theme-context.tsx
+ * puts on <html>, so globals.css's :root, .light / .dark block applies to this
+ * subtree — independent of whatever theme the rest of the document is in.
+ * That is also why .dl-tokens is a separate class: any element that opens a
+ * new theme scope (the two side-by-side swatch panels, the display panels)
+ * re-applies it and every --dl-* re-resolves there. Custom properties are
+ * substituted at the declaring element, so a nested scope must redeclare. */
+.dl-tokens {
+  --dl-bg: var(--background);
+  --dl-raised: var(--surface);
+  --dl-text: var(--foreground);
+  --dl-muted: var(--glass-text-muted);
+  --dl-faint: var(--glass-text-dim);
+  --dl-accent: var(--accent-fill);          /* the pigment; it does not change in the dark */
+  /* There is no --accent-fill-hover token, so the hover is DERIVED from the
+     fill and the theme's own type colour: darker in Day, lighter in Night,
+     one rule, both directions, and it tracks the pigment automatically. */
+  --dl-accent-hover: color-mix(in srgb, var(--accent-fill) 88%, var(--foreground));
+  --dl-accent-label: var(--accent-fill-label);
+  --dl-accent-border: var(--accent-fill-border);
+  --dl-link: var(--link);
+  --dl-focus: var(--focus);
+  --dl-hairline: var(--hairline);
+  --dl-border: var(--border-strong);
+  --dl-loud: var(--loud);                   /* display — scope panels, empty states, the footer bar */
+  --dl-loud-text: var(--loud-text);
+  --dl-loud-muted: var(--loud-muted);
+  --dl-loud-hairline: var(--loud-hairline);
+  --dl-elevated: var(--elevated);
+  --dl-gridline: var(--gridline);
+  --dl-sel: var(--sel);
+  --dl-hover-row: var(--glass-hover);
+  --dl-ok: var(--color-success);
+  --dl-warn: var(--color-warning);
+  --dl-danger: var(--color-danger);
+  --dl-danger-fill: var(--danger-fill);
+  --dl-danger-label: var(--danger-fill-label);
+  --dl-scrim: var(--scrim);
+}
 
+.dl-root {
   background: var(--dl-bg);
   color: var(--dl-text);
   font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
@@ -68,38 +96,14 @@ const CSS = `
   -webkit-font-smoothing: antialiased;
   min-height: 100vh;
 }
-.dl-root.dark {
-  /* NIGHT (dark) — near-black ground, chalk type, Klein lifted to read */
-  --dl-bg: #07090F;
-  --dl-raised: #0D1220;
-  --dl-text: #E6E8EC;
-  --dl-muted: #A3AABF;
-  --dl-faint: #818BA6;
-  --dl-accent: #002FA7;          /* the pigment does not change in the dark */
-  --dl-accent-hover: #003BD1;
-  --dl-accent-border: rgba(124, 150, 255, 0.45);
-  --dl-link: #7C96FF;            /* Klein, lifted to read on night */
-  --dl-focus: #7C96FF;
-  --dl-hairline: rgba(230, 232, 236, 0.13);
-  --dl-border: rgba(230, 232, 236, 0.42);
-  --dl-loud: #0C1428;
-  --dl-loud-text: #E6E8EE;
-  --dl-loud-muted: #A3AABF;
-  --dl-loud-hairline: rgba(230, 232, 238, 0.16);
-  --dl-elevated: #1B2A4A;
-  --dl-gridline: rgba(230, 232, 236, 0.08);
-  --dl-sel: rgba(124, 150, 255, 0.14);
-  --dl-hover-row: rgba(230, 232, 236, 0.05);
-  --dl-ok: #3FCFA4;
-  --dl-warn: #E2C14B;
-  --dl-danger: #F26D7E;
-  --dl-danger-label: #FFFFFF;
-  --dl-scrim: rgba(0, 0, 0, 0.60);
-  --color-primary: #7C96FF;
-}
 
-.dl-root ::selection { background: rgba(0, 47, 167, 0.85); color: #FFFFFF; }
-.dl-root.dark ::selection { background: rgba(124, 150, 255, 0.35); color: #E6E8EC; }
+/* Selection mirrors globals.css: the pigment at 85% behind its own label in
+   Day, the lifted Klein at 35% behind chalk in Night. Scoped rather than
+   inherited because the harness theme is independent of the document theme —
+   globals' own .dark ::selection rule would fire on a Day harness inside a Night
+   app. Derived from the tokens with color-mix, not restated. */
+.dl-root ::selection { background: color-mix(in srgb, var(--dl-accent) 85%, transparent); color: var(--dl-accent-label); }
+.dl-root.dark ::selection { background: color-mix(in srgb, var(--dl-link) 35%, transparent); color: var(--dl-text); }
 
 .dl-root :is(a, button, input, select, [tabindex]):focus-visible {
   outline: 2px solid var(--dl-focus);
@@ -149,7 +153,13 @@ const CSS = `
     repeating-linear-gradient(90deg, var(--dl-gridline) 0 1px, transparent 1px 28px);
 }
 .dl-shield { background: var(--dl-bg); }
-.dl-scope { position: relative; background: var(--dl-loud); color: var(--dl-loud-text); --dl-gridline: rgba(230, 232, 238, 0.09); }
+/* A display surface is a NIGHT scope in both themes — an instrument screen
+   does not change with the room lights — so it carries the dl-tokens dark classes in the
+   render and every --dl-* inside it resolves to the Night token. That is what
+   gives the trace and the button border on this panel the lifted Klein without
+   anyone typing #7C96FF. The graticule on it is derived from the display's own
+   chalk rather than restated. */
+.dl-scope { position: relative; background: var(--dl-loud); color: var(--dl-loud-text); --dl-gridline: color-mix(in srgb, var(--dl-loud-text) 9%, transparent); }
 .dl-scope .dl-shield { background: var(--dl-loud); }
 
 /* -- buttons: hard-edged, one pigment ------------------------------ */
@@ -171,8 +181,9 @@ const CSS = `
 .dl-btn-secondary:hover { border-color: var(--dl-text); }
 .dl-btn-ghost { background: transparent; color: var(--dl-muted); }
 .dl-btn-ghost:hover { color: var(--dl-text); background: var(--dl-hover-row); }
-.dl-btn-danger { background: var(--dl-danger-fill, var(--dl-danger)); color: var(--dl-danger-label); }
-.dl-root.dark .dl-btn-danger { background: #BE123C; }
+/* Destructive keeps the crimson FILL in both themes (--danger-fill), which is
+   not the same token as the readable danger TEXT (--color-danger). */
+.dl-btn-danger { background: var(--dl-danger-fill); color: var(--dl-danger-label); }
 .dl-btn-danger:hover { filter: brightness(0.92); }
 .dl-btn[disabled] { opacity: 0.45; cursor: not-allowed; }
 .dl-btn[disabled]:active { transform: none; }
@@ -221,7 +232,7 @@ const CSS = `
 .dl-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; background: var(--dl-muted); transition: transform 120ms cubic-bezier(0.2, 0, 0, 1), background-color 120ms; }
 .dl-switch[aria-checked="true"] { background: var(--dl-accent); border-color: var(--dl-accent); }
 .dl-root.dark .dl-switch[aria-checked="true"] { border-color: var(--dl-link); }
-.dl-switch[aria-checked="true"]::after { transform: translateX(16px); background: #FFFFFF; }
+.dl-switch[aria-checked="true"]::after { transform: translateX(16px); background: var(--dl-accent-label); }
 
 /* -- status: typographic, not pill-shaped -------------------------- */
 .dl-status { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
@@ -263,7 +274,9 @@ const CSS = `
 /* -- swatches ------------------------------------------------------ */
 .dl-swatchgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 12px; }
 .dl-swatch-chip { height: 96px; padding: 10px 12px; display: flex; flex-direction: column; justify-content: space-between; border: 1px solid var(--dl-hairline); }
-.dl-theme-panel { padding: 24px; border: 1px solid var(--dl-hairline); }
+/* Each panel opens its own theme scope (dl-tokens light / dl-tokens dark),
+   so it shows the REAL Day and Night surfaces side by side in either mode. */
+.dl-theme-panel { padding: 24px; border: 1px solid var(--dl-hairline); background: var(--dl-raised); color: var(--dl-text); }
 
 /* -- spacing / grid demo ------------------------------------------- */
 .dl-spacerow { display: flex; align-items: flex-end; gap: 20px; flex-wrap: wrap; }
@@ -352,15 +365,7 @@ function SectionHead({ idx, title, note }: { idx: string; title: string; note?: 
   );
 }
 
-type SwatchDef = {
-  hex: string;
-  name: string;
-  role: string;
-  fg: string;
-  ratio?: string;
-};
-
-function Swatch({ s }: { s: SwatchDef }) {
+function Swatch({ s }: { s: SwatchType }) {
   return (
     <div>
       <div className="dl-swatch-chip" style={{ background: s.hex, color: s.fg }}>
@@ -374,31 +379,6 @@ function Swatch({ s }: { s: SwatchDef }) {
     </div>
   );
 }
-
-const LIGHT_SWATCHES: SwatchDef[] = [
-  { hex: "#F4F5F7", name: "ground", role: "page ground (cool)", fg: "#1B2A4A" },
-  { hex: "#FFFFFF", name: "surface", role: "cards · tables", fg: "#1B2A4A" },
-  { hex: "#1B2A4A", name: "ink", role: "text — the secondary voice", fg: "#E6E8EE", ratio: "13.04:1" },
-  { hex: "#4E5A72", name: "ink-muted", role: "secondary text", fg: "#FFFFFF", ratio: "6.35:1" },
-  { hex: "#5E6883", name: "ink-faint", role: "captions", fg: "#FFFFFF", ratio: "5.09:1" },
-  { hex: "#002FA7", name: "klein", role: "the one accent", fg: "#FFFFFF", ratio: "9.80:1 · lbl 10.69:1" },
-  { hex: "#0C1428", name: "display", role: "scope panels · empty states", fg: "#E6E8EE", ratio: "14.95:1" },
-  { hex: "#077453", name: "ok", role: "posted · paid", fg: "#FFFFFF", ratio: "5.30:1" },
-  { hex: "#8A5A00", name: "warn", role: "review · expiring", fg: "#FFFFFF", ratio: "5.43:1" },
-  { hex: "#BE123C", name: "danger", role: "failed · destructive", fg: "#FFFFFF", ratio: "5.76:1 · lbl 6.29:1" },
-];
-
-const DARK_SWATCHES: SwatchDef[] = [
-  { hex: "#07090F", name: "night", role: "ground", fg: "#E6E8EC" },
-  { hex: "#0D1220", name: "night-raised", role: "cards · tables", fg: "#E6E8EC" },
-  { hex: "#1B2A4A", name: "ink", role: "elevated: modals · popovers", fg: "#E6E8EC", ratio: "11.59:1" },
-  { hex: "#E6E8EC", name: "chalk", role: "text", fg: "#07090F", ratio: "16.23:1" },
-  { hex: "#A3AABF", name: "chalk-muted", role: "secondary text", fg: "#07090F", ratio: "8.59:1" },
-  { hex: "#7C96FF", name: "klein-lift", role: "links · focus · active", fg: "#07090F", ratio: "7.26:1" },
-  { hex: "#002FA7", name: "klein", role: "button fill (bordered)", fg: "#FFFFFF", ratio: "lbl 10.69:1" },
-  { hex: "#3FCFA4", name: "ok", role: "posted · paid", fg: "#07090F", ratio: "10.12:1" },
-  { hex: "#F26D7E", name: "danger", role: "failed", fg: "#07090F", ratio: "6.89:1" },
-];
 
 const STATUS_COLOR: Record<string, string> = {
   POSTED: "var(--dl-ok)",
@@ -569,12 +549,27 @@ function PrimitiveSpecimens({ theme }: { theme: Theme }) {
 /* Page                                                                */
 /* ------------------------------------------------------------------ */
 
-export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) {
+export function DesignLanguageClient({
+  initialTheme,
+  palette,
+}: {
+  initialTheme: Theme;
+  /**
+   * Parsed out of app/globals.css by the server component. Nothing on this page
+   * carries its own copy of a palette value any more — see ./palette.ts for why
+   * that rule is absolute here of all places.
+   */
+  palette: HarnessPalette;
+}) {
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [switchOn, setSwitchOn] = useState(true);
 
+  /* `light` / `dark` is the app's own theme class (lib/theme-context.tsx puts
+     the same one on <html>), so globals.css applies its real token block to
+     this subtree regardless of the document theme. `dl-tokens` maps those onto
+     the scoped --dl-* names. */
   return (
-    <div className={`dl-root${theme === "dark" ? " dark" : ""}`}>
+    <div className={`dl-root dl-tokens ${theme === "dark" ? "dark" : "light"}`}>
       <style dangerouslySetInnerHTML={{ __html: CSS }} />
 
       {/* ============ MASTHEAD — the instrument panel ============ */}
@@ -582,7 +577,7 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
         <div className="dl-shell" style={{ padding: "28px 20px 64px" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
             <span className="dl-micro" style={{ color: "var(--dl-muted)" }}>
-              RIPPLE — VISUAL LANGUAGE V2.1
+              RIPPLE — VISUAL LANGUAGE V2.2
             </span>
             <div
               style={{ display: "flex", gap: 1, border: "1px solid var(--dl-border)" }}
@@ -598,7 +593,7 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
                   style={{
                     padding: "6px 14px",
                     background: theme === t ? "var(--dl-accent)" : "transparent",
-                    color: theme === t ? "#FFFFFF" : "var(--dl-muted)",
+                    color: theme === t ? "var(--dl-accent-label)" : "var(--dl-muted)",
                     border: 0,
                     cursor: "pointer",
                   }}
@@ -631,15 +626,16 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
           </div>
 
           <div style={{ display: "flex", gap: 24, marginTop: 40, flexWrap: "wrap", alignItems: "flex-end" }}>
-            <div style={{ width: 120, height: 120, background: "#002FA7", flexShrink: 0, display: "flex", alignItems: "flex-end", padding: 10 }}>
-              <span className="dl-micro" style={{ color: "#FFFFFF" }}>IKB<br />#002FA7</span>
+            <div style={{ width: 120, height: 120, background: "var(--dl-accent)", flexShrink: 0, display: "flex", alignItems: "flex-end", padding: 10 }}>
+              {/* The hex is READ OUT of globals.css, not typed here. */}
+              <span className="dl-micro" style={{ color: "var(--dl-accent-label)" }}>IKB<br />{palette.accent}</span>
             </div>
             <p className="dl-body dl-muted-t" style={{ maxWidth: 460, margin: 0 }}>
-              One pigment, hairline structure, cool ground. The system is an
-              instrument, not a poster: a Swiss timetable, a signal readout,
-              and a 147-row planner all speak the same language. Texture is a
-              graticule — structure, never noise — and it never sits under
-              working text.
+              One pigment, hairline structure, a warm bone ground under cool ink
+              type. The system is an instrument, not a poster: a Swiss
+              timetable, a signal readout, and a 147-row planner all speak the
+              same language. Texture is a graticule — structure, never noise —
+              and it never sits under working text.
             </p>
           </div>
         </div>
@@ -653,38 +649,68 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
             title="Color"
             note="Every ratio printed below is measured (WCAG 2.x). Klein is the only voice with an opinion; everything else is ground, surface, ink, chalk."
           />
+          {/* Each panel carries the app's own theme class, so it renders the
+              REAL Day and Night token block side by side whichever mode the
+              page is in. The chips, and every ratio printed on them, are parsed
+              out of app/globals.css on the server (./palette.ts). */}
           <div style={{ display: "grid", gap: 24, gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))" }}>
-            <div
-              className="dl-theme-panel"
-              style={{ background: "#FFFFFF", color: "#1B2A4A", "--dl-hairline": "rgba(27,42,74,0.16)" } as React.CSSProperties}
-            >
-              <div className="dl-micro" style={{ marginBottom: 16, color: "#4E5A72" }}>Day — light</div>
+            <div className="dl-theme-panel dl-tokens light">
+              <div className="dl-micro dl-muted-t" style={{ marginBottom: 16 }}>Day — light</div>
               <div className="dl-swatchgrid">
-                {LIGHT_SWATCHES.map((s) => (
+                {palette.light.map((s) => (
                   <Swatch key={s.name} s={s} />
                 ))}
               </div>
             </div>
-            <div
-              className="dl-theme-panel"
-              style={{ background: "#07090F", color: "#E6E8EC", borderColor: "rgba(230,232,236,0.13)", "--dl-hairline": "rgba(230,232,236,0.15)" } as React.CSSProperties}
-            >
-              <div className="dl-micro" style={{ marginBottom: 16, color: "#A3AABF" }}>Night — dark, its own identity</div>
+            <div className="dl-theme-panel dl-tokens dark">
+              <div className="dl-micro dl-muted-t" style={{ marginBottom: 16 }}>Night — dark, its own identity</div>
               <div className="dl-swatchgrid">
-                {DARK_SWATCHES.map((s) => (
+                {palette.dark.map((s) => (
                   <Swatch key={s.name} s={s} />
                 ))}
               </div>
             </div>
           </div>
+
+          {/* The data-viz ramp. It is here because V2.1 spent all eight slots on
+              lightness steps of ONE navy, so every dashboard rendered
+              monochrome; the hue names and the "graphic only" notes below are
+              DERIVED from the values, so a ramp that collapses back into the
+              blue family says so on this page instead of looking fine. */}
+          <h3 className="dl-h3" style={{ margin: "40px 0 4px" }}>Data-viz series — --chart-1..8</h3>
+          <p className="dl-sm dl-muted-t" style={{ maxWidth: 720, margin: "0 0 20px" }}>
+            Klein anchors slot 1; the other seven are genuine, separable hues, not
+            lightness steps. Every step clears 3:1 on its ground, so all eight are
+            legal as graphic marks; the ones marked graphic only are below 4.5:1
+            and may fill a bar but must never label one.
+          </p>
+          <div style={{ display: "grid", gap: 24, gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))" }}>
+            <div className="dl-theme-panel dl-tokens light">
+              <div className="dl-micro dl-muted-t" style={{ marginBottom: 16 }}>Day</div>
+              <div className="dl-swatchgrid">
+                {palette.chartsLight.map((s) => (
+                  <Swatch key={s.name} s={s} />
+                ))}
+              </div>
+            </div>
+            <div className="dl-theme-panel dl-tokens dark">
+              <div className="dl-micro dl-muted-t" style={{ marginBottom: 16 }}>Night</div>
+              <div className="dl-swatchgrid">
+                {palette.chartsDark.map((s) => (
+                  <Swatch key={s.name} s={s} />
+                ))}
+              </div>
+            </div>
+          </div>
+
           <p className="dl-sm dl-muted-t" style={{ maxWidth: 720, marginTop: 24 }}>
-            Why true IKB over #2B2BE8: the brighter blue is a gradient color —
-            every 2026 SaaS lives next door to it. #002FA7 is a fixed reference
-            point, a pigment with a patent; on a cool neutral ground it reads
-            as a plotted signal, not a wash. It also buys headroom: 10.69:1
-            behind white button labels, 9.80:1 as link text. In the dark it
-            keeps its fill on buttons and lifts to #7C96FF only where it must
-            be read.
+            Why true IKB over the brighter #2B2BE8: that blue is a gradient
+            color — every 2026 SaaS lives next door to it. {palette.accent} is a
+            fixed reference point, a pigment with a patent; on a warm bone ground
+            it reads as a plotted signal, not a wash. It also buys headroom
+            behind a white button label. In the dark it keeps its fill on buttons
+            and lifts to {palette.accentLifted} only where it must be read — the
+            measured numbers are on the chips above, not retyped here.
           </p>
         </section>
 
@@ -806,7 +832,7 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
                   <input type="checkbox" defaultChecked />
                   <span className="dl-checkbox" aria-hidden="true">
                     <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
-                      <path d="M2 6.5L4.7 9L10 3.5" stroke="#FFFFFF" strokeWidth="1.8" />
+                      <path d="M2 6.5L4.7 9L10 3.5" stroke="var(--dl-accent-label)" strokeWidth="1.8" />
                     </svg>
                   </span>
                   <span className="dl-sm">Also post to TikTok</span>
@@ -934,7 +960,7 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
             note="Empty states, onboarding, marketing: the display fill, the graticule, the signal at full amplitude. A moment, not an ambience — and body copy on the grid sits on a solid shield."
           />
           <div
-            className="dl-scope dl-grid"
+            className="dl-scope dl-grid dl-tokens dark"
             style={{ padding: "64px 24px 160px", textAlign: "center", overflow: "hidden", border: "1px solid var(--dl-loud-hairline)" }}
           >
             {/* The trace is a readout band along the bottom of the panel —
@@ -945,7 +971,7 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
               amp={38}
               lambda={56}
               tau={170}
-              trace="#7C96FF"
+              trace="var(--dl-link)"
               style={{ position: "absolute", left: 0, right: 0, bottom: 0, width: "100%", height: 120, opacity: 0.7 }}
             />
             <div style={{ position: "relative" }}>
@@ -956,7 +982,7 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
               >
                 Drop one video in. Ripple takes care of everywhere it lands.
               </p>
-              <button type="button" className="dl-btn dl-btn-primary" style={{ borderColor: "rgba(124,150,255,0.45)" }}>
+              <button type="button" className="dl-btn dl-btn-primary" style={{ borderColor: "var(--dl-accent-border)" }}>
                 Schedule your first post
                 <span className="dl-echo" aria-hidden="true" />
               </button>
@@ -1023,7 +1049,7 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
               <ul>
                 <li className="dl-sm">Water as substance → the signal: one impulse, a decaying wave train</li>
                 <li className="dl-sm">Grain as film → the graticule: texture is structure, never noise</li>
-                <li className="dl-sm">Ink on paper → ink type on a cool instrument ground</li>
+                <li className="dl-sm">Ink on paper → cool ink type on a warm instrument ground</li>
                 <li className="dl-sm">WebGL caustics → static SVG geometry (marketing may keep canvases)</li>
               </ul>
             </div>
@@ -1052,19 +1078,19 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
       </main>
 
       {/* ============ FOOT — the status bar ============ */}
-      <footer className="dl-scope" style={{ marginTop: 32, borderTop: "1px solid var(--dl-loud-hairline)" }}>
+      <footer className="dl-scope dl-tokens dark" style={{ marginTop: 32, borderTop: "1px solid var(--dl-loud-hairline)" }}>
         <div
           className="dl-shell"
           style={{ padding: "24px 20px", display: "flex", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}
         >
           <span className="dl-micro" style={{ color: "var(--dl-loud-muted)" }}>
-            Ripple V2.1 · spec at docs/design/ripple-v2-visual-spec.md
+            Ripple V2.2 · spec at docs/design/ripple-v2-visual-spec.md
           </span>
           <span className="dl-micro" style={{ color: "var(--dl-loud-muted)" }}>
             WCAG AA — ratios measured
           </span>
           <span className="dl-micro" style={{ color: "var(--dl-loud-muted)" }}>
-            Signal · Grid · Klein #002FA7
+            Signal · Grid · Klein {palette.accent}
           </span>
         </div>
       </footer>

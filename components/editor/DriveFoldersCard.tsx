@@ -238,10 +238,14 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
                     <p className="truncate text-body-sm font-medium text-themed">
                       {c.campaignName}
                     </p>
-                    {/* Typographic status: a square dot + micro mono label.
-                        Day: ok #077453 5.30:1, warn #8A5A00 5.43:1, faint
-                        #5E6883 5.09:1 on the ground. Night: #3FCFA4 10.12:1,
-                        #E2C14B 11.34:1, #818BA6 5.86:1. All clear 4.5:1. */}
+                    {/* Typographic status: a square dot + micro mono label, in
+                        --color-success / --color-warning / --glass-text-dim.
+                        Recomputed against the V2.2 warm grounds: Day 5.32:1 /
+                        5.45:1 / 5.10:1, Night 10.11:1 / 11.33:1 / 5.85:1 — all
+                        clear 4.5:1. (The previous note quoted #818BA6 for the
+                        faint step, which stopped being a token when Night
+                        warmed to #948A7A; __tests__/design/palette-contrast.test.ts
+                        owns these numbers now, this is a pointer, not a copy.) */}
                     <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-micro uppercase">
                       <span
                         className={

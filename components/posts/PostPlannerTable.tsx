@@ -738,8 +738,10 @@ export function PostPlannerTable({
    */
   const campaignColorFor = useCallback(
     (campaignId: string | null | undefined): string => {
-      if (!campaignId) return "#6b7280";
-      return campaigns.find((c) => c.id === campaignId)?.color ?? "#6b7280";
+      // --chart-neutral is the palette's "no series" grey; the literal it
+      // replaces was Tailwind gray-500, which does not follow the theme.
+      if (!campaignId) return "var(--chart-neutral)";
+      return campaigns.find((c) => c.id === campaignId)?.color ?? "var(--chart-neutral)";
     },
     [campaigns],
   );
