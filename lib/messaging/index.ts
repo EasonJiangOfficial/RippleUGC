@@ -35,6 +35,11 @@ import {
   type ManagedFulfilmentUser,
 } from "@/lib/va/managed-creator";
 import { dispatchUltraPost } from "@/lib/ultra/dispatch";
+import {
+  resolvePublishDestination,
+  SHEET_HANDOFF_CLAIM_DATA,
+} from "@/lib/scheduling/destination";
+import { writeScheduledPostToHandoffSheet } from "@/lib/sheets/handoff-writer";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { sendApprovalDecisionEmail } from "@/lib/email/approval-decision";
 import * as discord from "./discord";
@@ -574,6 +579,29 @@ export async function handleApprovalDecision(
         : null;
     }
 
+    // ⛳ V2 DESTINATION SEAM (spec Q4) — BYPASS SITE 4 of 4, CLOSED.
+    //
+    // This block minted a `publish-post` job for ANY approved post, without ever
+    // consulting `resolvePublishDestination`. A PRO/MAX post that spec Q4 routes
+    // to the staff Sheet therefore auto-published the moment a brand approved
+    // it, silently — and the worker's handoff lock could not catch it, because
+    // this path never wrote `publishHandoff` at all.
+    //
+    // Resolved BEFORE the claim so the marker rides INSIDE the atomic
+    // PENDING_APPROVAL → SCHEDULED write: the row is never observable as
+    // SCHEDULED-with-neither-rail, which is the window the recovery sweep would
+    // use to drag it onto the publish queue.
+    //
+    // `hasTargets` is not asked for — see PublishDestinationIntent. `hasVideo`
+    // comes from the row we already read.
+    const handOffToSheet =
+      (await resolvePublishDestination({
+        origin: "BRAND_APPROVAL",
+        userId: post.userId,
+        hasVideo: Boolean(post.videoId),
+        willPublish: true,
+      })) === "EXTERNAL_SHEET";
+
     // Atomic claim: only the winner transitions PENDING_APPROVAL → SCHEDULED.
     // rejectionReason is cleared so feedback from a PREVIOUS reject → re-queue
     // cycle can't linger on a now-approved post.
@@ -581,9 +609,9 @@ export async function handleApprovalDecision(
       where: { id: postId, status: "PENDING_APPROVAL" },
       data: {
         status: "SCHEDULED",
-        publishJobId: jobId,
         rejectionReason: null,
         ...(newScheduledAt ? { scheduledAt: newScheduledAt } : {}),
+        ...(handOffToSheet ? SHEET_HANDOFF_CLAIM_DATA : { publishJobId: jobId }),
       },
     });
 
@@ -611,28 +639,50 @@ export async function handleApprovalDecision(
     // PENDING_APPROVAL and clear publishJobId so the brand can simply retry
     // approve. The happy path stays atomic — the row is only released once, and
     // only AFTER the job is safely enqueued.
-    try {
-      await postQueue.add(
-        "publish-post",
-        { scheduledPostId: postId } satisfies PublishJobData,
-        { delay: publishDelayMs, jobId },
-      );
-    } catch (err) {
-      // Roll back ONLY the row we just claimed (guard on the jobId we minted so
-      // we never clobber a concurrent winner — there is none here since the
-      // claim was atomic, but the guard keeps the reset strictly scoped).
-      await prisma.scheduledPost.updateMany({
-        where: { id: postId, status: "SCHEDULED", publishJobId: jobId },
-        data: { status: "PENDING_APPROVAL", publishJobId: null },
-      });
-      console.error(
-        `[messaging] enqueue failed for ${postId}; reset to PENDING_APPROVAL (retryable):`,
-        err,
-      );
-      return {
-        success: false,
-        error: "Failed to schedule the post for publishing. Please retry.",
-      };
+    if (handOffToSheet) {
+      // The row is already marked and jobless; put it in front of staff.
+      //
+      // ⛔ NO ROLLBACK ON FAILURE, and that is deliberate — the exact opposite
+      // of the enqueue branch below. Rolling back to PENDING_APPROVAL here
+      // would be unsound: a failed `values:append` is not proof that nothing was
+      // appended, so a re-approve could append a SECOND row for a post staff are
+      // already holding, and a human would post it twice. The marked-but-unwritten
+      // row is instead owned by `recoverPendingSheetHandoffs`
+      // (lib/sheets/handoff-recovery.ts), which retries idempotently and alerts
+      // on what it cannot place. The approval itself DID commit, so this returns
+      // success.
+      const written = await writeScheduledPostToHandoffSheet(postId);
+      if (!written.ok) {
+        console.error(
+          `[messaging] staff-Sheet handoff failed for approved post ${postId} ` +
+            `(${written.kind}): ${written.error} — row stays SHEET_PENDING; the ` +
+            `handoff recovery sweep owns it from here.`,
+        );
+      }
+    } else {
+      try {
+        await postQueue.add(
+          "publish-post",
+          { scheduledPostId: postId } satisfies PublishJobData,
+          { delay: publishDelayMs, jobId },
+        );
+      } catch (err) {
+        // Roll back ONLY the row we just claimed (guard on the jobId we minted so
+        // we never clobber a concurrent winner — there is none here since the
+        // claim was atomic, but the guard keeps the reset strictly scoped).
+        await prisma.scheduledPost.updateMany({
+          where: { id: postId, status: "SCHEDULED", publishJobId: jobId },
+          data: { status: "PENDING_APPROVAL", publishJobId: null },
+        });
+        console.error(
+          `[messaging] enqueue failed for ${postId}; reset to PENDING_APPROVAL (retryable):`,
+          err,
+        );
+        return {
+          success: false,
+          error: "Failed to schedule the post for publishing. Please retry.",
+        };
+      }
     }
 
     await prisma.postTarget.updateMany({

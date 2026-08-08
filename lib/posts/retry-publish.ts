@@ -100,6 +100,35 @@ export async function retryPublishTarget(params: {
   });
   if (!post) return { ok: false, status: 404, error: "Post not found" };
 
+  // ⛔ Ripple V2 (spec Q4) — HANDED OFF TO STAFF, NEVER AUTO-PUBLISH.
+  //
+  // The FIFTH path into the publish engine, and the one the V2 unit missed.
+  // worker/index.ts carries this refusal (`if (post.publishHandoff)`), but it
+  // sits BELOW the `job.data.retryTargetId` branch, which returns into THIS
+  // function first — so a single-target retry ("Post again", or the retry link
+  // in a failure email) reached the provider without ever passing the lock.
+  // Every other guard is post-scoped and misses it too: no `publishJobId` is
+  // compared here (a retry is deliberately not job-versioned), and the sweeps
+  // that filter `NOT_HANDED_OFF_WHERE` do not touch per-target retries at all.
+  //
+  // Reachable whenever a post was PARTIALLY published by Ripple and only later
+  // routed to the Sheet. Narrow, but its failure mode is the worst one in V2: a
+  // human publishes the post from the Sheet, the creator clicks "Post again" on
+  // the target that failed earlier, and the account posts the same video twice.
+  //
+  // 409, not 400: it is a concurrency/ownership refusal, and worker/index.ts
+  // classifies every 409 from here as a BENIGN conflict (INFO PostLog), which is
+  // exactly right — nothing is broken, a human owns this post.
+  if (post.publishHandoff) {
+    return {
+      ok: false,
+      status: 409,
+      error:
+        "This post was handed to the team to publish, so Ripple will not post " +
+        "it automatically. Retrying is not available for it.",
+    };
+  }
+
   const target = await prisma.postTarget.findFirst({
     where: { id: targetId, scheduledPostId: postId },
     include: { connectedAccount: true },

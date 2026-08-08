@@ -1,0 +1,238 @@
+/**
+ * lib/scheduling/__tests__/publish-enqueue-call-sites.test.ts
+ *
+ * ⛔ PERMANENT SENTINEL — EVERY PATH THAT CAN MAKE A POST PUBLISH IS ACCOUNTED
+ * FOR AGAINST THE V2 DESTINATION SEAM.
+ *
+ * ═══ THE DEFECT THIS EXISTS TO PREVENT (D2) ════════════════════════════════
+ * `resolvePublishDestination` was written with exactly ONE consumer
+ * (`enqueueScheduledPublish`), and its docblock says so. But minting a
+ * `publish-post` job is not something only that function does — FOUR other
+ * production paths did it too, and none of them consulted the resolver:
+ *
+ *   • brand approve            (lib/messaging/index.ts)
+ *   • release-from-hold        (app/api/posts/[id]/route.ts)
+ *   • reschedule               (app/api/posts/[id]/route.ts)
+ *   • managed dispatch         (lib/ultra/dispatch.ts)
+ *
+ * So a PRO/MAX post that spec Q4 routes to the staff Sheet auto-published
+ * anyway, silently, the moment anyone approved / released / rescheduled it. The
+ * reschedule case was worse than a bypass: its CAS claims on
+ * `publishJobId: post.publishJobId`, and an ALREADY handed-off row has that
+ * column NULL — so it matched, minted a job, and defeated both halves of the
+ * double-post guard at once.
+ *
+ * Unit tests next door prove each SITE behaves once it has been wired. Nothing
+ * in them proves that the set of sites is COMPLETE, and completeness is the
+ * property that silently regresses: someone adds a sixth enqueue path, copies
+ * the shape of an existing one, and a whole tier quietly starts auto-publishing
+ * again with every other test green.
+ *
+ * ═══ SO THIS DERIVES THE SET FROM THE TREE ═════════════════════════════════
+ * It walks the real source on disk for every `postQueue.add(… "publish-post" …)`
+ * and requires each owning file to EITHER consult the seam (import
+ * `resolvePublishDestination` or the `NOT_HANDED_OFF_WHERE` exclusion) OR be
+ * named in {@link EXEMPT}, where each entry states its reason AND is verified
+ * against the source rather than merely asserted. A file that is neither fails
+ * with its own path in the message.
+ *
+ * ⚠️ COMMENTS ARE STRIPPED BEFORE MATCHING. This file's own subject matter is
+ * discussed at length in comments across the tree (including in the exempt
+ * file's justification), so a raw text scan would find "evidence" of the seam in
+ * prose and pass vacuously. See the GUARDS THE GUARD block at the bottom.
+ */
+import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+
+const ROOT = path.resolve(__dirname, "..", "..", "..");
+const SEARCH_DIRS = ["app", "lib", "worker"];
+const SKIP_DIR = new Set(["node_modules", ".next", ".git", ".claude", "__tests__"]);
+
+/**
+ * Remove block + line comments and string/template contents that could contain
+ * the tokens we search for. Deliberately crude but conservative: it can only
+ * ever REMOVE potential evidence, so a stripped file that still matches is a
+ * real match.
+ */
+function stripComments(src: string): string {
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:])\/\/[^\n]*/g, "$1");
+}
+
+function sourceFiles(): string[] {
+  const out: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        if (SKIP_DIR.has(entry.name)) continue;
+        walk(path.join(dir, entry.name));
+      } else if (/\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) {
+        out.push(path.join(dir, entry.name));
+      }
+    }
+  };
+  for (const d of SEARCH_DIRS) walk(path.join(ROOT, d));
+  return out;
+}
+
+/** Files whose STRIPPED source enqueues a `publish-post` job. */
+function enqueueSites(): string[] {
+  const found: string[] = [];
+  for (const file of sourceFiles()) {
+    const src = stripComments(fs.readFileSync(file, "utf8"));
+    // `postQueue.add(` followed, within a short window, by the queue's job name.
+    for (const m of src.matchAll(/postQueue\.add\s*\(/g)) {
+      const window = src.slice(m.index!, m.index! + 200);
+      if (/["']publish-post["']/.test(window)) {
+        found.push(path.relative(ROOT, file));
+        break;
+      }
+    }
+  }
+  return found.sort();
+}
+
+/** Does this file consult the destination seam in REAL code (not prose)? */
+function consultsSeam(rel: string): boolean {
+  const src = stripComments(fs.readFileSync(path.join(ROOT, rel), "utf8"));
+  return (
+    /\bresolvePublishDestination\b/.test(src) || /\bNOT_HANDED_OFF_WHERE\b/.test(src)
+  );
+}
+
+/**
+ * The ONLY enqueue sites allowed not to consult the seam. Every entry carries
+ * the reason AND a `verify` that re-derives it from source, so an exemption
+ * cannot outlive the fact that justified it.
+ */
+const EXEMPT: Record<string, { why: string; verify: () => boolean }> = {
+  "lib/ultra/dispatch.ts": {
+    why:
+      "DELIBERATE, owner-facing. Reachable only via isVaManagedFulfilmentActive, " +
+      "which REQUIRES effectivePlan ∈ PRO-tier — so every post here is already " +
+      "PRO/MAX and routing it would divert 100% of managed dispatch to the " +
+      "Sheet: a redesign of the managed product, not a bug fix. The post is also " +
+      "not unattended (a named VA, a grid slot, and PRE/POST VaWarmupTask rows " +
+      "keyed on THIS publish time). Behaviour is unchanged and the divergence is " +
+      "made LOUD the moment the Sheet is actually configured.",
+    verify: () => {
+      const src = stripComments(
+        fs.readFileSync(path.join(ROOT, "lib/ultra/dispatch.ts"), "utf8"),
+      );
+      // The exemption is only acceptable while it is OBSERVABLE: the file must
+      // still check whether the Sheet is configured and say something when it
+      // is. A silent exemption is the defect this whole file is about.
+      return /\bisHandoffSheetConfigured\s*\(/.test(src) && /console\.warn/.test(src);
+    },
+  },
+  "lib/queue.ts": {
+    why:
+      "enqueueRetryTarget enqueues a SINGLE-TARGET RETRY (`retryTargetId` set), " +
+      "which worker/index.ts routes to retryPublishTarget BEFORE its own handoff " +
+      "refusal — so the lock has to live in retryPublishTarget, and it does.",
+    verify: () => {
+      const src = stripComments(
+        fs.readFileSync(path.join(ROOT, "lib/posts/retry-publish.ts"), "utf8"),
+      );
+      return /post\.publishHandoff/.test(src);
+    },
+  },
+};
+
+const SITES = enqueueSites();
+
+describe("every publish-post enqueue site is accounted for against the V2 seam", () => {
+  it("finds the real set of enqueue sites (a zero-site sweep would prove nothing)", () => {
+    // Five production enqueue paths existed when D2 was found. If this drops to
+    // near-zero the extractor has broken and every assertion below is worthless.
+    expect(SITES.length, `found: ${SITES.join(", ")}`).toBeGreaterThanOrEqual(5);
+    expect(SITES).toEqual(
+      expect.arrayContaining([
+        "app/api/posts/[id]/route.ts",
+        "lib/messaging/index.ts",
+        "lib/posts/recover-scheduled.ts",
+        "lib/scheduling/enqueue.ts",
+        "lib/ultra/dispatch.ts",
+      ]),
+    );
+  });
+
+  it("each site consults the destination seam, or is a VERIFIED exemption", () => {
+    const unaccounted = SITES.filter(
+      (rel) => !consultsSeam(rel) && !(rel in EXEMPT),
+    );
+    expect(
+      unaccounted,
+      "a path that enqueues a `publish-post` job without consulting " +
+        "`resolvePublishDestination` (or the `NOT_HANDED_OFF_WHERE` exclusion). " +
+        "A PRO/MAX post routed here auto-publishes to the platforms while spec Q4 " +
+        "says a human must publish it — and if the row was ALREADY handed off, a " +
+        "human publishes it too. Route it through lib/scheduling/destination.ts, " +
+        "or add a justified entry to EXEMPT in this file.",
+    ).toEqual([]);
+  });
+
+  it("every exemption's stated reason still holds in the source", () => {
+    const stale = Object.entries(EXEMPT)
+      .filter(([, e]) => !e.verify())
+      .map(([rel, e]) => `${rel}: ${e.why}`);
+    expect(
+      stale,
+      "an EXEMPT entry's justification no longer matches the code. An exemption " +
+        "that outlives its reason is a silent bypass wearing a comment.",
+    ).toEqual([]);
+  });
+
+  it("no exemption is claimed for a file that is not actually an enqueue site", () => {
+    // Keeps EXEMPT from accumulating dead entries that make the set look
+    // considered when it is only stale.
+    const phantom = Object.keys(EXEMPT).filter((rel) => !SITES.includes(rel));
+    expect(phantom).toEqual([]);
+  });
+
+  it("THE FOUR D2 SITES specifically are wired (or exempt) — named, not inferred", () => {
+    // The four the audit named, pinned individually so a regression says WHICH.
+    expect(consultsSeam("app/api/posts/[id]/route.ts")).toBe(true);
+    expect(consultsSeam("lib/messaging/index.ts")).toBe(true);
+    expect("lib/ultra/dispatch.ts" in EXEMPT).toBe(true);
+    // ...and the two `app/api/posts/[id]/route.ts` sites are BOTH wired: the
+    // file-level check above cannot tell one enqueue block from the other, so
+    // count the resolver calls.
+    const routeSrc = stripComments(
+      fs.readFileSync(path.join(ROOT, "app/api/posts/[id]/route.ts"), "utf8"),
+    );
+    expect(
+      [...routeSrc.matchAll(/resolvePublishDestination\s*\(/g)].length,
+      "PATCH /api/posts/[id] mints a publish job in TWO places (release-from-hold " +
+        "and reschedule) and each needs its own destination resolution",
+    ).toBe(2);
+  });
+});
+
+describe("GUARDS THE GUARD", () => {
+  it("stripComments really removes prose that would otherwise be evidence", () => {
+    // Without this, `consultsSeam` would pass on any file that merely MENTIONS
+    // the resolver in a comment — including the exempt file, whose block comment
+    // explains at length why it does not call it.
+    const prose = `// we deliberately do not call resolvePublishDestination here\nconst x = 1;`;
+    expect(/resolvePublishDestination/.test(prose)).toBe(true);
+    expect(/resolvePublishDestination/.test(stripComments(prose))).toBe(false);
+  });
+
+  it("the exempt file's justification is a COMMENT and is not mistaken for a call", () => {
+    // The concrete instance of the trap above, on the real file.
+    const raw = fs.readFileSync(path.join(ROOT, "lib/ultra/dispatch.ts"), "utf8");
+    expect(raw).toContain("resolvePublishDestination");
+    expect(consultsSeam("lib/ultra/dispatch.ts")).toBe(false);
+  });
+
+  it("the site extractor really can fail to find a site", () => {
+    const src = stripComments(`postQueue.add("engagement", {});`);
+    const hits = [...src.matchAll(/postQueue\.add\s*\(/g)].filter((m) =>
+      /["']publish-post["']/.test(src.slice(m.index!, m.index! + 200)),
+    );
+    expect(hits).toEqual([]);
+  });
+});

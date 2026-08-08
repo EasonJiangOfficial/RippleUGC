@@ -249,6 +249,20 @@ vi.mock("@/lib/prisma", () => {
       }),
     },
     video: { findUnique: vi.fn(async () => null), delete: vi.fn(async () => ({})) },
+    // ⛳ Added for the V2 destination seam. `handleApprovalDecision` now asks
+    // `resolvePublishDestination` whether an approved post belongs on the
+    // publish queue or the staff Sheet (spec Q4), and that reads the OWNER's
+    // four effective-plan columns. Resolved from the seeded post rather than a
+    // separate fixture store so a test that swaps a post's `user` (the
+    // lapsed-trial and unrostered cases below) automatically changes the plan
+    // this resolver sees too.
+    user: {
+      findUnique: vi.fn(async ({ where }: any) => {
+        const owner = [...store.posts.values()].find((p) => p.userId === where.id)
+          ?.user;
+        return owner ? { ...owner } : null;
+      }),
+    },
     creatorApprovalChannel: { findUnique: vi.fn(async () => null) },
     campaignMessaging: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null) },
     // The F5/F7 locked transitions take the row's `SELECT … FOR UPDATE` lock; the

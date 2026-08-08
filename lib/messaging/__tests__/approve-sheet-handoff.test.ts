@@ -1,0 +1,286 @@
+/**
+ * lib/messaging/__tests__/approve-sheet-handoff.test.ts
+ *
+ * ⛳ D2, BYPASS SITE 4 of 4 — the brand-approve path against the V2 destination
+ * seam (spec Q4).
+ *
+ * ═══ THE DEFECT ════════════════════════════════════════════════════════════
+ * `handleApprovalDecision`'s APPROVED branch minted a `publish-post` job for
+ * every approved post and never asked `resolvePublishDestination`. So a PRO/MAX
+ * post that Q4 routes to the staff Sheet auto-published the instant a brand
+ * clicked Approve — and the worker's `publishHandoff` lock could not save it,
+ * because this path never wrote `publishHandoff` at all.
+ *
+ * The LITE cases below are as load-bearing as the PRO ones: the fix must be a
+ * no-op for every plan Q4 does not name, and for every videoless row.
+ *
+ * ⚠️ NO LIVE GOOGLE CALL. The Sheet writer module is mocked outright.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+const store = vi.hoisted(() => ({
+  posts: new Map<string, any>(),
+  targets: [] as any[],
+  users: new Map<string, any>(),
+}));
+
+const queueAdd = vi.hoisted(() => vi.fn(async (..._a: any[]) => {}));
+const publishEvent = vi.hoisted(() => vi.fn((..._a: any[]) => {}));
+const sheetWrite = vi.hoisted(() =>
+  vi.fn(async (_id: string) => ({ ok: true, updatedRange: "Scheduled!A7:J7" })),
+);
+
+vi.mock("@/lib/prisma", () => {
+  const matchWhere = (row: any, where: any) =>
+    Object.entries(where ?? {}).every(([k, v]) => row[k] === v);
+  const prisma = {
+    scheduledPost: {
+      findUnique: vi.fn(async ({ where }: any) => {
+        const p = store.posts.get(where.id);
+        return p ? { ...p } : null;
+      }),
+      updateMany: vi.fn(async ({ where, data }: any) => {
+        let count = 0;
+        for (const p of store.posts.values()) {
+          if (matchWhere(p, where)) {
+            Object.assign(p, data);
+            count++;
+          }
+        }
+        return { count };
+      }),
+    },
+    user: {
+      findUnique: vi.fn(async ({ where }: any) => store.users.get(where.id) ?? null),
+    },
+    postTarget: {
+      updateMany: vi.fn(async ({ where, data }: any) => {
+        let count = 0;
+        for (const t of store.targets) {
+          if (matchWhere(t, where)) {
+            Object.assign(t, data);
+            count++;
+          }
+        }
+        return { count };
+      }),
+    },
+    approvalRecord: {
+      findFirst: vi.fn(async () => null),
+      findMany: vi.fn(async () => []),
+      updateMany: vi.fn(async () => ({ count: 0 })),
+    },
+    campaign: { findUnique: vi.fn(async () => null), findFirst: vi.fn(async () => null) },
+    video: { findUnique: vi.fn(async () => null) },
+    creatorApprovalChannel: { findUnique: vi.fn(async () => null) },
+    campaignMessaging: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null) },
+  };
+  return { prisma };
+});
+
+vi.mock("@/lib/queue", () => ({
+  postQueue: { add: (...a: unknown[]) => queueAdd(...a) },
+}));
+vi.mock("@/lib/redis-pubsub", () => ({
+  publishPostEvent: (...a: unknown[]) => publishEvent(...a),
+}));
+vi.mock("@/lib/encrypt", () => ({ decrypt: (s: string) => s }));
+vi.mock("@/lib/storage", () => ({
+  createSignedDownloadUrl: async () => "https://signed.example/v.mp4",
+}));
+vi.mock("@/lib/email/outbox", () => ({
+  enqueueEmail: async () => ({ outboxId: "ob-1", deduped: false }),
+  normaliseEmail: (e: string) => e.trim().toLowerCase(),
+}));
+vi.mock("@/lib/sheets/handoff-writer", () => ({
+  writeScheduledPostToHandoffSheet: (id: string) => sheetWrite(id),
+}));
+
+import { handleApprovalDecision } from "@/lib/messaging";
+import { SHEET_HANDOFF_CLAIM_DATA } from "@/lib/scheduling/destination";
+import { HANDOFF_SHEET_ENV_VARS } from "@/lib/sheets/handoff-config";
+
+const CREATOR = "creator-1";
+const PAID = {
+  plan: "MAX",
+  trialEndsAt: null,
+  stripeSubscriptionId: "sub_live_max",
+  trialDecisionMade: true,
+} as const;
+const LITE = { ...PAID, plan: "LITE" } as const;
+
+const ORIGINAL_ENV = { ...process.env };
+
+function configureSheet(): void {
+  process.env.GOOGLE_CLIENT_ID = "cid";
+  process.env.GOOGLE_CLIENT_SECRET = "csec";
+  process.env.HANDOFF_SHEET_REFRESH_TOKEN = "rt";
+  process.env.HANDOFF_SHEET_ID = "sid";
+}
+
+function seedHeldPost(id: string, extra: Record<string, unknown> = {}): void {
+  store.posts.set(id, {
+    id,
+    userId: CREATOR,
+    status: "PENDING_APPROVAL",
+    scheduledAt: new Date(Date.now() + 60 * 60_000),
+    campaignId: "camp-1",
+    videoId: "vid-1",
+    publishJobId: null,
+    publishHandoff: null,
+    publishHandoffAt: null,
+    rejectionReason: null,
+    description: "caption",
+    user: { email: "creator@example.com" },
+    campaign: { name: "Summer" },
+    targets: [{ connectedAccount: { platform: "TIKTOK" } }],
+    ...extra,
+  });
+  store.targets.push({ id: `${id}-t1`, scheduledPostId: id, status: "PENDING_APPROVAL" });
+}
+
+beforeEach(() => {
+  store.posts.clear();
+  store.targets.length = 0;
+  store.users.clear();
+  queueAdd.mockClear();
+  publishEvent.mockClear();
+  sheetWrite.mockClear();
+  sheetWrite.mockResolvedValue({ ok: true, updatedRange: "Scheduled!A7:J7" });
+  for (const name of HANDOFF_SHEET_ENV_VARS) delete process.env[name];
+  process.env.NEXTAUTH_URL = "https://app.rippleugc.test";
+});
+
+afterEach(() => {
+  process.env = { ...ORIGINAL_ENV };
+});
+
+describe("brand approve — a PRO/MAX post goes to the staff Sheet, not the queue", () => {
+  beforeEach(configureSheet);
+
+  it("enqueues NOTHING and marks the row handed off, inside the atomic claim", async () => {
+    store.users.set(CREATOR, PAID);
+    seedHeldPost("post-1");
+
+    const res = await handleApprovalDecision("post-1", null, "APPROVED", "brand-1", "Acme");
+
+    expect(res.success).toBe(true);
+    // THE decisive assertion. A publish job is what makes a post publishable.
+    expect(queueAdd).not.toHaveBeenCalled();
+
+    const row = store.posts.get("post-1");
+    expect(row.status).toBe("SCHEDULED");
+    expect(row.publishHandoff).toBe("SHEET_PENDING");
+    expect(row.publishHandoffAt).toBeNull();
+    expect(row.publishJobId).toBeNull();
+    expect(sheetWrite).toHaveBeenCalledWith("post-1");
+  });
+
+  it("writes the marker in the SAME claim as the status flip — never a job-less gap", async () => {
+    // The claim is the only atomic moment here. If the marker were a second
+    // write, the row would be observable as (SCHEDULED, no rail) in between, and
+    // `recoverOverdueScheduledPosts` re-enqueues exactly that shape within ~2min.
+    store.users.set(CREATOR, PAID);
+    seedHeldPost("post-2");
+
+    await handleApprovalDecision("post-2", null, "APPROVED", "brand-1", "Acme");
+
+    const { prisma } = await import("@/lib/prisma");
+    const claim = (prisma.scheduledPost.updateMany as any).mock.calls
+      .map((c: any[]) => c[0])
+      .find((a: any) => a.where?.id === "post-2");
+    expect(claim.where).toEqual({ id: "post-2", status: "PENDING_APPROVAL" });
+    expect(claim.data).toMatchObject({
+      status: "SCHEDULED",
+      ...SHEET_HANDOFF_CLAIM_DATA,
+    });
+  });
+
+  it("still promotes the targets and emits the SCHEDULED event", async () => {
+    // The approval DID happen. Only the rail changed.
+    store.users.set(CREATOR, PAID);
+    seedHeldPost("post-3");
+
+    await handleApprovalDecision("post-3", null, "APPROVED", "brand-1", "Acme");
+
+    expect(store.targets[0].status).toBe("SCHEDULED");
+    expect(publishEvent).toHaveBeenCalledWith("post-3", { status: "SCHEDULED" });
+  });
+
+  it("a FAILED Sheet write does NOT roll the approval back — and never mints a job", async () => {
+    // ⛔ The opposite of the queue arm's rollback, on purpose. Re-holding would
+    // let a re-approve append a SECOND Sheet row (a failed append is not proof
+    // nothing was appended), and a human would post the video twice. The row
+    // stays SHEET_PENDING for the handoff recovery sweep.
+    store.users.set(CREATOR, PAID);
+    seedHeldPost("post-4");
+    sheetWrite.mockResolvedValue({
+      ok: false,
+      kind: "TRANSIENT",
+      error: "Sheets append request failed",
+    } as never);
+
+    const res = await handleApprovalDecision("post-4", null, "APPROVED", "brand-1", "Acme");
+
+    expect(res.success).toBe(true);
+    const row = store.posts.get("post-4");
+    expect(row.status).toBe("SCHEDULED");
+    expect(row.publishHandoff).toBe("SHEET_PENDING");
+    expect(row.publishJobId).toBeNull();
+    expect(queueAdd).not.toHaveBeenCalled();
+  });
+});
+
+describe("brand approve — everything Q4 does NOT name is byte-identical", () => {
+  it("LITE still auto-publishes through the queue with a minted job id", async () => {
+    configureSheet();
+    store.users.set(CREATOR, LITE);
+    seedHeldPost("post-l1");
+
+    const res = await handleApprovalDecision("post-l1", null, "APPROVED", "brand-1", "Acme");
+
+    expect(res.success).toBe(true);
+    expect(queueAdd).toHaveBeenCalledTimes(1);
+    expect(sheetWrite).not.toHaveBeenCalled();
+    const row = store.posts.get("post-l1");
+    expect(row.publishHandoff).toBeNull();
+    expect(typeof row.publishJobId).toBe("string");
+  });
+
+  it("a MAX post still auto-publishes while the Sheet is UNCONFIGURED (the rollout gate)", async () => {
+    // The gate is the deliberate fail-closed: until an operator provisions the
+    // Sheet, routing here would strand every PRO/MAX approval in a queue that
+    // does not exist.
+    store.users.set(CREATOR, PAID);
+    seedHeldPost("post-g1");
+
+    await handleApprovalDecision("post-g1", null, "APPROVED", "brand-1", "Acme");
+
+    expect(queueAdd).toHaveBeenCalledTimes(1);
+    expect(sheetWrite).not.toHaveBeenCalled();
+    expect(store.posts.get("post-g1").publishHandoff).toBeNull();
+  });
+
+  it("a VIDEOLESS held row is never routed (nothing to hand a human)", async () => {
+    configureSheet();
+    store.users.set(CREATOR, PAID);
+    seedHeldPost("post-v1", { videoId: null });
+
+    await handleApprovalDecision("post-v1", null, "APPROVED", "brand-1", "Acme");
+
+    expect(sheetWrite).not.toHaveBeenCalled();
+    expect(queueAdd).toHaveBeenCalledTimes(1);
+  });
+
+  it("REJECTED never touches the seam at all", async () => {
+    configureSheet();
+    store.users.set(CREATOR, PAID);
+    seedHeldPost("post-x1");
+
+    await handleApprovalDecision("post-x1", null, "REJECTED", "brand-1", "Acme");
+
+    expect(sheetWrite).not.toHaveBeenCalled();
+    expect(queueAdd).not.toHaveBeenCalled();
+    expect(store.posts.get("post-x1").status).toBe("REJECTED");
+  });
+});
