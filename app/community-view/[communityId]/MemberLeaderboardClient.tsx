@@ -1,12 +1,21 @@
 "use client";
 
 /**
- * CREATOR-FACING community leaderboard (client).
+ * CREATOR-FACING community view (client).
  *
- * Renders the ranked-by-views leaderboard of a creator's PEERS, with the
- * viewer's own row highlighted ("You"). Tapping a member expands their video
- * grid (thumbnails + per-video views/engagement) and a metric breakdown
- * (avg views, cadence, engagement rate, followers, platforms).
+ * Renders, for a member: their OWN rank + stats card, the community-WIDE
+ * money-free dashboard (hero KPIs · trends · platform mix), and a NAMES-ONLY
+ * roster of the community.
+ *
+ * NO PEER ANALYTICS (owner, 2026-08-08: "on student view can you remove them
+ * being able to see the other members analytics?"). This used to be a ranked
+ * peer leaderboard where tapping any member expanded their video grid and a
+ * metric breakdown (avg views, cadence, engagement rate, followers, platforms).
+ * That data is now withheld by the SERVER — the payload's `roster` entries
+ * carry identity fields only — so this component has nothing to hide and
+ * nothing to expand: a client-side hide would not have been privacy, the bytes
+ * would still have been in the response. The member's own numbers survive on
+ * `viewerStats`.
  *
  * NO money anywhere — the API never sends earnings and this view never renders
  * any. Data is fetched from the member-guarded
@@ -19,7 +28,6 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
-import { motion, AnimatePresence } from "framer-motion";
 import {
   Trophy,
   Eye,
@@ -29,11 +37,11 @@ import {
   Activity,
   CalendarClock,
   UserPlus,
-  ChevronDown,
   AlertCircle,
 } from "lucide-react";
 import type {
   MemberLeaderboardRow,
+  MemberRosterEntry,
   MemberVideo,
   MemberViewResponse,
 } from "@/lib/community/member-view/types";
@@ -219,117 +227,113 @@ function VideoCard({ video }: { video: MemberVideo }) {
   );
 }
 
-function MemberRow({
-  row,
-  expanded,
-  onToggle,
-}: {
-  row: MemberLeaderboardRow;
-  expanded: boolean;
-  onToggle: () => void;
-}) {
-  const viewerRing = row.isViewer
-    ? "ring-2 ring-[var(--primary)] ring-offset-2 ring-offset-[var(--bg)]"
-    : "";
+/**
+ * The viewer's OWN stats — the one member row that still carries metrics.
+ *
+ * PEER-ANALYTICS PRIVACY (owner, 2026-08-08): this replaced the expandable
+ * PEER leaderboard rows. Peers now arrive as identity-only roster entries
+ * (`MemberRosterEntry`) with no metric fields at all, so there is nothing about
+ * another member to expand into. This card is fed by `viewerStats`, which the
+ * server fills from the viewer's own row only.
+ */
+function ViewerStatsCard({ row }: { row: MemberLeaderboardRow }) {
   return (
-    <div className={`rounded-xl ${viewerRing}`}>
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={expanded}
-        className={`w-full flex items-center gap-3 px-4 py-3 text-left transition-colors ${
-          row.isViewer ? "bg-[var(--primary)]/5" : "hover:bg-[var(--surface)]"
-        } ${expanded ? "rounded-t-xl" : "rounded-xl"}`}
-      >
-        <RankBadge rank={row.rank} />
-        <Avatar name={row.name} image={row.image} size={10} />
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2">
+    <GlassCard className="p-0 overflow-hidden">
+      <div className="px-5 py-4 border-b border-themed flex items-center gap-2">
+        <Trophy className="w-4 h-4 text-amber-500" />
+        <h2 className="text-sm font-semibold text-themed">Your stats</h2>
+      </div>
+
+      <div className="p-4 space-y-4">
+        <div className="flex items-center gap-3">
+          <RankBadge rank={row.rank} />
+          <Avatar name={row.name} image={row.image} size={10} />
+          <div className="flex-1 min-w-0">
+            {/* No "You" badge here — the card is titled "Your stats" and the
+                badge lives on the viewer's ROSTER entry, so exactly one renders. */}
             <p className="text-sm font-semibold text-themed truncate">
-              {row.name ?? "Creator"}
+              {row.name ?? "You"}
             </p>
-            {row.isViewer && (
-              <span className="rounded-full bg-[var(--primary)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
-                You
+            <div className="flex items-center gap-3 text-xs text-themed-dim mt-0.5">
+              <span className="flex items-center gap-1">
+                <Video className="w-3 h-3" />
+                {row.videoCount} videos
               </span>
-            )}
-          </div>
-          <div className="flex items-center gap-3 text-xs text-themed-dim mt-0.5">
-            <span className="flex items-center gap-1">
-              <Video className="w-3 h-3" />
-              {row.videoCount} videos
-            </span>
-            {row.platforms.length > 0 && (
-              <span className="truncate">{row.platforms.join(" · ")}</span>
-            )}
-          </div>
-        </div>
-        <div className="flex items-center gap-1.5 text-sm font-semibold text-themed shrink-0">
-          <Eye className="w-3.5 h-3.5 text-themed-dim" />
-          {fmtNum(row.totalViews)}
-        </div>
-        <ChevronDown
-          className={`w-4 h-4 text-themed-dim transition-transform shrink-0 ${
-            expanded ? "rotate-180" : ""
-          }`}
-        />
-      </button>
-
-      <AnimatePresence initial={false}>
-        {expanded && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.22 }}
-            className="overflow-hidden"
-          >
-            <div className="px-4 pb-4 pt-1 space-y-4 border-t border-themed">
-              {/* Metric breakdown */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 pt-3">
-                <MetricChip
-                  label="Avg views"
-                  value={fmtNum(row.avgViews)}
-                  icon={Eye}
-                />
-                <MetricChip
-                  label="Engagement"
-                  value={fmtPct(row.engagementRate)}
-                  icon={Activity}
-                />
-                <MetricChip
-                  label="Cadence"
-                  value={fmtCadence(row.postsPerWeek)}
-                  icon={CalendarClock}
-                />
-                <MetricChip
-                  label="Followers"
-                  value={fmtNum(row.followers)}
-                  icon={UserPlus}
-                />
-                <MetricChip
-                  label="Videos"
-                  value={fmtNum(row.videoCount)}
-                  icon={Video}
-                />
-              </div>
-
-              {/* Video grid */}
-              {row.videos.length === 0 ? (
-                <p className="text-xs text-themed-dim italic">
-                  No videos synced yet.
-                </p>
-              ) : (
-                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
-                  {row.videos.slice(0, 12).map((video) => (
-                    <VideoCard key={video.id} video={video} />
-                  ))}
-                </div>
+              {row.platforms.length > 0 && (
+                <span className="truncate">{row.platforms.join(" · ")}</span>
               )}
             </div>
-          </motion.div>
+          </div>
+          <div className="flex items-center gap-1.5 text-sm font-semibold text-themed shrink-0">
+            <Eye className="w-3.5 h-3.5 text-themed-dim" />
+            {fmtNum(row.totalViews)}
+          </div>
+        </div>
+
+        {/* Metric breakdown — the viewer's own numbers only. */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+          <MetricChip label="Avg views" value={fmtNum(row.avgViews)} icon={Eye} />
+          <MetricChip
+            label="Engagement"
+            value={fmtPct(row.engagementRate)}
+            icon={Activity}
+          />
+          <MetricChip
+            label="Cadence"
+            value={fmtCadence(row.postsPerWeek)}
+            icon={CalendarClock}
+          />
+          <MetricChip
+            label="Followers"
+            value={fmtNum(row.followers)}
+            icon={UserPlus}
+          />
+          <MetricChip
+            label="Videos"
+            value={fmtNum(row.videoCount)}
+            icon={Video}
+          />
+        </div>
+
+        {/* The viewer's own videos. */}
+        {row.videos.length === 0 ? (
+          <p className="text-xs text-themed-dim italic">No videos synced yet.</p>
+        ) : (
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
+            {row.videos.slice(0, 12).map((video) => (
+              <VideoCard key={video.id} video={video} />
+            ))}
+          </div>
         )}
-      </AnimatePresence>
+      </div>
+    </GlassCard>
+  );
+}
+
+/**
+ * One roster entry: avatar + name (+ the "You" badge on the viewer's own).
+ * Deliberately NOT a button — there is nothing to drill into, because the
+ * payload carries no peer metrics to show.
+ */
+function RosterRow({ entry }: { entry: MemberRosterEntry }) {
+  return (
+    <div
+      data-testid="roster-row"
+      className={`flex items-center gap-3 rounded-xl px-4 py-3 ${
+        entry.isViewer ? "bg-[var(--primary)]/5" : ""
+      }`}
+    >
+      <Avatar name={entry.name} image={entry.image} size={10} />
+      <div className="flex-1 min-w-0 flex items-center gap-2">
+        <p className="text-sm font-semibold text-themed truncate">
+          {entry.name ?? "Creator"}
+        </p>
+        {entry.isViewer && (
+          <span className="rounded-full bg-[var(--primary)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+            You
+          </span>
+        )}
+      </div>
     </div>
   );
 }
@@ -340,16 +344,15 @@ export function MemberLeaderboardClient({
   communityId: string;
 }) {
   const [data, setData] = useState<MemberViewResponse | null>(null);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [window, setWindow] = useState<DashboardWindow>("30d");
   // Monotonic request id so a slow earlier window fetch can't overwrite a newer
   // one (rapid 30d↔90d toggling): only the latest request applies its result.
   const requestIdRef = useRef(0);
-  // True only once the viewer's row has been auto-expanded — so a window-toggle
-  // refetch doesn't yank the user back to their own row mid-browse.
-  const didAutoExpandRef = useRef(false);
+  // (The old one-time "auto-expand the viewer's row" bookkeeping is gone with
+  // the expandable peer rows: the viewer's own stats now render as their own
+  // card, always open, and peers have nothing to expand into.)
 
   const fetchData = useCallback(
     (w: DashboardWindow) => {
@@ -371,13 +374,6 @@ export function MemberLeaderboardClient({
         .then((payload) => {
           if (reqId !== requestIdRef.current) return; // superseded by a newer toggle
           setData(payload);
-          // Auto-expand the viewer's own row ONCE (first load) so they see their
-          // breakdown first; a window refetch leaves their current selection.
-          if (!didAutoExpandRef.current) {
-            const me = payload.leaderboard.find((r) => r.isViewer);
-            setExpandedId(me?.creatorId ?? null);
-            didAutoExpandRef.current = true;
-          }
         })
         .catch((err: unknown) => {
           if (reqId !== requestIdRef.current) return; // stale failure — ignore
@@ -392,16 +388,11 @@ export function MemberLeaderboardClient({
     [communityId],
   );
 
-  // When the viewer navigates to a DIFFERENT community, re-arm the one-time
-  // auto-expand and drop any manually-chosen row from the prior community —
-  // otherwise the new community skips auto-expanding the viewer's row and a
-  // stale `expandedId` carries over.
+  // When the viewer navigates to a DIFFERENT community, drop the prior
+  // community's payload + error so a NEW community that fails to load shows the
+  // full-screen error (via `error && !data`) instead of keeping the previous
+  // community's name/dashboard/roster on screen.
   useEffect(() => {
-    didAutoExpandRef.current = false;
-    setExpandedId(null);
-    // Drop the prior community's payload + error so a NEW community that fails
-    // to load shows the full-screen error (via `error && !data`) instead of
-    // keeping the previous community's name/dashboard/leaderboard on screen.
     setData(null);
     setError(null);
   }, [communityId]);
@@ -429,7 +420,11 @@ export function MemberLeaderboardClient({
     [window, fetchData],
   );
 
-  const leaderboard = useMemo(() => data?.leaderboard ?? [], [data]);
+  // Identity-only roster (`?? []` also tolerates a cached/older payload that
+  // still carried the removed `leaderboard` key — it renders as an empty
+  // roster, never as peer metrics).
+  const roster = useMemo(() => data?.roster ?? [], [data]);
+  const viewerStats = data?.viewerStats ?? null;
 
   if (isLoading && !data) {
     return (
@@ -517,7 +512,9 @@ export function MemberLeaderboardClient({
           </h1>
         </div>
         <p className="mt-1.5 text-sm text-themed-muted">
-          See how you rank against other creators in this community.
+          {/* Copy follows the payload: a member sees their OWN standing and the
+              community-wide picture, never another member's numbers. */}
+          Your standing and this community&rsquo;s overall reach.
           {data.viewerRank != null && (
             <>
               {" "}
@@ -581,14 +578,14 @@ export function MemberLeaderboardClient({
         </div>
       )}
 
-      {/* The money-free dashboard bands (Trends · Creators · Content) — lazy
-          recharts bundle. The 30d/90d toggle lives on the Trends heading inside
-          this module (it scopes the trend series only). NO Campaigns band, NO
-          earnings anywhere. */}
+      {/* The money-free, peer-free dashboard bands (Trends · Platform mix) —
+          lazy recharts bundle. The 30d/90d toggle lives on the Trends heading
+          inside this module (it scopes the trend series only). NO Campaigns
+          band and NO earnings anywhere; NO Creators band and NO top-videos grid
+          either (both rank/name PEERS — the server no longer builds them). */}
       {dashboard && (
         <MemberDashboardCharts
           trends={dashboard.trends}
-          creators={dashboard.creators}
           content={dashboard.content}
           // Drive the toggle from the LOADED window (not the requested `window`
           // state) so a failed 30d/90d refetch can't highlight the new range
@@ -600,38 +597,38 @@ export function MemberLeaderboardClient({
         />
       )}
 
-      {/* Leaderboard — the ranked peer table (every peer's views/cadence/etc).
-          Community-wide by nature, so HIDDEN entirely when the owner withheld
-          community analytics (the server also sends leaderboard:[] then). */}
+      {/* The viewer's OWN stats. Community-wide analytics off → the server sends
+          viewerStats:null and only the "#N of M" line above survives. */}
+      {!analyticsHidden && viewerStats && <ViewerStatsCard row={viewerStats} />}
+
+      {/* Members — a NAMES-ONLY roster. The peer leaderboard (every peer's
+          views / avg views / cadence / engagement / followers / videos) was
+          removed at the SERVER (owner, 2026-08-08: "remove them being able to
+          see the other members analytics"), so this list has no metrics to
+          render: the payload simply doesn't contain any. Still hidden entirely
+          when the owner withheld community analytics (the server also sends
+          roster:[] then), matching the previous behavior of that flag. */}
       {!analyticsHidden && (
       <GlassCard className="p-0 overflow-hidden">
         <div className="px-5 py-4 border-b border-themed flex items-center gap-2">
-          <Trophy className="w-4 h-4 text-amber-500" />
-          <h2 className="text-sm font-semibold text-themed">
-            Leaderboard, ranked by views
-          </h2>
+          <Users className="w-4 h-4 text-blue-500" />
+          <h2 className="text-sm font-semibold text-themed">Members</h2>
+          <span className="ml-auto text-xs text-themed-dim tabular-nums">
+            {roster.length}
+          </span>
         </div>
 
-        {leaderboard.length === 0 ? (
+        {roster.length === 0 ? (
           <div className="p-12 text-center">
             <Users className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
             <p className="text-themed-muted">
-              No members with content yet. You&rsquo;re early.
+              No members yet. You&rsquo;re early.
             </p>
           </div>
         ) : (
           <div className="divide-y divide-themed p-2 space-y-1">
-            {leaderboard.map((row) => (
-              <MemberRow
-                key={row.creatorId}
-                row={row}
-                expanded={expandedId === row.creatorId}
-                onToggle={() =>
-                  setExpandedId((cur) =>
-                    cur === row.creatorId ? null : row.creatorId,
-                  )
-                }
-              />
+            {roster.map((entry) => (
+              <RosterRow key={entry.creatorId} entry={entry} />
             ))}
           </div>
         )}
