@@ -27,8 +27,10 @@ import type {
 interface CommunityLeaderboardProps {
   /** Endpoint returning a bare CommunityLeaderboardEntry[]. */
   apiPath: string;
-  /** Optional click handler per member row (e.g. "View as"). */
+  /** PRIMARY row click — the member's detail page. */
   onSelect?: (creatorId: string) => void;
+  /** SECONDARY explicit "View as" action per row (read-only session). */
+  onViewAs?: (creatorId: string) => void;
   title?: string;
 }
 
@@ -41,6 +43,7 @@ const WINDOWS: { value: LeaderboardWindow; label: string }[] = [
 export function CommunityLeaderboard({
   apiPath,
   onSelect,
+  onViewAs,
   title = "Leaderboard",
 }: CommunityLeaderboardProps) {
   const [window, setWindow] = useState<LeaderboardWindow>("all");
@@ -111,9 +114,14 @@ export function CommunityLeaderboard({
       ) : (
         <div className="p-4">
           {/* Server-ranked window payload — rank is positional, identical to
-              the server's `rank` field. Row click keeps this surface's
-              behavior (the page passes its "View as" starter). */}
-          <RankedCreatorRows entries={entries} onSelect={onSelect} />
+              the server's `rank` field. Primary click opens the member's
+              detail page; the explicit per-row "View as" starts the read-only
+              session (both handlers come from the page). */}
+          <RankedCreatorRows
+            entries={entries}
+            onSelect={onSelect}
+            onViewAs={onViewAs}
+          />
         </div>
       )}
     </GlassCard>

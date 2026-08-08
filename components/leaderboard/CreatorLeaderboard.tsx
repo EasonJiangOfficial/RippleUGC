@@ -23,6 +23,12 @@
  * and the all-creators view stay honest without a refetch; the card view
  * always DISPLAYS the top 5 per sort.
  *
+ * Click affordances are the SAME on every surface that mounts this section:
+ * the card/row itself is the PRIMARY, non-destructive open-the-detail-page
+ * action (`onSelect`), and `onViewAs` adds an explicit SECONDARY "View as"
+ * (read-only impersonation) control to each card and row. Brand and community
+ * leaders get both; only the endpoint behind `onViewAs` differs per side.
+ *
  * Client-safe and money-free by type: rows carry views / videos / handles —
  * no earnings, no emails.
  */
@@ -32,6 +38,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { RankedCreatorRows } from "./RankedCreatorRows";
 import {
   AccountHandle,
+  ViewAsButton,
   fmtCompact,
   fmtMoney,
   type CreatorLeaderboardEntry,
@@ -47,8 +54,15 @@ interface CreatorLeaderboardProps {
   title?: string;
   /** Renders skeleton cards while the caller is still fetching. */
   isLoading?: boolean;
-  /** Optional click handler per creator card/row (e.g. "View as" / detail page). */
+  /** PRIMARY click per creator card/row — the creator/member detail page. */
   onSelect?: (creatorId: string) => void;
+  /**
+   * SECONDARY explicit "View as" action rendered on every card AND row
+   * (read-only impersonation). Optional and backwards-compatible: surfaces
+   * that omit it render exactly what they always did. Both leader dashboards
+   * pass it — this affordance is NOT side-specific.
+   */
+  onViewAs?: (creatorId: string) => void;
   /**
    * Offers the "Top 5" / "All creators" view toggle (the combined dashboards).
    * Leave unset where a fuller list already lives elsewhere on the page
@@ -108,11 +122,13 @@ function LeaderCard({
   rank,
   metric,
   onSelect,
+  onViewAs,
 }: {
   entry: CreatorLeaderboardEntry;
   rank: number;
   metric: LeaderboardMetric;
   onSelect?: (creatorId: string) => void;
+  onViewAs?: (creatorId: string) => void;
 }) {
   const accounts = entry.accounts ?? [];
   const body = (
@@ -205,7 +221,7 @@ function LeaderCard({
 
   // Clickable cards are real <button>s (keyboard + AT for free); static cards
   // stay plain <div>s. Both carry data hooks for the rank-styling tests.
-  return onSelect ? (
+  const card = onSelect ? (
     <button
       type="button"
       data-testid="top5-card"
@@ -218,6 +234,19 @@ function LeaderCard({
   ) : (
     <div data-testid="top5-card" data-rank={rank} className={className}>
       {body}
+    </div>
+  );
+
+  if (!onViewAs) return card;
+  // "View as" is a SIBLING pinned to the card's top-right corner (the crown /
+  // avatar column is centered, so the corner is free) — never nested inside
+  // the card button.
+  return (
+    <div className="relative flex">
+      {card}
+      <span className="absolute right-2 top-2 z-10">
+        <ViewAsButton entry={entry} onViewAs={onViewAs} />
+      </span>
     </div>
   );
 }
@@ -264,6 +293,7 @@ export function CreatorLeaderboard({
   title = "All-Time Leaderboard",
   isLoading = false,
   onSelect,
+  onViewAs,
   showAllCreatorsView = false,
 }: CreatorLeaderboardProps) {
   const [metric, setMetric] = useState<LeaderboardMetric>("views");
@@ -345,6 +375,7 @@ export function CreatorLeaderboard({
             entries={rankedAll}
             metric={metric}
             onSelect={onSelect}
+            onViewAs={onViewAs}
           />
         ) : (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
@@ -355,6 +386,7 @@ export function CreatorLeaderboard({
                 rank={i + 1}
                 metric={metric}
                 onSelect={onSelect}
+                onViewAs={onViewAs}
               />
             ))}
           </div>
