@@ -35,11 +35,13 @@ import type { MarketplacePlatform } from "@/lib/marketplace/types";
 import { fmtCompact } from "@/components/leaderboard/format";
 import {
   avgViewsPerVideo,
+  rankByCanonicalOrder,
   CREATOR_SORT_OPTION_LABEL,
   CREATOR_SORT_PRIMARY_DIR,
   SHARED_CREATOR_SORT_KEYS,
   type CreatorSortKey,
 } from "@/lib/org/creator-sort";
+import { CreatorRankBadge } from "@/components/org/CreatorRankBadge";
 import {
   MemberStatusPicker,
   type MemberStatusOption,
@@ -351,6 +353,22 @@ export default function CommunityCreatorsPage() {
     });
   }, [creators, sortKey, sortDir]);
 
+  /**
+   * Each member's place in the org's CANONICAL program ordering — the shared
+   * rule the brand table's rank badges have always used
+   * (lib/org/creator-sort.ts). Derived from the whole roster, NOT from
+   * `sorted`, so a creator's standing is stable no matter which sort option
+   * the leader has picked — exactly as the brand table behaves. Rank is not
+   * money, so it is not one of the CR-8 brand-only exceptions.
+   */
+  const rankByCreatorId = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const row of rankByCanonicalOrder(creators)) {
+      map.set(row.creatorId, row.rank);
+    }
+    return map;
+  }, [creators]);
+
   // Summary bar — Total Earnings intentionally DROPPED (CR-8). Money-free.
   const stats = [
     { label: "Creators", value: String(creators.length), icon: Users, color: "text-blue-500" },
@@ -526,6 +544,7 @@ export default function CommunityCreatorsPage() {
                 <CreatorCard
                   key={m.creatorId}
                   creator={m}
+                  rank={rankByCreatorId.get(m.creatorId) ?? sorted.length}
                   readOnly={readOnly}
                   viewingAs={viewingAs}
                   removingId={removingId}
@@ -568,6 +587,8 @@ export default function CommunityCreatorsPage() {
 
 interface CreatorCardProps {
   creator: CreatorRow;
+  /** Place in the canonical program ordering (shared with the brand table). */
+  rank: number;
   readOnly: boolean;
   viewingAs: string | null;
   removingId: string | null;
@@ -580,6 +601,7 @@ interface CreatorCardProps {
 
 function CreatorCard({
   creator: m,
+  rank,
   readOnly,
   viewingAs,
   removingId,
@@ -616,8 +638,10 @@ function CreatorCard({
       }}
       className="surface-card flex cursor-pointer flex-col gap-3 rounded-2xl p-4 transition-colors hover:bg-[var(--surface-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50"
     >
-      {/* Identity */}
+      {/* Identity — the rank badge leads the row exactly as the Rank column
+          leads a brand table row (same badge component, same ranking). */}
       <div className="flex items-center gap-3">
+        <CreatorRankBadge rank={rank} />
         {m.image ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img

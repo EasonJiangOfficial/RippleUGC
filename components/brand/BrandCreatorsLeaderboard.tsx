@@ -45,10 +45,13 @@ import { fmtCompact, fmtCurrency } from "@/app/community/dashboard/charts/chart-
 import { cpm as computeCpm, fmtCpm } from "@/lib/brand/cpm";
 import {
   avgViewsPerVideo,
+  rankByCanonicalOrder,
+  CREATOR_RANK_LABEL,
   CREATOR_SORT_COLUMN_LABEL,
   CREATOR_SORT_PRIMARY_DIR,
   type CreatorSortKey,
 } from "@/lib/org/creator-sort";
+import { CreatorRankBadge } from "@/components/org/CreatorRankBadge";
 import {
   MemberStatusPicker,
   type MemberStatusOption,
@@ -132,21 +135,14 @@ function creatorCpm(c: BrandLeaderboardCreator): number | null {
 
 /**
  * Canonical program ranking — by total views desc, ties broken by videoCount
- * then earlier join-date. Matches the old program-leaderboard ordering so the
- * rank badge a creator sees is stable regardless of column sort.
+ * then earlier join-date. The rule now lives in the SHARED contract
+ * (lib/org/creator-sort.ts) so the community roster ranks its cards by exactly
+ * the same ordering this table's rank badges show.
  */
 function rankCreators(
   creators: BrandLeaderboardCreator[],
 ): Array<BrandLeaderboardCreator & { rank: number }> {
-  return [...creators]
-    .sort((a, b) => {
-      if (b.totalViews !== a.totalViews) return b.totalViews - a.totalViews;
-      if (b.videoCount !== a.videoCount) return b.videoCount - a.videoCount;
-      const aJoin = new Date(a.joinedAt).getTime();
-      const bJoin = new Date(b.joinedAt).getTime();
-      return aJoin - bJoin;
-    })
-    .map((c, i) => ({ ...c, rank: i + 1 }));
+  return rankByCanonicalOrder(creators);
 }
 
 /** Full platform name for the expanded Accounts summary (e.g. "Instagram"). */
@@ -163,32 +159,6 @@ function platformLabel(platform: string): string {
     default:
       return platform;
   }
-}
-
-function RankBadge({ rank }: { rank: number }) {
-  if (rank === 1)
-    return (
-      <span className="text-lg" title="1st" role="img" aria-label="rank 1">
-        🥇
-      </span>
-    );
-  if (rank === 2)
-    return (
-      <span className="text-lg" title="2nd" role="img" aria-label="rank 2">
-        🥈
-      </span>
-    );
-  if (rank === 3)
-    return (
-      <span className="text-lg" title="3rd" role="img" aria-label="rank 3">
-        🥉
-      </span>
-    );
-  return (
-    <span className="inline-flex h-7 w-7 items-center justify-center rounded-full surface-secondary text-xs font-bold text-themed-muted">
-      {rank}
-    </span>
-  );
 }
 
 /** The direction a column applies the first time it is selected. */
@@ -378,8 +348,11 @@ export function BrandCreatorsLeaderboard({
         <table className="w-full min-w-[1080px]">
           <thead>
             <tr className="border-b border-themed">
+              {/* Rank is the canonical ordering, not a money column — the
+                  community grid shows the SAME ranking on its cards (shared
+                  CreatorRankBadge + rankByCanonicalOrder). */}
               <SortHeader
-                label="Rank"
+                label={CREATOR_RANK_LABEL}
                 sortKey="rank"
                 active={sortKey === "rank"}
                 direction={direction}
@@ -487,7 +460,7 @@ export function BrandCreatorsLeaderboard({
               >
                 {/* Rank */}
                 <td className="px-4 py-3">
-                  <RankBadge rank={c.rank} />
+                  <CreatorRankBadge rank={c.rank} />
                 </td>
 
                 {/* Creator (avatar + name/email + platform handles) */}
