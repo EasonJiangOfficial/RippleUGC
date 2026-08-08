@@ -144,14 +144,40 @@ function sampleResponse(
     totalViews: 16000,
     viewerRank: 2,
     dashboard: sampleDashboard(),
-    // The peer LEADERBOARD is gone (owner, 2026-08-08): peers arrive as
-    // identity-only roster entries. The shape has no metric field to populate —
-    // adding one here would not compile — which is exactly the guarantee under
-    // test. Name-sorted, as the server sends it.
-    roster: [
-      { creatorId: A, name: "Alice", image: null, isViewer: false },
-      { creatorId: B, name: "Bob", image: null, isViewer: false },
-      { creatorId: VIEWER, name: "Me", image: null, isViewer: true },
+    // The peer LEADERBOARD is BACK (owner, 2026-08-08, second instruction:
+    // "there shouldnt just be a member list it should be the leaderboard").
+    // VIEWS-RANKED, as the server sends it. Peers carry rank + the two headline
+    // metrics and NOTHING else — no cadence, no followers, no engagement, no
+    // videos, and above all NO MONEY: the shape has no earnings field to
+    // populate, and adding one here would not compile.
+    leaderboard: [
+      {
+        rank: 1,
+        creatorId: A,
+        name: "Alice",
+        image: null,
+        totalViews: 9000,
+        videoCount: 2,
+        isViewer: false,
+      },
+      {
+        rank: 2,
+        creatorId: VIEWER,
+        name: "Me",
+        image: null,
+        totalViews: 5000,
+        videoCount: 1,
+        isViewer: true,
+      },
+      {
+        rank: 3,
+        creatorId: B,
+        name: "Bob",
+        image: null,
+        totalViews: 2000,
+        videoCount: 1,
+        isViewer: false,
+      },
     ],
     // The viewer's OWN row keeps its metrics.
     viewerStats: {
@@ -290,16 +316,20 @@ describe("MemberLeaderboardClient", () => {
     render(<MemberLeaderboardClient communityId="community-1" />);
 
     await waitFor(() => expect(screen.getByText("The Pod")).toBeTruthy());
-    // Every member is still listed — the ask was to remove the analytics, not
-    // the roster.
+    // Every member is listed…
     expect(screen.getByText("Alice")).toBeTruthy();
     expect(screen.getByText("Bob")).toBeTruthy();
-    expect(screen.getAllByTestId("roster-row")).toHaveLength(3);
-    // …under a neutral "Members" heading (the hero KPI row uses the same word,
-    // hence getAllByText): the view-ranked leaderboard header is GONE —
-    // INVERTED assertion, it used to be required here.
-    expect(screen.getAllByText("Members").length).toBeGreaterThan(0);
-    expect(screen.queryByText(/ranked by views/i)).toBeNull();
+    // …as RANKED rows, through the SHARED leaderboard component.
+    expect(screen.getAllByTestId("lb-row")).toHaveLength(3);
+    // RE-INVERTED (owner's second instruction the same day): this file
+    // previously asserted a neutral "Members" heading and that the ranked
+    // leaderboard header was GONE. The board is the point again, so the
+    // heading names it — and the assertion flipped back with the product.
+    expect(screen.getAllByText("Leaderboard").length).toBeGreaterThan(0);
+    // The server's ranking is what renders, top-to-bottom.
+    expect(
+      screen.getAllByTestId("lb-row").map((r) => r.getAttribute("data-rank")),
+    ).toEqual(["1", "2", "3"]);
   });
 
   it("flags the viewer's own roster entry with a 'You' badge and shows their rank", async () => {
@@ -313,10 +343,23 @@ describe("MemberLeaderboardClient", () => {
     expect(screen.getByText(/#2/)).toBeTruthy();
   });
 
-  // INVERTED from "expands a member to reveal their videos + metric breakdown".
-  // A peer row is no longer expandable because the payload carries nothing to
-  // expand into: `roster` entries are identity-only.
-  it("a peer's roster row is NOT interactive and shows no metrics", async () => {
+  /**
+   * RE-INVERTED, twice now, and the history is the point.
+   *
+   * v1 "expands a member to reveal their videos + metric breakdown".
+   * v2 (owner: remove the other members' analytics) → "NOT interactive and
+   *    shows NO metrics", because the payload carried none.
+   * v3 (owner: "there shouldnt just be a member list it should be the
+   *    leaderboard") → a peer row shows its RANK and the two headline metrics
+   *    again, because a creator on a brand campaign already sees exactly that.
+   *
+   * What did NOT come back, and is asserted here: the row is still not a
+   * button and still has no expander, because the per-peer VIDEO DRILL-DOWN
+   * and the deeper metrics (cadence / followers / engagement) are still
+   * withheld at the SERVER. v2's real lesson survives — only the half the
+   * owner reversed was reversed.
+   */
+  it("a peer's row shows rank + views/videos, but is NOT expandable and carries no deeper metrics", async () => {
     mockFetchOk(sampleResponse());
     const { container } = render(
       <MemberLeaderboardClient communityId="community-1" />,
@@ -324,17 +367,23 @@ describe("MemberLeaderboardClient", () => {
 
     await waitFor(() => expect(screen.getByText("Alice")).toBeTruthy());
 
-    // Alice's row is not a button and has no expand affordance.
-    const aliceRow = screen.getByText("Alice").closest("[data-testid='roster-row']");
+    const aliceRow = screen.getByText("Alice").closest("[data-testid='lb-row']");
     expect(aliceRow).toBeTruthy();
+    // Alice is #1 by views, and her headline metrics DO render now.
+    expect(aliceRow!.getAttribute("data-rank")).toBe("1");
+    expect(within(aliceRow as HTMLElement).getByText("9.0K")).toBeTruthy();
+    expect(within(aliceRow as HTMLElement).getByText(/2 videos/)).toBeTruthy();
+    // …but there is nothing to open: no button, no expander.
     expect(screen.getByText("Alice").closest("button")).toBeNull();
     expect(aliceRow!.querySelector("[aria-expanded]")).toBeNull();
-    // Her numbers appear nowhere in the DOM — not hidden, absent.
+    // And the WITHHELD peer numbers are still absent from the DOM entirely —
+    // not hidden, ABSENT, because the server never sent them.
     const text = container.textContent ?? "";
-    for (const peerNumber of ["10,000", "10.0K", "50,000", "50.0K", "8.0%"]) {
-      expect(text.includes(peerNumber), `peer metric "${peerNumber}" rendered`).toBe(
-        false,
-      );
+    for (const withheld of ["50,000", "50.0K", "8.0%"]) {
+      expect(
+        text.includes(withheld),
+        `withheld peer metric "${withheld}" rendered`,
+      ).toBe(false);
     }
   });
 
@@ -357,8 +406,8 @@ describe("MemberLeaderboardClient", () => {
 
     await waitFor(() => expect(screen.getByText("The Pod")).toBeTruthy());
     expect(screen.queryByText("Your stats")).toBeNull();
-    // The roster still renders (the guard can fail).
-    expect(screen.getAllByTestId("roster-row")).toHaveLength(3);
+    // The board still renders (the guard can fail).
+    expect(screen.getAllByTestId("lb-row")).toHaveLength(3);
   });
 
   it("renders the FULL-SCREEN access-denied state on an INITIAL-load 403", async () => {
@@ -480,7 +529,7 @@ describe("MemberLeaderboardClient", () => {
       expect(screen.getByText(/not a member of this community/i)).toBeTruthy(),
     );
     expect(screen.queryByText("The Pod")).toBeNull();
-    expect(screen.queryAllByTestId("roster-row")).toHaveLength(0);
+    expect(screen.queryAllByTestId("lb-row")).toHaveLength(0);
   });
 
   it("applies the community's brand theme (CSS vars) while KEEPING the Ripple logo", async () => {
@@ -572,7 +621,7 @@ describe("MemberLeaderboardClient — community analytics visibility", () => {
       ...sampleResponse(),
       totalVideos: 0,
       totalViews: 0,
-      roster: [],
+      leaderboard: [],
       viewerStats: null,
       dashboard: null,
       communityAnalyticsHidden: true,
@@ -587,7 +636,7 @@ describe("MemberLeaderboardClient — community analytics visibility", () => {
 
     // Community-WIDE surfaces are gone.
     expect(screen.queryByText("Community analytics")).toBeNull();
-    expect(screen.queryAllByTestId("roster-row")).toHaveLength(0);
+    expect(screen.queryAllByTestId("lb-row")).toHaveLength(0);
     expect(screen.queryByText("Your stats")).toBeNull();
     expect(screen.queryByTestId("member-dashboard-charts")).toBeNull();
     // No hero KPI row (its "Views" label is absent) and no fallback stat cards.
@@ -602,7 +651,7 @@ describe("MemberLeaderboardClient — community analytics visibility", () => {
     await waitFor(() =>
       expect(screen.getByText("Community analytics")).toBeTruthy(),
     );
-    expect(screen.getAllByTestId("roster-row")).toHaveLength(3);
+    expect(screen.getAllByTestId("lb-row")).toHaveLength(3);
     expect(screen.getByText("Your stats")).toBeTruthy();
     expect(screen.queryByText("Your standing")).toBeNull();
   });
@@ -618,47 +667,43 @@ describe("MemberLeaderboardClient — community analytics visibility", () => {
     await waitFor(() =>
       expect(screen.getByText("Community analytics")).toBeTruthy(),
     );
-    expect(screen.getAllByTestId("roster-row")).toHaveLength(3);
+    expect(screen.getAllByTestId("lb-row")).toHaveLength(3);
   });
 
-  // A CACHED/older payload (served from a stale CDN/SW entry or an in-flight
-  // deploy) still carries the removed `leaderboard` key. The client must ignore
-  // it entirely — never fall back to rendering peer metrics from it.
-  it("ignores a legacy `leaderboard` key on an older payload (no peer metrics rendered)", async () => {
-    const legacy = {
+  /**
+   * RE-INVERTED with the key rename. This used to assert that a cached payload
+   * carrying the then-removed `leaderboard` key was IGNORED. `leaderboard` is
+   * the real key again, so the stale shape a deploy can now serve is the
+   * INTERIM one — `roster`, the identity-only list.
+   *
+   * The requirement is unchanged in spirit: a payload from the other side of a
+   * deploy must degrade safely, never throw and never render a shape the
+   * current code does not understand. An interim payload has no `leaderboard`,
+   * so the board renders EMPTY (its empty state), and nothing from the stale
+   * `roster` key is treated as leaderboard data.
+   */
+  it("degrades safely on an INTERIM payload that still carries the old `roster` key", async () => {
+    const interim = {
       ...sampleResponse(),
-      leaderboard: [
-        {
-          rank: 1,
-          creatorId: A,
-          name: "Alice",
-          image: null,
-          platforms: ["INSTAGRAM"],
-          totalViews: 10000,
-          videoCount: 2,
-          avgViews: 5000,
-          postsPerWeek: 2,
-          engagementRate: 0.08,
-          followers: 50000,
-          isViewer: false,
-          videos: [],
-        },
+      leaderboard: undefined,
+      roster: [
+        { creatorId: A, name: "Alice", image: null, isViewer: false },
+        { creatorId: B, name: "Bob", image: null, isViewer: false },
       ],
     } as unknown as MemberViewResponse;
-    mockFetchOk(legacy);
+    mockFetchOk(interim);
     const { container } = render(
       <MemberLeaderboardClient communityId="community-1" />,
     );
 
     await waitFor(() => expect(screen.getByText("The Pod")).toBeTruthy());
-    // The roster comes from `roster`, not the legacy key…
-    expect(screen.getAllByTestId("roster-row")).toHaveLength(3);
-    // …and none of the legacy row's numbers reach the DOM.
-    const text = container.textContent ?? "";
-    for (const peerNumber of ["10.0K", "50.0K", "8.0%"]) {
-      expect(text.includes(peerNumber), `legacy peer metric "${peerNumber}" rendered`).toBe(
-        false,
-      );
-    }
+    // No board rows at all — the current key is absent, and the stale one is
+    // NOT silently reinterpreted as leaderboard entries.
+    expect(screen.queryAllByTestId("lb-row")).toHaveLength(0);
+    expect(screen.getByText("No members yet")).toBeTruthy();
+    // The page still renders (no crash) and the viewer's own card survives.
+    expect(screen.getByText("Your stats")).toBeTruthy();
+    expect(container.textContent).toBeTruthy();
   });
+
 });

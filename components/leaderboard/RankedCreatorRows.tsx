@@ -60,6 +60,18 @@ interface RankedCreatorRowsProps {
   onViewAs?: (creatorId: string) => void;
   /** Collapse depth for long lists. Defaults to {@link RANKED_ROWS_PAGE_SIZE}. */
   pageSize?: number;
+  /**
+   * The VIEWER's own creatorId, when the viewer is themselves on this board.
+   * Their row gets the selection treatment plus a "You" tag — the same
+   * affordance the brand-campaign creator board gives ("the viewer's own row
+   * highlighted").
+   *
+   * Optional and additive: the LEADER dashboards never pass it (a brand or
+   * community leader is not a creator on their own leaderboard), so they render
+   * exactly the rows they always did. It exists because the creator-facing
+   * community leaderboard IS a board the viewer appears on.
+   */
+  viewerCreatorId?: string;
 }
 
 /** NUL is not a legal character in a creatorId, so it's a safe join separator
@@ -79,10 +91,14 @@ function RowBody({
   entry,
   rank,
   metric,
+  isViewer = false,
 }: {
   entry: CreatorLeaderboardEntry;
   rank: number;
   metric: LeaderboardMetric;
+  /** Renders the "You" tag beside the name. Only ever true on a board the
+   *  viewer is themselves a competitor on (the creator-facing ones). */
+  isViewer?: boolean;
 }) {
   return (
     <>
@@ -98,11 +114,21 @@ function RowBody({
           creator's name twice. */}
       <Avatar name={entry.name} src={entry.image} size={32} />
 
-      {/* Identity: the name, and nothing else. */}
-      <span className="min-w-0 flex-1 text-left">
+      {/* Identity: the name, and — when the viewer is on this board — the
+          "You" tag. Tag variant: 1px current-colour border, 2px radius,
+          transparent fill; never a filled pill (visual spec § Status). */}
+      <span className="flex min-w-0 flex-1 items-center gap-2 text-left">
         <span className="block truncate text-sm font-semibold text-themed">
           {entry.name ?? "Unknown Creator"}
         </span>
+        {isViewer && (
+          <span
+            data-testid="lb-you-tag"
+            className="shrink-0 rounded-sm border border-current px-1.5 py-px font-mono text-micro uppercase text-[var(--link)]"
+          >
+            You
+          </span>
+        )}
       </span>
 
       {/* Metrics — the active sort's metric dominant, the other quiet below.
@@ -146,6 +172,7 @@ export function RankedCreatorRows({
   onSelect,
   onViewAs,
   pageSize = RANKED_ROWS_PAGE_SIZE,
+  viewerCreatorId,
 }: RankedCreatorRowsProps) {
   const rosterKey = rosterKeyOf(entries);
   const [visibleCount, setVisibleCount] = useState(pageSize);
@@ -188,7 +215,16 @@ export function RankedCreatorRows({
   return (
     <>
       <ol className="space-y-1.5">
-        {visible.map((entry, i) => (
+        {visible.map((entry, i) => {
+          const isViewer =
+            viewerCreatorId != null && entry.creatorId === viewerCreatorId;
+          // Selection reads exactly as the spec's table selection does: the
+          // `sel` tint plus a 2px Klein edge inset on the leading side. No
+          // ring, no offset plate, no radius.
+          const selClass = isViewer
+            ? " bg-[var(--sel)] shadow-[inset_2px_0_0_var(--color-primary)]"
+            : "";
+          return (
           // The row button and the "View as" button are SIBLINGS (a button
           // inside a button is invalid HTML and swallows the inner click).
           <li key={entry.creatorId} className="flex items-center gap-1">
@@ -197,21 +233,38 @@ export function RankedCreatorRows({
                 type="button"
                 data-testid="lb-row"
                 data-rank={i + 1}
+                data-viewer={isViewer ? "true" : undefined}
                 onClick={() => onSelect(entry.creatorId)}
-                className={`${rowClass} cursor-pointer hover:bg-[var(--surface-hover)]`}
+                className={`${rowClass}${selClass} cursor-pointer hover:bg-[var(--surface-hover)]`}
               >
-                <RowBody entry={entry} rank={i + 1} metric={metric} />
+                <RowBody
+                  entry={entry}
+                  rank={i + 1}
+                  metric={metric}
+                  isViewer={isViewer}
+                />
               </button>
             ) : (
-              <div data-testid="lb-row" data-rank={i + 1} className={rowClass}>
-                <RowBody entry={entry} rank={i + 1} metric={metric} />
+              <div
+                data-testid="lb-row"
+                data-rank={i + 1}
+                data-viewer={isViewer ? "true" : undefined}
+                className={`${rowClass}${selClass}`}
+              >
+                <RowBody
+                  entry={entry}
+                  rank={i + 1}
+                  metric={metric}
+                  isViewer={isViewer}
+                />
               </div>
             )}
             {onViewAs && (
               <ViewAsButton entry={entry} onViewAs={onViewAs} withLabel />
             )}
           </li>
-        ))}
+          );
+        })}
       </ol>
 
       {remaining > 0 && (
