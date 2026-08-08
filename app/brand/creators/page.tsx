@@ -32,29 +32,16 @@ import {
 import type { MemberStatusOption } from "@/components/org/MemberStatusPicker";
 import { CreatorTracker } from "@/components/org/CreatorTracker";
 import { CreatorsViewToggle } from "@/components/org/CreatorsViewToggle";
-import type {
-  TrackerFieldsPayload,
-  TrackerPhasePayload,
-} from "@/lib/org/tracker";
-import type { LatestProgressLogEntryPayload } from "@/lib/org/progress-log";
+import type { TrackerPhasePayload } from "@/lib/org/tracker";
+import type { OrgRosterCreator } from "@/lib/org/roster-row";
 
-interface CreatorSummary {
-  id: string;
-  name: string | null;
-  email: string;
-  image: string | null;
-  username: string | null;
-  totalViews: number;
-  videoCount: number;
-  connectedAccountCount: number;
-  platforms: string[];
-  totalPaid: number;
-  joinedAt: string;
-  publicProfileUrl: string | null;
-  status: MemberStatusOption | null;
-  tracker: TrackerFieldsPayload;
-  latestEntry: LatestProgressLogEntryPayload | null;
-}
+/**
+ * The roster row is the SHARED contract now (lib/org/roster-row.ts) — the SAME
+ * shape GET /api/community/creators returns, plus MONEY (`totalPaid`, CR-8).
+ * This page used to declare its own private mirror of the brand payload, which
+ * is how the two rosters drifted into shapes neither container could render.
+ */
+type CreatorSummary = OrgRosterCreator;
 
 export default function BrandCreatorsPage() {
   const router = useRouter();
@@ -282,7 +269,7 @@ export default function BrandCreatorsPage() {
     },
     {
       label: "Total Paid",
-      value: fmtCurrency(creators.reduce((sum, c) => sum + c.totalPaid, 0)),
+      value: fmtCurrency(creators.reduce((sum, c) => sum + (c.totalPaid ?? 0), 0)),
       icon: DollarSign,
       accent: ACCENT.earnings,
     },

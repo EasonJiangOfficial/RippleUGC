@@ -105,6 +105,11 @@ export const CREATOR_RANK_LABEL = "Rank";
  * roster is money-free by design (CR-8), so these are deliberately outside the
  * shared set. Anything else that appears on one roster and not the other is a
  * parity gap, not an exception.
+ *
+ * PAYLOAD sibling: `BRAND_ONLY_MONEY_FIELDS` in lib/org/roster-row.ts names the
+ * same exception at the API level (`totalPaid` — CPM is derived from it, so it
+ * is a column but not a field). Widening the exception means editing BOTH, and
+ * the roster parity guard reads both rather than restating them.
  */
 export const BRAND_ONLY_MONEY_COLUMNS = ["CPM", "Total Paid"] as const;
 
@@ -113,19 +118,32 @@ export interface CanonicalRankRow {
   totalViews: number;
   videoCount: number;
   /**
-   * ISO join date — the final tie-break, used when the surface HAS one. The
-   * brand roster payload carries `joinedAt`; the community roster payload does
-   * not, and there the two preceding keys plus the caller's stable input order
-   * decide. Optional rather than required so neither side has to fake it.
+   * ISO join date — the third tie-break. BOTH roster payloads carry it now:
+   * the community roster gained `joinedAt` when the two payloads were
+   * converged (lib/org/roster-row.ts), which is what made the ranking rule
+   * genuinely shared. It stays optional so a caller that legitimately has no
+   * membership (a bare metrics rollup) can still rank.
    */
   joinedAt?: string | null;
+  /**
+   * The member's user id — the FINAL, always-available tie-break. Two members
+   * with equal views, equal videos and the same join instant used to fall back
+   * to the caller's input order, which is not a guaranteed ordering across
+   * surfaces (the brand table ranks the membership read's `joinedAt desc`
+   * order; the community roster ranks its `creatorId asc` fan-out). Same
+   * inputs must produce the same medals on both sides, so identity decides
+   * last.
+   */
+  id?: string | null;
 }
 
 /**
  * Canonical ordering: total views desc, ties broken by videoCount desc, then
- * the earlier join date. Matches the long-standing brand program-leaderboard
- * ordering, so the rank badge a creator sees is stable regardless of which
- * column/option the roster is currently sorted by.
+ * the earlier join date, then the member id (ascending, a stable identity
+ * tie-break). Matches the long-standing brand program-leaderboard ordering, so
+ * the rank badge a creator sees is stable regardless of which column/option
+ * the roster is currently sorted by — AND identical on both surfaces for rows
+ * that tie on every metric.
  */
 export function compareCanonicalRank(
   a: CanonicalRankRow,
@@ -135,7 +153,19 @@ export function compareCanonicalRank(
   if (b.videoCount !== a.videoCount) return b.videoCount - a.videoCount;
   const aJoin = a.joinedAt ? new Date(a.joinedAt).getTime() : null;
   const bJoin = b.joinedAt ? new Date(b.joinedAt).getTime() : null;
-  if (aJoin !== null && bJoin !== null && aJoin !== bJoin) return aJoin - bJoin;
+  if (
+    aJoin !== null &&
+    bJoin !== null &&
+    !Number.isNaN(aJoin) &&
+    !Number.isNaN(bJoin) &&
+    aJoin !== bJoin
+  ) {
+    return aJoin - bJoin;
+  }
+  // Identity last: deterministic for fully-tied rows, on BOTH surfaces.
+  if (a.id != null && b.id != null && a.id !== b.id) {
+    return a.id < b.id ? -1 : 1;
+  }
   return 0;
 }
 

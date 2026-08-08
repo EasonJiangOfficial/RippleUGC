@@ -1,16 +1,28 @@
 /**
  * GET /api/community/creators
  *
- * The community LEADER's creator-list ROSTER, rendered as a card grid
- * (Feature 1). Each card shows the member's identity, connected-account handle
- * chips, a single portfolio link, the creator-written About (headline + bio,
- * with a marketplace fallback), and the member's currently-active deal chips.
+ * The community LEADER's creator-list ROSTER. Each row shows the member's
+ * identity, connected-account handle chips, a single portfolio link, the
+ * creator-written About (headline + bio, with a marketplace fallback), and the
+ * member's currently-active deal chips.
  *
- * MONEY-FREE: this path carries NO earnings/pay of any kind (CR-8). Aggregation
- * is cross-brand — grouped by member `userId`, never a single `campaignId` (the
- * "layer above brands" model). Guarded by `requireCommunityLeader()`, whose
- * `communityId` is ALWAYS session-resolved — a client can never supply it, so a
- * leader of community A can never fetch community B's roster.
+ * ONE ROSTER SHAPE: every row is built by the SHARED `buildOrgRosterRow`
+ * (lib/org/roster-row.ts) — the exact builder GET /api/brand/creators uses, so
+ * the two payloads have the same keys by construction and both pages can
+ * render the SAME roster component (components/org/OrgCreatorsRoster).
+ *
+ * MONEY-FREE: this path carries NO earnings/pay of any kind (CR-8) — the
+ * shared row's `totalPaid` key is simply never passed here, so it is absent
+ * from the response rather than zeroed. `email` is a key on both sides but the
+ * community lens never fills it (null), matching the recorded decision on the
+ * community creator-DETAIL route: name/handle/metrics only, never PII like
+ * email; a leader who needs it uses .../[id]/info.
+ *
+ * Aggregation is cross-brand — grouped by member `userId`, never a single
+ * `campaignId` (the "layer above brands" model). Guarded by
+ * `requireCommunityLeader()`, whose `communityId` is ALWAYS session-resolved —
+ * a client can never supply it, so a leader of community A can never fetch
+ * community B's roster.
  *
  * Route-specific User + Campaign + BrandMembership queries build the card
  * fields; the shared `aggregateMembers` (id/name/image + views/videos) is read
@@ -21,7 +33,7 @@ import { prisma } from "@/lib/prisma";
 import { requireCommunityLeader } from "@/lib/community/auth";
 import { buildProfileUrlMap } from "@/lib/account-profile-url";
 import { getMarketplaceAbout } from "@/lib/marketplace/public-about";
-import type { CommunityMemberRow } from "@/lib/community/types";
+import { getPublicProfileUrls } from "@/lib/marketplace/public-url";
 import {
   TRACKER_MEMBERSHIP_SELECT,
   trackerFieldsFromRow,
@@ -32,6 +44,12 @@ import {
   truncateBodyPreview,
   type LatestProgressLogEntryPayload,
 } from "@/lib/org/progress-log";
+import {
+  buildOrgRosterRow,
+  type OrgRosterAccount,
+  type OrgRosterCreator,
+  type OrgRosterDeal,
+} from "@/lib/org/roster-row";
 import { aggregateMembers } from "../dashboard/aggregate";
 import { orgVisibleAccountWhere } from "@/lib/brand/member-visibility";
 
@@ -45,14 +63,21 @@ const EMPTY_TRACKER: TrackerFieldsPayload = {
 };
 
 /**
- * The membership `select` for the roster read: portfolio URL, the org-assigned
- * status relation, and the tracker columns + phase relation — all riding ONE
- * query (no N+1). Uses `select` (NOT `include`), so the scalar tracker columns
- * are named explicitly. Exported so a query-shape test can validate it against
- * the REAL generated Prisma client (mirror-check that this side stays correct).
+ * The membership `select` for the roster read: the join date, portfolio URL,
+ * the org-assigned status relation, and the tracker columns + phase relation —
+ * all riding ONE query (no N+1). Uses `select` (NOT `include`), so the scalar
+ * tracker columns are named explicitly. Exported so a query-shape test can
+ * validate it against the REAL generated Prisma client (mirror-check that this
+ * side stays correct).
+ *
+ * `joinedAt` is here because the shared canonical RANKING breaks ties on it
+ * (lib/org/creator-sort.ts). Without it this roster's equal-views/equal-videos
+ * members fell back to input order and could rank differently from the brand
+ * table given identical data.
  */
 export const COMMUNITY_ROSTER_MEMBERSHIP_SELECT = {
   creatorId: true,
+  joinedAt: true,
   portfolioUrl: true,
   // Org-assigned member status — included in the SAME membership read
   // (no extra query, no N+1).
@@ -61,45 +86,17 @@ export const COMMUNITY_ROSTER_MEMBERSHIP_SELECT = {
   ...TRACKER_MEMBERSHIP_SELECT,
 } as const;
 
-/** One connected-account handle chip on a creator card. */
-export interface CommunityCreatorAccount {
-  platform: string;
-  username: string;
-  /** Server-resolved public profile link (new tab), or null when none is safe. */
-  profileUrl: string | null;
-}
+/** One connected-account handle chip on a creator card (shared shape). */
+export type CommunityCreatorAccount = OrgRosterAccount;
 
 /** One non-archived campaign↔brand pairing surfaced as a "deal" chip. */
-export interface CommunityCreatorDeal {
-  campaignName: string;
-  brandName: string;
-}
+export type CommunityCreatorDeal = OrgRosterDeal;
 
 /**
- * A creator-list card row: the money-FREE cross-brand rollup plus the card
- * fields (About, connected accounts, portfolio link, active deals). Extends the
- * money-free {@link CommunityMemberRow} — NOT the `*WithEarnings` shape.
+ * A creator-list row — the SHARED roster shape (lib/org/roster-row.ts), minus
+ * MONEY: `totalPaid` is never populated on this lens (CR-8).
  */
-export interface CommunityCreatorRow extends CommunityMemberRow {
-  /** Distinct connected platforms (e.g. INSTAGRAM, TIKTOK), sorted. */
-  platforms: string[];
-  connectedAccountCount: number;
-  /** Creator-written headline/bio (marketplace fallback). */
-  about: { headline: string | null; bio: string | null };
-  /** Connected-account handle chips (platform + username + profile link). */
-  accounts: CommunityCreatorAccount[];
-  /** Single portfolio link: BrandMembership.portfolioUrl, else canonical slug. */
-  portfolioUrl: string | null;
-  /** Currently-active campaign↔brand deal chips (community-as-brand excluded). */
-  deals: CommunityCreatorDeal[];
-  /** Org-assigned member status (BrandMembership.statusId), or null. */
-  status: { id: string; label: string; color: string } | null;
-  /** Org progress-tracker fields (traffic light, dates, milestone, notes, phase). */
-  tracker: TrackerFieldsPayload;
-  /** Most recent progress-log entry (member self-report or leader note), or
-   *  null when the member has never posted. Powers the card freshness chip. */
-  latestEntry: LatestProgressLogEntryPayload | null;
-}
+export type CommunityCreatorRow = OrgRosterCreator;
 
 export interface CommunityCreatorsResponse {
   communityName: string;
@@ -115,32 +112,6 @@ export interface CommunityCreatorsResponse {
  * logs an ops warning. Rosters are far below this pre-launch.
  */
 const ROSTER_CAP = 500;
-
-/**
- * Reject a stored URL that is not a safe outbound link at READ time. Legacy
- * rows may hold `javascript:`/`data:` values; those are dropped (returned as
- * null), never emitted as a live href. Accepts:
- *   - a same-origin relative path (single leading "/", not protocol-relative
- *     "//" or a "/\" backslash trick), e.g. the canonical `/creators/<slug>`;
- *   - an absolute http(s) URL.
- * Everything else → null.
- */
-function safeOutboundUrl(url: string | null | undefined): string | null {
-  if (!url) return null;
-  const trimmed = url.trim();
-  if (trimmed === "") return null;
-  if (trimmed.startsWith("/")) {
-    // Reject protocol-relative ("//host") and backslash ("/\") tricks.
-    if (trimmed.startsWith("//") || trimmed.startsWith("/\\")) return null;
-    return trimmed;
-  }
-  try {
-    const proto = new URL(trimmed).protocol;
-    return proto === "https:" || proto === "http:" ? trimmed : null;
-  } catch {
-    return null;
-  }
-}
 
 export async function GET() {
   const leader = await requireCommunityLeader();
@@ -177,8 +148,16 @@ export async function GET() {
   // Phase 1: everything that only needs the member id set. `aggregateMembers`
   // stays READ-ONLY (id/name/image + views/videos/brands/campaigns); the card
   // fields come from SEPARATE route-specific selects (F9).
-  const [rows, creatorFields, dealCampaigns, connectedAccounts, marketplaceAbout, memberPortfolios, latestEntries] =
-    await Promise.all([
+  const [
+    rows,
+    creatorFields,
+    dealCampaigns,
+    connectedAccounts,
+    marketplaceAbout,
+    memberPortfolios,
+    latestEntries,
+    profileUrls,
+  ] = await Promise.all([
       aggregateMembers(memberIds, "all", leader.communityId),
       // Route-specific creator About + canonical-URL inputs (NOT via aggregate).
       prisma.user.findMany({
@@ -237,31 +216,30 @@ export async function GET() {
       prisma.progressLogEntry.findMany(
         latestEntryPerCreatorQuery(leader.communityId, memberIds),
       ),
+      // Public marketplace profile links — the same batched, listed-only read
+      // the brand roster uses for its "View profile" action. Money-free.
+      getPublicProfileUrls(memberIds),
     ]);
 
   // Phase 2: resolve working profile URLs from the accounts fetched above
   // (consumes step-4's result; a SECOND phase, not the same Promise.all).
   const profileUrlByAccount = await buildProfileUrlMap(connectedAccounts);
 
-  // Connected accounts → per-member handle chips + platform set/count.
-  const accountsByMember = new Map<string, CommunityCreatorAccount[]>();
-  const platformsByMember = new Map<string, Set<string>>();
+  // Connected accounts → per-member handle chips.
+  const accountsByMember = new Map<string, OrgRosterAccount[]>();
   for (const acc of connectedAccounts) {
     const list = accountsByMember.get(acc.userId) ?? [];
     list.push({
       platform: acc.platform,
       username: acc.username ?? "",
-      profileUrl: safeOutboundUrl(profileUrlByAccount.get(acc.id) ?? null),
+      profileUrl: profileUrlByAccount.get(acc.id) ?? null,
     });
     accountsByMember.set(acc.userId, list);
-    const set = platformsByMember.get(acc.userId) ?? new Set<string>();
-    set.add(acc.platform);
-    platformsByMember.set(acc.userId, set);
   }
 
   // Deals → per-member chips. Keyed by `userId` (the F9 join): a row without
   // its owning userId could not be assigned to the right creator.
-  const dealsByMember = new Map<string, CommunityCreatorDeal[]>();
+  const dealsByMember = new Map<string, OrgRosterDeal[]>();
   for (const c of dealCampaigns) {
     const brandName = c.brand?.brandName ?? c.brand?.name ?? "Brand";
     const list = dealsByMember.get(c.userId) ?? [];
@@ -270,14 +248,8 @@ export async function GET() {
   }
 
   const creatorFieldsById = new Map(creatorFields.map((u) => [u.id, u]));
-  const portfolioUrlByMember = new Map(
-    memberPortfolios.map((m) => [m.creatorId, m.portfolioUrl]),
-  );
-  const statusByMember = new Map(
-    memberPortfolios.map((m) => [m.creatorId, m.status ?? null]),
-  );
-  const trackerByMember = new Map(
-    memberPortfolios.map((m) => [m.creatorId, trackerFieldsFromRow(m)]),
+  const membershipByMember = new Map(
+    memberPortfolios.map((m) => [m.creatorId, m]),
   );
   const latestEntryByMember = new Map<string, LatestProgressLogEntryPayload>(
     latestEntries.map((e) => [
@@ -293,39 +265,45 @@ export async function GET() {
   const creators: CommunityCreatorRow[] = rows.map((row) => {
     const cf = creatorFieldsById.get(row.creatorId);
     const market = marketplaceAbout.get(row.creatorId) ?? null;
+    const membership = membershipByMember.get(row.creatorId);
 
-    // About precedence: creator-owned field first, marketplace fallback second.
-    const about = {
-      headline: cf?.creatorHeadline ?? market?.headline ?? null,
-      bio: cf?.creatorBio ?? market?.bio ?? null,
-    };
-
-    // Canonical portfolio URL: the leader-typed BrandMembership.portfolioUrl
-    // takes priority; otherwise derive the marketplace profile from the
-    // creator's OWN marketplaceSlug when they are a non-hidden CREATOR (NOT
-    // conditioned on a listed portfolio — that's only the legacy fallback,
-    // profile.ts:735). Every candidate is re-validated http(s)/relative-only.
-    const membershipUrl = safeOutboundUrl(portfolioUrlByMember.get(row.creatorId) ?? null);
-    const canonicalSlugUrl =
-      cf && cf.role === "CREATOR" && !cf.marketplaceHidden && cf.marketplaceSlug
-        ? safeOutboundUrl(`/creators/${cf.marketplaceSlug}`)
-        : null;
-
-    const platformSet = platformsByMember.get(row.creatorId);
-    const accounts = accountsByMember.get(row.creatorId) ?? [];
-
-    return {
-      ...row,
-      platforms: platformSet ? Array.from(platformSet).sort() : [],
-      connectedAccountCount: accounts.length,
-      about,
-      accounts,
-      portfolioUrl: membershipUrl ?? canonicalSlugUrl,
+    return buildOrgRosterRow({
+      creatorId: row.creatorId,
+      name: row.name,
+      // The COMMUNITY lens exposes NO member PII — same rule the community
+      // creator-detail route states. Structurally present, never populated.
+      email: null,
+      image: row.image,
+      joinedAt: membership?.joinedAt ?? null,
+      totalViews: row.totalViews,
+      videoCount: row.videoCount,
+      accounts: accountsByMember.get(row.creatorId) ?? [],
+      // About precedence: creator-owned field first, marketplace fallback
+      // second — identical to the brand lens.
+      about: {
+        headline: cf?.creatorHeadline ?? market?.headline ?? null,
+        bio: cf?.creatorBio ?? market?.bio ?? null,
+      },
+      // Canonical portfolio URL: the leader-typed BrandMembership.portfolioUrl
+      // takes priority; otherwise derive the marketplace profile from the
+      // creator's OWN marketplaceSlug when they are a non-hidden CREATOR (NOT
+      // conditioned on a listed portfolio — that's only the legacy fallback,
+      // profile.ts:735). Every candidate is re-validated http(s)/relative-only
+      // inside the shared builder.
+      portfolioUrlCandidates: [
+        membership?.portfolioUrl ?? null,
+        cf && cf.role === "CREATOR" && !cf.marketplaceHidden && cf.marketplaceSlug
+          ? `/creators/${cf.marketplaceSlug}`
+          : null,
+      ],
+      publicProfileUrl: profileUrls.get(row.creatorId) ?? null,
       deals: dealsByMember.get(row.creatorId) ?? [],
-      status: statusByMember.get(row.creatorId) ?? null,
-      tracker: trackerByMember.get(row.creatorId) ?? EMPTY_TRACKER,
+      status: membership?.status ?? null,
+      tracker: membership ? trackerFieldsFromRow(membership) : EMPTY_TRACKER,
       latestEntry: latestEntryByMember.get(row.creatorId) ?? null,
-    };
+      // NO `totalPaid`: money never reaches this lens (CR-8), so the key is
+      // absent from the emitted row entirely.
+    });
   });
 
   const response: CommunityCreatorsResponse = {

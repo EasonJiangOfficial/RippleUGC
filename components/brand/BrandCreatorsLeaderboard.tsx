@@ -69,14 +69,16 @@ import type { MarketplacePlatform } from "@/lib/marketplace/types";
 export interface BrandLeaderboardCreator {
   id: string;
   name: string | null;
-  email: string;
+  /** BRAND lens only — the shared roster contract types this nullable. */
+  email: string | null;
   image: string | null;
   username: string | null;
   totalViews: number;
   videoCount: number;
   connectedAccountCount: number;
   platforms: string[];
-  totalPaid: number;
+  /** MONEY (CR-8). Optional on the shared contract; absent reads as $0 here. */
+  totalPaid?: number;
   joinedAt: string;
   /** Public marketplace profile link, or null/absent when the creator isn't listed. */
   publicProfileUrl?: string | null;
@@ -130,7 +132,7 @@ interface Props {
  * column reconciles with the hero CPM tile.
  */
 function creatorCpm(c: BrandLeaderboardCreator): number | null {
-  return computeCpm(c.totalPaid, c.totalViews);
+  return computeCpm(c.totalPaid ?? 0, c.totalViews);
 }
 
 /**
@@ -271,7 +273,7 @@ export function BrandCreatorsLeaderboard({
         case "avgViews":
           return avgViewsPerVideo(c);
         case "paid":
-          return c.totalPaid;
+          return c.totalPaid ?? 0;
         case "name":
           // Unreachable for the numeric math (handled by the name branch in
           // the comparator), but keep the switch exhaustive.
@@ -607,7 +609,7 @@ export function BrandCreatorsLeaderboard({
                   <td className="px-4 py-3 text-sm text-themed tabular-nums">
                     <span className="inline-flex items-center gap-1.5">
                       <DollarSign className="h-3.5 w-3.5 text-emerald-500" />
-                      {fmtCurrency(c.totalPaid)}
+                      {fmtCurrency(c.totalPaid ?? 0)}
                     </span>
                   </td>
                 )}

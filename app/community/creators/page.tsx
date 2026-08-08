@@ -53,37 +53,21 @@ import type {
   TrackerPhasePayload,
 } from "@/lib/org/tracker";
 import { ProgressLogFreshnessChip } from "@/components/org/ProgressLogFreshnessChip";
-import type { LatestProgressLogEntryPayload } from "@/lib/org/progress-log";
+import type {
+  OrgRosterAccount,
+  OrgRosterCreator,
+  OrgRosterDeal,
+} from "@/lib/org/roster-row";
 
-interface CreatorAccount {
-  platform: string;
-  username: string;
-  profileUrl: string | null;
-}
-interface CreatorDeal {
-  campaignName: string;
-  brandName: string;
-}
-interface CreatorRow {
-  creatorId: string;
-  name: string | null;
-  image: string | null;
-  totalViews: number;
-  videoCount: number;
-  brandCount: number;
-  brands: string[];
-  campaigns: string[];
-  campaignCount: number;
-  platforms: string[];
-  connectedAccountCount: number;
-  about: { headline: string | null; bio: string | null };
-  accounts: CreatorAccount[];
-  portfolioUrl: string | null;
-  deals: CreatorDeal[];
-  status: MemberStatusOption | null;
-  tracker: TrackerFieldsPayload;
-  latestEntry: LatestProgressLogEntryPayload | null;
-}
+/**
+ * The roster row is the SHARED contract now (lib/org/roster-row.ts) — the SAME
+ * shape GET /api/brand/creators returns, money aside. This page used to declare
+ * its own private mirror of the community payload, which is how the two rosters
+ * drifted into shapes neither container could render.
+ */
+type CreatorAccount = OrgRosterAccount;
+type CreatorDeal = OrgRosterDeal;
+type CreatorRow = OrgRosterCreator;
 
 /**
  * Sort dimensions. The KEY SET is the shared one (lib/org/creator-sort.ts) —
