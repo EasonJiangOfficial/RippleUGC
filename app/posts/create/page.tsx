@@ -66,7 +66,7 @@
  * here with its `?success=` toast instead of on a 404.
  */
 
-import { useState, useEffect, useCallback, Suspense } from "react";
+import { useState, useEffect, useCallback, useRef, Suspense } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -170,6 +170,30 @@ function AutoPosterPageInner() {
     if (accountsParam) setAccountsOpen(true);
   }, [accountsParam]);
   const openAccounts = useCallback(() => setAccountsOpen(true), []);
+
+  // ─── `?post=<id>` — open the row slideout straight from a link ────────────
+  // Owner, 2026-08-08: "editing shouldnt be it's own page. this should be built
+  // into the plan post flow and also the auto poster slideout when I click on a
+  // row." Editing therefore lives in that slideout — so the creator
+  // notifications about an edit request (delivered / re-offered / cancelled)
+  // must be able to OPEN it, not merely land near it. `creatorEditRequestLink`
+  // (lib/editor/notifications.ts) builds exactly this URL.
+  //
+  // Campaign props are left empty on purpose: for an existing post the slideout
+  // fetches GET /api/posts/[id] and renders that post's OWN campaign, so a link
+  // does not need to know one. Runs once per id — a creator who closes the
+  // slideout must not have it reopened by a re-render.
+  const postParam = searchParams.get("post");
+  const openedPostParamRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!postParam || openedPostParamRef.current === postParam) return;
+    openedPostParamRef.current = postParam;
+    setSlideoutCampaignId("");
+    setSlideoutDate("");
+    setSlideoutSlotIndex(0);
+    setSlideoutPostId(postParam);
+    setSlideoutOpen(true);
+  }, [postParam]);
 
   const { roadmap } = useCreatorOnboardingRoadmap();
 

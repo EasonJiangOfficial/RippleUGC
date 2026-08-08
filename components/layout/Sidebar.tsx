@@ -36,7 +36,6 @@ import {
   Shield,
   Gift,
   Lock,
-  Scissors,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";
@@ -184,14 +183,21 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   // agent's placement; "Inspiration directly under Auto Poster" is an explicit
   // owner directive, so the directive keeps the slot and Editing follows it.
   { name: "Inspiration", href: "/inspiration", icon: Sparkles, proOnly: true },
-  // Edit-request marketplace (owner spec Q12.5) — same footage-to-post
-  // pipeline as Auto Poster, so it sits in that cluster. Gated exactly like
-  // Inspiration: `proOnly` maps to `hasProAccess` (PRO/MAX/ADMIN/trialing)
-  // below, which is a superset of the server's real gate
-  // (`isEditRequestEligiblePlan`, PRO/MAX only) — matching the existing
-  // convention that the nav is a fast filter and the page itself
-  // (gate.planEligible) is the authority.
-  { name: "Editing", href: "/editing", icon: Scissors, proOnly: true },
+  // ⚠️ THERE IS NO "Editing" ITEM, AND ITS ABSENCE IS THE FEATURE.
+  // Owner, 2026-08-08: "editing shouldnt be it's own page. this should be built
+  // into the plan post flow and also the auto poster slideout when I click on a
+  // row." The edit-request marketplace (owner spec Q12.5) now lives INSIDE Auto
+  // Poster — the composer's Plan path raises the request, the row slideout
+  // shows its state and puts the finished cut on the post — so a nav entry
+  // would point at a destination that no longer holds the feature. `/editing`
+  // itself is kept as a REDIRECT into Auto Poster, because notification links
+  // already sitting in inboxes cannot be recalled (app/editing/page.tsx).
+  //
+  // The PRO gate did NOT move with the feature: `isEditRequestEligiblePlan`
+  // (PRO/MAX, off the EFFECTIVE plan) still decides server-side in
+  // `resolveCreatorEditRequestGate`, and the slideout section renders the plan
+  // refusal instead of an uploader. Removing a `proOnly` nav item therefore
+  // widened nothing. Pinned by components/layout/__tests__/sidebar-editing-nav.test.tsx.
   { name: "Analytics", href: "/dashboard", icon: LayoutDashboard },
   { name: "Finances", href: "/finances", icon: DollarSign },
 ];

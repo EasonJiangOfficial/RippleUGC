@@ -514,6 +514,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/public/review/[token]/route.ts": "exempt: public capability-token (no session acting-user)", // GET does not call resolveActingUserId -> fully anonymous, resolved from the 32-hex token alone; returns a narrow allowlisted projection with no connected-account data
   "app/api/posts/[id]/approve/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/posts/[id]/comments/route.ts": "no-account-data", // scheduled-post comments; no connected-account identity
+  "app/api/posts/[id]/edit-request/route.ts": "exempt: session-user self-scope (not the view-as acting-user lane)", // V2 editing marketplace, moved onto the planner row (owner 2026-08-08) — the CREATOR's OWN request for their OWN post; the post is re-proven with `userId = session user` and the request read is scoped on `creatorUserId` too. Does not call resolveActingUserId, and returns NO connected-account / platform-post identity data (a brief, a status and a credit gate)
   "app/api/posts/[id]/events/route.ts": "no-account-data", // scheduled-post lifecycle events; no connected-account identity
   "app/api/posts/[id]/insights/route.ts": "scoped-by-relation", // targets.connectedAccount merges connectedAccountScopeWhere relation predicate before decrypt (r4 directive A; acute TOCTOU/decrypt path)
   "app/api/posts/[id]/irrelevant/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie

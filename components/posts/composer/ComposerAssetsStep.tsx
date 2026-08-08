@@ -9,9 +9,12 @@
  * enable it."*
  *
  * ═══ PRESENTATIONAL. EVERY FETCH IS THE PARENT'S. ══════════════════════════
- * Same split `app/editing/page.tsx` + `components/editing/EditRequestBoard.tsx`
- * already use: transport lives in the caller, pixels live here, and every input
- * arrives as a prop. That is what lets the states that matter — ineligible plan,
+ * Transport lives in the caller, pixels live here, and every input arrives as a
+ * prop. The retired /editing board used the same split, and the planner row
+ * slideout (components/editing/PostEditRequestPanel.tsx) now MOUNTS THIS VERY
+ * COMPONENT for its own uploader — owner, 2026-08-08: "editing shouldnt be it's
+ * own page. this should be built into the plan post flow and also the auto
+ * poster slideout when I click on a row." One uploader, two homes. That is what lets the states that matter — ineligible plan,
  * short on credits, no reference video, a refused upload — be rendered and
  * asserted without a session, a database, or S3.
  *
@@ -47,7 +50,10 @@ import {
   formatBytes,
   type IngredientKind,
 } from "@/lib/editor/ingredients";
-import type { EditRequestGateDto, StagedIngredient } from "@/components/editing/EditRequestBoard";
+import type {
+  EditRequestGateDto,
+  StagedIngredient,
+} from "@/components/editing/edit-request-dto";
 
 const KIND_ICON: Record<IngredientKind, typeof ImageIcon> = {
   IMAGE: ImageIcon,

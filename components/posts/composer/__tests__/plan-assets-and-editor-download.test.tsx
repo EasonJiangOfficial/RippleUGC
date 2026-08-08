@@ -32,7 +32,7 @@ vi.mock("@/lib/toast-context", () => ({
 }));
 
 import { ComposerAssetsStep } from "@/components/posts/composer/ComposerAssetsStep";
-import type { EditRequestGateDto } from "@/components/editing/EditRequestBoard";
+import type { EditRequestGateDto } from "@/components/editing/edit-request-dto";
 import {
   EditorMarketplaceBoard,
   type EditorMarketplaceQueueDto,

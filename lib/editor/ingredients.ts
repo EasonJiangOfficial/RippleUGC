@@ -3,7 +3,7 @@
  *
  * ═══ THIS MODULE IS PURE ON PURPOSE ════════════════════════════════════════
  * No Prisma, no S3, no `next/*`, no React. It is imported by BOTH the browser
- * bundle (`components/editing/EditRequestPage.tsx`) and the server routes
+ * bundle (`components/editing/PostEditRequestPanel.tsx`) and the server routes
  * (`app/api/creator/edit-requests/**`), and that shared import IS the point:
  *
  *   THE PREDICATE THAT ENABLES THE SUBMIT BUTTON AND THE PREDICATE THE SERVER

@@ -1,10 +1,11 @@
 /**
  * The client half of "Buy top-up credits".
  *
- * Both upsell buttons — CreditBalanceCard's and the edit-request board's
- * insufficient-balance block — used to be dead ends (one did nothing, the other
- * pushed to /pricing, which sells SUBSCRIPTIONS and cannot add credits to a
- * creator who is already subscribed). Both now land here.
+ * Both upsell buttons — CreditBalanceCard's and the edit-request block's
+ * insufficient-balance branch (now components/editing/PostEditRequestPanel.tsx,
+ * inside the planner row slideout) — used to be dead ends (one did nothing, the
+ * other pushed to /pricing, which sells SUBSCRIPTIONS and cannot add credits to
+ * a creator who is already subscribed). Both now land here.
  *
  * Returns an error STRING instead of throwing so each caller can surface it in
  * whatever it already has (a toast, inline copy) — a Buy button that silently
@@ -13,8 +14,15 @@
 /**
  * Which surface the creator is buying from. A TOKEN, not a path — the route
  * maps it to a URL from a closed table, so no caller can steer the Stripe
- * redirect. Someone blocked on /editing must land back on /editing to send the
- * request they just paid to be able to send.
+ * redirect.
+ *
+ * ⚠️ `editing` IS LEGACY. It named the standalone /editing board, which the
+ * owner retired on 2026-08-08 ("editing shouldnt be it's own page… built into
+ * the plan post flow and also the auto poster slideout when I click on a
+ * row"). The edit-request credit block now lives in the planner row slideout
+ * and sends `create`, which is where a blocked creator must land. The token
+ * stays in the union — and maps to /posts/create server-side — because a
+ * browser tab still running the previous bundle can still send it.
  */
 export type CreditTopupOrigin = "create" | "editing";
 

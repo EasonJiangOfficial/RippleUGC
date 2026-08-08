@@ -64,6 +64,9 @@ import {
 } from "@/components/posts/TikTokPostSettings";
 import { TikTokPreviewCard } from "@/components/posts/TikTokPreviewCard";
 import { ReviewLinkShare } from "@/components/posts/ReviewLinkShare";
+// Editing moved INTO this slideout on 2026-08-08 (owner). Everything about it
+// — transport, state, pixels — is behind this one component.
+import { PostEditRequestSection } from "@/components/posts/PostEditRequestSection";
 import { ReviewOutcomePanel } from "@/components/posts/ReviewOutcomePanel";
 import type { ReviewLinkSurface } from "@/lib/review-link/types";
 import { SetDefaultHashtagsPrompt } from "@/components/posts/SetDefaultHashtagsPrompt";
@@ -2991,6 +2994,59 @@ export function PlannerSlideout({
             }}
           />
         </div>
+
+        {/* ─── EDITING LIVES HERE NOW (owner, 2026-08-08) ──────────────────
+            "editing shouldnt be it's own page. this should be built into the
+            plan post flow and also the auto poster slideout when I click on a
+            row."
+
+            ⚠️ THAT REVERSES THE EARLIER DECISION THIS FILE WAS BUILT AROUND.
+            The retired components/editing/EditRequestBoard.tsx carried the
+            owner's previous ruling verbatim — "Make this a separate page…  It
+            should not be a part of the post planner" — and, as its
+            consequence, "components/posts/PlannerSlideout.tsx (4,074 lines) is
+            deliberately untouched". Both were true; both are SUPERSEDED as of
+            2026-08-08. Not lost, not overlooked.
+
+            It sits directly under the reference video because Q12.3 makes that
+            reference a hard precondition of a request — the thing you need is
+            the thing immediately above. EVERY fetch, every piece of state and
+            every pixel is inside PostEditRequestSection, so this file's share
+            of the feature is this one tag. */}
+        <PostEditRequestSection
+          postId={existingPost.id}
+          campaignId={existingPost.campaign?.id ?? campaignId ?? null}
+          referenceVideoId={
+            attachedReference?.referenceVideoId ??
+            existingPost.referenceVideoId ??
+            null
+          }
+          referenceVideoType={
+            attachedReference?.type ?? existingPost.referenceVideoType ?? null
+          }
+          referenceVideoSnapshot={
+            attachedReference?.snapshot ??
+            existingPost.referenceVideoSnapshot ??
+            null
+          }
+          caption={existingPost.description}
+          postHasVideo={Boolean(existingPost.video || existingPost.videoId)}
+          // A video that has already gone out cannot be helped by an editor —
+          // an existing request still shows its state (it is still the
+          // creator's money), but nothing new is offered.
+          canRaiseRequest={
+            existingPost.status !== "PUBLISHED" &&
+            existingPost.status !== "PUBLISHING"
+          }
+          onPostUpdated={() => {
+            // The delivered cut is now this row's video — refresh the panel
+            // (the preview above) AND tell the planner behind it.
+            void refetchExistingPost(existingPost.id).then((updated) => {
+              if (updated) setExistingPost(updated);
+            });
+            onPostUpdated?.();
+          }}
+        />
 
         {/* Schedule info */}
         <div className="flex flex-wrap items-center gap-3">

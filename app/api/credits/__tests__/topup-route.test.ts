@@ -141,12 +141,36 @@ describe("the happy path", () => {
     });
   });
 
-  it("returns the creator to the surface they bought from", async () => {
+  /**
+   * ⚠️ INVERTED 2026-08-08, NOT DELETED. `from: "editing"` used to return the
+   * creator to `/editing` — the standalone edit-request board. The owner
+   * retired that page ("editing shouldnt be it's own page. this should be built
+   * into the plan post flow and also the auto poster slideout when I click on a
+   * row"), so the surface a creator was blocked on IS the planner now. The
+   * token is kept in the closed map because a browser tab holding the previous
+   * bundle still sends it, and this pins WHERE it lands.
+   */
+  it("returns a creator who bought from the retired /editing token to the planner", async () => {
     await call({ from: "editing" });
     const params = mockSessionsCreate.mock.calls[0][0] as Record<string, string>;
-    expect(params.success_url).toBe("http://localhost:3000/editing?topup=success");
-    expect(params.cancel_url).toBe("http://localhost:3000/editing?topup=cancelled");
+    expect(params.success_url).toBe("http://localhost:3000/posts/create?topup=success");
+    expect(params.cancel_url).toBe("http://localhost:3000/posts/create?topup=cancelled");
   });
+
+  /**
+   * The map's VALUES may never carry a query string: `success_url`/`cancel_url`
+   * append `?topup=…`, so a path that already had a `?` would produce a URL
+   * with two of them. Cheap to state, impossible to notice by reading.
+   */
+  it.each([["create"], ["editing"]])(
+    "the %s return path carries no query string of its own",
+    async (from) => {
+      await call({ from });
+      const params = mockSessionsCreate.mock.calls[0][0] as Record<string, string>;
+      expect(params.success_url.split("?").length).toBe(2);
+      expect(params.cancel_url.split("?").length).toBe(2);
+    },
+  );
 
   it.each([
     ["an unknown token", { from: "somewhere-else" }],

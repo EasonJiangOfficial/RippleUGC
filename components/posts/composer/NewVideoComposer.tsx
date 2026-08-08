@@ -142,7 +142,7 @@ import { ComposerAssetsStep } from "@/components/posts/composer/ComposerAssetsSt
 import type {
   EditRequestGateDto,
   StagedIngredient,
-} from "@/components/editing/EditRequestBoard";
+} from "@/components/editing/edit-request-dto";
 
 // ─── Wire shapes ────────────────────────────────────────────────────────────
 
@@ -501,7 +501,9 @@ export function NewVideoComposer({
   /**
    * Stage files for the editor.
    *
-   * THE SAME TWO-PHASE HANDSHAKE `/editing` USES, and deliberately not a second
+   * THE SAME TWO-PHASE HANDSHAKE THE MARKETPLACE HAS ALWAYS USED (it was the
+   * /editing board's; since 2026-08-08 it is also the planner row slideout's,
+   * via lib/editor/ingredient-upload-client.ts), and deliberately not a second
    * upload path: presign (server-derived key, byte length bound INTO the
    * signature) → PUT straight to storage → keep only the returned
    * `storagePath`. The browser never names a key and never influences the

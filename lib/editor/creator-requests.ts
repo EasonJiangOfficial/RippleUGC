@@ -219,36 +219,87 @@ export async function listCreatorEditRequests(
     take: MAX_CREATOR_REQUEST_ROWS,
   });
 
-  // Which deliveries already have a planner row? One query for the whole page
-  // rather than N — and it is the SAME lookup `addDeliveredEditToPlanner` uses
-  // to decide idempotently, so the button's state and the server's answer come
-  // from one fact.
+  const plannerByPath = await plannerRowsForDeliveries(creatorUserId, rows);
+
+  return rows.map((r) => toCreatorRequestRow(r, plannerByPath));
+}
+
+/**
+ * THE ONE REQUEST RAISED FOR ONE PLANNER ROW, or null.
+ *
+ * Owner, 2026-08-08: *"editing shouldnt be it's own page. this should be built
+ * into the plan post flow and also the auto poster slideout when I click on a
+ * row."* The slideout asks exactly this question, and before this there was no
+ * way to ask it — the creator board read every request the creator had ever
+ * sent and none of them knew which row they belonged to.
+ *
+ * ⚠️ SCOPED ON BOTH COLUMNS. `creatorUserId` is the IDOR guard (a caller must
+ * not learn about someone else's request by naming their post id) and
+ * `scheduledPostId` is the link the composer's Plan path and the slideout both
+ * set. Newest first, so a row that was sent, refunded on a timeout, and sent
+ * again shows the LIVE request rather than the dead one.
+ */
+export async function getEditRequestForScheduledPost(
+  creatorUserId: string,
+  scheduledPostId: string,
+): Promise<CreatorRequestRow | null> {
+  const row = await prisma.editRequest.findFirst({
+    where: { creatorUserId, scheduledPostId },
+    select: CREATOR_SELECT,
+    orderBy: { createdAt: "desc" },
+  });
+  if (!row) return null;
+
+  const plannerByPath = await plannerRowsForDeliveries(creatorUserId, [row]);
+  return toCreatorRequestRow(row, plannerByPath);
+}
+
+type CreatorSelectedRequest = Prisma.EditRequestGetPayload<{
+  select: typeof CREATOR_SELECT;
+}>;
+
+/**
+ * Which deliveries already have a planner row? One query for the whole page
+ * rather than N — and it is the SAME lookup `addDeliveredEditToPlanner` uses to
+ * decide idempotently, so the button's state and the server's answer come from
+ * one fact.
+ */
+async function plannerRowsForDeliveries(
+  creatorUserId: string,
+  rows: ReadonlyArray<Pick<CreatorSelectedRequest, "deliveredAssetPath">>,
+): Promise<Map<string, string>> {
+  const plannerByPath = new Map<string, string>();
   const deliveredPaths = rows
     .map((r) => r.deliveredAssetPath)
     .filter((p): p is string => typeof p === "string" && p.length > 0);
+  if (deliveredPaths.length === 0) return plannerByPath;
 
-  const plannerByPath = new Map<string, string>();
-  if (deliveredPaths.length > 0) {
-    const videos = await prisma.video.findMany({
-      where: { userId: creatorUserId, storagePath: { in: deliveredPaths } },
-      select: { id: true, storagePath: true },
-    });
-    if (videos.length > 0) {
-      const posts = await prisma.scheduledPost.findMany({
-        where: { userId: creatorUserId, videoId: { in: videos.map((v) => v.id) } },
-        select: { id: true, videoId: true },
-      });
-      const postByVideo = new Map(
-        posts.map((p) => [p.videoId as string, p.id] as const),
-      );
-      for (const v of videos) {
-        const postId = postByVideo.get(v.id);
-        if (postId) plannerByPath.set(v.storagePath, postId);
-      }
-    }
+  const videos = await prisma.video.findMany({
+    where: { userId: creatorUserId, storagePath: { in: deliveredPaths } },
+    select: { id: true, storagePath: true },
+  });
+  if (videos.length === 0) return plannerByPath;
+
+  const posts = await prisma.scheduledPost.findMany({
+    where: { userId: creatorUserId, videoId: { in: videos.map((v) => v.id) } },
+    select: { id: true, videoId: true },
+  });
+  const postByVideo = new Map(
+    posts.map((p) => [p.videoId as string, p.id] as const),
+  );
+  for (const v of videos) {
+    const postId = postByVideo.get(v.id);
+    if (postId) plannerByPath.set(v.storagePath, postId);
   }
+  return plannerByPath;
+}
 
-  return rows.map((r) => ({
+/** ONE projection, used by both the list read and the per-row read. */
+function toCreatorRequestRow(
+  r: CreatorSelectedRequest,
+  plannerByPath: Map<string, string>,
+): CreatorRequestRow {
+  return {
     id: r.id,
     state: creatorRequestState(r),
     title: r.title,
@@ -272,7 +323,7 @@ export async function listCreatorEditRequests(
       : null,
     reclaimCount: r.reclaimCount,
     createdAt: r.createdAt,
-  }));
+  };
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

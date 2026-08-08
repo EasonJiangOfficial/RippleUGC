@@ -40,14 +40,30 @@ import { getOrCreateStripeCustomer } from "@/lib/stripe-customer";
  * Where Stripe sends the creator back.
  *
  * A CLOSED MAP keyed by a short token, never a caller-supplied path. Somebody
- * buying credits from the edit-request block wants to land back on /editing and
- * send the request they were blocked on — but echoing a client-supplied `next`
- * into `success_url` puts an open-redirect surface on a money route for a
- * two-page problem. The client sends a token; the SERVER owns the URL.
+ * buying credits from the edit-request block wants to land back where they were
+ * blocked and send the request — but echoing a client-supplied `next` into
+ * `success_url` puts an open-redirect surface on a money route for a two-page
+ * problem. The client sends a token; the SERVER owns the URL.
+ *
+ * ⚠️ `editing` IS A LEGACY TOKEN AND NO LONGER NAMES ITS OWN PAGE. Owner,
+ * 2026-08-08: "editing shouldnt be it's own page. this should be built into the
+ * plan post flow and also the auto poster slideout when I click on a row." The
+ * edit-request block now lives in the planner row slideout, so the surface a
+ * blocked creator returns to IS /posts/create — the same place `create` names.
+ *
+ * It is kept rather than deleted because a browser tab holding the PREVIOUS
+ * client bundle still sends `from: "editing"`, and an unknown token silently
+ * falls back to `create` anyway — but a token that resolves by accident and a
+ * token that resolves on purpose read identically at the call site, and only
+ * one of them survives someone tightening `returnPath` to reject unknowns.
+ *
+ * ⚠️ NO QUERY STRINGS IN THESE VALUES. `success_url`/`cancel_url` append
+ * `?topup=success|cancelled`; a path that already carried a `?` would produce a
+ * URL with two of them.
  */
 const RETURN_PATHS = {
   create: "/posts/create",
-  editing: "/editing",
+  editing: "/posts/create",
 } as const;
 type ReturnKey = keyof typeof RETURN_PATHS;
 
