@@ -1,0 +1,36 @@
+-- Ripple V2 — the TERMINAL state of the staff-Sheet handoff.
+--
+-- ⚠️ HAND-WRITTEN AND NOT APPLIED ANYWHERE. There is no local database in the
+-- worktree that produced this file; it was never run against Postgres. It is
+-- additive-only, carries NO backfill, and changes no existing row.
+--
+-- ═══ WHY A THIRD STATE ══════════════════════════════════════════════════════
+-- `PublishHandoff` shipped with SHEET_PENDING -> SHEET_WRITTEN and NOTHING
+-- after that. SHEET_WRITTEN means "the row is in front of staff"; it does not
+-- and cannot mean "staff published it". So every post a human published stayed
+-- SHEET_WRITTEN forever, its PostTargets stayed SCHEDULED, its parent status
+-- stayed SCHEDULED, and it was invisible to views/earnings tracking — the post
+-- went out on the platform and Ripple never knew.
+--
+-- `lib/sheets/handoff-writeback.ts` reads the staff-filled "Posted at (UTC)"
+-- column back off the Sheet and settles the row. THIS value is that settlement's
+-- idempotency key: the sweep claims a row with
+--   UPDATE "ScheduledPost" SET "publishHandoff" = 'SHEET_PUBLISHED'
+--   WHERE id = $1 AND "publishHandoff" = 'SHEET_WRITTEN'
+-- so the sweep's next 60s tick — which reads the SAME "posted" cell — matches
+-- zero rows and settles nothing a second time.
+--
+-- ⚠️ IT IS STILL NON-NULL, AND THAT IS THE POINT. Every sweep filters
+-- `publishHandoff IS NULL` (NOT_HANDED_OFF_WHERE), the worker's publish claim
+-- refuses any non-null value, and so does the per-target retry. A post a human
+-- has already published must stay refused by every automated publish path
+-- forever; adding a value that reads "done" without leaving the handoff set
+-- would hand a live post back to the auto-publisher.
+--
+-- PG12+: `ALTER TYPE ... ADD VALUE` is permitted inside the transaction Prisma
+-- wraps each migration in, PROVIDED the new value is not USED in that same
+-- transaction. This migration never references it (no backfill, no CHECK, no
+-- index predicate) — same shape as
+-- 20260722120000_per_creator_payout_rail's 'MIXED'.
+
+ALTER TYPE "PublishHandoff" ADD VALUE IF NOT EXISTS 'SHEET_PUBLISHED';

@@ -97,6 +97,15 @@ export const ALERT_SOURCES = {
   // customer is never told a human is involved, so the ONLY signal that a
   // handed-off post never reached the Sheet is this source.
   CRON_SHEET_HANDOFF_RECOVERY: "cron/sheet-handoff-recovery",
+  // Ripple V2 staff-Sheet WRITE-BACK sweep (worker/index.ts, every 60s;
+  // lib/sheets/handoff-writeback.ts) — the RETURN leg of the same handoff.
+  // Deliberately a SEPARATE source from the recovery sweep above even though
+  // both run inside the same cron lock: they own DISJOINT row sets
+  // (SHEET_PENDING vs SHEET_WRITTEN) and each resolves its own incidents when
+  // its set empties. Sharing one source would make either sweep's "all clear"
+  // close the other's open incident on the very next tick, so a genuinely
+  // stuck row would flap resolved/reopened forever instead of staying visible.
+  CRON_SHEET_HANDOFF_WRITEBACK: "cron/sheet-handoff-writeback",
   // Escrow epic (U7) — daily reconciliation job (worker/escrow-reconcile.ts):
   // internal ledger-vs-cache invariant sweep, Ripple-treasury-vs-ledger drift
   // check, and stale-OPEN-reservation hygiene. Read-only — alerts only, never
@@ -777,6 +786,32 @@ export const ALERT_CODES = {
   // the remediation is an OPERATOR fixing configuration/credentials, not a human
   // publishing a post.
   SHEET_HANDOFF_SWEEP_BLOCKED: "SHEET_HANDOFF_SWEEP_BLOCKED",
+  // ── Ripple V2 staff-Sheet WRITE-BACK (the return leg) ────────────────────
+  // `SHEET_WRITTEN` says "the row is in front of staff". It never said "staff
+  // published it", and nothing read that fact back — so a post a human DID
+  // publish stayed SCHEDULED with SCHEDULED PostTargets and got no analytics
+  // and no earnings tracking at all. `lib/sheets/handoff-writeback.ts` reads
+  // the staff-filled "Posted at (UTC)" column and settles the row; these three
+  // codes are what it says when it cannot.
+  //
+  // REJECTED: a staff row CLAIMS the post went out, but the sweep REFUSED to
+  // act on it — an unparsable/out-of-range "Posted at", a post that was
+  // cancelled/rejected meanwhile, or a post with no target left to publish.
+  // Marking a post published is an irreversible write to real state, so every
+  // one of these fails safe (writes NOTHING) and loudly. A human decides.
+  SHEET_WRITEBACK_ROW_REJECTED: "SHEET_WRITEBACK_ROW_REJECTED",
+  // BLOCKED: rows are waiting to be read back but the sweep could not read the
+  // Sheet at all (unset env vars, revoked staff token, unreadable sheet). The
+  // twin of SHEET_HANDOFF_SWEEP_BLOCKED for the return leg, and a SEPARATE code
+  // because the two sweeps own disjoint row sets and each resolves its own
+  // incident — sharing one would make them close each other's.
+  SHEET_WRITEBACK_SWEEP_BLOCKED: "SHEET_WRITEBACK_SWEEP_BLOCKED",
+  // OVERDUE: rows sitting SHEET_WRITTEN well past their scheduled slot with the
+  // "Posted at (UTC)" cell still EMPTY. Either staff have not published them
+  // (the creator's post is late and Q10 means the creator has not been told) or
+  // they published without filling the column (so Ripple will never know). Both
+  // need the same human, and without this code both are perfectly silent.
+  SHEET_WRITEBACK_OVERDUE: "SHEET_WRITEBACK_OVERDUE",
   // API routes
   ROUTE_UNHANDLED_ERROR: "ROUTE_UNHANDLED_ERROR",
   ROUTE_VALIDATION_FAILED: "ROUTE_VALIDATION_FAILED",

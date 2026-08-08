@@ -66,6 +66,62 @@ export const HANDOFF_SHEET_COLUMNS = [
  */
 const POST_ID_COLUMN = HANDOFF_SHEET_COLUMNS.indexOf("Post ID");
 const SCHEDULED_AT_COLUMN = HANDOFF_SHEET_COLUMNS.indexOf("Scheduled for (UTC)");
+const HANDED_OFF_AT_COLUMN = HANDOFF_SHEET_COLUMNS.indexOf("Handed off at (UTC)");
+
+/**
+ * ═══ THE COLUMNS *STAFF* FILL IN — the return leg of the handoff ════════════
+ *
+ * `HANDOFF_SHEET_COLUMNS` above is everything RIPPLE writes (A–J). These two
+ * are everything a STAFF MEMBER writes (K–L), and they exist because
+ * `SHEET_WRITTEN` never meant "published": without a way for a human to say
+ * "posted", a post that genuinely went out stayed SCHEDULED forever, its
+ * PostTargets stayed SCHEDULED, and it got no analytics and no earnings.
+ *
+ * ⛔ THEY ARE APPENDED, NEVER INSERTED, AND THAT IS NOT A STYLE CHOICE.
+ * Columns A and C are the recovery sweep's identity key
+ * ({@link handoffSheetRowKey}), and the identity range is computed as a LETTER
+ * RANGE from their indices. Inserting a column anywhere before J shifts every
+ * later value under the wrong heading AND silently re-points the identity read
+ * at the owner-email column — the sweep would then believe every row was
+ * already written and stop placing stranded posts.
+ *
+ * Ripple NEVER writes these two cells: `appendScheduledPostRow` sends exactly
+ * `HANDOFF_SHEET_COLUMNS.length` values, so an appended row ends at J and
+ * Sheets leaves K/L untouched (its trailing-empty omission means a fresh row
+ * comes back SHORT, which is why every reader here indexes defensively).
+ */
+export const HANDOFF_SHEET_STAFF_COLUMNS = [
+  /**
+   * The signal. Non-blank = "a human published this post". Everything else the
+   * write-back does is downstream of this one cell being filled.
+   */
+  "Posted at (UTC)",
+  /**
+   * OPTIONAL. The permalink(s) of the published post, whitespace/comma
+   * separated when the post went to more than one account. Without it the post
+   * is still marked published, but Ripple holds no platform post id for it —
+   * see `lib/sheets/handoff-writeback.ts` for exactly what analytics can and
+   * cannot then do.
+   */
+  "Post URLs",
+] as const;
+
+/**
+ * The COMPLETE header row the owner types once, in order. Derived from the two
+ * arrays rather than written out a third time, so the header can never drift
+ * from what the writer sends or from what the write-back reads.
+ */
+export const HANDOFF_SHEET_HEADER_ROW = [
+  ...HANDOFF_SHEET_COLUMNS,
+  ...HANDOFF_SHEET_STAFF_COLUMNS,
+] as const;
+
+const POSTED_AT_COLUMN =
+  HANDOFF_SHEET_COLUMNS.length +
+  HANDOFF_SHEET_STAFF_COLUMNS.indexOf("Posted at (UTC)");
+const POST_URLS_COLUMN =
+  HANDOFF_SHEET_COLUMNS.length +
+  HANDOFF_SHEET_STAFF_COLUMNS.indexOf("Post URLs");
 
 export type HandoffFailureKind =
   /** Required environment variables are absent or blank. See `missing`. */
@@ -112,8 +168,41 @@ export function handoffSheetRowKey(
  * and Sheets omits trailing empties rather than padding to a fixed height.
  */
 export function handoffSheetIdentityRange(tab: string): string {
-  const col = (index: number): string => String.fromCharCode(65 + index);
-  return `${tab}!${col(POST_ID_COLUMN)}:${col(SCHEDULED_AT_COLUMN)}`;
+  return `${tab}!${columnLetter(POST_ID_COLUMN)}:${columnLetter(SCHEDULED_AT_COLUMN)}`;
+}
+
+/**
+ * A1 letter for a 0-based column index. Only ever called with the indices of
+ * the pinned header, which is 12 columns wide — single-letter territory — so
+ * anything past Z is a programming error rather than a case to support, and
+ * saying so is better than emitting a silently wrong `[` range.
+ */
+function columnLetter(index: number): string {
+  if (index < 0 || index > 25) {
+    throw new Error(
+      `handoff sheet column index ${index} is outside A–Z; the pinned header ` +
+        `is ${HANDOFF_SHEET_HEADER_ROW.length} columns wide, so this means a ` +
+        `column was added without widening this helper.`,
+    );
+  }
+  return String.fromCharCode(65 + index);
+}
+
+/**
+ * A1 range covering EVERY column, Ripple's and staff's alike — what the
+ * write-back sweep reads.
+ *
+ * Wider than {@link handoffSheetIdentityRange} because the return leg needs
+ * four columns that the identity read does not: the two identity columns
+ * (which row is this?), "Handed off at (UTC)" (which of two rows for the same
+ * key is the CURRENT one — a reschedule deliberately appends a second row), and
+ * the two staff columns. Reading `A:L` in one call rather than three disjoint
+ * ranges keeps the sweep at exactly ONE `values:get` per tick.
+ */
+export function handoffSheetWritebackRange(tab: string): string {
+  return `${tab}!${columnLetter(0)}:${columnLetter(
+    HANDOFF_SHEET_HEADER_ROW.length - 1,
+  )}`;
 }
 
 /**
@@ -146,6 +235,104 @@ export async function fetchHandoffSheetRowKeys(
     }
   }
   return { ok: true, value: keys };
+}
+
+/**
+ * ONE row of the sheet as the WRITE-BACK sweep sees it: the identity, the
+ * handoff stamp that breaks ties between duplicates, and the two staff cells.
+ * Every field is the RAW cell text — parsing/validating "Posted at" is
+ * `lib/sheets/handoff-writeback.ts`'s job, because a value it refuses has to be
+ * reportable verbatim in the alert.
+ */
+export interface HandoffSheetStaffRow {
+  /** `handoffSheetRowKey(postId, scheduledFor)` — the same key the sweep uses. */
+  readonly key: string;
+  /** Column J, raw. "" when Sheets omitted it (trailing-empty). */
+  readonly handedOffAt: string;
+  /** Column K, raw. "" = staff have NOT said this went out. */
+  readonly postedAt: string;
+  /** Column L, raw. "" = no permalink supplied. */
+  readonly postUrls: string;
+  /** 1-based sheet row number, for the alert an operator has to go and look at. */
+  readonly rowNumber: number;
+}
+
+/**
+ * Read EVERY row of the staff sheet and index it by identity key, keeping ONE
+ * winner per key.
+ *
+ * ═══ WHY THERE CAN BE MORE THAN ONE ROW PER KEY, AND WHICH ONE WINS ════════
+ * A RESCHEDULE deliberately appends a SECOND row with the corrected time — but
+ * that row carries a DIFFERENT "Scheduled for", so it is a different key and
+ * never collides here. What genuinely collides is our own retry: a
+ * `values:append` whose response was lost is retried by the recovery sweep, and
+ * although that sweep reads first specifically to avoid it, a Google-side
+ * commit racing the read can still leave two identical rows.
+ *
+ * Those duplicates describe ONE post, which a human can publish only ONCE. So:
+ *
+ *   1. Rows whose "Posted at" is filled BEAT rows where it is blank — a staff
+ *      member typed into one of the duplicates and it does not matter which.
+ *   2. Among equals, the greatest "Handed off at" wins (the row staff were most
+ *      recently shown), ties broken by the later sheet position.
+ *
+ * The alternative — refusing to act while duplicates disagree — was rejected:
+ * it turns our own append retry into a permanently stuck post, and the
+ * "disagreement" is between two copies of the same row, not two facts.
+ *
+ * The header row someone typed once is skipped for free: "Post ID"/"Scheduled
+ * for (UTC)" produce a key no ScheduledPost can match.
+ */
+export async function fetchHandoffSheetStaffRows(
+  config: HandoffSheetConfig,
+  accessToken: string,
+): Promise<SheetsResult<Map<string, HandoffSheetStaffRow>>> {
+  const read = await getHandoffSheetValues(
+    config,
+    accessToken,
+    handoffSheetWritebackRange(config.tab),
+  );
+  if (!read.ok) return read;
+
+  const byKey = new Map<string, HandoffSheetStaffRow>();
+  read.value.forEach((row, index) => {
+    // Sheets omits TRAILING empty cells, so a row staff have not touched comes
+    // back with fewer than 12 entries. Every access is `?? ""`.
+    const postId = (row[POST_ID_COLUMN] ?? "").trim();
+    const scheduledAt = (row[SCHEDULED_AT_COLUMN] ?? "").trim();
+    if (postId.length === 0 || scheduledAt.length === 0) return;
+
+    const candidate: HandoffSheetStaffRow = {
+      key: handoffSheetRowKey(postId, scheduledAt),
+      handedOffAt: (row[HANDED_OFF_AT_COLUMN] ?? "").trim(),
+      postedAt: (row[POSTED_AT_COLUMN] ?? "").trim(),
+      postUrls: (row[POST_URLS_COLUMN] ?? "").trim(),
+      // The read starts at row 1 of the tab (unbounded `A:L`), so the sheet's
+      // own row number is the index + 1 — including the header at row 1.
+      rowNumber: index + 1,
+    };
+
+    const held = byKey.get(candidate.key);
+    if (!held || beatsHeldStaffRow(candidate, held)) {
+      byKey.set(candidate.key, candidate);
+    }
+  });
+  return { ok: true, value: byKey };
+}
+
+/** The duplicate tie-break in {@link fetchHandoffSheetStaffRows}, written once. */
+function beatsHeldStaffRow(
+  candidate: HandoffSheetStaffRow,
+  held: HandoffSheetStaffRow,
+): boolean {
+  const candidateSpoke = candidate.postedAt.length > 0;
+  const heldSpoke = held.postedAt.length > 0;
+  if (candidateSpoke !== heldSpoke) return candidateSpoke;
+  // Both filled or both blank: freshest handoff, then later sheet position.
+  if (candidate.handedOffAt !== held.handedOffAt) {
+    return candidate.handedOffAt > held.handedOffAt;
+  }
+  return candidate.rowNumber >= held.rowNumber;
 }
 
 /**
