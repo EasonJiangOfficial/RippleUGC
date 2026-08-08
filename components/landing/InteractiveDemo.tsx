@@ -30,6 +30,12 @@ import {
 // Mirrors the real creator sidebar (components/layout/Sidebar.tsx,
 // creatorCoreNavigation) — order and labels, not just icons, must stay in
 // sync or this mockup goes stale again the next time the nav changes.
+//
+// ONE DELIBERATE EXCEPTION since 2026-08-08: "Editing" is no longer a nav
+// item (the owner moved editing inside Auto Poster), but it is still a
+// FEATURE this mockup sells, so the tab stays as a product story with the
+// planner's URL under it. Whether a landing-page tab should exist for a
+// feature with no nav entry is a marketing call, not a nav-sync bug.
 const TABS = [
   { id: "planner", label: "Auto Poster", icon: ListVideo },
   { id: "inspiration", label: "Inspiration", icon: Sparkles },
@@ -40,10 +46,17 @@ const TABS = [
 
 type TabId = (typeof TABS)[number]["id"];
 
+// The fake address bar's text, not a link — nothing here navigates.
+//
+// ⚠️ `editing` NO LONGER HAS A PAGE OF ITS OWN. Owner, 2026-08-08: "editing
+// shouldnt be it's own page. this should be built into the plan post flow and
+// also the auto poster slideout when I click on a row." /editing is now a
+// redirect into Auto Poster, so the URL this mockup shows for the Editing story
+// is the URL the feature actually lives at.
 const TAB_PATHS: Record<TabId, string> = {
   planner: "/posts/create",
   inspiration: "/inspiration",
-  editing: "/editing",
+  editing: "/posts/create",
   analytics: "/dashboard",
   finances: "/finances",
 };

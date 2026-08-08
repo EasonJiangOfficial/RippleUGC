@@ -10,7 +10,7 @@ import type {
   CreatorRequestDto,
   EditRequestGateDto,
   StagedIngredient,
-} from "@/components/editing/EditRequestBoard";
+} from "@/components/editing/edit-request-dto";
 
 const DAY = 24 * 60 * 60 * 1000;
 /** Fixed epoch so screenshots are byte-stable across runs. */

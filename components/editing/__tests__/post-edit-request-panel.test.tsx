@@ -1,0 +1,314 @@
+// @vitest-environment jsdom
+/**
+ * THE PLANNER ROW'S EDITING SECTION — every state a creator can open it in.
+ *
+ * ═══ WHAT THIS FILE REPLACES ═══════════════════════════════════════════════
+ * The standalone /editing board's states (owner spec Q12.5) used to be pinned
+ * against `components/editing/EditRequestBoard.tsx`. Owner, 2026-08-08:
+ * *"editing shouldnt be it's own page. this should be built into the plan post
+ * flow and also the auto poster slideout when I click on a row."* The board is
+ * gone and its states moved here — so the assertions moved with them rather
+ * than being dropped.
+ *
+ * ═══ THE PROPERTY THAT MATTERS MOST ════════════════════════════════════════
+ * MOVING A FEATURE MUST NOT CHANGE WHO CAN USE IT. The nav item that gated
+ * editing to PRO/MAX (`proOnly`) is gone; the gate is not. `gate.planEligible`
+ * — resolved server-side by `isEditRequestEligiblePlan` off the EFFECTIVE plan
+ * — is what this panel obeys, and an ineligible creator is TOLD rather than
+ * handed an uploader that the create route would refuse.
+ */
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { PostEditRequestPanel } from "@/components/editing/PostEditRequestPanel";
+import type {
+  CreatorRequestDto,
+  EditRequestGateDto,
+  StagedIngredient,
+} from "@/components/editing/edit-request-dto";
+
+const POST_ID = "post_1";
+
+const FUNDED: EditRequestGateDto = {
+  plan: "MAX",
+  planEligible: true,
+  creditMetered: true,
+  balanceCredits: 46,
+  requiredCredits: 4,
+  accountStatus: "ACTIVE",
+};
+const BROKE: EditRequestGateDto = { ...FUNDED, balanceCredits: 1 };
+/** Q8 — LITE is OUTSIDE the credit system, not at a zero balance. */
+const LITE: EditRequestGateDto = {
+  plan: "LITE",
+  planEligible: false,
+  creditMetered: false,
+  balanceCredits: 0,
+  requiredCredits: 4,
+  accountStatus: null,
+};
+
+const ASSET: StagedIngredient = {
+  storagePath: "edit-requests/u1/a1/clip.mp4",
+  filename: "clip.mp4",
+  kind: "VIDEO",
+  sizeBytes: 1_048_576,
+};
+
+function request(over: Partial<CreatorRequestDto> = {}): CreatorRequestDto {
+  return {
+    id: "er_1",
+    state: "AVAILABLE",
+    title: "Gym bag essentials",
+    caption: null,
+    notes: null,
+    campaignId: "c1",
+    referenceVideoId: "https://www.tiktok.com/@ref/video/1",
+    assets: [{ id: "a1", kind: "VIDEO", filename: "clip.mp4", sizeBytes: 10 }],
+    creditsCharged: 4,
+    refundedAt: null,
+    claimDeadlineAt: "2026-08-09T09:00:00.000Z",
+    deliveryDeadlineAt: null,
+    claimedAt: null,
+    deliveredAt: null,
+    deliveryNote: null,
+    hasDelivery: false,
+    addedScheduledPostId: null,
+    reclaimCount: 0,
+    createdAt: "2026-08-08T09:00:00.000Z",
+    ...over,
+  };
+}
+
+function renderPanel(props: Partial<React.ComponentProps<typeof PostEditRequestPanel>> = {}) {
+  const defaults: React.ComponentProps<typeof PostEditRequestPanel> = {
+    gate: FUNDED,
+    request: null,
+    postId: POST_ID,
+    campaignId: "c1",
+    hasReferenceVideo: true,
+    postHasVideo: false,
+    assets: [],
+    autoEdit: false,
+    uploading: false,
+    submitting: false,
+    error: null,
+    onPickFiles: vi.fn(),
+    onRemoveAsset: vi.fn(),
+    onToggleAutoEdit: vi.fn(),
+    onSubmit: vi.fn(),
+  };
+  return render(<PostEditRequestPanel {...defaults} {...props} />);
+}
+
+describe("the PRO gate did not move when the feature moved", () => {
+  it("an ineligible plan is told, and is never handed an uploader", () => {
+    renderPanel({ gate: LITE });
+
+    expect(screen.getByTestId("post-edit-request-plan-gate")).toBeTruthy();
+    expect(screen.queryByTestId("post-edit-request-open")).toBeNull();
+    expect(screen.queryByTestId("post-edit-request-composer")).toBeNull();
+  });
+
+  it("⚠️ Q8: an ineligible, non-metered plan sees NO credit figure anywhere", () => {
+    const { container } = renderPanel({ gate: LITE });
+
+    // Not "no balance" — no PRICE, no BALANCE, no upsell. LITE is not short of
+    // credits; it is not metered on them, and quoting one would be a lie about
+    // a product they do not have.
+    expect(container.textContent).not.toMatch(/credit/i);
+    expect(container.textContent).not.toMatch(/top-up/i);
+  });
+
+  it("an eligible plan gets the entry point", () => {
+    renderPanel({ gate: FUNDED });
+    expect(screen.getByTestId("post-edit-request-open")).toBeTruthy();
+    expect(screen.queryByTestId("post-edit-request-plan-gate")).toBeNull();
+  });
+
+  it("renders nothing at all while the gate is still unknown", () => {
+    renderPanel({ gate: null });
+    expect(screen.queryByTestId("post-edit-request-open")).toBeNull();
+    expect(screen.queryByTestId("post-edit-request-plan-gate")).toBeNull();
+  });
+});
+
+describe("raising a request for this row", () => {
+  it("the uploader is disclosed, not permanently open", () => {
+    renderPanel();
+    expect(screen.queryByTestId("post-edit-request-composer")).toBeNull();
+    fireEvent.click(screen.getByTestId("post-edit-request-open"));
+    expect(screen.getByTestId("post-edit-request-composer")).toBeTruthy();
+  });
+
+  it("Q12.3 — no reference video ⇒ the refusal names it and Send stays dead", () => {
+    renderPanel({ hasReferenceVideo: false, assets: [ASSET], initialComposerOpen: true });
+
+    expect(screen.getByText(/Pick a reference first/i)).toBeTruthy();
+    expect(
+      (screen.getByTestId("post-edit-request-submit") as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it("Q6 — short on credits ⇒ the block AND the way out are on screen before any work", () => {
+    renderPanel({ gate: BROKE, initialComposerOpen: true, onBuyCredits: vi.fn() });
+
+    expect(screen.getByText(/You need 3 more credits/i)).toBeTruthy();
+    expect(screen.getByTestId("post-edit-request-buy-credits")).toBeTruthy();
+    expect(
+      (screen.getByTestId("post-edit-request-submit") as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it("a funded, referenced row with material can send", () => {
+    const onSubmit = vi.fn();
+    renderPanel({ assets: [ASSET], initialComposerOpen: true, onSubmit });
+
+    const send = screen.getByTestId("post-edit-request-submit") as HTMLButtonElement;
+    expect(send.disabled).toBe(false);
+    fireEvent.click(send);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the price, so nobody is charged 4 credits by surprise", () => {
+    const { container } = renderPanel({ assets: [ASSET], initialComposerOpen: true });
+    expect(container.textContent).toMatch(/Uses 4 credits/);
+  });
+});
+
+describe("the states the retired board used to own", () => {
+  it("AVAILABLE — waiting, withdrawable, and the refund is named", () => {
+    const onWithdraw = vi.fn();
+    renderPanel({ request: request(), onWithdraw });
+
+    expect(screen.getByTestId("post-edit-request-state").getAttribute("data-state")).toBe(
+      "AVAILABLE",
+    );
+    expect(screen.getByText(/Waiting for an editor/i)).toBeTruthy();
+    fireEvent.click(screen.getByTestId("post-edit-request-withdraw"));
+    expect(onWithdraw).toHaveBeenCalledTimes(1);
+  });
+
+  it("CLAIMED — an editor has it, and there is nothing to withdraw", () => {
+    renderPanel({
+      request: request({ state: "CLAIMED", deliveryDeadlineAt: "2026-08-11T09:00:00.000Z" }),
+    });
+
+    expect(screen.getByText(/Editor working/i)).toBeTruthy();
+    expect(screen.queryByTestId("post-edit-request-withdraw")).toBeNull();
+    // A claimed request is live: sending the same row again would double-charge.
+    expect(screen.queryByTestId("post-edit-request-open")).toBeNull();
+  });
+
+  it("DELIVERED — the editor's note is shown and the cut can go onto this post", () => {
+    const onAddDelivery = vi.fn();
+    renderPanel({
+      request: request({
+        state: "DELIVERED",
+        hasDelivery: true,
+        deliveredAt: "2026-08-09T09:00:00.000Z",
+        deliveryNote: "Two versions — pick whichever hook lands.",
+      }),
+      onAddDelivery,
+    });
+
+    expect(screen.getByTestId("post-edit-request-delivery-note").textContent).toContain(
+      "Two versions",
+    );
+    fireEvent.click(screen.getByTestId("post-edit-request-add"));
+    expect(onAddDelivery).toHaveBeenCalledTimes(1);
+  });
+
+  it("DELIVERED and already landed HERE — a confirmation, never a second Add", () => {
+    renderPanel({
+      request: request({
+        state: "DELIVERED",
+        hasDelivery: true,
+        addedScheduledPostId: POST_ID,
+      }),
+    });
+
+    expect(screen.getByTestId("post-edit-request-landed")).toBeTruthy();
+    expect(screen.queryByTestId("post-edit-request-add")).toBeNull();
+  });
+
+  it("DELIVERED onto a row that already has a video — explained, not silently dropped", () => {
+    // `addDeliveredEditToPlanner` only fills an EMPTY video slot (overwriting
+    // would destroy the creator's own upload with no undo). The UI has to say
+    // so, or the Add button becomes a control that appears to do nothing.
+    renderPanel({
+      request: request({ state: "DELIVERED", hasDelivery: true }),
+      postHasVideo: true,
+    });
+
+    expect(screen.getByTestId("post-edit-request-video-occupied")).toBeTruthy();
+    expect(screen.queryByTestId("post-edit-request-add")).toBeNull();
+  });
+
+  it("a delivered cut with no campaign on the row cannot be added, and says why", () => {
+    renderPanel({
+      request: request({ state: "DELIVERED", hasDelivery: true }),
+      campaignId: null,
+    });
+
+    expect(
+      (screen.getByTestId("post-edit-request-add") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(screen.getByText(/Pick a campaign for this post first/i)).toBeTruthy();
+  });
+
+  it.each([
+    ["TIMED_OUT_UNCLAIMED", /No editor picked this up in time/i],
+    ["TIMED_OUT_UNDELIVERED", /didn't deliver in time/i],
+  ] as const)(
+    "⚠️ Q14 — %s names ITS OWN outcome and the refund, and offers the way forward",
+    (state, copy) => {
+      renderPanel({
+        request: request({ state, refundedAt: "2026-08-09T09:00:00.000Z" }),
+      });
+
+      expect(screen.getByText(copy)).toBeTruthy();
+      // The credits came back, so sending it again is exactly what is next.
+      expect(screen.getByTestId("post-edit-request-open").textContent).toMatch(
+        /again/i,
+      );
+    },
+  );
+
+  it("the two timeout outcomes are NOT collapsed into one message", () => {
+    const unclaimed = renderPanel({
+      request: request({ state: "TIMED_OUT_UNCLAIMED" }),
+    });
+    const first = unclaimed.container.textContent ?? "";
+    unclaimed.unmount();
+
+    const undelivered = renderPanel({
+      request: request({ state: "TIMED_OUT_UNDELIVERED" }),
+    });
+    expect(undelivered.container.textContent).not.toBe(first);
+  });
+
+  it("a published post is never offered an editor, but its existing request still shows", () => {
+    // The video is out; an editor cannot help it. The request the creator paid
+    // for is still theirs to see, so the state renders either way.
+    renderPanel({
+      request: request({ state: "DELIVERED", hasDelivery: true, addedScheduledPostId: POST_ID }),
+      canRaiseRequest: false,
+    });
+
+    expect(screen.getByTestId("post-edit-request-landed")).toBeTruthy();
+    expect(screen.queryByTestId("post-edit-request-open")).toBeNull();
+  });
+
+  it("a published post with no request shows no entry point and no plan upsell", () => {
+    renderPanel({ request: null, canRaiseRequest: false });
+    expect(screen.queryByTestId("post-edit-request-open")).toBeNull();
+    expect(screen.queryByTestId("post-edit-request-plan-gate")).toBeNull();
+  });
+
+  it("a re-offered request says so — the creator's job silently changed hands", () => {
+    const { container } = renderPanel({
+      request: request({ state: "CLAIMED", reclaimCount: 1 }),
+    });
+    expect(container.textContent).toMatch(/Re-offered once/i);
+  });
+});

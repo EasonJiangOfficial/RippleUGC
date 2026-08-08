@@ -1,0 +1,189 @@
+/**
+ * `GET /api/posts/[id]/edit-request` — the row-scoped read the planner slideout
+ * asks (owner, 2026-08-08: *"editing shouldnt be it's own page. this should be
+ * built into the plan post flow and also the auto poster slideout when I click
+ * on a row."*).
+ *
+ * ═══ THE THREE PROPERTIES ══════════════════════════════════════════════════
+ *   1. IDOR — a post id is guessable, and an edit request carries a brief, a
+ *      caption and a 4-credit charge. Ownership is proven BEFORE anything is
+ *      read, and the request query is independently scoped on `creatorUserId`.
+ *   2. THE GATE IS THE SAME GATE. Moving the feature off `/editing` must not
+ *      widen who can use it, so this route resolves it with
+ *      `resolveCreatorEditRequestGate` — the exact resolver the create route
+ *      uses — off the EFFECTIVE plan.
+ *   3. ⚠️ Q8 — a non-credit-metered plan's balance is NEVER READ. Not "returns
+ *      zero": the query does not happen.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+
+const db = vi.hoisted(() => ({
+  ownedPost: null as Record<string, unknown> | null,
+  editRequest: null as Record<string, unknown> | null,
+  postWhere: null as Record<string, unknown> | null,
+  requestWhere: null as Record<string, unknown> | null,
+}));
+
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    scheduledPost: {
+      findFirst: vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
+        if (!db.postWhere) db.postWhere = where;
+        return db.ownedPost;
+      }),
+      findMany: vi.fn(async () => []),
+    },
+    editRequest: {
+      findFirst: vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
+        db.requestWhere = where;
+        return db.editRequest;
+      }),
+    },
+    video: { findMany: vi.fn(async () => []) },
+  },
+}));
+
+const balance = vi.hoisted(() => ({
+  read: 0,
+}));
+vi.mock("@/lib/credits", async (importActual) => {
+  const actual = (await importActual()) as Record<string, unknown>;
+  return {
+    ...actual,
+    getCreditBalance: vi.fn(async () => {
+      balance.read += 1;
+      return { balanceCredits: 46, status: "ACTIVE" as const };
+    }),
+  };
+});
+
+const mockSession = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/editor/creator-session", () => ({
+  requireCreatorWithPlan: () => mockSession(),
+}));
+
+import { GET } from "../edit-request/route";
+
+const CREATOR = "u_creator";
+
+function req() {
+  return new NextRequest("http://localhost/api/posts/post_1/edit-request");
+}
+const ctx = { params: Promise.resolve({ id: "post_1" }) };
+
+function row(over: Record<string, unknown> = {}) {
+  return {
+    id: "er_1",
+    status: "AVAILABLE",
+    cancelReason: null,
+    title: "Gym bag essentials",
+    caption: null,
+    notes: null,
+    campaignId: "c1",
+    referenceVideoId: "https://www.tiktok.com/@ref/video/1",
+    referenceVideoType: null,
+    referenceVideoSnapshot: null,
+    creditsCharged: 4,
+    refundedAt: null,
+    claimDeadlineAt: new Date("2026-08-09T09:00:00.000Z"),
+    deliveryDeadlineAt: null,
+    claimedAt: null,
+    deliveredAt: null,
+    deliveredAssetPath: null,
+    deliveryNote: null,
+    reclaimCount: 0,
+    createdAt: new Date("2026-08-08T09:00:00.000Z"),
+    assets: [],
+    ...over,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  db.ownedPost = { id: "post_1" };
+  db.editRequest = null;
+  db.postWhere = null;
+  db.requestWhere = null;
+  balance.read = 0;
+  mockSession.mockResolvedValue({ userId: CREATOR, plan: "MAX", error: null });
+});
+
+describe("authorization", () => {
+  it("404s a post that is not the caller's, and never reads the request", async () => {
+    db.ownedPost = null;
+
+    const res = await GET(req(), ctx);
+
+    expect(res.status).toBe(404);
+    expect(db.requestWhere).toBeNull();
+  });
+
+  it("proves ownership with a userId term in the WHERE, not by filtering after", async () => {
+    await GET(req(), ctx);
+    expect(db.postWhere).toMatchObject({ id: "post_1", userId: CREATOR });
+  });
+
+  it("scopes the request read on the creator AND the row — two independent bounds", async () => {
+    await GET(req(), ctx);
+    expect(db.requestWhere).toEqual({
+      creatorUserId: CREATOR,
+      scheduledPostId: "post_1",
+    });
+  });
+});
+
+describe("the payload", () => {
+  it("returns null when this row has never been sent to an editor", async () => {
+    const body = await (await GET(req(), ctx)).json();
+    expect(body.request).toBeNull();
+    expect(body.gate.planEligible).toBe(true);
+  });
+
+  it("projects the request through the creator-facing state vocabulary", async () => {
+    // CANCELLED + a cancel reason is THREE different stories to the person who
+    // paid; the wire must carry which one, not the raw column.
+    db.editRequest = row({ status: "CANCELLED", cancelReason: "CLAIM_TIMEOUT" });
+
+    const body = await (await GET(req(), ctx)).json();
+
+    expect(body.request.state).toBe("TIMED_OUT_UNCLAIMED");
+    expect(body.request.id).toBe("er_1");
+  });
+
+  it("the gate is PRO/MAX only — an ineligible plan is told so by the server", async () => {
+    mockSession.mockResolvedValue({ userId: CREATOR, plan: "FREE", error: null });
+
+    const body = await (await GET(req(), ctx)).json();
+
+    expect(body.gate.planEligible).toBe(false);
+  });
+
+  it("⚠️ Q8 — a LITE creator's credit balance is never READ, not merely hidden", async () => {
+    mockSession.mockResolvedValue({ userId: CREATOR, plan: "LITE", error: null });
+
+    const body = await (await GET(req(), ctx)).json();
+
+    expect(balance.read).toBe(0);
+    expect(body.gate.creditMetered).toBe(false);
+    expect(body.gate.balanceCredits).toBe(0);
+  });
+
+  it("a metered creator's balance IS read (the guard above is not vacuous)", async () => {
+    await GET(req(), ctx);
+    expect(balance.read).toBe(1);
+  });
+});
+
+describe("the session", () => {
+  it("hands back the session error untouched when there is no creator", async () => {
+    mockSession.mockResolvedValue({
+      userId: null,
+      plan: null,
+      error: new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 }),
+    });
+
+    const res = await GET(req(), ctx);
+    expect(res.status).toBe(401);
+  });
+});

@@ -139,7 +139,6 @@ const NOT_YET_CONVERTED = [
   "components/brand/DocumentUpload.tsx",
   "components/brand/EscrowPointerCard.tsx",
   "components/brand/PaymentIntegrationsCard.tsx",
-  "components/editing/EditRequestBoard.tsx",
   "components/campaigns/wizard/JoinStepConnect.tsx",
 
   // ── The four session-mode banners ──────────────────────────────────────

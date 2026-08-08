@@ -1308,87 +1308,66 @@ const SURFACES: Surface[] = [
     },
   },
 
-  // ── Creator edit-request page (owner spec Q12.5) ─────────────────────────
-  // The REAL `EditRequestBoard` on fixtures. It owns no transport, so there is
-  // nothing to stub and nothing that can drift from the shipped component.
-  { slug: "edit-request-empty", path: "/review/harness/edit-request-page?case=empty" },
+  // ── The planner row's EDITING section (owner spec Q12.5, moved 2026-08-08)
+  // The REAL `PostEditRequestPanel` on fixtures. It owns no transport, so there
+  // is nothing to stub and nothing that can drift from the shipped component.
+  //
+  // ⚠️ These slugs replaced the `edit-request-*` set, which photographed the
+  // standalone /editing board. Owner, 2026-08-08: "editing shouldnt be it's own
+  // page. this should be built into the plan post flow and also the auto poster
+  // slideout when I click on a row." The board is gone; the states it covered
+  // are all still captured, in the surface the creator now meets them in.
+  {
+    slug: "planner-edit-request-entry",
+    path: "/review/harness/planner-edit-request?case=entry",
+  },
+  {
+    slug: "planner-edit-request-composing",
+    path: "/review/harness/planner-edit-request?case=composing",
+  },
   {
     // Q12.3 is 0.9%-adoption territory, so the reference-video requirement has
-    // to READ as step one rather than as a late error. This is the evidence:
-    // the step is highlighted, the hint is visible, and steps 2 and 3 are
-    // visibly inert BEFORE the creator has done any work.
-    slug: "edit-request-no-reference",
-    path: "/review/harness/edit-request-page?case=no-reference",
+    // to READ as a precondition rather than as a late error. This is the
+    // evidence: the refusal names it BEFORE any file can be accepted.
+    slug: "planner-edit-request-no-reference",
+    path: "/review/harness/planner-edit-request?case=no-reference",
   },
   {
-    slug: "edit-request-assembling",
-    path: "/review/harness/edit-request-page?case=assembling",
+    slug: "planner-edit-request-assembling",
+    path: "/review/harness/planner-edit-request?case=assembling",
   },
   {
-    // Q6 — the block REPLACES the composer instead of appearing after Send.
-    slug: "edit-request-insufficient-credits",
-    path: "/review/harness/edit-request-page?case=insufficient-credits",
+    // Q6 — the block is visible BEFORE the creator assembles anything, and the
+    // way out of it (buy top-ups) is on the same screen.
+    slug: "planner-edit-request-insufficient-credits",
+    path: "/review/harness/planner-edit-request?case=insufficient-credits",
   },
   {
     // Q8 — a LITE creator must see NO balance, NO price and NO upsell. This
     // screenshot is the proof that none of those strings render.
-    slug: "edit-request-lite",
-    path: "/review/harness/edit-request-page?case=lite",
+    slug: "planner-edit-request-lite",
+    path: "/review/harness/planner-edit-request?case=lite",
+  },
+  {
+    // A delivery waiting to go onto the post, with the editor's own note about
+    // the cut — the field the retired board carried on the wire and never drew.
+    slug: "planner-edit-request-delivered",
+    path: "/review/harness/planner-edit-request?case=delivered",
   },
   {
     // Every lifecycle state at once, including Q14's TWO distinct timeout
-    // outcomes and the delivered row's Add-to-Planner control.
-    slug: "edit-request-statuses",
-    path: "/review/harness/edit-request-page?case=statuses",
+    // outcomes and the "send it again" way forward each of them offers.
+    slug: "planner-edit-request-statuses",
+    path: "/review/harness/planner-edit-request?case=statuses",
   },
   {
-    // The REAL drop handler driven with a REAL DataTransfer, so the staged tray
-    // is produced by the component's own state machine. Hand-feeding
-    // `initialIngredients` would only prove a fixture renders.
-    slug: "edit-request-dropped-files",
-    path: "/review/harness/edit-request-page?case=no-reference",
+    // The REAL remove handler driven for real: the tray is the component's own
+    // state machine, not a fixture that happens to render.
+    slug: "planner-edit-request-tray-trimmed",
+    path: "/review/harness/planner-edit-request?case=assembling",
     action: async (page) => {
-      await page
-        .getByTestId("edit-request-reference-input")
-        .fill("https://www.tiktok.com/@nova/video/7412998877");
-      await page.getByTestId("edit-request-file-input").setInputFiles([
-        {
-          name: "gym-bag-wide.mp4",
-          mimeType: "video/mp4",
-          buffer: Buffer.alloc(84_233_216 > 4096 ? 4096 : 4096),
-        },
-        {
-          name: "whoosh-transition.mp3",
-          mimeType: "audio/mpeg",
-          buffer: Buffer.alloc(2048),
-        },
-      ]);
-      await page.waitForTimeout(300);
-    },
-  },
-  {
-    // The Add button is INERT until a campaign is chosen (Q12.6: "The creator
-    // needs to choose a campaign"), then live. Both halves driven for real.
-    slug: "edit-request-add-campaign-chosen",
-    path: "/review/harness/edit-request-page?case=statuses",
-    action: async (page) => {
-      const panel = page.getByTestId("edit-request-add-to-planner").first();
-      await panel.scrollIntoViewIfNeeded();
-      await panel.getByTestId("edit-request-campaign-select").selectOption("c2");
+      await page.getByRole("button", { name: /Remove whoosh-transition/i }).click();
       await page.waitForTimeout(200);
-    },
-  },
-  {
-    // …and after Add: the control collapses to a confirmation, which is what
-    // stops a second click from ever being offered.
-    slug: "edit-request-added-to-planner",
-    path: "/review/harness/edit-request-page?case=statuses",
-    action: async (page) => {
-      const panel = page.getByTestId("edit-request-add-to-planner").first();
-      await panel.scrollIntoViewIfNeeded();
-      await panel.getByTestId("edit-request-campaign-select").selectOption("c2");
-      await panel.getByTestId("edit-request-add-button").click();
-      await page.waitForTimeout(400);
     },
   },
 

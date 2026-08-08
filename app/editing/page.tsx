@@ -1,224 +1,44 @@
-"use client";
+import { redirect } from "next/navigation";
 
 /**
- * /editing — the creator edit-request page (owner spec Q12.5).
+ * `/editing` — A REDIRECT, AND DELIBERATELY NOT A DELETION.
  *
- * This file is TRANSPORT ONLY. Every pixel lives in
- * `components/editing/EditRequestBoard.tsx`, which takes all of its data as
- * props — that separation is what lets the visual harness render the REAL
- * component for states (insufficient credits, timed-out + refunded, delivered)
- * that cannot be produced against a local database.
+ * ═══ WHAT THIS PAGE USED TO BE ═════════════════════════════════════════════
+ * The standalone creator edit-request board (owner spec Q12.5), whose docblock
+ * carried the owner's ruling verbatim:
  *
- * `/editing` is also the `linkUrl` the domain layer's creator notifications
- * already point at (`notifyCreatorRequestDelivered`,
- * `notifyCreatorRequestCancelled` in lib/editor/requests.ts), so this page is
- * the destination those links were written for.
+ *   > "Make this a separate page where creators have to drag in their videos
+ *   > like ingredients and then make a request per video with the reference
+ *   > video attachment. It should not be a part of the post planner."
  *
- * ═══ THE UPLOAD IS TWO-PHASE, AND THE CLIENT NEVER NAMES A KEY ═════════════
- *   1. POST /api/editing/requests/upload-url → a presigned PUT for a
- *      SERVER-DERIVED key, with the exact byte length bound into the signature.
- *   2. PUT straight to S3.
- *   3. Submit sends only the returned `storagePath`s. The server re-reads each
- *      object with `HeadObject` and records what S3 actually holds.
+ * ═══ WHY IT IS NOT THAT ANY MORE ═══════════════════════════════════════════
+ * Owner, 2026-08-08, reversing the above: *"editing shouldnt be it's own page.
+ * this should be built into the plan post flow and also the auto poster
+ * slideout when I click on a row."* Both halves shipped — the composer's Plan
+ * path raises the request (components/posts/composer/ComposerAssetsStep.tsx),
+ * and the row slideout shows its state, its delivery and the way to put the
+ * finished cut on the post (components/editing/PostEditRequestPanel.tsx). The
+ * board component is gone; nothing here renders a second copy of those states.
  *
- * The browser therefore cannot influence the stored `contentType`, `sizeBytes`,
- * `filename`, or `kind` of any ingredient.
+ * ═══ WHY A REDIRECT AND NOT A 404 ══════════════════════════════════════════
+ * Three creator notifications pointed at `/editing` for months
+ * (EDIT_REQUEST_DELIVERED, EDIT_REQUEST_RETURNED_TO_POOL,
+ * EDIT_REQUEST_CANCELLED, in lib/editor/notifications.ts). Those rows exist in
+ * the database and cannot be edited retroactively in anyone's inbox, and a
+ * Stripe Checkout session created before this deploy still carries
+ * `success_url = /editing?topup=success` (app/api/credits/topup/route.ts).
+ * Deleting the route would turn every one of them into a 404 — strictly worse
+ * than the page staying. New notifications deep-link to the planner row itself
+ * (`creatorEditRequestLink`); this catches the old ones.
+ *
+ * Permanent (308 via `redirect`'s default in an App Router page) is wrong here
+ * and is not what this does: `redirect()` issues a 307, so if the destination
+ * ever changes again a cached permanent redirect is not baked into browsers.
+ *
+ * ⚠️ ?tab=planner IS LOAD-BEARING. `/posts/create` opens on the "new" tab
+ * (app/posts/create/page.tsx); the requests these links are about are PLANNER
+ * ROWS, so the tab that shows rows is the honest destination.
  */
-import { useCallback, useEffect, useState } from "react";
-import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import { startCreditTopup } from "@/components/credits/start-topup";
-import { useToast } from "@/lib/toast-context";
-import {
-  EditRequestBoard,
-  type CampaignDto,
-  type CreatorRequestDto,
-  type EditRequestGateDto,
-  type StagedIngredient,
-  type SubmitPayload,
-} from "@/components/editing/EditRequestBoard";
-
-interface BoardResponse {
-  gate: EditRequestGateDto;
-  requests: CreatorRequestDto[];
-  campaigns: CampaignDto[];
-}
-
-export default function EditingPage() {
-  const toast = useToast();
-  const [data, setData] = useState<BoardResponse | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const load = useCallback(async () => {
-    try {
-      const res = await fetch("/api/editing/requests");
-      if (!res.ok) {
-        setLoadError("Couldn't load your editing requests.");
-        return;
-      }
-      setData((await res.json()) as BoardResponse);
-      setLoadError(null);
-    } catch {
-      setLoadError("Couldn't load your editing requests.");
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  /**
-   * Upload ONE ingredient. Throws with a human message on refusal so the board
-   * can surface it — the presign route's `reason`/`error` pair is already
-   * user-facing copy (unsupported type, too large, too many).
-   */
-  const uploadIngredient = useCallback(
-    async (file: File): Promise<StagedIngredient> => {
-      const presign = await fetch("/api/editing/requests/upload-url", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          filename: file.name,
-          contentType: file.type,
-          sizeBytes: file.size,
-        }),
-      });
-      const presigned = await presign.json().catch(() => null);
-      if (!presign.ok) {
-        throw new Error(presigned?.error ?? "That file couldn't be uploaded.");
-      }
-
-      // The signature pins Content-Type AND Content-Length, so this PUT
-      // succeeds only for exactly the file we were asked about. The browser
-      // sets Content-Length itself and cannot forge it.
-      const put = await fetch(presigned.uploadUrl, {
-        method: "PUT",
-        headers: { "Content-Type": presigned.contentType },
-        body: file,
-      });
-      if (!put.ok) {
-        throw new Error("The upload didn't finish. Try again.");
-      }
-
-      return {
-        storagePath: presigned.storagePath,
-        filename: presigned.filename,
-        kind: presigned.kind,
-        sizeBytes: file.size,
-      };
-    },
-    [],
-  );
-
-  const discardIngredients = useCallback(async (storagePaths: string[]) => {
-    await fetch("/api/editing/requests/upload-url", {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ storagePaths }),
-    });
-  }, []);
-
-  const submit = useCallback(
-    async (payload: SubmitPayload) => {
-      setBusy(true);
-      try {
-        const res = await fetch("/api/editing/requests", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-        const body = await res.json().catch(() => null);
-        if (!res.ok) {
-          return { ok: false, error: body?.error ?? "That request couldn't be sent." };
-        }
-        await load();
-        return { ok: true };
-      } finally {
-        setBusy(false);
-      }
-    },
-    [load],
-  );
-
-  const withdraw = useCallback(
-    async (id: string) => {
-      setBusy(true);
-      try {
-        const res = await fetch(`/api/editing/requests/${id}`, { method: "DELETE" });
-        const body = await res.json().catch(() => null);
-        if (!res.ok) {
-          return { ok: false, error: body?.error ?? "Couldn't withdraw that request." };
-        }
-        await load();
-        return { ok: true };
-      } finally {
-        setBusy(false);
-      }
-    },
-    [load],
-  );
-
-  const addToPlanner = useCallback(
-    async (id: string, campaignId: string) => {
-      setBusy(true);
-      try {
-        const res = await fetch(`/api/editing/requests/${id}/add-to-planner`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ campaignId }),
-        });
-        const body = await res.json().catch(() => null);
-        if (!res.ok) {
-          return {
-            ok: false,
-            error: body?.error ?? "Couldn't add that to the planner.",
-          };
-        }
-        // A replay returns `created: false` and the SAME post id — still a
-        // success, because the caller's goal is satisfied either way.
-        await load();
-        return { ok: true };
-      } finally {
-        setBusy(false);
-      }
-    },
-    [load],
-  );
-
-  if (loadError) {
-    return (
-      <div className="mx-auto max-w-2xl px-4 py-24 text-center">
-        <p className="text-sm text-themed-muted">{loadError}</p>
-      </div>
-    );
-  }
-
-  if (!data) {
-    return (
-      <div className="flex min-h-[60vh] items-center justify-center">
-        <RippleLoader />
-      </div>
-    );
-  }
-
-  return (
-    <EditRequestBoard
-      gate={data.gate}
-      requests={data.requests}
-      campaigns={data.campaigns}
-      busy={busy}
-      onUploadIngredient={uploadIngredient}
-      onDiscardIngredients={discardIngredients}
-      onSubmit={submit}
-      onWithdraw={withdraw}
-      onAddToPlanner={addToPlanner}
-      /* /pricing sells SUBSCRIPTIONS — it could never add credits to a creator
-         who is already on PRO/MAX, which is the only creator who ever sees this
-         button. Straight to the credit-pack Checkout instead. */
-      onBuyCredits={async () => {
-        const res = await startCreditTopup("editing");
-        if (!res.ok) toast.error(res.error);
-      }}
-    />
-  );
+export default function EditingRedirectPage() {
+  redirect("/posts/create?tab=planner");
 }

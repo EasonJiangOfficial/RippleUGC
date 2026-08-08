@@ -8,7 +8,9 @@
  * job to work on the video. The video is sent to all the editors and whoever
  * takes the job is the one that actually does the editing."
  *
- * The creator half (`components/editing/EditRequestBoard.tsx`) already shipped.
+ * The creator half shipped first — as a standalone /editing board, and since
+ * the owner's 2026-08-08 reversal as the planner row slideout's editing section
+ * (`components/editing/PostEditRequestPanel.tsx`).
  * This is its mirror: the pool, the Claim control, your own claimed jobs, and
  * the deliver flow.
  *

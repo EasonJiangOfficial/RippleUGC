@@ -5,9 +5,15 @@
  *                                postable campaigns, in ONE response.
  *   POST /api/editing/requests — submit one request: charge 4 credits + create it.
  *
- * The page that drives this is `app/editing/page.tsx` — a SEPARATE page, not the
- * planner (Q12.5: the request flow "should not be a part of the post planner").
- * `components/posts/PlannerSlideout.tsx` is deliberately untouched.
+ * ⚠️ WHO DRIVES THIS CHANGED ON 2026-08-08, AND THE OLD REASONING IS RECORDED
+ * RATHER THAN ERASED. It used to be `app/editing/page.tsx` — a SEPARATE page,
+ * not the planner, because Q12.5 said the request flow "should not be a part of
+ * the post planner", and `components/posts/PlannerSlideout.tsx` was therefore
+ * "deliberately untouched". The owner REVERSED that: *"editing shouldnt be it's
+ * own page. this should be built into the plan post flow and also the auto
+ * poster slideout when I click on a row."* Both callers are now inside Auto
+ * Poster (see TWO CALLERS below), /editing is a redirect, and the slideout
+ * carries the row's editing section. Superseded deliberately, not lost.
  *
  * ═══ WHY GET RETURNS THE GATE ══════════════════════════════════════════════
  * Owner spec Q6: an insufficient balance must "be visible BEFORE the user
@@ -29,17 +35,22 @@
  * collapses it to `FREE`.
  *
  * ═══ TWO CALLERS, ONE ENDPOINT ═════════════════════════════════════════════
- * `/editing` (the Q12.5 board) and the New-video composer's Plan path both POST
- * here. They differ in exactly two optional fields:
+ * The New-video composer's Plan path and the planner row slideout's editing
+ * section both POST here. (The Q12.5 board did too, until 2026-08-08.) They
+ * differ from a bare submission in exactly two optional fields:
  *
- *   `scheduledPostId` — the composer already HAS a planner row (it is the post
- *                       being planned), so the request points at it. The board
- *                       does not: Q12.6 mints a planner row LATER, from the
- *                       DELIVERED video. Re-proven against the session user
- *                       below, and DROPPED rather than fatal if it does not
- *                       belong to them.
- *   `autoEdit`        — the composer surfaces the toggle. It defaults to FALSE
- *                       here, so the board (which sends no such field) keeps
+ *   `scheduledPostId` — both callers already HAVE a planner row (the composer's
+ *                       is the post being planned; the slideout's is the row
+ *                       being looked at), so the request points at it and the
+ *                       delivered cut comes back onto that row instead of
+ *                       minting a second one. Re-proven against the session
+ *                       user below, and DROPPED rather than fatal if it does
+ *                       not belong to them. NULL is still a fully supported
+ *                       shape: every request raised from the retired /editing
+ *                       board has one, and Q12.6 mints their planner row LATER,
+ *                       from the DELIVERED video.
+ *   `autoEdit`        — both callers surface the toggle. It defaults to FALSE
+ *                       here, so an older client that sends no such field keeps
  *                       creating requests with no automated stage, unchanged.
  *
  * A second endpoint was rejected: it would have duplicated the plan gate, the

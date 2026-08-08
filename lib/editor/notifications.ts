@@ -90,8 +90,40 @@ import {
  */
 export const EDITOR_MARKETPLACE_PATH = "/editor/marketplace";
 
-/** Where a creator lands from a request notification. */
-export const CREATOR_EDITING_PATH = "/editing";
+/**
+ * WHERE A CREATOR LANDS FROM A REQUEST NOTIFICATION.
+ *
+ * ⚠️ THIS USED TO BE THE STANDALONE `/editing` BOARD, AND IS NOT ANY MORE.
+ * Owner, 2026-08-08: *"editing shouldnt be it's own page. this should be built
+ * into the plan post flow and also the auto poster slideout when I click on a
+ * row."* Editing now lives on the planner row, so a notification about a
+ * request must open THE ROW — the surface where the creator can actually see
+ * the delivery and put it on the post. `/editing` survives only as a redirect
+ * for the links already sitting in inboxes (app/editing/page.tsx).
+ *
+ * The fallback matters as much as the deep link: requests raised from the old
+ * board have no `scheduledPostId` (there was no planner row yet — Q12.6 minted
+ * one LATER, from the delivered video), so those notifications can only point
+ * at the planner itself. Both destinations are real pages; neither is a 404.
+ */
+export const CREATOR_PLANNER_PATH = "/posts/create?tab=planner";
+
+/**
+ * The deep link for one request: its planner row when it has one, the planner
+ * otherwise.
+ *
+ * PURE — no Prisma, no `next/*` — so the worker-side sweep
+ * (lib/editor/request-sweep.ts) and the route handlers build the identical URL,
+ * and so it is testable without a database.
+ */
+export function creatorEditRequestLink(
+  scheduledPostId: string | null | undefined,
+): string {
+  const id = scheduledPostId?.trim();
+  return id
+    ? `/posts/create?tab=planner&post=${encodeURIComponent(id)}`
+    : CREATOR_PLANNER_PATH;
+}
 
 /**
  * ⚠️ ALL THREE ARE BOUNDS, NOT TUNING KNOBS. Raising one without re-reading the
@@ -306,7 +338,14 @@ export async function notifyCreatorRequestDelivered(
   try {
     const row = await prisma.editRequest.findUnique({
       where: { id: editRequestId },
-      select: { creatorUserId: true, title: true, caption: true },
+      select: {
+        creatorUserId: true,
+        title: true,
+        caption: true,
+        // The planner row this request was raised from — what turns this
+        // notification into a link that opens the thing it is about.
+        scheduledPostId: true,
+      },
     });
     if (!row) return false;
     const res = await createNotification({
@@ -317,7 +356,7 @@ export async function notifyCreatorRequestDelivered(
         row.title || row.caption || "Your edit request has been delivered.",
         140,
       ),
-      linkUrl: CREATOR_EDITING_PATH,
+      linkUrl: creatorEditRequestLink(row.scheduledPostId),
       dedupeKey: `edit-request-delivered:${editRequestId}`,
       skipEmail: true,
     });
@@ -344,7 +383,7 @@ export async function notifyCreatorRequestReturnedToPool(
   try {
     const row = await prisma.editRequest.findUnique({
       where: { id: editRequestId },
-      select: { title: true, caption: true },
+      select: { title: true, caption: true, scheduledPostId: true },
     });
     if (!row) return false;
     const label = row.title || row.caption || "your edit request";
@@ -356,7 +395,7 @@ export async function notifyCreatorRequestReturnedToPool(
         `The editor who claimed ${label} didn't deliver in time, so it's been reopened for another editor to pick up. No credits were charged again.`,
         200,
       ),
-      linkUrl: CREATOR_EDITING_PATH,
+      linkUrl: creatorEditRequestLink(row.scheduledPostId),
       // Per (request, reclaim attempt) would need reclaimCount in the key, but
       // Q14 caps this at ONE reclaim (EDIT_REQUEST_MAX_RECLAIMS = 1) before a
       // request is cancelled outright — so a request-scoped key can never
@@ -394,6 +433,17 @@ export async function notifyCreatorRequestCancelled(
       : `No editor picked this up in time, so it was cancelled.${refundClause}`;
 
   try {
+    // ONE point read, for the deep link only. Deliberately NOT a new parameter:
+    // a caller that forgets to pass the planner row degrades the link silently
+    // (it still resolves, just to the planner instead of the row), and a
+    // silently-worse link is exactly the class of defect this whole change is
+    // fixing. `creatorUserId` still arrives as an argument — the sweep already
+    // holds it and the notification must go out even if this read comes back
+    // empty, so the fallback is the planner.
+    const row = await prisma.editRequest.findUnique({
+      where: { id: editRequestId },
+      select: { scheduledPostId: true },
+    });
     const res = await createNotification({
       userId: creatorUserId,
       type: "EDIT_REQUEST_CANCELLED",
@@ -402,7 +452,7 @@ export async function notifyCreatorRequestCancelled(
           ? "Edit request cancelled — editor didn't deliver"
           : "Edit request cancelled — nobody claimed it",
       body,
-      linkUrl: CREATOR_EDITING_PATH,
+      linkUrl: creatorEditRequestLink(row?.scheduledPostId),
       dedupeKey: `edit-request-cancelled:${editRequestId}`,
       skipEmail: true,
     });
