@@ -1,0 +1,144 @@
+/**
+ * `GET /api/credits/packs` — what this runtime can actually SELL.
+ *
+ * ═══ WHY THIS ROUTE EXISTS AT ALL ═════════════════════════════════════════
+ * `sellablePacks()` shipped with the pack table and had ZERO production
+ * callers for its whole life — reachable only from its own unit test. That was
+ * structural: sellability is `Boolean(process.env[pack.priceEnvVar])`, and
+ * /credits is a client component, so the page could not ask and rendered all
+ * declared packs unconditionally. Three of four Buy buttons led to a pack the
+ * runtime has no Stripe price for.
+ *
+ * So the contracts under test are the two that make the page honest:
+ *   1. a pack with no configured price is NEVER offered;
+ *   2. the wire carries no `priceEnvVar` — not its value, and not its NAME.
+ */
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import type { Plan } from "@prisma/client";
+
+const session = vi.hoisted(() => ({
+  plan: "PRO" as Plan | null,
+  error: null as unknown,
+}));
+vi.mock("@/lib/editor/creator-session", () => ({
+  requireCreatorWithPlan: vi.fn(async () => ({
+    userId: "u1",
+    plan: session.plan,
+    error: session.error,
+  })),
+}));
+
+import { GET } from "../packs/route";
+import { CREDIT_PACKS } from "@/lib/credits/packs";
+
+const ALL_ENV_VARS = CREDIT_PACKS.map((p) => p.priceEnvVar);
+const PREV: Record<string, string | undefined> = {};
+
+beforeEach(() => {
+  session.plan = "PRO";
+  session.error = null;
+  for (const v of ALL_ENV_VARS) {
+    PREV[v] ??= process.env[v];
+    delete process.env[v];
+  }
+});
+
+async function call() {
+  const res = await GET();
+  return { status: res.status, body: await res.json() };
+}
+
+describe("only what can actually be charged for", () => {
+  it("offers NOTHING when no Stripe price is configured", async () => {
+    const { status, body } = await call();
+    expect(status).toBe(200);
+    expect(body.packs).toEqual([]);
+    // An empty list is a REAL answer, not an error — the page renders an honest
+    // panel for it rather than a Buy button that 503s.
+    expect(body.purchasable).toBe(true);
+  });
+
+  it("offers exactly the packs whose price id is set", async () => {
+    process.env.STRIPE_CREDIT_TOPUP_PRICE_ID = "price_starter";
+    const { body } = await call();
+    expect(body.packs.map((p: { id: string }) => p.id)).toEqual(["starter"]);
+  });
+
+  it("counts a BLANK price id as unconfigured — never hands Stripe an empty price", async () => {
+    process.env.STRIPE_CREDIT_TOPUP_PRICE_ID = "   ";
+    const { body } = await call();
+    expect(body.packs).toEqual([]);
+  });
+
+  it("returns every pack once all four are configured, smallest first", async () => {
+    // Derived from the table so a pack added tomorrow is covered here.
+    for (const p of CREDIT_PACKS) process.env[p.priceEnvVar] = `price_${p.id}`;
+    const { body } = await call();
+    expect(body.packs.map((p: { id: string }) => p.id)).toEqual(
+      CREDIT_PACKS.map((p) => p.id),
+    );
+    const sizes = body.packs.map((p: { credits: number }) => p.credits);
+    expect([...sizes].sort((a: number, b: number) => a - b)).toEqual(sizes);
+  });
+});
+
+describe("the wire carries no server config", () => {
+  it("⛔ never ships priceEnvVar — not its value, and not its NAME", async () => {
+    for (const p of CREDIT_PACKS) process.env[p.priceEnvVar] = `price_secret_${p.id}`;
+    const { body } = await call();
+
+    // Not vacuous — there IS something to leak.
+    expect(body.packs.length).toBe(CREDIT_PACKS.length);
+
+    const wire = JSON.stringify(body);
+    for (const p of CREDIT_PACKS) {
+      // The value would be an outright leak of a Stripe price id…
+      expect(wire).not.toContain(`price_secret_${p.id}`);
+      // …and the NAME tells an attacker exactly which config gap to probe for.
+      expect(wire).not.toContain(p.priceEnvVar);
+    }
+    for (const pack of body.packs) {
+      expect(Object.keys(pack).sort()).toEqual(["blurb", "credits", "id", "name"]);
+    }
+  });
+});
+
+describe("OWNER SPEC Q8 — a non-metered plan is told, not sold", () => {
+  it.each(["LITE", "FREE"] as const)("%s gets purchasable:false and NO packs", async (plan) => {
+    for (const p of CREDIT_PACKS) process.env[p.priceEnvVar] = `price_${p.id}`;
+    session.plan = plan;
+
+    const { body } = await call();
+
+    expect(body.purchasable).toBe(false);
+    // Not merely hidden by the client — never SENT, so no render path can
+    // surface it. `POST /api/credits/topup` 403s these plans anyway; offering
+    // them a pack list would be buttons that exist to fail.
+    expect(body.packs).toEqual([]);
+  });
+
+  it("sends a non-metered plan NO NUMBER of any kind, not even a pack size", async () => {
+    for (const p of CREDIT_PACKS) process.env[p.priceEnvVar] = `price_${p.id}`;
+    session.plan = "LITE";
+    const { body } = await call();
+    expect(JSON.stringify(body)).not.toMatch(/\d/);
+  });
+
+  it("PROVES THAT IS NOT VACUOUS: the same config DOES send packs to PRO", async () => {
+    for (const p of CREDIT_PACKS) process.env[p.priceEnvVar] = `price_${p.id}`;
+    session.plan = "PRO";
+    const { body } = await call();
+    expect(body.packs.length).toBe(CREDIT_PACKS.length);
+  });
+});
+
+describe("auth", () => {
+  it("passes the session helper's own error response straight through", async () => {
+    session.plan = null;
+    session.error = new Response(JSON.stringify({ error: "Unauthorized" }), {
+      status: 401,
+    });
+    const res = await GET();
+    expect(res.status).toBe(401);
+  });
+});

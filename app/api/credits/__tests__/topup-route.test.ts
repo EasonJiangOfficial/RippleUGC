@@ -59,6 +59,7 @@ vi.mock("@/lib/alerts/record", () => ({
 }));
 
 import { POST } from "../topup/route";
+import { CREDIT_PACKS } from "@/lib/credits/packs";
 import { CREDIT_TOPUP_KIND, CREDIT_TOPUP_PACK_CREDITS } from "@/lib/stripe/credit-topup";
 
 const PREV_PRICE = process.env.STRIPE_CREDIT_TOPUP_PRICE_ID;
@@ -200,5 +201,137 @@ describe("the happy path", () => {
     expect(status).toBe(502);
     expect(body.error).toMatch(/try again/i);
     expect(mockRecordAlert).toHaveBeenCalled();
+  });
+});
+
+/**
+ * ═══ THE BUY-STUDIO-GET-STARTER BUG (fixed 2026-08-08) ════════════════════
+ *
+ * `resolvePack` returned `null` for BOTH "no such pack" and "that pack has no
+ * Stripe price configured here", and the caller wrote:
+ *
+ *     const packCredits = picked?.credits ?? CREDIT_TOPUP_PACK_CREDITS;
+ *     const packPriceId = picked?.priceId ?? priceId;
+ *
+ * So pressing **Buy Studio** (750 credits) in a runtime where
+ * `STRIPE_CREDIT_PACK_STUDIO_PRICE_ID` was unset charged the **Starter** price
+ * and stamped `credits: 100` into the metadata the webhook credits. Both halves
+ * were consistent with each other — the customer was charged $100 and credited
+ * 100 — so no reconciliation check would ever have flagged it. What they were
+ * not consistent with is WHAT THE CREATOR PRESSED.
+ *
+ * The route's own docblock asserted the opposite ("an unconfigured pack 503s …
+ * rather than charging for one pack and crediting another"), which is the worst
+ * kind of split: the comment was right, the code was wrong, and a reader
+ * checking the comment would stop looking.
+ *
+ * These tests exist because the bug is INVISIBLE to every other assertion in
+ * this file — the happy path sends no `pack` at all and is unaffected.
+ */
+describe("a named pack is fulfilled EXACTLY, or not at all", () => {
+  const PACK_ENV = {
+    refill: "STRIPE_CREDIT_PACK_REFILL_PRICE_ID",
+    creator: "STRIPE_CREDIT_PACK_CREATOR_PRICE_ID",
+    studio: "STRIPE_CREDIT_PACK_STUDIO_PRICE_ID",
+  } as const;
+
+  beforeEach(() => {
+    for (const v of Object.values(PACK_ENV)) delete process.env[v];
+  });
+
+  it.each(Object.keys(PACK_ENV) as (keyof typeof PACK_ENV)[])(
+    "⛔ %s with no Stripe price 503s — it NEVER falls back to the Starter",
+    async (packId) => {
+      // The default IS configured (beforeEach sets it), which is precisely the
+      // condition under which the old code silently substituted it.
+      expect(process.env.STRIPE_CREDIT_TOPUP_PRICE_ID).toBe("price_topup");
+
+      const { status } = await call({ pack: packId });
+
+      expect(status).toBe(503);
+      expect(mockSessionsCreate).not.toHaveBeenCalled();
+      expect(mockRecordAlert).toHaveBeenCalledTimes(1);
+      expect(mockRecordAlert.mock.calls[0][0]).toMatchObject({ severity: "CRITICAL" });
+    },
+  );
+
+  it("charges the pack's OWN price and credits the pack's OWN size", async () => {
+    process.env[PACK_ENV.studio] = "price_studio";
+
+    const { status, body } = await call({ pack: "studio" });
+
+    expect(status).toBe(200);
+    const params = mockSessionsCreate.mock.calls[0][0] as Record<string, unknown>;
+    // Both halves derived from the SAME table entry — that is the invariant.
+    const studio = CREDIT_PACKS.find((p) => p.id === "studio")!;
+    expect(params.line_items).toEqual([{ price: "price_studio", quantity: 1 }]);
+    expect(params.metadata).toMatchObject({ credits: String(studio.credits) });
+    expect(body.credits).toBe(studio.credits);
+    // Not vacuous, and the heart of the bug: it is NOT the default pack.
+    expect(studio.credits).not.toBe(CREDIT_TOPUP_PACK_CREDITS);
+  });
+
+  it("every declared pack charges its own price when configured", async () => {
+    // Derived from the TABLE, not a list typed here, so a pack added tomorrow
+    // is covered without touching this test.
+    for (const pack of CREDIT_PACKS) {
+      mockSessionsCreate.mockClear();
+      process.env[pack.priceEnvVar] = `price_${pack.id}`;
+
+      const { status, body } = await call({ pack: pack.id });
+
+      expect(status).toBe(200);
+      const params = mockSessionsCreate.mock.calls[0][0] as Record<string, unknown>;
+      expect(params.line_items).toEqual([
+        { price: `price_${pack.id}`, quantity: 1 },
+      ]);
+      expect((params.metadata as Record<string, string>).credits).toBe(
+        String(pack.credits),
+      );
+      expect(body.credits).toBe(pack.credits);
+
+      if (pack.priceEnvVar !== "STRIPE_CREDIT_TOPUP_PRICE_ID") {
+        delete process.env[pack.priceEnvVar];
+      }
+    }
+  });
+
+  it("an unknown pack token 400s and never charges anything", async () => {
+    // A client bug, not an operator gap — distinguishable from the 503 in the
+    // logs, and no CRITICAL alert for something no operator can fix.
+    const { status } = await call({ pack: "platinum-deluxe" });
+    expect(status).toBe(400);
+    expect(mockSessionsCreate).not.toHaveBeenCalled();
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+
+  it("a pack the runtime CAN sell is unaffected by an unconfigured default", async () => {
+    // The old ordering checked the default price FIRST and 503'd on it, so a
+    // runtime that had configured only `studio` could sell nothing at all.
+    delete process.env.STRIPE_CREDIT_TOPUP_PRICE_ID;
+    process.env[PACK_ENV.studio] = "price_studio";
+
+    const { status } = await call({ pack: "studio" });
+
+    expect(status).toBe(200);
+    process.env.STRIPE_CREDIT_TOPUP_PRICE_ID = "price_topup";
+  });
+
+  it("an OLDER client that sends no pack still gets the default, unchanged", async () => {
+    // The back-compat half. A browser tab holding a pre-/credits bundle POSTs
+    // `{ from }` with no `pack`, and must keep working exactly as before.
+    const { status, body } = await call({ from: "create" });
+    expect(status).toBe(200);
+    expect(body.credits).toBe(CREDIT_TOPUP_PACK_CREDITS);
+    const params = mockSessionsCreate.mock.calls[0][0] as Record<string, unknown>;
+    expect(params.line_items).toEqual([{ price: "price_topup", quantity: 1 }]);
+  });
+
+  it("an explicit null pack is treated as absent, not as unknown", async () => {
+    // `JSON.stringify({ pack: undefined })` drops the key, but a hand-rolled
+    // client can send `null`. Both mean "no choice made".
+    const { status, body } = await call({ pack: null });
+    expect(status).toBe(200);
+    expect(body.credits).toBe(CREDIT_TOPUP_PACK_CREDITS);
   });
 });

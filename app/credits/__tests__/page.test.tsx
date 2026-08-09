@@ -1,0 +1,367 @@
+// @vitest-environment jsdom
+/**
+ * `/credits` — the page every credit refusal state now leads to.
+ *
+ * ═══ WHY THIS FILE EXISTS ══════════════════════════════════════════════════
+ * The page shipped with NO tests at all, which is a bad place for a gap: it is
+ * the only surface in the product that takes money for credits, and it is the
+ * destination of the sidebar's "Get more credits" and of every INSUFFICIENT_
+ * CREDITS block. The three properties pinned here are the three that were
+ * actually broken or absent when it was reviewed on 2026-08-08:
+ *
+ *   1. IT SHOWED PACKS IT COULD NOT SELL. `sellablePacks()` reads process.env
+ *      and this is a client component, so the page rendered all declared packs
+ *      unconditionally — three of four Buy buttons led to a pack with no Stripe
+ *      price. It now asks `GET /api/credits/packs`.
+ *   2. IT QUOTED THE WRONG PRICE IN PROSE. "1 credit is one post plus its
+ *      warmup" was a literal, and the v2 rate table prices `PREMIUM_POST` at 2.
+ *      A page that sells credits was understating the price of the thing
+ *      credits buy by half, and nothing could fail — a string does not
+ *      participate in arithmetic. Every figure is read from `priceCredits` now.
+ *   3. IT NEVER SHOWED THE BALANCE. It fetched one and used it for a single
+ *      boolean. Buying blind is how people buy the wrong size.
+ *
+ * The Q8 assertions query RENDERED TEXT rather than a branch, the same
+ * discipline as CreditBalanceCard's: "the component took the other branch" and
+ * "no credit figure is on screen" are different claims, and only the second is
+ * the requirement.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, waitFor, cleanup, fireEvent } from "@testing-library/react";
+
+const toast = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+  warning: vi.fn(),
+  info: vi.fn(),
+}));
+vi.mock("@/lib/toast-context", () => ({ useToast: () => toast }));
+
+const nav = vi.hoisted(() => ({ search: "" }));
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(nav.search),
+}));
+
+import CreditsPage from "@/app/credits/page";
+import { priceCredits } from "@/lib/credits/rates";
+import { CREDIT_PACKS } from "@/lib/credits/packs";
+import type { CreditBalanceView } from "@/components/credits/use-credit-balance";
+
+const METERED: CreditBalanceView = {
+  metered: true,
+  plan: "PRO",
+  balanceCredits: 38,
+  monthlyAllotmentCredits: 90,
+  postCostCredits: priceCredits("PREMIUM_POST"),
+  editCostCredits: priceCredits("EDIT"),
+  accountStatus: "ACTIVE",
+  currentCycleKey: "2026-08",
+  lowBalance: false,
+};
+
+const SELLABLE = CREDIT_PACKS.map(({ priceEnvVar: _e, ...rest }) => rest);
+
+const originalLocation = window.location;
+
+/**
+ * One fetch stub for the page's TWO endpoints, routed by URL. Routing by URL
+ * rather than by call order matters: the balance hook and the packs effect race
+ * on mount, and an order-keyed stub would make these tests fail on a scheduling
+ * change rather than on a behaviour change.
+ */
+function stubFetch(opts: {
+  balance?: CreditBalanceView | null;
+  packs?: unknown;
+  packsOk?: boolean;
+  topup?: unknown;
+  topupOk?: boolean;
+}) {
+  const mock = vi.fn(async (url: string, _init?: RequestInit) => {
+    if (url.startsWith("/api/credits/balance")) {
+      if (!opts.balance) return { ok: false, json: async () => ({}) };
+      return { ok: true, json: async () => opts.balance };
+    }
+    if (url.startsWith("/api/credits/packs")) {
+      return {
+        ok: opts.packsOk ?? true,
+        json: async () => opts.packs ?? { purchasable: true, packs: SELLABLE },
+      };
+    }
+    if (url.startsWith("/api/credits/topup")) {
+      return {
+        ok: opts.topupOk ?? true,
+        json: async () => opts.topup ?? { url: "https://checkout.stripe.test/cs_1" },
+      };
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  });
+  vi.stubGlobal("fetch", mock);
+  return mock;
+}
+
+beforeEach(() => {
+  nav.search = "";
+  toast.error.mockClear();
+  Object.defineProperty(window, "location", {
+    configurable: true,
+    writable: true,
+    value: { href: "https://app.test/credits" },
+  });
+});
+
+afterEach(() => {
+  Object.defineProperty(window, "location", {
+    configurable: true,
+    writable: true,
+    value: originalLocation,
+  });
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("it offers only what this runtime can charge for", () => {
+  it("renders exactly the packs the server said are sellable", async () => {
+    stubFetch({
+      balance: METERED,
+      packs: { purchasable: true, packs: SELLABLE.filter((p) => p.id === "starter") },
+    });
+
+    render(<CreditsPage />);
+
+    await waitFor(() => expect(screen.getByTestId("credit-pack-starter")).toBeTruthy());
+    // Not vacuous: the other three ARE declared in the table and would have
+    // rendered under the old unconditional map.
+    for (const id of ["refill", "creator", "studio"]) {
+      expect(screen.queryByTestId(`credit-pack-${id}`)).toBeNull();
+    }
+    expect(CREDIT_PACKS.length).toBeGreaterThan(1);
+  });
+
+  it("says so honestly when NOTHING is sellable, instead of a button that 503s", async () => {
+    stubFetch({ balance: METERED, packs: { purchasable: true, packs: [] } });
+
+    render(<CreditsPage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("credit-packs-unavailable")).toBeTruthy(),
+    );
+    expect(screen.getByTestId("credit-packs-unavailable").textContent).toMatch(
+      /contact support/i,
+    );
+  });
+
+  it("distinguishes 'your plan cannot buy' from 'nothing is configured'", async () => {
+    stubFetch({
+      balance: { metered: false, plan: "LITE" },
+      packs: { purchasable: false, packs: [] },
+    });
+
+    render(<CreditsPage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("credit-packs-unavailable")).toBeTruthy(),
+    );
+    expect(screen.getByTestId("credit-packs-unavailable").textContent).toMatch(
+      /nothing here to buy on yours/i,
+    );
+  });
+
+  it("FAILS QUIET on a broken lookup — it never invents a pack it wasn't told about", async () => {
+    stubFetch({ balance: METERED, packsOk: false });
+
+    render(<CreditsPage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("credit-packs-unavailable")).toBeTruthy(),
+    );
+    for (const p of CREDIT_PACKS) {
+      expect(screen.queryByTestId(`credit-pack-${p.id}`)).toBeNull();
+    }
+  });
+});
+
+describe("every price on the page is READ from the rate table", () => {
+  it("quotes the premium post and the edit at their table prices", async () => {
+    stubFetch({ balance: METERED });
+    const { container } = render(<CreditsPage />);
+    await waitFor(() => expect(screen.getByTestId("credit-pack-starter")).toBeTruthy());
+
+    const text = container.textContent ?? "";
+    // Derived, never literals — the point of the whole exercise.
+    expect(text).toContain(`costs ${priceCredits("PREMIUM_POST")} credits`);
+    expect(text).toContain(`costs ${priceCredits("EDIT")} credits`);
+  });
+
+  it("⛔ never claims a premium post costs ONE credit — the old prose literal", async () => {
+    // The exact regression: the header said "1 credit is one post plus its
+    // warmup" while the ledger charged 2. Guarded by SHAPE, so it also catches
+    // the copy being retyped rather than only being reverted.
+    stubFetch({ balance: METERED });
+    const { container } = render(<CreditsPage />);
+    await waitFor(() => expect(screen.getByTestId("credit-pack-starter")).toBeTruthy());
+
+    expect(container.textContent ?? "").not.toMatch(/1 credit is one post/i);
+    expect(priceCredits("PREMIUM_POST")).not.toBe(1);
+  });
+});
+
+describe("balance visibility", () => {
+  it("shows the creator what they have before asking them to buy", async () => {
+    stubFetch({ balance: METERED });
+    render(<CreditsPage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("credits-page-balance-amount").textContent).toBe(
+        "38 credits",
+      ),
+    );
+  });
+
+  it("turns the balance into an ACTION count, not just a number", async () => {
+    stubFetch({ balance: METERED });
+    render(<CreditsPage />);
+
+    await waitFor(() => expect(screen.getByTestId("credits-page-balance")).toBeTruthy());
+    // 38 / 2 = 19 more premium posts; 38 / (2+4) = 6 posted-and-edited videos.
+    const text = screen.getByTestId("credits-page-balance").textContent ?? "";
+    expect(text).toContain(
+      String(Math.floor(METERED.balanceCredits / METERED.postCostCredits)),
+    );
+    expect(text).toContain(
+      String(
+        Math.floor(
+          METERED.balanceCredits / (METERED.postCostCredits + METERED.editCostCredits),
+        ),
+      ),
+    );
+  });
+
+  it("says plainly when the balance cannot buy another post", async () => {
+    stubFetch({ balance: { ...METERED, balanceCredits: 1, lowBalance: true } });
+    render(<CreditsPage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("credits-page-balance").textContent).toMatch(
+        /not enough for another premium post/i,
+      ),
+    );
+  });
+
+  it("OWNER SPEC Q8 — a non-metered creator is shown NO balance block", async () => {
+    stubFetch({
+      balance: { metered: false, plan: "LITE" },
+      packs: { purchasable: false, packs: [] },
+    });
+    render(<CreditsPage />);
+
+    await waitFor(() => expect(screen.getByTestId("credits-page-not-metered")).toBeTruthy());
+    expect(screen.queryByTestId("credits-page-balance")).toBeNull();
+  });
+
+  it("ADMIN keeps its 'never charged' note and is shown no balance figure", async () => {
+    stubFetch({ balance: { metered: false, unlimited: true, plan: "ADMIN" } });
+    render(<CreditsPage />);
+
+    await waitFor(() => expect(screen.getByTestId("credit-pack-starter")).toBeTruthy());
+    expect(screen.queryByTestId("credits-page-balance")).toBeNull();
+    expect(screen.queryByTestId("credits-page-not-metered")).toBeNull();
+  });
+});
+
+describe("buying", () => {
+  it("sends the pack TOKEN and lets the server resolve the price", async () => {
+    // The security property: a browser that could name a price — or an amount —
+    // could mint credits at a price of its choosing.
+    const mock = stubFetch({ balance: METERED });
+    render(<CreditsPage />);
+    await waitFor(() => expect(screen.getByTestId("credit-pack-buy-studio")).toBeTruthy());
+
+    fireEvent.click(screen.getByTestId("credit-pack-buy-studio"));
+
+    await waitFor(() => expect(window.location.href).toBe("https://checkout.stripe.test/cs_1"));
+    const call = mock.mock.calls.find((c) => String(c[0]).startsWith("/api/credits/topup"))!;
+    const body = JSON.parse((call[1] as { body: string }).body) as Record<string, unknown>;
+    expect(body.pack).toBe("studio");
+    expect(Object.keys(body).sort()).toEqual(["from", "pack"]);
+  });
+
+  it("carries the origin token through so a blocked creator is returned where they were", async () => {
+    nav.search = "?from=editing";
+    const mock = stubFetch({ balance: METERED });
+    render(<CreditsPage />);
+    await waitFor(() => expect(screen.getByTestId("credit-pack-buy-refill")).toBeTruthy());
+
+    fireEvent.click(screen.getByTestId("credit-pack-buy-refill"));
+
+    await waitFor(() =>
+      expect(mock.mock.calls.some((c) => String(c[0]).startsWith("/api/credits/topup"))).toBe(
+        true,
+      ),
+    );
+    const call = mock.mock.calls.find((c) => String(c[0]).startsWith("/api/credits/topup"))!;
+    expect(JSON.parse((call[1] as { body: string }).body).from).toBe("editing");
+  });
+
+  it("⛔ never forwards an arbitrary origin — the server's map is closed, and so is this", async () => {
+    nav.search = "?from=https://evil.test/steal";
+    const mock = stubFetch({ balance: METERED });
+    render(<CreditsPage />);
+    await waitFor(() => expect(screen.getByTestId("credit-pack-buy-refill")).toBeTruthy());
+
+    fireEvent.click(screen.getByTestId("credit-pack-buy-refill"));
+
+    await waitFor(() =>
+      expect(mock.mock.calls.some((c) => String(c[0]).startsWith("/api/credits/topup"))).toBe(
+        true,
+      ),
+    );
+    const call = mock.mock.calls.find((c) => String(c[0]).startsWith("/api/credits/topup"))!;
+    expect(JSON.parse((call[1] as { body: string }).body).from).toBe("create");
+  });
+
+  it("surfaces the server's refusal instead of silently doing nothing", async () => {
+    stubFetch({
+      balance: METERED,
+      topupOk: false,
+      topup: { error: "Credit top-ups aren't available yet. Please contact support." },
+    });
+    render(<CreditsPage />);
+    await waitFor(() => expect(screen.getByTestId("credit-pack-buy-starter")).toBeTruthy());
+
+    fireEvent.click(screen.getByTestId("credit-pack-buy-starter"));
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "Credit top-ups aren't available yet. Please contact support.",
+      ),
+    );
+    expect(window.location.href).toBe("https://app.test/credits");
+  });
+});
+
+describe("sizing", () => {
+  it("recommends from the SELLABLE packs, never from a pack it cannot charge for", async () => {
+    // Only Studio is sellable, and the default estimate (8 videos / 4 edited =
+    // 32 credits) would pick a smaller pack from the full table.
+    stubFetch({
+      balance: METERED,
+      packs: { purchasable: true, packs: SELLABLE.filter((p) => p.id === "studio") },
+    });
+
+    render(<CreditsPage />);
+
+    await waitFor(() => expect(screen.getByTestId("credit-pack-studio")).toBeTruthy());
+    expect(screen.getByText(/covers your month/i)).toBeTruthy();
+  });
+
+  it("quotes the month through the same table the ledger charges from", async () => {
+    stubFetch({ balance: METERED });
+    render(<CreditsPage />);
+    await waitFor(() => expect(screen.getByTestId("credits-estimate")).toBeTruthy());
+    // Page defaults: 8 videos, 4 edited.
+    const expected = 8 * priceCredits("PREMIUM_POST") + 4 * priceCredits("EDIT");
+    expect(screen.getByTestId("credits-estimate").textContent).toBe(
+      `${expected} credits / month`,
+    );
+  });
+});

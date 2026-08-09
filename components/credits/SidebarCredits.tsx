@@ -11,12 +11,33 @@
  * balance, how much of the month's allotment is left, and where to buy more.
  *
  * ═══ THE THREE STATES ══════════════════════════════════════════════════════
- *  • metered (PRO/MAX)  → balance + meter + "Get more credits".
- *  • unlimited (ADMIN)  → the word "Unlimited", NO number and NO top-up. The
- *    API deliberately sends no numeric field for this case and none is
- *    synthesised here: there is nothing to buy and nothing to plot.
+ *  • metered (PRO/MAX)  → balance + meter + what the next actions cost +
+ *    "Get more credits".
+ *  • unlimited (ADMIN)  → the word "Unlimited" and NO NUMBER — the API
+ *    deliberately sends no numeric field for this case and none is synthesised
+ *    here. It DOES carry the "Get more credits" link; see the note below.
  *  • not metered (LITE/FREE) → NOTHING. Owner spec Q8: a creator outside the
  *    credit system must never be shown a credit figure, not even a zero.
+ *
+ * ⚠️ THE ADMIN BRANCH SHOWS THE LINK, AND THIS DOCBLOCK USED TO DENY IT.
+ * It read "NO number and NO top-up" long after the owner had reversed the
+ * second half: *"there should be a buy credits button that goes to a page where
+ * I can buy credits"* — an admin runs the marketplace and still buys packs for
+ * accounts that are charged, even though their own posting never is. The code
+ * has offered the link since then and
+ * `__tests__/SidebarCredits.test.tsx` has pinned it; only the prose was stale,
+ * which is the worst way for the two to disagree. The part that did NOT change,
+ * and is still the load-bearing rule, is that no figure is invented for ADMIN:
+ * the link goes to a PAGE, never to a checkout for a pack this account cannot
+ * spend, and there is deliberately no `balanceCredits: Infinity`.
+ *
+ * ═══ WHAT THE NEXT ACTIONS COST, NOT JUST WHAT IS LEFT ═════════════════════
+ * A balance is only actionable next to a price. "38 credits" answers nothing on
+ * its own; "38 credits · post 2 · edit 4" says how many more posts there are.
+ * Both figures are already on the wire (`postCostCredits` / `editCostCredits`,
+ * server-resolved from the versioned rate table) and were being dropped on the
+ * floor here — so this reads them rather than restating 2 and 4, which would go
+ * stale the moment a rate version is appended.
  *
  * ═══ WHY A FAILED FETCH RENDERS NOTHING (AND THE CARD OFFERS RETRY) ════════
  * The card is the surface a creator went looking at; an error with a Retry is
@@ -145,6 +166,21 @@ export function SidebarCredits({
     ? `${credits(balance.balanceCredits)} of ${allotment} this month`
     : credits(balance.balanceCredits);
 
+  /**
+   * What the next two actions cost. Read from the wire, never restated: these
+   * are `priceCredits("PREMIUM_POST")` and `priceCredits("EDIT")` resolved
+   * server-side from the versioned table the ledger charges against, so
+   * appending a rate version moves this line with it.
+   *
+   * The screen-reader string spells the nouns out; the visible one is a compact
+   * `Post 2 · Edit 4`, because this is a 240px rail and a sentence would wrap
+   * to three lines under a meter.
+   */
+  const costs = `Post ${balance.postCostCredits} · Edit ${balance.editCostCredits}`;
+  const costsSpoken = `A premium post costs ${credits(
+    balance.postCostCredits,
+  )}, an edit costs ${credits(balance.editCostCredits)}`;
+
   if (collapsed) {
     // Sane degrade, not a clipped bar: the figure survives, the meter and the
     // button do not fit a 64px rail and are dropped rather than squeezed.
@@ -152,7 +188,7 @@ export function SidebarCredits({
       <div
         className={cn(FRAME, "flex flex-col items-center gap-1 px-2 py-2.5")}
         data-testid="sidebar-credits"
-        title={readout}
+        title={`${readout} — ${costs}`}
       >
         <Coins
           className="h-4 w-4 shrink-0"
@@ -165,7 +201,9 @@ export function SidebarCredits({
         >
           {balance.balanceCredits}
         </span>
-        <span className="sr-only">{readout}</span>
+        <span className="sr-only">
+          {readout}. {costsSpoken}.
+        </span>
       </div>
     );
   }
@@ -215,6 +253,17 @@ export function SidebarCredits({
           />
         </div>
       )}
+
+      {/* WHAT THE NEXT ACTIONS COST — rendered even when FROZEN. A frozen
+          account still needs to know the prices it will face when the hold
+          lifts, and this is a price list, not an offer to sell. */}
+      <p
+        className="mt-2 font-mono text-[11px] leading-none nums text-themed-dim"
+        data-testid="sidebar-credits-costs"
+      >
+        <span aria-hidden="true">{costs}</span>
+        <span className="sr-only">{costsSpoken}</span>
+      </p>
 
       {frozen ? (
         <p className="mt-2 text-body-sm text-themed-muted">

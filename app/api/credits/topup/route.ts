@@ -19,6 +19,13 @@
  * exactly one pack. Unset ⇒ 503 + a CRITICAL alert, exactly like
  * `/api/stripe/checkout` does for a missing plan price. It is never a silent
  * no-op and never an empty price handed to Stripe.
+ *
+ * ═══ AND FAIL CLOSED PER *PACK*, NOT JUST ON THE DEFAULT ══════════════════
+ * The same rule applies to every named pack. It did not, until 2026-08-08: a
+ * `pack` token whose price env var was unset resolved to `null` and then fell
+ * through `?? CREDIT_TOPUP_PACK_CREDITS` / `?? priceId` to the DEFAULT pack, so
+ * pressing **Buy Studio** in a runtime that has no Studio price charged the
+ * Starter price and credited 100 instead of 750. See `resolvePack`.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { recordAlert } from "@/lib/alerts/record";
@@ -80,18 +87,40 @@ function returnPath(raw: unknown): string {
  * mint credits at a price of their choosing. Both halves (what Stripe charges,
  * what the webhook credits) are resolved here, together, from the same entry.
  *
- * A pack whose env var is unset is NOT sellable and falls through to null, so
- * an unconfigured pack 503s exactly like an unconfigured default rather than
- * charging for one pack and crediting another.
+ * ═══ THREE OUTCOMES, NOT TWO — AND THE THIRD ONE WAS A BUG ════════════════
+ * This used to return `null` for BOTH "no such pack" and "that pack has no
+ * Stripe price in this runtime", and the caller wrote
+ * `picked?.credits ?? CREDIT_TOPUP_PACK_CREDITS` /
+ * `picked?.priceId ?? priceId`. So a creator who pressed **Buy Studio** (750
+ * credits) in a runtime with `STRIPE_CREDIT_PACK_STUDIO_PRICE_ID` unset was
+ * charged the **Starter** price and credited **100**. The docblock above this
+ * function asserted the opposite ("an unconfigured pack 503s … rather than
+ * charging for one pack and crediting another") — the comment was right and the
+ * code was wrong, which is the worst possible split.
+ *
+ * The fix is to make the three cases DISTINGUISHABLE at the call site:
+ *   • `ABSENT`       — no `pack` key at all. A pre-/credits client bundle; the
+ *                      single default pack is the correct answer and always was.
+ *   • `UNKNOWN`      — a token that names no pack. A client bug or a hand-rolled
+ *                      request: 400, and never a charge.
+ *   • `UNCONFIGURED` — a real pack with no price id here: 503 + alert, exactly
+ *                      like the unconfigured default. It is an operator gap.
  */
-function resolvePack(
-  raw: unknown,
-): { credits: number; priceId: string } | null {
+type PackResolution =
+  | { kind: "ABSENT" }
+  | { kind: "UNKNOWN" }
+  | { kind: "UNCONFIGURED"; packId: string; envVar: string }
+  | { kind: "RESOLVED"; packId: string; credits: number; priceId: string };
+
+function resolvePack(raw: unknown): PackResolution {
+  if (raw === undefined || raw === null) return { kind: "ABSENT" };
   const pack = CREDIT_PACKS.find((p) => p.id === raw);
-  if (!pack) return null;
+  if (!pack) return { kind: "UNKNOWN" };
   const priceId = process.env[pack.priceEnvVar]?.trim();
-  if (!priceId) return null;
-  return { credits: pack.credits, priceId };
+  if (!priceId) {
+    return { kind: "UNCONFIGURED", packId: pack.id, envVar: pack.priceEnvVar };
+  }
+  return { kind: "RESOLVED", packId: pack.id, credits: pack.credits, priceId };
 }
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
@@ -109,15 +138,41 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     );
   }
 
-  const priceId = creditTopupPriceId();
-  if (!priceId) {
+  const body = (await req.json().catch(() => null)) as
+    | { from?: unknown; pack?: unknown }
+    | null;
+  const back = returnPath(body?.from);
+
+  // A named pack from /credits overrides the single default pack. See
+  // `resolvePack` — the three non-happy cases are deliberately NOT collapsed
+  // into "fall back to the default", because that fallback charged one pack's
+  // price and credited another pack's credits.
+  const picked = resolvePack(body?.pack);
+
+  if (picked.kind === "UNKNOWN") {
+    // A client bug, not an operator gap: no alert, no charge, and a 400 rather
+    // than a 503 so the two are distinguishable in the logs.
+    return NextResponse.json({ error: "That credit pack doesn't exist." }, { status: 400 });
+  }
+
+  // The DEFAULT price is only required when no pack was named. A runtime that
+  // has configured `studio` but not the default must still be able to sell
+  // `studio`; requiring the default first would 503 a purchase it can fulfil.
+  const defaultPriceId = picked.kind === "ABSENT" ? creditTopupPriceId() : null;
+
+  if (picked.kind === "UNCONFIGURED" || (picked.kind === "ABSENT" && !defaultPriceId)) {
+    const envVar =
+      picked.kind === "UNCONFIGURED" ? picked.envVar : "STRIPE_CREDIT_TOPUP_PRICE_ID";
     await recordAlert({
       severity: "CRITICAL",
       source: ALERT_SOURCES.API_CREDITS_TOPUP,
       code: ALERT_CODES.STRIPE_CHECKOUT_PRICE_NOT_CONFIGURED,
-      message:
-        "STRIPE_CREDIT_TOPUP_PRICE_ID is not set — credit top-ups cannot be sold in this runtime",
-      context: { packCredits: CREDIT_TOPUP_PACK_CREDITS },
+      message: `${envVar} is not set — that credit pack cannot be sold in this runtime`,
+      context: {
+        packId: picked.kind === "UNCONFIGURED" ? picked.packId : "starter",
+        packCredits: CREDIT_TOPUP_PACK_CREDITS,
+        envVar,
+      },
     }).catch(() => {});
     return NextResponse.json(
       { error: "Credit top-ups aren't available yet. Please contact support." },
@@ -125,17 +180,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     );
   }
 
-  const body = (await req.json().catch(() => null)) as
-    | { from?: unknown; pack?: unknown }
-    | null;
-  const back = returnPath(body?.from);
-
-  // A named pack from /credits overrides the single default pack. Unknown or
-  // unconfigured tokens fall back to the default rather than erroring, so an
-  // older client that sends no `pack` keeps working unchanged.
-  const picked = body?.pack === undefined ? null : resolvePack(body.pack);
-  const packCredits = picked?.credits ?? CREDIT_TOPUP_PACK_CREDITS;
-  const packPriceId = picked?.priceId ?? priceId;
+  // ⚠️ BOTH HALVES COME FROM THE SAME RESOLUTION. What Stripe charges
+  // (`packPriceId`) and what the webhook credits (`packCredits`) are read off
+  // one object, so they cannot be independently defaulted — which is exactly
+  // how the Buy-Studio-get-Starter bug happened.
+  const packCredits = picked.kind === "RESOLVED" ? picked.credits : CREDIT_TOPUP_PACK_CREDITS;
+  const packPriceId = picked.kind === "RESOLVED" ? picked.priceId : (defaultPriceId as string);
 
   try {
     const user = await prisma.user.findUnique({
