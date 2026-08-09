@@ -240,13 +240,37 @@ describe("reminders never reach the creator they are about", () => {
     expect(touching.length).toBeGreaterThan(0);
   });
 
-  it("*** ONLY the three org-scoped routes + the seat-cleanup helper touch the model ***", () => {
+  it("*** ONLY the three org-scoped routes, the seat-cleanup helper, and the Discord command dispatcher touch the model ***", () => {
+    // lib/discord/commands/handle.ts is the SECOND write surface (the `/remind`
+    // slash command). It is admitted here rather than exempted: it is held to
+    // the same author-scoping rule by the dedicated assertions below, and it is
+    // NOT creator-facing (the checks in this describe block apply to it too).
+    // Anything else appearing in this list is a new, unreviewed reader of a
+    // manager's private notes about named students.
     expect([...touching].sort()).toEqual([
       "app/api/org/members/[creatorId]/reminders/[reminderId]/route.ts",
       "app/api/org/members/[creatorId]/reminders/route.ts",
       "app/api/org/reminders/due/route.ts",
+      "lib/discord/commands/handle.ts",
       "lib/org/reminder-seat-cleanup.ts",
     ]);
+  });
+
+  it("*** the Discord command write is scoped to the ACTING manager, not the org ***", () => {
+    // Same rule as the routes, restated for the non-route write surface: a
+    // reminder's createdByUserId is its AUDIENCE, so writing the org id there
+    // would publish one manager's private note to every colleague's dashboard.
+    const src = code("lib/discord/commands/handle.ts");
+    const callSites = src.match(/prisma\.creatorReminder\.\w+\(/g) ?? [];
+    expect(callSites.length).toBeGreaterThan(0);
+    const scoped = (src.match(/createdByUserId:\s*actor\.userId/g) ?? []).length;
+    expect(
+      scoped,
+      `handle.ts has ${callSites.length} creatorReminder call(s) but only ${scoped} author-scope expression(s)`,
+    ).toBe(callSites.length);
+    // Never the org id, and never anything lifted off the interaction payload.
+    expect(src).not.toMatch(/createdByUserId:\s*(?:target|org)\./);
+    expect(src).not.toMatch(/createdByUserId:\s*interaction/);
   });
 
   it("no creator-facing or member-facing route reads the model", () => {

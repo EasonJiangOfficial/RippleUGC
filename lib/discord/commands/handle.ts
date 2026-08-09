@@ -1,0 +1,373 @@
+/**
+ * lib/discord/commands/handle.ts — the slash-command DISPATCHER.
+ *
+ * Called by app/api/webhooks/discord AFTER the Ed25519 signature has already
+ * been verified, for APPLICATION_COMMAND (type 2) and
+ * APPLICATION_COMMAND_AUTOCOMPLETE (type 4). Returns the interaction-response
+ * JSON; it performs no HTTP itself, so nothing here can ever call Discord.
+ *
+ * ═══ TIMING: IMMEDIATE, NOT DEFERRED — AND WHY ═════════════════════════════
+ * Discord kills an interaction that is not answered within 3 seconds. Both
+ * commands answer IMMEDIATELY with CHANNEL_MESSAGE_WITH_SOURCE rather than
+ * DEFERRED + a follow-up PATCH, for three reasons:
+ *   1. The work is 3–4 INDEXED queries (linked user → team seats → membership →
+ *      one INSERT), which is the same shape and cost as the Approve BUTTON path
+ *      already live on this very endpoint — that path calls
+ *      handleApprovalDecision synchronously and has held up in production.
+ *      Deferring commands but not buttons would be an inconsistency with no
+ *      supporting evidence.
+ *   2. Deferring means answering "thinking…" first and then PATCHing
+ *      /webhooks/{app}/{token}/messages/@original — a SECOND network call to
+ *      Discord, from a serverless function that has already returned its HTTP
+ *      response. That is a new failure mode (the user is told "thinking…"
+ *      forever if the follow-up is dropped) traded for a latency budget we are
+ *      not actually near.
+ *   3. Every failure is a REPLY. There is no path that answers nothing, so a
+ *      slow request degrades to Discord's own "the application did not respond"
+ *      rather than to a silently-lost reminder.
+ * The residual risk is a cold Lambda + a cold Prisma connection on the very
+ * first command after an idle period. If that bites, the escape hatch is
+ * exactly this function returning a type-5 deferral and moving the body into a
+ * follow-up — the handlers below are already pure enough to lift.
+ *
+ * ═══ EVERY REPLY IS EPHEMERAL ══════════════════════════════════════════════
+ * Success and failure alike. These commands carry private org data about a
+ * named person; a public confirmation would republish a manager's private note
+ * to a whole server. See ephemeralReply.
+ *
+ * ═══ UNTRUSTED FREE TEXT ═══════════════════════════════════════════════════
+ * `what:` / `text:` are validated by the SAME parsers the web routes use
+ * (parseReminderBody, parseLogBody) — length-capped, trimmed, stored as plain
+ * text, rendered through React's default escaping. Nothing is stripped or
+ * rewritten: sanitising here would mangle a legitimate "ask about <brand>
+ * deal". The echo back into Discord sets allowed_mentions.parse=[] so a name or
+ * body containing "@everyone" cannot ping a server.
+ */
+import { prisma } from "@/lib/prisma";
+import { appUrl } from "@/lib/email/app-url";
+import {
+  MAX_LIVE_REMINDERS_PER_CREATOR,
+  parseReminderBody,
+} from "@/lib/org/creator-reminders";
+import { parseLogBody, parseEntryDate } from "@/lib/org/progress-log";
+import {
+  CREATOR_OPTION,
+  NOTE_COMMAND_NAME,
+  REMIND_COMMAND_NAME,
+  TEXT_OPTION,
+  WHAT_OPTION,
+  WHEN_OPTION,
+} from "./definitions";
+import {
+  autocompleteReply,
+  commandActorId,
+  commandName,
+  ephemeralReply,
+  focusedOption,
+  stringOption,
+  AUTOCOMPLETE_MAX_CHOICES,
+  type AutocompleteChoice,
+  type CommandInteraction,
+  type InteractionResponse,
+} from "./interaction";
+import { parseWhenPhrase } from "./when";
+import {
+  encodeTargetValue,
+  resolveDiscordActor,
+  resolveTargetCreator,
+  searchRosterCreators,
+  type ActingOrg,
+  type DiscordActor,
+  type RosterTarget,
+} from "./roster";
+
+/** Where an unlinked Discord user is sent to link their Ripple account. */
+export function discordLinkUrl(): string {
+  return `${appUrl()}/api/oauth/discord/link`;
+}
+
+/**
+ * THE reply for an unlinked Discord account — the single most important
+ * failure message in this feature.
+ *
+ * It is never a silent no-op and never a guess at who the person is: the bot
+ * genuinely cannot know, and says so, with the one-click fix inline. The URL is
+ * session-gated, so following it from the wrong browser account links the wrong
+ * user — which is why the copy names what is about to happen.
+ */
+function unlinkedReply(): InteractionResponse {
+  return ephemeralReply(
+    [
+      "I don't know who you are on Ripple yet, so I can't act on your roster.",
+      "",
+      `Link this Discord account to your Ripple login (sign in first, then approve): ${discordLinkUrl()}`,
+      "",
+      "Then run the command again — it takes one click and you only do it once.",
+    ].join("\n"),
+  );
+}
+
+/** The reply when the account is linked but holds no org authority anywhere. */
+function noOrgsReply(): InteractionResponse {
+  return ephemeralReply(
+    "Your Ripple account is linked, but it isn't an owner or manager of any brand or community, so there's no roster for me to write to. Ask an owner to add you to the team.",
+  );
+}
+
+/** Label a creator for a reply. Never bare — an unnamed member still needs one. */
+function creatorLabel(target: RosterTarget): string {
+  return target.creatorName?.trim() || "that member";
+}
+
+/** "Acme" / "Acme (community)" — the org suffix only matters on multi-org accounts. */
+function orgSuffix(actor: DiscordActor, org: ActingOrg): string {
+  return actor.orgs.length > 1 ? ` in ${org.orgName}` : "";
+}
+
+/** The reply when no roster member matches what was typed. Never a no-op. */
+function unknownCreatorReply(typed: string): InteractionResponse {
+  return ephemeralReply(
+    `No one on your roster matches \`${typed.slice(0, 60)}\`, so I haven't saved anything. Start typing the name and pick them from the list that appears — that list only ever shows your own members.`,
+  );
+}
+
+/** The reply when several members match. Lists them; still saves nothing. */
+function ambiguousCreatorReply(
+  typed: string,
+  candidates: readonly RosterTarget[],
+): InteractionResponse {
+  const lines = candidates.map(
+    (c) => `• ${creatorLabel(c)} — ${c.org.orgName}`,
+  );
+  return ephemeralReply(
+    [
+      `\`${typed.slice(0, 60)}\` matches ${candidates.length} people, so I haven't saved anything:`,
+      ...lines,
+      "",
+      "Type a bit more of the name and pick one from the list.",
+    ].join("\n"),
+  );
+}
+
+/**
+ * Resolve identity + authority for a command. Returns either an actor with at
+ * least one org, or the ready-made reply explaining why not.
+ */
+async function requireActor(
+  interaction: CommandInteraction,
+): Promise<
+  { actor: DiscordActor; reply: null } | { actor: null; reply: InteractionResponse }
+> {
+  const snowflake = commandActorId(interaction);
+  if (!snowflake) {
+    // No plausible user id on the payload at all. Refuse rather than invent a
+    // placeholder identity — this id IS the identity.
+    return { actor: null, reply: unlinkedReply() };
+  }
+  const actor = await resolveDiscordActor(snowflake);
+  if (!actor) return { actor: null, reply: unlinkedReply() };
+  if (actor.orgs.length === 0) return { actor: null, reply: noOrgsReply() };
+  return { actor, reply: null };
+}
+
+/** `/remind creator: when: what:` */
+async function handleRemind(
+  interaction: CommandInteraction,
+  actor: DiscordActor,
+): Promise<InteractionResponse> {
+  const creatorRaw = stringOption(interaction, CREATOR_OPTION);
+  const whenRaw = stringOption(interaction, WHEN_OPTION);
+  const whatRaw = stringOption(interaction, WHAT_OPTION);
+
+  if (!creatorRaw) return ephemeralReply("Tell me who it's about: `creator:`.");
+
+  // The DATE and the BODY are validated BEFORE the creator lookup so a typo in
+  // either costs no database work — and, more importantly, so the reply names
+  // the thing that was actually wrong instead of the first thing checked.
+  const when = parseWhenPhrase(whenRaw);
+  if (when.error !== null) return ephemeralReply(when.error);
+
+  const body = parseReminderBody(whatRaw);
+  if (body.error !== null) return ephemeralReply(body.error);
+
+  const resolved = await resolveTargetCreator(actor, creatorRaw);
+  if (resolved.kind === "no-orgs") return noOrgsReply();
+  if (resolved.kind === "none") return unknownCreatorReply(creatorRaw);
+  if (resolved.kind === "ambiguous") {
+    return ambiguousCreatorReply(creatorRaw, resolved.candidates);
+  }
+  const target = resolved.target;
+
+  // The same cap the web POST enforces, counted over the SAME scope (my own
+  // live reminders for this creator) so the two surfaces cannot disagree about
+  // whether the limit is reached.
+  const live = await prisma.creatorReminder.count({
+    where: {
+      membershipId: target.membershipId,
+      createdByUserId: actor.userId,
+      doneAt: null,
+    },
+  });
+  if (live >= MAX_LIVE_REMINDERS_PER_CREATOR) {
+    return ephemeralReply(
+      `You already have ${MAX_LIVE_REMINDERS_PER_CREATOR} open reminders for ${creatorLabel(target)} — clear some on the site first.`,
+    );
+  }
+
+  await prisma.creatorReminder.create({
+    data: {
+      membershipId: target.membershipId,
+      dueOn: when.date,
+      body: body.body,
+      // The REAL signed-in person behind the Discord account, never the org id:
+      // this column is the AUDIENCE (a reminder fires at whoever set it), so a
+      // manager seat's own userId is the only correct value.
+      createdByUserId: actor.userId,
+    },
+  });
+
+  // Echo the RESOLVED ABSOLUTE DATE, always. "friday" is a guess about the
+  // reader's timezone (see when.ts); "2026-08-14" is not, and seeing it here is
+  // what makes an off-by-one correctable in the same second.
+  return ephemeralReply(
+    `Reminder set for **${creatorLabel(target)}**${orgSuffix(actor, target.org)} on **${when.date}** — “${body.body}”.\nIt'll show on your dashboard that morning. Only you can see it.`,
+  );
+}
+
+/** `/note creator: text:` */
+async function handleNote(
+  interaction: CommandInteraction,
+  actor: DiscordActor,
+): Promise<InteractionResponse> {
+  const creatorRaw = stringOption(interaction, CREATOR_OPTION);
+  const textRaw = stringOption(interaction, TEXT_OPTION);
+
+  if (!creatorRaw) return ephemeralReply("Tell me who it's about: `creator:`.");
+
+  const body = parseLogBody(textRaw);
+  if (body.error !== null) return ephemeralReply(body.error);
+
+  const resolved = await resolveTargetCreator(actor, creatorRaw);
+  if (resolved.kind === "no-orgs") return noOrgsReply();
+  if (resolved.kind === "none") return unknownCreatorReply(creatorRaw);
+  if (resolved.kind === "ambiguous") {
+    return ambiguousCreatorReply(creatorRaw, resolved.candidates);
+  }
+  const target = resolved.target;
+
+  // Today, UTC midnight — the same default the leader web route applies when no
+  // entryDate is given. A chat command has no business backdating.
+  const entryDate = parseEntryDate(undefined);
+  if (entryDate.error !== null) return ephemeralReply(entryDate.error);
+
+  // APPEND-ONLY INSERT — see the note on BrandMembership.trackerNotes in this
+  // module's companion doc: a read-modify-write against a single text column
+  // loses whichever of two concurrent notes finishes second, and a chat command
+  // is exactly where two managers type at once. An INSERT has no such race.
+  await prisma.progressLogEntry.create({
+    data: {
+      brandId: target.org.orgId,
+      creatorId: target.creatorId,
+      authorRole: "LEADER",
+      // The REAL person, never org.brandId — a MANAGER seat's userId differs
+      // from the org owner's, and the timeline shows the author's name.
+      authorUserId: actor.userId,
+      entryDate: entryDate.entryDate,
+      body: body.body,
+    },
+  });
+
+  // Say who can see it, IN the confirmation. A leader progress-log entry is a
+  // shared timeline entry, not a private manager note: it appears on the
+  // member's own progress view with this author's name on it. Surfacing that at
+  // write time is the difference between a considered choice and a leak.
+  return ephemeralReply(
+    `Note added to **${creatorLabel(target)}**'s progress log${orgSuffix(actor, target.org)} — “${body.body}”.\nIt's on their timeline with your name, and they can see it.`,
+  );
+}
+
+/**
+ * Handle an APPLICATION_COMMAND (type 2). Unknown command names are answered
+ * politely rather than ignored — an unregistered-but-invoked command means the
+ * registration and the code have drifted, and silence would hide that.
+ */
+export async function handleDiscordCommand(
+  interaction: CommandInteraction,
+): Promise<InteractionResponse> {
+  const name = commandName(interaction);
+  if (name !== REMIND_COMMAND_NAME && name !== NOTE_COMMAND_NAME) {
+    return ephemeralReply("I don't know that command.");
+  }
+
+  const gate = await requireActor(interaction);
+  if (gate.reply) return gate.reply;
+
+  return name === REMIND_COMMAND_NAME
+    ? handleRemind(interaction, gate.actor)
+    : handleNote(interaction, gate.actor);
+}
+
+/** A dropdown row: "Sam Smith — Acme" (the org half only when it matters). */
+function choiceFor(actor: DiscordActor, target: RosterTarget): AutocompleteChoice {
+  const base = creatorLabel(target);
+  return {
+    name: actor.orgs.length > 1 ? `${base} — ${target.org.orgName}` : base,
+    value: encodeTargetValue(target.org.orgId, target.creatorId),
+  };
+}
+
+/**
+ * Handle an APPLICATION_COMMAND_AUTOCOMPLETE (type 4) on the `creator:` option.
+ *
+ * Autocomplete CANNOT be deferred and fires on every keystroke, so this stays
+ * at two indexed reads and a bounded `take`.
+ *
+ * An unlinked user gets ONE explanatory row rather than an empty box: there is
+ * no way to send an ephemeral message from an autocomplete, and an empty
+ * dropdown is indistinguishable from "the bot is broken". Its value is the text
+ * they typed, so selecting it lands on the command path, which answers with the
+ * real link URL.
+ */
+export async function handleDiscordAutocomplete(
+  interaction: CommandInteraction,
+): Promise<InteractionResponse> {
+  const focused = focusedOption(interaction);
+  // Only `creator:` is autocompleted; anything else gets an empty list, which
+  // is the correct "no suggestions" answer for a plain text field.
+  if (!focused || focused.name !== CREATOR_OPTION) return autocompleteReply([]);
+
+  const snowflake = commandActorId(interaction);
+  const actor = snowflake ? await resolveDiscordActor(snowflake) : null;
+
+  if (!actor) {
+    return autocompleteReply([
+      {
+        name: "Link your Ripple account first — press Enter to see how",
+        value: focused.query || "?",
+      },
+    ]);
+  }
+  if (actor.orgs.length === 0) {
+    return autocompleteReply([
+      {
+        name: "You have no brand or community roster on Ripple",
+        value: focused.query || "?",
+      },
+    ]);
+  }
+
+  const matches = await searchRosterCreators(
+    actor,
+    focused.query,
+    AUTOCOMPLETE_MAX_CHOICES,
+  );
+  if (matches.length === 0) {
+    return autocompleteReply([
+      {
+        name: `No one on your roster matches “${focused.query}”`.slice(0, 100),
+        value: focused.query || "?",
+      },
+    ]);
+  }
+  return autocompleteReply(matches.map((m) => choiceFor(actor, m)));
+}
