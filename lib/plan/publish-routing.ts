@@ -218,19 +218,44 @@ export function resolvePublishRouting(args: {
 /**
  * The premium rail is OPT-IN, and the default is OFF.
  *
- * ⚠️⚠️ NOTHING IN THE TREE CAN SET IT TO `true` YET, AND THAT IS A KNOWN,
- * DELIBERATE GAP — NOT AN OVERSIGHT. Making the choice reachable needs three
- * things this unit did not build:
- *   1. a composer control ("post this one through the partner — 2 credits");
- *   2. a PERSISTED column on `ScheduledPost`, because the choice has to survive
- *      a reschedule, a release-from-hold and a brand approval — the four other
- *      `publishJobId` mint sites re-resolve the destination from a row, not from
- *      the original intent, and would silently downgrade an opted-in post;
- *   3. an affordability pre-check, so the option greys out at < 2 credits
- *      instead of throwing `ScheduleCreditsRefusedError` at submit.
- * Until then every post takes the API rail, which is the owner's stated default
- * ("I keep the normal api posting for all plans") and is FREE — so the gap costs
- * nobody money and strands no work at the partner.
+ * ⚠️ THIS CONSTANT IS THE PRODUCT, NOT A PLACEHOLDER. Owner, verbatim: *"I keep
+ * the normal api posting for all plans … then have OPTION to do the higher
+ * quality posting"*. A post that does not opt in is FREE, forever, on every
+ * plan. Both composer surfaces IMPORT this value as their initial state rather
+ * than typing `false`, so the default cannot be changed in one place and left
+ * behind in another.
+ *
+ * ═══ THE GAP THIS DOCBLOCK USED TO DESCRIBE IS CLOSED (2026-08) ════════════
+ * It read "NOTHING IN THE TREE CAN SET IT TO `true` YET" and listed three
+ * missing pieces. All three now exist, and they are named here because each one
+ * is load-bearing for a claim made elsewhere in this file:
+ *
+ *   1. THE CONTROL — `components/posts/composer/PremiumRailControl.tsx`, mounted
+ *      on `NewVideoComposer`'s schedule step and in `PlannerSlideout`'s compose
+ *      form. One component, two surfaces.
+ *   2. THE PERSISTED COLUMN — `ScheduledPost.premiumRail`, written by
+ *      `POST /api/posts` at creation and by `PATCH /api/posts/[id]` at
+ *      finalize. The PATCH honours it ONLY while the row has no `publishJobId`
+ *      and no `publishHandoff`, so the rail cannot move after the charge has
+ *      fallen (in either direction — read that route's `railLocked` note).
+ *   3. THE AFFORDABILITY PRE-CHECK — `evaluatePremiumRailOffer`
+ *      (lib/plan/premium-rail.ts), which greys the control out below the price
+ *      instead of letting a creator meet `ScheduleCreditsRefusedError` at
+ *      submit.
+ *
+ * ⚠️ AND THE ONE THING THAT LIST DID NOT MENTION, WHICH THE UI MUST HONOUR:
+ * {@link resolvePublishRouting} SILENTLY DOWNGRADES an opt-in from an
+ * ineligible tier, or on a deployment whose handoff Sheet is unconfigured. That
+ * is right for a stray flag and wrong for a rendered control — a creator would
+ * flip a switch, be charged nothing, and believe they bought something. So the
+ * control RENDERS NOTHING in exactly those two states. If you add a third
+ * downgrade condition to `resolvePublishRouting`, `PremiumRailGate` needs a
+ * third field or the composer starts selling it.
+ *
+ * ⚠️ EVERY OTHER CLIENT STILL OMITS THE FIELD AND MUST KEEP DOING SO. The Drive
+ * batch import, the Drive watch worker, the ULTRA script drop, the planner's
+ * daily rows and every script post through the same routes are all unchanged
+ * and all still free.
  */
 export const PREMIUM_RAIL_OPT_IN_DEFAULT = false;
 

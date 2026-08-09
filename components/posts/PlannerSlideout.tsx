@@ -99,6 +99,13 @@ import {
   readPlannerDraftSync,
 } from "@/lib/hooks/usePlannerDraft";
 import { usePlannerServerDraft } from "@/lib/hooks/usePlannerServerDraft";
+// ⛳ THE PREMIUM RAIL — the per-post choice between the free API rail and the
+// partner's real-device rail. The SAME control the guided composer mounts (one
+// component, two homes — the precedent ComposerAssetsStep set), so the
+// silent-downgrade rule in lib/plan/premium-rail.ts is stated once.
+import { PremiumRailControl } from "@/components/posts/composer/PremiumRailControl";
+import { usePremiumRailGate } from "@/components/posts/composer/use-premium-rail-gate";
+import { PREMIUM_RAIL_OPT_IN_DEFAULT } from "@/lib/plan/publish-routing";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -667,6 +674,44 @@ export function PlannerSlideout({
     enabled: isBlankDraftMode,
   });
 
+  // ─── The premium (partner real-device) rail — owner, 2026-08-08 ───────────
+  //
+  // *"I keep the normal api posting for all plans … then have OPTION to do the
+  // higher quality posting with warmup and thats on the credit system"*.
+  //
+  // ⚠️ LOCAL-ONLY, AND DELIBERATELY *NOT* AUTOSAVED, WHICH IS THE OPPOSITE OF
+  // THE APPROVAL TOGGLE NEXT TO IT. `creatorRequireApproval` PATCHes the moment
+  // it is flipped, because losing a hold is a safety failure. This flag is the
+  // other way round: it is what makes the post cost 2 credits, and the charge
+  // falls at the moment the row becomes publishable. Persisting an opt-in on a
+  // draft the creator then abandons would leave a row that bills the next time
+  // anything promotes it. So it is sent ONCE, in the submit body, alongside the
+  // targets that make the post real — which is exactly when the server charges.
+  // A blank-draft row therefore always reads `premiumRail = false` until
+  // Schedule is pressed, and starting this state from the documented default
+  // rather than from the row is correct, not a missed hydration.
+  const [premiumRail, setPremiumRail] = useState(PREMIUM_RAIL_OPT_IN_DEFAULT);
+  /**
+   * ⛳ MAY THIS SLIDEOUT OFFER THE RAIL AT ALL?
+   *
+   * The create form is the only surface that does, AND only for a row the
+   * server would still honour the flag on. `PATCH /api/posts/[id]` freezes the
+   * rail once a row has a `publishJobId`, a handoff marker, or a status other
+   * than `SCHEDULED` — a HELD row in particular, because the brand /approve
+   * path routes from the column and does NOT re-charge. Rendering the control
+   * on a row the server will ignore would be a switch that does nothing, which
+   * is the one thing worse than its absence.
+   *
+   * A brand-new post (no row yet) is always offerable: the row is created by
+   * the submit that carries the flag.
+   */
+  const railOfferable =
+    (!existingPostId || isBlankDraftMode) &&
+    (!existingPost || existingPost.status === "SCHEDULED");
+  // Fetched lazily on that condition so opening a filled row to fix a caption
+  // never probes the gate.
+  const { gate: premiumRailGate } = usePremiumRailGate(open && railOfferable);
+
   // ─── Reference video (paste-a-link) ────────────────────────────────────────
   // Attaching a reference from a pasted URL is only available on a saved
   // post (it needs a post id), so this lives in the existing-post view. We
@@ -978,6 +1023,12 @@ export function PlannerSlideout({
     // `effectiveRequireApproval` ignores this state once a row is loaded — but a
     // brand-new post must always start from the documented default.
     setRequireApproval(true);
+    // Back to the API rail. Same reason the approval default is re-asserted
+    // above — a slideout instance reused for a second compose session must not
+    // inherit the previous one's choice — but the stakes are higher here: this
+    // one costs credits, so an inherited opt-in would spend a creator's balance
+    // on a post they never opted in for.
+    setPremiumRail(PREMIUM_RAIL_OPT_IN_DEFAULT);
     setShowRestoredBanner(false);
     setRestoredAt(null);
     setNeedsReattachVideo(false);
@@ -2305,6 +2356,18 @@ export function PlannerSlideout({
             ...(brandApprovalManaged
               ? {}
               : { creatorRequireApproval: effectiveRequireApproval }),
+            // ⛳ THE FULFILMENT RAIL. Sent on BOTH verbs — `POST /api/posts`
+            // and the blank-draft `PATCH /api/posts/{id}` — because the PATCH
+            // path is the primary compose path whenever PLANNER_OPTIMISTIC_
+            // DRAFTS is on (it is, by default), exactly as the note on
+            // `creatorRequireApproval` above explains. Wiring only the POST
+            // would leave the toggle inert for most posts.
+            //
+            // Sent ONLY when the creator opted in, so the ordinary request
+            // carries no field and the row keeps its `false` default. The
+            // server re-decides eligibility, availability and the charge from
+            // `resolvePublishRouting`; this is a request, never a grant.
+            ...(premiumRail ? { premiumRail: true } : {}),
             // Only send tiktokSettings if any TikTok account is selected.
             // Each entry is keyed by connectedAccountId; the backend validates
             // every TIKTOK accountId has a matching entry.
@@ -4416,6 +4479,32 @@ export function PlannerSlideout({
             testId="creator-require-approval-toggle"
             label="Require approval before publishing"
             description="Hold this post at Pending approval. It won't publish until you approve it here, or someone approves it through this post's review link."
+          />
+        )}
+
+        {/* ⛳ THE FULFILMENT RAIL — the SAME control the guided composer mounts
+            on its schedule step, and it sits here for the same reason: this is
+            the point of DECISION, one control above the Schedule button, so the
+            cost is shown where it is about to be incurred.
+
+            ONLY on the create form (this function), never in
+            `renderExistingPost`. A filled row already has a `publishJobId` or a
+            handoff marker, and `PATCH /api/posts/[id]` refuses to move the rail
+            once either exists — the charge fell at promotion and there is no
+            un-charge. Rendering a control there would be a switch that does
+            nothing, which is worse than its absence.
+
+            It RENDERS NOTHING for a tier the partner does not serve, or on a
+            deployment whose handoff Sheet is unconfigured — the two states
+            `resolvePublishRouting` silently downgrades. See
+            lib/plan/premium-rail.ts for the hide-vs-disable argument. */}
+        {railOfferable && (
+          <PremiumRailControl
+            gate={premiumRailGate}
+            checked={premiumRail}
+            onChange={setPremiumRail}
+            disabled={isSubmitting || isUploading}
+            testId="planner-premium-rail-toggle"
           />
         )}
 

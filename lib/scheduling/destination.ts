@@ -294,10 +294,17 @@ export async function resolvePublishDestination(
     //   · `missing.length > 0`  — a configured service that downgrades did so
     //                             because of the plan or the opt-in, which are
     //                             normal answers, not incidents.
-    //   · `intent.premiumRail`  — NO production caller sets it today, so without
-    //                             this the unconfigured Sheet would log one line
-    //                             per PRO/MAX post forever, about a rail nobody
-    //                             asked for, burying the real signal.
+    //   · `intent.premiumRail`  — the vast majority of posts never opt in (the
+    //                             composer control defaults OFF and hides
+    //                             itself while the Sheet is unconfigured), so
+    //                             without this the unconfigured Sheet would log
+    //                             one line per PRO/MAX post forever, about a
+    //                             rail nobody asked for, burying the real
+    //                             signal. The warning that survives — an
+    //                             ELIGIBLE creator who DID opt in on an
+    //                             unconfigured service — is a genuine incident:
+    //                             it means the UI offered something this
+    //                             deployment cannot deliver.
     //   · plan eligibility      — a LITE post auto-publishing is the SPEC, not a
     //                             degraded fallback. It would have been
     //                             downgraded with a perfectly configured Sheet.

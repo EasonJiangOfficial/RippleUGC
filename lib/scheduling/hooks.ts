@@ -96,8 +96,13 @@ export const PREMIUM_POST_CREDITS = priceCredits(SCHEDULED_POST_BILLABLE_ACTION,
  *     post to the API rail, so charging for it would bill a creator for a
  *     partner post that quietly auto-published.
  *
- * Returns false — meaning FREE — for every post in the product today, because
- * nothing sets `premiumRail` yet (see `PREMIUM_RAIL_OPT_IN_DEFAULT`).
+ * Returns false — meaning FREE — for every post that does not OPT IN, which is
+ * still the overwhelming majority and is the owner's stated default (see
+ * `PREMIUM_RAIL_OPT_IN_DEFAULT`). The composer control that can set it now
+ * exists (`components/posts/composer/PremiumRailControl.tsx`), so this is a
+ * live charge path rather than a dormant one — and the third bullet above is
+ * what still makes it return false in every environment whose handoff Sheet is
+ * unconfigured, which is all of them today.
  */
 export function isPremiumRailIntent(intent: ScheduleIntent, plan: Plan): boolean {
   return (
@@ -444,7 +449,8 @@ export async function recordScheduledPostsCreated(
   // a post that is not on the PREMIUM rail costs nothing and must not touch the
   // credit tables — and must not hit the `tx` requirement below either, for the
   // same reason LITE must not: a free post can never be blocked by our own
-  // plumbing. Every post in the product takes this branch today.
+  // plumbing. Every post that did not opt in takes this branch — and, while no
+  // deployment has the handoff Sheet configured, so does every post that DID.
   if (!isPremiumRailIntent(intent, plan)) return;
 
   // (4) Fail closed rather than create an uncharged post.

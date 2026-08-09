@@ -159,11 +159,14 @@ export interface ScheduleIntent {
    * silently downgraded to the API rail, never refused — see
    * `resolvePublishRouting`.
    *
-   * ⚠️ NO PRODUCTION CALLER SETS IT YET. It is a known gap, documented on
-   * `PREMIUM_RAIL_OPT_IN_DEFAULT` (lib/plan/publish-routing.ts): the composer
-   * control, the persisted `ScheduledPost` column that must survive a
-   * reschedule, and the affordability pre-check are all still to build. Until
-   * then every post takes the free API rail.
+   * ⚠️ TWO PRODUCTION CALLERS SET IT (2026-08), AND ONLY TWO: `POST /api/posts`
+   * and the promotion charge in `PATCH /api/posts/[id]`. Both are fed by the
+   * shared composer control (`components/posts/composer/PremiumRailControl.tsx`)
+   * and both pass the row's post-write value, so the destination and the charge
+   * see the same rail. Every OTHER origin — the Drive batch import, the Drive
+   * watch worker, the ULTRA script drop, the planner's daily rows, an
+   * edit-request delivery — omits it and stays on the free API rail, which is
+   * the documented default (`PREMIUM_RAIL_OPT_IN_DEFAULT`).
    */
   premiumRail?: boolean | null;
 }
