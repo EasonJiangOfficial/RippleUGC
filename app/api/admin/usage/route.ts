@@ -9,12 +9,76 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
+import { EFFECTIVE_PLAN_SELECT, effectivePlan, type EffectivePlanUser } from "@/lib/plan";
+import {
+  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+  BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH,
+  BOOSTED_CAMPAIGN_WHERE,
+  boostedCampaignUsage,
+} from "@/lib/plan/boosted-campaigns";
 import { prisma } from "@/lib/prisma";
 
 const VALID_RANGES = new Set(["7", "30", "90"]);
 const AVG_VIDEO_SIZE_MB = 40;
 const S3_COST_PER_GB = 0.023;
 const SMTP_COST_PER_EMAIL = 0.001; // rough SES estimate
+
+/**
+ * Safety bound on the boosted-campaign roll-up below. It groups by user, so the
+ * row count is "creators with at least one live BOOSTED campaign" — a handful at
+ * this product's scale, since boosting is a paid add-on nobody can buy yet. The
+ * cap exists so this admin page can never become a full-table scan as the fleet
+ * grows; `boostedCampaigns.truncated` says so out loud rather than silently
+ * under-reporting a COST figure.
+ */
+const BOOSTED_CAMPAIGN_ROLLUP_MAX_USERS = 2000;
+
+/**
+ * ⛳ THE BOOSTED-CAMPAIGN COST ROLL-UP — the owner's second-largest cost line,
+ * and until 2026-08 the only one with no counter anywhere in the product.
+ *
+ * A boosted campaign runs on the partner's phone farm and costs $25/MONTH, every
+ * month, for as long as it exists (lib/plan/boosted-campaigns.ts). It is sold as
+ * a $49/month add-on and NO plan includes one. A NORMAL campaign is API posting
+ * only, costs $0, and is unlimited on every tier — so it is not counted here at
+ * all, which is the entire reason the NORMAL/BOOSTED split exists.
+ *
+ * ⚠️ THIS REPORTS, IT DOES NOT BILL. `unbilledMonthlyCost` is what RIPPLE PAYS
+ * for boosts nobody is entitled to, never what a customer owes.
+ *
+ * ⚠️ EFFECTIVE PLAN, NOT THE STORED COLUMN. 135 of production's 140 MAX rows are
+ * trial-created; a lapsed trial still stores MAX and would otherwise be credited
+ * with a MAX entitlement, understating the true exposure.
+ *
+ * ⚠️ IT FAILS SOFT, ON PURPOSE, AND THIS IS NOT DEFENSIVE PADDING.
+ * `Campaign.fulfilment` has a migration that is deliberately NOT APPLIED
+ * (prisma/migrations/20260809120000_campaign_fulfilment_type), so against every
+ * database that exists today this query throws `column does not exist`. An
+ * unhandled throw here would take down the WHOLE admin usage page — S3, Stripe,
+ * database and email cards included — because it is one `Promise.all`. It
+ * therefore returns `available: false` with the reason, exactly like
+ * `fetchStripeStats` does for a Stripe outage, and the page renders everything
+ * else. Remove the catch once the migration is deployed and this becomes an
+ * ordinary query.
+ */
+type BoostedCampaignRollup =
+  | { available: false; reason: string }
+  | {
+      available: true;
+      creatorsWithBoosts: number;
+      boostedCampaigns: number;
+      entitledCampaigns: number;
+      overageCampaigns: number;
+      /** Monthly partner cost of boosts NO entitlement covers, in whole dollars. */
+      unbilledMonthlyCost: number;
+      /** Monthly partner cost of EVERY boosted campaign, in whole dollars. */
+      totalMonthlyCost: number;
+      creatorsOverEntitled: number;
+      /** What an EXTRA boosted campaign costs a customer, in credits per month.
+       *  Nothing debits it yet — there is no recurring charge driver. */
+      extraCampaignCredits: number;
+      truncated: boolean;
+    };
 
 /**
  * Real Stripe revenue — counts ACTIVE subscriptions (paying customers, never
@@ -44,6 +108,76 @@ async function fetchStripeStats(): Promise<{
       activeSubs: 0,
       mrr: 0,
       error: err instanceof Error ? err.message : "Stripe fetch failed",
+    };
+  }
+}
+
+async function fetchBoostedCampaignCost(): Promise<BoostedCampaignRollup> {
+  try {
+    const grouped = await prisma.campaign.groupBy({
+      by: ["userId"],
+      where: { ...BOOSTED_CAMPAIGN_WHERE },
+      _count: { _all: true },
+      // Prisma requires an `orderBy` alongside `take`. Ordering by the count
+      // DESCENDING is also what makes the truncation defensible: if the cap ever
+      // bites, the creators it drops are the CHEAPEST ones, so the reported cost
+      // is a lower bound that is as tight as it can be.
+      orderBy: { _count: { userId: "desc" } },
+      take: BOOSTED_CAMPAIGN_ROLLUP_MAX_USERS,
+    });
+
+    const users = await prisma.user.findMany({
+      where: { id: { in: grouped.map((g) => g.userId) } },
+      select: { id: true, ...EFFECTIVE_PLAN_SELECT },
+    });
+    const planById = new Map(
+      users.map((u) => [u.id, effectivePlan(u as EffectivePlanUser)] as const),
+    );
+
+    let boostedCampaigns = 0;
+    let entitledCampaigns = 0;
+    let overageCampaigns = 0;
+    let creatorsOverEntitled = 0;
+
+    for (const row of grouped) {
+      const plan = planById.get(row.userId);
+      // A boosted campaign whose owner row vanished mid-query still COSTS money
+      // at the partner, so it is counted as pure overage rather than skipped.
+      const usage = plan
+        ? boostedCampaignUsage(plan, row._count._all)
+        : {
+            entitledCount: 0,
+            overageCount: row._count._all,
+            overEntitled: row._count._all > 0,
+          };
+      boostedCampaigns += row._count._all;
+      entitledCampaigns += usage.entitledCount;
+      overageCampaigns += usage.overageCount;
+      if (usage.overEntitled) creatorsOverEntitled += 1;
+    }
+
+    const dollars = (campaigns: number) =>
+      (campaigns * BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH) / 100;
+
+    return {
+      available: true,
+      creatorsWithBoosts: grouped.length,
+      boostedCampaigns,
+      entitledCampaigns,
+      overageCampaigns,
+      unbilledMonthlyCost: dollars(overageCampaigns),
+      totalMonthlyCost: dollars(boostedCampaigns),
+      creatorsOverEntitled,
+      extraCampaignCredits: BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+      truncated: grouped.length >= BOOSTED_CAMPAIGN_ROLLUP_MAX_USERS,
+    };
+  } catch (err) {
+    return {
+      available: false,
+      reason:
+        err instanceof Error
+          ? `${err.message} (is 20260809120000_campaign_fulfilment_type deployed?)`
+          : "boosted-campaign roll-up failed",
     };
   }
 }
@@ -79,6 +213,7 @@ export async function GET(req: NextRequest) {
     videosPerDay,
     usersPerDay,
     totalUserCount,
+    boostedCampaigns,
   ] = await Promise.all([
     // S3 — total video count
     prisma.video.count(),
@@ -161,6 +296,10 @@ export async function GET(req: NextRequest) {
 
     // Total users (for cumulative line)
     prisma.user.count(),
+
+    // Boosted campaigns — a $25/month-each recurring partner cost. See
+    // fetchBoostedCampaignCost above; it never throws.
+    fetchBoostedCampaignCost(),
   ]);
 
   // ── Compute cost estimates ────────────────────────────────────────────────
@@ -178,6 +317,11 @@ export async function GET(req: NextRequest) {
 
   const dbCost = totalRows > 500000 ? 25 : 0;
   const redisCost = 0; // typically bundled or free tier
+  // ⚠️ `totalMonthlyCost` is INFRASTRUCTURE ONLY and stays that way. The partner
+  // campaign bill is a COST OF GOODS (so are the partner's per-post fee and the
+  // editors' $3.50/job), and folding it into a line the admin page labels as
+  // hosting spend would make both numbers unreadable. It is reported beside it,
+  // under its own key, with its own total.
   const totalMonthlyCost = parseFloat((s3Cost + dbCost + redisCost + smtpCost).toFixed(2));
 
   // ── Build daily series (fill missing days with zero) ─────────────────────
@@ -257,6 +401,7 @@ export async function GET(req: NextRequest) {
         estimatedCost: smtpCost,
       },
     },
+    boostedCampaigns,
     apiCalls: {
       instagram: instagramPosts,
       tiktok: tiktokPosts,

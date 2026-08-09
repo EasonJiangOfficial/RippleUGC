@@ -74,7 +74,7 @@ describe("computePlanEarnings", () => {
 describe("UGC-video price framing", () => {
   it("locks the current prices", () => {
     expect(PRICING.lite).toEqual({ monthly: 49, yearlyMonthly: 40.83, yearlyTotal: 490 });
-    expect(PRICING.pro).toEqual({ monthly: 129, yearlyMonthly: 107.5, yearlyTotal: 1290 });
+    expect(PRICING.pro).toEqual({ monthly: 149, yearlyMonthly: 124.17, yearlyTotal: 1490 });
     expect(PRICING.max).toEqual({ monthly: 349, yearlyMonthly: 290.83, yearlyTotal: 3490 });
   });
 
@@ -82,8 +82,8 @@ describe("UGC-video price framing", () => {
     expect(UGC_VIDEO_RATE).toBe(25);
     expect(vidsForPrice(PRICING.lite.monthly)).toBe(2); // $49  ≈ 2 vids
     expect(vidsForPrice(PRICING.lite.yearlyMonthly)).toBe(2); // $40.83 ≈ 2 vids
-    expect(vidsForPrice(PRICING.pro.monthly)).toBe(5); // $129 ≈ 5 vids
-    expect(vidsForPrice(PRICING.pro.yearlyMonthly)).toBe(4); // $107.50 ≈ 4 vids
+    expect(vidsForPrice(PRICING.pro.monthly)).toBe(6); // $149 ≈ 6 vids
+    expect(vidsForPrice(PRICING.pro.yearlyMonthly)).toBe(5); // $124.17 ≈ 5 vids
     expect(vidsForPrice(PRICING.max.monthly)).toBe(14); // $349 ≈ 14 vids
     expect(vidsForPrice(PRICING.max.yearlyMonthly)).toBe(12); // $290.83 ≈ 12 vids
     expect(vidsForPrice(1)).toBe(1); // never advertises zero videos

@@ -177,9 +177,31 @@ describe("raising a request for this row", () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
-  it("names the price, so nobody is charged 4 credits by surprise", () => {
+  it("names the price ON THE BUTTON, so nobody is charged 4 credits by surprise", () => {
+    // ⬅️ MOVED 2026-08-08. Owner: *"the button at the bottom should tell me how
+    // much credits it costs"*. It used to be a separate "Uses 4 credits" caption
+    // beside the control; it is now part of the control's own label, and what
+    // sits beside it is the BALANCE, which a bare price cannot convey.
     const { container } = renderPanel({ assets: [ASSET], initialComposerOpen: true });
-    expect(container.textContent).toMatch(/Uses 4 credits/);
+    const button = screen.getByTestId("post-edit-request-submit");
+    expect(button.textContent).toMatch(/Send to editors/);
+    expect(button.textContent).toMatch(/4 credits/);
+    expect(container.textContent).toMatch(/left/);
+  });
+
+  it("takes the price from the GATE, never from a literal", () => {
+    // ⚠️ MUTATION SENTINEL. `gate.requiredCredits` is `priceCredits("EDIT", 1)`
+    // resolved server-side from the same versioned rate table the debit uses. A
+    // hard-coded "4 credits" would have been wrong within the hour of the rate
+    // table being re-versioned — which is exactly what happened on 2026-08-08.
+    renderPanel({
+      assets: [ASSET],
+      initialComposerOpen: true,
+      gate: { ...FUNDED, requiredCredits: 9 },
+    });
+    expect(screen.getByTestId("post-edit-request-submit").textContent).toMatch(
+      /9 credits/,
+    );
   });
 });
 

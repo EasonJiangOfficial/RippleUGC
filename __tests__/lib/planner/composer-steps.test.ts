@@ -48,6 +48,8 @@ const MANY: ComposerFlowOptions = { campaignCount: 3 };
 const ONE: ComposerFlowOptions = { campaignCount: 1 };
 /** None at all — nothing to pick, so no step (and no dead end). */
 const NONE: ComposerFlowOptions = { campaignCount: 0 };
+/** A LITE creator: several campaigns, but no editing anywhere in their tier. */
+const LITE: ComposerFlowOptions = { campaignCount: 3, editingAvailable: false };
 
 describe("the two paths", () => {
   it("Post is campaign → video → caption → platforms → schedule", () => {
@@ -442,6 +444,112 @@ describe("showsAutoEditScheduleNotice", () => {
           ).toBe(willRaiseAutoEditRequest);
         }
       }
+    }
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("⛳ LITE'S EDITING STEP IS OMITTED, NOT REFUSED (owner, 2026-08-08)", () => {
+  /**
+   * *"youre going to have to change the plan flow in auto posting to not include
+   * the auto editing part for lite plan user"*
+   *
+   * Before this, LITE walked onto the `assets` step and `ComposerAssetsStep`
+   * rendered a `PLAN_NOT_ELIGIBLE` refusal — a screen whose only possible action
+   * is Continue. Read lib/editor/editing-surface.ts for why LITE is OMITTED
+   * while FREE and a lapsed trial keep that refusal.
+   */
+
+  it("drops `assets` from the Plan flow when editing is unavailable", () => {
+    expect(stepsForPath("plan", MANY)).toContain("assets");
+    expect(stepsForPath("plan", LITE)).not.toContain("assets");
+  });
+
+  it("keeps EVERY other step, and their ORDER, exactly as they were", () => {
+    // The failure this rules out: "omit the editing step" quietly becoming
+    // "give LITE a different flow".
+    expect(stepsForPath("plan", LITE)).toEqual(
+      stepsForPath("plan", MANY).filter((s) => s !== "assets"),
+    );
+  });
+
+  it("shortens the flow by exactly ONE step — the progress dots must not lie", () => {
+    // `stepIndex` drives the progress indicator and `nextStep(last) === null`
+    // drives whether Continue says "Continue" or submits. A phantom step makes
+    // the first wrong; a miscounted flow makes the second wrong.
+    expect(stepsForPath("plan", LITE).length).toBe(
+      stepsForPath("plan", MANY).length - 1,
+    );
+    for (const [i, step] of stepsForPath("plan", LITE).entries()) {
+      expect(stepIndex("plan", step, LITE)).toBe(i);
+    }
+  });
+
+  it("`nextStep` skips straight over it — reference goes to caption", () => {
+    expect(nextStep("plan", "reference", MANY)).toBe("assets");
+    expect(nextStep("plan", "reference", LITE)).toBe("caption");
+    expect(previousStep("plan", "caption", LITE)).toBe("reference");
+  });
+
+  it("the LAST step is still `schedule`, so Continue still submits in the right place", () => {
+    expect(stepsForPath("plan", LITE).at(-1)).toBe("schedule");
+    expect(nextStep("plan", "schedule", LITE)).toBeNull();
+  });
+
+  it("`assets` is not in the flow, so `stepIndex` reports -1 for it", () => {
+    // This is what the composer's "current step fell out of the flow" guard
+    // keys on when a plan changes mid-composer.
+    expect(stepIndex("plan", "assets", LITE)).toBe(-1);
+  });
+
+  it("⚠️ `undefined` MEANS 'NOT KNOWN YET' AND KEEPS THE STEP — never omits it", () => {
+    // The composer learns this from a fetch that resolves after mount.
+    // Defaulting to absent would flash a shorter flow and then grow a step under
+    // a PRO creator; defaulting to present costs a LITE creator at most a
+    // moment of a step that still refuses politely, with the server refusing
+    // authoritatively behind it. `=== false`, not truthiness.
+    expect(stepsForPath("plan", { campaignCount: 3 })).toContain("assets");
+    expect(
+      stepsForPath("plan", { campaignCount: 3, editingAvailable: undefined }),
+    ).toContain("assets");
+    expect(
+      stepsForPath("plan", { campaignCount: 3, editingAvailable: true }),
+    ).toContain("assets");
+  });
+
+  it("composes with the campaign rule instead of overriding it", () => {
+    // Two independent reasons a step can be absent. A LITE creator with one
+    // campaign loses BOTH, and the remaining flow must still be walkable.
+    const liteOneCampaign: ComposerFlowOptions = {
+      campaignCount: 1,
+      editingAvailable: false,
+    };
+    expect(stepsForPath("plan", liteOneCampaign)).toEqual([
+      "reference",
+      "caption",
+      "platforms",
+      "schedule",
+    ]);
+  });
+
+  it("changes NOTHING on the Post path, which never had the step", () => {
+    expect(stepsForPath("post", LITE)).toEqual(stepsForPath("post", MANY));
+  });
+
+  it("every step LITE walks can still be advanced from a default state", () => {
+    // The dead-step failure, asserted from the other side: with `assets` gone,
+    // nothing in LITE's flow blocks on the editor toggle/tray pairing.
+    const ready: ComposerState = {
+      campaignId: "c1",
+      videoId: "v1",
+      caption: "hi",
+      accountIds: ["a1"],
+      scheduledAt: "2026-09-01T10:00",
+      autoEdit: false,
+      assetCount: 0,
+    };
+    for (const step of stepsForPath("plan", LITE)) {
+      expect(canAdvance(step, ready), `${step} must not block`).toBe(true);
     }
   });
 });

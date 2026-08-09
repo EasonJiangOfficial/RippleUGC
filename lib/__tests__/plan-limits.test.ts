@@ -45,15 +45,21 @@ describe("PLAN_LIMITS", () => {
       refreshesPerDay: 0,
       warmupsPerDay: 0,
     });
+    // ⬅️ 2026-08-08 pricing ladder. `postsPerDay` 10→60 and 40→100 (owner: "for
+    // pro do 60 and for max do 100"); `campaigns` 3/10→Infinity (a NORMAL
+    // campaign is API posting only and costs Ripple $0, so there is nothing to
+    // ration — the cost that DOES exist moved to BOOSTED campaigns, a separate
+    // axis in lib/plan/boosted-campaigns.ts). `refreshesPerDay` and
+    // `warmupsPerDay` are UNCHANGED; the owner gave posts/day and campaigns.
     expect(PLAN_LIMITS.PRO).toEqual({
-      campaigns: 3,
-      postsPerDay: 10,
+      campaigns: Infinity,
+      postsPerDay: 60,
       refreshesPerDay: 3,
       warmupsPerDay: 10,
     });
     expect(PLAN_LIMITS.MAX).toEqual({
-      campaigns: 10,
-      postsPerDay: 40,
+      campaigns: Infinity,
+      postsPerDay: 100,
       refreshesPerDay: 5,
       warmupsPerDay: 25,
     });
@@ -87,7 +93,8 @@ describe("canCreatePost", () => {
       plan: "MAX",
       trialEndsAt: null,
     });
-    prismaMock.scheduledPost.count.mockResolvedValue(40);
+    // ⬅️ 100 since 2026-08-08 (owner: "for max do 100").
+    prismaMock.scheduledPost.count.mockResolvedValue(100);
 
     const result = await canCreatePost("u1");
     expect(result.allowed).toBe(false);
@@ -109,12 +116,34 @@ describe("canCreateCampaign", () => {
     vi.clearAllMocks();
   });
 
-  it("blocks MAX exactly at the campaign cap", async () => {
+  it("⬅️ INVERTED 2026-08-08 — MAX has NO campaign cap, so nothing blocks", async () => {
+    // Was "blocks MAX exactly at the campaign cap" with a cap of 10. Normal
+    // campaigns are API posting only and cost Ripple $0, so every SOLD tier is
+    // uncapped now. INVERTED rather than deleted: if a sold tier ever regains a
+    // finite cap, a paying customer starts getting refused at a number nobody
+    // decided, and this is what catches it.
     prismaMock.user.findUnique.mockResolvedValue({
       plan: "MAX",
       trialEndsAt: null,
     });
-    prismaMock.campaign.count.mockResolvedValue(10);
+    prismaMock.campaign.count.mockResolvedValue(500);
+
+    const result = await canCreateCampaign("u1");
+    expect(result.allowed).toBe(true);
+    // …and it did not even need to COUNT: the Infinity short-circuit returns
+    // before the query, which is what keeps an unlimited tier off a hot path.
+    expect(prismaMock.campaign.count).not.toHaveBeenCalled();
+  });
+
+  it("still blocks FREE at its cap of 1 — the ONLY capped tier left", async () => {
+    // The other half of the inversion. FREE is the lapsed-trial terminal state,
+    // not a purchasable tier, and it must stay capped or a lapsed account can
+    // spin up campaigns indefinitely.
+    prismaMock.user.findUnique.mockResolvedValue({
+      plan: "FREE",
+      trialEndsAt: null,
+    });
+    prismaMock.campaign.count.mockResolvedValue(1);
 
     const result = await canCreateCampaign("u1");
     expect(result.allowed).toBe(false);

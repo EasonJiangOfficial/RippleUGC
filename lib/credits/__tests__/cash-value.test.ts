@@ -19,6 +19,7 @@ import { InvalidCreditEntryError } from "@/lib/credits/errors";
 import { CREDIT_PACKS } from "@/lib/credits/packs";
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import { priceCredits } from "@/lib/credits/rates";
+import { MONTHLY_LIST_PRICE } from "@/lib/pricing-display";
 
 describe("the owner's number", () => {
   it("1 credit = $1.00 USD = 100 cents", () => {
@@ -104,9 +105,30 @@ describe("what a $1 credit IMPLIES elsewhere — the half of this pair that live
     }
   });
 
-  it("implies $100 (PRO) and $500 (MAX) of credit face value per month", () => {
-    expect(creditsToCents(MONTHLY_CREDIT_ALLOTMENT.PRO)).toBe(10_000);
-    expect(creditsToCents(MONTHLY_CREDIT_ALLOTMENT.MAX)).toBe(50_000);
+  it("implies $90 (PRO) and $190 (MAX) of credit face value per month", () => {
+    // ⬅️ 2026-08-08: the allotments were re-derived (100→90, 500→190) against
+    // the partner's and the editor's real costs. The figures below therefore
+    // moved with them — and the interesting fact is what happened to the
+    // RELATIONSHIP: face value used to EXCEED the plan price on PRO ($100 of
+    // credits on a $129 plan is fine, but $500 on a $349 plan was not), and now
+    // it sits comfortably under it on both tiers.
+    expect(creditsToCents(MONTHLY_CREDIT_ALLOTMENT.PRO)).toBe(9_000);
+    expect(creditsToCents(MONTHLY_CREDIT_ALLOTMENT.MAX)).toBe(19_000);
+  });
+
+  it("⛳ a month of credits is worth LESS than the plan it comes with, on BOTH tiers", () => {
+    // ⬅️ ADDED with the ladder. A credit is $1 and can be spent entirely on
+    // edits, so face value is the FLOOR on what a month of a plan can cost
+    // Ripple in editor pay alone. If it ever exceeded the plan price, the tier
+    // would be loss-making by construction before a single partner post.
+    // Prices are read from the display module rather than typed, so a price cut
+    // re-opens this rather than silently invalidating it.
+    expect(creditsToCents(MONTHLY_CREDIT_ALLOTMENT.PRO)).toBeLessThan(
+      MONTHLY_LIST_PRICE.pro * 100,
+    );
+    expect(creditsToCents(MONTHLY_CREDIT_ALLOTMENT.MAX)).toBeLessThan(
+      MONTHLY_LIST_PRICE.max * 100,
+    );
   });
 
   it("prices one edit at $4.00 of face value to the creator", () => {

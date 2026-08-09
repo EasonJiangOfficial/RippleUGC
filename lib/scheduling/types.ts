@@ -68,7 +68,8 @@ export type ScheduleOrigin =
    * The SEVENTH creator, and the first one added after the layer existed.
    * Lands WITH a video and WITHOUT targets or a `publishJobId`, so the worker's
    * `!post.publishJobId` refusal keeps it unpublishable until the creator
-   * schedules it — which is the action that costs the separate 1 POST credit.
+   * schedules it — which is the action that costs the separate PREMIUM_POST
+   * credits, and only if that post opts in to the premium rail.
    * The 4 EDIT credits were already taken at request submission, so this
    * origin must never itself trigger a debit.
    */
@@ -86,7 +87,7 @@ export interface ScheduleIntent {
    *
    * ⚠️ THIS IS WHAT MAKES THE CREDIT DEBIT ATOMIC WITH THE POST, and it is the
    * single field a new chargeable call site is most likely to forget. The
-   * 1-credit POST charge is posted by `recordScheduledPostsCreated` through
+   * PREMIUM_POST charge is posted by `recordScheduledPostsCreated` through
    * `debitCreditsInTx` on THIS handle, so the charge and the `ScheduledPost`
    * row commit or roll back together (lib/credits/debit.ts:31). A refusal
    * throws, the caller's transaction unwinds, and there is no half-created
@@ -139,4 +140,30 @@ export interface ScheduleIntent {
    * later).
    */
   willPublish: boolean;
+  /**
+   * ⛳ WHICH FULFILMENT RAIL — did this post OPT IN to the PREMIUM (partner)
+   * rail? Absent/`false`/`null` all mean the API rail, which is the default for
+   * every plan (owner 2026-08-08: *"I keep the normal api posting for all
+   * plans"*).
+   *
+   * ⚠️ THIS ONE FLAG DECIDES BOTH THE DESTINATION AND THE PRICE, AND THAT
+   * COUPLING IS THE POINT. `lib/plan/publish-routing.ts`'s
+   * `resolvePublishRouting` is the only interpreter of it, and BOTH
+   * `lib/scheduling/destination.ts` (does this go to the partner's Sheet?) and
+   * `lib/scheduling/hooks.ts` (does this cost 2 `PREMIUM_POST` credits?) call
+   * that one function. Deriving either half from the PLAN instead — the pre-
+   * 2026-08-08 shape — is how "handed to a partner who charges $1.20" and
+   * "charged 2 credits" drift apart, in the direction where the work is free.
+   *
+   * An opt-in from a plan that is not premium-eligible (LITE/FREE/ADMIN) is
+   * silently downgraded to the API rail, never refused — see
+   * `resolvePublishRouting`.
+   *
+   * ⚠️ NO PRODUCTION CALLER SETS IT YET. It is a known gap, documented on
+   * `PREMIUM_RAIL_OPT_IN_DEFAULT` (lib/plan/publish-routing.ts): the composer
+   * control, the persisted `ScheduledPost` column that must survive a
+   * reschedule, and the affordability pre-check are all still to build. Until
+   * then every post takes the free API rail.
+   */
+  premiumRail?: boolean | null;
 }

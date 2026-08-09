@@ -49,19 +49,23 @@ describe("PLAN_LIMITS — backend and marketed modules agree", () => {
     // marketed limit, this assertion forces the pricing cards / decide page /
     // competitor table to be updated in lockstep (they're reviewed together).
     //
-    // LITE is now a SOLD tier ($49/mo, owner 2026-07-31) and its row is what the
-    // landing "Lite" card prints, so its caps are marketed numbers like any
-    // other — they are pinned here for the first time. They remain the
-    // PROVISIONAL fail-closed floor (LITE_LIMITS_ARE_PROVISIONAL); pinning them
-    // is not endorsement, it is making a change to them impossible to land
-    // without also touching the pricing surfaces.
-    expect(MARKETED.lite.postsPerDay).toBe(3);
-    expect(MARKETED.lite.campaigns).toBe(1);
+    // ⬅️ 2026-08-08 PRICING LADDER. `postsPerDay` is now the owner's number on
+    // every sold tier — *"for lite keep it at 40 posts a day on api posting for
+    // pro do 60 and for max do 100"* — and `LITE_LIMITS_ARE_PROVISIONAL` is
+    // `false` accordingly. `campaigns` went UNLIMITED on all three: a NORMAL
+    // campaign is API posting only and costs Ripple $0, so there was nothing to
+    // ration; the cost that DOES exist moved to BOOSTED campaigns, which is a
+    // separate axis (lib/plan/boosted-campaigns.ts) and is NOT in PLAN_LIMITS.
+    //
+    // Pinning them is not endorsement, it is making a change to them impossible
+    // to land without also touching the pricing surfaces.
+    expect(MARKETED.lite.postsPerDay).toBe(40);
+    expect(MARKETED.lite.campaigns).toBe(Infinity);
     expect(MARKETED.lite.refreshesPerDay).toBe(0);
-    expect(MARKETED.pro.postsPerDay).toBe(10);
-    expect(MARKETED.pro.campaigns).toBe(3);
-    expect(MARKETED.max.postsPerDay).toBe(40);
-    expect(MARKETED.max.campaigns).toBe(10);
+    expect(MARKETED.pro.postsPerDay).toBe(60);
+    expect(MARKETED.pro.campaigns).toBe(Infinity);
+    expect(MARKETED.max.postsPerDay).toBe(100);
+    expect(MARKETED.max.campaigns).toBe(Infinity);
     // FREE is no longer marketed, but is still enforced (lapsed trials).
     expect(MARKETED.free.postsPerDay).toBe(3);
     expect(MARKETED.free.campaigns).toBe(1);

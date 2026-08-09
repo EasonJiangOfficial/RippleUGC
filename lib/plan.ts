@@ -36,6 +36,7 @@ import { planForPriceId, stripe } from "@/lib/stripe";
 import { subscriptionBilledAmount } from "@/lib/stripe-billed-amount";
 import { needsTrialDecision, TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 import { isCreditMeteredPlan } from "@/lib/credits/plans";
+import { isEditingSurfaceHiddenForPlan } from "@/lib/editor/editing-surface";
 
 /**
  * The plan union, now ALIASED to the single canonical definition in
@@ -117,25 +118,35 @@ const ADMIN_LIMIT: PlanLimit = {
 export const PLAN_LIMITS = {
   FREE: MARKETED_PLAN_LIMITS.free,
   /**
-   * LITE now has a REAL, INDEPENDENT canonical row (lib/plan-features.ts), not
-   * the `MARKETED_PLAN_LIMITS.free` alias the credit-ledger unit left here as a
-   * fail-closed placeholder. The values are still the floor and still need an
-   * owner decision — see `LITE_LIMITS_ARE_PROVISIONAL` and the per-field
-   * reasoning on the `lite` row — but the tier is no longer defined as "whatever
-   * FREE happens to be", so changing FREE can no longer silently move LITE.
+   * LITE has a REAL, INDEPENDENT canonical row (lib/plan-features.ts), not the
+   * `MARKETED_PLAN_LIMITS.free` alias the credit-ledger unit left here as a
+   * fail-closed placeholder.
    *
-   * STILL UNREACHABLE TODAY, by three independent facts, and this matters for
-   * how much risk this row carries:
-   *   1. `planForPriceId` (lib/stripe.ts) returns only PRO | MAX | null — there
-   *      is no LITE Stripe price id, so no checkout can produce LITE.
-   *   2. The admin PATCH route's plan enum (app/api/admin/route.ts) does not
-   *      offer LITE.
-   *   3. ⚠️ `LITE` IS NOT IN THE PRODUCTION DATABASE'S `Plan` ENUM YET (verified
-   *      read-only against pg_enum on 2026-07-31; the physical type still holds
-   *      exactly the five legacy labels and no LITE). It exists in
-   *      schema.prisma and in the generated client on this branch only. Writing
-   *      `plan = 'LITE'` against production TODAY would fail at the database.
-   *      The migration must land before any of this is reachable.
+   * ⬅️ ITS CAPS ARE NOW OWNER NUMBERS (2026-08-08): 40 posts/day and unlimited
+   * normal campaigns, so `LITE_LIMITS_ARE_PROVISIONAL` is `false`. Two fields on
+   * that row — `campaigns`… no longer a cap at all, and `refreshesPerDay` — are
+   * the remaining agent-chosen ones; see the per-field notes there.
+   *
+   * ═══ WHAT MAKES LITE REACHABLE, AND WHAT STILL DOES NOT ═══════════════════
+   * The three blockers this comment used to list have gone from three to ONE:
+   *   1. ✅ RESOLVED. `planForPriceId` (lib/stripe.ts) returns
+   *      `LITE | PRO | MAX | null` and reads `STRIPE_LITE_PRICE_MONTHLY` /
+   *      `_YEARLY` — PRO and MAX are matched FIRST so a misconfigured id can
+   *      never be captured by the cheaper tier.
+   *   2. ✅ RESOLVED. The admin PATCH route's `z.enum` offers LITE
+   *      (app/api/admin/route.ts).
+   *   3. ⚠️ STILL TRUE, AND IT IS THE ONE THAT MATTERS. `LITE` IS NOT IN THE
+   *      PRODUCTION DATABASE'S `Plan` ENUM (verified read-only against pg_enum
+   *      on 2026-07-31: the physical type holds exactly FREE, PRO, ULTRA, MAX,
+   *      ADMIN). Writing `plan = 'LITE'` against production TODAY still fails at
+   *      the database. The migration that adds it is WRITTEN and committed —
+   *      `prisma/migrations/20260730000000_hyper_credits`, which runs
+   *      `ALTER TYPE "Plan" ADD VALUE IF NOT EXISTS 'LITE' BEFORE 'PRO'` — and
+   *      has NOT been applied. It must land before any of this is reachable.
+   *
+   * ⚠️ AND A FOURTH THING THAT IS NOT A BLOCKER BUT IS A PREREQUISITE: no LITE
+   * price exists IN STRIPE. The env vars are read, but the owner has to create
+   * the product before a checkout can produce one.
    */
   LITE: MARKETED_PLAN_LIMITS.lite,
   PRO: MARKETED_PLAN_LIMITS.pro,
@@ -262,6 +273,15 @@ export async function canCreateCampaign(
   // JOINED brand/community program replicas (masterCampaignId set) are not the
   // creator's own campaigns — neither may block creating a new one (owner bug
   // 2026-07-02: joining open programs must never eat the campaign quota).
+  //
+  // ⚠️ AS OF 2026-08-08 THIS CAP IS `Infinity` ON EVERY SOLD TIER, so the count
+  // below is unreachable for LITE/PRO/MAX and this function returns at the
+  // `Infinity` short-circuit above. It is NOT dead code: FREE (the lapsed-trial
+  // terminal state) still has a cap of 1, and that is the one population this
+  // still gates. Owner, 2026-08-08: a NORMAL campaign is API posting only and
+  // costs Ripple $0, so there is nothing to ration. The cost that DOES exist
+  // moved to a different axis entirely — BOOSTED campaigns, $25/month each,
+  // counted by `BOOSTED_CAMPAIGN_WHERE` (lib/plan/boosted-campaigns.ts).
   const campaignCount = await db.campaign.count({
     where: { userId, archivedAt: null, masterCampaignId: null },
   });
@@ -880,6 +900,17 @@ export async function getPlanStatus(userId: string) {
   // their effective plan allows (a trial-end or Stripe downgrade left them
   // over-limit), they must pick which to keep before using the app. This is
   // the choke point the ReconcileGate reads, mirroring `needsDecision`.
+  // ⚠️ `Infinity` IS THE LIVE VALUE ON EVERY SOLD TIER since 2026-08-08 — normal
+  // campaigns cost Ripple nothing, so nothing is rationed. Two consequences,
+  // both already correct and both easy to break:
+  //   · the guard below short-circuits, so a paying customer is NEVER dragged
+  //     into the downgrade-reconcile flow. Only FREE (the lapsed-trial terminal
+  //     state, cap 1) can still need it.
+  //   · `campaignsLimit` / `campaigns.limit` below serialise to `null` through
+  //     `JSON.stringify` (that is what it does with Infinity), which happens to
+  //     be exactly the "unlimited" convention `/api/campaigns/limit` already
+  //     uses and the campaigns UI already renders. No client ever receives the
+  //     string "Infinity".
   const campaignLimit = limits.campaigns;
   const needsReconcile =
     campaignLimit !== Infinity && campaignCount > campaignLimit;
@@ -917,6 +948,26 @@ export async function getPlanStatus(userId: string) {
     // `creditMetered` so the create page can mount the credit card for an
     // admin without ever treating them as metered.
     creditUnlimited: plan === "ADMIN",
+    /**
+     * Is the editing UI PRESENT in this creator's flow? The composer omits its
+     * `assets` step entirely when false (owner, 2026-08-08: LITE's flow must
+     * "not include the auto editing part") and the planner slideout omits its
+     * editing section.
+     *
+     * ⚠️ THIS IS NOT `isEditRequestEligiblePlan`, AND THE DIFFERENCE IS THE
+     * WHOLE POINT. Eligibility is false for LITE **and** for FREE / a lapsed
+     * trial; presence is false for LITE ONLY. A lapsed trial HAD editing
+     * yesterday and needs the refusal panel that explains what happened —
+     * deleting the surface for them would make a feature they were using vanish
+     * with no explanation. Read lib/editor/editing-surface.ts.
+     *
+     * ⚠️ NOT `creditMetered` either. They differ on ADMIN, which has editing
+     * (the owner uses the marketplace he runs) but is never charged.
+     *
+     * ⚠️ PRESENTATION, NEVER ENFORCEMENT. `POST /api/editing/requests` re-checks
+     * the effective plan on every submit; `true` here never grants anything.
+     */
+    editingAvailable: !isEditingSurfaceHiddenForPlan(plan),
     trialUser,
     trialDecisionMade: user.trialDecisionMade,
     needsDecision,
@@ -995,6 +1046,10 @@ export function impersonationViewPlanStatus() {
     // because the viewer happens to be an admin would misrepresent the account
     // being looked at.
     creditUnlimited: false,
+    // MAX has editing, so a leader viewing-as sees the creator's editing step
+    // and section exactly as the creator would. Derived from the same predicate
+    // rather than hand-written `true`, for the same reason `creditMetered` is.
+    editingAvailable: !isEditingSurfaceHiddenForPlan(plan),
     // A leader "viewing as" a creator is never themselves on the VA fulfilment
     // roster — the view is read-only (middleware blocks non-GET), so failing
     // closed to the unmanaged rendering path (e.g. hiding the Drive READY-folder

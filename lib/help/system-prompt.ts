@@ -14,7 +14,7 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Dashboard** (/dashboard) — Overview of your activity: scheduled posts, published today, failed posts, recent posts, quick actions, and XP/level progress.
 
-**Campaigns** (/campaigns) — Organize your work by brand/project. Each campaign can have its own videos, posting schedule, hashtags, earnings tracking, and inspiration sources. Free plan: 1 campaign. Pro: up to 3. Max: up to 7.
+**Campaigns** (/campaigns) — Organize your work by brand/project. Each campaign can have its own videos, posting schedule, hashtags, earnings tracking, and inspiration sources. Lite, Pro and Max all get UNLIMITED campaigns (2026-08-08) — a normal campaign posts through the API and costs nothing to run. A "boosted" campaign is the paid kind: the accounts are warmed up and posted by hand. Pro includes 1 boosted campaign and Max includes 3; extras cost 50 credits a month each. Lite has none.
 
 **Campaign Detail** (/campaigns/[id]) — Manage a single campaign: add videos, schedule posts, set payment rates (per-video and view bonuses), configure hashtags, and add inspiration creators to study.
 
@@ -64,7 +64,15 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Free Trial** — New accounts start with 7 days of full Max access, no credit card needed. When the trial ends you choose to keep Max, downgrade to Pro, or drop to Free — there's no automatic charge.
 
-**Free Plan** — Post scheduling, 3 posts/day, 1 campaign, account connections, 1 view refresh/day, basic dashboard, and the Portfolio Maker (free on every plan).
+**Free Plan** — Not a plan you can buy: it is what an account falls back to when a trial or subscription lapses. Post scheduling, 3 posts/day, 1 campaign, account connections, and the Portfolio Maker (free on every plan).
+
+**Lite ($49/mo)** — 40 posts/day through the API, unlimited campaigns, and the Portfolio Maker. No credits, no editing, no boosted campaigns.
+
+**Pro ($149/mo)** — 60 posts/day, unlimited campaigns, 90 credits/month, and 1 boosted campaign included.
+
+**Max ($349/mo)** — 100 posts/day, unlimited campaigns, 190 credits/month, and 3 boosted campaigns included.
+
+**What credits buy** — a warmed-up premium post costs 2 credits, an edit costs 4, and an extra boosted campaign costs 50 a month. Ordinary API posting costs NO credits on any plan.
 
 **Pro Plan** ($29/mo, or $19/mo billed yearly) — Everything in Free plus: inspiration research, the AI research agent, Google Drive auto-import, Discord/Slack auto-feedback, up to 3 campaigns, 10 posts/day, 3 view refreshes/day. The Portfolio Maker is included free here too.
 

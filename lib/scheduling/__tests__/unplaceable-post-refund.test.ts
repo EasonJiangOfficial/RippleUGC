@@ -97,11 +97,24 @@ import { enqueueScheduledPublish } from "../enqueue";
 import { SHEET_HANDOFF_CLAIM_DATA } from "../destination";
 import { SCHEDULED_POST_REF_TYPE } from "../hooks";
 import type { ScheduleIntent } from "../types";
+import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
+import { priceCredits } from "@/lib/credits/rates";
+import { HANDOFF_SHEET_ENV_VARS } from "@/lib/sheets/handoff-config";
+
+const PRO_CREDITS = MONTHLY_CREDIT_ALLOTMENT.PRO;
+const PREMIUM = priceCredits("PREMIUM_POST");
 
 const USER = "u_creator";
 const POST = "post_1";
 const AT = new Date("2026-08-01T14:00:00.000Z");
 
+/**
+ * ⬅️ 2026-08-08: OPTED IN TO THE PREMIUM RAIL. The API rail is not
+ * credit-metered on any plan, so a default-shaped intent is never charged and
+ * there would be nothing for this whole file to refund. The `premiumRail: false`
+ * case has its own test at the bottom, because "we never refund what we never
+ * charged" is exactly the property a compensating refund must have.
+ */
 function intent(over: Partial<ScheduleIntent> = {}): ScheduleIntent {
   return {
     origin: "CREATOR_API",
@@ -111,6 +124,7 @@ function intent(over: Partial<ScheduleIntent> = {}): ScheduleIntent {
     hasTargets: true,
     willPublish: true,
     plan: "PRO",
+    premiumRail: true,
     ...over,
   };
 }
@@ -126,6 +140,10 @@ const BOOM = new Error("rail unavailable");
 beforeEach(() => {
   fp.reset();
   vi.clearAllMocks();
+  // The charge only happens on a DELIVERABLE premium rail — see
+  // `isPremiumRailIntent` in ../hooks.ts. Without the Sheet configured nothing
+  // is debited and every refund assertion here would pass vacuously.
+  for (const name of HANDOFF_SHEET_ENV_VARS) vi.stubEnv(name, `test-${name}`);
   dest.resolve.mockReturnValue("PUBLISH_QUEUE");
   sheet.write.mockImplementation(async () => ({ ok: true, updatedRange: "A1" }));
   scheduledPost.update.mockImplementation(async () => ({}));
@@ -133,13 +151,14 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 describe("a post that reaches NEITHER rail is not billed", () => {
   it("SHEET RAIL: a failed Sheet write gives the credit back", async () => {
     // ⚠️ THE MUTATION SENTINEL. Delete the try/catch around the rails in
-    // enqueue.ts and this is 99 — the PRO creator paid for a post that reached
-    // neither rail.
+    // enqueue.ts and this is short by one PREMIUM_POST — the PRO creator paid
+    // for a partner post that reached neither rail.
     //
     // ═══ THE SECOND HALF OF THIS COMMENT WAS WRONG, AND HAS BEEN INVERTED ═══
     // It used to justify itself with "…marked SHEET_PENDING (so no sweep will
@@ -165,7 +184,7 @@ describe("a post that reaches NEITHER rail is not billed", () => {
       enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() }),
     ).rejects.toThrow(BOOM);
 
-    expect(await balance()).toBe(100);
+    expect(await balance()).toBe(PRO_CREDITS);
   });
 
   it("SHEET RAIL: the refund leaves the row IN the recovery sweep's selection set", async () => {
@@ -198,7 +217,7 @@ describe("a post that reaches NEITHER rail is not billed", () => {
       enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() }),
     ).rejects.toThrow(BOOM);
 
-    expect(await balance()).toBe(100);
+    expect(await balance()).toBe(PRO_CREDITS);
   });
 
   it("a failure in afterEnqueue refunds as well", async () => {
@@ -219,7 +238,7 @@ describe("a post that reaches NEITHER rail is not billed", () => {
       }),
     ).rejects.toThrow(BOOM);
 
-    expect(await balance()).toBe(100);
+    expect(await balance()).toBe(PRO_CREDITS);
   });
 
   it("the ORIGINAL error propagates unchanged — the refund never masks it", async () => {
@@ -249,7 +268,7 @@ describe("a post that reaches NEITHER rail is not billed", () => {
     expect(refunds.length).toBe(1);
     expect(refunds[0].refType).toBe(SCHEDULED_POST_REF_TYPE);
     expect(refunds[0].refId).toBe(POST);
-    expect(refunds[0].amountCredits).toBe(1);
+    expect(refunds[0].amountCredits).toBe(PREMIUM);
   });
 });
 
@@ -268,7 +287,7 @@ describe("the refund cannot mint credits", () => {
       }),
     ).rejects.toThrow(BOOM);
 
-    expect(await balance()).toBe(100);
+    expect(await balance()).toBe(PRO_CREDITS);
     expect(entriesOfType("REFUND").length).toBe(0);
   });
 
@@ -284,11 +303,11 @@ describe("the refund cannot mint credits", () => {
       }),
     ).rejects.toThrow(BOOM);
 
-    expect(await balance()).toBe(100);
+    expect(await balance()).toBe(PRO_CREDITS);
     expect(entriesOfType("REFUND").length).toBe(0);
   });
 
-  it("retrying a failing enqueue never refunds more than the one credit taken", async () => {
+  it("retrying a failing enqueue never refunds more than was taken", async () => {
     // Charge -> fail -> refund, five times over. The per-reference bound is what
     // holds this at parity; without it a flapping queue would pay the creator.
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
@@ -300,9 +319,33 @@ describe("the refund cannot mint credits", () => {
       ).rejects.toThrow(BOOM);
     }
 
-    expect(await balance()).toBe(100);
+    expect(await balance()).toBe(PRO_CREDITS);
     const refunded = entriesOfType("REFUND").reduce((n, e) => n + e.amountCredits, 0);
     const debited = -entriesOfType("DEBIT").reduce((n, e) => n + e.amountCredits, 0);
     expect(refunded).toBe(debited);
+  });
+});
+
+describe("⛳ an API-RAIL post was never charged, so there is nothing to give back", () => {
+  it("no debit and no refund when the post did not opt in to the partner rail", async () => {
+    // ⬅️ ADDED 2026-08-08. This is the shape of EVERY post in the product today
+    // (nothing sets `premiumRail`), so it is the case the compensating refund
+    // must handle most often — and the one where minting credits from nothing
+    // would be easiest. `refundUnplaceableScheduledPost` mirrors the charge's
+    // rail gate exactly for that reason.
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+    queue.add.mockRejectedValue(BOOM);
+
+    await expect(
+      enqueueScheduledPublish({
+        postId: POST,
+        scheduledAt: AT,
+        intent: intent({ premiumRail: false }),
+      }),
+    ).rejects.toThrow(BOOM);
+
+    expect(await balance()).toBe(PRO_CREDITS);
+    expect(entriesOfType("DEBIT").length).toBe(0);
+    expect(entriesOfType("REFUND").length).toBe(0);
   });
 });

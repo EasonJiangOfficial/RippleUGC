@@ -36,29 +36,37 @@ import {
 } from "@/lib/credits/trial-grant";
 import { getCreditBalance } from "@/lib/credits/account";
 import { priceCredits } from "@/lib/credits/rates";
-import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
+import { TRIAL_FREE_EDITS, TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 
 beforeEach(() => {
   fp.reset();
 });
 
 describe("TRIAL_GRANT_CREDITS — derived from the rate table, not typed", () => {
-  it("is exactly 5 posts + 5 edits at current prices", () => {
+  it("is exactly 5 PREMIUM posts + 5 edits at current prices", () => {
+    // ⬅️ The POST leg became PREMIUM_POST on 2026-08-08. The owner's trial is
+    // "5 videos autowarmup + editing for free", and AUTOWARMUP is the partner
+    // rail — the free API rail needs no credits at all, so funding the trial
+    // against it would leave the advertised warmup unpaid for.
     expect(TRIAL_GRANT_CREDITS).toBe(
-      priceCredits("POST", TRIAL_FREE_POSTS) + priceCredits("EDIT", TRIAL_FREE_POSTS),
+      priceCredits("PREMIUM_POST", TRIAL_FREE_POSTS) +
+        priceCredits("EDIT", TRIAL_FREE_EDITS),
     );
   });
 
-  it("is 25 today (POST 1, EDIT 4, 5 videos)", () => {
-    // The concrete number the owner asked for. If a repricing moves it, this
-    // assertion should be UPDATED to the new derived figure — never deleted, and
-    // never satisfied by hardcoding the old one back into the source.
-    expect(TRIAL_GRANT_CREDITS).toBe(25);
+  it("is 30 today (PREMIUM_POST 2, EDIT 4, 5 videos)", () => {
+    // ⬅️ UPDATED from 25, not deleted: the derivation did not change, the PRICE
+    // did (POST 1 → PREMIUM_POST 2, rate table v2). The concrete number is
+    // pinned so a repricing surfaces as a deliberate decision here rather than
+    // as an invisible drift in what the owner subsidises per signup — 5 warmed
+    // posts at $1.20 + 5 edits at $3.50 = $23.50 of real cost per trial.
+    expect(TRIAL_GRANT_CREDITS).toBe(30);
   });
 
-  it("covers posting AND editing every trial video", () => {
+  it("covers premium-posting AND editing every trial video", () => {
     expect(TRIAL_GRANT_CREDITS).toBeGreaterThanOrEqual(
-      TRIAL_FREE_POSTS * (priceCredits("POST", 1) + priceCredits("EDIT", 1)),
+      TRIAL_FREE_POSTS * priceCredits("PREMIUM_POST", 1) +
+        TRIAL_FREE_EDITS * priceCredits("EDIT", 1),
     );
   });
 });

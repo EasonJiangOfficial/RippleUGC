@@ -40,6 +40,11 @@ import {
 import { CREDIT_CENTS, formatCredits } from "@/lib/credits/cash-value";
 import { CREDIT_RATE_VERSION, priceCredits } from "@/lib/credits/rates";
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
+import { MONTHLY_LIST_PRICE } from "@/lib/pricing-display";
+import {
+  BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH,
+  INCLUDED_BOOSTED_CAMPAIGNS,
+} from "@/lib/plan/boosted-campaigns";
 
 /**
  * Spec Q7 — the monthly credit allotments the arithmetic rests on. READ FROM
@@ -110,7 +115,12 @@ describe("v3 is DERIVED, not decided — and the derivation is pinned HERE, not 
     // and unversioned by this change.
     expect(priceCredits("EDIT", 1)).toBe(4);
     expect(Number.isInteger(priceCredits("EDIT", 1))).toBe(true);
-    expect(CREDIT_RATE_VERSION).toBe(1);
+    // ⬅️ 2026-08-08: the pricing ladder APPENDED rate table v2. EDIT did NOT
+    // move (4 in both), which is exactly why `EDITOR_PAY_RATE_CENTS_V3 = 350`
+    // did not have to. Both facts are asserted, so a future version that DOES
+    // move the edit price turns this red and forces a deliberate pay v4.
+    expect(CREDIT_RATE_VERSION).toBe(2);
+    expect(priceCredits("EDIT", 1, 1)).toBe(priceCredits("EDIT", 1, 2));
   });
 
   it("1 credit = 100 cents, named once", () => {
@@ -155,9 +165,13 @@ describe("Ripple's 0.50 is a SUBTRACTION, never a transfer", () => {
 });
 
 describe("the Q16 arithmetic that forced the rate down", () => {
-  it("PRO = 25 edits/month and MAX = 125 edits/month", () => {
-    expect(maxEditsPerMonth(CREDITS_PER_MONTH.PRO)).toBe(25);
-    expect(maxEditsPerMonth(CREDITS_PER_MONTH.MAX)).toBe(125);
+  it("⬅️ RE-RUN 2026-08-08: PRO = 22.5 edits/month and MAX = 47.5 edits/month", () => {
+    // Q16 said explicitly that a future allotment change must RE-OPEN this
+    // arithmetic, and the pricing ladder did exactly that (PRO 100→55, MAX
+    // 500→190). Fractional now, and deliberately not rounded: the ceiling is a
+    // COST bound, and rounding it down would understate worst-case exposure.
+    expect(maxEditsPerMonth(CREDITS_PER_MONTH.PRO)).toBe(22.5);
+    expect(maxEditsPerMonth(CREDITS_PER_MONTH.MAX)).toBe(47.5);
   });
 
   it("shows why $15/job could not stand: $375 and $1,875 per seat per month", () => {
@@ -167,17 +181,24 @@ describe("the Q16 arithmetic that forced the rate down", () => {
       (maxEditsPerMonth(CREDITS_PER_MONTH.PRO) * EDITOR_PAY_RATE_CENTS_V1) / 100;
     const maxCostV1 =
       (maxEditsPerMonth(CREDITS_PER_MONTH.MAX) * EDITOR_PAY_RATE_CENTS_V1) / 100;
-    expect(proCostV1).toBe(375);
-    expect(maxCostV1).toBe(1875);
+    // ⬅️ RE-COMPUTED against the 2026-08-08 allotments (was $375 / $1,875 at
+    // 100/500 credits). The CONCLUSION is unchanged and is what the test is
+    // really for: $15/job exceeds the whole plan price on both tiers ($149 and
+    // $349), so it could never have stood.
+    expect(proCostV1).toBe(337.5);
+    expect(maxCostV1).toBe(712.5);
+    expect(proCostV1).toBeGreaterThan(MONTHLY_LIST_PRICE.pro);
+    expect(maxCostV1).toBeGreaterThan(MONTHLY_LIST_PRICE.max);
   });
 
-  it("v2 caps worst-case editor cost at $50 (PRO) and $250 (MAX) per seat per month", () => {
+  it("v2 caps worst-case editor cost at $45 (PRO) and $95 (MAX) per seat per month", () => {
     const proCostV2 =
       (maxEditsPerMonth(CREDITS_PER_MONTH.PRO) * EDITOR_PAY_RATE_CENTS_V2) / 100;
     const maxCostV2 =
       (maxEditsPerMonth(CREDITS_PER_MONTH.MAX) * EDITOR_PAY_RATE_CENTS_V2) / 100;
-    expect(proCostV2).toBe(50);
-    expect(maxCostV2).toBe(250);
+    // ⬅️ RE-COMPUTED against the 2026-08-08 allotments (was $50 / $250).
+    expect(proCostV2).toBe(45);
+    expect(maxCostV2).toBe(95);
 
     // A 7.5× reduction. ⚠️ This is NOT a margin claim: Q16 is explicit that any
     // margin claim is unverified until plan pricing exists. It only bounds the
@@ -219,14 +240,67 @@ describe("the Q16 constraint, RE-RUN with a credit finally worth something", () 
   const editorCostDollars = (credits: number) =>
     (maxEditsPerMonth(credits) * EDITOR_PAY_RATE_CENTS_V3) / 100;
 
-  it("worst-case editor cost at v3 is $87.50 (PRO) and $437.50 (MAX) per seat per month", () => {
-    expect(editorCostDollars(CREDITS_PER_MONTH.PRO)).toBe(87.5);
-    expect(editorCostDollars(CREDITS_PER_MONTH.MAX)).toBe(437.5);
+  it("⛳ worst-case editor cost at v3 is $78.75 (PRO) and $166.25 (MAX) per seat per month", () => {
+    // ⬅️ THE NUMBER THE 2026-08-08 ALLOTMENTS WERE SIZED AGAINST. This is not a
+    // consequence of the ladder, it is the INPUT to it: 90 and 190 credits were
+    // chosen so that a customer spending EVERY credit on edits still leaves a
+    // ~30% floor. Was $87.50 / $437.50 — the MAX figure exceeded the entire
+    // $349 plan price at the old 500-credit allotment.
+    expect(editorCostDollars(CREDITS_PER_MONTH.PRO)).toBe(78.75);
+    expect(editorCostDollars(CREDITS_PER_MONTH.MAX)).toBe(166.25);
   });
 
-  it("a month of credits has a FACE VALUE of $100 (PRO) and $500 (MAX)", () => {
-    expect(faceValueDollars(CREDITS_PER_MONTH.PRO)).toBe(100);
-    expect(faceValueDollars(CREDITS_PER_MONTH.MAX)).toBe(500);
+  it("⛳ THE FLOOR THE LADDER WAS BUILT FOR: $45 (30%) on PRO and $108 (31%) on MAX", () => {
+    // ⬅️ ADDED 2026-08-08. Q16's constraint was "rate < plan price ÷ max edits",
+    // which only bounded the LOSS. The owner's ladder set a TARGET instead, and
+    // this is it — computed from the real plan prices and the real bundled-campaign
+    // cost rather than asserted as prose.
+    //
+    // ⚠️ THE BUNDLED BOOSTED CAMPAIGNS ARE SUBTRACTED FIRST, and that ordering is
+    // the arithmetic rather than presentation: PRO includes 1 and MAX includes 3
+    // (lib/plan/boosted-campaigns.ts), at $25/month of partner cost EACH, carried
+    // whether or not the customer spends a single credit. Leaving them out would
+    // overstate PRO's floor by 17 points.
+    //
+    // This is the WORST case (every credit on editing). Realistic usage is a mix,
+    // which the owner modelled at ~46% and ~45%.
+    const bundledCost = (tier: "pro" | "max") =>
+      (INCLUDED_BOOSTED_CAMPAIGNS[tier === "pro" ? "PRO" : "MAX"] *
+        BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH) /
+      100;
+    const proMargin =
+      MONTHLY_LIST_PRICE.pro - bundledCost("pro") - editorCostDollars(CREDITS_PER_MONTH.PRO);
+    const maxMargin =
+      MONTHLY_LIST_PRICE.max - bundledCost("max") - editorCostDollars(CREDITS_PER_MONTH.MAX);
+    expect(bundledCost("pro")).toBe(25);
+    expect(bundledCost("max")).toBe(75);
+    expect(proMargin).toBe(45.25);
+    expect(maxMargin).toBe(107.75);
+    expect(Math.round((proMargin / MONTHLY_LIST_PRICE.pro) * 100)).toBe(30);
+    expect(Math.round((maxMargin / MONTHLY_LIST_PRICE.max) * 100)).toBe(31);
+  });
+
+  it("📌 THE UNTAKEN LEVER: a 3-credit premium post would lift PRO's floor to ~36%", () => {
+    // ⬅️ RECORDED, NOT TAKEN. The owner considered repricing a premium post from
+    // 2 to 3 credits on 2026-08-08 and kept it at 2. Encoding the arithmetic
+    // makes that a DECISION on the record rather than something nobody noticed —
+    // and makes the lever recomputable if the partner's price ever moves.
+    //
+    // The mechanism: 90 credits buys FEWER premium posts at 3, so the worst case
+    // (all editing) is untouched — what improves is the margin on the action
+    // itself, 40% → 60%, and therefore every realistic mix.
+    const PARTNER_COST_PER_PREMIUM_POST = 1.2;
+    const marginAt = (credits: number) =>
+      (credits * CREDIT_CENTS) / 100 - PARTNER_COST_PER_PREMIUM_POST;
+    expect(marginAt(priceCredits("PREMIUM_POST", 1))).toBeCloseTo(0.8, 10); // 40% of $2
+    expect(marginAt(3)).toBeCloseTo(1.8, 10); // 60% of $3
+    // …and the price the owner actually kept.
+    expect(priceCredits("PREMIUM_POST", 1)).toBe(2);
+  });
+
+  it("a month of credits has a FACE VALUE of $90 (PRO) and $190 (MAX)", () => {
+    expect(faceValueDollars(CREDITS_PER_MONTH.PRO)).toBe(90);
+    expect(faceValueDollars(CREDITS_PER_MONTH.MAX)).toBe(190);
   });
 
   it("the margin is 12.5% OF CREDITS SPENT ON EDITING — and only if credits are SOLD at face value", () => {

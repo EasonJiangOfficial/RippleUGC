@@ -42,7 +42,7 @@ import { getCreditBalance } from "./account";
 import { isCreditMeteredPlan } from "./plans";
 import { creditSpendRefusal } from "./kill-switch";
 import { postCreditEntryInTx } from "./ledger";
-import { priceCredits, type BillableAction } from "./rates";
+import { priceCredits, type CurrentBillableAction } from "./rates";
 import { CREDIT_TX_OPTIONS, type PrismaTx } from "./tx";
 
 export interface DebitCreditsInput {
@@ -59,8 +59,16 @@ export interface DebitCreditsInput {
    * would break the worker.
    */
   plan: Plan;
-  /** Priced by the versioned rate table (lib/credits/rates.ts). */
-  action: BillableAction;
+  /**
+   * Priced by the versioned rate table (lib/credits/rates.ts).
+   *
+   * ⚠️ `CurrentBillableAction`, NOT `BillableAction` — a NEW debit may only be
+   * for something the CURRENT table prices. That is what makes "the API rail is
+   * not credit-metered" a compile error rather than a convention: `POST` is
+   * still a `BillableAction` (v1 ledger rows carry it and must stay repriceable)
+   * but is unpriced at v2, so `action: "POST"` no longer type-checks here.
+   */
+  action: CurrentBillableAction;
   /** Billable OPERATIONS, not per-platform targets. Defaults to 1. */
   unitCount?: number;
   /** Provenance, and the identity the REFUND bound is computed over. Both are
@@ -287,7 +295,7 @@ export async function debitCredits(input: DebitCreditsInput): Promise<DebitCredi
 export async function quoteCredits(
   userId: string,
   plan: Plan,
-  action: BillableAction,
+  action: CurrentBillableAction,
   unitCount = 1,
 ): Promise<
   | { metered: false; requiredCredits: 0; balanceCredits: 0; affordable: true; shortfallCredits: 0 }

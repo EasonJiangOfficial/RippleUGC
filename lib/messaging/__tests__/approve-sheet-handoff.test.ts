@@ -129,6 +129,12 @@ function seedHeldPost(id: string, extra: Record<string, unknown> = {}): void {
     publishJobId: null,
     publishHandoff: null,
     publishHandoffAt: null,
+    // ⬅️ 2026-08-08: the rail is a per-post CHOICE persisted on the ROW, and
+    // brand approval re-resolves the destination FROM the row (it holds no
+    // ScheduleIntent). A held post that never opted in takes the free API rail,
+    // so this fixture opts in — which is precisely the property the approval
+    // path must not lose.
+    premiumRail: true,
     rejectionReason: null,
     description: "caption",
     user: { email: "creator@example.com" },

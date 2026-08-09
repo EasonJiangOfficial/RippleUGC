@@ -104,11 +104,14 @@ describe("LITE never reaches a credit check (spec Q8)", () => {
     expect(allotment).not.toBe(0);
   });
 
-  it("PRO and MAX ARE metered, at the owner's Q7 numbers", () => {
+  it("PRO and MAX ARE metered, at the owner's 2026-08-08 numbers", () => {
+    // ⬅️ Q7's 100/500 were RE-DERIVED to 90/190 by the pricing ladder — see the
+    // arithmetic on MONTHLY_CREDIT_ALLOTMENT (lib/credits/plans.ts) and the
+    // ratchet in lib/__tests__/plan-pro-max-feature-parity.test.ts.
     expect(isCreditMeteredPlan("PRO")).toBe(true);
     expect(isCreditMeteredPlan("MAX")).toBe(true);
-    expect(monthlyCreditAllotment("PRO")).toBe(100);
-    expect(monthlyCreditAllotment("MAX")).toBe(500);
+    expect(monthlyCreditAllotment("PRO")).toBe(90);
+    expect(monthlyCreditAllotment("MAX")).toBe(190);
   });
 
   it("every non-metered tier resolves to null, not 0", () => {
@@ -147,14 +150,34 @@ describe("LITE IS limited by the OLD plan-quota path (spec Q8)", () => {
     expect((await canCreatePost("lite-user")).allowed).toBe(true);
   });
 
-  it("enforces a campaign cap for LITE", async () => {
-    const cap = PLAN_LIMITS.LITE.campaigns;
-    expect(cap).toBeGreaterThan(0);
-    expect(cap).toBeLessThan(Infinity);
+  it("⬅️ INVERTED 2026-08-08 — LITE has NO campaign cap, and that is the product", async () => {
+    // Was "enforces a campaign cap for LITE" (cap 1). Owner, 2026-08-08: normal
+    // campaigns are API posting only, cost Ripple $0, and are UNLIMITED on every
+    // plan including LITE. The thing that costs money is a BOOSTED campaign,
+    // which LITE cannot have at all — a separate axis, asserted below.
+    //
+    // INVERTED, NOT DELETED: LITE is outside the credit system, so if a campaign
+    // cap ever came back it would once again be one of only two bounds on the
+    // tier, and it must not reappear without a decision.
+    expect(PLAN_LIMITS.LITE.campaigns).toBe(Infinity);
 
     prismaMock.user.findUnique.mockResolvedValue(settled("LITE"));
-    prismaMock.campaign.count.mockResolvedValue(cap);
-    expect((await canCreateCampaign("lite-user")).allowed).toBe(false);
+    prismaMock.campaign.count.mockResolvedValue(999);
+    expect((await canCreateCampaign("lite-user")).allowed).toBe(true);
+  });
+
+  it("⛳ LITE gets ZERO boosted campaigns — the axis that DOES cost money", async () => {
+    // The counterweight to the inversion above. Unlimited FREE campaigns are
+    // safe precisely because the expensive kind is a different thing that LITE
+    // cannot reach: it has no premium rail (lib/plan/publish-routing.ts) and no
+    // credits to buy an extra one with.
+    const { INCLUDED_BOOSTED_CAMPAIGNS, boostedCampaignEntitlement } = await import(
+      "@/lib/plan/boosted-campaigns"
+    );
+    expect(INCLUDED_BOOSTED_CAMPAIGNS.LITE).toBe(0);
+    // …and not even a purchased add-on could grant one.
+    expect(boostedCampaignEntitlement("LITE", 5)).toBe(0);
+    expect(boostedCampaignEntitlement("PRO", 5)).toBe(6);
   });
 
   it("refuses auto-warmup for LITE (warmupsPerDay 0 — provisional, see report)", async () => {

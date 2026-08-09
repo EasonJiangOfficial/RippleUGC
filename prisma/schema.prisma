@@ -849,6 +849,22 @@ model VerificationToken {
 
 // ─── Campaigns ────────────────────────────────────────────────────────────────
 
+/// How a campaign's posts are fulfilled — and therefore whether it costs money.
+///
+/// Owner, 2026-08-08: normal campaigns are API posting only and are UNLIMITED on
+/// every plan because they cost Ripple nothing; a BOOSTED campaign runs on the
+/// partner's phone farm (warm up, then post) at $25/month of real cost and is
+/// sold as a separate $49/month add-on. The policy, the prices and the counting
+/// live in lib/plan/boosted-campaigns.ts — this enum is only the storage.
+///
+/// ⚠️ NOT a UI label and not a plan tier. A campaign's fulfilment is orthogonal
+/// to its owner's plan: LITE cannot boost at all, PRO and MAX can boost as many
+/// as they buy add-ons for.
+enum CampaignFulfilment {
+  NORMAL
+  BOOSTED
+}
+
 model Campaign {
   id          String  @id @default(cuid())
   userId      String
@@ -888,6 +904,20 @@ model Campaign {
   // campaign inherit it onto their PublicCreator rows (fill-if-null stamping;
   // see docs/plans/admin-campaigns-and-join.md Phase 1c).
   nicheId          String?
+
+  // ═══ HOW THIS CAMPAIGN IS FULFILLED — AND WHETHER IT COSTS THE OWNER ══════
+  // Owner, 2026-08-08. NORMAL = API posting only, costs Ripple $0, UNLIMITED on
+  // every plan. BOOSTED = the partner's phone farm warms the accounts up and
+  // posts by hand, and costs Ripple $25 PER MONTH for as long as the campaign
+  // exists — sold as a $49/month add-on (lib/plan/boosted-campaigns.ts).
+  //
+  // ⚠️ `@default(NORMAL)` IS THE WHOLE SAFETY PROPERTY OF THIS COLUMN. All 195
+  // campaigns in production predate the distinction, and every one of them must
+  // land on the free side: a backfill that guessed BOOSTED would silently put
+  // ~$4,875/month of partner cost on the owner's card for campaigns nobody
+  // asked to boost. The migration adds the column WITH this default and writes
+  // no rows. Boosting is only ever an explicit, purchased act.
+  fulfilment       CampaignFulfilment @default(NORMAL)
 
   // Auto pay-cycle anchor (consumed by autoCreatePayCycles, lib/pay-cycle-service.ts).
   // payCycleAnchorDay:     MONTHLY only — UTC day-of-month the cycle starts (1-28).
@@ -1674,6 +1704,37 @@ model ScheduledPost {
   // See the `PublishHandoff` enum docblock above for why marking precedes the
   // Sheet write.
   publishHandoff   PublishHandoff?
+  // ═══ WHICH FULFILMENT RAIL THE CREATOR CHOSE FOR THIS POST ═══════════════
+  // Owner, 2026-08-08: *"I keep the normal api posting for all plans … then
+  // have OPTION to do the higher quality posting with warmup and thats on the
+  // credit system"*. FALSE = the API rail (Post-for-Me, free, bounded only by
+  // the daily post cap). TRUE = the PREMIUM rail — the partner warms the
+  // accounts up and posts by hand, at 2 credits (`PREMIUM_POST`).
+  //
+  // ⚠️ IT IS THE **CHOICE**, NOT THE OUTCOME, AND `publishHandoff` IS THE
+  // OUTCOME. They are two columns because they answer different questions at
+  // different times: this one is set once when the post is composed and never
+  // changes; `publishHandoff` tracks where the post actually got to and moves
+  // NULL → SHEET_PENDING → SHEET_WRITTEN → SHEET_PUBLISHED. Collapsing them
+  // would lose the choice the moment a handoff was retried or reversed.
+  //
+  // ⚠️ WHY IT IS PERSISTED AT ALL. Four paths mint a publish job for an
+  // ALREADY-EXISTING row — brand approval, release-from-hold, reschedule and
+  // managed dispatch — and each re-resolves the destination from the ROW, not
+  // from the original `ScheduleIntent`. Without a column, every one of them
+  // would silently downgrade an opted-in post back to the API rail, and the
+  // creator would have paid 2 credits for a partner post that auto-published.
+  //
+  // ⚠️ `@default(false)` IS LOAD-BEARING: every existing row is on the free
+  // rail, which is exactly right — the premium rail did not exist when they
+  // were created. No backfill, ever.
+  //
+  // NOT WRITABLE YET, DELIBERATELY: no composer control sets it (see
+  // `PREMIUM_RAIL_OPT_IN_DEFAULT` in lib/plan/publish-routing.ts), so today it
+  // is false on every row and the partner rail is unreachable. The column
+  // lands with the reader so the four sites above cannot be wired up later
+  // one at a time.
+  premiumRail      Boolean         @default(false)
   // When the Sheet append was CONFIRMED (set together with SHEET_WRITTEN).
   // Stays NULL while SHEET_PENDING, which is precisely the "handed off but
   // never actually written" set an operator must chase — spec Q10's stated

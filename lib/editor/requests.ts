@@ -181,6 +181,24 @@ export {
 } from "@/lib/editor/windows";
 
 /**
+ * ═══ "MAY THEY?" vs "IS IT EVEN SHOWN?" — TWO PREDICATES, RE-EXPORTED TOGETHER
+ * `isEditRequestEligiblePlan` above is THE AUTHORITY: PRO/MAX/ADMIN may raise a
+ * request, everything else is refused, and the server enforces it on every
+ * submit. `isEditingSurfaceHiddenForPlan` answers a PRESENTATION question that
+ * has a different answer for FREE — the owner asked for LITE's editing step to
+ * be omitted from the flow entirely (2026-08-08), while a lapsed trial must keep
+ * the refusal that explains what happened. Declared in a LEAF module because the
+ * planner slideout and the composer's step machine are client code and cannot
+ * import this file (it pulls Prisma); re-exported here so both rules are found
+ * in one place.
+ */
+export {
+  EDITING_SURFACE_HIDDEN_PLANS,
+  isEditingSurfaceHiddenForPlan,
+  type EditingSurfaceHiddenPlan,
+} from "@/lib/editor/editing-surface";
+
+/**
  * How many times an abandoned request is returned to the pool before it is
  * cancelled outright.
  *

@@ -49,6 +49,8 @@ vi.mock("@/lib/credits/account", () => ({
 
 import { GET, LOW_BALANCE_THRESHOLD_CREDITS } from "../balance/route";
 import { getCreditBalance } from "@/lib/credits/account";
+import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
+import { priceCredits } from "@/lib/credits/rates";
 
 beforeEach(() => {
   session.userId = "u1";
@@ -134,18 +136,26 @@ describe("a metered creator", () => {
     expect(body.metered).toBe(true);
     expect(body.plan).toBe("PRO");
     expect(body.balanceCredits).toBe(42);
-    // Owner spec Q7: PRO 100. Q1: a post is 1 credit, an edit is 4.
-    expect(body.monthlyAllotmentCredits).toBe(100);
-    expect(body.postCostCredits).toBe(1);
+    // ⬅️ 2026-08-08: PRO's allotment was re-derived to 90, and `postCostCredits`
+    // is now the PREMIUM (partner warmup+post) price of 2 — API posting is not
+    // credit-metered at all, so there is no "cost of a post" to report. The
+    // field name is unchanged deliberately (it is the wire contract two credit
+    // cards and the visual fixtures already read); what it MEANS is documented
+    // on the route.
+    expect(body.monthlyAllotmentCredits).toBe(MONTHLY_CREDIT_ALLOTMENT.PRO);
+    expect(body.monthlyAllotmentCredits).toBe(90);
+    expect(body.postCostCredits).toBe(priceCredits("PREMIUM_POST"));
+    expect(body.postCostCredits).toBe(2);
     expect(body.editCostCredits).toBe(4);
     expect(body.accountStatus).toBe("ACTIVE");
     expect(body.currentCycleKey).toBe("2026-07");
   });
 
-  it("uses MAX's allotment for a MAX creator (owner spec Q7: 500)", async () => {
+  it("uses MAX's allotment for a MAX creator (2026-08-08: 190)", async () => {
     session.plan = "MAX";
     const { body } = await call();
-    expect(body.monthlyAllotmentCredits).toBe(500);
+    expect(body.monthlyAllotmentCredits).toBe(MONTHLY_CREDIT_ALLOTMENT.MAX);
+    expect(body.monthlyAllotmentCredits).toBe(190);
   });
 
   it("does not flag a healthy balance as low", async () => {

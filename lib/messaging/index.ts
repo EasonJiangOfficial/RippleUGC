@@ -455,6 +455,11 @@ export async function handleApprovalDecision(
       userId: true,
       campaignId: true,
       videoId: true,
+      // The creator's per-post fulfilment rail (2026-08-08). Read here because
+      // the approval re-resolves the publish destination from this row and has
+      // no `ScheduleIntent` to carry the choice — see the
+      // `resolvePublishDestination` call in the APPROVED branch.
+      premiumRail: true,
       user: { select: MANAGED_FULFILMENT_SELECT },
     },
   });
@@ -600,6 +605,11 @@ export async function handleApprovalDecision(
         userId: post.userId,
         hasVideo: Boolean(post.videoId),
         willPublish: true,
+        // ⛳ THE RAIL, FROM THE ROW. Since 2026-08-08 the partner rail is a
+        // per-post CHOICE and this path holds no `ScheduleIntent`. Omitting it
+        // would approve an opted-in post onto the free API rail after the
+        // creator paid 2 credits for the partner one.
+        premiumRail: post.premiumRail,
       })) === "EXTERNAL_SHEET";
 
     // Atomic claim: only the winner transitions PENDING_APPROVAL → SCHEDULED.

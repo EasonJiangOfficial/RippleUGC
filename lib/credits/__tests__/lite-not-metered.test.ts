@@ -42,13 +42,21 @@ import {
 import { debitCredits, quoteCredits } from "@/lib/credits/debit";
 import { grantCycleCredits, expireCycleCredits } from "@/lib/credits/cycle";
 import { refundCredits } from "@/lib/credits/refund";
+import { priceCredits } from "@/lib/credits/rates";
 
 beforeEach(() => {
   fp.reset();
 });
 
+/**
+ * A representative billable action. ⬅️ Was `POST` until 2026-08-08; API posting
+ * is no longer credit-metered on ANY plan, so `POST` is not a current billable
+ * action and does not type-check as a debit input. Nothing in this suite depends
+ * on which action it is — the whole point is that a non-metered plan never gets
+ * as far as pricing one.
+ */
 const POST = {
-  action: "POST" as const,
+  action: "PREMIUM_POST" as const,
   refType: "SCHEDULED_POST_GROUP",
   refId: "g1",
 };
@@ -61,9 +69,31 @@ describe("the credit policy table (owner spec Q7/Q8)", () => {
     expect([...CREDIT_METERED_PLANS].sort()).toEqual(["MAX", "PRO"]);
   });
 
-  it("uses the owner's exact allotments: PRO 100, MAX 500", () => {
-    expect(MONTHLY_CREDIT_ALLOTMENT.PRO).toBe(100);
-    expect(MONTHLY_CREDIT_ALLOTMENT.MAX).toBe(500);
+  it("⬅️ INVERTED 2026-08-08 — uses the owner's RE-DERIVED allotments: PRO 90, MAX 190", () => {
+    // ═══ WHAT THIS PINNED BEFORE, AND WHY IT MOVED ═════════════════════════
+    // It pinned spec Q7's "lite is 0, pro 100, max 500" (2026-07-30). Q7 was
+    // written before a credit had a cash value, before the partner's costs were
+    // known, and while API posting was still metered — so 100/500 were chosen
+    // numbers, not derived ones.
+    //
+    // The owner's 2026-08-08 pricing ladder re-derived them from real costs.
+    // The binding case is a customer who spends the WHOLE allotment on edits at
+    // $0.875/credit (4 credits buys an edit that pays an editor $3.50):
+    //
+    //   PRO  $149 − $25 (1 bundled boosted campaign) −  90 × $0.875 = $45  (30% floor)
+    //   MAX  $349 − $75 (3 bundled boosted campaigns) − 190 × $0.875 = $108 (31% floor)
+    // The bundled campaigns are subtracted BEFORE the credits because they are
+    // cost the plan carries whether or not a credit is ever spent.
+    //
+    // INVERTED, NOT DELETED: the reason this assertion existed — that the
+    // allotments are an OWNER decision and not an agent's guess — is unchanged,
+    // so it still names both numbers explicitly and still fails loudly if either
+    // moves. The arithmetic that produced them is re-run against these constants
+    // in lib/editor/__tests__/pay-rate.test.ts.
+    expect(MONTHLY_CREDIT_ALLOTMENT.PRO).toBe(90);
+    expect(MONTHLY_CREDIT_ALLOTMENT.MAX).toBe(190);
+    // The relationship the tiers are sold on, pinned independently of the values.
+    expect(MONTHLY_CREDIT_ALLOTMENT.MAX).toBeGreaterThan(MONTHLY_CREDIT_ALLOTMENT.PRO);
   });
 
   it.each(NOT_METERED)("%s is NOT credit-metered", (plan) => {
@@ -157,7 +187,7 @@ describe("debitCredits — a LITE user is NEVER blocked and NEVER charged", () =
     expect(res.ok).toBe(true);
     if (!res.ok) throw new Error("unreachable");
     expect(res.metered).toBe(true);
-    expect(res.chargedCredits).toBe(1);
+    expect(res.chargedCredits).toBe(priceCredits("PREMIUM_POST"));
   });
 });
 
@@ -189,19 +219,22 @@ describe("grantCycleCredits — a LITE user gets NO account and NO zero-grant", 
     expect(fp.accounts.size).toBe(0);
   });
 
-  it("derives the allotment from the plan without being told: PRO gets 100", async () => {
+  it("derives the allotment from the plan without being told: PRO", async () => {
+    // The VALUES are pinned once, with the owner's quote, in the policy-table
+    // describe at the top of this file. What this asserts is that the GRANT
+    // reads them from the table instead of being handed a number.
     const res = await grantCycleCredits({ userId: "u_pro", plan: "PRO", cycleKey: "2026-07" });
     expect(res.skipped).toBe(false);
     if (res.skipped) throw new Error("unreachable");
-    expect(res.grantedCredits).toBe(100);
-    expect(res.balanceCredits).toBe(100);
+    expect(res.grantedCredits).toBe(MONTHLY_CREDIT_ALLOTMENT.PRO);
+    expect(res.balanceCredits).toBe(MONTHLY_CREDIT_ALLOTMENT.PRO);
   });
 
-  it("derives the allotment from the plan without being told: MAX gets 500", async () => {
+  it("derives the allotment from the plan without being told: MAX", async () => {
     const res = await grantCycleCredits({ userId: "u_max", plan: "MAX", cycleKey: "2026-07" });
     expect(res.skipped).toBe(false);
     if (res.skipped) throw new Error("unreachable");
-    expect(res.grantedCredits).toBe(500);
+    expect(res.grantedCredits).toBe(MONTHLY_CREDIT_ALLOTMENT.MAX);
   });
 });
 
@@ -252,7 +285,7 @@ describe("refundCredits / the operator expireCycleCredits — plan-agnostic, and
     // chargeback, closure), which is the one case they most need it for.
     await grantCycleCredits({ userId: "u_down", plan: "PRO", cycleKey: "2026-07" });
     const res = await expireCycleCredits({ userId: "u_down", cycleKey: "2026-07" });
-    expect(res.expiredCredits).toBe(100);
+    expect(res.expiredCredits).toBe(MONTHLY_CREDIT_ALLOTMENT.PRO);
     expect(res.balanceCredits).toBe(0);
   });
 });

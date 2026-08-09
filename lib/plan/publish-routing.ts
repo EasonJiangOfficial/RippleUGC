@@ -1,37 +1,76 @@
 /**
  * lib/plan/publish-routing.ts — DOES THIS PLAN AUTO-PUBLISH, OR HAND OFF?
  *
- * ⚠️ THIS MODULE IS CURRENTLY INERT. Nothing in production calls it. It exists
- * so that the Sheet-destination unit CONSUMES a tier predicate rather than
- * re-deriving a plan check at each of the 14 interception points the
- * current-state map enumerated. Defining it once, now, is the whole point: a
- * routing rule spelled out inline at fourteen call sites is a rule that will
- * drift at one of them, and the failure mode of drifting THIS rule is a PRO/MAX
- * post that was meant for staff handoff silently publishing itself to the
- * platforms.
+ * It exists so that the Sheet-destination unit CONSUMES a tier predicate rather
+ * than re-deriving a plan check at each of the 14 interception points the
+ * current-state map enumerated. Defining it once is the whole point: a routing
+ * rule spelled out inline at fourteen call sites is a rule that will drift at
+ * one of them, and the failure mode of drifting THIS rule is a PRO/MAX post that
+ * was meant for staff handoff silently publishing itself to the platforms.
  *
- * ═══ THE OWNER SPEC (Q4, verbatim) ═════════════════════════════════════════
+ * ═══ SPEC Q4 (2026-07-31, verbatim) — SUPERSEDED, READ ON ══════════════════
  *   "sheet replaces autoposting for pro and max plan
  *    for lite it uses postforme still"
  *
- * So: PRO and MAX hand off; LITE keeps the existing Post-for-Me auto-publish
- * pipeline. Both paths stay alive and must be maintained in parallel — the
+ * Under Q4 this table was a TOTAL FUNCTION FROM TIER TO DESTINATION: being PRO
+ * meant every post handed off, always.
+ *
+ * ═══ THE 2026-08-08 PRICING LADDER MADE IT AN ELIGIBILITY TABLE ════════════
+ * Owner, verbatim: *"I keep the normal api posting for all plans and lite is
+ * only limited to api posting without auto warmup or editing and then the other
+ * ones api posting is limited to 70 on pro and 100 on max then have OPTION to
+ * do the higher quality posting with warmup and thats on the credit system"*.
+ *
+ * "I keep the normal api posting for ALL PLANS" and "have the OPTION" contradict
+ * Q4's per-tier reading directly. There are now TWO RAILS, and the choice
+ * between them is PER POST, not per tier:
+ *
+ *   API RAIL      `AUTO_PUBLISH`. Post-for-Me. EVERY plan, including PRO and
+ *                 MAX. Bounded by `PLAN_LIMITS[plan].postsPerDay` (40/60/100)
+ *                 and NOT credit-metered at all (lib/credits/rates.ts v2 prices
+ *                 no `POST` action). This is the DEFAULT for every post.
+ *   PREMIUM RAIL  `EXTERNAL_HANDOFF`. The partner's phone farm — warm the
+ *                 account up, then post — reached through the staff Sheet.
+ *                 Costs 2 credits (`PREMIUM_POST`). OPT-IN, and only PRO/MAX
+ *                 may opt in.
+ *
+ * So {@link PLAN_PUBLISH_ROUTING} below keeps exactly the values it had, and
+ * they now answer a DIFFERENT QUESTION: not "where does this plan's post go?"
+ * but **"which rail may this plan reach beyond the API rail?"**. The per-POST
+ * answer is {@link resolvePublishRouting}, which requires the opt-in as well.
+ *
+ * ⚠️ WHY THAT DISTINCTION IS THE WHOLE POINT OF THIS CHANGE. A premium post
+ * costs the owner $1.20 at the partner. Under the Q4 reading every PRO/MAX post
+ * was routed there automatically and — after this unit removed the 1-credit API
+ * charge — would have been FREE to the customer. Coupling the rail to the
+ * charge, in one predicate both `lib/scheduling/destination.ts` and
+ * `lib/scheduling/hooks.ts` consume, is what makes "handed to the partner" and
+ * "cost 2 credits" the same decision instead of two that can drift apart.
+ *
+ * Both publish paths stay alive and must be maintained in parallel — the
  * publish pipeline is NOT retired.
  *
  * ═══ THE TIERS THE OWNER DID NOT NAME ══════════════════════════════════════
- * Q4 names exactly three tiers. Two more exist and each needs an answer, so
- * each is decided explicitly below rather than left to a `default:` branch —
+ * The owner names exactly three tiers. Two more exist and each needs an answer,
+ * so each is decided explicitly below rather than left to a `default:` branch —
  * a default is how an unnamed tier silently inherits the wrong behaviour.
  *
- *   FREE  → AUTO_PUBLISH. FREE is not in the V2 lineup; it is the lapsed-trial /
- *           coaching-account state. Routing it to a STAFF fulfilment queue would
- *           commit Ripple staff to posting for non-paying users — the one
- *           direction that is expensive and irreversible. Preserves today's
- *           behaviour.
+ *   FREE  → AUTO_PUBLISH only. FREE is not in the V2 lineup; it is the
+ *           lapsed-trial / coaching-account state. Letting it reach the partner
+ *           rail would commit Ripple staff and a paid partner to posting for
+ *           non-paying users — the one direction that is expensive and
+ *           irreversible. Preserves today's behaviour.
  *
- *   ADMIN → AUTO_PUBLISH. Staff accounts must keep an end-to-end testable
+ *   ADMIN → AUTO_PUBLISH only. Staff accounts must keep an end-to-end testable
  *           publish path; routing operator posts into the staff handoff queue
  *           would obstruct support and pollute the queue with test rows.
+ *
+ *   LITE  → AUTO_PUBLISH only, and this one IS named: *"lite is only limited to
+ *           api posting without auto warmup or editing"*. LITE also holds ZERO
+ *           credits and is outside the credit system entirely
+ *           (lib/credits/plans.ts), so admitting it to a 2-credit rail would be
+ *           the one way a LITE user could ever meet an insufficient-credits
+ *           block. Two independent reasons, both pointing the same way.
  *
  * ═══ CALLERS MUST PASS THE *EFFECTIVE* PLAN ════════════════════════════════
  * Pass `effectivePlan(user)` (lib/plan.ts), never the raw `User.plan` column.
@@ -58,11 +97,14 @@ import { PLAN_TIERS, planTierFromDb, type PlanTier } from "@/lib/plan-tiers";
 /**
  * Where a scheduled post for this plan is destined.
  *
- * `AUTO_PUBLISH`     — the existing Post-for-Me / provider-adapter pipeline
- *                      publishes it automatically at its scheduled time.
- * `EXTERNAL_HANDOFF` — the post is handed to an external, staff-operated
- *                      destination and a human publishes it. Ripple's own
- *                      publish pipeline MUST NOT pick it up.
+ * `AUTO_PUBLISH`     — THE API RAIL. The existing Post-for-Me / provider-adapter
+ *                      pipeline publishes it automatically at its scheduled
+ *                      time. Free; bounded only by the daily post cap.
+ * `EXTERNAL_HANDOFF` — THE PREMIUM RAIL. The post is handed to an external,
+ *                      staff-operated destination and the partner warms the
+ *                      account up and publishes it by hand. Ripple's own
+ *                      publish pipeline MUST NOT pick it up. Costs 2 credits
+ *                      (`PREMIUM_POST`, lib/credits/rates.ts).
  *
  * Deliberately named for the BEHAVIOUR, not for the Google Sheet. The Sheet is
  * one implementation of the handoff destination (spec Q9) and the tier rule
@@ -71,17 +113,27 @@ import { PLAN_TIERS, planTierFromDb, type PlanTier } from "@/lib/plan-tiers";
 export type PublishRouting = "AUTO_PUBLISH" | "EXTERNAL_HANDOFF";
 
 /**
- * The complete tier → routing table. A `Record<PlanTier, …>` on purpose: adding
- * a tier to the Plan enum without deciding its routing is a compile error, not
- * a silent fall-through to auto-publish.
+ * The complete tier → **ELIGIBILITY** table: the highest rail this tier may
+ * reach. A `Record<PlanTier, …>` on purpose: adding a tier to the Plan enum
+ * without deciding its rail is a compile error, not a silent fall-through.
+ *
+ * ⚠️ `EXTERNAL_HANDOFF` HERE MEANS "MAY", NOT "WILL". Read the module header.
+ * It used to mean "will, always"; since the 2026-08-08 ladder the premium rail
+ * is a per-post OPT-IN and the API rail is the default for every plan. The
+ * per-post answer is {@link resolvePublishRouting}. The VALUES are unchanged —
+ * PRO and MAX are still the only tiers the partner serves — so every existing
+ * consumer that asks "which tiers involve the partner at all?"
+ * (`lib/creator/partner-call.ts` is the live one) keeps the answer it had.
  */
 export const PLAN_PUBLISH_ROUTING: Readonly<Record<PlanTier, PublishRouting>> =
   Object.freeze({
-    // Not a V2 tier — lapsed trials and coaching accounts. Unchanged behaviour.
+    // Not a V2 tier — lapsed trials and coaching accounts. API rail only.
     FREE: "AUTO_PUBLISH",
-    // Spec Q4, verbatim: "for lite it uses postforme still".
+    // Owner 2026-08-08: "lite is only limited to api posting". API rail only,
+    // and LITE has no credits to pay for the other one anyway.
     LITE: "AUTO_PUBLISH",
-    // Spec Q4: "sheet replaces autoposting for pro and max plan".
+    // Owner 2026-08-08: PRO/MAX "have option to do the higher quality posting
+    // with warmup and thats on the credit system". ELIGIBLE, not automatic.
     PRO: "EXTERNAL_HANDOFF",
     MAX: "EXTERNAL_HANDOFF",
     // Operator accounts keep a testable end-to-end publish path.
@@ -89,37 +141,103 @@ export const PLAN_PUBLISH_ROUTING: Readonly<Record<PlanTier, PublishRouting>> =
   });
 
 /**
- * THE Q4 PREDICATE. Pass an EFFECTIVE plan (see the module header).
+ * The highest rail this PLAN may reach. Pass an EFFECTIVE plan (see the header).
  *
- * @example
- *   const plan = effectivePlan(user);
- *   if (isExternalHandoffPlan(plan)) {
- *     // persist a sweep-excluded destination marker, then write the Sheet row
- *   }
+ * ⚠️ NOT the routing decision for a POST — that is {@link resolvePublishRouting},
+ * which also needs the per-post opt-in. Using this function alone to route a
+ * post would send every PRO/MAX post to the partner at $1.20 a time, which is
+ * precisely the behaviour the ladder replaced.
  */
 export function publishRoutingForPlan(plan: PrismaPlan): PublishRouting {
   return PLAN_PUBLISH_ROUTING[planTierFromDb(plan)];
 }
 
 /**
- * Convenience form of {@link publishRoutingForPlan} for the common branch.
+ * MAY this plan use the premium (partner) rail at all?
  *
- * ⚠️ A `true` here is NOT sufficient on its own. The scheduling refactor found
- * that `resolvePublishDestination` is invisible to every recovery sweep: a post
- * routed away from auto-publish will be dragged back onto the publish queue by
- * `recoverOverdueScheduledPosts` within a minute unless its destination is
- * PERSISTED and every sweep predicate excludes it. This predicate answers
- * "should it hand off?"; it does not and cannot answer "is it safe from the
- * sweeps?". That remains the Sheet unit's responsibility.
+ * @example
+ *   const plan = effectivePlan(user);
+ *   if (isExternalHandoffPlan(plan)) {
+ *     // offer the premium-rail option; a partner call is required first
+ *   }
+ *
+ * ⚠️ A `true` here is NOT sufficient on its own, for TWO independent reasons.
+ *   1. It is eligibility, not a choice. The post must also have OPTED IN —
+ *      {@link resolvePublishRouting}.
+ *   2. The scheduling refactor found that `resolvePublishDestination` is
+ *      invisible to every recovery sweep: a post routed away from auto-publish
+ *      will be dragged back onto the publish queue by
+ *      `recoverOverdueScheduledPosts` within a minute unless its destination is
+ *      PERSISTED and every sweep predicate excludes it. This predicate cannot
+ *      answer "is it safe from the sweeps?"; that remains the Sheet unit's job.
  */
 export function isExternalHandoffPlan(plan: PrismaPlan): boolean {
   return publishRoutingForPlan(plan) === "EXTERNAL_HANDOFF";
 }
 
 /**
- * The tiers that hand off, as a list — for admin/reporting surfaces and for
- * building a DB `plan: { in: … }` filter. Derived from the table above so it can
- * never disagree with the predicate.
+ * ⛳ THE PER-POST RAIL DECISION. Both the DESTINATION
+ * (`lib/scheduling/destination.ts`) and the CHARGE (`lib/scheduling/hooks.ts`)
+ * must call THIS, and nothing else, so that "went to the partner" and "cost 2
+ * credits" can never disagree.
+ *
+ * @param plan          the row owner's EFFECTIVE plan.
+ * @param premiumRail   did this post OPT IN to the partner rail? Undefined and
+ *                      `false` mean the same thing — see
+ *                      {@link PREMIUM_RAIL_OPT_IN_DEFAULT}.
+ * @param premiumRailAvailable
+ *                      can this SERVICE actually deliver to the partner right
+ *                      now? Defaults to `true`; the scheduling callers pass the
+ *                      handoff-Sheet configuration check
+ *                      (`missingHandoffSheetEnvVars()`).
+ *
+ * ⚠️ AVAILABILITY IS PART OF THE RAIL DECISION, NOT A LAYER ABOVE IT, AND THAT
+ * IS LOAD-BEARING. The handoff Sheet is unconfigured in every environment that
+ * exists, so an opted-in post falls back to the publish queue. If the CHARGE
+ * were computed from the opt-in alone while the DESTINATION also consulted
+ * availability, the customer would pay 2 credits for a partner post that
+ * auto-published instead — billed for a rail they did not get. One function
+ * answers both questions from the same three inputs, so that cannot happen.
+ *
+ * A request for the premium rail from an INELIGIBLE plan is silently downgraded
+ * to the API rail rather than throwing, for the same fail-safe reason: the post
+ * still publishes (LITE's whole product is API posting), nobody is charged for a
+ * rail they cannot use, and no free work reaches the partner. A throw here would
+ * turn a stray flag into a failed schedule for a paying customer.
+ */
+export function resolvePublishRouting(args: {
+  plan: PrismaPlan;
+  premiumRail?: boolean | null;
+  premiumRailAvailable?: boolean;
+}): PublishRouting {
+  if (!args.premiumRail) return "AUTO_PUBLISH";
+  if (args.premiumRailAvailable === false) return "AUTO_PUBLISH";
+  return isExternalHandoffPlan(args.plan) ? "EXTERNAL_HANDOFF" : "AUTO_PUBLISH";
+}
+
+/**
+ * The premium rail is OPT-IN, and the default is OFF.
+ *
+ * ⚠️⚠️ NOTHING IN THE TREE CAN SET IT TO `true` YET, AND THAT IS A KNOWN,
+ * DELIBERATE GAP — NOT AN OVERSIGHT. Making the choice reachable needs three
+ * things this unit did not build:
+ *   1. a composer control ("post this one through the partner — 2 credits");
+ *   2. a PERSISTED column on `ScheduledPost`, because the choice has to survive
+ *      a reschedule, a release-from-hold and a brand approval — the four other
+ *      `publishJobId` mint sites re-resolve the destination from a row, not from
+ *      the original intent, and would silently downgrade an opted-in post;
+ *   3. an affordability pre-check, so the option greys out at < 2 credits
+ *      instead of throwing `ScheduleCreditsRefusedError` at submit.
+ * Until then every post takes the API rail, which is the owner's stated default
+ * ("I keep the normal api posting for all plans") and is FREE — so the gap costs
+ * nobody money and strands no work at the partner.
+ */
+export const PREMIUM_RAIL_OPT_IN_DEFAULT = false;
+
+/**
+ * The tiers ELIGIBLE for the premium rail, as a list — for admin/reporting
+ * surfaces and for building a DB `plan: { in: … }` filter. Derived from the
+ * table above so it can never disagree with the predicate.
  *
  * ⚠️ As a RAW DB predicate this is only correct for tiers where the stored
  * column equals the effective plan. It is NOT correct for MAX (a lapsed trial

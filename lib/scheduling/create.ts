@@ -41,7 +41,7 @@ import type { ScheduleIntent } from "./types";
  * commit-witness, the route-level 500 handlers) keeps seeing the same error.
  *
  * ⚠️ `recordScheduledPostsCreated` NOW HAS BEHAVIOUR AND CAN THROW. It posts
- * the 1-credit POST charge (owner spec Q1/Q3) for a chargeable row belonging to
+ * the PREMIUM_POST charge (2 credits, premium rail only) for a chargeable row belonging to
  * a credit-metered creator, and a refusal — insufficient balance, the kill
  * switch, a frozen account — surfaces as `ScheduleCreditsRefusedError` AFTER
  * the insert has run.

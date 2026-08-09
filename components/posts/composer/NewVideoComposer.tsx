@@ -181,6 +181,19 @@ export interface NewVideoComposerProps {
   readonly onCreated: () => void;
   /** Opens the accounts modal — the only fix for "no accounts connected". */
   readonly onConnectAccounts: () => void;
+  /**
+   * Does this creator's TIER have editing at all? `false` OMITS the `assets`
+   * step from the Plan flow entirely (owner, 2026-08-08: LITE's flow must "not
+   * include the auto editing part").
+   *
+   * ⚠️ `undefined` MEANS "NOT KNOWN YET" AND KEEPS THE STEP. The page learns it
+   * from `GET /api/user/plan`, which resolves after mount; defaulting to present
+   * is the fail-safe direction (see `ComposerFlowOptions.editingAvailable`).
+   * Read from `getPlanStatus().editingAvailable` — the SAME
+   * `isEditRequestEligiblePlan` predicate the server enforces with — so the flow
+   * a creator walks and the request the server would accept cannot disagree.
+   */
+  readonly editingAvailable?: boolean;
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -216,6 +229,7 @@ export function NewVideoComposer({
   campaigns,
   onCreated,
   onConnectAccounts,
+  editingAvailable,
 }: NewVideoComposerProps) {
   const toast = useToast();
 
@@ -327,13 +341,15 @@ export function NewVideoComposer({
   );
 
   /**
-   * The flow's SHAPE is data-dependent: the campaign step exists only when
-   * choosing one is a real decision. Memoised so the "current step fell out of
-   * the flow" guard below has stable deps.
+   * The flow's SHAPE is data-dependent on TWO facts: the campaign step exists
+   * only when choosing one is a real decision, and the `assets` (editing) step
+   * exists only for a tier that HAS editing — LITE's is omitted entirely rather
+   * than shown-and-refused (owner, 2026-08-08). Memoised so the "current step
+   * fell out of the flow" guard below has stable deps.
    */
   const flowOptions = useMemo(
-    () => ({ campaignCount: campaigns.length }),
-    [campaigns.length],
+    () => ({ campaignCount: campaigns.length, editingAvailable }),
+    [campaigns.length, editingAvailable],
   );
   const steps = useMemo(
     () => (path ? stepsForPath(path, flowOptions) : []),
@@ -373,11 +389,31 @@ export function NewVideoComposer({
     if (!campaignId && campaigns.length === 1) setCampaignId(campaigns[0].id);
   }, [campaigns, campaignId]);
 
-  // `campaigns` arrives from a fetch and can change mid-flow (a refetch, a
-  // campaign created in another tab). If that removes the step we are standing
-  // on, `stepIndex` goes to -1 and `nextStep` returns null — which would make
-  // Continue read "Schedule it" and SUBMIT. Snap back to the first step
-  // instead; it is the only step guaranteed to exist.
+  // Both flow inputs arrive from fetches and can change MID-FLOW: `campaigns`
+  // on a refetch or a campaign created in another tab, and `editingAvailable`
+  // when the plan fetch resolves or the creator's plan changes under them (an
+  // upgrade in another tab, a trial lapsing). If that removes the step we are
+  // standing on, `stepIndex` goes to -1 and `nextStep` returns null — which
+  // would make Continue read "Schedule it" and SUBMIT. Snap back to the first
+  // step instead; it is the only step guaranteed to exist.
+  //
+  // ⚠️ WHAT A MID-COMPOSER PLAN CHANGE DOES, DECIDED EXPLICITLY:
+  //   · standing anywhere BUT `assets` when editing disappears → nothing
+  //     happens. The step vanishes from the dots and from `nextStep`; no state
+  //     is lost and the creator is not interrupted. This is the common case,
+  //     because `editingAvailable` normally resolves before a path is even
+  //     chosen.
+  //   · standing ON `assets` when it disappears → snapped to the first step.
+  //     Every collected value survives (they live in state, not in the step),
+  //     so this costs clicks, not work — and it is strictly better than the
+  //     alternative of leaving the creator on a screen that is no longer in
+  //     their flow, where Continue silently means Submit.
+  //   · editing APPEARING mid-flow (a LITE creator upgrades in another tab)
+  //     inserts the step ahead of them; they reach it by pressing Continue as
+  //     normal. Nothing snaps, because the step they are on still exists.
+  // The server is the authority either way: `POST /api/editing/requests`
+  // re-checks the tier, so a stale client can never actually place a request a
+  // LITE creator is not entitled to.
   useEffect(() => {
     if (!path || steps.length === 0) return;
     if (!steps.includes(step)) setStep(steps[0]);
@@ -833,7 +869,21 @@ export function NewVideoComposer({
       // (AUTO_EDIT_WITHOUT_MATERIAL / MATERIAL_WITHOUT_AUTO_EDIT) and a
       // handoff that can only be refused is 4 credits of anxiety and a scary
       // toast. This is the client stating the same contract.
-      if (path === "plan" && autoEdit && assets.length > 0) {
+      //
+      // ⚠️ AND THE TIER, THIRD. `editingAvailable === false` OMITS the `assets`
+      // step, so a LITE creator can never stage a file or flip the toggle and
+      // the first two terms are already false — this is belt AND braces for the
+      // one case they are not: a plan that changed mid-composer, after material
+      // was staged. Attempting the handoff there would be a guaranteed 403 and a
+      // scary toast on an otherwise successful post. `!== false` rather than
+      // truthiness, because `undefined` (not yet known) must not block a PRO
+      // creator's handoff.
+      if (
+        path === "plan" &&
+        editingAvailable !== false &&
+        autoEdit &&
+        assets.length > 0
+      ) {
         handoffNote = await sendToEditor(id);
       }
 
@@ -858,6 +908,7 @@ export function NewVideoComposer({
     autoEdit,
     caption,
     campaignId,
+    editingAvailable,
     ensureDraft,
     hashtags,
     instagramByAccount,

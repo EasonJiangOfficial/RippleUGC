@@ -1,16 +1,31 @@
 /**
  * lib/scheduling/__tests__/destination.test.ts
  *
- * The destination seam is LIVE as of Ripple V2 (owner spec Q4, verbatim:
- * "sheet replaces autoposting for pro and max plan / for lite it uses postforme
- * still"). This file pins the routing table, the trial trap, the
- * only-what-would-publish rule, and the drift guard on the duplicated
- * `effectivePlan`.
+ * ═══ ⬅️ INVERTED 2026-08-08: THE RAIL IS PER-POST, NOT PER-TIER ════════════
+ * This suite used to assert spec Q4 as a TOTAL FUNCTION FROM TIER TO
+ * DESTINATION — "sheet replaces autoposting for pro and max plan / for lite it
+ * uses postforme still" — i.e. being PRO meant every post handed off, always.
  *
- * `lib/plan/publish-routing.ts` — previously a module with ZERO consumers —
- * is the tier predicate under test here, reached through the resolver rather
- * than asserted directly, so "the routing table exists" and "the routing table
- * is what production consults" are the same assertion.
+ * The owner's pricing ladder replaced that: *"I keep the normal api posting for
+ * all plans … then have OPTION to do the higher quality posting with warmup and
+ * thats on the credit system"*. So the API rail is the DEFAULT for every plan
+ * including PRO and MAX, and the Sheet handoff is the premium partner rail a
+ * post OPTS IN to (`ScheduleIntent.premiumRail`) at 2 credits.
+ *
+ * ⚠️ THE ASSERTIONS WERE INVERTED, NOT DELETED, AND THE TIER TABLE IS STILL
+ * TESTED — it just answers a different question now: **eligibility**. Each
+ * "routes PRO to EXTERNAL_SHEET" case became a PAIR — opted-in PRO still hands
+ * off, and default PRO does not — because dropping the first half would have
+ * left the premium rail entirely unproven, and dropping the second would have
+ * left the free default unproven. Both halves are load-bearing: the first is
+ * $1.20/post of partner cost, the second is every post in the product today.
+ *
+ * Also pinned here: the trial trap, the only-what-would-publish rule, the
+ * rollout gate, and the drift guard on the duplicated `effectivePlan`.
+ *
+ * `lib/plan/publish-routing.ts` is the predicate under test, reached through the
+ * resolver rather than asserted directly, so "the routing table exists" and "the
+ * routing table is what production consults" are the same assertion.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
@@ -26,6 +41,7 @@ import type { ScheduleIntent, ScheduleOrigin } from "../types";
 import { effectivePlan, EFFECTIVE_PLAN_SELECT } from "@/lib/plan";
 import { PLAN_TIERS, planTierFromDb, type PlanTier } from "@/lib/plan-tiers";
 import { HANDOFF_SHEET_ENV_VARS } from "@/lib/sheets/handoff-config";
+import { resolvePublishRouting } from "@/lib/plan/publish-routing";
 
 /**
  * The V2 handoff ACTIVATES WITH ITS CONFIGURATION (see the rollout-gate comment
@@ -65,6 +81,11 @@ const ORIGINS: ScheduleOrigin[] = [
   "EDIT_REQUEST_DELIVERY",
 ];
 
+/**
+ * The DEFAULT intent — API rail, because that is what every production caller
+ * builds today (nothing sets `premiumRail`) and what the owner made the default
+ * for every plan.
+ */
 function intent(over: Partial<ScheduleIntent> = {}): ScheduleIntent {
   return {
     origin: "CREATOR_API",
@@ -75,6 +96,11 @@ function intent(over: Partial<ScheduleIntent> = {}): ScheduleIntent {
     willPublish: true,
     ...over,
   };
+}
+
+/** A post that OPTED IN to the premium (partner) rail — the paid path. */
+function premiumIntent(over: Partial<ScheduleIntent> = {}): ScheduleIntent {
+  return intent({ premiumRail: true, ...over });
 }
 
 /** A settled, non-trial account on `plan` — the simple case. */
@@ -93,22 +119,65 @@ function clientReturning(user: unknown) {
   return { client: { user: { findUnique } } as never, findUnique };
 }
 
-describe("resolvePublishDestination — the Q4 tier split", () => {
+describe("resolvePublishDestination — the tier split is ELIGIBILITY, and the rail is a per-post CHOICE", () => {
   it.each([
+    // An OPTED-IN post from an eligible tier is the ONLY thing that reaches the
+    // partner. Each of these costs the owner $1.20 and the creator 2 credits.
     ["PRO", "EXTERNAL_SHEET"],
     ["MAX", "EXTERNAL_SHEET"],
-    // Q4 verbatim: "for lite it uses postforme still".
+    // Owner 2026-08-08: "lite is only limited to api posting". LITE also holds
+    // zero credits, so it could not pay for the rail even if it were offered.
     ["LITE", "PUBLISH_QUEUE"],
     // Not a V2 tier — lapsed trials / coaching accounts. Routing them to a
-    // STAFF queue would commit staff to posting for non-paying users.
+    // STAFF queue would commit staff and a paid partner to posting for
+    // non-paying users.
     ["FREE", "PUBLISH_QUEUE"],
     // Operators keep an end-to-end testable publish path.
     ["ADMIN", "PUBLISH_QUEUE"],
-  ] as const)("routes %s to %s", async (plan, expected) => {
+  ] as const)("routes an OPTED-IN %s post to %s", async (plan, expected) => {
     const { client } = clientReturning(settledUser(plan));
-    await expect(resolvePublishDestination(intent(), client)).resolves.toBe(
-      expected,
+    await expect(
+      resolvePublishDestination(premiumIntent(), client),
+    ).resolves.toBe(expected);
+  });
+
+  it.each(PLAN_TIERS)(
+    "⛳ routes a DEFAULT (non-opted-in) %s post to the API rail — every tier, no exceptions",
+    async (plan) => {
+      // ⬅️ THE OTHER HALF OF THE INVERSION, and the one that matters most in
+      // production: nothing sets `premiumRail` today, so THIS is what every
+      // post in the product does. If PRO/MAX ever silently returned to
+      // EXTERNAL_SHEET by tier, every one of their posts would go to the
+      // partner at $1.20 — and, since the API rail is not credit-metered, would
+      // do so for FREE. Derived from PLAN_TIERS so a new tier cannot be added
+      // without answering this.
+      const { client } = clientReturning(settledUser(plan));
+      await expect(resolvePublishDestination(intent(), client)).resolves.toBe(
+        "PUBLISH_QUEUE",
+      );
+    },
+  );
+
+  it("an ABSENT premiumRail is the API rail — `undefined` is not 'maybe'", async () => {
+    const { client } = clientReturning(settledUser("PRO"));
+    const noFlag = intent();
+    expect(noFlag).not.toHaveProperty("premiumRail");
+    await expect(resolvePublishDestination(noFlag, client)).resolves.toBe(
+      "PUBLISH_QUEUE",
     );
+  });
+
+  it("an INELIGIBLE tier that asks for the premium rail is DOWNGRADED, never refused", async () => {
+    // Fail-safe direction: the post still publishes (LITE's whole product is
+    // API posting), nobody is charged for a rail they cannot use, and no free
+    // work reaches the partner. A throw here would turn a stray flag into a
+    // failed schedule for a paying customer.
+    for (const plan of ["LITE", "FREE", "ADMIN"] as const) {
+      const { client } = clientReturning(settledUser(plan));
+      await expect(
+        resolvePublishDestination(premiumIntent(), client),
+      ).resolves.toBe("PUBLISH_QUEUE");
+    }
   });
 
   /**
@@ -121,9 +190,9 @@ describe("resolvePublishDestination — the Q4 tier split", () => {
   it("a residual ULTRA row still lands on EXTERNAL_SHEET, via the MAX fold", async () => {
     expect(planTierFromDb("ULTRA")).toBe("MAX");
     const { client } = clientReturning(settledUser(planTierFromDb("ULTRA")));
-    await expect(resolvePublishDestination(intent(), client)).resolves.toBe(
-      "EXTERNAL_SHEET",
-    );
+    await expect(
+      resolvePublishDestination(premiumIntent(), client),
+    ).resolves.toBe("EXTERNAL_SHEET");
   });
 
   it("covers EVERY tier in PLAN_TIERS — no tier is left undecided", async () => {
@@ -131,7 +200,7 @@ describe("resolvePublishDestination — the Q4 tier split", () => {
     // through as an untested case.
     for (const plan of PLAN_TIERS) {
       const { client } = clientReturning(settledUser(plan));
-      const got = await resolvePublishDestination(intent(), client);
+      const got = await resolvePublishDestination(premiumIntent(), client);
       expect(["PUBLISH_QUEUE", "EXTERNAL_SHEET"]).toContain(got);
     }
   });
@@ -147,21 +216,21 @@ describe("resolvePublishDestination — the Q4 tier split", () => {
       stripeSubscriptionId: null,
       trialDecisionMade: false,
     });
-    await expect(resolvePublishDestination(intent(), client)).resolves.toBe(
-      "PUBLISH_QUEUE",
-    );
+    await expect(
+      resolvePublishDestination(premiumIntent(), client),
+    ).resolves.toBe("PUBLISH_QUEUE");
   });
 
-  it("an ACTIVE trial resolves to MAX and IS handed off", async () => {
+  it("an ACTIVE trial resolves to MAX and IS handed off when it opts in", async () => {
     const { client } = clientReturning({
       plan: "FREE",
       trialEndsAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
       stripeSubscriptionId: null,
       trialDecisionMade: false,
     });
-    await expect(resolvePublishDestination(intent(), client)).resolves.toBe(
-      "EXTERNAL_SHEET",
-    );
+    await expect(
+      resolvePublishDestination(premiumIntent(), client),
+    ).resolves.toBe("EXTERNAL_SHEET");
   });
 
   it("selects exactly the four EFFECTIVE_PLAN_SELECT columns", async () => {
@@ -204,11 +273,11 @@ describe("resolvePublishDestination — only diverts what would actually publish
     expect(findUnique).not.toHaveBeenCalled();
   });
 
-  it("diverts a PRO/MAX row for EVERY origin that does publish with a video", async () => {
+  it("diverts an OPTED-IN PRO/MAX row for EVERY origin that does publish with a video", async () => {
     for (const origin of ORIGINS) {
       const { client } = clientReturning(settledUser("PRO"));
       await expect(
-        resolvePublishDestination(intent({ origin }), client),
+        resolvePublishDestination(premiumIntent({ origin }), client),
       ).resolves.toBe("EXTERNAL_SHEET");
     }
   });
@@ -236,30 +305,61 @@ describe("resolvePublishDestination — only diverts what would actually publish
  * The handoff therefore ACTIVATES WITH ITS CONFIGURATION.
  */
 describe("resolvePublishDestination — activation is gated on the Sheet existing", () => {
-  it("falls back to the publish queue for PRO/MAX when the Sheet is NOT configured", async () => {
+  it("falls back to the publish queue for an OPTED-IN PRO/MAX post when the Sheet is NOT configured", async () => {
     unprovisionSheet();
     // (Q17: the ULTRA arm folded into MAX — see the tier-split describe above.)
     for (const plan of ["PRO", "MAX"] as const) {
       const { client } = clientReturning(settledUser(plan));
-      await expect(resolvePublishDestination(intent(), client)).resolves.toBe(
-        "PUBLISH_QUEUE",
-      );
+      await expect(
+        resolvePublishDestination(premiumIntent(), client),
+      ).resolves.toBe("PUBLISH_QUEUE");
     }
   });
 
+  it("⛳ AND THE CHARGE FOLLOWS IT — availability is an input to the rail, not a layer above it", async () => {
+    // ⬅️ ADDED 2026-08-08. `lib/scheduling/hooks.ts` charges 2 PREMIUM_POST
+    // credits by calling the SAME `resolvePublishRouting` with the SAME three
+    // inputs. If availability were checked only here, the charge would still
+    // see "PREMIUM" and the creator would pay for a partner post that quietly
+    // auto-published. This asserts the shared predicate agrees with what the
+    // resolver above just did.
+    unprovisionSheet();
+    expect(
+      resolvePublishRouting({
+        plan: "PRO",
+        premiumRail: true,
+        premiumRailAvailable: false,
+      }),
+    ).toBe("AUTO_PUBLISH");
+    provisionSheet();
+    expect(
+      resolvePublishRouting({
+        plan: "PRO",
+        premiumRail: true,
+        premiumRailAvailable: true,
+      }),
+    ).toBe("EXTERNAL_HANDOFF");
+  });
+
   it("SAYS SO LOUDLY — the fallback is never silent", async () => {
-    // This is the one case where a PRO/MAX post auto-publishes contrary to Q4.
-    // A silent fallback would make that indistinguishable from the feature
-    // working, which is how an unprovisioned integration stays unprovisioned.
+    // This is the one case where a post the creator ASKED to send through the
+    // partner auto-publishes instead. A silent fallback would make that
+    // indistinguishable from the feature working, which is how an unprovisioned
+    // integration stays unprovisioned.
     unprovisionSheet();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { client } = clientReturning(settledUser("MAX"));
-    await resolvePublishDestination(intent(), client);
+    await resolvePublishDestination(premiumIntent(), client);
 
     expect(warn).toHaveBeenCalledTimes(1);
     const message = String(warn.mock.calls[0][0]);
     expect(message).toMatch(/WILL auto-publish/);
-    expect(message).toMatch(/Q4/);
+    // ⬅️ Was `/Q4/`. The warning now names what the creator actually loses —
+    // the premium rail they asked for — rather than a spec question number.
+    expect(message).toMatch(/PREMIUM/);
+    // …and it must say the charge did NOT happen, or the reader cannot tell
+    // whether to refund.
+    expect(message).toMatch(/NOT charged/);
     for (const name of HANDOFF_SHEET_ENV_VARS) expect(message).toContain(name);
     warn.mockRestore();
   });
@@ -270,6 +370,19 @@ describe("resolvePublishDestination — activation is gated on the Sheet existin
     unprovisionSheet();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { client } = clientReturning(settledUser("LITE"));
+    await resolvePublishDestination(premiumIntent(), client);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("⛳ stays silent for a post that never ASKED for the partner rail", async () => {
+    // ⬅️ ADDED 2026-08-08, and it is the case that matters operationally: no
+    // production caller sets `premiumRail`, so without this condition the
+    // unconfigured Sheet would log one warning per PRO/MAX post, forever, about
+    // a rail nobody requested — burying the real signal completely.
+    unprovisionSheet();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { client } = clientReturning(settledUser("MAX"));
     await resolvePublishDestination(intent(), client);
     expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
@@ -280,19 +393,23 @@ describe("resolvePublishDestination — activation is gated on the Sheet existin
     // hand posts to a writer guaranteed to fail.
     delete process.env.HANDOFF_SHEET_REFRESH_TOKEN;
     const { client } = clientReturning(settledUser("MAX"));
-    await expect(resolvePublishDestination(intent(), client)).resolves.toBe(
-      "PUBLISH_QUEUE",
-    );
+    await expect(
+      resolvePublishDestination(premiumIntent(), client),
+    ).resolves.toBe("PUBLISH_QUEUE");
   });
 
   it("activates the instant the Sheet IS configured — no deploy needed", async () => {
     unprovisionSheet();
     const { client: before } = clientReturning(settledUser("MAX"));
-    expect(await resolvePublishDestination(intent(), before)).toBe("PUBLISH_QUEUE");
+    expect(await resolvePublishDestination(premiumIntent(), before)).toBe(
+      "PUBLISH_QUEUE",
+    );
 
     provisionSheet();
     const { client: after } = clientReturning(settledUser("MAX"));
-    expect(await resolvePublishDestination(intent(), after)).toBe("EXTERNAL_SHEET");
+    expect(await resolvePublishDestination(premiumIntent(), after)).toBe(
+      "EXTERNAL_SHEET",
+    );
   });
 });
 

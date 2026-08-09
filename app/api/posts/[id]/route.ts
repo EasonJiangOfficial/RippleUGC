@@ -3207,6 +3207,12 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         userId: updated.userId,
         hasVideo: Boolean(updated.videoId),
         willPublish: true,
+        // ⛳ THE RAIL, FROM THE ROW. Since 2026-08-08 the partner rail is a
+        // per-post CHOICE, and this path has no `ScheduleIntent` to read it
+        // from — it is minting a job for a row that already exists. Omitting it
+        // would downgrade an opted-in post to the free API rail AFTER the
+        // creator was charged 2 credits for the partner one.
+        premiumRail: updated.premiumRail,
       })) === "EXTERNAL_SHEET";
     // Flip status → SCHEDULED, promote the held targets, and (when eligible) mint
     // the fresh publish job — ALL under the parent row lock. Re-read the tuple the
@@ -3581,6 +3587,9 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         userId: updated.userId,
         hasVideo: Boolean(updated.videoId),
         willPublish: true,
+        // ⛳ From the ROW — see RELEASE_FROM_HOLD above. Moving a post an hour
+        // later must not move it onto a different rail.
+        premiumRail: updated.premiumRail,
       })) === "EXTERNAL_SHEET";
     // CAS the fresh publishJobId onto the row BEFORE touching BullMQ (requirement:
     // no queue side effect precedes a successful compare-and-set). The predicate

@@ -60,6 +60,8 @@ const asDb = (db: MockDb) => db as unknown as Parameters<typeof getActiveCampaig
 const FREE_USER = { plan: "FREE", trialEndsAt: null };
 const PRO_USER = { plan: "PRO", trialEndsAt: null };
 const MAX_USER = { plan: "MAX", trialEndsAt: null };
+/** LITE — a sold tier with, since 2026-08-08, no campaign cap at all. */
+const LITE_USER = { plan: "LITE", trialEndsAt: null };
 const ADMIN_USER = { plan: "ADMIN", trialEndsAt: null };
 
 describe("getActiveCampaignCount", () => {
@@ -185,8 +187,13 @@ describe("reconcileDowngrade — keep N, archive the rest", () => {
   });
 
   it("rejects a keep id that is not one of the user's active campaigns", async () => {
-    db.user.findUnique.mockResolvedValue(PRO_USER); // cap 3
-    // 4 active > cap 3 so the over-cap gate passes; "ghost" is then rejected as
+    // ⬅️ 2026-08-08: PRO's campaign cap became `Infinity` (a NORMAL campaign is
+    // API posting and costs Ripple $0, so there is nothing to ration), which
+    // means a PRO user can never be over cap and this branch is unreachable for
+    // them. Re-pointed at FREE — the lapsed-trial terminal state, which still
+    // has a cap of 1 and is now the ONLY tier a downgrade can strand.
+    db.user.findUnique.mockResolvedValue(FREE_USER); // cap 1
+    // 4 active > cap 1 so the over-cap gate passes; "ghost" is then rejected as
     // not one of the user's active campaigns.
     db.campaign.findMany.mockResolvedValue([
       { id: "c1" },
@@ -194,11 +201,10 @@ describe("reconcileDowngrade — keep N, archive the rest", () => {
       { id: "c3" },
       { id: "c4" },
     ]);
-    const result = await reconcileDowngrade(
-      "u1",
-      ["c1", "c2", "ghost"],
-      asDb(db),
-    );
+    // ONE real id + one ghost: the count matches the cap of 1 only after the
+    // ghost is rejected, which is precisely the ordering under test — the
+    // membership check must run before the count check.
+    const result = await reconcileDowngrade("u1", ["ghost"], asDb(db));
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toMatch(/invalid or already archived/i);
     expect(db.campaign.updateMany).not.toHaveBeenCalled();
@@ -269,9 +275,11 @@ describe("reconcileDowngrade — keep N, archive the rest", () => {
   });
 
   it("rejects over-archiving: keeping fewer than the cap while over cap", async () => {
-    // 5 active on MAX (cap 7)? No — pick PRO cap 3 with 5 active. Keeping only 1
-    // would archive 4, but the downgrade only requires archiving 2 (5 → 3).
-    db.user.findUnique.mockResolvedValue(PRO_USER); // cap 3
+    // ⬅️ Re-pointed from PRO (cap 3) to FREE (cap 1) for the same reason as
+    // above: the sold tiers have no campaign cap since 2026-08-08, so only FREE
+    // can be over one. Keeping ZERO would archive all 5, but the downgrade only
+    // requires archiving 4 (5 → 1).
+    db.user.findUnique.mockResolvedValue(FREE_USER); // cap 1
     db.campaign.findMany.mockResolvedValue([
       { id: "c1" },
       { id: "c2" },
@@ -279,10 +287,34 @@ describe("reconcileDowngrade — keep N, archive the rest", () => {
       { id: "c4" },
       { id: "c5" },
     ]);
-    const result = await reconcileDowngrade("u1", ["c1"], asDb(db));
+    const result = await reconcileDowngrade("u1", [], asDb(db));
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toMatch(/must keep 3 campaigns/i);
+    if (!result.ok) expect(result.error).toMatch(/must keep 1 campaign/i);
     expect(db.campaign.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("⛳ A SOLD TIER CAN NEVER BE OVER CAP — nothing is archived on a PRO or MAX downgrade", () => {
+    // ⬅️ ADDED 2026-08-08, and it is the positive form of every re-pointing
+    // above. Normal campaigns are unlimited on LITE/PRO/MAX because they cost
+    // Ripple nothing; the cost that DOES exist is a BOOSTED campaign, which is a
+    // separate $49/month add-on on its own axis
+    // (lib/plan/boosted-campaigns.ts). If a sold tier ever regains a finite
+    // campaign cap, a downgrade starts silently archiving live customers'
+    // campaigns again — so the absence is asserted, not assumed.
+    return (async () => {
+      for (const user of [LITE_USER, PRO_USER, MAX_USER]) {
+        const d = makeDb();
+        d.user.findUnique.mockResolvedValue(user);
+        d.campaign.count.mockResolvedValue(50);
+        const status = await getReconcileStatus("u1", asDb(d));
+        expect(status).not.toBeNull();
+        expect(status!.campaignLimit).toBe(Infinity);
+        expect(status!.needsReconcile).toBe(false);
+        expect(status!.mustArchive).toBe(0);
+        // 50 active campaigns and not one of them needs archiving.
+        expect(status!.activeCount).toBe(50);
+      }
+    })();
   });
 
   it("pauses the drive-watch folders of every archived campaign (in the tx)", async () => {
@@ -442,14 +474,18 @@ describe("restoreCampaignsOnUpgrade — re-upgrade auto-restore", () => {
   });
 
   it("restores DOWNGRADE-archived campaigns newest-first, up to headroom", async () => {
-    db.user.findUnique.mockResolvedValue(MAX_USER); // cap 10
-    db.campaign.count.mockResolvedValue(3); // headroom 7
-    db.campaign.findMany.mockResolvedValue([{ id: "a" }, { id: "b" }]);
-    db.campaign.updateMany.mockResolvedValue({ count: 2 });
+    // ⬅️ Re-pointed from MAX (cap 10, headroom 7) to FREE. MAX is now unlimited,
+    // and the unlimited path takes a DIFFERENT branch — no `take`, restore
+    // everything — which is asserted separately below. This test is about the
+    // BOUNDED branch, which now only FREE reaches.
+    db.user.findUnique.mockResolvedValue({ ...FREE_USER });
+    db.campaign.count.mockResolvedValue(0); // cap 1, headroom 1
+    db.campaign.findMany.mockResolvedValue([{ id: "a" }]);
+    db.campaign.updateMany.mockResolvedValue({ count: 1 });
 
     const r = await restoreCampaignsOnUpgrade("u1", asDb(db));
-    expect(r.restoredCount).toBe(2);
-    expect(r.restoredIds).toEqual(["a", "b"]);
+    expect(r.restoredCount).toBe(1);
+    expect(r.restoredIds).toEqual(["a"]);
 
     // Only OWN DOWNGRADE archives, newest archived first, capped at headroom.
     expect(db.campaign.findMany).toHaveBeenCalledWith({
@@ -461,13 +497,31 @@ describe("restoreCampaignsOnUpgrade — re-upgrade auto-restore", () => {
       },
       orderBy: { archivedAt: "desc" },
       select: { id: true },
-      take: 7,
+      take: 1,
     });
   });
 
+  it("⛳ an UNLIMITED tier restores EVERYTHING, with no `take` at all", async () => {
+    // ⬅️ ADDED 2026-08-08. Every sold tier is `Infinity` now, so this — not the
+    // bounded branch above — is the path a real upgrade takes. It is the happy
+    // ending of the change: a creator who was forced to archive campaigns while
+    // lapsed gets ALL of them back on resubscribing, not "up to 3".
+    db.user.findUnique.mockResolvedValue(PRO_USER);
+    db.campaign.count.mockResolvedValue(40);
+    db.campaign.findMany.mockResolvedValue([{ id: "a" }, { id: "b" }, { id: "c" }]);
+    db.campaign.updateMany.mockResolvedValue({ count: 3 });
+
+    const r = await restoreCampaignsOnUpgrade("u1", asDb(db));
+    expect(r.restoredCount).toBe(3);
+    const args = db.campaign.findMany.mock.calls[0][0] as Record<string, unknown>;
+    expect(args).not.toHaveProperty("take");
+  });
+
   it("is a no-op when there is no headroom (active == cap)", async () => {
-    db.user.findUnique.mockResolvedValue(PRO_USER); // cap 3
-    db.campaign.count.mockResolvedValue(3); // headroom 0
+    // ⬅️ Re-pointed from PRO to FREE — see the describe above. Only a capped
+    // tier can run out of headroom, and FREE is the only capped tier left.
+    db.user.findUnique.mockResolvedValue(FREE_USER); // cap 1
+    db.campaign.count.mockResolvedValue(1); // headroom 0
     const r = await restoreCampaignsOnUpgrade("u1", asDb(db));
     expect(r).toEqual({ restoredCount: 0, restoredIds: [] });
     expect(db.campaign.findMany).not.toHaveBeenCalled();
@@ -593,17 +647,20 @@ describe("restoreCampaignsOnUpgrade — concurrency never over-restores", () => 
     return { client, store, activeCount };
   }
 
-  it("two concurrent restores on PRO (cap 3) never exceed the cap", async () => {
-    // 1 active + 4 DOWNGRADE-archived. Headroom on PRO = 3 - 1 = 2.
+  it("two concurrent restores on a CAPPED tier never exceed the cap", async () => {
+    // ⬅️ Re-pointed from PRO to FREE on 2026-08-08: PRO's campaign cap is now
+    // `Infinity`, so the serialization this test exists to prove would have
+    // nothing to bound and the assertion would have become vacuous. FREE (cap 1)
+    // is the only capped tier left, and the CONCURRENCY property is unchanged.
+    // 0 active + 4 DOWNGRADE-archived. Headroom on FREE = 1 - 0 = 1.
     const initial: Row[] = [
-      { id: "active", archivedAt: null, archiveReason: null, userId: "u1" },
       { id: "a1", archivedAt: new Date("2026-01-04"), archiveReason: "DOWNGRADE", userId: "u1" },
       { id: "a2", archivedAt: new Date("2026-01-03"), archiveReason: "DOWNGRADE", userId: "u1" },
       { id: "a3", archivedAt: new Date("2026-01-02"), archiveReason: "DOWNGRADE", userId: "u1" },
       { id: "a4", archivedAt: new Date("2026-01-01"), archiveReason: "DOWNGRADE", userId: "u1" },
     ];
     const { client, activeCount } = makeTxDb(initial, {
-      plan: "PRO",
+      plan: "FREE",
       trialEndsAt: null,
     });
     const db = asDb(client as unknown as MockDb);
@@ -614,19 +671,24 @@ describe("restoreCampaignsOnUpgrade — concurrency never over-restores", () => 
       restoreCampaignsOnUpgrade("u1", db),
     ]);
 
-    // Combined restores fill exactly the headroom (2) — never more.
+    // Combined restores fill exactly the headroom (1) — never more.
     const totalRestored = r1.restoredCount + r2.restoredCount;
-    expect(totalRestored).toBe(2);
-    // Active count = 1 original + 2 restored = 3 = the PRO cap. Not 5.
-    expect(activeCount()).toBe(3);
-    expect(activeCount()).toBeLessThanOrEqual(3);
+    expect(totalRestored).toBe(1);
+    // Active count = 0 original + 1 restored = 1 = the FREE cap. Not 4.
+    expect(activeCount()).toBe(1);
+    expect(activeCount()).toBeLessThanOrEqual(1);
     // No campaign id is restored twice across the two calls.
     const allIds = [...r1.restoredIds, ...r2.restoredIds];
     expect(new Set(allIds).size).toBe(allIds.length);
   });
 
-  it("many concurrent restores still cap at MAX (10) headroom", async () => {
-    // 2 active + 10 DOWNGRADE-archived. Headroom on MAX = 10 - 2 = 8.
+  it("⛳ many concurrent restores on an UNLIMITED tier restore EVERYTHING, exactly once each", async () => {
+    // ⬅️ INVERTED 2026-08-08. This asserted that five concurrent restores stop
+    // at MAX's cap of 10. MAX has no campaign cap any more, so the bound is
+    // gone — but the OTHER property the serialization provides is not, and it
+    // is the one that would corrupt data: no campaign may be restored TWICE by
+    // two racing calls. That is what is pinned now, and it is strictly the
+    // harder half.
     const initial: Row[] = [
       { id: "act1", archivedAt: null, archiveReason: null, userId: "u1" },
       { id: "act2", archivedAt: null, archiveReason: null, userId: "u1" },
@@ -648,8 +710,11 @@ describe("restoreCampaignsOnUpgrade — concurrency never over-restores", () => 
     );
 
     const totalRestored = results.reduce((s, r) => s + r.restoredCount, 0);
-    expect(totalRestored).toBe(8); // exactly the headroom
-    expect(activeCount()).toBe(10); // the MAX cap, never above
+    expect(totalRestored).toBe(10); // ALL of them — no cap to stop at
+    expect(activeCount()).toBe(12); // 2 already active + 10 restored
+    // …and NOT ONE of them twice, which is what the advisory lock is for.
+    const allIds = results.flatMap((r) => r.restoredIds);
+    expect(new Set(allIds).size).toBe(allIds.length);
   });
 });
 

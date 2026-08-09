@@ -38,12 +38,27 @@ import { createFakePrisma } from "@/lib/credits/__tests__/fake-prisma";
 const fp = createFakePrisma();
 holder.current = fp.client;
 
+/**
+ * ⬅️ 2026-08-08: the allotments MOVED (PRO 100→75, MAX 500→210). Read from the
+ * policy module, never re-typed — this suite pins the DRIVER's idempotency and
+ * rollover behaviour, not the size of an allotment. The allotment VALUES have
+ * their own ratchets, with the owner's quote, in
+ * lib/credits/__tests__/lite-not-metered.test.ts and
+ * lib/__tests__/plan-pro-max-feature-parity.test.ts.
+ */
+const PRO_CREDITS = MONTHLY_CREDIT_ALLOTMENT.PRO;
+const MAX_CREDITS = MONTHLY_CREDIT_ALLOTMENT.MAX;
+/** One premium (partner warmup+post) charge — 2 credits at rate table v2. */
+const PREMIUM_POST = priceCredits("PREMIUM_POST");
+
 import { runCreditCycle, CREDIT_CYCLE_PAGE_SIZE } from "@/lib/credits/cycle-driver";
 import { billingCycleKey } from "@/lib/credits/billing-cycle";
 import { debitCredits, quoteCredits } from "@/lib/credits/debit";
 import { grantCycleCredits } from "@/lib/credits/cycle";
 import { assertCreditInvariant, postCreditEntry } from "@/lib/credits/ledger";
 import { getOrCreateCreditAccount } from "@/lib/credits/account";
+import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
+import { priceCredits } from "@/lib/credits/rates";
 import {
   TRIAL_CYCLE_KEY,
   TRIAL_GRANT_CREDITS,
@@ -89,7 +104,7 @@ afterEach(() => {
 });
 
 describe("THE DRIVER GRANTS — the failure this unit exists to fix", () => {
-  it("a PRO creator with no account gets an account and 100 credits", async () => {
+  it("a PRO creator with no account gets an account and PRO's allotment", async () => {
     // ⚠️ MUTATION SENTINEL. Make `runCreditCycle` a no-op and this is the first
     // thing that fails. Before this module existed, THIS was production.
     fp.seedUser({ id: "u_pro", plan: "PRO", createdAt: ANCHOR_15 });
@@ -97,39 +112,39 @@ describe("THE DRIVER GRANTS — the failure this unit exists to fix", () => {
     const s = await runCreditCycle({ now: MID_CYCLE });
 
     expect(s.granted).toBe(1);
-    expect(s.grantedCredits).toBe(100);
-    expect(await balanceOf("u_pro")).toBe(100);
+    expect(s.grantedCredits).toBe(PRO_CREDITS);
+    expect(await balanceOf("u_pro")).toBe(PRO_CREDITS);
   });
 
-  it("MAX gets 500 and LITE gets nothing at all — not even an account (Q8)", async () => {
+  it("MAX gets its allotment and LITE gets nothing at all — not even an account (Q8)", async () => {
     fp.seedUser({ id: "u_max", plan: "MAX", createdAt: ANCHOR_15 });
     fp.seedUser({ id: "u_lite", plan: "LITE", createdAt: ANCHOR_15 });
 
     const s = await runCreditCycle({ now: MID_CYCLE });
 
-    expect(await balanceOf("u_max")).toBe(500);
+    expect(await balanceOf("u_max")).toBe(MAX_CREDITS);
     // A LITE user must never acquire a CreditAccount as a side effect of the
     // monthly cron — an account with a permanent 0 balance is the trap
     // lib/credits/plans.ts exists to prevent.
     expect(await balanceOf("u_lite")).toBe(null);
   });
 
-  it("⚠️ INVERTED 2026-08-08 — an ACTIVE TRIAL is metered, and funded by the TRIAL GRANT, not MAX's 500", async () => {
+  it("⚠️ INVERTED 2026-08-08 — an ACTIVE TRIAL is metered, and funded by the TRIAL GRANT, not MAX's allotment", async () => {
     // ═══ WHAT THIS TEST USED TO ASSERT, AND WHY IT WAS WRONG ═══════════════
-    // It asserted `balanceOf("u_trial") === 500`. The first half of its reason
+    // It asserted `balanceOf("u_trial") === MAX's allotment`. The first half of its reason
     // is still exactly right and is retained below: `resolveEffectivePlan`
     // returns MAX for an active trial regardless of the stored column, so a
     // candidate filter of `plan IN (PRO, MAX)` alone would silently skip this
     // user, and the trial disjunct is what catches them.
     //
     // The AMOUNT was the bug. Registration already grants
-    // `TRIAL_GRANT_CREDITS` (25 = exactly 5 posts + 5 edits) under the "trial"
-    // cycle key, so a second grant of 500 under a BILLING key did not collide
-    // with it and nothing noticed the trial silently running on 525. An EDIT
-    // costs 4 credits and accrues REAL CASH to a human editor
-    // (EDITOR_PAY_RATE_CENTS_V3 = 350), so those 500 extra credits are 125
-    // extra subsidised edits — the owner's intended $17.50 per trial signup
-    // against a possible $458.50 — and under rollover they never expire.
+    // `TRIAL_GRANT_CREDITS` (exactly 5 premium posts + 5 edits) under the
+    // "trial" cycle key, so a second grant of MAX's allotment under a BILLING
+    // key did not collide with it and nothing noticed the trial silently
+    // running on the sum. An EDIT costs 4 credits and accrues REAL CASH to a
+    // human editor (EDITOR_PAY_RATE_CENTS_V3 = 350), so every extra 4 credits is
+    // another subsidised edit against the owner's intended $17.50 per trial
+    // signup — and under rollover they never expire.
     //
     // NOT DELETED, INVERTED: the disjunct it guards is still load-bearing, and
     // an assertion of `null` here would pass just as well if the driver stopped
@@ -150,7 +165,7 @@ describe("THE DRIVER GRANTS — the failure this unit exists to fix", () => {
     expect(s.granted).toBe(1);
     // And funded at the TRIAL amount, not the paid one.
     expect(await balanceOf("u_trial")).toBe(TRIAL_GRANT_CREDITS);
-    expect(await balanceOf("u_trial")).not.toBe(500);
+    expect(await balanceOf("u_trial")).not.toBe(MAX_CREDITS);
   });
 
   it("the trial grant is booked under the TRIAL cycle key, so registration's grant DEDUPES it", async () => {
@@ -207,7 +222,7 @@ describe("THE DRIVER GRANTS — the failure this unit exists to fix", () => {
 
     await runCreditCycle({ now: MID_CYCLE });
 
-    expect(await balanceOf("u_converted")).toBe(500);
+    expect(await balanceOf("u_converted")).toBe(MAX_CREDITS);
   });
 
   it("an operator-comped account (admin-override sentinel) also keeps the FULL paid allotment", async () => {
@@ -225,7 +240,7 @@ describe("THE DRIVER GRANTS — the failure this unit exists to fix", () => {
 
     await runCreditCycle({ now: MID_CYCLE });
 
-    expect(await balanceOf("u_comped")).toBe(500);
+    expect(await balanceOf("u_comped")).toBe(MAX_CREDITS);
   });
 
   it("a trialing creator whose registration grant NEVER LANDED is still funded — at the trial amount", async () => {
@@ -304,45 +319,51 @@ describe("A BOUNDARY RUN GRANTS AND EXPIRES NOTHING — credits ROLL OVER", () =
     expect(entryTypes()).not.toContain("EXPIRY");
     expect((await eventsFor("u_pro")).map((e) => e.kind)).toEqual(["GRANT", "GRANT", "GRANT"]);
     // Three allotments, none of them swept.
-    expect(await balanceOf("u_pro")).toBe(300);
+    expect(await balanceOf("u_pro")).toBe(3 * PRO_CREDITS);
   });
 
   it("the balance CARRIES ACROSS TWO CONSECUTIVE BOUNDARIES", async () => {
     fp.seedUser({ id: "u_pro", plan: "PRO", createdAt: ANCHOR_15 });
 
     await runCreditCycle({ now: MID_CYCLE }); // opens 2026-07-15
-    expect(await balanceOf("u_pro")).toBe(100);
+    expect(await balanceOf("u_pro")).toBe(PRO_CREDITS);
 
     await runCreditCycle({ now: NEXT_ANCHOR }); // opens 2026-08-15
-    expect(await balanceOf("u_pro")).toBe(200);
+    expect(await balanceOf("u_pro")).toBe(2 * PRO_CREDITS);
 
     await runCreditCycle({ now: THIRD_ANCHOR }); // opens 2026-09-15
-    expect(await balanceOf("u_pro")).toBe(300);
+    expect(await balanceOf("u_pro")).toBe(3 * PRO_CREDITS);
   });
 
   it("UNUSED CREDITS ROLL OVER — the leftover is ADDED to the new allotment, not swept", async () => {
     // ⚠️ THE MUTATION SENTINEL FOR THE OWNER'S REVERSAL. This test asserted the
-    // exact opposite (100, `expired: 1`, `expiredCredits: 60`) until 2026-07-31.
+    // exact opposite (a swept balance + `expired: 1`) until 2026-07-31.
     fp.seedUser({ id: "u_pro", plan: "PRO", createdAt: ANCHOR_15 });
     await runCreditCycle({ now: MID_CYCLE });
 
-    // Spend 40, leaving 60 unused at the end of the period.
-    for (let i = 0; i < 40; i += 1) {
+    // Spend a fixed number of PREMIUM posts, leaving the rest unused at the end
+    // of the period. Both the allotment and the per-post price moved on
+    // 2026-08-08, so the quantities are DERIVED — a hard-coded "40 posts leaves
+    // 60" silently became "80 credits spent" and would have measured nothing.
+    const POSTS_SPENT = 10;
+    const spent = POSTS_SPENT * PREMIUM_POST;
+    for (let i = 0; i < POSTS_SPENT; i += 1) {
       await debitCredits({
         userId: "u_pro",
         plan: "PRO",
-        action: "POST",
+        action: "PREMIUM_POST",
         refType: "SCHEDULED_POST",
         refId: `p${i}`,
         idempotencyKey: `k${i}`,
       });
     }
-    expect(await balanceOf("u_pro")).toBe(60);
+    expect(await balanceOf("u_pro")).toBe(PRO_CREDITS - spent);
 
     await runCreditCycle({ now: NEXT_ANCHOR });
 
-    // 60 carried + 100 new. NOT 100.
-    expect(await balanceOf("u_pro")).toBe(160);
+    // The leftover CARRIED and the new allotment was ADDED — not replaced.
+    expect(await balanceOf("u_pro")).toBe(PRO_CREDITS - spent + PRO_CREDITS);
+    expect(await balanceOf("u_pro")).not.toBe(PRO_CREDITS);
   });
 
   it("PURCHASED (TOPUP) CREDITS SURVIVE A BOUNDARY — the owner was explicit", async () => {
@@ -351,11 +372,11 @@ describe("A BOUNDARY RUN GRANTS AND EXPIRES NOTHING — credits ROLL OVER", () =
     fp.seedUser({ id: "u_max", plan: "MAX", createdAt: ANCHOR_15 });
     await runCreditCycle({ now: MID_CYCLE });
     await purchaseTopUp("u_max", 250, "stripe-topup-1");
-    expect(await balanceOf("u_max")).toBe(750);
+    expect(await balanceOf("u_max")).toBe(MAX_CREDITS + 250);
 
     await runCreditCycle({ now: NEXT_ANCHOR });
 
-    expect(await balanceOf("u_max")).toBe(1250); // 500 + 250 + 500
+    expect(await balanceOf("u_max")).toBe(2 * MAX_CREDITS + 250); // allotment + topup + allotment
     expect(entryTypes()).not.toContain("EXPIRY");
   });
 
@@ -378,13 +399,13 @@ describe("A BOUNDARY RUN GRANTS AND EXPIRES NOTHING — credits ROLL OVER", () =
     // no new grant (LITE is outside the credit system, Q8), and no sweep.
     fp.seedUser({ id: "u_down", plan: "PRO", createdAt: ANCHOR_15 });
     await runCreditCycle({ now: MID_CYCLE });
-    expect(await balanceOf("u_down")).toBe(100);
+    expect(await balanceOf("u_down")).toBe(PRO_CREDITS);
 
     fp.seedUser({ id: "u_down", plan: "LITE", createdAt: ANCHOR_15 });
     const s = await runCreditCycle({ now: NEXT_ANCHOR });
 
     expect(s.notMetered).toBe(1); // no new grant — LITE is outside the system
-    expect(await balanceOf("u_down")).toBe(100); // ...and nothing was taken away
+    expect(await balanceOf("u_down")).toBe(PRO_CREDITS); // ...and nothing was taken away
     expect(entryTypes()).not.toContain("EXPIRY");
   });
 
@@ -395,7 +416,7 @@ describe("A BOUNDARY RUN GRANTS AND EXPIRES NOTHING — credits ROLL OVER", () =
     // on resubscribe the new allotment lands ON TOP of what they banked.
     fp.seedUser({ id: "u_lapse", plan: "PRO", createdAt: ANCHOR_15 });
     await runCreditCycle({ now: MID_CYCLE });
-    expect(await balanceOf("u_lapse")).toBe(100);
+    expect(await balanceOf("u_lapse")).toBe(PRO_CREDITS);
 
     // Subscription lapses: effective plan FREE.
     fp.seedUser({
@@ -406,32 +427,46 @@ describe("A BOUNDARY RUN GRANTS AND EXPIRES NOTHING — credits ROLL OVER", () =
     });
     const lapsed = await runCreditCycle({ now: NEXT_ANCHOR });
     expect(lapsed.notMetered).toBe(1);
-    expect(await balanceOf("u_lapse")).toBe(100); // dormant, not destroyed
+    expect(await balanceOf("u_lapse")).toBe(PRO_CREDITS); // dormant, not destroyed
 
     // ...and they come back on PRO.
     fp.seedUser({ id: "u_lapse", plan: "PRO", createdAt: ANCHOR_15 });
     await runCreditCycle({ now: THIRD_ANCHOR });
 
-    expect(await balanceOf("u_lapse")).toBe(200);
+    expect(await balanceOf("u_lapse")).toBe(2 * PRO_CREDITS);
   });
 
   it("NO OVERDRAFT: a rolled-over balance still cannot be spent below zero", async () => {
     // Rollover changes what the balance IS, never the floor under it.
     fp.seedUser({ id: "u_pro", plan: "PRO", createdAt: ANCHOR_15 });
     await runCreditCycle({ now: MID_CYCLE });
-    await runCreditCycle({ now: NEXT_ANCHOR }); // 200 banked
+    await runCreditCycle({ now: NEXT_ANCHOR }); // two allotments banked
 
-    for (let i = 0; i < 50; i += 1) {
+    // ⬅️ DERIVED, not a literal 50. Two PRO allotments was 200 credits and 4
+    // divided it exactly; after the 2026-08-08 re-derivation it is 110, which it
+    // does NOT. A hard-coded iteration count would now either stop short (never
+    // reaching the floor) or overshoot (hitting the refusal early, for a
+    // different reason than the one under test). So the loop spends every WHOLE
+    // edit the balance affords and the assertion is on the REMAINDER — which is
+    // the more honest shape anyway: a real creator runs out mid-credit, not on
+    // an exact boundary.
+    const EDIT_CREDITS = priceCredits("EDIT");
+    const banked = 2 * PRO_CREDITS;
+    const affordable = Math.floor(banked / EDIT_CREDITS);
+    const remainder = banked % EDIT_CREDITS;
+    for (let i = 0; i < affordable; i += 1) {
       await debitCredits({
         userId: "u_pro",
         plan: "PRO",
-        action: "EDIT", // 4 credits each → 200 exactly
+        action: "EDIT",
         refType: "EDIT_JOB",
         refId: `j${i}`,
         idempotencyKey: `e${i}`,
       });
     }
-    expect(await balanceOf("u_pro")).toBe(0);
+    expect(await balanceOf("u_pro")).toBe(remainder);
+    // Not a vacuous test: the balance left really is less than one edit.
+    expect(remainder).toBeLessThan(EDIT_CREDITS);
 
     const refused = await debitCredits({
       userId: "u_pro",
@@ -445,7 +480,9 @@ describe("A BOUNDARY RUN GRANTS AND EXPIRES NOTHING — credits ROLL OVER", () =
     expect(refused.ok).toBe(false);
     if (refused.ok) throw new Error("unreachable");
     expect(refused.reason).toBe("INSUFFICIENT_CREDITS");
-    expect(await balanceOf("u_pro")).toBe(0); // never negative
+    // Unchanged, and — the point of the test — never negative.
+    expect(await balanceOf("u_pro")).toBe(remainder);
+    expect(await balanceOf("u_pro")).toBeGreaterThanOrEqual(0);
   });
 });
 
@@ -471,14 +508,14 @@ describe("LITE IS OUTSIDE THE CREDIT SYSTEM, AND ROLLOVER DID NOT CHANGE THAT (Q
     fp.seedUser({ id: "u_lite", plan: "LITE", createdAt: ANCHOR_15 });
     await runCreditCycle({ now: MID_CYCLE });
 
-    const q = await quoteCredits("u_lite", "LITE", "POST", 1);
+    const q = await quoteCredits("u_lite", "LITE", "PREMIUM_POST", 1);
     expect(q.metered).toBe(false);
     expect(q.affordable).toBe(true); // NEVER an insufficient-credits block
 
     const res = await debitCredits({
       userId: "u_lite",
       plan: "LITE",
-      action: "POST",
+      action: "PREMIUM_POST",
       refType: "SCHEDULED_POST_GROUP",
       refId: "g1",
       idempotencyKey: "lite-1",
@@ -495,11 +532,11 @@ describe("THE KEY COMES FROM THE BILLING PERIOD, NOT THE CLOCK", () => {
     // this asserts BEHAVIOUR, not a string. Swap `billingCycleKey` for a
     // `${y}-${m}` key off `new Date()` and the second run below mints "2026-08"
     // — a cycle key never seen before — so CreditCycleEvent's unique triple does
-    // not fire, the grant lands, and the creator silently ends on 200.
+    // not fire, the grant lands, and the creator silently ends on double.
     fp.seedUser({ id: "u_pro", plan: "PRO", createdAt: ANCHOR_15 });
 
     await runCreditCycle({ now: new Date("2026-07-20T03:00:00Z") });
-    expect(await balanceOf("u_pro")).toBe(100);
+    expect(await balanceOf("u_pro")).toBe(PRO_CREDITS);
 
     // 2026-08-01: a different MONTH, the same BILLING PERIOD (2026-07-15 →
     // 2026-08-15). This user has not earned a new allotment yet.
@@ -507,7 +544,7 @@ describe("THE KEY COMES FROM THE BILLING PERIOD, NOT THE CLOCK", () => {
 
     expect(s.granted).toBe(0);
     expect(s.grantDuplicates).toBe(1);
-    expect(await balanceOf("u_pro")).toBe(100);
+    expect(await balanceOf("u_pro")).toBe(PRO_CREDITS);
   });
 
   it("the recorded cycleKey is the period START, and it is not a month key", () => {
@@ -530,8 +567,8 @@ describe("THE KEY COMES FROM THE BILLING PERIOD, NOT THE CLOCK", () => {
     fp.seedUser({ id: "u_1st", plan: "PRO", createdAt: new Date("2025-03-01T00:00:00Z") });
 
     await runCreditCycle({ now: new Date("2026-07-20T03:00:00Z") });
-    expect(await balanceOf("u_15th")).toBe(100);
-    expect(await balanceOf("u_1st")).toBe(100);
+    expect(await balanceOf("u_15th")).toBe(PRO_CREDITS);
+    expect(await balanceOf("u_1st")).toBe(PRO_CREDITS);
 
     // 2026-08-01 is the 1st-anchored user's new period, and still mid-period
     // for the 15th-anchored one. A single shared key cannot express this.
@@ -579,12 +616,12 @@ describe("REDELIVERY IS SAFE — the driver run twice over the same state", () =
     fp.seedUser({ id: "u_pro", plan: "PRO", createdAt: ANCHOR_15 });
     await runCreditCycle({ now: MID_CYCLE });
     await runCreditCycle({ now: NEXT_ANCHOR });
-    expect(await balanceOf("u_pro")).toBe(200);
+    expect(await balanceOf("u_pro")).toBe(2 * PRO_CREDITS);
 
     await runCreditCycle({ now: NEXT_ANCHOR });
     await runCreditCycle({ now: new Date("2026-08-20T03:00:00Z") });
 
-    expect(await balanceOf("u_pro")).toBe(200);
+    expect(await balanceOf("u_pro")).toBe(2 * PRO_CREDITS);
     expect(entryTypes()).not.toContain("EXPIRY");
   });
 
@@ -597,7 +634,7 @@ describe("REDELIVERY IS SAFE — the driver run twice over the same state", () =
       userId: "u_pro",
       plan: "PRO",
       cycleKey: "2026-07-15",
-      credits: 100,
+      credits: PRO_CREDITS,
       idempotencyKey: "a-completely-different-key",
     });
 
@@ -605,7 +642,7 @@ describe("REDELIVERY IS SAFE — the driver run twice over the same state", () =
 
     expect(s.granted).toBe(0);
     expect(s.grantDuplicates).toBe(1);
-    expect(await balanceOf("u_pro")).toBe(100);
+    expect(await balanceOf("u_pro")).toBe(PRO_CREDITS);
   });
 });
 
@@ -692,10 +729,10 @@ describe("PARTIAL FAILURE — one poisoned user must not cost everyone their mon
 
     expect(s.failed).toBe(1);
     expect(s.granted).toBe(3);
-    expect(await balanceOf("u1")).toBe(100);
+    expect(await balanceOf("u1")).toBe(PRO_CREDITS);
     expect(await balanceOf("u2")).toBe(null);
-    expect(await balanceOf("u3")).toBe(100);
-    expect(await balanceOf("u4")).toBe(100);
+    expect(await balanceOf("u3")).toBe(PRO_CREDITS);
+    expect(await balanceOf("u4")).toBe(PRO_CREDITS);
     // The failure is LOGGED with the user id — the driver swallows it, so this
     // and the cron's ERROR alert are the only signals it happened.
     expect(errors.mock.calls.some((c) => String(c[0]).includes("u2"))).toBe(true);
@@ -719,7 +756,7 @@ describe("PARTIAL FAILURE — one poisoned user must not cost everyone their mon
 
     expect(second.failed).toBe(0);
     expect(second.granted).toBe(1);
-    expect(await balanceOf("u1")).toBe(100);
+    expect(await balanceOf("u1")).toBe(PRO_CREDITS);
     spy.mockRestore();
   });
 
@@ -740,7 +777,7 @@ describe("PARTIAL FAILURE — one poisoned user must not cost everyone their mon
     // allotment would be PERMANENT free money, so "exactly once" is the claim.
     fp.seedUser({ id: "u_pro", plan: "PRO", createdAt: ANCHOR_15 });
     await runCreditCycle({ now: MID_CYCLE });
-    expect(await balanceOf("u_pro")).toBe(100);
+    expect(await balanceOf("u_pro")).toBe(PRO_CREDITS);
 
     vi.spyOn(console, "error").mockImplementation(() => {});
     const realCreate = fp.client.creditCycleEvent.create.bind(fp.client.creditCycleEvent);
@@ -765,14 +802,14 @@ describe("PARTIAL FAILURE — one poisoned user must not cost everyone their mon
     // The retry completes the grant, and the allotment lands EXACTLY ONCE.
     const second = await runCreditCycle({ now: NEXT_ANCHOR });
     expect(second.failed).toBe(0);
-    expect(await balanceOf("u_pro")).toBe(200); // 100 carried + 100, never 300
+    expect(await balanceOf("u_pro")).toBe(2 * PRO_CREDITS); // carried + new, never 3x
     expect(
       [...fp.ledgerEntries.values()].filter((e) => e.type === "GRANT" && e.cycleKey === "2026-08-15"),
     ).toHaveLength(1);
 
     // A third tick changes nothing — steady state.
     await runCreditCycle({ now: NEXT_ANCHOR });
-    expect(await balanceOf("u_pro")).toBe(200);
+    expect(await balanceOf("u_pro")).toBe(2 * PRO_CREDITS);
   });
 });
 

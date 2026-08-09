@@ -51,6 +51,7 @@ import {
 import { PLAN_FEATURES, PLAN_LIMITS } from "@/lib/plan-features";
 import { PLAN_LANDING_INCLUDED } from "@/lib/pricing-display";
 import { MONTHLY_CREDIT_ALLOTMENT, isCreditMeteredPlan } from "@/lib/credits/plans";
+import { INCLUDED_BOOSTED_CAMPAIGNS } from "@/lib/plan/boosted-campaigns";
 import { isEditRequestEligiblePlan } from "@/lib/editor/requests";
 import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
 import { PLAN_TIERS } from "@/lib/plan-tiers";
@@ -419,20 +420,46 @@ describe("the pricing table does not advertise a difference that no longer exist
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("VOLUME still differs — equalising it is a money change, not a parity fix", () => {
-  it("the monthly credit allotment is still PRO 100 / MAX 500", () => {
-    // Owner spec Q7 ("lite is 0, pro 100, max 500"). Handing every PRO account
-    // 5x its credits is real money and was NOT what "same features" asked for.
-    // Flagged to the owner rather than acted on.
-    expect(MONTHLY_CREDIT_ALLOTMENT.PRO).toBe(100);
-    expect(MONTHLY_CREDIT_ALLOTMENT.MAX).toBe(500);
+  it("⬅️ INVERTED 2026-08-08 — the monthly credit allotment is PRO 90 / MAX 190", () => {
+    // ═══ WHAT THIS RATCHET PINNED, AND WHY IT MOVED ════════════════════════
+    // It pinned spec Q7's "lite is 0, pro 100, max 500" (2026-07-30) with the
+    // note "handing every PRO account 5x its credits is real money and was NOT
+    // what 'same features' asked for. Flagged to the owner rather than acted
+    // on." That reasoning was right and is UNCHANGED: this is still a money
+    // number that only the owner may move.
+    //
+    // He moved it. 2026-08-08, alongside *"im willing to increase price to 149
+    // and 349"*, the allotments were RE-DERIVED from real costs rather than
+    // chosen — sized so that a customer spending every credit on editing (the
+    // most expensive credit, $0.875) still leaves a ~30% floor after the
+    // bundled boosted campaigns:
+    //     PRO  $149 − $25 −  90 × $0.875 = $45  (30% floor, ~46% realistic)
+    //     MAX  $349 − $75 − 190 × $0.875 = $108 (31% floor, ~45% realistic)
+    //
+    // INVERTED, NOT DELETED: the ratchet's job — make an allotment change
+    // impossible to land silently — is exactly as necessary at 90/190.
+    expect(MONTHLY_CREDIT_ALLOTMENT.PRO).toBe(90);
+    expect(MONTHLY_CREDIT_ALLOTMENT.MAX).toBe(190);
     expect(MONTHLY_CREDIT_ALLOTMENT.PRO).not.toBe(MONTHLY_CREDIT_ALLOTMENT.MAX);
   });
 
-  it("PLAN_LIMITS still gives MAX more capacity than PRO on every axis", () => {
-    expect(PLAN_LIMITS.max.campaigns).toBeGreaterThan(PLAN_LIMITS.pro.campaigns);
+  it("⬅️ INVERTED — MAX still out-volumes PRO, but on FEWER axes than it used to", () => {
+    // `campaigns` LEFT this list on 2026-08-08: both tiers are `Infinity`,
+    // because a normal campaign is API posting only and costs Ripple nothing.
+    // Asserting "MAX > PRO" on it now would be asserting `Infinity > Infinity`,
+    // which is false — so the axis is pinned as EQUAL instead of dropped, or
+    // nothing would notice a tier silently regaining a cap.
+    expect(PLAN_LIMITS.max.campaigns).toBe(PLAN_LIMITS.pro.campaigns);
+    expect(PLAN_LIMITS.max.campaigns).toBe(Infinity);
+    // The axes that DO still separate the tiers.
     expect(PLAN_LIMITS.max.postsPerDay).toBeGreaterThan(PLAN_LIMITS.pro.postsPerDay);
     expect(PLAN_LIMITS.max.refreshesPerDay).toBeGreaterThan(
       PLAN_LIMITS.pro.refreshesPerDay,
+    );
+    // …and the NEW one, which is where campaign volume actually went: MAX
+    // bundles 3 partner-run campaigns to PRO's 1.
+    expect(INCLUDED_BOOSTED_CAMPAIGNS.MAX).toBeGreaterThan(
+      INCLUDED_BOOSTED_CAMPAIGNS.PRO,
     );
   });
 });
