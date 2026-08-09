@@ -404,6 +404,40 @@ model User {
   /// sees the card until they act on it once).
   joinDiscordDismissed Boolean @default(false)
 
+  /// The Discord SNOWFLAKE of the Discord account this user has linked, or null
+  /// when they have never linked one (the default for every existing row — the
+  /// column is nullable and UNIQUE, so "not linked" needs no backfill and the
+  /// unique index tolerates unlimited nulls).
+  ///
+  /// WHY IT EXISTS: a Discord slash-command interaction arrives carrying a
+  /// snowflake and NOTHING else — no session, no cookie, no email. Without this
+  /// column app/api/webhooks/discord cannot answer "which Ripple user is this?",
+  /// so a command that writes org-scoped private data about a named creator has
+  /// no safe way to proceed. Nothing else in an interaction may stand in for it:
+  /// a username is renameable and non-unique, a nickname is per-guild and
+  /// self-chosen, and a channel says where the message was typed, not who typed
+  /// it. See lib/discord/commands/roster.ts.
+  ///
+  /// IT IS AN IDENTITY, NOT A PERMISSION. Knowing the Ripple user says nothing
+  /// about which orgs they may write to; every command re-derives that from
+  /// BrandTeamMember/role server-side on every call, exactly as the web routes
+  /// do. Set ONLY by the `scope=identify` OAuth callback
+  /// (/api/oauth/discord/link/callback), which requires a live Ripple session,
+  /// so the two accounts are proven to be the same human in the same request.
+  ///
+  /// UNIQUE so one Discord account cannot act as two Ripple users: a second
+  /// Ripple account attempting to claim an already-linked snowflake is refused
+  /// (`discord=already_linked`) rather than silently stealing it.
+  ///
+  /// NO Discord TOKEN IS STORED anywhere. The OAuth access token is used once,
+  /// inside the callback, to read GET /users/@me, and thrown away — so there is
+  /// nothing here to encrypt, rotate, or leak.
+  discordUserId   String?   @unique
+  /// When the link above was established/refreshed. Null iff discordUserId is
+  /// null. Kept separate from createdAt so "linked, unlinked, relinked" is
+  /// legible in support.
+  discordLinkedAt DateTime?
+
   /// Delivery status from Resend / SES bounce + complaint webhooks.
   /// "ok"         — no delivery problems recorded
   /// "bounced"    — hard bounce (mailbox full / does-not-exist / blocked)

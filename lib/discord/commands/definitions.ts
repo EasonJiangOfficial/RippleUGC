@@ -1,0 +1,151 @@
+/**
+ * lib/discord/commands/definitions.ts — the Discord slash-command SURFACE.
+ *
+ * ONE source of truth, deliberately data-only (no Prisma, no fetch, no React),
+ * shared by three consumers that would otherwise drift:
+ *   · scripts/register-discord-commands.ts, which PUTs this array to Discord;
+ *   · the runtime dispatcher (lib/discord/commands/handle.ts), which switches
+ *     on these names and reads these option names;
+ *   · the tests, which assert the two agree.
+ * A command whose registered option name differs from the one the handler reads
+ * fails silently in production (the option is simply absent) — that is exactly
+ * the class of bug this module and its structure test exist to prevent.
+ *
+ * ═══ WHY THIS SHAPE ════════════════════════════════════════════════════════
+ *   /remind creator:<autocomplete> when:<text> what:<text>
+ *   /note   creator:<autocomplete> text:<text>
+ *
+ * · TWO TOP-LEVEL COMMANDS, not one `/ripple <sub>` group. The owner asked for
+ *   `/remind` and `/note` and those are the fewest keystrokes for the thing
+ *   they do many times a day. Discord namespaces commands per APPLICATION, so
+ *   another bot's `/remind` is a separate entry in the picker rather than a
+ *   collision; there is nothing to disambiguate.
+ *
+ * · CREATOR IS AN AUTOCOMPLETE STRING, and that is the important decision.
+ *   Plain free-text matching would make "sam" mean one of three people and
+ *   force a guess on the one input where guessing is unacceptable. Autocomplete
+ *   costs one extra interaction TYPE on an endpoint that already dispatches by
+ *   type — no new endpoint, no gateway connection, no discord.js — and in
+ *   exchange the value the handler receives is an OPAQUE, UNAMBIGUOUS
+ *   `<orgId>:<creatorId>` pair chosen from the caller's OWN roster. Renaming a
+ *   creator cannot break a queued command, and a manager who holds seats in two
+ *   orgs disambiguates the ORG in the same keystroke (the choice label carries
+ *   the org name) instead of needing an extra `org:` option.
+ *   Typed-but-not-picked text still resolves by name — see
+ *   lib/discord/commands/roster.ts — and an unknown or ambiguous name is
+ *   ALWAYS answered, never silently dropped.
+ *
+ * · `when` IS FREE TEXT, not a set of choices. "tomorrow", "friday", "3d" and
+ *   "2026-08-14" all parse (lib/discord/commands/when.ts) and the resolved
+ *   absolute date is echoed back in the confirmation, so a misread is visible
+ *   immediately rather than three days later.
+ *
+ * ═══ NOT SET HERE, ON PURPOSE ══════════════════════════════════════════════
+ * No `dm_permission` / `contexts` / `integration_types` / `default_member_permissions`.
+ * Discord's defaults apply, and the registration script can target either the
+ * global scope or one guild. Pinning `dm_permission` would make the SAME array
+ * invalid for a guild-scoped registration (guild commands are never usable in
+ * DMs), so the one array stays valid for both. Access is NOT enforced by
+ * Discord permissions in any case: it is enforced server-side, per call, from
+ * `User.discordUserId` + a fresh BrandTeamMember/role read.
+ */
+
+/** Discord application command type: CHAT_INPUT (a slash command). */
+export const APPLICATION_COMMAND_TYPE_CHAT_INPUT = 1;
+
+/** Discord application command OPTION type: STRING. */
+export const COMMAND_OPTION_TYPE_STRING = 3;
+
+/** `/remind` — set a dated reminder about one roster creator. */
+export const REMIND_COMMAND_NAME = "remind";
+/** `/note` — append a note to one roster creator's progress log. */
+export const NOTE_COMMAND_NAME = "note";
+
+/** The option every command uses to pick a creator (autocompleted). */
+export const CREATOR_OPTION = "creator";
+/** `/remind`'s date phrase option. */
+export const WHEN_OPTION = "when";
+/** `/remind`'s free-text body option. */
+export const WHAT_OPTION = "what";
+/** `/note`'s free-text body option. */
+export const TEXT_OPTION = "text";
+
+/** One registered command option, as Discord's REST API accepts it. */
+export interface DiscordCommandOption {
+  readonly type: number;
+  readonly name: string;
+  readonly description: string;
+  readonly required: boolean;
+  readonly autocomplete?: boolean;
+  /** Discord's own hard cap for a STRING option value. */
+  readonly max_length?: number;
+}
+
+/** One registered command, as Discord's REST API accepts it. */
+export interface DiscordCommandDefinition {
+  readonly name: string;
+  readonly description: string;
+  readonly type: number;
+  readonly options: readonly DiscordCommandOption[];
+}
+
+/**
+ * Discord's own maximum for a STRING option's value. Declared on the option so
+ * Discord rejects an over-long value in its OWN client before it ever reaches
+ * us; the server still re-validates every field (a length declared to Discord
+ * is a UX affordance, never a trust boundary).
+ */
+const DISCORD_STRING_OPTION_MAX = 1000;
+
+/** The creator picker, identical on every command that needs one. */
+const creatorOption: DiscordCommandOption = {
+  type: COMMAND_OPTION_TYPE_STRING,
+  name: CREATOR_OPTION,
+  description: "Who it's about — start typing a name from your roster",
+  required: true,
+  autocomplete: true,
+  // No max_length: the value is an <orgId>:<creatorId> pair when picked from
+  // the dropdown, and a typed name otherwise. Both are short; the server caps
+  // what it will actually search on.
+};
+
+/** THE registered command surface. Exactly what the script PUTs to Discord. */
+export const DISCORD_COMMAND_DEFINITIONS: readonly DiscordCommandDefinition[] = [
+  {
+    name: REMIND_COMMAND_NAME,
+    description: "Remind yourself to do something with a creator on a date",
+    type: APPLICATION_COMMAND_TYPE_CHAT_INPUT,
+    options: [
+      creatorOption,
+      {
+        type: COMMAND_OPTION_TYPE_STRING,
+        name: WHEN_OPTION,
+        description: "today, tomorrow, friday, 3d, 2w, or 2026-08-14",
+        required: true,
+        max_length: 40,
+      },
+      {
+        type: COMMAND_OPTION_TYPE_STRING,
+        name: WHAT_OPTION,
+        description: "What to do — only you ever see this",
+        required: true,
+        max_length: DISCORD_STRING_OPTION_MAX,
+      },
+    ],
+  },
+  {
+    name: NOTE_COMMAND_NAME,
+    description: "Add a note to a creator's progress log (they can see it)",
+    type: APPLICATION_COMMAND_TYPE_CHAT_INPUT,
+    options: [
+      creatorOption,
+      {
+        type: COMMAND_OPTION_TYPE_STRING,
+        name: TEXT_OPTION,
+        description: "The note — visible to the creator on their own dashboard",
+        required: true,
+        max_length: DISCORD_STRING_OPTION_MAX,
+      },
+    ],
+  },
+] as const;
