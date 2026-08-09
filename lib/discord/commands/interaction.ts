@@ -23,7 +23,21 @@ export interface CommandInteraction {
     name?: string;
     options?: unknown;
   };
-  member?: { user?: { id?: string; username?: string; global_name?: string } };
+  member?: {
+    user?: { id?: string; username?: string; global_name?: string };
+    /**
+     * The caller's GUILD ROLE snowflakes, as Discord computes them. Typed
+     * `unknown` rather than `string[]` on purpose: it is untrusted JSON like
+     * every other field here, so the consumer
+     * (lib/discord/commands/guild-org.ts callerRoleIds) shape-checks it and a
+     * malformed value reads as "no roles" ⇒ refusal, rather than being cast
+     * into a truthy list.
+     *
+     * THIS IS THE AUTHORISATION CREDENTIAL for a caller with no linked Ripple
+     * account — see guild-org.ts. Discord omits `member` entirely in a DM.
+     */
+    roles?: unknown;
+  };
   user?: { id?: string; username?: string; global_name?: string };
   channel_id?: string;
   guild_id?: string;
