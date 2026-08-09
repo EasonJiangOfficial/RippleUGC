@@ -112,7 +112,6 @@ const ADMIN_LIMIT: PlanLimit = {
   campaigns: Infinity,
   postsPerDay: Infinity,
   refreshesPerDay: Infinity,
-  warmupsPerDay: Infinity,
 };
 
 export const PLAN_LIMITS = {
@@ -296,10 +295,13 @@ export async function canCreateCampaign(
  * compared it against today's EngagementSession count. Its ONLY caller was
  * `POST /api/accounts/[id]/auto-warmup`, deleted with the in-app warmup product.
  *
- * ⚠️ `warmupsPerDay` ITSELF IS DELIBERATELY STILL IN `PlanLimit`
- * (lib/plan-features.ts) and therefore still in `ADMIN_LIMIT` above. It now has
- * ZERO consumers. It was left in place ONLY because a concurrent lane owns
- * lib/plan-features.ts; drop the field there (and here) in a follow-up.
+ * ✅ FOLLOW-UP DONE (2026-08-08, v2-max-tier lane): `warmupsPerDay` is now gone
+ * from `PlanLimit` itself (lib/plan-features.ts) and therefore from
+ * `ADMIN_LIMIT` above. It had ZERO consumers after this function went, and was
+ * left behind only because a concurrent lane owned lib/plan-features.ts at the
+ * time. Read the tombstone on `PlanLimit` before adding a warmup counter back:
+ * the partner's phone-farm warmup is billed per post on the credit rail and per
+ * bundled BOOSTED campaign, neither of which is a per-day cap.
  */
 
 /**

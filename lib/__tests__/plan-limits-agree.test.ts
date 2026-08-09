@@ -75,6 +75,15 @@ describe("PLAN_LIMITS — backend and marketed modules agree", () => {
     expect(BACKEND.ADMIN.campaigns).toBe(Infinity);
     expect(BACKEND.ADMIN.postsPerDay).toBe(Infinity);
     expect(BACKEND.ADMIN.refreshesPerDay).toBe(Infinity);
-    expect(BACKEND.ADMIN.warmupsPerDay).toBe(Infinity);
+    // ⬅️ `expect(BACKEND.ADMIN.warmupsPerDay).toBe(Infinity)` stood here and was
+    // REPLACED, not dropped: the field left `PlanLimit` on 2026-08-08 with the
+    // in-app warmup product (tombstone on `PlanLimit`, lib/plan-features.ts).
+    // "ADMIN is unlimited" is asserted over EVERY field that exists rather than
+    // a hand-listed three, so a future field added to `PlanLimit` and forgotten
+    // in `ADMIN_LIMIT` fails here too — which the hand-listed form could not do.
+    expect(BACKEND.ADMIN).not.toHaveProperty("warmupsPerDay");
+    const adminValues = Object.values(BACKEND.ADMIN);
+    expect(adminValues.length).toBeGreaterThanOrEqual(3);
+    for (const value of adminValues) expect(value).toBe(Infinity);
   });
 });

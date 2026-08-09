@@ -39,12 +39,22 @@ describe("the tier is gone from BOTH limit tables", () => {
     expect(MARKETED).not.toHaveProperty("ultra");
   });
 
-  it("MAX carries a real bot-warmup allowance — the ULTRA restriction is NOT inherited", () => {
-    // The deleted tier set warmupsPerDay to 0 because a VA did the warmups by
-    // hand. Folding ULTRA into MAX must not fold that RESTRICTION in with it —
-    // that would take the warmup bot away from 140 paying creators.
-    expect(PLAN_LIMITS.MAX.warmupsPerDay).toBeGreaterThan(0);
-    expect(PLAN_LIMITS.PRO.warmupsPerDay).toBeGreaterThan(0);
+  it("⬅️ INVERTED — the warmup ALLOWANCE column is gone; the restriction has nothing left to ride in on", () => {
+    // WAS: `expect(PLAN_LIMITS.{MAX,PRO}.warmupsPerDay).toBeGreaterThan(0)`.
+    // The deleted tier set `warmupsPerDay: 0` because a VA warmed accounts by
+    // hand, and this pinned that folding ULTRA into MAX did not fold that
+    // RESTRICTION in with it and take the in-app warmup bot from 140 creators.
+    //
+    // The bot is now gone outright (engine 2026-07-12, flag/queue/routes
+    // 2026-08-08) and `warmupsPerDay` left `PlanLimit` with it — so the old
+    // assertion could no longer fail for the right reason, and a `> 0` on a
+    // field nobody reads is a guard that cannot fail. INVERTED rather than
+    // deleted: it now pins that the field stays ABSENT, which is what stops the
+    // deleted tier's zero being reintroduced under a name that looks enforced.
+    expect(PLAN_LIMITS.MAX).not.toHaveProperty("warmupsPerDay");
+    expect(PLAN_LIMITS.PRO).not.toHaveProperty("warmupsPerDay");
+    // Anti-vacuity: the rows are still real and still carry MAX above PRO.
+    expect(PLAN_LIMITS.MAX.postsPerDay).toBeGreaterThan(PLAN_LIMITS.PRO.postsPerDay);
   });
 });
 
