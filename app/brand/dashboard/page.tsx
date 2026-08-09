@@ -50,6 +50,7 @@ import {
   type OverviewPeriod,
 } from "@/lib/brand/overview-period";
 import { AlertNotificationStrip } from "@/components/alerts/AlertNotificationStrip";
+import { CreatorRemindersDueCard } from "@/components/org/CreatorRemindersDueCard";
 import { BrandOverviewSection } from "./BrandOverviewSection";
 import { BrandTopVideos } from "./BrandTopVideosSection";
 import type { FetchTopVideos } from "./BrandTopVideosSection";
@@ -391,6 +392,13 @@ export default function BrandDashboardPage() {
       {/* Creator trend alerts — renders ONLY when unread alerts exist; fetch
           failures are silent (alerts are secondary to the dashboard). */}
       <AlertNotificationStrip variant="brand" />
+
+      {/* Per-creator reminders this team set that have come due today (or
+          earlier). Renders NOTHING unless somebody here scheduled something, so
+          it is not a standing second feed. Deliberately NOT folded into the
+          alert strip above and NOT behind the alerts toggles — see the header
+          comment in CreatorRemindersDueCard. */}
+      <CreatorRemindersDueCard variant="brand" />
 
       {/* OVERVIEW band: the range-filterable hero tiles + the cost-per-download
           strip, grouped at the section's internal rhythm (space-y-4) so the CPD

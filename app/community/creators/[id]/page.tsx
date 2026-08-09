@@ -52,6 +52,7 @@ import { getPlatformProfileUrl } from "@/lib/platform-display";
 import { useToast } from "@/lib/toast-context";
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import { ProgressLogTimeline } from "@/components/org/ProgressLogTimeline";
+import { CreatorRemindersCard } from "@/components/org/CreatorRemindersCard";
 
 interface CreatorDetail {
   id: string;
@@ -417,6 +418,12 @@ export default function CommunityCreatorDetailPage({
       {/* Daily progress log — the member's own dated check-ins, plus any
           leader notes added alongside them. */}
       <ProgressLogTimeline orgKind="community" creatorId={creatorId} readOnly={readOnly} />
+
+      {/* Manager-private reminders about this member, on a date of the
+          manager's choosing — they surface on the dashboard on the day. The
+          SAME card the brand twin mounts. Nothing here is ever shown or sent to
+          the member. */}
+      <CreatorRemindersCard orgKind="community" creatorId={creatorId} readOnly={readOnly} />
 
       {/* Brands & campaigns this member is in (cross-brand context). */}
       {(creator.brands.length > 0 || creator.campaigns.length > 0) && (

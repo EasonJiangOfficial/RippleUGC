@@ -505,6 +505,7 @@ model User {
   orgProgressLogEntries      ProgressLogEntry[] @relation("OrgProgressLogEntries")
   creatorProgressLogEntries  ProgressLogEntry[] @relation("CreatorProgressLogEntries")
   authoredProgressLogEntries ProgressLogEntry[] @relation("AuthoredProgressLogEntries")
+  createdCreatorReminders    CreatorReminder[]  @relation("CreatedCreatorReminders")
   brandInvites           BrandInvite[]            @relation("BrandInvitesCreated")
   teamInvitesCreated     TeamInvite[]             @relation("TeamInvitesCreated")
   brandPayCycles         PayCycle[]               @relation("BrandPayCycles")
@@ -3293,6 +3294,11 @@ model BrandMembership {
   brand   User @relation("BrandMembers", fields: [brandId], references: [id], onDelete: Cascade)
   creator User @relation("CreatorMemberships", fields: [creatorId], references: [id], onDelete: Cascade)
 
+  // Manager-private per-creator reminders. Cascades with this row: removing the
+  // creator from the roster (lib/remove-creator.ts deletes the membership) takes
+  // their reminders with it instead of leaving them dangling. See CreatorReminder.
+  reminders CreatorReminder[] @relation("MembershipCreatorReminders")
+
   @@unique([brandId, creatorId])
   @@index([brandId])
   @@index([creatorId])
@@ -3391,6 +3397,89 @@ model ProgressLogEntry {
 enum ProgressLogAuthorRole {
   MEMBER
   LEADER
+}
+
+// ─── Per-creator manager reminders (manager-private org to-dos) ──────────────
+
+/// A manager's PRIVATE reminder to check in on one roster creator on a given day
+/// (owner, 2026-08-09: "allow me to set reminders that will notify me on my
+/// dashboard to do a certain thing with a student on a specific date", refined
+/// the same day to "remind whoever set the reminder to check in on them").
+///
+/// NOT a creator-facing notification. Nothing here is ever shown to the creator
+/// it is about, and nothing here enqueues an email or an inbox row — it surfaces
+/// ONLY on the dashboard of the manager who WROTE it.
+/// See lib/org/creator-reminders.ts.
+///
+/// TWO KEYS, TWO DIFFERENT JOBS — both are load-bearing:
+///   · createdByUserId is WHO the reminder fires at, and the ONLY person who can
+///     see it. The owner asked to remind "whoever set the reminder", and an org
+///     can hold many BrandTeamMember manager seats; scoping by org alone would
+///     put one manager's private note about a named student on every colleague's
+///     dashboard. Private-by-default is the deliberate choice (see
+///     lib/org/creator-reminders.ts for the full argument).
+///   · membershipId is WHAT the reminder is about, and supplies the org scope +
+///     the cascade.
+/// Both predicates are applied on every read: a manager holding seats in two
+/// orgs sees only the reminders they wrote FOR THE ORG whose dashboard they are
+/// looking at.
+///
+/// KEYED ON BrandMembership, NOT on (brandId, creatorId) like ProgressLogEntry.
+/// The membership row IS the (org, creator) relationship and is already
+/// `@@unique([brandId, creatorId])`, so it is the same grain — but making it a
+/// real FK buys the CASCADE the feature needs: `removeCreatorFromOrg`
+/// (lib/remove-creator.ts) DELETEs the BrandMembership row when a creator leaves
+/// the roster, and reminders about a creator who is no longer a member must go
+/// with it rather than dangle. A denormalised orgId column would be faster to
+/// filter but could drift from `membership.brandId`; there is exactly one source
+/// of truth here and org-scoping is expressed as a relation filter
+/// (`membership: { brandId }`) that Prisma type-checks.
+///
+/// TIMEZONE: `dueOn` is a WALL-CLOCK CALENDAR DATE stored as a "YYYY-MM-DD"
+/// String, deliberately NOT a DateTime. It follows BrandMembership.meetingTime's
+/// precedent above ("a wall-clock STRING (NOT a DateTime) so it never day-shifts
+/// across timezones (the UTC bug we hit on dated to-dos)"). A reminder for the
+/// 14th is due at 00:00 on the 14th in whatever timezone the manager reading the
+/// dashboard is in, because "due" is the pure string comparison
+/// `dueOn <= <the viewer's own local YYYY-MM-DD>` — ISO-8601 dates sort
+/// lexicographically exactly as they sort chronologically. There is no stored
+/// instant, therefore no offset arithmetic that can fire it 8 hours early, and
+/// no stored tz offset to go stale across DST.
+model CreatorReminder {
+  id           String @id @default(cuid())
+  membershipId String
+  /// The calendar day this reminder becomes due, "YYYY-MM-DD" wall clock.
+  /// Snoozing rewrites THIS field (no separate snooze state) — see
+  /// lib/org/creator-reminders.ts's lifecycle note.
+  dueOn String
+  /// The manager's free text ("whatever thing I need to remind them about").
+  /// Untrusted input: length-capped at write (CREATOR_REMINDER_BODY_MAX),
+  /// stored as plain text, rendered by React's default escaping.
+  body String @db.Text
+  /// Acknowledgement. NULL = still live (shows on the dashboard once due, every
+  /// load, indefinitely — it never expires unacknowledged). Non-null = done;
+  /// the row is kept for audit and stays visible on the creator's own card, but
+  /// leaves the dashboard permanently, so a fired reminder cannot re-fire.
+  doneAt DateTime?
+  /// The real signed-in manager who set it, and therefore the ONLY person it is
+  /// ever shown to (NOT the org id — a MANAGER seat's userId differs from the org
+  /// owner's). REQUIRED and Cascade, not optional and SetNull: this column IS the
+  /// audience, so a null would make the row permanently invisible to everyone,
+  /// and a deleted User must not leave a reminder aimed at an account that can no
+  /// longer sign in. (Losing the org's SEAT rather than the account is handled in
+  /// application code — lib/team/manage.ts's removeTeamMember/changeRole delete
+  /// that user's reminders for that org, mirroring detachEditorFromOrg.)
+  createdByUserId String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  membership BrandMembership @relation("MembershipCreatorReminders", fields: [membershipId], references: [id], onDelete: Cascade)
+  createdBy  User            @relation("CreatedCreatorReminders", fields: [createdByUserId], references: [id], onDelete: Cascade)
+
+  // The dashboard read (mine + due) leads on createdByUserId; the per-creator
+  // card leads on membershipId. One index each.
+  @@index([createdByUserId, doneAt, dueOn])
+  @@index([membershipId, createdByUserId])
 }
 
 // ─── Creator daily view snapshot (day-over-day delta for the Discord digest) ──
