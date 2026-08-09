@@ -304,7 +304,10 @@ describe("once V2 pricing goes live", () => {
       basis: "list-price",
     });
     expect(detail({ plan: "PRO", stripePriceId: PRO_M, subscriberSince: AFTER_CUTOVER })).toEqual({
-      amount: 129,
+      // ⬅️ 2026-08-08: PRO's list price is $149 (owner: "im willing to increase
+      // price to 149 and 349"). Read as a literal here on purpose — this suite
+      // exists to catch a marketing price change silently re-stating revenue.
+      amount: 149,
       basis: "list-price",
     });
   });

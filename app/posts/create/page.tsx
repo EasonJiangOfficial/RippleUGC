@@ -213,12 +213,32 @@ function AutoPosterPageInner() {
   // number on this page.
   const [creditMetered, setCreditMetered] = useState(false);
   const [creditUnlimited, setCreditUnlimited] = useState(false);
+  /**
+   * Does this creator's TIER have editing? Drives whether the composer's
+   * editing step is IN THE FLOW at all (owner, 2026-08-08: LITE's must not be).
+   *
+   * ⚠️ `undefined` UNTIL THE FETCH RESOLVES, AND PASSED THROUGH AS `undefined`.
+   * Not `false`. Starting at `false` would give every creator a shorter flow
+   * for a moment and then grow a step under them; starting at `true` would
+   * flash a step LITE never gets. `undefined` means "not known yet", and
+   * `stepsForPath` treats that as "show it" — the fail-safe direction, since the
+   * step itself still refuses politely and the server refuses authoritatively.
+   * A failed fetch stays `undefined` for the same reason.
+   */
+  const [editingAvailable, setEditingAvailable] = useState<boolean | undefined>(
+    undefined,
+  );
   useEffect(() => {
     fetch("/api/user/plan")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         setCreditMetered(Boolean(data?.creditMetered));
         setCreditUnlimited(Boolean(data?.creditUnlimited));
+        // Only narrowed once the field actually arrives — an older cached
+        // bundle or a 404 leaves it unknown rather than asserting `false`.
+        if (typeof data?.editingAvailable === "boolean") {
+          setEditingAvailable(data.editingAvailable);
+        }
       })
       .catch(() => {});
   }, []);
@@ -512,6 +532,7 @@ function AutoPosterPageInner() {
               setActiveTab("planner");
             }}
             onConnectAccounts={openAccounts}
+            editingAvailable={editingAvailable}
           />
         )
       ) : showFirstRun ? (

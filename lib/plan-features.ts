@@ -12,7 +12,8 @@
  *   - the post-trial decision page (app/pricing/decide)
  *   - the competitor comparison table (components/CompetitorComparisonTable.tsx)
  *   - docs/maps/plan-gating.md
- * i.e. Lite 3 posts/1 campaign, Pro 10/3, Max 40/10. We deliver exactly what we
+ * i.e. Lite 40 posts/day, Pro 60, Max 100, and UNLIMITED normal campaigns on
+ * every sold tier (all owner numbers, 2026-08-08). We deliver exactly what we
  * promise — never silently over- or under-deliver vs. the pricing page.
  *
  * ⚠️ THE SOLD TIERS ARE LITE / PRO / MAX (owner, 2026-07-31). FREE keeps a row
@@ -27,6 +28,12 @@
 // Aliased to the ONE canonical union (lib/plan-tiers.ts) — this used to be a
 // fourth hand-written copy of the Prisma enum. `import type` only, so nothing
 // from @prisma/client reaches the client bundles that import this module.
+import {
+  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+  INCLUDED_BOOSTED_CAMPAIGNS,
+} from "@/lib/plan/boosted-campaigns";
+import type { PlanTier } from "@/lib/plan-tiers";
+
 export type { PlanTier } from "@/lib/plan-tiers";
 export type Plan = import("@/lib/plan-tiers").PlanTier;
 
@@ -67,92 +74,106 @@ export const PLAN_LIMITS = {
     warmupsPerDay: 0,
   },
   /**
-   * ⚠️⚠️ THE NUMBERS BELOW ARE PROVISIONAL AND NEED AN OWNER DECISION. ⚠️⚠️
-   * See {@link LITE_LIMITS_ARE_PROVISIONAL} directly below this table.
+   * ═══ LITE'S CAPS ARE NOW AN OWNER DECISION (2026-08-08) ═══════════════════
+   * Verbatim: *"for lite keep it at 40 posts a day on api posting for pro do 60
+   * and for max do 100"*, and *"lite is only limited to api posting without
+   * auto warmup or editing"*.
    *
-   * ⚠️ 2026-07-31 — THE STAKES WENT UP AND THE NUMBERS DID NOT CHANGE. LITE now
-   * has an owner-set PRICE ($49/mo, $490/yr — lib/pricing-display.ts) and is on
-   * sale as the entry tier. The owner gave PRICES only; they still have not
-   * given LITE's caps, and spec Q8 says only that LITE "keeps posting via
-   * Post-for-Me under the EXISTING plan limits" — i.e. it points at this table
-   * rather than supplying values. So these remain the fail-closed floor, now
-   * attached to a paying customer. Concretely: LITE's marketed feature list is
-   * identical to what FREE used to offer, for $49/mo. That is a PRODUCT
-   * question, not a code question, and it is escalated rather than papered
-   * over — do not "fix" it by raising these numbers without an owner number.
+   * `LITE_LIMITS_ARE_PROVISIONAL` (below) is therefore now **false**. What the
+   * owner supplied is `postsPerDay` — read the per-field notes: two of the four
+   * fields on this row are STILL not owner-set and say so.
    *
-   * LITE is Ripple V2's entry tier (spec Q5: "LITE / PRO / MAX"). The owner
-   * specified LITE's CREDIT allotment — 0, and more importantly that LITE is
-   * not credit-metered at all (Q7/Q8) — but never specified LITE's Post-for-Me
-   * DAILY QUOTA, which is what this table actually controls via `canCreatePost`.
-   * Since LITE is outside the credit system, THIS TABLE IS THE ENTIRE METERING
-   * SURFACE FOR THE TIER. Getting it wrong is not cosmetic.
-   *
-   * WHY THESE PARTICULAR VALUES — they are the FLOOR, chosen because the floor
-   * is the only value that is correct under BOTH open readings of what LITE is:
-   *   · if LITE REPLACES FREE as the entry tier, FREE's caps are the
-   *     continuity-preserving answer for the 12 existing FREE users; and
-   *   · if LITE sits ABOVE FREE as a cheap paid tier, the floor merely
-   *     under-provisions — which is visible, users complain, and it is a
-   *     one-line fix. The opposite error (handing LITE something near PRO's
-   *     capacity for less money) is an invisible revenue leak nobody reports.
-   * Fail closed. Do not raise these without an owner number.
-   *
-   * NOTE: this is deliberately its OWN object and not `lite: PLAN_LIMITS.free`.
-   * The placeholder it replaces was an alias, which meant any future change to
-   * FREE silently moved LITE too. A test pins the non-identity.
+   * ⚠️ LITE'S `postsPerDay` IS THE ENTIRE METERING SURFACE FOR THE TIER, and
+   * that is now a deliberate design rather than an accident. LITE holds ZERO
+   * credits and is outside the credit system (lib/credits/plans.ts), and the
+   * API posting rail costs no credits on ANY plan (lib/credits/rates.ts v2), so
+   * this daily cap is the only bound that exists on what a LITE customer
+   * consumes. 40/day at $49/mo is the owner's call, and it is cheap to serve:
+   * the API rail is Post-for-Me, not the partner's phone farm.
    *
    * Per-field reasoning:
-   *   campaigns       1 — no owner number. One campaign is the entry-tier shape.
-   *   postsPerDay     3 — no owner number. Note V2 PRO gets 100 credits ≈ 100
-   *                       posts/MONTH ≈ 3.3/day, so anything much above 3/day
-   *                       would make the UNMETERED tier out-post the metered one.
-   *                       That arithmetic is the strongest argument these numbers
-   *                       are in the right neighbourhood — but it is an inference.
-   *   refreshesPerDay 0 — view refresh burns metered RapidAPI provider budget
-   *                       (lib/scrape/*-budget.ts), and those budget guards FAIL
-   *                       OPEN. Granting a brand-new tier refreshes is an
-   *                       unbudgeted provider-cost increase, so it starts at 0.
-   *                       ⚠️ MOST LIKELY OF THE FOUR TO BE WRONG: the codebase
-   *                       repeatedly calls refresh "a paid feature", and LITE is
-   *                       a paid tier, so a LITE user seeing a greyed-out refresh
-   *                       button may read as broken. Owner decision.
-   *   warmupsPerDay   0 — warmup is marketed as "available on Pro and Max"
-   *                       (the literal refusal copy in lib/plan.ts). Granting it
-   *                       to LITE would contradict live user-facing copy.
+   *   campaigns Infinity — OWNER, 2026-08-08. A NORMAL campaign is API posting
+   *                       only and costs Ripple $0, so there is nothing to
+   *                       ration; the cost that DOES exist is a BOOSTED
+   *                       campaign ($25/month), which is a separate axis
+   *                       entirely — a $49/month add-on LITE cannot buy at all
+   *                       (lib/plan/boosted-campaigns.ts). An INCREASE from 1.
+   *   postsPerDay    40 — OWNER, 2026-08-08. An INCREASE from the 3 that stood
+   *                       here as a fail-closed floor, so no existing user
+   *                       loses capacity. Production's heaviest single day
+   *                       across 90 days and 44 paying users was 39 posts.
+   *   refreshesPerDay 0 — ⚠️ STILL NO OWNER NUMBER. Unchanged. View refresh
+   *                       burns metered RapidAPI provider budget
+   *                       (lib/scrape/*-budget.ts) and those guards FAIL OPEN,
+   *                       so a brand-new tier starts at 0. Most likely of the
+   *                       four to be wrong: the codebase repeatedly calls
+   *                       refresh "a paid feature" and LITE is a paid tier.
+   *   warmupsPerDay   0 — CONFIRMED by the same quote: LITE is "without auto
+   *                       warmup". This is the OLD in-app warmup counter; the
+   *                       PARTNER's warmup rides on `PREMIUM_POST` credits,
+   *                       which LITE also cannot reach (it has none).
    */
   lite: {
-    campaigns: 1,
-    postsPerDay: 3,
+    campaigns: Infinity,
+    postsPerDay: 40,
     refreshesPerDay: 0,
     warmupsPerDay: 0,
   },
+  /**
+   * `postsPerDay` 60 — OWNER, 2026-08-08: *"for pro do 60"* (his first message
+   * said 70; he corrected it in the same conversation, and also confirmed
+   * *"70/100 is per day"*, i.e. these are DAILY caps, not monthly). An INCREASE
+   * from 10.
+   *
+   * ⚠️ THIS COUNTS API POSTS ONLY, AND IT IS NOT A CREDIT BUDGET. PRO's 90
+   * monthly credits (lib/credits/plans.ts) buy PREMIUM posts, edits and extra
+   * boosted campaigns; they place no bound at all on API posting. The two must not
+   * be reconciled with each other — that arithmetic ("100 credits ≈ 3.3
+   * posts/day, so LITE must stay near that") is what held the LITE row at 3,
+   * and it was reasoning about the wrong rail.
+   *
+   * `campaigns` is `Infinity` — see the LITE row: normal campaigns cost Ripple
+   * nothing, so every sold tier gets unlimited ones. `refreshesPerDay` and
+   * `warmupsPerDay` are UNCHANGED; the owner gave posts/day and campaigns.
+   */
   pro: {
-    campaigns: 3,
-    postsPerDay: 10,
+    campaigns: Infinity,
+    postsPerDay: 60,
     refreshesPerDay: 3,
     warmupsPerDay: 10,
   },
+  /**
+   * `postsPerDay` 100 — OWNER, 2026-08-08: *"for max do 100"*, *"70/100 is per
+   * day"*. An INCREASE from 40. Same note as PRO: this is the API rail, and
+   * MAX's 190 monthly credits are a separate budget for the PREMIUM rail.
+   */
   max: {
-    campaigns: 10,
-    postsPerDay: 40,
+    campaigns: Infinity,
+    postsPerDay: 100,
     refreshesPerDay: 5,
     warmupsPerDay: 25,
   },
 } as const satisfies Record<"free" | "lite" | "pro" | "max", PlanLimit>;
 
 /**
- * A machine-readable marker that `PLAN_LIMITS.lite` is NOT an owner-approved
- * product, only a fail-closed floor. Read the big comment on the `lite` row.
+ * ✅ RESOLVED 2026-08-08 — `false`. `PLAN_LIMITS.lite.postsPerDay` is now the
+ * owner's number, not a fail-closed floor: *"for lite keep it at 40 posts a day
+ * on api posting"*.
  *
- * Exported rather than left as a comment so the fact is greppable and a test
- * can assert it — the failure mode being guarded against is a later reader
- * seeing four plausible numbers in a table and assuming somebody chose them.
+ * KEPT, NOT DELETED, and kept as `false` rather than removed, for two reasons:
+ * the flag is what the marketing surfaces in lib/pricing-display.ts point at
+ * when they explain where LITE's bullets come from, and flipping it back to
+ * `true` is the correct move if a future tier is ever introduced on a floor
+ * again. Nothing branches on it; it is documentation with a type.
  *
- * SET THIS TO `false` in the same commit that lands the owner's real numbers.
- * Nothing branches on it; it is documentation with a type.
+ * ⚠️ IT SAYS THE **METERING SURFACE** IS DECIDED — NOT EVERY FIELD ON THE ROW.
+ * `postsPerDay` (40) and `campaigns` (unlimited) are both the owner's, and
+ * together they are the whole bound on the tier: LITE is outside the credit
+ * system, so nothing else limits it. `refreshesPerDay` (0) is STILL
+ * agent-chosen and still flagged individually in the per-field notes above —
+ * it is a provider-cost decision, not a metering one.
  */
-export const LITE_LIMITS_ARE_PROVISIONAL = true;
+export const LITE_LIMITS_ARE_PROVISIONAL = false;
 
 /**
  * LITE REPLACED FREE in `PLAN_FEATURES` below (2026-07-31).
@@ -183,8 +204,12 @@ export const LITE_LIMITS_ARE_PROVISIONAL = true;
  *   · The NUMERIC rows (campaigns, posts/day, view refreshes) still differ.
  *     Those are QUOTA, not feature access, and they mirror `PLAN_LIMITS` which
  *     the enforcement side still applies. "Same features" ≠ "same quota" — the
- *     credit allotment (PRO 100 / MAX 500, lib/credits/plans.ts) is the same
- *     axis and is likewise untouched. Both await an owner number.
+ *     credit allotment (PRO 90 / MAX 190, lib/credits/plans.ts) is the same
+ *     axis. As of 2026-08-08 BOTH are owner numbers: posts/day 60 vs 100, and
+ *     the allotments re-derived from the partner's and the editor's real costs.
+ *     A THIRD numeric axis joined them — bundled boosted campaigns, PRO 1 vs
+ *     MAX 3 (lib/plan/boosted-campaigns.ts) — which is where campaign volume
+ *     went when the free kind became unlimited.
  *
  * "Creator portfolio website" WAS the second one — a "$50 one-time" string for
  * Lite/Pro against "Included free" for Max, held open as spec Q17 item 3. The
@@ -198,6 +223,35 @@ export const LITE_LIMITS_ARE_PROVISIONAL = true;
  * unlocks is a page that lies in the other direction.
  */
 
+/**
+ * Render the campaigns cell. `Infinity` is a real, deliberate value in
+ * `PLAN_LIMITS` (normal campaigns cost Ripple nothing), and `${Infinity}` in a
+ * template literal prints the word "Infinity" — so the formatting lives in one
+ * function rather than being a bug waiting at three call sites.
+ */
+function campaignsCell(count: number): string {
+  if (count === Infinity) return "Unlimited";
+  return count === 1 ? "1 campaign" : `${count} campaigns`;
+}
+
+/**
+ * "1 included, then 50 credits/mo each" — both halves DERIVED, never re-typed.
+ * The inclusion is the owner's bundling decision (and real money: $25/month of
+ * partner cost per bundled campaign) and the price is the rate table.
+ *
+ * Returns `false` — the table's "not available" value — for a tier that includes
+ * none, because on those tiers it is not "0 included" but genuinely unreachable:
+ * LITE/FREE/ADMIN have no premium rail at all
+ * (`boostedCampaignEntitlement` returns 0 for them however many add-ons they
+ * hold), so a cell reading "0 included, then 50 credits/mo each" would advertise
+ * a purchase that cannot be made.
+ */
+function boostedCampaignsCell(tier: PlanTier): string | boolean {
+  const included = INCLUDED_BOOSTED_CAMPAIGNS[tier];
+  if (included === 0) return false;
+  return `${included} included, then ${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits/mo each`;
+}
+
 export const PLAN_FEATURES: readonly PlanFeature[] = [
   {
     feature: "Schedule & auto-post to Instagram, TikTok, YouTube & Facebook",
@@ -207,11 +261,34 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     max: true,
   },
   {
+    // ⬅️ 2026-08-08: no longer a per-tier NUMBER. A normal campaign is API
+    // posting only and costs Ripple $0, so all three tiers are `Infinity` in
+    // PLAN_LIMITS and rendering `${Infinity} campaigns` would literally print
+    // "Infinity campaigns". Still DERIVED from the table rather than a flat
+    // string, so re-capping a tier shows up here automatically.
     feature: "Campaigns",
     name: "Campaigns",
-    lite: `${PLAN_LIMITS.lite.campaigns} campaign`,
-    pro: `${PLAN_LIMITS.pro.campaigns} campaigns`,
-    max: `${PLAN_LIMITS.max.campaigns} campaigns`,
+    lite: campaignsCell(PLAN_LIMITS.lite.campaigns),
+    pro: campaignsCell(PLAN_LIMITS.pro.campaigns),
+    max: campaignsCell(PLAN_LIMITS.max.campaigns),
+  },
+  {
+    // The one campaign axis that DOES cost money — the partner's phone farm
+    // warms the accounts up and posts by hand, at $25/month of real cost to
+    // Ripple. PRO bundles 1 and MAX bundles 3 (owner, 2026-08-08); extras are
+    // 50 credits/month each. LITE is `false` — not "0 included" but genuinely
+    // unavailable, because LITE has no premium rail at all
+    // (lib/plan/publish-routing.ts) and no credits to buy one with.
+    //
+    // BOTH numbers are DERIVED — the inclusion from
+    // INCLUDED_BOOSTED_CAMPAIGNS, the price from the rate table — so this row
+    // cannot drift from the margin arithmetic in lib/credits/plans.ts, which
+    // subtracts the bundled campaigns before the credits.
+    feature: "Boosted campaigns (warmed up & posted for you)",
+    name: "Boosted campaigns (warmed up & posted for you)",
+    lite: false,
+    pro: boostedCampaignsCell("PRO"),
+    max: boostedCampaignsCell("MAX"),
   },
   {
     feature: "Posts per day",

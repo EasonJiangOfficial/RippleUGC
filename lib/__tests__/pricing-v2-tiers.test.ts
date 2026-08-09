@@ -39,10 +39,21 @@ describe("V2 sold tiers", () => {
     expect(SOLD_TIERS).toEqual(["lite", "pro", "max"]);
   });
 
-  it("carries the owner's monthly list prices", () => {
+  it("⬅️ INVERTED 2026-08-08 — carries the owner's monthly list prices: 49 / 149 / 349", () => {
+    // Owner, verbatim: *"im willing to increase price to 149 and 349"*. PRO went
+    // UP ($129 → $149); MAX is unchanged at $349. One half of the pricing-ladder
+    // change — the other half is the credit allotments, re-derived from the
+    // partner's and the editor's real costs (lib/credits/plans.ts). At $129 with
+    // 1 bundled $25/month boosted campaign, PRO's worst-case floor was under
+    // 20%; $149 puts it at 30%.
+    // INVERTED, NOT DELETED: this is still the ratchet that says the prices are
+    // the OWNER's, so it still names all three explicitly.
     expect(MONTHLY_LIST_PRICE.lite).toBe(49);
-    expect(MONTHLY_LIST_PRICE.pro).toBe(129);
+    expect(MONTHLY_LIST_PRICE.pro).toBe(149);
     expect(MONTHLY_LIST_PRICE.max).toBe(349);
+    // The ladder must stay a ladder.
+    expect(MONTHLY_LIST_PRICE.lite).toBeLessThan(MONTHLY_LIST_PRICE.pro);
+    expect(MONTHLY_LIST_PRICE.pro).toBeLessThan(MONTHLY_LIST_PRICE.max);
   });
 });
 
@@ -85,9 +96,9 @@ describe("annual pricing is DERIVED from the 2-months-free rule", () => {
       yearlyTotal: 490,
     });
     expect(PRICING.pro).toEqual({
-      monthly: 129,
-      yearlyMonthly: 107.5,
-      yearlyTotal: 1290,
+      monthly: 149,
+      yearlyMonthly: 124.17,
+      yearlyTotal: 1490,
     });
     expect(PRICING.max).toEqual({
       monthly: 349,
@@ -99,11 +110,11 @@ describe("annual pricing is DERIVED from the 2-months-free rule", () => {
   it("renders cents without dropping a trailing zero", () => {
     // The bug this guards: `${107.5}` renders "107.5", which reads as a typo on
     // a pricing card. Whole dollars must NOT gain ".00".
-    expect(formatPrice(PRICING.pro.yearlyMonthly)).toBe("107.50");
+    expect(formatPrice(PRICING.pro.yearlyMonthly)).toBe("124.17");
     expect(formatPrice(PRICING.lite.yearlyMonthly)).toBe("40.83");
     expect(formatPrice(PRICING.max.yearlyMonthly)).toBe("290.83");
     expect(formatPrice(PRICING.lite.monthly)).toBe("49");
-    expect(formatPrice(PRICING.pro.monthly)).toBe("129");
+    expect(formatPrice(PRICING.pro.monthly)).toBe("149");
     expect(formatPrice(PRICING.max.monthly)).toBe("349");
   });
 
@@ -112,10 +123,10 @@ describe("annual pricing is DERIVED from the 2-months-free rule", () => {
     // the landing + decide cards print; stale video-count math was the
     // specific failure mode called out when the prices changed.
     expect(vidsForPrice(PRICING.lite.monthly)).toBe(2); // $49  ≈ 2 × $25
-    expect(vidsForPrice(PRICING.pro.monthly)).toBe(5); // $129 ≈ 5 × $25
+    expect(vidsForPrice(PRICING.pro.monthly)).toBe(6); // $149 ≈ 6 × $25
     expect(vidsForPrice(PRICING.max.monthly)).toBe(14); // $349 ≈ 14 × $25
     expect(vidsForPrice(PRICING.lite.yearlyMonthly)).toBe(2);
-    expect(vidsForPrice(PRICING.pro.yearlyMonthly)).toBe(4);
+    expect(vidsForPrice(PRICING.pro.yearlyMonthly)).toBe(5);
     expect(vidsForPrice(PRICING.max.yearlyMonthly)).toBe(12);
   });
 });

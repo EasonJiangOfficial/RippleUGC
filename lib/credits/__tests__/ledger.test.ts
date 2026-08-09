@@ -46,6 +46,7 @@ import {
   StaleCreditVersionError,
 } from "@/lib/credits/errors";
 import { MAX_CREDIT_AMOUNT } from "@/lib/credits/tx";
+import { CREDIT_RATE_VERSION } from "@/lib/credits/rates";
 
 async function seedAccount(overrides: { balanceCredits?: number; status?: "ACTIVE" | "FROZEN" } = {}) {
   return fp.client.creditAccount.create({
@@ -193,7 +194,12 @@ describe("postCreditEntry — the happy path writes an append-only entry and upd
       amountCredits: 5,
       idempotencyKey: "rv",
     });
-    expect(res.entry.rateVersion).toBe(1);
+    // ⬅️ 2026-08-08: the current version is 2 (the pricing ladder appended a
+    // table; v1 stays registered so its rows keep repricing). Read from the
+    // constant so the NEXT version bump does not need this line edited —
+    // what is being pinned is "the CURRENT version is stamped", not the number.
+    expect(res.entry.rateVersion).toBe(CREDIT_RATE_VERSION);
+    expect(res.entry.rateVersion).toBe(2);
   });
 
   it("a DEBIT decrements the balance and accumulates lifetimeSpentCredits", async () => {

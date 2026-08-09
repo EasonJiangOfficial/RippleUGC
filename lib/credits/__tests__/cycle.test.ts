@@ -44,6 +44,7 @@ import { debitCredits } from "@/lib/credits/debit";
 import { assertCreditInvariant, postCreditEntry } from "@/lib/credits/ledger";
 import { getOrCreateCreditAccount } from "@/lib/credits/account";
 import { InsufficientCreditsError, InvalidCreditEntryError } from "@/lib/credits/errors";
+import { priceCredits } from "@/lib/credits/rates";
 
 /** A purchased top-up, as the Stripe webhook would post it. */
 async function purchaseTopUp(userId: string, credits: number, key: string) {
@@ -175,19 +176,19 @@ describe("CREDITS ROLL OVER — the engine level (reverses spec Q2, 2026-07-31)"
     await debitCredits({
       userId: "u1",
       plan: "PRO",
-      action: "POST",
+      action: "PREMIUM_POST",
       refType: "SCHEDULED_POST_GROUP",
       refId: "g1",
       idempotencyKey: "d1",
     });
-    // 30 granted − 1 spent = 29 left over.
+    // 30 granted − one premium post (2 credits at rate table v2) = 28 left over.
     const next = await grantCycleCredits({
       userId: "u1",
       plan: "PRO",
       cycleKey: "2026-08",
       credits: 30,
     });
-    expect(next.balanceCredits).toBe(59);
+    expect(next.balanceCredits).toBe(60 - priceCredits("PREMIUM_POST"));
   });
 
   it("PURCHASED (TOPUP) credits roll over too — the owner was explicit", async () => {
@@ -278,14 +279,14 @@ describe("expireCycleCredits — the OPERATOR capability, never the cycle policy
     await debitCredits({
       userId: "u1",
       plan: "PRO",
-      action: "POST",
+      action: "PREMIUM_POST",
       refType: "SCHEDULED_POST_GROUP",
       refId: "g1",
       idempotencyKey: "d1",
     });
     const res = await expireCycleCredits({ userId: "u1", cycleKey: "2026-07" });
     expect(res.duplicate).toBe(false);
-    expect(res.expiredCredits).toBe(29);
+    expect(res.expiredCredits).toBe(30 - priceCredits("PREMIUM_POST"));
     expect(res.balanceCredits).toBe(0);
   });
 

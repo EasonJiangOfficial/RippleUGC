@@ -1,12 +1,38 @@
 /**
  * Shared scheduling layer — EXTENSION POINTS.
  *
- * This file is where the Hyper Credits engine meets the product. Before it,
- * `lib/credits/**` was ~2,800 lines of tested engine with exactly ONE non-test
- * caller in the whole repo (`lib/editor/requests.ts:335`, the 4-credit EDIT
- * charge) — nothing anywhere charged for a POST. The 1-credit POST charge lives
- * here, and ONLY here, because all seven `ScheduledPost` creators route through
- * `lib/scheduling/create.ts` (see ./types.ts for why that layer exists).
+ * This file is where the Hyper Credits engine meets the product. The
+ * schedule-time posting charge lives here, and ONLY here, because all seven
+ * `ScheduledPost` creators route through `lib/scheduling/create.ts` (see
+ * ./types.ts for why that layer exists).
+ *
+ * ═══ WHAT CHANGED ON 2026-08-08: THE API RAIL STOPPED BEING METERED ════════
+ * This module used to charge **1 credit for every scheduled post**, on every
+ * credit-metered plan, regardless of how the post was fulfilled. The owner's
+ * pricing ladder deleted that charge outright:
+ *
+ *   *"I keep the normal api posting for all plans and lite is only limited to
+ *     api posting … then have option to do the higher quality posting with
+ *     warmup and thats on the credit system"*
+ *   *"posting + autowarmup should be coupled together and cost 2 in total"*
+ *
+ * So there are two rails and only one of them is billed:
+ *
+ *   API RAIL      Post-for-Me. Every plan. **NO CREDITS AT ALL.** Bounded only
+ *                 by `PLAN_LIMITS[plan].postsPerDay` (40 / 60 / 100). LITE holds
+ *                 zero credits and posts 40×/day, so any credit price on this
+ *                 rail would mean LITE could not post — which is why
+ *                 `lib/credits/rates.ts` v2 does not price a `POST` action at
+ *                 all and `priceCredits("POST")` no longer compiles.
+ *   PREMIUM RAIL  the partner's phone farm (warm up, then post), reached
+ *                 through the staff Sheet. 2 credits, ONE coupled
+ *                 `PREMIUM_POST` action. PRO/MAX only, OPT-IN per post.
+ *
+ * ⚠️ THE RAIL IS RESOLVED BY `resolvePublishRouting`, THE SAME FUNCTION
+ * `lib/scheduling/destination.ts` USES TO PICK THE DESTINATION. Do not re-derive
+ * "is this premium?" from the plan, from the origin, or from the intent flag
+ * alone. All three inputs (eligibility, opt-in, Sheet availability) must agree,
+ * or a creator pays 2 credits for a post that auto-published for free.
  *
  * Nothing in this file may import `next/*`, `next-auth` or `@/lib/plan` —
  * see the boundary note in `./types.ts`. `lib/credits/**` is Prisma-only by
@@ -17,6 +43,10 @@ import { isCreditMeteredPlan } from "@/lib/credits/plans";
 import { debitCredits, debitCreditsInTx, type DebitRefusalReason } from "@/lib/credits/debit";
 import { refundCredits } from "@/lib/credits/refund";
 import { loadEffectivePlan } from "@/lib/credits/effective-plan";
+import { priceCredits } from "@/lib/credits/rates";
+import { resolvePublishRouting } from "@/lib/plan/publish-routing";
+import { missingHandoffSheetEnvVars } from "@/lib/sheets/handoff-config";
+import type { Plan } from "@prisma/client";
 import type { ScheduleIntent, ScheduleOrigin } from "./types";
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -36,6 +66,50 @@ import type { ScheduleIntent, ScheduleOrigin } from "./types";
 export const SCHEDULED_POST_REF_TYPE = "SCHEDULED_POST";
 
 /**
+ * The action a scheduled post is billed under, at CURRENT rates.
+ *
+ * `PREMIUM_POST`, not `POST`. `POST` is a retired v1 action that
+ * `lib/credits/rates.ts` no longer prices, so naming it here would not compile —
+ * which is the intended safety net, not an inconvenience.
+ *
+ * ⚠️ THE *v1* LEDGER ROWS STAY `POST`, AND THAT IS CORRECT. Every entry already
+ * written carries `action: "POST"` and `rateVersion: 1`, and reprices to 1
+ * credit forever. This constant governs only NEW debits.
+ */
+export const SCHEDULED_POST_BILLABLE_ACTION = "PREMIUM_POST" as const;
+
+/** What ONE premium post costs today. Read from the table, never re-typed. */
+export const PREMIUM_POST_CREDITS = priceCredits(SCHEDULED_POST_BILLABLE_ACTION, 1);
+
+/**
+ * ⛳ IS THIS POST ON THE PREMIUM (PARTNER) RAIL — i.e. does it cost credits?
+ *
+ * The ONE question this module asks before charging, and it delegates every
+ * part of the answer to `resolvePublishRouting` so the charge and the
+ * DESTINATION (`lib/scheduling/destination.ts`) are computed from one rule:
+ *
+ *   · the plan must be premium-ELIGIBLE (PRO/MAX — never LITE, which has no
+ *     credits, nor FREE/ADMIN);
+ *   · the post must have OPTED IN (`intent.premiumRail`); and
+ *   · this service must actually be able to deliver to the partner, i.e. the
+ *     handoff Sheet must be configured. An unconfigured service downgrades the
+ *     post to the API rail, so charging for it would bill a creator for a
+ *     partner post that quietly auto-published.
+ *
+ * Returns false — meaning FREE — for every post in the product today, because
+ * nothing sets `premiumRail` yet (see `PREMIUM_RAIL_OPT_IN_DEFAULT`).
+ */
+export function isPremiumRailIntent(intent: ScheduleIntent, plan: Plan): boolean {
+  return (
+    resolvePublishRouting({
+      plan,
+      premiumRail: intent.premiumRail,
+      premiumRailAvailable: missingHandoffSheetEnvVars().length === 0,
+    }) === "EXTERNAL_HANDOFF"
+  );
+}
+
+/**
  * The debit's idempotency key: ONE key per `ScheduledPost`.
  *
  * Derived from the post GROUP, never from a `PostTarget` — owner spec Q1: "1
@@ -53,7 +127,11 @@ export function scheduledPostChargeKey(postId: string): string {
 }
 
 /**
- * The origins that pay the 1-credit POST charge.
+ * The origins that pay the posting charge WHEN it is on the premium rail.
+ *
+ * ⚠️ ORIGIN IS NECESSARY BUT NO LONGER SUFFICIENT. Since the 2026-08-08 ladder
+ * a chargeable origin on the API rail costs NOTHING — see `isPremiumRailIntent`.
+ * This set answers only "was creating this row a deliberate scheduling act".
  *
  * A closed set, checked against the exhaustive `ScheduleOrigin` union, so
  * adding a creator forces an explicit charge/free decision instead of
@@ -133,7 +211,7 @@ export const CHARGEABLE_SCHEDULE_ORIGINS: ReadonlySet<ScheduleOrigin> = new Set<
  * `PATCH /api/posts/[id]` — an UPDATE, which by construction never reaches a
  * row-CREATION hook. `EDIT_REQUEST_DELIVERY` rows are the same shape from the
  * other direction: they land WITH a video but with no targets and no
- * `publishJobId`, and ./types.ts:63-73 says the 1 POST credit is owed at exactly
+ * `publishJobId`, and ./types.ts:63-73 says the posting credit is owed at exactly
  * the moment the creator schedules them.
  *
  * It was never only a credits hole: `app/api/posts/draft/route.ts:113-117`
@@ -362,6 +440,13 @@ export async function recordScheduledPostsCreated(
   // below, before any balance read, and before any write.
   if (!isCreditMeteredPlan(plan)) return;
 
+  // (3b) ⛳ THE RAIL. The API rail is FREE on every plan (owner 2026-08-08), so
+  // a post that is not on the PREMIUM rail costs nothing and must not touch the
+  // credit tables — and must not hit the `tx` requirement below either, for the
+  // same reason LITE must not: a free post can never be blocked by our own
+  // plumbing. Every post in the product takes this branch today.
+  if (!isPremiumRailIntent(intent, plan)) return;
+
   // (4) Fail closed rather than create an uncharged post.
   const tx = intent.tx;
   if (!tx) {
@@ -377,12 +462,12 @@ export async function recordScheduledPostsCreated(
     const debit = await debitCreditsInTx(tx, {
       userId: intent.userId,
       plan,
-      action: "POST",
+      action: SCHEDULED_POST_BILLABLE_ACTION,
       unitCount: 1,
       refType: SCHEDULED_POST_REF_TYPE,
       refId: postId,
       idempotencyKey: scheduledPostChargeKey(postId),
-      memo: `Scheduled post (${intent.origin})`,
+      memo: `Premium (partner warmup + post) — ${intent.origin}`,
     });
 
     if (!debit.ok) {
@@ -400,7 +485,7 @@ export async function recordScheduledPostsCreated(
 }
 
 /**
- * Give the POST credit back when the post could not be placed on ANY rail.
+ * Give the PREMIUM_POST credits back when the post could not be placed on ANY rail.
  *
  * ═══ THE HOLE THIS CLOSES ══════════════════════════════════════════════════
  * `recordScheduledPostPublishable` is called FIRST in `enqueueScheduledPublish`,
@@ -419,7 +504,7 @@ export async function recordScheduledPostsCreated(
  * ⚠️ WHY THE OVERDUE SWEEP IS NOT THE ANSWER. On the PUBLISH_QUEUE rail it very
  * nearly is: `recoverOverdueScheduledPosts` re-enqueues SCHEDULED rows with a
  * video and targets, so a failed `postQueue.add` heals itself once the row goes
- * overdue and the one credit buys a (late) post. But that sweep filters on
+ * overdue and the credits buy a (late) post. But that sweep filters on
  * `NOT_HANDED_OFF_WHERE`, and `handOffToExternalSheet` marks the row
  * `SHEET_PENDING` BEFORE it writes the Sheet — deliberately, so a half-done
  * hand-off can never be double-posted. So when the Sheet write fails the row is
@@ -452,6 +537,12 @@ export async function refundUnplaceableScheduledPost(
     const plan =
       intent.plan ?? (await loadEffectivePlan(intent.userId, intent.tx ?? undefined));
     if (plan === null || !isCreditMeteredPlan(plan)) return;
+    // The rail gate too — an API-rail post was never charged, and refunding a
+    // charge that never happened is how a ledger mints credits from nothing.
+    // `refundCredits` is bounded by Σ DEBIT for the (refType, refId) pair so it
+    // could not actually over-give, but "mirror the charge's gates EXACTLY" is
+    // the rule that keeps that bound from being the only defence.
+    if (!isPremiumRailIntent(intent, plan)) return;
 
     const result = await refundCredits({
       userId: intent.userId,
@@ -473,7 +564,7 @@ export async function refundUnplaceableScheduledPost(
     // Loud, because the ledger and the world have now disagreed and only a
     // human can settle it. Still swallowed — see the docblock.
     console.error(
-      `[scheduling] FAILED to refund the POST credit for ${postId} after a scheduling failure. ` +
+      `[scheduling] FAILED to refund the PREMIUM_POST credits for ${postId} after a scheduling failure. ` +
         `The creator has been charged for a post that was never placed:`,
       refundErr,
     );
@@ -494,10 +585,11 @@ export async function refundUnplaceableScheduledPost(
  *    question at insert time and the WRONG one here. By the time a row is being
  *    made publishable, every origin's row is a real post going out: a planner
  *    shell that got a video is a post, and an `EDIT_REQUEST_DELIVERY` row being
- *    scheduled is the exact moment ./types.ts:70 says the POST credit falls due
+ *    scheduled is the exact moment ./types.ts:70 says the posting credits fall due
  *    ("the 4 EDIT credits were already taken at request submission" — those are
- *    a different action at a different rate; this is the 1 POST credit, and
- *    charging it here is what makes an edited post cost 4 + 1 rather than 4).
+ *    a different action at a different rate; this is the PREMIUM_POST charge,
+ *    and charging it here is what makes an edited PREMIUM post cost 4 + 2 rather
+ *    than 4 — while an edited post on the free API rail still costs just the 4).
  *    So the only shape condition is `hasVideo` — there is nothing to publish
  *    without one.
  *
@@ -541,17 +633,21 @@ export async function recordScheduledPostPublishable(
   // (3) OWNER SPEC Q8 — LITE/FREE/ADMIN/ULTRA are outside the credit system.
   if (!isCreditMeteredPlan(plan)) return;
 
+  // (3b) ⛳ THE RAIL — mirrors extension point 2 exactly. The API rail is free
+  // on every plan, so promoting an API-rail row to publishable costs nothing.
+  if (!isPremiumRailIntent(intent, plan)) return;
+
   // (4) Charge, or replay-ack a post that already paid at creation. Uses the
   // caller's transaction when there is one; otherwise its own.
   const input = {
     userId: intent.userId,
     plan,
-    action: "POST" as const,
+    action: SCHEDULED_POST_BILLABLE_ACTION,
     unitCount: 1,
     refType: SCHEDULED_POST_REF_TYPE,
     refId: postId,
     idempotencyKey: scheduledPostChargeKey(postId),
-    memo: `Scheduled post (${intent.origin})`,
+    memo: `Premium (partner warmup + post) — ${intent.origin}`,
   };
   const debit = intent.tx
     ? await debitCreditsInTx(intent.tx, input)

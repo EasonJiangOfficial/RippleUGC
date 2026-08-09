@@ -62,10 +62,13 @@ export {
   CREDIT_RATE_TABLES,
   CREDIT_RATE_VERSION,
   creditRateTable,
+  CURRENT_BILLABLE_ACTIONS,
   isBillableAction,
+  isCurrentBillableAction,
   priceCredits,
   type BillableAction,
   type CreditRateTable,
+  type CurrentBillableAction,
 } from "./rates";
 
 // ─── WHICH PLANS ARE METERED (owner spec Q7/Q8) ─────────────────────────────

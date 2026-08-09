@@ -104,6 +104,40 @@
  * editor would produce. Ingredients exist to brief an edit that has not
  * happened yet, so they are genuinely specific to the path where the video does
  * not exist. The owner's instruction names Plan mode explicitly.
+ *
+ * ── …and why it is also PLAN-**TIER**-only (owner, 2026-08-08) ─────────────
+ * *"youre going to have to change the plan flow in auto posting to not include
+ * the auto editing part for lite plan user"*.
+ *
+ * LITE has no editing at all: it is outside the credit system entirely
+ * (lib/credits/plans.ts) and is deliberately absent from
+ * `EDIT_REQUEST_ELIGIBLE_PLANS` (lib/editor/requests.ts). Before this the step
+ * was still in the flow and `ComposerAssetsStep` rendered a `PLAN_NOT_ELIGIBLE`
+ * refusal panel on it — a screen whose only possible action is Continue. That
+ * is a dead step: it lengthens the progress indicator, it makes the flow one
+ * click longer for the tier least likely to tolerate it, and it advertises a
+ * feature by refusing it.
+ *
+ * ⚠️ OMISSION IS **NOT** THE SAME DECISION AS THE REFUSAL, AND BOTH ARE KEPT.
+ * This is the question the next reader will have, so it is answered here:
+ *
+ *   LITE            → the step is ABSENT. LITE is a tier that structurally does
+ *                     not have editing. There is nothing to un-block: no upgrade
+ *                     path is being offered here, and no state change makes it
+ *                     appear. Showing it would be showing a permanent no.
+ *   FREE / expired  → the step is PRESENT and shows `PLAN_NOT_ELIGIBLE`. These
+ *     trial          are ELIGIBLE-SHAPED but not eligible: a lapsed trial's
+ *                     stored plan is still MAX, the creator HAD editing
+ *                     yesterday, and the refusal panel is the only thing that
+ *                     tells them why it stopped and what fixes it. Omitting it
+ *                     would make the feature vanish without explanation.
+ *   PRO / MAX       → the step is PRESENT and fully live.
+ *
+ * A reasonable alternative was an UPSELL step for LITE instead of nothing. It
+ * was rejected because the owner's instruction is omission, verbatim, and
+ * because a mandatory upsell screen in the middle of a flow the creator is
+ * already paying for is precisely the friction the "one decision per screen"
+ * rule exists to remove. The upgrade path lives on the pricing surfaces.
  */
 
 export type ComposerPath = "post" | "plan";
@@ -145,13 +179,34 @@ export const POST_STEPS: ReadonlyArray<ComposerStepId> = ["campaign", ...POST_TA
 export const PLAN_STEPS: ReadonlyArray<ComposerStepId> = ["campaign", ...PLAN_TAIL];
 
 /**
- * What the flow's shape depends on. Only the campaign count, today — but it is
- * an object rather than a bare number so a future conditional step (required
- * platforms, say) does not have to re-break every call site.
+ * What the flow's shape depends on. An object rather than a bare number, which
+ * is what let the second dimension below be added without re-breaking every
+ * call site.
  */
 export interface ComposerFlowOptions {
   /** How many campaigns the creator can choose between. */
   readonly campaignCount: number;
+  /**
+   * Can this creator send material to an editor AT ALL — i.e. is their tier one
+   * that has editing? PRO / MAX / ADMIN yes, LITE no
+   * (`isEditRequestEligiblePlan`, lib/editor/requests.ts). Owner, 2026-08-08:
+   * LITE's flow must "not include the auto editing part".
+   *
+   * ⚠️ THIS IS THE **TIER** QUESTION, NOT THE READINESS QUESTION. It must not be
+   * derived from the edit-request gate's `planEligible` alone at a moment when
+   * the creator merely cannot afford an edit, or has used up their trial's
+   * subsidised edits, or has not picked a reference yet. Those are all recoverable
+   * states that the `assets` step itself explains; removing the step for them
+   * would make the feature disappear the moment it became temporarily
+   * unavailable, with nothing on screen to say why.
+   *
+   * ⚠️ OPTIONAL, AND `undefined` MEANS "SHOW IT". The composer learns this from
+   * a fetch, so it is unknown for the first moments after mount. Defaulting to
+   * present is the fail-safe direction: a PRO creator who briefly sees the step
+   * they are entitled to has lost nothing, whereas defaulting to absent would
+   * flash a shorter flow and then grow a step under them.
+   */
+  readonly editingAvailable?: boolean;
 }
 
 /**
@@ -166,7 +221,13 @@ export function stepsForPath(
   options: ComposerFlowOptions,
 ): ReadonlyArray<ComposerStepId> {
   const full = path === "post" ? POST_STEPS : PLAN_STEPS;
-  return options.campaignCount > 1 ? full : full.slice(1);
+  const withCampaign = options.campaignCount > 1 ? full : full.slice(1);
+  // `=== false`, not `!options.editingAvailable`: `undefined` is "not known
+  // yet" and must keep the step. See the field's docblock.
+  if (options.editingAvailable === false) {
+    return withCampaign.filter((s) => s !== "assets");
+  }
+  return withCampaign;
 }
 
 export const COMPOSER_STEP_TITLES: Record<ComposerStepId, string> = {

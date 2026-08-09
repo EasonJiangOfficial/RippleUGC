@@ -1,11 +1,19 @@
 /**
  * Shared scheduling layer — PUBLISH DESTINATION seam (LIVE as of Ripple V2).
  *
- * Ripple V2 routes PRO/MAX posts to an external Google Sheet instead of
- * auto-publishing, while LITE keeps publishing through Post-for-Me. That is a
- * decision about WHERE a scheduled post goes, and it needs exactly one home.
- * This is that home, and `lib/plan/publish-routing.ts` — previously inert, with
- * zero consumers — is the tier predicate it consumes.
+ * A scheduled post goes to ONE of two rails, and that decision needs exactly one
+ * home. This is that home; `lib/plan/publish-routing.ts` is the predicate it
+ * consumes.
+ *
+ * ⚠️ AS OF 2026-08-08 THE RAIL IS A PER-POST CHOICE, NOT A TIER. It used to be
+ * "PRO/MAX always hand off to the Sheet, LITE always uses Post-for-Me" (spec
+ * Q4). The owner's pricing ladder replaced that: *"I keep the normal api posting
+ * for all plans … then have OPTION to do the higher quality posting with warmup
+ * and thats on the credit system"*. So the API rail (Post-for-Me) is the DEFAULT
+ * for every plan including PRO and MAX, and the Sheet handoff is the premium
+ * partner rail a post OPTS IN to (`ScheduleIntent.premiumRail`) at a cost of 2
+ * credits. `isExternalHandoffPlan` is now an ELIGIBILITY question — read the
+ * header of lib/plan/publish-routing.ts before changing either module.
  *
  * Nothing here may import `next/*`, `next-auth` or `@/lib/plan` — see the
  * boundary note in `./types.ts`, enforced by `./__tests__/import-boundary.test.ts`,
@@ -33,19 +41,23 @@ import type { Plan, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { planTierFromDb, type PlanTier } from "@/lib/plan-tiers";
 import { needsTrialDecision } from "@/lib/trial-gate";
-import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
+import {
+  isExternalHandoffPlan,
+  resolvePublishRouting,
+} from "@/lib/plan/publish-routing";
 import { missingHandoffSheetEnvVars } from "@/lib/sheets/handoff-config";
 import type { ScheduleIntent } from "./types";
 
 /**
  * Where a scheduled post's publish intent is delivered.
  *
- * - `PUBLISH_QUEUE` — a delayed BullMQ `publish-post` job that the Railway
- *   worker picks up and pushes to Post-for-Me / a direct provider. Still the
- *   destination for LITE (spec Q4, verbatim: "for lite it uses postforme
- *   still"), FREE and ADMIN.
- * - `EXTERNAL_SHEET` — Ripple V2 for PRO and MAX: mark the row handed off,
- *   append a row to the staff-operated Google Sheet, and enqueue NOTHING.
+ * - `PUBLISH_QUEUE` — THE API RAIL. A delayed BullMQ `publish-post` job that the
+ *   Railway worker picks up and pushes to Post-for-Me / a direct provider. The
+ *   DEFAULT for every plan, and the only destination LITE / FREE / ADMIN can
+ *   reach. Costs no credits; bounded by `PLAN_LIMITS[plan].postsPerDay`.
+ * - `EXTERNAL_SHEET` — THE PREMIUM RAIL. Mark the row handed off, append a row
+ *   to the staff-operated Google Sheet, and enqueue NOTHING; the partner warms
+ *   the account up and posts by hand. PRO/MAX only, OPT-IN per post, 2 credits.
  */
 export type PublishDestination = "PUBLISH_QUEUE" | "EXTERNAL_SHEET";
 
@@ -66,7 +78,10 @@ export type PublishDestination = "PUBLISH_QUEUE" | "EXTERNAL_SHEET";
  * point of the seam.
  */
 export interface PublishDestinationIntent
-  extends Pick<ScheduleIntent, "userId" | "hasVideo" | "willPublish"> {
+  extends Pick<
+    ScheduleIntent,
+    "userId" | "hasVideo" | "willPublish" | "premiumRail"
+  > {
   /**
    * Diagnostic only — named in the rollout-gate warning. Widened to `string`
    * (from `ScheduleOrigin`) and made OPTIONAL so the four job-minting paths can
@@ -186,7 +201,8 @@ function isTrialActive(trialEndsAt: Date | null): boolean {
 }
 
 /**
- * ⛳ EXTENSION POINT 3 of 3 — DESTINATION CHOICE. Spec Q4.
+ * ⛳ EXTENSION POINT 3 of 3 — DESTINATION CHOICE (spec Q4, as amended by the
+ * 2026-08-08 two-rail ladder — see the module header).
  *
  * ═══ WHY THIS ONLY ROUTES A ROW THAT WOULD OTHERWISE PUBLISH ════════════════
  * `EXTERNAL_SHEET` is returned ONLY when the intent both `willPublish` and
@@ -226,31 +242,30 @@ export async function resolvePublishDestination(
   });
   if (!user) return "PUBLISH_QUEUE";
 
-  if (!isExternalHandoffPlan(effectivePlanForHandoff(user))) {
-    return "PUBLISH_QUEUE";
-  }
-
   // ⚠️ ROLLOUT GATE — READ THIS BEFORE DELETING IT ═══════════════════════════
-  // The tier says HAND OFF. Whether we CAN hand off is a separate question, and
-  // right now, in every environment that exists, the answer is no: spec Q4
-  // records that Google Sheets access is entirely new to this repo — no
-  // `spreadsheets` scope is consented anywhere, no service account exists, and
-  // `HANDOFF_SHEET_ID` / `HANDOFF_SHEET_REFRESH_TOKEN` are set nowhere.
+  // Whether a post SHOULD hand off and whether this service CAN hand off are two
+  // questions, and right now, in every environment that exists, the second
+  // answer is no: spec Q4 records that Google Sheets access is entirely new to
+  // this repo — no `spreadsheets` scope is consented anywhere, no service
+  // account exists, and `HANDOFF_SHEET_ID` / `HANDOFF_SHEET_REFRESH_TOKEN` are
+  // set nowhere.
   //
-  // Without this gate, merging Q4 would make EVERY PRO/MAX schedule request
+  // Without this gate, merging Q4 would have made EVERY PRO/MAX schedule request
   // throw the instant it deployed — 139 MAX users and 1 PRO user unable to
   // schedule anything, with no staff queue receiving the work either, because
-  // the Sheet those posts are "handed to" does not exist. That is strictly
-  // worse than the status quo for the owner AND the customer: today those posts
-  // publish, and a human queue that nobody can read is not an improvement on
-  // that.
+  // the Sheet those posts are "handed to" does not exist.
   //
-  // So the V2 routing ACTIVATES WITH ITS CONFIGURATION. Until the Sheet is
-  // provisioned this whole unit is a no-op and the existing publish pipeline
-  // serves PRO/MAX exactly as it does today; the moment an operator sets the
-  // four variables, handoff begins with no deploy. This is deliberately NOT
-  // silent — it is the one case where a PRO/MAX post auto-publishes contrary to
-  // Q4, so it says so, names the missing variables, and names the post.
+  // So the premium rail ACTIVATES WITH ITS CONFIGURATION. Until the Sheet is
+  // provisioned the handoff is a no-op and the existing publish pipeline serves
+  // everyone; the moment an operator sets the four variables it begins with no
+  // deploy.
+  //
+  // ⚠️ AVAILABILITY IS FED INTO `resolvePublishRouting`, NOT CHECKED AFTER IT,
+  // AND THAT IS THE FIX FOR A REAL HOLE. `lib/scheduling/hooks.ts` charges 2
+  // credits for the PREMIUM rail using the same function. If this module
+  // downgraded an unavailable rail on its own, the charge would still see
+  // "PREMIUM" and the creator would pay for a partner post that quietly
+  // auto-published. One function, three inputs, both answers.
   //
   // ⚠️ The gate is on CONFIGURATION ONLY, and it is checked HERE, at routing
   // time, never inside the delivery path. Once configured, a Sheet write that
@@ -258,14 +273,43 @@ export async function resolvePublishDestination(
   // (`lib/sheets/handoff-writer.ts`) — a transient Google outage must never
   // fall back to auto-publishing.
   const missing = missingHandoffSheetEnvVars();
-  if (missing.length > 0) {
-    console.warn(
-      `[scheduling] post ${intent.userId}/${intent.origin ?? "?"} resolves to the V2 ` +
-        `staff-Sheet handoff by plan, but the handoff Sheet is NOT configured ` +
-        `on this service (${missing.join(", ")} missing or blank). Falling back ` +
-        `to the publish queue — this post WILL auto-publish, which spec Q4 says ` +
-        `it should not. Provision the Sheet to activate the handoff.`,
-    );
+
+  // ⛳ THE RAIL. Plan ELIGIBILITY, the per-post opt-in, AND deliverability,
+  // resolved by the one shared predicate `lib/scheduling/hooks.ts` charges
+  // against — so a post can never reach the partner without paying, or pay
+  // without reaching them. Absent opt-in ⇒ the API rail, every plan's default.
+  const plan = effectivePlanForHandoff(user);
+  const routing = resolvePublishRouting({
+    plan,
+    premiumRail: intent.premiumRail,
+    premiumRailAvailable: missing.length === 0,
+  });
+  if (routing !== "EXTERNAL_HANDOFF") {
+    // Deliberately NOT silent when CONFIGURATION is the ONLY reason we
+    // downgraded: that is the one case where a post the creator asked to send
+    // through the partner auto-publishes instead. It names the missing variables
+    // and the post.
+    //
+    // ⚠️ ALL THREE CONDITIONS, and each one silences a different flood:
+    //   · `missing.length > 0`  — a configured service that downgrades did so
+    //                             because of the plan or the opt-in, which are
+    //                             normal answers, not incidents.
+    //   · `intent.premiumRail`  — NO production caller sets it today, so without
+    //                             this the unconfigured Sheet would log one line
+    //                             per PRO/MAX post forever, about a rail nobody
+    //                             asked for, burying the real signal.
+    //   · plan eligibility      — a LITE post auto-publishing is the SPEC, not a
+    //                             degraded fallback. It would have been
+    //                             downgraded with a perfectly configured Sheet.
+    if (missing.length > 0 && intent.premiumRail && isExternalHandoffPlan(plan)) {
+      console.warn(
+        `[scheduling] post ${intent.userId}/${intent.origin ?? "?"} asked for the PREMIUM ` +
+          `(partner) rail, but the handoff Sheet is NOT configured on this service ` +
+          `(${missing.join(", ")} missing or blank). Falling back to the publish queue — ` +
+          `this post WILL auto-publish on the API rail, and it was NOT charged the ` +
+          `2 PREMIUM_POST credits. Provision the Sheet to activate the partner rail.`,
+      );
+    }
     return "PUBLISH_QUEUE";
   }
 

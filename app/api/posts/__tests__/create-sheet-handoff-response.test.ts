@@ -149,6 +149,11 @@ function req(): NextRequest {
       description: "hello",
       scheduledAt: SCHEDULED_ISO,
       accountIds: [ACCOUNT_ID],
+      // ⬅️ 2026-08-08: the partner rail is a per-post OPT-IN, not a tier
+      // property. Without this the post takes the free API rail and there is no
+      // handoff for this suite to be about. (The tier still has to be eligible
+      // — see PAID_MAX_ROW — so both halves are exercised.)
+      premiumRail: true,
     }),
     headers: { "content-type": "application/json" },
   });

@@ -11,14 +11,19 @@
  * `activation.ts` closes for a paying subscriber, on the signup path.
  *
  * ═══ THE NUMBER IS DERIVED, NEVER TYPED ════════════════════════════════════
- * `TRIAL_GRANT_CREDITS` is computed from the RATE TABLE (5 posts + 5 edits), so
- * repricing EDIT in lib/credits/rates.ts moves the grant with it. A literal 25
- * here would silently under-fund the trial the day prices change, and the symptom
- * would be a creator paywalled mid-flow on their 4th edit.
+ * `TRIAL_GRANT_CREDITS` is computed from the RATE TABLE (5 premium posts + 5
+ * edits), so repricing either in lib/credits/rates.ts moves the grant with it. A
+ * literal here would silently under-fund the trial the day prices change, and
+ * the symptom would be a creator paywalled mid-flow on their 4th edit. It moved
+ * from 25 to 30 on 2026-08-08 for exactly that reason, without this file
+ * changing its arithmetic.
  *
- * Autowarmup adds nothing: spec Q1 folds warmup into the price of a post ("1
- * post + warmup" = 1 credit), so it is not a billable action at all — it only
- * needs the POST it rides on not to be blocked.
+ * ═══ WHY THE TRIAL BUYS **PREMIUM** POSTS AND NOT FREE API ONES ════════════
+ * The owner's trial is "5 videos autowarmup + editing for free". AUTOWARMUP is
+ * the partner rail — `PREMIUM_POST`, 2 credits — not the free API rail, so the
+ * grant has to cover it or the trial cannot deliver what it advertises. A
+ * trialing creator resolves to MAX and could of course post on the free API rail
+ * as well (40–100/day, no credits); this grant funds the WARMED-UP five.
  *
  * ═══ IT IS A CALL, NOT A SECOND GRANT ENGINE ═══════════════════════════════
  * Everything goes through `grantCycleCredits`, so the trial inherits the
@@ -57,8 +62,8 @@ export const TRIAL_CYCLE_KEY = "trial";
  * trial videos AND edit all {@link TRIAL_FREE_EDITS} of them. Derived from the
  * rate table — do not replace with a literal.
  *
- * ⚠️ THE TWO QUANTITIES ARE NOW NAMED SEPARATELY, and the arithmetic is
- * unchanged (both are 5, so this is still 5x1 + 5x4 = 25). It used to read
+ * ⚠️ THE TWO QUANTITIES ARE NAMED SEPARATELY, and the arithmetic follows the
+ * rate table (both are 5, so at v2 this is 5x2 + 5x4 = 30). It used to read
  * `priceCredits("EDIT", TRIAL_FREE_POSTS)` — the number was right and the
  * SENTENCE was wrong: it said the edit budget follows the POST budget. It does
  * not. Posting is covered by the owner's partnership and costs nothing; each
@@ -66,13 +71,14 @@ export const TRIAL_CYCLE_KEY = "trial";
  * must never silently move the amount of money the owner subsidises, so the
  * subsidised quantity has its own name (see `TRIAL_FREE_EDITS`).
  *
- * ⚠️ AND THIS NUMBER IS NOT THE SUBSIDY CAP. Credits are fungible: 25 credits
- * buys SIX edits (24 credits) if the creator never posts, and the balance can
- * exceed 25 anyway because credits roll over. The cap on the EXPENSIVE action
+ * ⚠️ AND THIS NUMBER IS NOT THE SUBSIDY CAP. Credits are fungible: 30 credits
+ * buys SEVEN edits (28 credits) if the creator never posts, and the balance can
+ * exceed 30 anyway because credits roll over. The cap on the EXPENSIVE action
  * is enforced in units of edits by lib/editor/trial-subsidy.ts.
  */
 export const TRIAL_GRANT_CREDITS =
-  priceCredits("POST", TRIAL_FREE_POSTS) + priceCredits("EDIT", TRIAL_FREE_EDITS);
+  priceCredits("PREMIUM_POST", TRIAL_FREE_POSTS) +
+  priceCredits("EDIT", TRIAL_FREE_EDITS);
 
 /**
  * Load a fresh creator's trial credits. Safe to call on every registration and
@@ -95,6 +101,6 @@ export async function grantTrialCredits(
     cycleKey: TRIAL_CYCLE_KEY,
     credits: TRIAL_GRANT_CREDITS,
     idempotencyKey: `credit-trial-grant:${userId}`,
-    memo: `trial grant: ${TRIAL_FREE_POSTS} posts + ${TRIAL_FREE_EDITS} edits`,
+    memo: `trial grant: ${TRIAL_FREE_POSTS} premium posts + ${TRIAL_FREE_EDITS} edits`,
   });
 }

@@ -9,26 +9,34 @@
  *
  * ═══ THE RATES ARE NOT RE-STATED HERE ══════════════════════════════════════
  * `estimateCredits` prices through `priceCredits()` from lib/credits/rates.ts,
- * the same frozen table the LEDGER charges against. Hard-coding 1 and 4 in this
+ * the same frozen table the LEDGER charges against. Hard-coding 2 and 4 in this
  * file would let the quote and the charge drift the moment a new rate version
  * is appended — the creator would be sold a pack sized against last year's
  * prices. Sizing must read the same table the meter does.
  *
- * ⚠️ WARMUP IS NOT A SEPARATE LINE. rates.ts is explicit: POST covers the post
- * AND its warmup across every platform (spec Q1 folds warmup into the post
- * price). The slider therefore asks for videos and how many need EDITING —
- * asking a third time "and how many warmed up?" would imply a charge that does
- * not exist and quote people high.
+ * ⚠️ THE SLIDER SIZES THE **PREMIUM** RAIL, AND ONLY THAT (2026-08-08).
+ * API posting — Post-for-Me, every plan, bounded by `PLAN_LIMITS.postsPerDay` —
+ * costs NO credits at all, so a creator who never uses the partner rail needs
+ * NO pack. The owner framed the slider as *"how many videos they need edited and
+ * auto-posted and auto-warmed up"*, and "auto-warmed up" is precisely the
+ * premium rail: it is `PREMIUM_POST` that this quotes, not posting in general.
+ * Quoting free API posts as if they cost credits would sell people a pack they
+ * do not need, which is the most expensive kind of wrong number.
+ *
+ * ⚠️ WARMUP IS STILL NOT A SEPARATE LINE — for a stronger reason than before.
+ * `PREMIUM_POST` is ONE coupled action ("posting + autowarmup … cost 2 in
+ * total"), so asking a third time "and how many warmed up?" would imply a charge
+ * that does not exist and quote people high.
  */
-import { BILLABLE_ACTIONS, priceCredits } from "@/lib/credits/rates";
+import { CURRENT_BILLABLE_ACTIONS, priceCredits } from "@/lib/credits/rates";
 
 /** What a month of work costs, in credits. */
 export interface UsageEstimate {
-  /** Videos posted (each includes its warmup). */
+  /** Videos posted ON THE PREMIUM RAIL (each includes its warmup). */
   videos: number;
   /** How many of those videos are sent to the editor pool. */
   edited: number;
-  /** Credits for the posts alone. */
+  /** Credits for the premium posts alone. */
   postCredits: number;
   /** Credits for the edits alone. */
   editCredits: number;
@@ -42,9 +50,9 @@ export interface UsageEstimate {
  * the customers with the biggest bill. The edited slider is clamped to this
  * one rather than carrying its own maximum, so raising the ceiling raises both.
  *
- * At the top end (1,000 posted, all edited) the month costs 5,000 credits —
- * more than any single pack, which is why `recommendPack` falls back to the
- * largest instead of returning nothing.
+ * At the top end (1,000 premium-posted, all edited) the month costs 6,000
+ * credits — more than any single pack, which is why `recommendPack` falls back
+ * to the largest instead of returning nothing.
  */
 export const MAX_VIDEOS_PER_MONTH = 1000;
 
@@ -60,7 +68,7 @@ export function estimateCredits(videos: number, edited: number): UsageEstimate {
   const v = Math.max(0, Math.min(MAX_VIDEOS_PER_MONTH, Math.floor(videos || 0)));
   const e = Math.max(0, Math.min(v, Math.floor(edited || 0)));
 
-  const postCredits = v * priceCredits("POST");
+  const postCredits = v * priceCredits("PREMIUM_POST");
   const editCredits = e * priceCredits("EDIT");
 
   return {
@@ -112,21 +120,21 @@ export const CREDIT_PACKS: readonly CreditPack[] = Object.freeze([
     name: "Starter",
     credits: 100,
     priceEnvVar: "STRIPE_CREDIT_TOPUP_PRICE_ID",
-    blurb: "100 posts, or 20 posts with an edit each.",
+    blurb: "50 premium posts, or 16 premium posts with an edit each.",
   },
   {
     id: "creator",
     name: "Creator",
     credits: 300,
     priceEnvVar: "STRIPE_CREDIT_PACK_CREATOR_PRICE_ID",
-    blurb: "300 posts, or 60 posts with an edit each.",
+    blurb: "150 premium posts, or 50 premium posts with an edit each.",
   },
   {
     id: "studio",
     name: "Studio",
     credits: 750,
     priceEnvVar: "STRIPE_CREDIT_PACK_STUDIO_PRICE_ID",
-    blurb: "750 posts, or 150 posts with an edit each.",
+    blurb: "375 premium posts, or 125 premium posts with an edit each.",
   },
 ]);
 
@@ -155,7 +163,20 @@ export function recommendPack(
   return ascending.find((p) => p.credits >= totalCredits) ?? ascending[ascending.length - 1];
 }
 
-/** Guard: every billable action must be priced, or a quote silently under-reads. */
+/**
+ * Guard: every action the CURRENT rate table prices must actually price, or a
+ * quote silently under-reads.
+ *
+ * ⬅️ NARROWED (not deleted) on 2026-08-08 from `BILLABLE_ACTIONS` to
+ * `CURRENT_BILLABLE_ACTIONS`. The old form asserted that EVERY action ever
+ * published is priceable today, which is now false BY DESIGN: `POST` is a v1
+ * action the v2 table deliberately does not price, because the API rail is not
+ * credit-metered. Left as it was, this guard would throw rather than fail —
+ * `priceCredits("POST")` raises `InvalidCreditEntryError` — so it would have
+ * been "fixed" by deleting it. Narrowed instead, it still catches the thing it
+ * was written for: an action added to the current table with a missing or
+ * non-positive price.
+ */
 export function allActionsPriced(): boolean {
-  return BILLABLE_ACTIONS.every((a) => Number.isFinite(priceCredits(a)));
+  return CURRENT_BILLABLE_ACTIONS.every((a) => Number.isFinite(priceCredits(a)));
 }

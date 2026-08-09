@@ -39,8 +39,14 @@ beforeEach(() => {
   fp.reset();
 });
 
+/**
+ * A representative billable action for the switch tests. ⬅️ Was `POST` until
+ * 2026-08-08; `POST` is no longer a CURRENT billable action (the API rail is not
+ * credit-metered) so it no longer type-checks as a debit input. Nothing here
+ * depends on WHICH action it is — only that the debit is real and funded.
+ */
 const POST = {
-  action: "POST" as const,
+  action: "PREMIUM_POST" as const,
   refType: "SCHEDULED_POST_GROUP",
   refId: "g1",
 };

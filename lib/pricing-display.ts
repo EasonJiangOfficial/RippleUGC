@@ -11,8 +11,21 @@
  *
  *   | Tier | Monthly | Yearly per-month | Billed yearly |
  *   | LITE | $49     | $40.83           | $490          |
- *   | PRO  | $129    | $107.50          | $1,290        |
+ *   | PRO  | $149    | $124.17          | $1,490        |
  *   | MAX  | $349    | $290.83          | $3,490        |
+ *
+ * ⚠️ PRO MOVED ON 2026-08-08 ($129 → $149); MAX is UNCHANGED at $349. Owner,
+ * verbatim: *"im willing to increase price to 149 and 349"*. It is one half of
+ * the pricing-ladder change — the other half is the credit allotments, which
+ * were re-derived from the partner's and the editor's real costs
+ * (lib/credits/plans.ts), and the NORMAL/BOOSTED campaign split
+ * (lib/plan/boosted-campaigns.ts). Read those before reading a price rise as a
+ * margin grab: at $129 with 1 bundled $25/month boosted campaign, PRO's
+ * worst-case floor was under 20%. $149 puts it at 30%.
+ * ⚠️ NOBODY IS RE-BILLED. Existing subscribers keep renewing on their old
+ * Stripe prices, which `STRIPE_PRICE_LEGACY_PRO` / `_MAX` keep mapping to the
+ * right tier (lib/stripe.ts). These figures are DISPLAY ONLY; the owner has to
+ * create the new Stripe prices before anything can be sold at them.
  *
  * FREE is NOT on this list and must never be added to it. It survives only as
  * an INTERNAL, COMPUTED terminal state ("no active subscription" → no access)
@@ -79,7 +92,7 @@ export interface TierDisplayPrice {
 export const MONTHLY_LIST_PRICE: Readonly<Record<SoldTier, number>> =
   Object.freeze({
     lite: 49,
-    pro: 129,
+    pro: 149,
     max: 349,
   });
 
@@ -142,9 +155,13 @@ export function vidsForPrice(monthlyPrice: number): number {
  *   The time you save is reinvested into producing MORE videos, each paying
  *   ~$40 (a realistic entry UGC rate).
  *
- * Base volume = (campaigns/brands on the plan) × 3 videos/brand/day, capped
- * at the plan's daily post limit (CANONICAL PLAN_LIMITS: Free/Lite 1 campaign
- * & 3 posts, Pro 3/10, Max 10/40). Yields roughly $500 (Lite) / $1,500 (Pro) /
+ * Base volume = (brands the tier's customer is modelled as serving) × 3
+ * videos/brand/day, capped at the plan's daily post limit. The brand counts are
+ * {@link EARNINGS_MODELLED_BRANDS} — read its docblock before touching them;
+ * they are deliberately NOT `PLAN_LIMITS[tier].campaigns`, which went unlimited
+ * on 2026-08-08. The daily cap no longer binds on any tier (3 < 40, 9 < 60,
+ * 30 < 100), so the raise moved no earnings figure at all.
+ * Yields roughly $500 (Lite) / $1,500 (Pro) /
  * $5,000 (Max) per month. All figures are rough, conservative "up to"
  * estimates — payPerVideo kept deliberately low so the headline isn't
  * over-promising.
@@ -174,10 +191,40 @@ export interface PlanEarnings {
   monthlyEarnings: number;
 }
 
+/**
+ * How many brands the EARNINGS MODEL assumes a creator on each tier is working
+ * with. ⚠️ NOT a cap — `PLAN_LIMITS[tier].campaigns` is `Infinity` on every sold
+ * tier since 2026-08-08, because a normal campaign is API posting only and costs
+ * Ripple nothing.
+ *
+ * ═══ WHY THIS EXISTS AT ALL, AND WHY THE OLD NUMBERS ═══════════════════════
+ * The model used to read `PLAN_LIMITS[tier].campaigns` directly. When that
+ * became `Infinity`, `Math.min(brands × 3, postsPerDay)` collapsed to
+ * `postsPerDay` and the headline claim for LITE jumped from ~$500/month to over
+ * $6,000 — a $49 plan advertising six thousand dollars a month because a CAP was
+ * removed. That is a lie the arithmetic tells on its own, which is exactly the
+ * class of thing this file's header warns about.
+ *
+ * The numbers below are the ones the published figures ($500 / $1,500 / $5,000)
+ * were derived from, frozen at the moment the caps went away. Freezing them is
+ * not nostalgia: **a campaign slot was never what limited a creator's output —
+ * FILMING TIME is**, and the model's whole premise is reinvested time. Removing
+ * an administrative cap does not give anybody more hours, so the estimate must
+ * not move. `free` is included because it is a real internal state the model
+ * still accepts as input.
+ *
+ * If the owner ever wants these raised, that is a MARKETING decision about how
+ * many brands a tier's customer realistically serves — it is not derivable from
+ * the plan limits any more, and it must not be re-derived from them.
+ */
+export const EARNINGS_MODELLED_BRANDS: Readonly<
+  Record<"free" | SoldTier, number>
+> = Object.freeze({ free: 1, lite: 1, pro: 3, max: 10 });
+
 export function computePlanEarnings(plan: "free" | SoldTier): PlanEarnings {
   const limits = PLAN_LIMITS[plan];
   const a = EARNINGS_ASSUMPTIONS;
-  const brands = limits.campaigns;
+  const brands = EARNINGS_MODELLED_BRANDS[plan];
   const videosPerDay = Math.min(
     brands * a.videosPerBrandPerDay,
     limits.postsPerDay,
@@ -203,7 +250,19 @@ export function formatUSD(amount: number): string {
   return `$${Math.round(amount).toLocaleString("en-US")}`;
 }
 
+/**
+ * The campaigns bullet on every pricing card.
+ *
+ * ⚠️ THE `Infinity` BRANCH IS NOT DEFENSIVE PADDING — IT IS THE LIVE CASE.
+ * `PLAN_LIMITS[tier].campaigns` became `Infinity` on all three sold tiers on
+ * 2026-08-08 (a NORMAL campaign is API posting only and costs Ripple $0, so
+ * there is nothing to ration). Without this branch, `${Infinity} campaigns`
+ * renders the literal string **"Infinity campaigns"** on the landing pricing
+ * cards, the post-trial decide page and the in-app pricing page — which is what
+ * this function did the moment the caps were lifted.
+ */
 function campaignLabel(count: number): string {
+  if (count === Infinity) return "Unlimited campaigns";
   return count === 1 ? "1 campaign" : `${count} campaigns`;
 }
 
@@ -220,7 +279,7 @@ export const PLAN_CARD_TAGLINES: Record<SoldTier, string> = {
   // directive; see the PRO-vs-MAX note in lib/plan-features.ts). So neither
   // tagline may name a feature as its differentiator any more — MAX's used to
   // read "Maximum reach & the AI research agent", which is now a feature PRO
-  // has too. What still separates them is VOLUME: credits (100 vs 500,
+  // has too. What still separates them is VOLUME: credits (90 vs 190,
   // lib/credits/plans.ts) and the PLAN_LIMITS caps.
   pro: "Every feature, at Pro volume.",
   max: "Every feature, at maximum volume.",
@@ -251,12 +310,12 @@ export const PLAN_CARD_HIGHLIGHTS: Record<SoldTier, readonly string[]> = {
 /**
  * Full included-feature lists for landing pricing cards.
  *
- * ⚠️ LITE's bullets are generated from `PLAN_LIMITS.lite`, which is still the
- * PROVISIONAL fail-closed floor (see `LITE_LIMITS_ARE_PROVISIONAL` in
- * lib/plan-features.ts). They are correct with respect to what the code
- * enforces today — which is the only property this file can guarantee — but
- * the underlying caps are not an owner decision. When the owner sets LITE's
- * real caps, these bullets follow automatically; do not hand-write them.
+ * LITE's bullets are generated from `PLAN_LIMITS.lite`. Its POSTS/DAY is now an
+ * owner number — 40, given 2026-08-08 — and `LITE_LIMITS_ARE_PROVISIONAL`
+ * (lib/plan-features.ts) is `false` accordingly. Its CAMPAIGN cap (1) and view
+ * refreshes (0) are still agent-chosen; see the per-field notes on that row.
+ * Either way these bullets follow the table automatically; do not hand-write
+ * them.
  *
  * LITE deliberately does NOT list view refreshes (its cap is 0) or any
  * Pro-gated feature: spec Q8 keeps LITE on the old Post-for-Me quota path and

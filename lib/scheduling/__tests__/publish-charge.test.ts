@@ -2,13 +2,19 @@
  * THE PROMOTION CHARGE — `recordScheduledPostPublishable`, and
  * `enqueueScheduledPublish` wired to it.
  *
+ * ⚠️ EVERY TEST BELOW IS ABOUT A **PREMIUM-RAIL** POST (2026-08-08). API
+ * posting is not credit-metered on any plan any more, so `intent()` opts into
+ * the partner rail and `beforeEach` configures the handoff Sheet — otherwise
+ * there is no charge to double-charge and this whole suite would pass vacuously.
+ * The FREE-by-default behaviour is pinned in its own describe block at the end.
+ *
  * ═══ THE HOLE THIS CLOSES ═════════════════════════════════════════════════
  * The create-time charge (extension point 2) can only see row CREATION. A
  * videoless `CREATOR_DRAFT` shell is free there — correctly, it can never
  * publish — and becomes a real, publishable post through an UPDATE, which
  * reaches no creation hook. `EDIT_REQUEST_DELIVERY` rows are the same shape:
  * they land WITH a video and no targets, and lib/scheduling/types.ts:64-75 says
- * the 1 POST credit falls due when the creator later schedules them.
+ * the posting credits fall due when the creator later schedules them.
  *
  * Neither system metered that transition. `app/api/posts/draft/route.ts:113-117`
  * claims the OLD daily quota is "enforced via PATCH /api/posts/[id]" and no such
@@ -22,6 +28,14 @@
  * then enqueued, charged exactly once" is the first test below.
  */
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
+import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
+import { priceCredits } from "@/lib/credits/rates";
+import { HANDOFF_SHEET_ENV_VARS } from "@/lib/sheets/handoff-config";
+
+/** PRO's monthly allotment — read, never re-typed (it moved to 55 on 2026-08-08). */
+const PRO_CREDITS = MONTHLY_CREDIT_ALLOTMENT.PRO;
+/** What ONE premium (partner warmup+post) charge costs. 2 at rate table v2. */
+const PREMIUM = priceCredits("PREMIUM_POST");
 
 const holder = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock("@/lib/prisma", () => ({
@@ -95,6 +109,10 @@ function intent(over: Partial<ScheduleIntent> = {}): ScheduleIntent {
     hasTargets: true,
     willPublish: true,
     plan: "PRO",
+    // ⬅️ 2026-08-08. The API rail is FREE, so a default-shaped intent costs
+    // nothing and every charge assertion in this file would be vacuously true
+    // without this. Opting in is what makes the post a 2-credit PREMIUM_POST.
+    premiumRail: true,
     ...over,
   };
 }
@@ -107,6 +125,12 @@ const debitEntries = () => [...fp.ledgerEntries.values()].filter((e) => e.type =
 beforeEach(() => {
   fp.reset();
   vi.clearAllMocks();
+  // The premium rail is only DELIVERABLE when the handoff Sheet is configured,
+  // and `isPremiumRailIntent` refuses to charge for an undeliverable rail (a
+  // creator must never pay for a partner post that quietly auto-published). So
+  // the charge tests have to stand in a configured environment. Derived from the
+  // exported list so a fifth required variable cannot silently un-configure this.
+  for (const name of HANDOFF_SHEET_ENV_VARS) vi.stubEnv(name, `test-${name}`);
   dest.resolve.mockReturnValue("PUBLISH_QUEUE");
   sheet.write.mockImplementation(async () => ({ ok: true, updatedRange: "A1" }));
   scheduledPost.update.mockImplementation(async () => ({}));
@@ -114,22 +138,23 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 describe("NO DOUBLE CHARGE — create then enqueue costs exactly ONE credit", () => {
   it("a CREATOR_API post charged at creation is NOT charged again at enqueue", async () => {
     // ⚠️ THE MUTATION SENTINEL FOR THE DOUBLE-CHARGE GUARD. Give the publish
     // seam its own idempotency key (say `publish:${postId}`) instead of
-    // `scheduledPostChargeKey`, and this drops to 98 — every ordinary creator
-    // post silently costs two credits.
+    // `scheduledPostChargeKey`, and this drops by another PREMIUM — every
+    // premium post silently costs twice.
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
 
     await createScheduledPostRow(intent({ tx: fp.tx }), async () => ({ id: POST }));
-    expect(await balance()).toBe(99);
+    expect(await balance()).toBe(PRO_CREDITS - PREMIUM);
 
     await enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() });
 
-    expect(await balance()).toBe(99);
+    expect(await balance()).toBe(PRO_CREDITS - PREMIUM);
     // ONE debit entry, not two — the ledger is the authority, not the balance.
     expect(debitEntries().length).toBe(1);
   });
@@ -157,7 +182,7 @@ describe("NO DOUBLE CHARGE — create then enqueue costs exactly ONE credit", ()
       await enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() });
     }
 
-    expect(await balance()).toBe(99);
+    expect(await balance()).toBe(PRO_CREDITS - PREMIUM);
     expect(debitEntries().length).toBe(1);
   });
 
@@ -165,7 +190,7 @@ describe("NO DOUBLE CHARGE — create then enqueue costs exactly ONE credit", ()
     // The replay ack is checked BEFORE the balance gate (lib/credits/debit.ts:135-143).
     // Without that ordering, a creator who spent their last credit on this very
     // post would be blocked from publishing the post they just paid for.
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01", credits: 1 });
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01", credits: PREMIUM });
     await createScheduledPostRow(intent({ tx: fp.tx }), async () => ({ id: POST }));
     expect(await balance()).toBe(0);
 
@@ -185,28 +210,29 @@ describe("PROMOTION — a row that was FREE at creation pays when it becomes a p
       intent({ origin: "CREATOR_DRAFT", hasVideo: false, hasTargets: false, willPublish: false, tx: fp.tx }),
       async () => ({ id: POST }),
     );
-    expect(await balance()).toBe(100); // free — nothing to publish yet
+    expect(await balance()).toBe(PRO_CREDITS); // free — nothing to publish yet
 
     await recordScheduledPostPublishable(intent({ origin: "CREATOR_DRAFT" }), POST);
 
-    expect(await balance()).toBe(99);
+    expect(await balance()).toBe(PRO_CREDITS - PREMIUM);
   });
 
   it("an EDIT_REQUEST_DELIVERY row is free at creation and CHARGED when scheduled", async () => {
     // types.ts:64-75 — the 4 EDIT credits were taken at request submission, so
-    // charging at creation would bill 5 for one edit. The 1 POST credit is owed
-    // at this later moment, and before this seam existed it was never taken.
+    // charging at creation would bill 6 for one edit. The PREMIUM_POST credits
+    // are owed at this later moment, and before this seam existed they were
+    // never taken.
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
 
     await createScheduledPostRow(
       intent({ origin: "EDIT_REQUEST_DELIVERY", hasTargets: false, willPublish: false, tx: fp.tx }),
       async () => ({ id: POST }),
     );
-    expect(await balance()).toBe(100);
+    expect(await balance()).toBe(PRO_CREDITS);
 
     await recordScheduledPostPublishable(intent({ origin: "EDIT_REQUEST_DELIVERY" }), POST);
 
-    expect(await balance()).toBe(99);
+    expect(await balance()).toBe(PRO_CREDITS - PREMIUM);
     expect(debitEntries().length).toBe(1);
   });
 
@@ -221,13 +247,13 @@ describe("PROMOTION — a row that was FREE at creation pays when it becomes a p
       await recordScheduledPostPublishable(intent({ origin }), `p_${i}`);
     }
 
-    expect(await balance()).toBe(97);
+    expect(await balance()).toBe(PRO_CREDITS - 3 * PREMIUM);
   });
 
   it("a videoless row is still free — there is nothing to publish", async () => {
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
     await recordScheduledPostPublishable(intent({ hasVideo: false }), POST);
-    expect(await balance()).toBe(100);
+    expect(await balance()).toBe(PRO_CREDITS);
     expect(fp.ledgerEntries.size).toBe(1); // the GRANT only
   });
 });
@@ -249,14 +275,14 @@ describe("REFUSAL — nothing is minted, queued or handed off", () => {
   });
 
   it("carries the numbers the buy-top-ups upsell needs (spec Q6)", async () => {
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01", credits: 1 });
-    await debitCredits({
+    // Funded to ONE credit short of a premium post, so the shortfall is a real
+    // partial rather than the whole price. DERIVED: `credits: 1` against a
+    // hard-coded shortfall of 1 was correct only while a post cost 1 credit.
+    await grantCycleCredits({
       userId: USER,
       plan: "PRO",
-      action: "POST",
-      refType: "SCHEDULED_POST",
-      refId: "other",
-      idempotencyKey: "other",
+      cycleKey: "2026-08-01",
+      credits: PREMIUM - 1,
     });
 
     const err = await enqueueScheduledPublish({
@@ -267,16 +293,17 @@ describe("REFUSAL — nothing is minted, queued or handed off", () => {
 
     expect(err).toBeInstanceOf(ScheduleCreditsRefusedError);
     expect(err.reason).toBe("INSUFFICIENT_CREDITS");
-    expect(err.requiredCredits).toBe(1);
-    expect(err.balanceCredits).toBe(0);
+    expect(err.requiredCredits).toBe(PREMIUM);
+    expect(err.balanceCredits).toBe(PREMIUM - 1);
     expect(err.shortfallCredits).toBe(1);
   });
 
   it("refuses the SHEET rail too — and writes no Sheet row and no handoff marker", async () => {
-    // ⚠️ EXTERNAL_SHEET is the PRO/MAX rail (spec Q4) and PRO/MAX are exactly
-    // the credit-metered plans. A charge placed after the destination split
-    // would make the metered tiers the free ones — the worst possible place to
-    // leak. This is why the seam sits ABOVE `resolvePublishDestination`.
+    // ⚠️ EXTERNAL_SHEET **IS** the premium rail, and the premium rail is the only
+    // thing that costs credits. A charge placed after the destination split
+    // would make the expensive rail the free one — the worst possible place to
+    // leak, since every post on it costs the owner $1.20 at the partner. This is
+    // why the seam sits ABOVE `resolvePublishDestination`.
     dest.resolve.mockReturnValue("EXTERNAL_SHEET");
     fp.seedUser({ id: USER, plan: "PRO" });
 
@@ -300,7 +327,7 @@ describe("REFUSAL — nothing is minted, queued or handed off", () => {
 
     expect(job.destination).toBe("EXTERNAL_SHEET");
     expect(job.jobId).toBe(null);
-    expect(await balance()).toBe(99);
+    expect(await balance()).toBe(PRO_CREDITS - PREMIUM);
   });
 });
 
@@ -332,6 +359,75 @@ describe("OWNER SPEC Q8 — LITE is outside the credit system at this seam too",
       intent: intent({ plan: null }),
     });
 
-    expect(await balance()).toBe(99);
+    expect(await balance()).toBe(PRO_CREDITS - PREMIUM);
+  });
+});
+
+describe("⛳ THE API RAIL IS FREE — the 2026-08-08 ladder, pinned as a POSITIVE fact", () => {
+  // These four are the counterweight to every charge test above. The suite opts
+  // INTO the premium rail by default precisely because the default is free, and
+  // "free" is the property that must not regress: LITE holds zero credits and
+  // posts 40x/day, so any credit price on API posting locks the entry tier out
+  // of the product entirely.
+
+  it("a post that did NOT opt in to the premium rail costs NOTHING, even on PRO", async () => {
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+
+    await createScheduledPostRow(
+      intent({ premiumRail: false, tx: fp.tx }),
+      async () => ({ id: POST }),
+    );
+    await enqueueScheduledPublish({
+      postId: POST,
+      scheduledAt: AT,
+      intent: intent({ premiumRail: false }),
+    });
+
+    expect(await balance()).toBe(PRO_CREDITS);
+    expect(debitEntries()).toEqual([]);
+    expect(queue.add).toHaveBeenCalledTimes(1); // ...and it still publishes
+  });
+
+  it("an ABSENT premiumRail flag means the API rail — undefined is not 'maybe'", async () => {
+    // Every production caller today omits the field entirely. If `undefined`
+    // were treated as anything but false, the whole fleet would start paying.
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+    const noFlag = intent();
+    delete (noFlag as { premiumRail?: boolean | null }).premiumRail;
+
+    await createScheduledPostRow({ ...noFlag, tx: fp.tx }, async () => ({ id: POST }));
+
+    expect(await balance()).toBe(PRO_CREDITS);
+    expect(debitEntries()).toEqual([]);
+  });
+
+  it("an opted-in post is NOT charged when the partner rail cannot be DELIVERED", async () => {
+    // ⚠️ THE COUPLING TEST. With the handoff Sheet unconfigured,
+    // `resolvePublishDestination` downgrades the post to the publish queue — so
+    // charging it would bill a creator 2 credits for a partner post that quietly
+    // auto-published. Both sides read the same `resolvePublishRouting`, so they
+    // cannot disagree; this asserts it.
+    vi.unstubAllEnvs();
+    for (const name of HANDOFF_SHEET_ENV_VARS) vi.stubEnv(name, "");
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+
+    await createScheduledPostRow(intent({ tx: fp.tx }), async () => ({ id: POST }));
+
+    expect(await balance()).toBe(PRO_CREDITS);
+    expect(debitEntries()).toEqual([]);
+  });
+
+  it("a LITE creator asking for the premium rail is downgraded, not charged and not blocked", async () => {
+    // LITE has no credits at all, so a stray flag must never become a refusal.
+    // `resolvePublishRouting` downgrades an ineligible plan rather than throwing.
+    await enqueueScheduledPublish({
+      postId: POST,
+      scheduledAt: AT,
+      intent: intent({ plan: "LITE", premiumRail: true }),
+    });
+
+    expect(queue.add).toHaveBeenCalledTimes(1);
+    expect(fp.accounts.size).toBe(0);
+    expect(fp.ledgerEntries.size).toBe(0);
   });
 });

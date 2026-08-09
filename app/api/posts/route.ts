@@ -64,6 +64,29 @@ const createSchema = z.object({
   // with the in-app warmup product. UNKNOWN KEYS ARE IGNORED by this schema, so
   // an old client that still posts them gets a 201, not a 400.
   /**
+   * ⛳ THE FULFILMENT RAIL (owner, 2026-08-08). `false`/absent = the API rail
+   * (Post-for-Me): free on every plan, bounded only by
+   * `PLAN_LIMITS[plan].postsPerDay`. `true` = the PREMIUM rail: the partner
+   * warms the connected accounts up and posts by hand, for 2 credits.
+   *
+   * ⚠️ DEFAULTS TO FALSE, AND THAT DEFAULT IS THE PRODUCT. The owner: *"I keep
+   * the normal api posting for all plans … then have OPTION to do the higher
+   * quality posting with warmup"*. Every existing client omits the field and
+   * therefore keeps posting free, which is exactly right.
+   *
+   * ⚠️ NOT A GRANT OF ANYTHING. An opt-in from a tier that cannot reach the
+   * partner (LITE/FREE/ADMIN), or on a service where the handoff Sheet is
+   * unconfigured, is silently DOWNGRADED to the API rail and not charged —
+   * `resolvePublishRouting` (lib/plan/publish-routing.ts) is the one place that
+   * decides, and both the destination and the charge read it.
+   *
+   * ⚠️ NO UI SETS IT YET. The composer control is not built (see
+   * `PREMIUM_RAIL_OPT_IN_DEFAULT`). The field lands here first because the API
+   * is where the choice has to be RECORDED — the row's `premiumRail` column is
+   * what the four re-enqueue paths read later.
+   */
+  premiumRail: z.boolean().default(false),
+  /**
    * Override the minimum-future-time buffer. When true, the only floor
    * is the bare minimum BullMQ needs to pick up the job (~10 seconds).
    * Set by the "Post Now" UI affordance for users who want immediate
@@ -166,7 +189,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { videoId, description, script, scheduledAt, accountIds, campaignId, hashtags, firstComment, postNow, creatorRequireApproval } = parsed.data;
+  const { videoId, description, script, scheduledAt, accountIds, campaignId, hashtags, firstComment, postNow, creatorRequireApproval, premiumRail } = parsed.data;
   // `let` so Post Now can override it to "as soon as possible" below (the UI's
   // time picker is minute-granular, so without this Post Now waits for the next
   // whole-minute slot instead of publishing immediately).
@@ -416,6 +439,13 @@ export async function POST(req: NextRequest) {
       description,
       ...(script ? { script } : {}),
       scheduledAt,
+      // ⛳ PERSIST THE RAIL. Written here — at row creation — because the four
+      // paths that later mint a publish job for this row (brand approval,
+      // release-from-hold, reschedule, managed dispatch) re-resolve the
+      // destination from the ROW and have no intent to read the choice from.
+      // Without it, an opted-in post silently returns to the free API rail
+      // after the creator has already paid 2 credits for the partner one.
+      premiumRail,
       status: initialStatus,
       // Explicit sortOrder so new posts never inherit the 0 sentinel
       // from the column default — see lib/planner/sort-order.ts. New
@@ -512,6 +542,11 @@ export async function POST(req: NextRequest) {
         hasVideo: true,
         hasTargets: accounts.length > 0,
         willPublish: !needsApproval,
+        // The rail decides the CHARGE as well as the destination — one
+        // predicate, `resolvePublishRouting`, read by both. Passing it here is
+        // what makes an opted-in post cost 2 credits and an API-rail post cost
+        // nothing.
+        premiumRail,
         tx: db,
         plan: planUser ? effectivePlan(planUser) : null,
       },
@@ -649,6 +684,7 @@ export async function POST(req: NextRequest) {
           hasVideo: true,
           hasTargets: accounts.length > 0,
           willPublish: true,
+          premiumRail,
         },
         // TOMBSTONE (2026-08-08): the Next.js-coupled `afterEnqueue` tail used
         // to (a) schedule the delayed VA warmup reminders and (b) mint the

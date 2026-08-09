@@ -59,7 +59,7 @@ import { prisma } from "@/lib/prisma";
 // same way lib/credits/packs.ts reads the rate table, so the accrual path does
 // not drag the whole credit engine in behind it.
 import { CREDIT_CENTS, formatCredits } from "@/lib/credits/cash-value";
-import { priceCredits } from "@/lib/credits/rates";
+import { CREDIT_RATE_VERSION, priceCredits } from "@/lib/credits/rates";
 
 type PrismaOrTx = typeof prisma | Prisma.TransactionClient;
 
@@ -130,6 +130,12 @@ export const EDITOR_PAY_RATE_CENTS_V1 = 1500;
  *
  *     PRO = 100 credits ÷ 4 = 25 edits/month
  *     MAX = 500 credits ÷ 4 = 125 edits/month
+ *
+ * (Those were the Q7 allotments. They were RE-DERIVED on 2026-08-08 to PRO 90 /
+ * MAX 190 — see lib/credits/plans.ts — which makes the ceilings 22.5 and 47.5
+ * edits/month. The Q16 argument below is preserved with its ORIGINAL figures
+ * because it is a record of why $15 was rejected, not a live calculation; the
+ * live one is re-run against the current allotments in pay-rate.test.ts.)
  *
  * At $15/job that is 25 × $15 = **$375** and 125 × $15 = **$1,875** of editor
  * cost PER SEAT PER MONTH — untenable unless plan prices exceed those figures,
@@ -213,8 +219,17 @@ export const EDITOR_PAY_RATE_CENTS_V2 = 200;
  * ═══ ⚠️ WHAT THIS DOES *NOT* SETTLE — THE MARGIN IS STILL UNVERIFIED ═══════
  * Q16's constraint is `rate < (plan price ÷ max edits per month)`. With a credit
  * worth $1:
- *     PRO  = 100 credits/mo = $100 face value =  25 edits × $3.50 = $87.50
- *     MAX  = 500 credits/mo = $500 face value = 125 edits × $3.50 = $437.50
+ *     PRO  =  90 credits/mo =  $90 face value = 22.5 edits × $3.50 =  $78.75
+ *     MAX  = 190 credits/mo = $190 face value = 47.5 edits × $3.50 = $166.25
+ * (2026-08-08 allotments. They were SIZED against exactly this worst case — see
+ * lib/credits/plans.ts — so the headroom is deliberate, and the bundled boosted
+ * campaigns come out FIRST because they are cost the plan carries whether or not
+ * a credit is spent:
+ *     PRO  $149 − $25 (1 boosted) −  $78.75 = $45  → a 30% FLOOR
+ *     MAX  $349 − $75 (3 boosted) − $166.25 = $108 → a 31% FLOOR
+ * i.e. the margin is no longer merely "positive" — it has a floor the owner
+ * chose. The 12.5%-of-credits-spent-on-editing figure below is still the right
+ * way to read the EDIT action on its own.)
  * i.e. the editing margin is 12.5% OF THE CREDITS SPENT ON EDITING — but only if
  * a credit is actually SOLD for $1. Plan prices and credit-pack prices live in
  * Stripe (see lib/credits/packs.ts, which deliberately stores price IDs and not
@@ -284,7 +299,12 @@ export function editorPayCreditsLabel(
  */
 export function rippleRetainedCentsPerEdit(
   payRateVersion: number = EDITOR_PAY_RATE_VERSION,
-  creditRateVersion?: number,
+  // Defaulted EXPLICITLY rather than left `undefined` and relying on
+  // `priceCredits`'s own default: since rate table v2, pricing at anything other
+  // than the current version requires an EXPLICIT version argument (so a retired
+  // action like `POST` cannot be reached by accident). Behaviour is identical —
+  // this is the value `priceCredits` was already falling back to.
+  creditRateVersion: number = CREDIT_RATE_VERSION,
 ): number {
   const chargedCredits = priceCredits("EDIT", 1, creditRateVersion);
   return chargedCredits * CREDIT_CENTS - editorPayCents(payRateVersion);

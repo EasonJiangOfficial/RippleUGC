@@ -65,9 +65,20 @@ export type CreditBalanceResponse =
       metered: true;
       plan: string;
       balanceCredits: number;
-      /** Owner spec Q7: PRO 100, MAX 500. */
+      /** Owner 2026-08-08: PRO 90, MAX 190. */
       monthlyAllotmentCredits: number;
-      /** Owner spec Q1: 1 credit per post (incl. warmup, across all platforms). */
+      /**
+       * What ONE **premium** post costs — the partner rail's coupled
+       * warmup+post, 2 credits (owner 2026-08-08).
+       *
+       * ⚠️ THE FIELD NAME IS UNCHANGED ON PURPOSE. It is the wire contract that
+       * `components/credits/use-credit-balance.ts`, both credit cards and the
+       * visual-regression fixtures already read; renaming it would be a
+       * client/server break in the same commit as a price change, and the two
+       * would be indistinguishable in a bug report. What it MEANS is documented
+       * here and in the copy that renders it: API posting is FREE on every plan
+       * and is bounded by `PLAN_LIMITS[plan].postsPerDay`, not by this number.
+       */
       postCostCredits: number;
       /** Owner spec Q1: 4 credits per edit. */
       editCostCredits: number;
@@ -100,7 +111,7 @@ export async function GET(): Promise<NextResponse> {
   }
 
   const balance = await getCreditBalance(userId);
-  const postCostCredits = priceCredits("POST", 1);
+  const postCostCredits = priceCredits("PREMIUM_POST", 1);
 
   return NextResponse.json({
     metered: true,

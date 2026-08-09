@@ -198,6 +198,13 @@ function baseRow(over: Partial<Row> = {}): Row {
     manualPostUrls: null,
     publishHandoff: null,
     publishHandoffAt: null,
+    // ⬅️ 2026-08-08: the rail is a per-post CHOICE persisted on the ROW, and
+    // BOTH paths under test here (release-from-hold and reschedule) re-resolve
+    // the destination FROM the row — they mint a job for a post that already
+    // exists and hold no `ScheduleIntent`. A row that never opted in takes the
+    // free API rail, which is the whole point of the default; these fixtures opt
+    // in so the handoff behaviour they pin is reachable at all.
+    premiumRail: true,
     ...over,
   };
 }

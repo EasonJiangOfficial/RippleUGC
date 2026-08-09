@@ -141,14 +141,21 @@ describe("THE NUMBERS ARE DERIVED, NOT TYPED", () => {
     expect(TRIAL_SUBSIDY_EXEMPT_STATUS).toBe(EDIT_REQUEST_STATUS.CANCELLED);
   });
 
-  it("⚠️ 25 CREDITS BUYS SIX EDITS, WHICH IS WHY THE GRANT IS NOT THE CAP", () => {
+  it("⚠️ THE TRIAL GRANT BUYS MORE EDITS THAN THE TRIAL ALLOWS — WHICH IS WHY THE GRANT IS NOT THE CAP", () => {
     // The arithmetic that motivates this whole module, asserted so nobody can
-    // argue the grant already bounds the subsidy. 25 / 4 = 6 remainder 1.
+    // argue the grant already bounds the subsidy.
+    //
+    // ⬅️ 2026-08-08: the gap got WIDER, not narrower. The grant is derived from
+    // the rate table (5 premium posts + 5 edits) and moved 25 → 30 when a post
+    // became 2 credits, so it now buys SEVEN edits against a five-edit
+    // entitlement — one more unbudgeted $3.50 job than before. The assertion is
+    // written as a RELATIONSHIP first, and the concrete number second, so the
+    // next repricing re-opens it instead of quietly closing the gap.
     const editsAffordableFromTheGrant = Math.floor(
       TRIAL_GRANT_CREDITS / priceCredits("EDIT", 1),
     );
-    expect(editsAffordableFromTheGrant).toBe(6);
     expect(editsAffordableFromTheGrant).toBeGreaterThan(TRIAL_FREE_EDITS);
+    expect(editsAffordableFromTheGrant).toBe(7);
   });
 });
 

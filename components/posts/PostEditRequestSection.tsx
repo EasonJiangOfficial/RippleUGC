@@ -39,6 +39,7 @@ import {
   type StagedIngredient,
 } from "@/lib/editor/ingredient-upload-client";
 import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
+import { isEditingSurfaceHiddenForPlan } from "@/lib/editor/editing-surface";
 import type {
   CreatorRequestDto,
   EditRequestGateDto,
@@ -292,6 +293,23 @@ export function PostEditRequestSection({
   // Nothing renders until the gate lands: a plan-ineligible creator must never
   // see an editing affordance flash before the gate says no.
   if (!loaded || !gate) return null;
+
+  // ⛳ LITE HAS NO EDITING SECTION AT ALL (owner, 2026-08-08: LITE's flow must
+  // "not include the auto editing part"). ABSENT, not refused — the same rule
+  // the composer applies by dropping its `assets` step, and applied here so the
+  // two surfaces cannot diverge.
+  //
+  // ⚠️ THIS IS NARROWER THAN `!gate.planEligible`, DELIBERATELY. `planEligible`
+  // is also false for FREE and for a lapsed trial, and those creators MUST keep
+  // the `PLAN_NOT_ELIGIBLE` refusal the panel already renders: their stored plan
+  // is still MAX, they had editing yesterday, and the refusal is the only thing
+  // that says why it stopped. `isEditingSurfaceHiddenForPlan` is LITE-only for
+  // exactly that reason — read lib/editor/editing-surface.ts before widening it.
+  //
+  // Keyed off `gate.plan`, which is the server-resolved EFFECTIVE plan, so a
+  // trialing creator (stored LITE is impossible today, but stored FREE resolving
+  // to MAX is not) is judged on what they actually are.
+  if (isEditingSurfaceHiddenForPlan(gate.plan)) return null;
 
   return (
     <PostEditRequestPanel

@@ -786,3 +786,114 @@ raised rather than wired up.
   portfolio waiver OPEN pending an owner answer. Today's pricing change did NOT
   flatten them; that is a separate, owner-gated unit.
 - **The portfolio waiver** (Q17 item 3) — unchanged, still blocked on owner.
+
+---
+
+## Q18 — THE PRICING LADDER (owner, 2026-08-08). SUPERSEDES Q1's post price and Q7's allotments.
+
+> "im willing to increase price to 149 and 349"
+> "posting + autowarmup should be coupled together and cost 2 in total and editing cost 4"
+> "I keep the normal api posting for all plans and lite is only limited to api posting without
+> auto warmup or editing and then the other ones api posting is limited to 70 on pro and 100 on
+> max then have option to do the higher quality posting with warmup and thats on the credit
+> system, pro includes 1 of those campaigns and max includes 3 of those campaigns"
+> "for lite keep it at 40 posts a day on api posting for pro do 60 and for max do 100"
+> "70/100 is per day"
+> "autowarmup means auto warmup through swello"
+
+### The ladder, as shipped
+
+| plan | price | API posts/day | normal campaigns | boosted included | credits |
+|------|-------|---------------|------------------|------------------|---------|
+| LITE | $49   | 40            | unlimited        | 0                | 0       |
+| PRO  | $149  | 60            | unlimited        | 1                | 90      |
+| MAX  | $349  | 100           | unlimited        | 3                | 190     |
+
+Credit costs (rate table **v2**, `lib/credits/rates.ts`):
+
+| action | credits | why |
+|--------|---------|-----|
+| premium post (phone-farm warmup + post, COUPLED as ONE action) | 2 | partner charges $1.20 |
+| edit | 4 | editor is paid $3.50 (`EDITOR_PAY_RATE_CENTS_V3`) |
+| extra boosted campaign, per month | 50 | campaign costs $25/month |
+| API post | **not priced at all** | costs $0; LITE has 0 credits and posts 40/day |
+
+1 credit = $1.00 (`lib/credits/cash-value.ts`, unchanged).
+
+### TWO FULFILMENT RAILS
+
+- **API rail** — Post-for-Me. Every plan. **Not credit-metered at all.** Bounded only by
+  `PLAN_LIMITS[plan].postsPerDay`. This is the DEFAULT for every post.
+- **Premium rail** — the partner's phone farm: warm the account up, then post. 2 credits,
+  PRO/MAX only, **opt-in per post** (`ScheduledPost.premiumRail`).
+
+The rail is resolved in ONE place — `resolvePublishRouting` (`lib/plan/publish-routing.ts`) —
+which both the DESTINATION (`lib/scheduling/destination.ts`) and the CHARGE
+(`lib/scheduling/hooks.ts`) call, so "went to the partner" and "cost 2 credits" cannot drift.
+
+### NORMAL vs BOOSTED campaigns
+
+`Campaign.fulfilment` (new enum `CampaignFulfilment`). NORMAL = API posting only, costs $0,
+unlimited on every plan. BOOSTED = the partner runs it, $25/month. **Every existing campaign
+defaults to NORMAL** — the migration adds the column with a default and writes no rows.
+
+### The margin arithmetic — worst case is EDITING
+
+Credits are fungible, so the binding case is a customer who spends the whole allotment on edits
+at $0.875/credit. Included boosted campaigns are subtracted BEFORE the credits, because they are
+cost the plan carries whether or not a credit is spent.
+
+```
+PRO  $149 - $25  (1 boosted) - 90 x $0.875  = $45   -> 30% floor, ~46% realistic
+MAX  $349 - $75  (3 boosted) - 190 x $0.875 = $108  -> 31% floor, ~45% realistic
+LITE $49  - $0                              = $49   -> 100%
+```
+
+What the allotments buy: PRO 90 credits = 15 fully-premium videos (2 + 4 = 6 each) or 22 edits
+or 45 premium posts. MAX 190 credits = 31 fully-premium videos or 47 edits or 95 premium posts.
+
+### 📌 A KNOWN, UNTAKEN LEVER — recorded so it is a decision, not an oversight
+
+Repricing a **premium post from 2 credits to 3** would take that action from 40% to 60% margin
+and lift PRO's worst-case floor from 30% to **~36%**, without touching editing or the
+allotments. The owner considered it on 2026-08-08 and **kept it at 2**. Also recorded in the
+docblock on `MONTHLY_CREDIT_ALLOTMENT` (`lib/credits/plans.ts`).
+
+Related: an extra boosted campaign is priced at **50** credits and not 25. At 25 it would be
+break-even ($25 of credit for $25 of cost) and would instantly become the worst thing a credit
+can buy — every credit spent on a boost returning $0 of margin while the same credit spent on an
+edit returns $0.125. At 50 it returns $0.50/credit, the best rate in the table.
+
+### ⚠️ THE PROVIDER IS NOT IN THE DOMAIN MODEL
+
+The current phone-farm provider is **Swello** (owner: *"autowarmup means auto warmup through
+swello"*). That name appears in this document and in one docblock in
+`lib/plan/boosted-campaigns.ts`, and **nowhere else** — not in the Prisma enum
+(`CampaignFulfilment`), not in a column, not in a type, not in a route, not in a credit action
+(`PREMIUM_POST`). A vendor name in an enum value becomes a migration the day the owner switches
+partners, and switching fulfilment partners is a normal event in this business. The repo already
+has the object lesson: `autoEdit` was named for a machine pass that never existed and now means
+the opposite of what the owner says out loud. User-facing copy may say "warmed up and posted";
+it must not say "Swello".
+
+### ⚠️ NOT THE OLD IN-APP WARMUP
+
+`PLAN_LIMITS[plan].warmupsPerDay`, `EngagementSession`, `WarmupTask` and everything under
+`lib/va/` are a DIFFERENT, retiring product. Nothing in this unit references or revives them.
+
+### STILL OPEN — needs an owner number or an owner action
+
+1. **The Stripe prices do not exist.** LITE has no price id at all (`planForPriceId` can never
+   return LITE today), and the new $149 / $349 prices have to be created in the Stripe dashboard
+   before anything can be sold at them. Nobody is re-billed: existing subscribers keep renewing
+   on their old prices via `STRIPE_PRICE_LEGACY_PRO` / `_MAX`.
+2. **Nothing charges for an extra boosted campaign.** The price (50 credits/month) is in the rate
+   table, but a RECURRING per-resource charge needs a driver this repo does not have — the credit
+   cycle grants, it does not bill.
+3. **Nothing can set a campaign to BOOSTED.** No UI, no route. Deliberate: a boost granted
+   without being billed is the cost leak this unit exists to close, pointing the other way.
+4. **The premium rail has no composer control.** `ScheduledPost.premiumRail` is persisted and
+   `POST /api/posts` accepts `premiumRail: true`, but no UI sets it, so every post today takes
+   the free API rail.
+5. **LITE's `campaigns` and `refreshesPerDay`** on `PLAN_LIMITS` are still agent-chosen.
+   Posts/day (40) is the owner's number and `LITE_LIMITS_ARE_PROVISIONAL` is now `false`.

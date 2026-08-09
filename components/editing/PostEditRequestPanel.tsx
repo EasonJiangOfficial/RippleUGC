@@ -233,6 +233,41 @@ export function PostEditRequestPanel({
     autoEdit,
   });
   const blockedOnCredits = readiness.blockers.includes("INSUFFICIENT_CREDITS");
+
+  /**
+   * ⛳ THE SUBMIT LABEL — IT NAMES THE PRICE (owner, 2026-08-08: *"the button at
+   * the bottom should tell me how much credits it costs"*).
+   *
+   * ═══ THREE RULES, EACH OF WHICH HAS A WAY OF GOING WRONG ══════════════════
+   *
+   * 1. THE NUMBER IS `gate.requiredCredits`, NEVER A LITERAL. That field is
+   *    `priceCredits("EDIT", 1)` resolved SERVER-SIDE from the same versioned
+   *    rate table `POST /api/editing/requests` debits against
+   *    (lib/editor/creator-requests.ts → lib/credits/rates.ts). A hard-coded 4
+   *    would have been wrong the moment a rate version is appended — which
+   *    happened in the very change that added this label — and a button that
+   *    under-quotes is worse than one that says nothing.
+   *
+   * 2. A NON-METERED PLAN SEES NO CREDIT WORDING AT ALL. Spec Q8: LITE is
+   *    outside the credit system, not short of credits, and there is an existing
+   *    test pinning that a non-metered plan never renders the word "credit".
+   *    ADMIN is non-metered too and would otherwise be quoted a price it is
+   *    never charged. So the price is appended ONLY when `gate.creditMetered`.
+   *
+   * 3. IT QUOTES THE **TOTAL** THIS BUTTON CAUSES, AND TODAY THAT IS EXACTLY THE
+   *    EDIT. ⚠️ Worth stating because the ladder makes it a live question: a
+   *    PREMIUM (partner warmup+post) post costs a separate 2 credits
+   *    (`PREMIUM_POST`, lib/credits/rates.ts). This control does NOT cause one —
+   *    it raises an `EditRequest` against a planner row that already exists and
+   *    was scheduled separately, and the posting rail is chosen at schedule
+   *    time, not here. If a future version of this button ever also schedules
+   *    the post, this label MUST become the sum; a button that quotes 4 while
+   *    debiting 6 is the failure this note exists to prevent.
+   */
+  const submitLabel =
+    gate?.creditMetered && gate.requiredCredits > 0
+      ? `Send to editors · ${credits(gate.requiredCredits)}`
+      : "Send to editors";
   /**
    * ⚠️ THE ONE RULE THIS SURFACE ADDS ON TOP OF THE SHARED PREDICATE.
    *
@@ -352,7 +387,7 @@ export function PostEditRequestPanel({
                   disabled={!canSend || submitting || busy}
                   data-testid="post-edit-request-submit"
                 >
-                  Send to editors
+                  {submitLabel}
                 </Button>
                 <button
                   type="button"
@@ -361,9 +396,15 @@ export function PostEditRequestPanel({
                 >
                   Cancel
                 </button>
+                {/* The BALANCE context, beside the price ON the button. Owner,
+                    2026-08-08: "the button at the bottom should tell me how much
+                    credits it costs." The cost moved onto the control itself;
+                    what is left here is what a bare number cannot say — how much
+                    is left afterwards. Q8: never rendered for a non-metered
+                    plan, which is why it stays inside the same guard. */}
                 {gate?.creditMetered && (
                   <span className="ml-auto text-xs text-themed-dim">
-                    Uses {credits(gate.requiredCredits)}
+                    {credits(gate.balanceCredits)} left
                   </span>
                 )}
               </div>

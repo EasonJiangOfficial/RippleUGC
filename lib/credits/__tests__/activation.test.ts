@@ -32,6 +32,24 @@ import { grantCreditsOnPlanActivation } from "@/lib/credits/activation";
 import { debitCredits } from "@/lib/credits/debit";
 import { assertCreditInvariant } from "@/lib/credits/ledger";
 import { runCreditCycle } from "@/lib/credits/cycle-driver";
+import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
+import { priceCredits } from "@/lib/credits/rates";
+
+/**
+ * ⬅️ 2026-08-08: the allotments MOVED (PRO 100→75, MAX 500→210, re-derived from
+ * the partner's and the editor's real costs — lib/credits/plans.ts). Every
+ * figure below is now READ FROM THE POLICY MODULE rather than re-typed.
+ *
+ * That is deliberate and it is not a weakening: this suite exists to pin the
+ * IDEMPOTENCY of the grant, not the size of it. Thirty hard-coded `100`s made a
+ * price change look like thirty broken tests, which is exactly the pressure that
+ * gets a real assertion "fixed" by editing the number. The ALLOTMENT VALUES have
+ * their own dedicated ratchets, with the owner's quote attached, in
+ * lib/credits/__tests__/lite-not-metered.test.ts and
+ * lib/__tests__/plan-pro-max-feature-parity.test.ts.
+ */
+const PRO_CREDITS = MONTHLY_CREDIT_ALLOTMENT.PRO;
+const MAX_CREDITS = MONTHLY_CREDIT_ALLOTMENT.MAX;
 
 /** 2026-08-03, inside the period that opened on the 15th of July. */
 const NOW = new Date("2026-08-03T17:00:00.000Z");
@@ -59,17 +77,17 @@ describe("first activation — the day-one grant", () => {
 
     expect(res.skipped).toBe(false);
     expect(res.kind).toBe("CYCLE_GRANT");
-    expect(res.creditedNow).toBe(100);
-    expect(res.balanceCredits).toBe(100);
+    expect(res.creditedNow).toBe(PRO_CREDITS);
+    expect(res.balanceCredits).toBe(PRO_CREDITS);
     // The key is ANNIVERSARY-anchored, not the calendar month — a "2026-08" key
     // here would mint a second allotment on the 15th.
     expect(res.cycleKey).toBe("2026-07-15");
   });
 
-  it("grants MAX's 500 to a MAX subscriber", async () => {
+  it("grants MAX's full allotment to a MAX subscriber", async () => {
     fp.seedUser({ id: "u1", plan: "MAX", createdAt: ANCHOR_15 });
     const res = await grantCreditsOnPlanActivation("u1", NOW);
-    expect(res.creditedNow).toBe(500);
+    expect(res.creditedNow).toBe(MAX_CREDITS);
   });
 
   it("grants MAX to a user whose TRIAL is active, whatever the stored column says", async () => {
@@ -82,7 +100,7 @@ describe("first activation — the day-one grant", () => {
       trialDecisionMade: false,
     });
     const res = await grantCreditsOnPlanActivation("u1", NOW);
-    expect(res.creditedNow).toBe(500);
+    expect(res.creditedNow).toBe(MAX_CREDITS);
   });
 
   it("grants NOTHING to a LITE plan — Q8, LITE is outside the credit system", async () => {
@@ -113,10 +131,10 @@ describe("REPLAY — the property that matters", () => {
     const first = await grantCreditsOnPlanActivation("u1", NOW);
     const replay = await grantCreditsOnPlanActivation("u1", NOW);
 
-    expect(first.creditedNow).toBe(100);
+    expect(first.creditedNow).toBe(PRO_CREDITS);
     expect(replay.creditedNow).toBe(0);
     // THE assertion: the balance, not the flag.
-    expect(await balanceOf("u1")).toBe(100);
+    expect(await balanceOf("u1")).toBe(PRO_CREDITS);
     expect(entriesFor("u1")).toHaveLength(1);
     expect(fp.cycleEvents.size).toBe(1);
   });
@@ -134,7 +152,7 @@ describe("REPLAY — the property that matters", () => {
       );
     }
 
-    expect(await balanceOf("u1")).toBe(500);
+    expect(await balanceOf("u1")).toBe(MAX_CREDITS);
     expect(entriesFor("u1")).toHaveLength(1);
   });
 
@@ -142,12 +160,12 @@ describe("REPLAY — the property that matters", () => {
     fp.seedUser({ id: "u1", plan: "PRO", createdAt: ANCHOR_15 });
 
     await runCreditCycle({ now: NOW });
-    expect(await balanceOf("u1")).toBe(100);
+    expect(await balanceOf("u1")).toBe(PRO_CREDITS);
 
     const res = await grantCreditsOnPlanActivation("u1", NOW);
 
     expect(res.creditedNow).toBe(0);
-    expect(await balanceOf("u1")).toBe(100);
+    expect(await balanceOf("u1")).toBe(PRO_CREDITS);
     expect(entriesFor("u1")).toHaveLength(1);
   });
 
@@ -159,7 +177,7 @@ describe("REPLAY — the property that matters", () => {
 
     expect(summary.granted).toBe(0);
     expect(summary.grantDuplicates).toBe(1);
-    expect(await balanceOf("u1")).toBe(100);
+    expect(await balanceOf("u1")).toBe(PRO_CREDITS);
   });
 
   it("grants again in the NEXT billing period (idempotency is per period, not forever)", async () => {
@@ -171,8 +189,8 @@ describe("REPLAY — the property that matters", () => {
       new Date("2026-08-15T04:00:00.000Z"),
     );
 
-    expect(next.creditedNow).toBe(100);
-    expect(await balanceOf("u1")).toBe(200); // credits roll over
+    expect(next.creditedNow).toBe(PRO_CREDITS);
+    expect(await balanceOf("u1")).toBe(2 * PRO_CREDITS); // credits roll over
   });
 });
 
@@ -186,8 +204,11 @@ describe("mid-cycle plan change", () => {
     const upgrade = await grantCreditsOnPlanActivation("u1", NOW);
 
     expect(upgrade.kind).toBe("UPGRADE_TOPUP");
-    expect(upgrade.creditedNow).toBe(400);
-    expect(await balanceOf("u1")).toBe(500);
+    // The DIFFERENCE, derived — a top-up must never re-grant the whole MAX
+    // allotment on top of the PRO one, and the gap moved with the 2026-08-08
+    // re-derivation (was 500-100=400, now 110-55=55).
+    expect(upgrade.creditedNow).toBe(MAX_CREDITS - PRO_CREDITS);
+    expect(await balanceOf("u1")).toBe(MAX_CREDITS);
   });
 
   it("REPLAY of the upgrade credits nothing", async () => {
@@ -199,7 +220,7 @@ describe("mid-cycle plan change", () => {
     const replay = await grantCreditsOnPlanActivation("u1", NOW);
 
     expect(replay.creditedNow).toBe(0);
-    expect(await balanceOf("u1")).toBe(500);
+    expect(await balanceOf("u1")).toBe(MAX_CREDITS);
     expect(entriesFor("u1")).toHaveLength(2); // the grant + one top-up, no more
   });
 
@@ -209,12 +230,17 @@ describe("mid-cycle plan change", () => {
     fp.seedUser({ id: "u1", plan: "MAX", createdAt: ANCHOR_15 });
     await grantCreditsOnPlanActivation("u1", NOW);
 
-    // Burn the whole balance, then replay the activation.
+    // Burn the whole balance, then replay the activation. `unitCount` is
+    // DERIVED from the allotment and the premium-post price rather than typed:
+    // both moved on 2026-08-08 (500→210 credits, 1→2 credits per post), and a
+    // literal here would have quietly become "burn twice the balance", which the
+    // engine correctly refuses — turning an idempotency test into a
+    // balance-arithmetic test.
     await debitCredits({
       userId: "u1",
       plan: "MAX",
-      action: "POST",
-      unitCount: 500,
+      action: "PREMIUM_POST",
+      unitCount: MAX_CREDITS / priceCredits("PREMIUM_POST"),
       refType: "SCHEDULED_POST_GROUP",
       refId: "g1",
       idempotencyKey: "debit-1",
@@ -236,7 +262,7 @@ describe("mid-cycle plan change", () => {
       await grantCreditsOnPlanActivation("u1", NOW);
     }
 
-    expect(await balanceOf("u1")).toBe(500);
+    expect(await balanceOf("u1")).toBe(MAX_CREDITS);
     expect(entriesFor("u1")).toHaveLength(2);
   });
 
@@ -248,7 +274,7 @@ describe("mid-cycle plan change", () => {
     const down = await grantCreditsOnPlanActivation("u1", NOW);
 
     expect(down.creditedNow).toBe(0);
-    expect(await balanceOf("u1")).toBe(500);
+    expect(await balanceOf("u1")).toBe(MAX_CREDITS);
   });
 });
 
@@ -260,9 +286,9 @@ describe("ledger integrity", () => {
     const res = await grantCreditsOnPlanActivation("u1", NOW);
 
     const derived = await assertCreditInvariant(res.creditAccountId!);
-    expect(derived.balanceCredits).toBe(500);
+    expect(derived.balanceCredits).toBe(MAX_CREDITS);
     // GRANT feeds lifetimeGranted; both legs are GRANTs.
-    expect(derived.lifetimeGrantedCredits).toBe(BigInt(500));
+    expect(derived.lifetimeGrantedCredits).toBe(BigInt(MAX_CREDITS));
   });
 
   it("takes the account advisory lock on every balance-mutating write", async () => {
@@ -272,7 +298,7 @@ describe("ledger integrity", () => {
     fp.seedUser({ id: "u1", plan: "MAX", createdAt: ANCHOR_15 });
     // Would throw UnlockedCreditWriteError if the top-up leg wrote unlocked.
     await expect(grantCreditsOnPlanActivation("u1", NOW)).resolves.toMatchObject({
-      creditedNow: 400,
+      creditedNow: MAX_CREDITS - PRO_CREDITS,
     });
   });
 });

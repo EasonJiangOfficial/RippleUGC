@@ -1,23 +1,33 @@
 /**
  * THE POST CHARGE — `lib/scheduling/hooks.ts` wired to the Hyper Credits engine.
  *
- * Before this wiring, `lib/credits/**` was ~2,800 tested lines with exactly ONE
- * non-test caller in the repo (the 4-credit EDIT debit at
- * `lib/editor/requests.ts:335`). Nothing charged for a post. Every assertion
- * below is about the seam that closed that, and each one is written so that
- * REMOVING the behaviour makes it fail — the file exists to make the charge
- * un-deletable, not to describe it.
+ * ═══ ⬅️ 2026-08-08: EVERY TEST HERE IS NOW ABOUT A **PREMIUM-RAIL** POST ═══
+ * This file used to prove that a chargeable creator path debits 1 credit. The
+ * owner's pricing ladder deleted that charge: *"I keep the normal api posting
+ * for all plans"*, and API posting is not credit-metered on ANY tier. What costs
+ * credits is the PREMIUM rail — the partner's coupled warmup+post, 2 credits.
  *
- * The four claims:
- *   1. A chargeable creator path debits exactly 1 credit, keyed on the post id.
+ * So `intent()` below opts into the premium rail and `beforeEach` configures the
+ * handoff Sheet. Without both, every charge assertion in this file would pass
+ * vacuously against a charge that no longer happens. The FREE default has its
+ * own describe block at the end, and it is the behaviour of every post in the
+ * product today.
+ *
+ * Every assertion is written so that REMOVING the behaviour makes it fail — the
+ * file exists to make the charge un-deletable, not to describe it.
+ *
+ * The claims:
+ *   1. A chargeable creator path on the PREMIUM rail debits exactly 2 credits,
+ *      keyed on the post id.
  *   2. Owner spec Q8 — a LITE creator is never charged, never blocked, and
  *      never touches a credit table.
  *   3. Owner spec Q6 — an insufficient balance REFUSES, with the numbers the
  *      upsell needs, and (because the debit shares the caller's transaction)
  *      leaves no post behind.
- *   4. The free origins are free, for the reason each is free.
+ *   4. The free origins are free, for the reason each is free — and, since the
+ *      ladder, so is the entire API rail.
  */
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 const holder = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock("@/lib/prisma", () => ({
@@ -45,6 +55,14 @@ import {
   SCHEDULED_POST_REF_TYPE,
 } from "../hooks";
 import type { ScheduleIntent, ScheduleOrigin } from "../types";
+import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
+import { priceCredits } from "@/lib/credits/rates";
+import { HANDOFF_SHEET_ENV_VARS } from "@/lib/sheets/handoff-config";
+
+/** Allotments and prices are READ, never re-typed — all three moved 2026-08-08. */
+const PRO_CREDITS = MONTHLY_CREDIT_ALLOTMENT.PRO;
+const MAX_CREDITS = MONTHLY_CREDIT_ALLOTMENT.MAX;
+const PREMIUM = priceCredits("PREMIUM_POST");
 
 /** Every member of the closed `ScheduleOrigin` union, so a new origin added
  *  without a charge decision breaks the exhaustiveness check below. */
@@ -70,6 +88,9 @@ function intent(over: Partial<ScheduleIntent> = {}): ScheduleIntent {
     willPublish: true,
     tx: fp.tx,
     plan: "PRO",
+    // ⬅️ 2026-08-08 — see the file header. The API rail is free, so without this
+    // there is no charge for any of these tests to be about.
+    premiumRail: true,
     ...over,
   };
 }
@@ -81,10 +102,19 @@ function insert(id = "post_1") {
 
 beforeEach(() => {
   fp.reset();
+  // The premium rail is only DELIVERABLE with the handoff Sheet configured, and
+  // `isPremiumRailIntent` refuses to charge for an undeliverable rail. Derived
+  // from the exported list so a fifth required variable cannot silently
+  // un-configure this whole suite into passing vacuously.
+  for (const name of HANDOFF_SHEET_ENV_VARS) vi.stubEnv(name, `test-${name}`);
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
-describe("which rows cost a credit (owner spec Q1: 1 credit = 1 post)", () => {
+describe("which rows cost credits (2026-08-08: only PREMIUM-rail posts do)", () => {
   it("charges CREATOR_API, DRIVE_BATCH_IMPORT and DRIVE_WATCH_WORKER, and nothing else", () => {
     expect([...CHARGEABLE_SCHEDULE_ORIGINS].sort()).toEqual([
       "CREATOR_API",
@@ -121,7 +151,7 @@ describe("which rows cost a credit (owner spec Q1: 1 credit = 1 post)", () => {
 
 // ═══════════════════════════════════════════════════════════════════════════
 describe("the charge itself", () => {
-  it("debits exactly 1 credit for one scheduled post", async () => {
+  it("debits exactly one PREMIUM_POST (2 credits) for one scheduled post", async () => {
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
 
     const create = insert("post_A");
@@ -131,12 +161,15 @@ describe("the charge itself", () => {
     expect(create).toHaveBeenCalledTimes(1);
 
     const account = [...fp.accounts.values()][0];
-    expect(account.balanceCredits).toBe(99);
+    expect(account.balanceCredits).toBe(PRO_CREDITS - PREMIUM);
 
     const debits = [...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT");
     expect(debits).toHaveLength(1);
-    expect(debits[0].amountCredits).toBe(-1);
-    expect(debits[0].action).toBe("POST");
+    expect(debits[0].amountCredits).toBe(-PREMIUM);
+    expect(debits[0].amountCredits).toBe(-2);
+    // ⬅️ Was "POST". The action is the coupled warmup+post the partner performs;
+    // `POST` is a retired v1 action the current rate table does not price at all.
+    expect(debits[0].action).toBe("PREMIUM_POST");
   });
 
   it("keys the debit on the POST id, so the worker's permanent-failure refund can find it", async () => {
@@ -164,7 +197,7 @@ describe("the charge itself", () => {
     await createScheduledPostRow(intent(), insert("post_same"));
 
     const account = [...fp.accounts.values()][0];
-    expect(account.balanceCredits).toBe(99);
+    expect(account.balanceCredits).toBe(PRO_CREDITS - PREMIUM);
     expect([...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT")).toHaveLength(1);
   });
 
@@ -175,22 +208,22 @@ describe("the charge itself", () => {
 
     const debits = [...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT");
     expect(debits.map((d) => d.refId).sort()).toEqual(["p1", "p2", "p3"]);
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(97);
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS - 3 * PREMIUM);
   });
 
-  it("charges the DRIVE import screen the same 1 credit as the API", async () => {
+  it("charges the DRIVE import screen the same premium price as the API path", async () => {
     await grantCycleCredits({ userId: USER, plan: "MAX", cycleKey: "2026-07" });
     await createScheduledPostRow(
       intent({ origin: "DRIVE_BATCH_IMPORT", plan: "MAX" }),
       insert("post_drive"),
     );
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(499);
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(MAX_CREDITS - PREMIUM);
   });
 
   it("charges a HELD (PENDING_APPROVAL) post too — Q3 debits at SCHEDULE, not at publish", async () => {
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
     await createScheduledPostRow(intent({ willPublish: false }), insert("post_held"));
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(99);
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS - PREMIUM);
   });
 });
 
@@ -241,7 +274,7 @@ describe("OWNER SPEC Q8 — a LITE creator is outside the credit system", () => 
   it("still meters a PRO creator (proves the exemption is a discriminator, not a bypass)", async () => {
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
     await createScheduledPostRow(intent({ plan: "PRO" }), insert());
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(99);
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS - PREMIUM);
   });
 });
 
@@ -254,27 +287,27 @@ describe("OWNER SPEC Q6 — insufficient balance BLOCKS, with the upsell numbers
     expect(err).toBeInstanceOf(ScheduleCreditsRefusedError);
     expect(isScheduleCreditsRefusedError(err)).toBe(true);
     expect(err.reason).toBe("INSUFFICIENT_CREDITS");
-    expect(err.requiredCredits).toBe(1);
+    expect(err.requiredCredits).toBe(PREMIUM);
     expect(err.balanceCredits).toBe(0);
-    expect(err.shortfallCredits).toBe(1);
+    expect(err.shortfallCredits).toBe(PREMIUM);
     // The message is for a human, but the NUMBERS above are what the upsell
     // renders — a route must never have to parse this string.
     expect(err.message).toMatch(/credit/i);
   });
 
   it("refuses at a balance of zero after the allotment is spent", async () => {
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07", credits: 1 });
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07", credits: PREMIUM });
 
     await createScheduledPostRow(intent(), insert("post_ok"));
     const err = await createScheduledPostRow(intent(), insert("post_blocked")).catch((e) => e);
 
     expect(err).toBeInstanceOf(ScheduleCreditsRefusedError);
     expect(err.balanceCredits).toBe(0);
-    expect(err.shortfallCredits).toBe(1);
+    expect(err.shortfallCredits).toBe(PREMIUM);
   });
 
   it("allows a debit at EXACTLY the balance — there is no overdraft, and no off-by-one either", async () => {
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07", credits: 1 });
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07", credits: PREMIUM });
     await expect(createScheduledPostRow(intent(), insert())).resolves.toBeTruthy();
     expect([...fp.accounts.values()][0].balanceCredits).toBe(0);
   });
@@ -314,7 +347,7 @@ describe("OWNER SPEC Q6 — insufficient balance BLOCKS, with the upsell numbers
     // The row insert itself is the caller's, inside the caller's transaction —
     // the throw is what unwinds it. What this suite CAN prove directly is the
     // credit half: a refusal is not a partial write.
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07", credits: 1 });
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07", credits: PREMIUM });
     await createScheduledPostRow(intent(), insert("post_spends_it"));
     const before = [...fp.ledgerEntries.values()].length;
 
@@ -359,7 +392,7 @@ describe("fail-closed plumbing", () => {
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
 
     await createScheduledPostRow(intent({ plan: null }), insert("post_resolved"));
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(99);
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS - PREMIUM);
   });
 
   it("a LAPSED TRIAL resolves to FREE and is NOT charged, even though the column still says MAX", async () => {
@@ -389,7 +422,7 @@ describe("fail-closed plumbing", () => {
     await grantCycleCredits({ userId: USER, plan: "MAX", cycleKey: "2026-07" });
 
     await createScheduledPostRow(intent({ plan: null }), insert());
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(499);
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(MAX_CREDITS - PREMIUM);
   });
 });
 
@@ -401,7 +434,7 @@ describe("the free origins stay free", () => {
       intent({ origin: "CREATOR_DRAFT", hasVideo: false, hasTargets: false, willPublish: false }),
       insert(),
     );
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(100);
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS);
   });
 
   it("the CRON-DRIVEN origins never bill a user for a row they did not ask for", async () => {
@@ -419,18 +452,18 @@ describe("the free origins stay free", () => {
       insert(),
     );
 
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(100);
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS);
   });
 
   it("EDIT_REQUEST_DELIVERY never debits — the 4 EDIT credits were already taken", async () => {
-    // types.ts:63-73 states the rule verbatim. Charging here would bill 5
+    // types.ts:63-73 states the rule verbatim. Charging here would bill 6
     // credits for one edit.
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
     await createScheduledPostRow(
       intent({ origin: "EDIT_REQUEST_DELIVERY", hasVideo: true, hasTargets: false, willPublish: false }),
       insert(),
     );
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(100);
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS);
   });
 
   it("DRIVE_WATCH_WORKER IS NOW CHARGED — the waiver that made it free is gone", async () => {
@@ -441,7 +474,7 @@ describe("the free origins stay free", () => {
     // real worker call site now hands over the `tx` that makes it possible.
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
     await createScheduledPostRow(intent({ origin: "DRIVE_WATCH_WORKER" }), insert());
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(99);
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS - PREMIUM);
   });
 
   it("a Drive watch import with no credits is REFUSED, so the post never commits", async () => {
@@ -455,5 +488,67 @@ describe("the free origins stay free", () => {
     // The insert DID run — the throw is what unwinds the caller's transaction.
     expect(create).toHaveBeenCalledTimes(1);
     expect(fp.ledgerEntries.size).toBe(0);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("⛳ THE API RAIL IS FREE — the 2026-08-08 ladder, pinned as a POSITIVE fact", () => {
+  // ⬅️ ADDED with the ladder, and it is the counterweight to the whole file
+  // above. `intent()` opts INTO the premium rail precisely because the default
+  // is free, and "free" is the property that must not regress: LITE holds zero
+  // credits and posts 40x/day, so any credit price on API posting locks the
+  // entry tier out of the product entirely.
+
+  it("a chargeable ORIGIN on the API rail costs NOTHING, even for a metered PRO creator", async () => {
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
+    await createScheduledPostRow(intent({ premiumRail: false }), insert("post_api"));
+
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS);
+    expect([...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT")).toEqual([]);
+  });
+
+  it("an ABSENT premiumRail is the API rail — every production caller today omits it", async () => {
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
+    const noFlag = intent();
+    delete (noFlag as { premiumRail?: boolean | null }).premiumRail;
+
+    await createScheduledPostRow(noFlag, insert("post_default"));
+
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS);
+  });
+
+  it("an API-rail post is exempt from the `tx` requirement too — a free post can never be blocked by our plumbing", async () => {
+    // Same argument as the LITE exemption above, and the same ordering in
+    // hooks.ts: the rail check sits ABOVE the fail-closed transaction
+    // requirement. Move it below and a missing `tx` would start throwing at
+    // creators about a charge that does not exist.
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
+    await expect(
+      createScheduledPostRow(intent({ premiumRail: false, tx: null }), insert()),
+    ).resolves.toMatchObject({ id: "post_1" });
+  });
+
+  it("an API-rail post with a ZERO balance still schedules — it was never metered", async () => {
+    // The commercially important case: a PRO creator who has spent every credit
+    // on edits must still be able to post 60 times a day.
+    fp.seedUser({ id: USER, plan: "PRO" });
+    await expect(
+      createScheduledPostRow(intent({ premiumRail: false }), insert("post_broke")),
+    ).resolves.toMatchObject({ id: "post_broke" });
+    expect(fp.ledgerEntries.size).toBe(0);
+  });
+
+  it("an opted-in post is NOT charged when the partner rail cannot be DELIVERED", async () => {
+    // ⚠️ THE COUPLING. With the handoff Sheet unconfigured the destination
+    // resolver downgrades the post to the publish queue, so charging it would
+    // bill 2 credits for a partner post that quietly auto-published. Both sides
+    // read the same `resolvePublishRouting`.
+    vi.unstubAllEnvs();
+    for (const name of HANDOFF_SHEET_ENV_VARS) vi.stubEnv(name, "");
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
+
+    await createScheduledPostRow(intent(), insert("post_undeliverable"));
+
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS);
   });
 });

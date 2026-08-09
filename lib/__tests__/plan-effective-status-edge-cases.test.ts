@@ -238,8 +238,9 @@ describe("getPlanStatus", () => {
     expect(status!.trial.isTrialing).toBe(true);
     expect(status!.trial.daysLeft).toBe(3);
     // limits should be MAX limits (effective plan), not FREE.
-    expect(status!.limits.postsPerDay).toBe(40);
-    expect(status!.posts.limit).toBe(40);
+    // ⬅️ 2026-08-08: MAX's daily cap is 100 (owner: "for max do 100").
+    expect(status!.limits.postsPerDay).toBe(100);
+    expect(status!.posts.limit).toBe(100);
   });
 
   it("ceil-rounds a sub-24h remaining trial to daysLeft = 1", async () => {
@@ -335,9 +336,10 @@ describe("getPlanStatus", () => {
     const status = await getPlanStatus("u1");
 
     expect(status!.posts.today).toBe(4);
-    expect(status!.posts.limit).toBe(10); // PRO postsPerDay
+    expect(status!.posts.limit).toBe(60); // PRO postsPerDay (owner, 2026-08-08)
     expect(status!.campaigns.used).toBe(2);
-    expect(status!.campaigns.limit).toBe(3); // PRO campaigns
+    // ⬅️ Unlimited normal campaigns on every sold tier since 2026-08-08.
+    expect(status!.campaigns.limit).toBe(Infinity);
     // uploads mirror posts (legacy alias).
     expect(status!.uploads.today).toBe(4);
   });

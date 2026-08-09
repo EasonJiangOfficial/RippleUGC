@@ -20,7 +20,7 @@ import {
 
 describe("estimateCredits", () => {
   it("prices through the ledger's own table, not a copy", () => {
-    const post = priceCredits("POST");
+    const post = priceCredits("PREMIUM_POST");
     const edit = priceCredits("EDIT");
     const e = estimateCredits(10, 4);
     expect(e.postCredits).toBe(10 * post);
@@ -28,16 +28,28 @@ describe("estimateCredits", () => {
     expect(e.totalCredits).toBe(10 * post + 4 * edit);
   });
 
-  it("charges warmup NOTHING extra — POST already covers it", () => {
-    // rates.ts: "POST covers the post AND its warmup, across ALL posting
-    // platforms." A separate warmup line would quote every creator high.
-    expect(estimateCredits(5, 0).totalCredits).toBe(5 * priceCredits("POST"));
+  it("charges warmup NOTHING extra — PREMIUM_POST is ONE coupled action", () => {
+    // Owner 2026-08-08: "posting + autowarmup should be coupled together and
+    // cost 2 in total". A separate warmup line would quote every creator high.
+    expect(estimateCredits(5, 0).totalCredits).toBe(5 * priceCredits("PREMIUM_POST"));
+  });
+
+  it("⛔ SIZES THE PREMIUM RAIL ONLY — free API posting must never appear in a quote", () => {
+    // ⬅️ ADDED with the 2026-08-08 ladder. API posting (Post-for-Me, every plan,
+    // bounded by PLAN_LIMITS.postsPerDay) costs NO credits, so a creator who
+    // never uses the partner rail needs no pack at all. Quoting free posts as
+    // billable would sell people something they do not need. The proof is that
+    // the quote is built from PREMIUM_POST and that POST is unpriceable.
+    expect(estimateCredits(10, 0).postCredits).toBe(10 * priceCredits("PREMIUM_POST"));
+    expect(() => priceCredits("POST" as never)).toThrow();
   });
 
   it("clamps edited to videos — you cannot edit what you never post", () => {
     const e = estimateCredits(3, 99);
     expect(e.edited).toBe(3);
-    expect(e.totalCredits).toBe(3 * priceCredits("POST") + 3 * priceCredits("EDIT"));
+    expect(e.totalCredits).toBe(
+      3 * priceCredits("PREMIUM_POST") + 3 * priceCredits("EDIT"),
+    );
   });
 
   it("clamps to the slider ceiling and to non-negative integers", () => {
@@ -76,7 +88,7 @@ describe("recommendPack", () => {
   });
 
   it("falls back to the LARGEST when nothing covers it, never to nothing", () => {
-    // 30 videos all edited = 150 credits at v1; a bigger month can exceed even
+    // 30 videos all edited = 180 credits at v2; a bigger month can exceed even
     // Studio. "We can't help you" is the wrong answer — packs stack.
     expect(recommendPack(10_000)?.id).toBe("studio");
   });
@@ -111,7 +123,10 @@ describe("sellablePacks", () => {
 });
 
 describe("rate-table integrity", () => {
-  it("every billable action is priced", () => {
+  it("every action the CURRENT table prices is priced", () => {
+    // ⬅️ NARROWED from "every billable action ever" when the ladder retired
+    // POST. Left as it was, this would THROW rather than fail — see
+    // `allActionsPriced` in lib/credits/packs.ts.
     expect(allActionsPriced()).toBe(true);
   });
 

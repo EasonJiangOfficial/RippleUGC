@@ -155,6 +155,69 @@ describe("the read", () => {
   });
 });
 
+// ═══════════════════════════════════════════════════════════════════════════
+describe("⛳ LITE HAS NO EDITING SECTION AT ALL (owner, 2026-08-08)", () => {
+  /**
+   * *"youre going to have to change the plan flow in auto posting to not include
+   * the auto editing part for lite plan user"* — said of the composer, and the
+   * owner asked for the same on this surface. The composer drops its `assets`
+   * step; this drops the whole section. Same rule, one predicate
+   * (`isEditingSurfaceHiddenForPlan`, lib/editor/editing-surface.ts), so the two
+   * cannot diverge.
+   */
+
+  it("renders NOTHING for a LITE creator — omitted, not refused", async () => {
+    readBody = {
+      gate: { ...GATE, plan: "LITE", planEligible: false, creditMetered: false },
+      request: null,
+    };
+    const { container } = renderSection();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(container.textContent).toBe("");
+  });
+
+  it("⚠️ FREE and a LAPSED TRIAL still SEE the refusal — this is the distinction", async () => {
+    // The whole reason the omission predicate is LITE-only. A lapsed trial's
+    // stored plan is still MAX and they HAD editing yesterday; deleting the
+    // surface would make a feature they were using vanish with no explanation,
+    // which is a support ticket. The refusal is what tells them what happened.
+    readBody = {
+      gate: { ...GATE, plan: "FREE", planEligible: false, creditMetered: false },
+      request: null,
+    };
+    const { container } = renderSection();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(container.textContent).not.toBe("");
+    // The panel's PLAN_NOT_ELIGIBLE copy, verbatim from
+    // components/posts/composer/ComposerAssetsStep.tsx.
+    expect(container.textContent).toMatch(/Editor requests are on Pro and Max/i);
+  });
+
+  it("PRO and MAX keep the full section", async () => {
+    for (const plan of ["PRO", "MAX"] as const) {
+      calls = [];
+      readBody = { gate: { ...GATE, plan }, request: null };
+      const { container, unmount } = renderSection();
+      await waitFor(() => expect(container.textContent).not.toBe(""));
+      expect(screen.getByTestId("post-edit-request-open")).toBeTruthy();
+      unmount();
+    }
+  });
+
+  it("keys off the SERVER-RESOLVED effective plan on the gate, not a client guess", async () => {
+    // `gate.plan` is `effectivePlan(user)` computed server-side
+    // (lib/editor/creator-requests.ts). Keying off anything the client derives
+    // would let a stale bundle hide a paying creator's editing UI — or show it
+    // to a tier that has none.
+    readBody = { gate: { ...GATE, plan: "LITE" }, request: null };
+    const { container } = renderSection();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    // Note `planEligible` is left TRUE here on purpose: even a gate that
+    // disagrees with itself must not resurrect LITE's editing UI.
+    expect(container.textContent).toBe("");
+  });
+});
+
 describe("creating the request for this row", () => {
   it("posts to the SHARED endpoint, carrying the planner row and the row's reference", async () => {
     renderSection();

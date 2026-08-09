@@ -141,10 +141,11 @@ describe("the numbers those cards will print", () => {
   });
 
   it("the UGC-video headline is recomputed, not stale", () => {
-    // Pro was "2 UGC videos" and Max "3" at the old $69/$99 prices. At the new
-    // prices those numbers are wrong, which is exactly what this pins.
+    // Pro was "2 UGC videos" and Max "3" at the old $69/$99 prices, then 5 at
+    // $129. At $149 (owner, 2026-08-08) it is 6, which is exactly what this
+    // pins: the headline is COMPUTED from the price, never written down.
     expect(vidsForPrice(PRICING.lite.monthly)).toBe(2);
-    expect(vidsForPrice(PRICING.pro.monthly)).toBe(5);
+    expect(vidsForPrice(PRICING.pro.monthly)).toBe(6);
     expect(vidsForPrice(PRICING.max.monthly)).toBe(14);
   });
 
