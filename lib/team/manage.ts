@@ -15,6 +15,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { TeamMemberSummary } from "@/lib/team/provision";
 import { detachEditorFromOrg } from "@/lib/editor/task-detach";
+import { deleteOrgRemindersForUser } from "@/lib/org/reminder-seat-cleanup";
 import {
   findCrossOrgConfinedSeat,
   isConfinedStaffRole,
@@ -232,14 +233,29 @@ export async function changeTeamRole(
   }
 
   const detaching = isEditorRole(member.role) && !isEditorRole(role);
+  // Losing ORG AUTHORITY (OWNER/MANAGER → a staff role) is the reminder
+  // equivalent of `detaching`: requireOrgSession only ever resolves an
+  // OWNER/MANAGER seat (lib/brand-auth.ts ORG_AUTHORITY_TEAM_ROLES), so after
+  // this change the user can no longer reach the reminders they wrote here — and
+  // nobody else ever could, because they are private to their author. Demotion
+  // therefore deletes them, exactly as seat removal does.
+  const losingOrgAuthority =
+    (member.role === "OWNER" || member.role === "MANAGER") &&
+    !(role === "OWNER" || role === "MANAGER");
 
-  const updated = detaching
-    ? await prisma.$transaction(async (tx) => {
-        const u = await applyRoleUpdate(tx, orgId, memberId, role);
-        await detachEditorFromOrg(tx, member.userId, orgId);
-        return u;
-      })
-    : await applyRoleUpdate(prisma, orgId, memberId, role);
+  const updated =
+    detaching || losingOrgAuthority
+      ? await prisma.$transaction(async (tx) => {
+          const u = await applyRoleUpdate(tx, orgId, memberId, role);
+          if (detaching) {
+            await detachEditorFromOrg(tx, member.userId, orgId);
+          }
+          if (losingOrgAuthority) {
+            await deleteOrgRemindersForUser(tx, member.userId, orgId);
+          }
+          return u;
+        })
+      : await applyRoleUpdate(prisma, orgId, memberId, role);
 
   return {
     status: "updated",
@@ -351,6 +367,14 @@ export async function removeTeamMember(
     if (isEditorSeat) {
       await detachEditorFromOrg(tx, member.userId, orgId);
     }
+    // Same class of cleanup as detachEditorFromOrg above, for a different
+    // departed-seat leftover: a per-creator reminder is visible ONLY to the
+    // manager who wrote it, so once they lose this org's seat their reminders
+    // here are unreachable by them AND by everyone else — invisible rows holding
+    // private remarks about named members. Unconditional (any seat may have held
+    // org authority at some point) and scoped to THIS org, so reminders they
+    // wrote at another org are untouched. See lib/org/reminder-seat-cleanup.ts.
+    await deleteOrgRemindersForUser(tx, member.userId, orgId);
   });
   return { status: "removed" };
 }
