@@ -7,6 +7,14 @@
  * money-free dashboard (hero KPIs · trends · platform mix), and a NAMES-ONLY
  * roster of the community.
  *
+ * ONE LOOK ACROSS BOTH SIDES (owner, 2026-08-08, on a screenshot: "why does
+ * the student view of the community dashboard leaderboard thing look different
+ * than the team member view"). It looked different because it WAS different.
+ * The rank marker is now the SHARED `components/leaderboard/shared` RankBadge —
+ * this file used to fork it into emoji medals — and platform names go through
+ * the SHARED community label map rather than being printed as the raw Prisma
+ * enum ("INSTAGRAM · TIKTOK · YOUTUBE" on a customer's screen).
+ *
  * NO PEER ANALYTICS (owner, 2026-08-08: "on student view can you remove them
  * being able to see the other members analytics?"). This used to be a ranked
  * peer leaderboard where tapping any member expanded their video grid and a
@@ -28,6 +36,14 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
+// The SHARED rank marker — the same component the team/staff leaderboard rows
+// render. This view used to keep a private fork that painted emoji medals; see
+// the docblock on RankBadge for why one concept now has one implementation.
+import { RankBadge } from "@/components/leaderboard/shared";
+// The community platform label map (the one app/community/dashboard/charts/*
+// already uses, now in its pure module so importing it does not drag the lazy
+// recharts bundle into the initial paint).
+import { platformLabel } from "@/lib/community/platform-labels";
 import {
   Trophy,
   Eye,
@@ -120,32 +136,6 @@ function Avatar({
   );
 }
 
-function RankBadge({ rank }: { rank: number }) {
-  if (rank === 1)
-    return (
-      <span className="text-lg w-7 text-center" title="1st place">
-        &#x1F947;
-      </span>
-    );
-  if (rank === 2)
-    return (
-      <span className="text-lg w-7 text-center" title="2nd place">
-        &#x1F948;
-      </span>
-    );
-  if (rank === 3)
-    return (
-      <span className="text-lg w-7 text-center" title="3rd place">
-        &#x1F949;
-      </span>
-    );
-  return (
-    <span className="w-7 h-7 rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted">
-      {rank}
-    </span>
-  );
-}
-
 function StatCard({
   label,
   value,
@@ -209,8 +199,15 @@ function VideoCard({ video }: { video: MemberVideo }) {
             </div>
           }
         />
+        {/* Same defect as the platforms line below, same fix: the community
+            LEADER's identical chip (charts/ContentSection) already renders
+            `PLATFORM_LABELS[video.platform]`, this one printed the raw enum.
+            The chip stays micro-caps (a small, quiet, non-interactive label),
+            but the STRING is now the human label, so a platform whose label
+            differs from its enum renders correctly instead of leaking the
+            column value. */}
         <span className="absolute top-1.5 left-1.5 rounded bg-black/55 px-1.5 py-0.5 text-[10px] font-medium text-white">
-          {video.platform}
+          {platformLabel(video.platform)}
         </span>
       </div>
       <div className="p-2 flex items-center justify-between gap-2 text-xs">
@@ -237,6 +234,10 @@ function VideoCard({ video }: { video: MemberVideo }) {
  * server fills from the viewer's own row only.
  */
 function ViewerStatsCard({ row }: { row: MemberLeaderboardRow }) {
+  // De-duped because two raw values can share one label (and a payload may
+  // repeat a platform); `platformLabel` falls back to the raw value so a NEW,
+  // unmapped platform reads oddly rather than disappearing from the list.
+  const platformNames = Array.from(new Set(row.platforms.map(platformLabel)));
   return (
     <GlassCard className="p-0 overflow-hidden">
       <div className="px-5 py-4 border-b border-themed flex items-center gap-2">
@@ -259,8 +260,14 @@ function ViewerStatsCard({ row }: { row: MemberLeaderboardRow }) {
                 <Video className="w-3 h-3" />
                 {row.videoCount} videos
               </span>
-              {row.platforms.length > 0 && (
-                <span className="truncate">{row.platforms.join(" · ")}</span>
+              {platformNames.length > 0 && (
+                // HUMAN labels, not the raw Prisma enum. This line used to be
+                // `row.platforms.join(" · ")`, which printed
+                // "INSTAGRAM · TIKTOK · YOUTUBE" — a database value, shouted,
+                // on a customer's screen, while every other community surface
+                // rendered "Instagram · TikTok · YouTube" through the shared
+                // map.
+                <span className="truncate">{platformNames.join(" · ")}</span>
               )}
             </div>
           </div>
