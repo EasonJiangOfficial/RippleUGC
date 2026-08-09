@@ -61,6 +61,17 @@ interface RankedCreatorRowsProps {
   onViewAs?: (creatorId: string) => void;
   /** Collapse depth for long lists. Defaults to {@link RANKED_ROWS_PAGE_SIZE}. */
   pageSize?: number;
+  /**
+   * The VIEWER's own creatorId, when the viewer is themselves on this board.
+   * Their row gets the selection tint plus a "You" tag — the same affordance
+   * the brand-campaign creator board gives ("the viewer's own row highlighted").
+   *
+   * Optional and additive: the LEADER dashboards never pass it (a brand or
+   * community leader is not a creator on their own leaderboard), so they render
+   * exactly the rows they always did. It exists because the creator-facing
+   * community leaderboard IS a board the viewer appears on.
+   */
+  viewerCreatorId?: string;
 }
 
 /** NUL is not a legal character in a creatorId, so it's a safe join separator
@@ -80,10 +91,14 @@ function RowBody({
   entry,
   rank,
   metric,
+  isViewer = false,
 }: {
   entry: CreatorLeaderboardEntry;
   rank: number;
   metric: LeaderboardMetric;
+  /** Renders the "You" tag beside the name. Only ever true on a board the
+   *  viewer is themselves a competitor on (the creator-facing ones). */
+  isViewer?: boolean;
 }) {
   return (
     <>
@@ -106,13 +121,21 @@ function RowBody({
         </span>
       )}
 
-      {/* Identity: the NAME only. No @handle list — the owner asked for the
-          username lines to go; `entry.accounts` stays on the payload here,
-          unrendered. */}
-      <span className="min-w-0 flex-1 text-left">
+      {/* Identity: the NAME, and — when the viewer is on this board — the "You"
+          tag. No @handle list — the owner asked for the username lines to go;
+          `entry.accounts` stays on the payload here, unrendered. */}
+      <span className="flex min-w-0 flex-1 items-center gap-2 text-left">
         <span className="block truncate text-sm font-semibold text-themed">
           {entry.name ?? "Unknown Creator"}
         </span>
+        {isViewer && (
+          <span
+            data-testid="lb-you-tag"
+            className="shrink-0 rounded-full bg-[var(--primary)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white"
+          >
+            You
+          </span>
+        )}
       </span>
 
       {/* Metrics — the active sort's metric dominant, the other quiet below.
@@ -156,6 +179,7 @@ export function RankedCreatorRows({
   onSelect,
   onViewAs,
   pageSize = RANKED_ROWS_PAGE_SIZE,
+  viewerCreatorId,
 }: RankedCreatorRowsProps) {
   const rosterKey = rosterKeyOf(entries);
   const [visibleCount, setVisibleCount] = useState(pageSize);
@@ -198,30 +222,55 @@ export function RankedCreatorRows({
   return (
     <>
       <ol className="space-y-1.5">
-        {visible.map((entry, i) => (
-          // The row button and the "View as" button are SIBLINGS (a button
-          // inside a button is invalid HTML and swallows the inner click).
-          <li key={entry.creatorId} className="flex items-center gap-1">
-            {onSelect ? (
-              <button
-                type="button"
-                data-testid="lb-row"
-                data-rank={i + 1}
-                onClick={() => onSelect(entry.creatorId)}
-                className={`${rowClass} cursor-pointer hover:bg-[var(--surface-hover)]`}
-              >
-                <RowBody entry={entry} rank={i + 1} metric={metric} />
-              </button>
-            ) : (
-              <div data-testid="lb-row" data-rank={i + 1} className={rowClass}>
-                <RowBody entry={entry} rank={i + 1} metric={metric} />
-              </div>
-            )}
-            {onViewAs && (
-              <ViewAsButton entry={entry} onViewAs={onViewAs} withLabel />
-            )}
-          </li>
-        ))}
+        {visible.map((entry, i) => {
+          const isViewer =
+            viewerCreatorId != null && entry.creatorId === viewerCreatorId;
+          // The viewer's own row is TINTED, not outlined — the same
+          // `bg-[var(--primary)]/5` wash the creator-facing member list already
+          // used for "this row is you", kept so the affordance reads the same
+          // after the two surfaces merged onto this component.
+          const selClass = isViewer ? " bg-[var(--primary)]/5" : "";
+          return (
+            // The row button and the "View as" button are SIBLINGS (a button
+            // inside a button is invalid HTML and swallows the inner click).
+            <li key={entry.creatorId} className="flex items-center gap-1">
+              {onSelect ? (
+                <button
+                  type="button"
+                  data-testid="lb-row"
+                  data-rank={i + 1}
+                  data-viewer={isViewer ? "true" : undefined}
+                  onClick={() => onSelect(entry.creatorId)}
+                  className={`${rowClass}${selClass} cursor-pointer hover:bg-[var(--surface-hover)]`}
+                >
+                  <RowBody
+                    entry={entry}
+                    rank={i + 1}
+                    metric={metric}
+                    isViewer={isViewer}
+                  />
+                </button>
+              ) : (
+                <div
+                  data-testid="lb-row"
+                  data-rank={i + 1}
+                  data-viewer={isViewer ? "true" : undefined}
+                  className={`${rowClass}${selClass}`}
+                >
+                  <RowBody
+                    entry={entry}
+                    rank={i + 1}
+                    metric={metric}
+                    isViewer={isViewer}
+                  />
+                </div>
+              )}
+              {onViewAs && (
+                <ViewAsButton entry={entry} onViewAs={onViewAs} withLabel />
+              )}
+            </li>
+          );
+        })}
       </ol>
 
       {remaining > 0 && (

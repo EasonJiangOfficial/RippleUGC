@@ -3,16 +3,22 @@
  * shapes carry no earnings/pay/payout field BY DESIGN, and the aggregation that
  * fills them never reads a money column.
  *
- * PEER-ANALYTICS PRIVACY (owner, 2026-08-08: "on student view … remove them
- * being able to see the other members analytics"): a member is served a
- * names-only ROSTER of their community plus their OWN stats. The rich
- * per-member metrics below (`MemberLeaderboardRow` — views, avg views, cadence,
- * engagement, followers, the video drill-down) are still COMPUTED server-side,
- * because the viewer's own row and their `viewerRank` come from the same ranked
- * pass, but only the VIEWER's row is ever serialized to a member
- * (`MemberViewResponse.viewerStats`). Peers arrive as {@link MemberRosterEntry}
- * — identity only, no metric field exists on the shape to leak. Leaders are
- * unaffected: their own dashboards/leaderboards are separate routes.
+ * PEER VISIBILITY (owner, 2026-08-08, TWO instructions — the full story lives
+ * on {@link MemberLeaderboardEntry}, read it before changing any of this): the
+ * member view first had its peer analytics removed, then was told it "shouldnt
+ * just be a member list it should be the leaderboard", because a creator on a
+ * brand campaign already sees exactly such a board. A member is now served a
+ * VIEWS-RANKED leaderboard of their community plus their OWN stats.
+ *
+ * The line the product actually holds is MONEY, not performance. Peers share
+ * rank / views / video count; NOBODY sees another creator's earnings. The rich
+ * remainder of `MemberLeaderboardRow` (avg views, cadence, engagement,
+ * followers, platforms, the video drill-down) is still COMPUTED server-side —
+ * the viewer's own row and `viewerRank` come from the same ranked pass — but
+ * only the VIEWER's row is serialized in full ({@link
+ * MemberViewResponse.viewerStats}); peers are projected to
+ * {@link MemberLeaderboardEntry}. Leaders are unaffected: their own
+ * dashboards/leaderboards are separate routes.
  *
  * Distinct from `lib/community/types.ts` (`CommunityMemberRow`) and the existing
  * `app/api/communities/*` member-facing path.
@@ -43,14 +49,15 @@ export interface MemberVideo {
  * One member's ranked row as computed SERVER-SIDE (views, cadence, engagement,
  * followers, video drill-down). NO money.
  *
- * NOT a peer-visible shape any more: the ranked pass runs for the whole
+ * STILL not the peer-visible shape: the ranked pass runs for the whole
  * community (it is what produces `viewerRank` and the community-wide totals),
- * but the ONLY row ever serialized to a member is their OWN
- * (`MemberViewResponse.viewerStats`). Peers reach the browser as
- * {@link MemberRosterEntry}. Adding a metric here therefore does NOT expose it
- * to peers — the roster is built from an explicit identity allowlist in
- * `app/api/community/[communityId]/members-view/route.ts`, and pinned by that
- * route's derived no-peer-metrics test.
+ * but the ONLY row serialized to a member IN FULL is their OWN
+ * (`MemberViewResponse.viewerStats`). Peers reach the browser as the narrower
+ * {@link MemberLeaderboardEntry}. Adding a metric HERE therefore does NOT
+ * expose it to peers — the peer entry is built from an explicit field allowlist
+ * in `app/api/community/[communityId]/members-view/route.ts`, and the route's
+ * DERIVED test bans every field on this row that the peer entry does not
+ * declare, so a new metric is withheld from peers automatically.
  */
 export interface MemberLeaderboardRow {
   /** 1-based rank by total views (desc). */
@@ -79,21 +86,78 @@ export interface MemberLeaderboardRow {
 }
 
 /**
- * A peer as a member sees them: IDENTITY ONLY. No views, no rank, no cadence,
- * no engagement, no followers, no videos — there is no metric field on this
- * shape to leak, which is the same "the type has nothing to fill" boundary the
- * money rule uses. The roster is name-sorted, NOT views-sorted, so even the
- * ORDER carries no performance signal.
+ * A peer as a member sees them: a RANKED LEADERBOARD ROW carrying reach, but
+ * NEVER money.
  *
- * Owner request (2026-08-08): "on student view can you remove them being able
- * to see the other members analytics?" — the members list itself was kept (the
- * ask was to remove the analytics, not the roster).
+ * ── TWO OWNER INSTRUCTIONS, IN ORDER (2026-08-08). Keep both; the second
+ *    supersedes only half of the first. ─────────────────────────────────────
+ *
+ * (1) EARLIER, same day: "on student view can you remove them being able to see
+ *     the other members analytics?" That is why this shape exists at all: the
+ *     route used to serialize every peer's full metrics row, and this replaced
+ *     it with an identity-only, NAME-sorted entry — no rank, no views, no
+ *     order that carried a performance signal.
+ *
+ * (2) LATER, same day, on the creator-facing community view: "on the brand and
+ *     communtiy side creator view into the community or brand there shouldnt
+ *     just be a member list it should be the leaderboard". Challenged on it, he
+ *     was specific: "are you sure? I swear if a creator hits through on a brand
+ *     campaign what do they see then?"
+ *
+ *     He was right, and the product agrees with him. A creator on a
+ *     BRAND-SPONSORED CAMPAIGN already sees a full peer leaderboard — rank,
+ *     views, video count, engagement, and a per-peer video drill-down — via
+ *     `components/campaigns/CampaignCreatorLeaderboard.tsx` and
+ *     `lib/campaigns/creator-leaderboard/types.ts` (`CampaignCreatorRow`).
+ *     Creator-to-creator PERFORMANCE visibility is therefore an established,
+ *     shipped property of this product, and (1) had over-corrected by
+ *     withholding it here specifically.
+ *
+ * ── SO WHAT IS THE ACTUAL PRIVACY LINE? MONEY. ──────────────────────────────
+ *
+ * `CampaignCreatorRow` states the real invariant: "NO money anywhere — the API
+ * never sends earnings for ANY creator and this view renders none." That is the
+ * boundary this product holds. Views/videos/rank are SHARED between creators;
+ * earnings are NOT, ever, for anybody but yourself. This shape therefore has no
+ * money field, the aggregation that fills it reads no money column, and
+ * `MemberViewResponse` as a whole is asserted money-free by a derived test.
+ *
+ * ── WHAT (1) STILL BUYS, AND WHY THIS IS NOT A WHOLESALE RESTORE ────────────
+ *
+ * The peer row was NOT reverted to `MemberLeaderboardRow`. It carries exactly
+ * the fields the shared leaderboard actually RENDERS, and not one byte more —
+ * because "shipped but hidden" is not privacy (the removal was done at the
+ * SERVER for exactly that reason). Deliberately still withheld from peers:
+ *
+ *   platforms · avgViews · engagementRate  no creator-facing community surface
+ *                                          renders them for a PEER
+ *   postsPerWeek (cadence) · followers     NOT exposed peer-to-peer even by the
+ *                                          brand campaign board — no precedent
+ *   videos[]                               the per-peer video drill-down. The
+ *                                          brand board HAS it, so it is
+ *                                          available as a follow-up, but the
+ *                                          ask was "it should be the
+ *                                          leaderboard", and every peer's
+ *                                          thumbnails is a large payload for a
+ *                                          surface with no expander.
+ *
+ * The viewer's OWN row keeps everything, as it always did — see
+ * {@link MemberViewResponse.viewerStats}.
  */
-export interface MemberRosterEntry {
+export interface MemberLeaderboardEntry {
+  /**
+   * 1-based rank by total views (desc), positional within the ranked pass.
+   * Restored by (2); the list is VIEWS-ordered again, not name-ordered.
+   */
+  rank: number;
   creatorId: string;
   name: string | null;
   image: string | null;
-  /** True for exactly one entry: the creator viewing the roster ("you"). */
+  /** Total cross-platform reach. The leaderboard's primary metric. */
+  totalViews: number;
+  /** De-duped video count (cross-posted videos count once via UnifiedVideo). */
+  videoCount: number;
+  /** True for exactly one entry: the creator viewing the leaderboard ("you"). */
   isViewer: boolean;
 }
 
@@ -121,14 +185,16 @@ export interface MemberViewResponse {
   /** The viewer's own rank (1-based), or null if they have no row. */
   viewerRank: number | null;
   /**
-   * The community roster the member may see: IDENTITY ONLY, name-sorted, with
-   * their own entry flagged. Replaced the peer LEADERBOARD (which carried every
-   * peer's views/avg views/cadence/engagement/followers + their videos) —
-   * withheld at the SERVER, so peer metrics never reach the browser at all
-   * rather than being hidden with CSS. Empty when the owner has also hidden
-   * community-wide analytics (see `communityAnalyticsHidden`).
+   * The community LEADERBOARD the member may see: VIEWS-ranked, with their own
+   * entry flagged, carrying reach but no money (see {@link MemberLeaderboardEntry}
+   * for the two owner instructions that produced this shape and the
+   * brand-campaign-board precedent it matches).
+   *
+   * Renamed from `roster` when it became a leaderboard again — the key names
+   * what it IS. Empty when the owner has hidden community-wide analytics (see
+   * `communityAnalyticsHidden`), exactly as before.
    */
-  roster: MemberRosterEntry[];
+  leaderboard: MemberLeaderboardEntry[];
   /**
    * The viewer's OWN metrics row (the same rich shape as before) — "other
    * members' analytics" was the ask, so a member keeps their own. Null when the
@@ -149,8 +215,8 @@ export interface MemberViewResponse {
   dashboard: MemberDashboardData | null;
   /**
    * True when the org owner set `showMemberCommunityAnalytics=false`: the
-   * community-WIDE analytics (hero totals, dashboard bands, the roster itself)
-   * are withheld server-side (`dashboard:null`, `roster:[]`, `viewerStats:null`,
+   * community-WIDE analytics (hero totals, dashboard bands, the leaderboard
+   * itself) are withheld server-side (`dashboard:null`, `leaderboard:[]`, `viewerStats:null`,
    * zeroed totals) — the client hides those surfaces but keeps the member's OWN
    * rank ("You're #N of M"). Absent/false → analytics shown (default). Optional
    * so cached/older payloads (which never carried it) read as "not hidden".

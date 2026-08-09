@@ -29,16 +29,17 @@
  * …and, most importantly, that unifying the LOOK did not unify the DATA:
  *
  *   4. PRIVACY. The student view is peer-analytics-free by SERVER contract
- *      (`MemberRosterEntry` is identity-only; a prior change withheld peer
- *      metrics at the route, not with CSS). A shared component that rendered a
- *      rank or a metric on a ROSTER row would be a privacy regression dressed
- *      as a parity win, so the roster is asserted to carry neither.
+ *      (peer metrics are withheld at the ROUTE, not with CSS). Section 3
+ *      below was INVERTED hours later by the owner's second instruction of the
+ *      same day and now guards the boundary the product ACTUALLY holds —
+ *      MONEY — plus the narrowness of the re-widening. Read its docblock: both
+ *      instructions are recorded, in order.
  *
  * MUTATION-PROOF (verified when written): re-inlining the emoji `RankBadge` in
  * the member view turns 2 and 3 RED; reverting the platforms line to
- * `row.platforms.join(" · ")` turns 1 RED; putting a `<RankBadge>` on a roster
- * row turns 4 RED; changing either view's chip alone turns the byte-identity
- * assertion RED.
+ * `row.platforms.join(" · ")` turns 1 RED; adding `totalEarnings` to the peer
+ * shape turns 3 RED; widening the server projection to send `followers` or
+ * `platforms` to peers turns 3 RED.
  */
 import { readFileSync, readdirSync, statSync } from "fs";
 import path from "path";
@@ -94,10 +95,34 @@ function sampleResponse(): MemberViewResponse {
     totalViews: 16000,
     viewerRank: 2,
     dashboard: null,
-    roster: [
-      { creatorId: "a", name: "Alice", image: null, isViewer: false },
-      { creatorId: "b", name: "Bob", image: null, isViewer: false },
-      { creatorId: VIEWER, name: "Me", image: null, isViewer: true },
+    leaderboard: [
+      {
+        rank: 1,
+        creatorId: "a",
+        name: "Alice",
+        image: null,
+        totalViews: 9000,
+        videoCount: 2,
+        isViewer: false,
+      },
+      {
+        rank: 2,
+        creatorId: VIEWER,
+        name: "Me",
+        image: null,
+        totalViews: 5000,
+        videoCount: 1,
+        isViewer: true,
+      },
+      {
+        rank: 3,
+        creatorId: "b",
+        name: "Bob",
+        image: null,
+        totalViews: 2000,
+        videoCount: 1,
+        isViewer: false,
+      },
     ],
     viewerStats: {
       rank: 2,
@@ -193,9 +218,18 @@ describe("community leaderboards · one rank chip, no emoji medals", () => {
     expect(container.textContent ?? "").not.toMatch(MEDAL_PATTERN);
   });
 
+  /** The viewer's OWN "Your stats" card chip — the one rank chip on the page
+   *  that is NOT a board row, so this stays precise as the board grows. */
+  function ownCardChip(): HTMLElement {
+    return screen
+      .getAllByTestId("lb-rank-badge")
+      .find((c) => !c.closest("[data-testid='lb-row']"))!;
+  }
+
   it("renders the shared numbered chip for the viewer's rank", async () => {
     await renderStudentView();
-    const chip = screen.getByTestId("lb-rank-badge");
+    const chip = ownCardChip();
+    expect(chip).toBeTruthy();
     expect(chip.textContent).toBe("2");
     expect(chip.getAttribute("aria-label")).toBe("Rank 2, silver medal");
   });
@@ -204,8 +238,11 @@ describe("community leaderboards · one rank chip, no emoji medals", () => {
     // The whole point: same rank ⇒ same markup, because it is the same
     // component. Compare the real rendered elements, not the source.
     const student = await renderStudentView();
-    const studentChip = within(student.container).getByTestId("lb-rank-badge");
-    const studentHtml = studentChip.outerHTML;
+    // Deliberately the "Your stats" CARD's chip, not a board row's: the board
+    // now literally renders RankedCreatorRows, so comparing a board row to a
+    // team row would compare a component to itself. This compares the OTHER
+    // call site — the one that used to be the emoji fork.
+    const studentHtml = ownCardChip().outerHTML;
     student.unmount();
 
     const team = render(
@@ -251,29 +288,125 @@ describe("community leaderboards · one rank chip, no emoji medals", () => {
 
 // ── 3. PRIVACY — the look was unified, the DATA was not ────────────────────
 
-describe("student leaderboard · unifying the look did NOT widen the payload", () => {
-  it("puts a rank chip on the viewer's OWN card and NOWHERE else", async () => {
+/**
+ * INVERTED (owner's SECOND instruction of 2026-08-08, hours after the first):
+ * "on the brand and communtiy side creator view into the community or brand
+ * there shouldnt just be a member list it should be the leaderboard" — and,
+ * pressed on it, "are you sure? I swear if a creator hits through on a brand
+ * campaign what do they see then?"
+ *
+ * He was right. `components/campaigns/CampaignCreatorLeaderboard.tsx` already
+ * shows a creator their peers' rank, views, video count, engagement and even a
+ * per-peer video drill-down on any brand-sponsored campaign. Creator-to-creator
+ * PERFORMANCE visibility is a shipped property of this product, so the two
+ * tests here that banned it outright were guarding a boundary the product does
+ * not actually hold.
+ *
+ * They are INVERTED, not deleted, and they now guard the boundary it DOES hold:
+ *
+ *   MONEY. Never, for anybody but yourself. That is the invariant the campaign
+ *   board states outright, and the one this file now enforces.
+ *
+ * Plus the narrowness of the re-widening: peers got rank + the two headline
+ * metrics because those are what the board RENDERS, and nothing else — the
+ * withheld fields are still withheld at the SERVER, which is what made the
+ * first fix a real fix rather than a CSS trick.
+ */
+describe("student leaderboard · the re-widening is narrow, and MONEY never crosses", () => {
+  it("ranks EVERY row now — the board is the point again", async () => {
     await renderStudentView();
-    // Exactly one chip on the whole page: the viewer's own. A shared component
-    // that decorated peers with ranks would light this up immediately.
-    expect(screen.getAllByTestId("lb-rank-badge")).toHaveLength(1);
+    // 3 peers on the board + the viewer's own stats card = 4 chips. This used
+    // to assert exactly ONE (the viewer's), which was the pre-reversal rule.
+    const chips = screen.getAllByTestId("lb-rank-badge");
+    expect(chips).toHaveLength(4);
+    // The board renders the SERVER's ranking, in order.
+    expect(
+      screen.getAllByTestId("lb-row").map((r) => r.getAttribute("data-rank")),
+    ).toEqual(["1", "2", "3"]);
   });
 
-  it("leaves every ROSTER row identity-only — no rank, no metric, no platform", async () => {
+  it("highlights the viewer's OWN row on the board exactly once", async () => {
     await renderStudentView();
-    const rows = screen.getAllByTestId("roster-row");
-    expect(rows).toHaveLength(3);
-    for (const row of rows) {
-      expect(within(row).queryByTestId("lb-rank-badge")).toBeNull();
-      // No digits at all: a rank, a view count, a follower count and a
-      // percentage are all digits, and a peer row may carry none of them.
-      expect(row.textContent ?? "").not.toMatch(/\d/);
-      for (const label of Object.values(PLATFORM_LABELS)) {
-        expect(row.textContent ?? "").not.toContain(label);
-      }
+    const viewerRows = screen
+      .getAllByTestId("lb-row")
+      .filter((r) => r.getAttribute("data-viewer") === "true");
+    expect(viewerRows).toHaveLength(1);
+    expect(within(viewerRows[0]).getByText("Me")).toBeTruthy();
+    // …and exactly one "You" tag on the page (the board's). The viewer's own
+    // stats card deliberately has none — it is titled "Your stats".
+    expect(screen.getAllByTestId("lb-you-tag")).toHaveLength(1);
+  });
+
+  it("gives a PEER their headline metrics and NOTHING deeper", async () => {
+    const { container } = await renderStudentView();
+    const alice = screen
+      .getAllByTestId("lb-row")
+      .find((r) => within(r).queryByText("Alice"))!;
+    // Shared with peers (the campaign board shares these and more):
+    expect(within(alice).getByText("9.0K")).toBeTruthy();
+    expect(within(alice).getByText(/2 videos/)).toBeTruthy();
+    // Still WITHHELD at the server — absent from the DOM, not hidden in it.
+    // These are the numbers the fixture does NOT carry for peers; if the
+    // projection ever widened to send them, they would show up here.
+    for (const withheld of ["/wk", "followers", "Cadence"]) {
+      expect(
+        within(alice).queryByText(new RegExp(withheld, "i")),
+      ).toBeNull();
     }
-    // The one thing a peer row DOES carry is identity.
-    expect(screen.getByText("Alice")).toBeTruthy();
+    // A peer row is not expandable: no per-peer video drill-down came back.
+    expect(alice.querySelector("[aria-expanded]")).toBeNull();
+    expect(within(alice).queryByRole("button")).toBeNull();
+    // …and no PLATFORM reaches a peer row either — `platforms` is one of the
+    // fields the server projection still refuses to send.
+    for (const label of Object.values(PLATFORM_LABELS)) {
+      expect(alice.textContent ?? "").not.toContain(label);
+    }
+    expect(container).toBeTruthy();
+  });
+
+  it("renders NO money anywhere — the line the product actually holds", async () => {
+    const { container } = await renderStudentView();
+    const text = (container.textContent ?? "").toLowerCase();
+    for (const banned of [
+      "earning",
+      "earnings",
+      "payout",
+      "payment",
+      "revenue",
+      "$",
+      "bonus",
+      "balance",
+      "paid",
+    ]) {
+      expect(text.includes(banned), `money term "${banned}" leaked`).toBe(false);
+    }
+  });
+
+  it("PINS the money boundary in the TYPE: no peer shape may carry earnings", () => {
+    // Derived from the source, so a money field added to either creator-facing
+    // shape fails here even if no test fixture ever populates it. The shared
+    // row component HAS an optional `totalEarnings`; the member payload types
+    // must never gain one for it to read.
+    const types = readFileSync(
+      path.join(REPO_ROOT, "lib/community/member-view/types.ts"),
+      "utf8",
+    );
+    const src = stripComments(types);
+    for (const money of [
+      "totalEarnings",
+      "earnings",
+      "payout",
+      "amountCents",
+      "paymentPerVideo",
+      "manualEarningsOverride",
+    ]) {
+      expect(
+        new RegExp(`\\b${money}\\b`).test(src),
+        `member-view types gained a money field: ${money}`,
+      ).toBe(false);
+    }
+    // The guard can fail: the file really was read and really has content.
+    expect(src).toContain("MemberLeaderboardEntry");
   });
 });
 

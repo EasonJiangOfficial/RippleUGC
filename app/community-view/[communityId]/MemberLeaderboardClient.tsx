@@ -4,8 +4,8 @@
  * CREATOR-FACING community view (client).
  *
  * Renders, for a member: their OWN rank + stats card, the community-WIDE
- * money-free dashboard (hero KPIs · trends · platform mix), and a NAMES-ONLY
- * roster of the community.
+ * money-free dashboard (hero KPIs · trends · platform mix), and the community
+ * LEADERBOARD.
  *
  * ONE LOOK ACROSS BOTH SIDES (owner, 2026-08-08, on a screenshot: "why does
  * the student view of the community dashboard leaderboard thing look different
@@ -15,15 +15,30 @@
  * the SHARED community label map rather than being printed as the raw Prisma
  * enum ("INSTAGRAM · TIKTOK · YOUTUBE" on a customer's screen).
  *
- * NO PEER ANALYTICS (owner, 2026-08-08: "on student view can you remove them
- * being able to see the other members analytics?"). This used to be a ranked
- * peer leaderboard where tapping any member expanded their video grid and a
- * metric breakdown (avg views, cadence, engagement rate, followers, platforms).
- * That data is now withheld by the SERVER — the payload's `roster` entries
- * carry identity fields only — so this component has nothing to hide and
- * nothing to expand: a client-side hide would not have been privacy, the bytes
- * would still have been in the response. The member's own numbers survive on
+ * PEER VISIBILITY — TWO OWNER INSTRUCTIONS, both 2026-08-08. The full reasoning
+ * is on `MemberLeaderboardEntry` in lib/community/member-view/types.ts.
+ *
+ *  (1) "on student view can you remove them being able to see the other members
+ *      analytics?" — the expandable peer rows (video grid + avg views, cadence,
+ *      engagement, followers, platforms) went away, withheld at the SERVER.
+ *  (2) "on the brand and communtiy side creator view into the community or
+ *      brand there shouldnt just be a member list it should be the
+ *      leaderboard", because a creator on a brand campaign ALREADY sees a full
+ *      peer board (components/campaigns/CampaignCreatorLeaderboard.tsx). So the
+ *      ranking and its two headline metrics came back.
+ *
+ * The line that held through BOTH is MONEY: no earnings for any peer, ever, and
+ * the payload has no field to carry them. Performance is shared; money is not.
+ * What is still withheld from peers — cadence, followers, platforms, avg views,
+ * engagement and the per-peer video drill-down — is withheld at the SERVER, not
+ * hidden here, because a client-side hide was never privacy: the bytes would
+ * still be in the response. The member's own full numbers survive on
  * `viewerStats`.
+ *
+ * The board renders through the SHARED `RankedCreatorRows`, the same component
+ * the leader dashboards use, so this view and the team view cannot diverge
+ * again. That is the fork the parity guard existed to close, closed at the
+ * component level rather than just the rank chip.
  *
  * NO money anywhere — the API never sends earnings and this view never renders
  * any. Data is fetched from the member-guarded
@@ -40,6 +55,11 @@ import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
 // render. This view used to keep a private fork that painted emoji medals; see
 // the docblock on RankBadge for why one concept now has one implementation.
 import { RankBadge } from "@/components/leaderboard/shared";
+// The SHARED ranked-row list — the SAME component the brand/community LEADER
+// dashboards render. The creator-facing board is no longer a fork of it: the
+// owner asked why the student view looked different from the team view, and
+// "because it is a different component" stopped being an acceptable answer.
+import { RankedCreatorRows } from "@/components/leaderboard/RankedCreatorRows";
 // The community platform label map (the one app/community/dashboard/charts/*
 // already uses, now in its pure module so importing it does not drag the lazy
 // recharts bundle into the initial paint).
@@ -57,7 +77,6 @@ import {
 } from "lucide-react";
 import type {
   MemberLeaderboardRow,
-  MemberRosterEntry,
   MemberVideo,
   MemberViewResponse,
 } from "@/lib/community/member-view/types";
@@ -228,10 +247,12 @@ function VideoCard({ video }: { video: MemberVideo }) {
  * The viewer's OWN stats — the one member row that still carries metrics.
  *
  * PEER-ANALYTICS PRIVACY (owner, 2026-08-08): this replaced the expandable
- * PEER leaderboard rows. Peers now arrive as identity-only roster entries
- * (`MemberRosterEntry`) with no metric fields at all, so there is nothing about
- * another member to expand into. This card is fed by `viewerStats`, which the
- * server fills from the viewer's own row only.
+ * PEER leaderboard rows. Peers arrive as the narrow `MemberLeaderboardEntry`
+ * (rank · identity · totalViews · videoCount), so there is nothing about
+ * another member to expand into — cadence, followers, platforms, avg views,
+ * engagement and their videos are all withheld at the SERVER. This card is fed
+ * by `viewerStats`, which the server fills from the viewer's OWN row only, and
+ * it is the only place those deeper numbers ever render.
  */
 function ViewerStatsCard({ row }: { row: MemberLeaderboardRow }) {
   // De-duped because two raw values can share one label (and a payload may
@@ -317,34 +338,6 @@ function ViewerStatsCard({ row }: { row: MemberLeaderboardRow }) {
   );
 }
 
-/**
- * One roster entry: avatar + name (+ the "You" badge on the viewer's own).
- * Deliberately NOT a button — there is nothing to drill into, because the
- * payload carries no peer metrics to show.
- */
-function RosterRow({ entry }: { entry: MemberRosterEntry }) {
-  return (
-    <div
-      data-testid="roster-row"
-      className={`flex items-center gap-3 rounded-xl px-4 py-3 ${
-        entry.isViewer ? "bg-[var(--primary)]/5" : ""
-      }`}
-    >
-      <Avatar name={entry.name} image={entry.image} size={10} />
-      <div className="flex-1 min-w-0 flex items-center gap-2">
-        <p className="text-sm font-semibold text-themed truncate">
-          {entry.name ?? "Creator"}
-        </p>
-        {entry.isViewer && (
-          <span className="rounded-full bg-[var(--primary)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
-            You
-          </span>
-        )}
-      </div>
-    </div>
-  );
-}
-
 export function MemberLeaderboardClient({
   communityId,
 }: {
@@ -427,11 +420,18 @@ export function MemberLeaderboardClient({
     [window, fetchData],
   );
 
-  // Identity-only roster (`?? []` also tolerates a cached/older payload that
-  // still carried the removed `leaderboard` key — it renders as an empty
-  // roster, never as peer metrics).
-  const roster = useMemo(() => data?.roster ?? [], [data]);
+  // The views-ranked peer leaderboard, exactly as the server ordered it. `?? []`
+  // tolerates a payload without the key (an older/cached response that still
+  // carried the interim `roster` shape renders as an empty board rather than
+  // throwing — it is never read as peer metrics).
+  const leaderboard = useMemo(() => data?.leaderboard ?? [], [data]);
   const viewerStats = data?.viewerStats ?? null;
+  // Who to highlight as "You". Comes from the server's own `isViewer` flag
+  // (exactly one entry carries it) — never from a client-side identity guess.
+  const viewerCreatorId = useMemo(
+    () => leaderboard.find((e) => e.isViewer)?.creatorId ?? null,
+    [leaderboard],
+  );
 
   if (isLoading && !data) {
     return (
@@ -466,7 +466,8 @@ export function MemberLeaderboardClient({
   // Owner hid community-WIDE analytics (server withholds hero totals, dashboard
   // bands, and the peer leaderboard). Drop those surfaces; keep the member's OWN
   // rank ("You're #N of M"). Server-enforced — this is the matching UI, not the
-  // security boundary.
+  // security boundary: the server sends leaderboard:[] then, so no peer name,
+  // rank or view count exists in the payload to reveal.
   const analyticsHidden = data.communityAnalyticsHidden === true;
 
   // 1–2 letter initials for the generated monogram shown when the community
@@ -608,24 +609,30 @@ export function MemberLeaderboardClient({
           viewerStats:null and only the "#N of M" line above survives. */}
       {!analyticsHidden && viewerStats && <ViewerStatsCard row={viewerStats} />}
 
-      {/* Members — a NAMES-ONLY roster. The peer leaderboard (every peer's
-          views / avg views / cadence / engagement / followers / videos) was
-          removed at the SERVER (owner, 2026-08-08: "remove them being able to
-          see the other members analytics"), so this list has no metrics to
-          render: the payload simply doesn't contain any. Still hidden entirely
-          when the owner withheld community analytics (the server also sends
-          roster:[] then), matching the previous behavior of that flag. */}
+      {/* LEADERBOARD — views-ranked, the viewer's own row highlighted.
+          Owner, 2026-08-08: "on the brand and communtiy side creator view into
+          the community or brand there shouldnt just be a member list it should
+          be the leaderboard", after pointing out that a creator on a brand
+          campaign already sees exactly such a board. It renders through the
+          SHARED `RankedCreatorRows` — the same component the leader dashboards
+          use — so the creator-facing board and the team board cannot drift
+          apart again. Money-free: the payload has no earnings field for anyone,
+          so the shared component's optional earnings line never appears.
+          Still hidden entirely when the owner withheld community analytics. The
+          server sends leaderboard:[] then, so there is nothing in the payload to
+          reveal; this condition only stops the "No members yet" empty state from
+          claiming the community is empty when it isn't. */}
       {!analyticsHidden && (
       <GlassCard className="p-0 overflow-hidden">
         <div className="px-5 py-4 border-b border-themed flex items-center gap-2">
-          <Users className="w-4 h-4 text-blue-500" />
-          <h2 className="text-sm font-semibold text-themed">Members</h2>
+          <Trophy className="w-4 h-4 text-blue-500" />
+          <h2 className="text-sm font-semibold text-themed">Leaderboard</h2>
           <span className="ml-auto text-xs text-themed-dim tabular-nums">
-            {roster.length}
+            {leaderboard.length}
           </span>
         </div>
 
-        {roster.length === 0 ? (
+        {leaderboard.length === 0 ? (
           <div className="p-12 text-center">
             <Users className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
             <p className="text-themed-muted">
@@ -633,10 +640,17 @@ export function MemberLeaderboardClient({
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-themed p-2 space-y-1">
-            {roster.map((entry) => (
-              <RosterRow key={entry.creatorId} entry={entry} />
-            ))}
+          <div className="p-2">
+            {/* Already views-ranked by the server — `RankedCreatorRows` takes
+                its entries pre-sorted and derives rank positionally, so the
+                order here IS the server's ranking. No onSelect: a member has no
+                peer detail page to open (that is a leader surface), and no
+                onViewAs: impersonation is leader-only. */}
+            <RankedCreatorRows
+              entries={leaderboard}
+              metric="views"
+              viewerCreatorId={viewerCreatorId ?? undefined}
+            />
           </div>
         )}
       </GlassCard>
