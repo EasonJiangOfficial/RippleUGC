@@ -29,12 +29,57 @@ describe("persist + read round-trip", () => {
       step: 5,
       edits: { name: "My Campaign", dailyVideos: 3, notes: "hi" },
       connectedPlatforms: ["instagram", "tiktok"],
+      selectedAccountIds: ["acct-1", "acct-2"],
     };
     persistWizardConnectState(MASTER, state);
 
     // Simulate the page unloading + remounting: only sessionStorage survives.
     const restored = readWizardConnectState(MASTER);
     expect(restored).toEqual(state);
+  });
+
+  // The accounts the joiner TICKED on step 5 are the finish-commit's primary
+  // attach instruction (`connectedAccountIds`). Losing them across a same-tab
+  // OAuth round-trip would silently discard the creator's choice and fall the
+  // server back to its platform heuristic — the exact guess that made step 5
+  // attach an account the creator never picked.
+  it("round-trips the picked account ids, de-duplicated and case-PRESERVING (ids are opaque)", () => {
+    persistWizardConnectState(MASTER, {
+      step: 5,
+      edits: {},
+      connectedPlatforms: [],
+      selectedAccountIds: ["Acct-A", "acct-b", "Acct-A"],
+    });
+    expect(readWizardConnectState(MASTER)?.selectedAccountIds).toEqual([
+      "Acct-A",
+      "acct-b",
+    ]);
+  });
+
+  it("a snapshot written BEFORE account picking existed restores with an empty selection (never throws)", () => {
+    window.sessionStorage.setItem(
+      `ripple-join-wizard-connect:${MASTER}`,
+      JSON.stringify({ step: 5, edits: { name: "x" }, connectedPlatforms: ["tiktok"] }),
+    );
+    const restored = readWizardConnectState(MASTER);
+    expect(restored?.selectedAccountIds).toEqual([]);
+    expect(restored?.connectedPlatforms).toEqual(["tiktok"]);
+  });
+
+  it("filters non-string account-id entries", () => {
+    window.sessionStorage.setItem(
+      `ripple-join-wizard-connect:${MASTER}`,
+      JSON.stringify({
+        step: 5,
+        edits: {},
+        connectedPlatforms: [],
+        selectedAccountIds: ["acct-1", 42, null, "acct-2"],
+      }),
+    );
+    expect(readWizardConnectState(MASTER)?.selectedAccountIds).toEqual([
+      "acct-1",
+      "acct-2",
+    ]);
   });
 
   it("de-duplicates and lowercases connected platforms", () => {
@@ -118,6 +163,7 @@ describe("malformed / hostile stored values", () => {
       step: 5,
       edits: {},
       connectedPlatforms: [],
+      selectedAccountIds: [],
     });
   });
 

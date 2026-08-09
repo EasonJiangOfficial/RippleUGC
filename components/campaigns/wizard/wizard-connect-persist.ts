@@ -34,11 +34,28 @@ export interface WizardConnectState {
   readonly edits: Record<string, unknown>;
   /**
    * Canonical lowercase platform keys the joiner has connected so far this
-   * wizard. Drives the finish-time auto-attach. NEVER account ids — the server
-   * re-derives the actual accounts by (sessionUser, platform), so a tampered
-   * value can at worst adopt one of the CALLER'S OWN orphaned accounts.
+   * wizard. The FALLBACK finish-attach hint — the server re-derives the actual
+   * accounts by (sessionUser, platform), so a tampered value can at worst adopt
+   * one of the CALLER'S OWN orphaned accounts.
    */
   readonly connectedPlatforms: readonly string[];
+  /**
+   * ConnectedAccount ids the joiner EXPLICITLY ticked on step 5 — "post this
+   * campaign from these accounts of mine". The PRIMARY finish-attach
+   * instruction (the platform hint above is only consulted for a platform no id
+   * covered). Persisted so a same-tab OAuth round-trip does not silently throw
+   * the creator's choice away.
+   *
+   * Storing ids here is safe for the same reason the platform hint is: the
+   * server re-fetches every id under a `userId: creatorId` fence and still runs
+   * the never-steal check, so a tampered value can at worst name one of the
+   * CALLER'S OWN accounts and can never move one off another campaign.
+   *
+   * OPTIONAL on the WRITE side so a caller with no picks need not say so, and
+   * so a snapshot persisted before this field existed still type-checks; the
+   * READ side (`coerce`) always resolves it to an array.
+   */
+  readonly selectedAccountIds?: readonly string[];
 }
 
 const KEY_PREFIX = "ripple-join-wizard-connect:";
@@ -63,7 +80,18 @@ function coerce(raw: unknown): WizardConnectState | null {
   const connectedPlatforms = Array.isArray(obj.connectedPlatforms)
     ? obj.connectedPlatforms.filter((p): p is string => typeof p === "string")
     : [];
-  return { step: Math.round(obj.step), edits, connectedPlatforms };
+  // Absent on a snapshot written before step 5 gained explicit account picking
+  // — an older snapshot must restore cleanly with an empty selection, never
+  // crash the wizard on resume.
+  const selectedAccountIds = Array.isArray(obj.selectedAccountIds)
+    ? obj.selectedAccountIds.filter((id): id is string => typeof id === "string")
+    : [];
+  return {
+    step: Math.round(obj.step),
+    edits,
+    connectedPlatforms,
+    selectedAccountIds,
+  };
 }
 
 /** Read the persisted wizard state for a master, or null when absent/invalid. */
@@ -91,12 +119,18 @@ export function persistWizardConnectState(
     const connectedPlatforms = Array.from(
       new Set(state.connectedPlatforms.map((p) => p.toLowerCase())),
     );
+    // Account ids are opaque — de-duplicated but NEVER case-folded (unlike the
+    // platform keys, which are a closed lowercase set).
+    const selectedAccountIds = Array.from(
+      new Set((state.selectedAccountIds ?? []).filter((id) => id !== "")),
+    );
     window.sessionStorage.setItem(
       keyFor(masterId),
       JSON.stringify({
         step: Math.round(state.step),
         edits: state.edits,
         connectedPlatforms,
+        selectedAccountIds,
       }),
     );
   } catch {

@@ -365,13 +365,16 @@ describe("PayStructureForm — readOnly covers the new lanes", () => {
 // ─── Per-lane locking for the join flow (finding M3) ───────────────────────
 
 describe("PayStructureForm — lockedLanes freezes ONE lane, not the form", () => {
-  // The join wizard's finish-commit schema (finishSchema / JoinEdits in
-  // components/campaigns/wizard/join-wizard-core.ts) accepts base pay, view
-  // bonuses and CPM — but NOT viewAggregationMode / viewFreezeDays /
-  // retainerEnabled / retainerAmount. Rendering those as editable there let a
-  // joiner change them and had the change silently dropped by zod's unknown-key
-  // strip. Locking is the honest affordance: show the master's real values,
-  // frozen, and never send them.
+  // The join wizard passes these lanes ONLY for a BRAND-SPONSORED master, where
+  // the brand committed to the numbers and finish-join copies them onto the
+  // replica verbatim (its brand strip drops every edit except `notes`). The
+  // prop used to be passed unconditionally because finishSchema / JoinEdits did
+  // not declare the keys — a schema limitation shown to an OPEN campaign's
+  // joiner as "Set by the campaign" with no brand anywhere (owner report
+  // 2026-08). The commit accepts all six now, so a NOT-sponsored master passes
+  // NOTHING here; see app/campaigns/join/__tests__/JoinCampaignWizard.flow.test.tsx.
+  // This suite pins the FORM's contract, which is unchanged: a locked lane shows
+  // its real value, frozen, and is never submitted.
   const LOCKED = ["counting", "retainer"] as const;
   const CONFIGURED: Partial<PayStructureValues> = {
     viewAggregationMode: "COMBINED",

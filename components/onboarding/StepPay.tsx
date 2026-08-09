@@ -51,11 +51,12 @@ export interface StepPayProps {
   readonly readOnly?: boolean;
   /**
    * Individual pay lanes to freeze while the rest of the step stays editable.
-   * Used by the JOIN wizard, whose finish-commit schema accepts base pay /
-   * bonuses / CPM but NOT the Stack 2 lanes — showing those editable would let
-   * a joiner make edits the server silently discards. Locked lanes render
-   * disabled with a "Set by the campaign" note and are omitted from the
-   * submitted body.
+   * Used by the JOIN wizard for a BRAND-SPONSORED master, whose counting rules,
+   * retainer and one-time flat rate the brand owns and finish-join copies
+   * verbatim. Locked lanes render disabled with a "Set by the campaign" note
+   * and are omitted from the submitted body. A NOT-sponsored (open / community)
+   * master passes NOTHING here — its finish-commit accepts those fields, and
+   * there is no brand to have set them.
    */
   readonly lockedLanes?: PayStructureFormProps["lockedLanes"];
 }

@@ -159,7 +159,17 @@ const FINISH_OK = (id: string): Resp => ({
  * .../join → finish. Records every call so the test can assert what (if
  * anything) was written and when.
  */
-function installFetch(preview: Resp, finish: Resp) {
+function installFetch(
+  preview: Resp,
+  finish: Resp,
+  /**
+   * What GET /api/accounts returns for step 5. Defaults to `{}` (the historic
+   * stub — parseAccounts treats a non-array as "no accounts"). Pass rows to
+   * exercise the account PICKER: /api/accounts is the creator's ENTIRE account
+   * list, so each row carries the campaign it is already bound to.
+   */
+  accounts?: unknown,
+) {
   calls = [];
   vi.stubGlobal(
     "fetch",
@@ -172,6 +182,13 @@ function installFetch(preview: Resp, finish: Resp) {
       if (url.includes("/join") && method === "POST") return mk(finish);
       if (method === "GET" && url.includes("/api/campaigns/joinable/")) {
         return mk(preview);
+      }
+      if (
+        method === "GET" &&
+        url.startsWith("/api/accounts") &&
+        accounts !== undefined
+      ) {
+        return { ok: true, status: 200, json: async () => accounts } as Response;
       }
       return mk({ ok: true, status: 200, body: {} });
     }) as unknown as typeof fetch,
@@ -345,11 +362,12 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at f
     );
     const posts = joinPostCalls();
     expect(posts).toHaveLength(1);
-    // Brand replica with zero inline connects → ONLY notes + the (empty)
-    // connected-platforms hint. No brand-controlled field leaks.
+    // Brand replica with zero inline connects and zero picked accounts → ONLY
+    // notes plus the two (empty) attach hints. No brand-controlled field leaks.
     expect(posts[0].body).toEqual({
       notes: "remember to post mornings",
       connectedPlatforms: [],
+      connectedAccountIds: [],
     });
   });
 
@@ -383,7 +401,11 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at f
     const posts = joinPostCalls();
     expect(posts).toHaveLength(1);
     expect("name" in (posts[0].body ?? {})).toBe(false);
-    expect(posts[0].body).toEqual({ notes: "note", connectedPlatforms: [] });
+    expect(posts[0].body).toEqual({
+      notes: "note",
+      connectedPlatforms: [],
+      connectedAccountIds: [],
+    });
   });
 });
 
@@ -470,27 +492,41 @@ describe("JoinCampaignWizard · CASE B standalone replica (all editable, commit 
   });
 });
 
-describe("JoinCampaignWizard · Stack 2 lanes are shown-but-frozen on step 4 (M3)", () => {
-  // Step 4 renders the SAME shared PayStructureForm as the campaign detail and
-  // finances pages, which means it renders the retainer and view-counting lanes
-  // too. The finish-commit schema (finishSchema / JoinEdits in
-  // components/campaigns/wizard/join-wizard-core.ts) does NOT accept them, so
-  // an editable control there is a lie twice over: it shows a default instead
-  // of the master's real value, and any edit is silently dropped by zod's
-  // unknown-key strip. Fixed on both halves — the preview now sends the real
-  // values (see the joinable route's preview suite) and the lanes are locked.
-  const stack2Preview = (): Resp => ({
+describe("JoinCampaignWizard · step-4 pay lanes are locked ONLY when a brand really set them", () => {
+  // INVERTED GUARD (owner report 2026-08: "there are two options that are
+  // locked and only set by campaign, which doesn't even make sense because
+  // these are open campaigns. There are no brands controlling them").
+  //
+  // This block used to assert the counting / retainer / flat-rate lanes were
+  // frozen on EVERY join, standalone included, because finishSchema + JoinEdits
+  // did not declare those keys and an editable control would have dropped the
+  // joiner's money input in zod's unknown-key strip. That was a SCHEMA
+  // limitation wearing a "Set by the campaign" chip. The commit now accepts all
+  // six fields for a NOT-sponsored master, so the assertion is inverted: open /
+  // community masters are EDITABLE and their values REACH the commit, while a
+  // brand-SPONSORED master stays frozen and reaches the commit with nothing.
+  const stack2Body = {
+    viewAggregationMode: "COMBINED",
+    viewFreezeDays: 30,
+    retainerEnabled: true,
+    retainerAmount: 250,
+    flatRateEnabled: true,
+    flatRateAmount: 400,
+  };
+  /** CASE B — standalone (brandId null): nobody set these numbers. */
+  const openStack2Preview = (): Resp => ({
     ok: true,
     status: 200,
-    body: {
-      ...standalonePreview().body,
-      viewAggregationMode: "COMBINED",
-      viewFreezeDays: 30,
-      retainerEnabled: true,
-      retainerAmount: 250,
-    },
+    body: { ...standalonePreview().body, ...stack2Body },
+  });
+  /** CASE A — brand-sponsored (brandId set, no flag → fails closed to locked). */
+  const brandStack2Preview = (): Resp => ({
+    ok: true,
+    status: 200,
+    body: { ...brandPreview().body, ...stack2Body },
   });
 
+  /** CASE B starts on step 1 (name & color). */
   async function walkToPay(user: ReturnType<typeof userEvent.setup>) {
     await screen.findByRole("heading", { name: /name & color/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
@@ -501,17 +537,37 @@ describe("JoinCampaignWizard · Stack 2 lanes are shown-but-frozen on step 4 (M3
     await screen.findByRole("heading", { name: /pay structure/i });
   }
 
-  it("shows the master's REAL counting + retainer values, frozen, on an otherwise editable step", async () => {
+  /** CASE A skips step 1 — the wizard opens straight onto hashtags. */
+  async function walkToPayBrand(user: ReturnType<typeof userEvent.setup>) {
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /daily video limit/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /pay structure/i });
+  }
+
+  async function finishFromPay(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /connect accounts/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /review & finish/i });
+    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+  }
+
+  it("OPEN master: the three lanes are EDITABLE, prefilled with the master's real values, and carry NO 'Set by the campaign' chip", async () => {
     setMaster("master-b");
-    installFetch(stack2Preview(), FINISH_OK("replica-2"));
+    installFetch(openStack2Preview(), FINISH_OK("replica-2"));
     const user = userEvent.setup();
     render(<JoinCampaignWizardPage />);
     await walkToPay(user);
 
-    // The master's real configuration, not the component's defaults.
+    // Still seeded from the master (the preview sends the real numbers) …
     expect(
       (screen.getByLabelText("Retainer amount") as HTMLInputElement).value,
     ).toBe("250");
+    expect(
+      (screen.getByLabelText("Flat rate amount") as HTMLInputElement).value,
+    ).toBe("400");
     expect((screen.getByLabelText("View freeze days") as HTMLInputElement).value).toBe(
       "30",
     );
@@ -519,49 +575,80 @@ describe("JoinCampaignWizard · Stack 2 lanes are shown-but-frozen on step 4 (M3
       screen.getByRole("button", { name: "Combine platforms" }),
     ).toHaveAttribute("aria-pressed", "true");
 
-    // …frozen, and labelled as such.
-    expect(screen.getByRole("button", { name: "Retainer" })).toBeDisabled();
-    expect(screen.getByLabelText("Retainer amount")).toBeDisabled();
-    expect(screen.getByLabelText("View freeze days")).toBeDisabled();
-    // The one-time flat rate is the THIRD brand-controlled lane frozen here
-    // (counting + retainer + flat rate). A joiner who could edit it would be
-    // resizing a payment that can only ever be made once.
-    expect(screen.getByRole("button", { name: "Flat rate" })).toBeDisabled();
-    expect(screen.getAllByText("Set by the campaign")).toHaveLength(3);
-
-    // …while the lanes the joiner really owns stay editable.
-    expect(screen.getByLabelText(/base pay per video/i)).not.toBeDisabled();
+    // … but NOT frozen, and not attributed to a brand that does not exist.
+    expect(screen.getByRole("button", { name: "Retainer" })).not.toBeDisabled();
+    expect(screen.getByLabelText("Retainer amount")).not.toBeDisabled();
+    expect(screen.getByLabelText("View freeze days")).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "Flat rate" })).not.toBeDisabled();
+    expect(screen.getByLabelText("Flat rate amount")).not.toBeDisabled();
+    expect(screen.queryByText("Set by the campaign")).not.toBeInTheDocument();
   });
 
-  it("the finish POST carries NONE of the four fields the commit schema would drop", async () => {
+  it("OPEN master: the joiner's own flat rate + counting edits REACH the finish POST", async () => {
     setMaster("master-b");
-    installFetch(stack2Preview(), FINISH_OK("replica-2"));
+    installFetch(openStack2Preview(), FINISH_OK("replica-2"));
     const user = userEvent.setup();
     render(<JoinCampaignWizardPage />);
     await walkToPay(user);
 
-    const basePay = screen.getByLabelText(/base pay per video/i) as HTMLInputElement;
-    await user.clear(basePay);
-    await user.type(basePay, "20");
-    await user.click(screen.getByRole("button", { name: /continue/i }));
-    await screen.findByRole("heading", { name: /connect accounts/i });
-    await user.click(screen.getByRole("button", { name: /continue/i }));
-    await screen.findByRole("heading", { name: /review & finish/i });
-    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    const flat = screen.getByLabelText("Flat rate amount") as HTMLInputElement;
+    await user.clear(flat);
+    await user.type(flat, "500");
+    const freeze = screen.getByLabelText("View freeze days") as HTMLInputElement;
+    await user.clear(freeze);
+    await user.type(freeze, "21");
+    await finishFromPay(user);
 
     await waitFor(() => expect(joinPostCalls()).toHaveLength(1));
     const sent = joinPostCalls()[0].body ?? {};
-    expect(sent.paymentPerVideo).toBe(20); // the edit the joiner DOES own
+    expect(sent.flatRateEnabled).toBe(true);
+    expect(sent.flatRateAmount).toBe(500);
+    expect(sent.viewFreezeDays).toBe(21);
+    expect(sent.viewAggregationMode).toBe("COMBINED");
+    expect(sent.retainerEnabled).toBe(true);
+    expect(sent.retainerAmount).toBe(250);
+  });
+
+  it("BRAND-SPONSORED master: the three lanes are STILL frozen and labelled 'Set by the campaign'", async () => {
+    setMaster("master-a");
+    installFetch(brandStack2Preview(), FINISH_OK("replica-1"));
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+    await walkToPayBrand(user);
+
+    expect(screen.getByRole("button", { name: "Retainer" })).toBeDisabled();
+    expect(screen.getByLabelText("Retainer amount")).toBeDisabled();
+    expect(screen.getByLabelText("View freeze days")).toBeDisabled();
+    // The one-time flat rate is the lane that matters most here: it is a
+    // payment that can only ever be made once, and the brand committed to it.
+    expect(screen.getByRole("button", { name: "Flat rate" })).toBeDisabled();
+    expect(screen.getByLabelText("Flat rate amount")).toBeDisabled();
+    expect(screen.getAllByText("Set by the campaign")).toHaveLength(3);
+  });
+
+  it("BRAND-SPONSORED master: the finish POST carries NONE of the six pay-lane fields", async () => {
+    setMaster("master-a");
+    installFetch(brandStack2Preview(), FINISH_OK("replica-1"));
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+    await walkToPayBrand(user);
+    await finishFromPay(user);
+
+    await waitFor(() => expect(joinPostCalls()).toHaveLength(1));
+    const sent = joinPostCalls()[0].body ?? {};
     for (const key of [
       "viewAggregationMode",
       "viewFreezeDays",
       "retainerEnabled",
       "retainerAmount",
+      "flatRateEnabled",
+      "flatRateAmount",
     ]) {
       expect(key in sent).toBe(false);
     }
   });
 });
+
 
 describe("JoinCampaignWizard · COMMUNITY-org master (brandId set, NOT sponsored → editable)", () => {
   it("daily limit is EDITABLE for a community master: + raises 2 → 3, no 'Set by the brand', and the finish POST carries dailyVideos:3", async () => {
@@ -864,5 +951,81 @@ describe("JoinCampaignWizard · entry + finish failures", () => {
     // The commit was attempted exactly once; no redirect happened.
     expect(joinPostCalls()).toHaveLength(1);
     expect(pushSpy).not.toHaveBeenCalledWith(expect.stringContaining("/campaigns/"));
+  });
+});
+
+/**
+ * STEP 5 — THE ACCOUNT PICKER, END TO END (owner report 2026-08: "I tried to
+ * add a new campaign and when I got to the connect account section, it loaded
+ * accounts from other campaigns for some reason").
+ *
+ * The unit tests pin the card's states; this pins the CONTRACT the page owns —
+ * that what the creator ticks is what the finish-commit is told to attach, and
+ * that ticking nothing promises nothing.
+ */
+describe("JoinCampaignWizard · step 5 sends the accounts the joiner PICKED", () => {
+  const ACCOUNTS = [
+    { id: "ig-free", platform: "INSTAGRAM", username: "ripple_ugc", campaignId: null },
+    {
+      id: "ig-busy",
+      platform: "INSTAGRAM",
+      username: "eason.lifts",
+      campaignId: "camp-1",
+      campaign: { id: "camp-1", name: "Lifting Run" },
+    },
+  ];
+
+  async function walkToConnect(user: ReturnType<typeof userEvent.setup>) {
+    await screen.findByRole("heading", { name: /name & color/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /daily video limit/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /pay structure/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /connect accounts/i });
+  }
+
+  it("the ticked account id rides in the finish POST as connectedAccountIds", async () => {
+    setMaster("master-b");
+    installFetch(standalonePreview(), FINISH_OK("replica-2"), ACCOUNTS);
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+    await walkToConnect(user);
+
+    // The busy account is not even offerable — the commit would refuse to move
+    // it, so only the free one is a control.
+    await user.click(
+      await screen.findByRole("checkbox", { name: /ripple_ugc/ }),
+    );
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /review & finish/i });
+    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+
+    await waitFor(() => expect(joinPostCalls()).toHaveLength(1));
+    const sent = joinPostCalls()[0].body ?? {};
+    expect(sent.connectedAccountIds).toEqual(["ig-free"]);
+    // The in-use account is never offered up to the commit.
+    expect(sent.connectedAccountIds).not.toContain("ig-busy");
+  });
+
+  it("NEGATIVE — walking past step 5 without ticking anything promises NOTHING", async () => {
+    setMaster("master-b");
+    installFetch(standalonePreview(), FINISH_OK("replica-2"), ACCOUNTS);
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+    await walkToConnect(user);
+
+    // The creator OWNS accounts, and the old card said "Connected" here purely
+    // because of that. Nothing is claimed and nothing is sent.
+    await screen.findByText("@ripple_ugc");
+    expect(screen.queryByText("Attaches on finish")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /review & finish/i });
+    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+
+    await waitFor(() => expect(joinPostCalls()).toHaveLength(1));
+    expect(joinPostCalls()[0].body?.connectedAccountIds).toEqual([]);
   });
 });

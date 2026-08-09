@@ -46,6 +46,7 @@ import { JoinStepConnect } from "@/components/campaigns/wizard/JoinStepConnect";
 import { StepHashtags } from "@/components/onboarding/StepHashtags";
 import { StepDailyLimit } from "@/components/onboarding/StepDailyLimit";
 import { StepPay } from "@/components/onboarding/StepPay";
+import type { PayLaneKey } from "@/components/campaigns/PayStructureForm";
 import {
   parseWizardCampaign,
   type WizardCampaign,
@@ -68,6 +69,17 @@ import {
   persistWizardConnectState,
   clearWizardConnectState,
 } from "@/components/campaigns/wizard/wizard-connect-persist";
+
+/**
+ * The pay lanes a BRAND-sponsored master owns, frozen on step 4 for CASE A
+ * only (see the `lockedLanes` prop below). Module-level so the array identity
+ * is stable across renders and the set is stated in exactly one place.
+ */
+const PAY_LANES_BRAND_OWNED: readonly PayLaneKey[] = [
+  "counting",
+  "retainer",
+  "flatRate",
+];
 
 /** Platforms the inline connect step offers (mirrors the /accounts set). */
 type WizardPlatform = "instagram" | "tiktok" | "youtube" | "facebook";
@@ -164,10 +176,14 @@ export default function JoinCampaignWizardPage() {
   // The master id (= the preview's id) is the commit target for the finish POST
   // AND the sessionStorage persistence key across the OAuth round-trip.
   const masterIdRef = useRef<string | null>(null);
-  // Platforms the joiner has connected inline so far — the finish-time
+  // Platforms the joiner has connected inline so far — the FALLBACK finish-time
   // auto-attach hint. Lowercase; a ref so a connect completion updates it
   // synchronously before the finish body is built.
   const connectedPlatformsRef = useRef<Set<string>>(new Set());
+  // ConnectedAccount ids the joiner EXPLICITLY ticked on step 5 — the PRIMARY
+  // finish-time attach instruction. A ref for the same reason: the tick handler
+  // must be visible to the finish body without an async state flush.
+  const selectedAccountIdsRef = useRef<readonly string[]>([]);
   // Mirror of `step` for persistence reads outside the render cycle.
   const stepRef = useRef(step);
   useEffect(() => {
@@ -189,6 +205,7 @@ export default function JoinCampaignWizardPage() {
       step: stepOverride ?? stepRef.current,
       edits: editsRef.current,
       connectedPlatforms: Array.from(connectedPlatformsRef.current),
+      selectedAccountIds: selectedAccountIdsRef.current,
     });
   }, []);
 
@@ -261,6 +278,10 @@ export default function JoinCampaignWizardPage() {
       );
       if (justConnected) connected.add(justConnected);
       connectedPlatformsRef.current = connected;
+      // The accounts the joiner had ticked before the OAuth round-trip unloaded
+      // the page. Restored verbatim; JoinStepConnect prunes any that are no
+      // longer claimable on its first refresh.
+      selectedAccountIdsRef.current = saved?.selectedAccountIds ?? [];
 
       // Re-apply the joiner's edits over the freshly-previewed master so later
       // steps prefill from the edited values (the preview is re-fetched every
@@ -362,6 +383,17 @@ export default function JoinCampaignWizardPage() {
     [persistState],
   );
 
+  // The connect step reports which of the creator's OWN accounts they ticked
+  // for this campaign — the primary finish-time attach instruction. Recorded +
+  // persisted immediately so an OAuth round-trip does not discard the choice.
+  const handleSelectedAccountIdsChange = useCallback(
+    (ids: readonly string[]) => {
+      selectedAccountIdsRef.current = ids;
+      persistState();
+    },
+    [persistState],
+  );
+
   const handleFinish = useCallback(() => {
     if (finishing || !campaign) return;
     const masterId = masterIdRef.current;
@@ -378,11 +410,15 @@ export default function JoinCampaignWizardPage() {
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            // The edits accumulator PLUS the platforms connected inline (the
-            // finish-time auto-attach hint — server re-derives the accounts).
+            // The edits accumulator PLUS the finish-time attach instruction:
+            // the accounts the joiner explicitly PICKED (authoritative — the
+            // server re-fetches each id under a userId fence), and the
+            // platforms connected inline as the fallback for any platform no
+            // pick covered.
             body: JSON.stringify({
               ...editsRef.current,
               connectedPlatforms: Array.from(connectedPlatformsRef.current),
+              connectedAccountIds: selectedAccountIdsRef.current,
             }),
           },
         );
@@ -542,19 +578,37 @@ export default function JoinCampaignWizardPage() {
           onNext={() => goToStep(5)}
           onBack={() => goToStep(3)}
           readOnly={isStepReadOnly(brandSponsored, 4)}
-          // The join finish-commit's schema (JoinEdits / finishSchema in
-          // components/campaigns/wizard/join-wizard-core.ts) accepts base pay,
-          // view bonuses and CPM — but NOT viewAggregationMode/viewFreezeDays/
-          // retainerEnabled/retainerAmount/flatRateEnabled/flatRateAmount.
-          // Rendering those editable would let a joiner change them and have
-          // the change silently dropped, so they display the master's real
-          // values, frozen.
+          // WHO ACTUALLY OWNS THESE THREE LANES (owner report 2026-08: "there
+          // are two options that are locked and only set by campaign, which
+          // doesn't even make sense because these are open campaigns. There are
+          // no brands controlling them").
           //
-          // The flat rate is the most important of the three to freeze: it is
-          // a ONE-TIME payment the brand commits to, and a joiner who could
-          // raise it would be editing the size of a payment that can only ever
-          // be made once.
-          lockedLanes={["counting", "retainer", "flatRate"]}
+          // This used to be an UNCONDITIONAL freeze, and the reason was a
+          // SCHEMA limitation, not a business rule: the finish-commit schema
+          // (finishSchema / JoinEdits) did not declare viewAggregationMode /
+          // viewFreezeDays / retainerEnabled / retainerAmount / flatRateEnabled
+          // / flatRateAmount, so an editable control would have taken money
+          // input and dropped it in zod's unknown-key strip. Presenting that to
+          // a joiner as "Set by the campaign" — on a community campaign with no
+          // brand anywhere near it — was the bug. The commit now ACCEPTS all
+          // six, so the lock is scoped to the case where it is TRUE.
+          //
+          // CASE A brand-SPONSORED: the brand committed to these numbers, so
+          // they stay frozen. The whole step is already `readOnly` here; this
+          // prop is the belt to that suspenders, and it is what keeps the FLAT
+          // RATE safe — a ONE-TIME payment a joiner who could raise it would be
+          // resizing when it can only ever be made once. buildReplicaData's
+          // brand strip is the server-side backstop either way.
+          //
+          // CASE B NOT sponsored: the replica is the creator's OWN campaign.
+          // PATCH /api/campaigns/[id] already lets them edit every one of these
+          // the second the join finishes, so freezing them for the length of
+          // one wizard bought nothing and lied about why.
+          lockedLanes={
+            isBrandReplica(brandSponsored)
+              ? PAY_LANES_BRAND_OWNED
+              : undefined
+          }
         />
       )}
       {step === 5 && masterIdRef.current && (
@@ -567,6 +621,8 @@ export default function JoinCampaignWizardPage() {
           initialNotice={connectNotice}
           onPersistBeforeRedirect={() => persistState(CONNECT_ACCOUNTS_STEP)}
           onPlatformConnected={handlePlatformConnected}
+          initialSelectedAccountIds={selectedAccountIdsRef.current}
+          onSelectedAccountIdsChange={handleSelectedAccountIdsChange}
           onNext={() => goToStep(6)}
           onBack={() => goToStep(4)}
         />
