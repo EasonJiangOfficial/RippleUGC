@@ -7,9 +7,12 @@
  * The rows are the SHARED medal-badge ranked rows (`RankedCreatorRows`) — the
  * exact row treatment the unified `CreatorLeaderboard` renders in its
  * "All creators" view, so /community/leaderboard's full list matches the
- * dashboards: gold/silver/bronze chips on ranks 1/2/3, @handles when the
- * payload carries them, and a "Show more" expander past ~15 rows. The 7d/30d/
- * all WINDOW control stays — it scopes the fetch, not the row markup.
+ * dashboards: gold/silver/bronze chips on ranks 1/2/3, the creator AVATAR
+ * (image, or an initial fallback) beside each name, and a "Show more" expander
+ * past ~15 rows. It renders NO @handle list — the payload still decorates the
+ * top rows with `accounts`, but the owner asked for the username lines to go
+ * (2026-08-08: "I only wanted the usernames removed"). The 7d/30d/all WINDOW
+ * control stays — it scopes the fetch, not the row markup.
  *
  * Fetches from a caller-supplied `apiPath` (e.g. `/api/community/leaderboard`
  * or `/api/communities/[id]`) and appends `?window=`. See

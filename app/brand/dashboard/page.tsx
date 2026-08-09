@@ -68,7 +68,8 @@ interface DashboardData {
   campaigns: CampaignsData;
   content: ContentData;
   members: CommunityMemberRowWithEarnings[]; // the brand's creators
-  /** All-time views ranking (money-free), FULL roster; rows carry @handles. */
+  /** All-time views ranking (money-free), FULL roster. Rows carry `accounts`
+   *  in the PAYLOAD; no leaderboard view renders the @handles. */
   leaderboard: CommunityLeaderboardEntry[];
 }
 

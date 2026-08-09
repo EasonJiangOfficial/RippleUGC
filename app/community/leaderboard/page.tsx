@@ -31,7 +31,9 @@ export default function CommunityLeaderboardPage() {
 
   // One all-time fetch for the hero cards (the card row is all-time by design;
   // the fuller list below owns the 7d/30d window). The FULL roster feeds the
-  // cards so the Most Videos re-sort stays honest; rows carry @handles.
+  // cards so the Most Videos re-sort stays honest. (The payload still carries
+  // per-platform `accounts`; no leaderboard view renders them — see
+  // components/leaderboard/__tests__/avatar-not-handles.test.tsx.)
   useEffect(() => {
     let cancelled = false;
     (async () => {

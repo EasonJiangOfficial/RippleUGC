@@ -99,10 +99,23 @@ function entry(i: number): CreatorLeaderboardEntry {
     image: `https://${AVATAR_HOST}/creator-${i}.png`,
     totalViews: (20 - i) * 1_000_000,
     videoCount: i,
+    // SEVEN accounts, not three. This is the EXACT shape the owner complained
+    // about — "a creator with seven connected accounts stacked seven @handle
+    // lines under their name" — so the no-handles assertions below are run
+    // against the worst case rather than a token one. Carried forward on
+    // 2026-08-08 from origin/main's `avatar-not-handles.test.tsx` (PR #1269),
+    // which tested seven where this file tested three; that file was the
+    // production-shaped twin of this one and was replaced by it at the V2
+    // merge (it asserted `rounded-full`, and V2's shared Avatar is a square
+    // plate). Everything it covered is covered here.
     accounts: [
       { platform: "TIKTOK", username: `handle${i}` },
       { platform: "INSTAGRAM", username: `ig${i}` },
       { platform: "YOUTUBE", username: `yt${i}` },
+      { platform: "FACEBOOK", username: `fb${i}` },
+      { platform: "TIKTOK", username: `alt${i}` },
+      { platform: "INSTAGRAM", username: `ig2_${i}` },
+      { platform: "YOUTUBE", username: `yt2_${i}` },
     ],
   };
 }
@@ -195,7 +208,7 @@ describe("leaderboard · the profile picture renders (Top-5 CARD view)", () => {
 });
 
 describe("leaderboard · the @handle list is GONE (Top-5 CARD view)", () => {
-  it("renders no @handle anywhere, even though every entry carries three accounts", () => {
+  it("renders no @handle anywhere, even though every entry carries SEVEN accounts", () => {
     const { container } = render(<CreatorLeaderboard entries={ROSTER} />);
     expect(screen.getAllByTestId("top5-card").length).toBeGreaterThan(0);
     expectNoHandleList(container);
