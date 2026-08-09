@@ -156,3 +156,31 @@ describe("PopularCreatorsSection · tile click opens the on-RippleUGC preview (o
     expect(screen.queryByTestId("inline-video-player")).toBeNull();
   });
 });
+
+/**
+ * Owner pass, 2026-08 (verbatim, over the Popular creators screenshot): "same
+ * with this remove the mini text and the counter of creators".
+ */
+describe("PopularCreatorsSection · simplified header (owner: remove the mini text and the creator counter)", () => {
+  it("renders no 'Curated picks' eyebrow", async () => {
+    vi.stubGlobal("fetch", mockFetch([makeCreator("c1")]));
+    render(<PopularCreatorsSection {...defaultProps} />);
+    await screen.findByText("Creator c1");
+    expect(screen.queryByText(/curated picks/i)).toBeNull();
+  });
+
+  it("renders no 'N creators' counter pill", async () => {
+    vi.stubGlobal("fetch", mockFetch([makeCreator("c1"), makeCreator("c2")]));
+    render(<PopularCreatorsSection {...defaultProps} />);
+    await screen.findByText("Creator c1");
+    expect(screen.queryByText(/^\d+ creators$/)).toBeNull();
+  });
+
+  it("still renders the title and the supporting line he did NOT ask to remove", async () => {
+    vi.stubGlobal("fetch", mockFetch([makeCreator("c1")]));
+    const { container } = render(<PopularCreatorsSection {...defaultProps} />);
+    await screen.findByText("Creator c1");
+    expect(container.textContent).toContain("Popular");
+    expect(container.textContent).toContain("Hand-picked accounts worth studying");
+  });
+});

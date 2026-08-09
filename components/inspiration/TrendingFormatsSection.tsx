@@ -236,8 +236,8 @@ export function TrendingFormatsSection({
   return (
     <section className="space-y-5" aria-labelledby="trending-formats-heading">
       <div className="flex items-start justify-between gap-4 flex-wrap">
+        {/* Owner, 2026-08 ("remove mini text"): no eyebrow. Description kept. */}
         <SectionHeader
-          eyebrow="Playbook"
           icon={Layers}
           accent="violet"
           title={
