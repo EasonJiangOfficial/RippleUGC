@@ -42,6 +42,29 @@
  * rewritten: sanitising here would mangle a legitimate "ask about <brand>
  * deal". The echo back into Discord sets allowed_mentions.parse=[] so a name or
  * body containing "@everyone" cannot ping a server.
+ *
+ * ═══ WHO THE COMMAND IS ABOUT: EXPLICIT WINS, CHANNEL INFERS ═══════════════
+ * `creator:` is OPTIONAL (owner, 2026-08-09: "depending on the discord channel
+ * im in it should know which student to push the notes and reminders to"):
+ *   1. supplied  -> resolved from the roster, and it ALWAYS WINS. You are often
+ *      in one student's channel talking about another, so the channel must
+ *      never override something you typed.
+ *   2. omitted   -> inferred from CreatorApprovalChannel via
+ *      lib/discord/commands/channel-map.ts.
+ *   3. neither   -> a reply naming the problem, and NOTHING is written.
+ * A channel-inferred target is NAMED in the confirmation and flagged as coming
+ * from the channel, every time. An inference that resolves silently is exactly
+ * how a private note lands on the wrong student's record.
+ * Authorisation is NEVER taken from the channel — see channel-map.ts.
+ *
+ * ═══ /note IS PRIVATE ══════════════════════════════════════════════════════
+ * Owner, 2026-08-09: "it should be private it only pushes to the website,
+ * students shouldnt be able to see". The entry is written with
+ * visibility=PRIVATE and is excluded from the creator-facing read
+ * (CREATOR_VISIBLE_ENTRY_SCOPE). It is still an APPEND-ONLY INSERT, not a
+ * write to BrandMembership.trackerNotes: that column is private too, but it is
+ * ONE overwritable text field, so appending to it from a chat command is a
+ * read-modify-write that loses a note whenever two managers type at once.
  */
 import { prisma } from "@/lib/prisma";
 import { appUrl } from "@/lib/email/app-url";
@@ -50,6 +73,7 @@ import {
   parseReminderBody,
 } from "@/lib/org/creator-reminders";
 import { parseLogBody, parseEntryDate } from "@/lib/org/progress-log";
+import { resolveCreatorFromChannel } from "./channel-map";
 import {
   CREATOR_OPTION,
   NOTE_COMMAND_NAME,
@@ -150,6 +174,93 @@ function ambiguousCreatorReply(
 }
 
 /**
+ * The reply when `creator:` was omitted and this channel maps to nobody.
+ * Explicitly a refusal — it says what it did NOT do.
+ */
+function noChannelCreatorReply(): InteractionResponse {
+  return ephemeralReply(
+    "I don't know who this is about, so I haven't saved anything. This channel isn't linked to anyone on your roster — add `creator:` and pick them from the list, or map this channel to a creator in your brand's Discord settings.",
+  );
+}
+
+/** The reply when the channel maps to SEVERAL creators. Saves nothing. */
+function ambiguousChannelReply(
+  candidates: readonly RosterTarget[],
+): InteractionResponse {
+  return ephemeralReply(
+    [
+      `This channel is linked to ${candidates.length} people, so I won't guess and haven't saved anything:`,
+      ...candidates.map((c) => `• ${creatorLabel(c)} — ${c.org.orgName}`),
+      "",
+      "Add `creator:` to say which one you mean.",
+    ].join("\n"),
+  );
+}
+
+/**
+ * How the target was arrived at — carried into the confirmation so a
+ * channel-inferred write always announces that it inferred.
+ */
+type TargetSource = "explicit" | "channel";
+
+/**
+ * Resolve WHO the command is about: the typed `creator:` if there is one,
+ * otherwise the channel's mapped creator. Returns a ready-made refusal reply
+ * instead of a target whenever it cannot land on exactly one person.
+ */
+async function resolveSubject(
+  interaction: CommandInteraction,
+  actor: DiscordActor,
+  creatorRaw: string | null,
+): Promise<
+  | { target: RosterTarget; source: TargetSource; reply: null }
+  | { target: null; source: null; reply: InteractionResponse }
+> {
+  // 1) EXPLICIT WINS. Never second-guessed by the channel.
+  if (creatorRaw) {
+    const resolved = await resolveTargetCreator(actor, creatorRaw);
+    if (resolved.kind === "no-orgs") {
+      return { target: null, source: null, reply: noOrgsReply() };
+    }
+    if (resolved.kind === "none") {
+      return { target: null, source: null, reply: unknownCreatorReply(creatorRaw) };
+    }
+    if (resolved.kind === "ambiguous") {
+      return {
+        target: null,
+        source: null,
+        reply: ambiguousCreatorReply(creatorRaw, resolved.candidates),
+      };
+    }
+    return { target: resolved.target, source: "explicit", reply: null };
+  }
+
+  // 2) INFER from the channel — authorisation is re-checked inside, never
+  //    taken from the caller's presence in the channel.
+  const fromChannel = await resolveCreatorFromChannel(
+    actor,
+    interaction.channel_id,
+    interaction.guild_id,
+  );
+  if (fromChannel.kind === "ambiguous") {
+    return {
+      target: null,
+      source: null,
+      reply: ambiguousChannelReply(fromChannel.candidates),
+    };
+  }
+  if (fromChannel.kind === "none") {
+    return { target: null, source: null, reply: noChannelCreatorReply() };
+  }
+  return { target: fromChannel.target, source: "channel", reply: null };
+}
+
+/** "(picked up from this channel)" — only when the target was inferred. */
+function sourceNote(source: TargetSource): string {
+  return source === "channel" ? " _(from this channel)_" : "";
+}
+
+/**
  * Resolve identity + authority for a command. Returns either an actor with at
  * least one org, or the ready-made reply explaining why not.
  */
@@ -179,24 +290,18 @@ async function handleRemind(
   const whenRaw = stringOption(interaction, WHEN_OPTION);
   const whatRaw = stringOption(interaction, WHAT_OPTION);
 
-  if (!creatorRaw) return ephemeralReply("Tell me who it's about: `creator:`.");
-
-  // The DATE and the BODY are validated BEFORE the creator lookup so a typo in
-  // either costs no database work — and, more importantly, so the reply names
-  // the thing that was actually wrong instead of the first thing checked.
+  // The DATE and the BODY are validated BEFORE any lookup so a typo in either
+  // costs no database work — and, more importantly, so the reply names the
+  // thing that was actually wrong instead of the first thing checked.
   const when = parseWhenPhrase(whenRaw);
   if (when.error !== null) return ephemeralReply(when.error);
 
   const body = parseReminderBody(whatRaw);
   if (body.error !== null) return ephemeralReply(body.error);
 
-  const resolved = await resolveTargetCreator(actor, creatorRaw);
-  if (resolved.kind === "no-orgs") return noOrgsReply();
-  if (resolved.kind === "none") return unknownCreatorReply(creatorRaw);
-  if (resolved.kind === "ambiguous") {
-    return ambiguousCreatorReply(creatorRaw, resolved.candidates);
-  }
-  const target = resolved.target;
+  const subject = await resolveSubject(interaction, actor, creatorRaw);
+  if (subject.reply) return subject.reply;
+  const { target, source } = subject;
 
   // The same cap the web POST enforces, counted over the SAME scope (my own
   // live reminders for this creator) so the two surfaces cannot disagree about
@@ -226,11 +331,12 @@ async function handleRemind(
     },
   });
 
-  // Echo the RESOLVED ABSOLUTE DATE, always. "friday" is a guess about the
-  // reader's timezone (see when.ts); "2026-08-14" is not, and seeing it here is
-  // what makes an off-by-one correctable in the same second.
+  // Echo the RESOLVED ABSOLUTE DATE and the RESOLVED PERSON, always. "friday"
+  // is a guess about the reader's timezone (see when.ts) and a channel-inferred
+  // creator is a guess about intent; naming both is what makes either one
+  // correctable in the same second rather than three days later.
   return ephemeralReply(
-    `Reminder set for **${creatorLabel(target)}**${orgSuffix(actor, target.org)} on **${when.date}** — “${body.body}”.\nIt'll show on your dashboard that morning. Only you can see it.`,
+    `Reminder set for **${creatorLabel(target)}**${orgSuffix(actor, target.org)}${sourceNote(source)} on **${when.date}** — “${body.body}”.\nIt'll show on your dashboard that morning. Only you can see it.`,
   );
 }
 
@@ -242,33 +348,35 @@ async function handleNote(
   const creatorRaw = stringOption(interaction, CREATOR_OPTION);
   const textRaw = stringOption(interaction, TEXT_OPTION);
 
-  if (!creatorRaw) return ephemeralReply("Tell me who it's about: `creator:`.");
-
   const body = parseLogBody(textRaw);
   if (body.error !== null) return ephemeralReply(body.error);
 
-  const resolved = await resolveTargetCreator(actor, creatorRaw);
-  if (resolved.kind === "no-orgs") return noOrgsReply();
-  if (resolved.kind === "none") return unknownCreatorReply(creatorRaw);
-  if (resolved.kind === "ambiguous") {
-    return ambiguousCreatorReply(creatorRaw, resolved.candidates);
-  }
-  const target = resolved.target;
+  const subject = await resolveSubject(interaction, actor, creatorRaw);
+  if (subject.reply) return subject.reply;
+  const { target, source } = subject;
 
   // Today, UTC midnight — the same default the leader web route applies when no
   // entryDate is given. A chat command has no business backdating.
   const entryDate = parseEntryDate(undefined);
   if (entryDate.error !== null) return ephemeralReply(entryDate.error);
 
-  // APPEND-ONLY INSERT — see the note on BrandMembership.trackerNotes in this
-  // module's companion doc: a read-modify-write against a single text column
-  // loses whichever of two concurrent notes finishes second, and a chat command
-  // is exactly where two managers type at once. An INSERT has no such race.
+  // APPEND-ONLY INSERT, and PRIVATE.
+  //
+  // Append-only because the private single-column alternative
+  // (BrandMembership.trackerNotes) is a read-modify-write: two managers typing
+  // at once lose one note permanently and silently, and a chat command is
+  // exactly where that happens. An INSERT has no such race.
+  //
+  // PRIVATE because the owner asked for it (2026-08-09) — the row is excluded
+  // from the ONLY creator-facing read of this table
+  // (CREATOR_VISIBLE_ENTRY_SCOPE in lib/community/member-progress-log.ts), so
+  // the student never sees it while every manager on the org does, badged.
   await prisma.progressLogEntry.create({
     data: {
       brandId: target.org.orgId,
       creatorId: target.creatorId,
       authorRole: "LEADER",
+      visibility: "PRIVATE",
       // The REAL person, never org.brandId — a MANAGER seat's userId differs
       // from the org owner's, and the timeline shows the author's name.
       authorUserId: actor.userId,
@@ -277,12 +385,13 @@ async function handleNote(
     },
   });
 
-  // Say who can see it, IN the confirmation. A leader progress-log entry is a
-  // shared timeline entry, not a private manager note: it appears on the
-  // member's own progress view with this author's name on it. Surfacing that at
-  // write time is the difference between a considered choice and a leak.
+  // Say WHO CAN SEE IT, in the confirmation, every time — and be precise about
+  // it. A private entry is STAFF-visible, not author-only (any manager on the
+  // org sees the whole timeline), which is a different promise from a reminder's
+  // "only you". Wording it exactly is what stops someone writing something here
+  // they believed no colleague would read.
   return ephemeralReply(
-    `Note added to **${creatorLabel(target)}**'s progress log${orgSuffix(actor, target.org)} — “${body.body}”.\nIt's on their timeline with your name, and they can see it.`,
+    `Private note added to **${creatorLabel(target)}**'s timeline${orgSuffix(actor, target.org)}${sourceNote(source)} — “${body.body}”.\nYou and your team can see it on the website. **${creatorLabel(target)} cannot.**`,
   );
 }
 

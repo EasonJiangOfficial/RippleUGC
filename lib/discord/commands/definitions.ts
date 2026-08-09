@@ -35,6 +35,20 @@
  *   lib/discord/commands/roster.ts — and an unknown or ambiguous name is
  *   ALWAYS answered, never silently dropped.
  *
+ * · CREATOR IS OPTIONAL, AND THEREFORE LISTED LAST (owner, 2026-08-09:
+ *   "depending on the discord channel im in it should know which student to
+ *   push the notes and reminders to"). In a channel mapped to one creator
+ *   (CreatorApprovalChannel — see lib/discord/commands/channel-map.ts) it is
+ *   inferred, so the whole command becomes `/note text: …`. Anywhere else it
+ *   is effectively required: the handler refuses and asks for it, and NOTHING
+ *   is written.
+ *   Discord requires every optional option to come AFTER every required one,
+ *   which is why `creator` moved to the end of both commands. That ordering is
+ *   also the better ergonomics for the owner's actual use: standing in a
+ *   student's channel you type only what you want to say. An explicit
+ *   `creator:` ALWAYS wins over the channel — you may well be in one student's
+ *   channel talking about another.
+ *
  * · `when` IS FREE TEXT, not a set of choices. "tomorrow", "friday", "3d" and
  *   "2026-08-14" all parse (lib/discord/commands/when.ts) and the resolved
  *   absolute date is echoed back in the confirmation, so a misread is visible
@@ -97,12 +111,18 @@ export interface DiscordCommandDefinition {
  */
 const DISCORD_STRING_OPTION_MAX = 1000;
 
-/** The creator picker, identical on every command that needs one. */
+/**
+ * The creator picker, identical on every command that needs one.
+ *
+ * OPTIONAL — and Discord's own rule that optional options must follow required
+ * ones is why it is spread LAST in both commands below. Omitted, it is inferred
+ * from the channel; supplied, it wins.
+ */
 const creatorOption: DiscordCommandOption = {
   type: COMMAND_OPTION_TYPE_STRING,
   name: CREATOR_OPTION,
-  description: "Who it's about — start typing a name from your roster",
-  required: true,
+  description: "Who it's about — defaults to this channel's creator",
+  required: false,
   autocomplete: true,
   // No max_length: the value is an <orgId>:<creatorId> pair when picked from
   // the dropdown, and a typed name otherwise. Both are short; the server caps
@@ -116,7 +136,6 @@ export const DISCORD_COMMAND_DEFINITIONS: readonly DiscordCommandDefinition[] = 
     description: "Remind yourself to do something with a creator on a date",
     type: APPLICATION_COMMAND_TYPE_CHAT_INPUT,
     options: [
-      creatorOption,
       {
         type: COMMAND_OPTION_TYPE_STRING,
         name: WHEN_OPTION,
@@ -131,21 +150,22 @@ export const DISCORD_COMMAND_DEFINITIONS: readonly DiscordCommandDefinition[] = 
         required: true,
         max_length: DISCORD_STRING_OPTION_MAX,
       },
+      creatorOption,
     ],
   },
   {
     name: NOTE_COMMAND_NAME,
-    description: "Add a note to a creator's progress log (they can see it)",
+    description: "Add a private note to a creator's timeline (staff only)",
     type: APPLICATION_COMMAND_TYPE_CHAT_INPUT,
     options: [
-      creatorOption,
       {
         type: COMMAND_OPTION_TYPE_STRING,
         name: TEXT_OPTION,
-        description: "The note — visible to the creator on their own dashboard",
+        description: "The note — staff only, the creator never sees it",
         required: true,
         max_length: DISCORD_STRING_OPTION_MAX,
       },
+      creatorOption,
     ],
   },
 ] as const;

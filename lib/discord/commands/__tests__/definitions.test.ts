@@ -181,8 +181,27 @@ describe("registration ↔ handler agreement (derived from the definitions)", ()
     for (const def of DISCORD_COMMAND_DEFINITIONS) {
       const creator = def.options.find((o) => o.name === CREATOR_OPTION);
       expect(creator, `/${def.name} has no ${CREATOR_OPTION} option`).toBeDefined();
-      expect(creator?.required).toBe(true);
+      // INVERTED (owner, 2026-08-09: "depending on the discord channel im in it
+      // should know which student to push the notes and reminders to"). It used
+      // to assert `required: true`. `creator:` is now OPTIONAL because a mapped
+      // channel supplies it — but the handler still refuses and writes NOTHING
+      // when neither the option nor the channel resolves anyone
+      // (lib/discord/commands/__tests__/handle.test.ts pins that), so "optional"
+      // is a UX affordance and never a licence to guess.
+      expect(creator?.required).toBe(false);
       expect(creator?.autocomplete).toBe(true);
+    }
+  });
+
+  it("creator is LAST on every command — Discord rejects an optional option before a required one", () => {
+    // Not cosmetic: this ordering rule is enforced by Discord's own bulk PUT,
+    // so getting it wrong registers NOTHING and the owner sees no commands at
+    // all. It became load-bearing the moment `creator` turned optional.
+    for (const def of DISCORD_COMMAND_DEFINITIONS) {
+      expect(
+        def.options[def.options.length - 1]?.name,
+        `/${def.name} must list ${CREATOR_OPTION} last`,
+      ).toBe(CREATOR_OPTION);
     }
   });
 

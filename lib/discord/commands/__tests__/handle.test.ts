@@ -43,6 +43,11 @@ vi.mock("../roster", async (importOriginal) => {
   };
 });
 
+const resolveCreatorFromChannel = vi.fn();
+vi.mock("../channel-map", () => ({
+  resolveCreatorFromChannel: (...a: unknown[]) => resolveCreatorFromChannel(...a),
+}));
+
 import {
   handleDiscordCommand,
   handleDiscordAutocomplete,
@@ -102,6 +107,7 @@ beforeEach(() => {
   resolveDiscordActor.mockReset().mockResolvedValue(ACTOR);
   resolveTargetCreator.mockReset().mockResolvedValue({ kind: "ok", target: TARGET });
   searchRosterCreators.mockReset().mockResolvedValue([]);
+  resolveCreatorFromChannel.mockReset().mockResolvedValue({ kind: "none" });
   process.env.NEXT_PUBLIC_APP_URL = "https://app.example.com";
 });
 
@@ -239,11 +245,12 @@ describe("/remind", () => {
     expect(content(multi)).toContain("Acme");
   });
 
-  it("asks for the creator when the option is missing", async () => {
+  it("asks for the creator when neither the option NOR the channel supplies one", async () => {
     const res = await handleDiscordCommand(
       command("remind", { when: "today", what: "call" }),
     );
     expect(content(res)).toContain("creator:");
+    expect(content(res)).toMatch(/haven't saved anything/i);
     expect(reminderCreate).not.toHaveBeenCalled();
   });
 });
@@ -281,12 +288,23 @@ describe("/note", () => {
     expect(d.getUTCMilliseconds()).toBe(0);
   });
 
-  it("SAYS the creator can see it — visibility is stated at write time", async () => {
+  it("*** writes visibility=PRIVATE — the student must never see it ***", async () => {
+    await handleDiscordCommand(command("note", { creator: "sam", text: "hi" }));
+    expect(progressCreate.mock.calls[0][0].data.visibility).toBe("PRIVATE");
+  });
+
+  it("SAYS it is private, and names who CAN see it, at write time", async () => {
+    // A private entry is STAFF-visible, not author-only — a different promise
+    // from a reminder's "only you". The copy has to be exact or someone writes
+    // something here believing no colleague will read it.
     const res = await handleDiscordCommand(
       command("note", { creator: "sam", text: "hi" }),
     );
-    expect(content(res)).toMatch(/they can see it/i);
-    expect(content(res)).toContain("Sam Smith");
+    expect(content(res)).toMatch(/^Private note added/);
+    expect(content(res)).toMatch(/you and your team can see it/i);
+    expect(content(res)).toContain("Sam Smith cannot");
+    // And it must NOT still promise the opposite.
+    expect(content(res)).not.toMatch(/they can see it/i);
     expect(res.data?.flags).toBe(DISCORD_FLAG_EPHEMERAL);
   });
 
@@ -349,6 +367,118 @@ describe("creator resolution failures NEVER write", () => {
       command("note", { creator: "sam", text: "x" }),
     );
     expect(content(res)).toContain("that member");
+  });
+});
+
+describe("channel-inferred creator (owner: \"depending on the discord channel im in\")", () => {
+  const CHANNEL_TARGET = {
+    membershipId: "mem-9",
+    creatorId: "cre-9",
+    creatorName: "Channel Kid",
+    org: BRAND_ORG,
+  };
+
+  it("infers the creator from the channel when `creator:` is omitted", async () => {
+    resolveCreatorFromChannel.mockResolvedValueOnce({
+      kind: "ok",
+      target: CHANNEL_TARGET,
+    });
+    await handleDiscordCommand(command("note", { text: "seemed flat" }));
+    // The channel + guild off the interaction are what it resolves from —
+    // the same fields the approval path already threads, no new plumbing.
+    expect(resolveCreatorFromChannel).toHaveBeenCalledWith(
+      ACTOR,
+      "chan-1",
+      "guild-1",
+    );
+    expect(progressCreate.mock.calls[0][0].data.creatorId).toBe("cre-9");
+  });
+
+  it("*** an explicit creator: ALWAYS WINS over the channel ***", async () => {
+    // You are often standing in one student's channel talking about another.
+    resolveCreatorFromChannel.mockResolvedValue({
+      kind: "ok",
+      target: CHANNEL_TARGET,
+    });
+    await handleDiscordCommand(command("note", { creator: "sam", text: "x" }));
+    expect(progressCreate.mock.calls[0][0].data.creatorId).toBe("cre-1");
+    // …and the channel is not even consulted.
+    expect(resolveCreatorFromChannel).not.toHaveBeenCalled();
+  });
+
+  it("NAMES the inferred creator and flags that it came from the channel", async () => {
+    // A silent inference is how a private note lands on the wrong student.
+    resolveCreatorFromChannel.mockResolvedValueOnce({
+      kind: "ok",
+      target: CHANNEL_TARGET,
+    });
+    const res = await handleDiscordCommand(command("note", { text: "hi" }));
+    expect(content(res)).toContain("Channel Kid");
+    expect(content(res)).toMatch(/from this channel/i);
+  });
+
+  it("does NOT claim 'from this channel' when the creator was typed", async () => {
+    const res = await handleDiscordCommand(
+      command("note", { creator: "sam", text: "hi" }),
+    );
+    expect(content(res)).not.toMatch(/from this channel/i);
+  });
+
+  it("/remind infers from the channel too", async () => {
+    resolveCreatorFromChannel.mockResolvedValueOnce({
+      kind: "ok",
+      target: CHANNEL_TARGET,
+    });
+    const res = await handleDiscordCommand(
+      command("remind", { when: "2026-08-14", what: "call them" }),
+    );
+    expect(reminderCreate.mock.calls[0][0].data.membershipId).toBe("mem-9");
+    expect(content(res)).toContain("Channel Kid");
+    expect(content(res)).toMatch(/from this channel/i);
+  });
+
+  it("an UNMAPPED channel with no creator: writes NOTHING and says so", async () => {
+    resolveCreatorFromChannel.mockResolvedValue({ kind: "none" });
+    for (const cmd of [
+      command("note", { text: "x" }),
+      command("remind", { when: "today", what: "x" }),
+    ]) {
+      const res = await handleDiscordCommand(cmd);
+      expect(content(res)).toMatch(/isn't linked to anyone/i);
+      expect(content(res)).toMatch(/haven't saved anything/i);
+    }
+    expect(progressCreate).not.toHaveBeenCalled();
+    expect(reminderCreate).not.toHaveBeenCalled();
+  });
+
+  it("a channel mapped to SEVERAL creators refuses to guess", async () => {
+    // The mapping's unique key is (messaging, creator), NOT channelId — so a
+    // multi-row answer is a real possibility, not a hypothetical.
+    resolveCreatorFromChannel.mockResolvedValueOnce({
+      kind: "ambiguous",
+      candidates: [
+        CHANNEL_TARGET,
+        { ...CHANNEL_TARGET, creatorId: "cre-10", creatorName: "Other Kid" },
+      ],
+    });
+    const res = await handleDiscordCommand(command("note", { text: "x" }));
+    expect(content(res)).toContain("Channel Kid");
+    expect(content(res)).toContain("Other Kid");
+    expect(content(res)).toMatch(/won't guess/i);
+    expect(progressCreate).not.toHaveBeenCalled();
+  });
+
+  it("identity is still required — an unlinked user never reaches the channel lookup", async () => {
+    resolveDiscordActor.mockResolvedValueOnce(null);
+    const res = await handleDiscordCommand(command("note", { text: "x" }));
+    expect(content(res)).toContain(discordLinkUrl());
+    expect(resolveCreatorFromChannel).not.toHaveBeenCalled();
+  });
+
+  it("the body is still validated BEFORE any channel lookup", async () => {
+    const res = await handleDiscordCommand(command("note", { text: "   " }));
+    expect(content(res)).toMatch(/can't be empty/i);
+    expect(resolveCreatorFromChannel).not.toHaveBeenCalled();
   });
 });
 
