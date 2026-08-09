@@ -47,7 +47,10 @@
  * hand-written `yearlyMonthly` or `yearlyTotal`; change the monthly price (or
  * the rule) and let the arithmetic follow.
  */
-import { PLAN_LIMITS } from "./plan-features";
+import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
+import { INCLUDED_BOOSTED_CAMPAIGNS } from "@/lib/plan/boosted-campaigns";
+import { MAX_ONLY_BENEFIT_LABELS } from "@/lib/plan/max-benefits";
+import { PLAN_LIMITS, PLAN_RAILS_SUMMARY } from "./plan-features";
 
 /**
  * The tiers that are actually SOLD. `free` is deliberately absent — see the
@@ -135,8 +138,16 @@ export function formatPrice(amount: number): string {
  */
 
 /**
- * Pricing surfaces frame subscriptions in UGC videos, not dollars: a UGC
- * video runs ~$25, so "Max = 4 UGC videos/mo" (owner directive 2026-07-02).
+ * Pricing surfaces frame subscriptions in UGC videos, not dollars: a UGC video
+ * runs ~$25, so a plan's price is quoted as the number of videos it replaces
+ * (owner directive 2026-07-02).
+ *
+ * ⚠️ THE WORKED EXAMPLE IN THIS DOCBLOCK WAS STALE AND IS FIXED. It read
+ * *"Max = 4 UGC videos/mo"*, which was true when MAX cost $99. MAX has cost
+ * $349 since 2026-08-08, i.e. `vidsForPrice(349)` = **14**, and LITE/PRO are 2
+ * and 6. Nothing computed from a stale docblock, but a comment stating a
+ * three-and-a-half-times-wrong number beside the constant it explains is how
+ * the next reader "corrects" the constant instead.
  */
 export const UGC_VIDEO_RATE = 25;
 
@@ -153,7 +164,15 @@ export function vidsForPrice(monthlyPrice: number): number {
  *   RippleUGC automates upload + cross-platform posting,
  *   saving ~15 min per video. Filming + editing a video takes ~under an hour.
  *   The time you save is reinvested into producing MORE videos, each paying
- *   ~$40 (a realistic entry UGC rate).
+ *   `EARNINGS_ASSUMPTIONS.payPerVideo`.
+ *
+ * ⚠️ THIS PARAGRAPH USED TO SAY "each paying ~$40 (a realistic entry UGC
+ * rate)" WHILE `payPerVideo` WAS 20 — a straight contradiction inside one
+ * docblock, and the kind that gets "fixed" in the wrong direction: raising the
+ * constant to 40 would double every published earnings headline ($500 → $1,000
+ * on LITE) without anyone deciding to. The published figures below are computed
+ * from 20 and are correct at 20. The prose now points at the constant instead
+ * of restating a number, so it cannot drift again.
  *
  * Base volume = (brands the tier's customer is modelled as serving) × 3
  * videos/brand/day, capped at the plan's daily post limit. The brand counts are
@@ -275,35 +294,55 @@ function campaignLabel(count: number): string {
  */
 export const PLAN_CARD_TAGLINES: Record<SoldTier, string> = {
   lite: "Auto-posting essentials. No credits, no inspiration tools.",
-  // ⚠️ PRO and MAX have the SAME feature access as of 2026-08 (owner
-  // directive; see the PRO-vs-MAX note in lib/plan-features.ts). So neither
-  // tagline may name a feature as its differentiator any more — MAX's used to
-  // read "Maximum reach & the AI research agent", which is now a feature PRO
-  // has too. What still separates them is VOLUME: credits (90 vs 190,
-  // lib/credits/plans.ts) and the PLAN_LIMITS caps.
-  pro: "Every feature, at Pro volume.",
-  max: "Every feature, at maximum volume.",
+  // ⚠️ NEITHER TAGLINE MAY NAME A PRO-GATED FEATURE AS MAX'S DIFFERENTIATOR.
+  // MAX's used to read "Maximum reach & the AI research agent", which PRO has
+  // had since 2026-08. That constraint stands.
+  //
+  // ⬅️ BUT "at maximum volume" WAS THE WRONG ANSWER TO IT (fixed 2026-08-08).
+  // Volume is precisely what a PRO customer can BUY: credits are fungible and
+  // top-ups exist, so a tagline promising more of them describes something
+  // available one tier down for less money — the owner's finding that "MAX is
+  // dominated by Pro plus top-ups at every level of usage". The tagline now
+  // names the axis that is NOT purchasable at any price: API posting headroom,
+  // which has no credit price at all (`POST` is absent from rate-table v2).
+  pro: "Every feature, plus the credits to run the phone-farm rail.",
+  max: "The API-posting ceiling money can't buy on Pro — 100 a day.",
 };
 
-/** Three bullet highlights per tier — derived from PLAN_LIMITS. */
+/**
+ * Three bullet highlights per tier — derived from PLAN_LIMITS and the credit
+ * allotments, never hand-written.
+ *
+ * ⬅️ THE PRO AND MAX CARDS WERE IDENTICAL EXCEPT FOR ONE NUMBER (fixed
+ * 2026-08-08). Both read [Unlimited campaigns · N posts/day · AI research
+ * agent], so the only visible reason to pay $349 instead of $149 was "60 → 100"
+ * with no statement of what that number governs or that it cannot be bought.
+ * That is the pricing surface telling the owner's "MAX is dominated by Pro plus
+ * top-ups" story back to the customer.
+ *
+ * The research-agent constraint that produced the duplication is UNCHANGED and
+ * still respected: it is a PRO feature, so neither card may use it as MAX's
+ * differentiator. It is simply no longer the third bullet on both — PRO's third
+ * bullet is now its credit allotment (a real PRO advantage over LITE, and never
+ * previously stated on any card) and MAX's is the non-purchasable one.
+ */
 export const PLAN_CARD_HIGHLIGHTS: Record<SoldTier, readonly string[]> = {
   lite: [
     campaignLabel(PLAN_LIMITS.lite.campaigns),
     `${PLAN_LIMITS.lite.postsPerDay} posts / day`,
     "Manual upload only",
   ],
-  // PRO and MAX list the SAME third bullet on purpose (2026-08): the research
-  // agent is no longer a MAX-only feature, so using it as MAX's differentiator
-  // would advertise a distinction that no longer exists.
   pro: [
     campaignLabel(PLAN_LIMITS.pro.campaigns),
-    `${PLAN_LIMITS.pro.postsPerDay} posts / day`,
-    "AI research agent",
+    `${PLAN_LIMITS.pro.postsPerDay} API posts / day — no credits`,
+    `${MONTHLY_CREDIT_ALLOTMENT.PRO} credits / month`,
   ],
   max: [
-    campaignLabel(PLAN_LIMITS.max.campaigns),
-    `${PLAN_LIMITS.max.postsPerDay} posts / day`,
-    "AI research agent",
+    `${PLAN_LIMITS.max.postsPerDay} API posts / day — no credits`,
+    `${MONTHLY_CREDIT_ALLOTMENT.MAX} credits / month`,
+    // The one bullet PRO cannot match at any price. Derived from the registry
+    // so the card cannot claim a benefit that has no enforcement point.
+    MAX_ONLY_BENEFIT_LABELS[0],
   ],
 };
 
@@ -347,22 +386,50 @@ export const PLAN_LANDING_INCLUDED: Record<SoldTier, readonly string[]> = {
   // to be true for MAX and false for PRO. If the owner wants it back it needs
   // to be a real, stated policy first.
   pro: [
-    `${PLAN_LIMITS.pro.postsPerDay} posts per day`,
+    `${PLAN_LIMITS.pro.postsPerDay} API posts per day, credit-free`,
     campaignLabel(PLAN_LIMITS.pro.campaigns),
     `${PLAN_LIMITS.pro.refreshesPerDay} view refreshes per day`,
+    `${MONTHLY_CREDIT_ALLOTMENT.PRO} credits a month for premium posting & editing`,
+    `${INCLUDED_BOOSTED_CAMPAIGNS.PRO} boosted campaign included`,
     "Google Drive batch import",
     "Video inspiration scraper",
     "AI research agent",
   ],
+  // ⬅️ MAX'S LIST IS A STRICT SUPERSET OF PRO'S (2026-08-08). Every PRO bullet
+  // appears here, which is what the parity ratchet now asserts — nothing was
+  // moved OFF the Pro card to make this one look better. What is new is the
+  // last entry: the MAX-only, non-purchasable benefits, DERIVED from
+  // lib/plan/max-benefits.ts so a bullet cannot exist without a server-side
+  // enforcement point recorded beside it.
   max: [
-    `${PLAN_LIMITS.max.postsPerDay} posts per day`,
+    `${PLAN_LIMITS.max.postsPerDay} API posts per day, credit-free`,
     campaignLabel(PLAN_LIMITS.max.campaigns),
     `${PLAN_LIMITS.max.refreshesPerDay} view refreshes per day`,
+    `${MONTHLY_CREDIT_ALLOTMENT.MAX} credits a month for premium posting & editing`,
+    `${INCLUDED_BOOSTED_CAMPAIGNS.MAX} boosted campaigns included`,
     "Google Drive batch import",
     "Video inspiration scraper",
     "AI research agent",
+    ...MAX_ONLY_BENEFIT_LABELS.slice(2),
   ],
 };
+
+/**
+ * The two-rails sentence, re-exported for the pricing surfaces.
+ *
+ * It lives in lib/plan-features.ts beside the table it explains
+ * ({@link import("./plan-features").PLAN_RAILS_SUMMARY}) and is surfaced here
+ * because every consumer — the landing page, /pricing and /pricing/decide —
+ * already imports this module for `PRICING` and would otherwise reach for a
+ * second import or, far more likely, retype the sentence.
+ *
+ * ⚠️ IT IS THE SINGLE MOST LOAD-BEARING LINE ON ANY PRICING SURFACE. Without
+ * it a buyer reads "90 credits" as their posting budget, concludes LITE's
+ * 40/day and PRO's 60/day are somehow credit-funded, and prices the whole
+ * product wrong. API posting is free on every plan; credits buy the phone farm
+ * and editing, nothing else.
+ */
+export { PLAN_RAILS_SUMMARY };
 
 /**
  * Features explicitly absent on LITE (landing card footer).
