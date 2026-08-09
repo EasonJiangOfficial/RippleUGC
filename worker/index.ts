@@ -3546,7 +3546,13 @@ if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
 // this supplemental source runs on a deliberately cheaper cadence. Feature-
 // flagged: the job self-skips with a warning when APIFY_TOKEN is unset, so a
 // worker without the token provisioned never crashes. 55-min lock TTL covers a
-// large FB fleet (ONE serial actor run per page, each near the 300s run-sync limit).
+// large FB fleet (ONE serial actor run per account, each near the 300s run-sync
+// limit). 55 minutes is the LOCK TTL, not the cadence — the cadence is the
+// `0 */6 * * *` expression below.
+//
+// This is the PAGE/PUBLISH lane only. METRICS_ONLY Facebook profiles are
+// crawled by the separate DAILY facebook-profile-discover job further down; the
+// two selectors are disjoint by connectionMode so neither double-bills.
 if (roles.has("enrich")) cron.schedule("0 */6 * * *", () => {
   void safeWithCronLock("facebook-metrics-refresh", 55 * 60 * 1000, async () => {
     await runFacebookMetricsRefresh();

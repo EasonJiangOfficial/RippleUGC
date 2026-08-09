@@ -9,6 +9,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
+import { stripComments } from "@/__tests__/design/strip-comments";
 import { resolve } from "node:path";
 
 vi.mock("@/lib/prisma", () => ({
@@ -663,16 +664,20 @@ describe("(g) atomic write eligibility race", () => {
 });
 
 describe("(j) cron wiring — static source contract", () => {
-  const src = readFileSync(resolve(__dirname, "..", "index.ts"), "utf8");
+  // COMMENT-STRIPPED. This assertion used to slice a fixed 900 characters
+  // forward from the section's `// ───` banner, so it broke the moment the
+  // rationale comment above the registration grew — a guard that fails on
+  // PROSE is a guard nobody trusts. Anchor on the lock name in real code and
+  // read BACKWARDS to the `cron.schedule` that owns it instead.
+  const src = stripComments(readFileSync(resolve(__dirname, "..", "index.ts"), "utf8"));
 
   it("registers facebook-metrics-refresh on a 6-hourly cron behind the enrich role gate", () => {
-    const marker = "// ─── Facebook metrics refresh (Apify facebook-posts-scraper)";
-    const idx = src.indexOf(marker);
+    const idx = src.indexOf('safeWithCronLock("facebook-metrics-refresh"');
     expect(idx).toBeGreaterThan(-1);
-    // Slice past the comment block (~460 chars) to the actual registration.
-    const block = src.slice(idx, idx + 900);
-    expect(block).toContain('if (roles.has("enrich")) cron.schedule("0 */6 * * *"');
-    expect(block).toContain('safeWithCronLock("facebook-metrics-refresh"');
-    expect(block).toContain("runFacebookMetricsRefresh()");
+    const registration = src.slice(Math.max(0, idx - 300), idx + 300);
+    expect(registration).toContain(
+      'if (roles.has("enrich")) cron.schedule("0 */6 * * *"',
+    );
+    expect(registration).toContain("runFacebookMetricsRefresh()");
   });
 });

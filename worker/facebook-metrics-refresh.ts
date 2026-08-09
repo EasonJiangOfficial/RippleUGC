@@ -3,12 +3,21 @@
  *
  * Runs ON THE RAILWAY WORKER only (registered from worker/index.ts). Collects
  * published Facebook PlatformPost rows whose views are stale, crawls each
- * account's FB Page with the Apify actor — ONE actor run per page, because
- * `resultsLimit` is a per-RUN budget: batching several pages into one run let
- * the first page consume the budget and starved the rest. Maps `viewsCount` +
+ * account's FB Page with the Apify actor — ONE actor run per account, because
+ * `resultsLimit` is a per-RUN budget: batching several start urls into one run
+ * let the first consume the budget and starved the rest. Maps `viewsCount` +
  * sibling engagement onto the same PlatformPost columns every other platform
  * uses, and updates them under a no-overwrite guard so a failed/partial run
  * never clobbers a real value with 0/null.
+ *
+ * THIS JOB IS THE **PAGE/PUBLISH** LANE, AND IT IS POST-DRIVEN. It starts from
+ * `platformPost.findMany` and groups BY account, so an account with zero
+ * PlatformPost rows is never even considered. A METRICS_ONLY Facebook profile
+ * has zero by construction (nothing ever publishes to it), which is exactly why
+ * profile ingestion needed a separate row-CREATING job —
+ * worker/facebook-profile-discover.ts. The two jobs are disjoint by
+ * `connectionMode` so they can never double-bill the same account: this one
+ * EXCLUDES metrics-only accounts, that one selects only them.
  *
  * Feature-flag semantics: with APIFY_TOKEN unset the job logs a warning and
  * skips — the worker never crashes on an env that hasn't provisioned the token.
@@ -21,8 +30,8 @@
 import { prisma } from "@/lib/prisma";
 import { runFacebookPostsScraper } from "@/lib/apify/client";
 import {
+  buildFacebookCrawlUrl,
   buildFacebookMetricsUpdate,
-  buildFacebookPageUrl,
   hasWritableMetrics,
   mapApifyPostMetrics,
 } from "@/lib/apify/facebook-posts";
@@ -37,9 +46,9 @@ import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
  */
 const FACEBOOK_METRICS_STALE_MS = 5 * 60 * 60 * 1000;
 /**
- * Recent posts to pull per page — bounds actor `post`-event cost + run time.
- * This is a per-RUN budget, which is exactly why we submit ONE page per run:
- * shared across many pages it would starve every page after the first.
+ * Recent posts to pull per start url — bounds actor `post`-event cost + run
+ * time. This is a per-RUN budget, which is exactly why we submit ONE start url
+ * per run: shared across many it would starve every one after the first.
  */
 const RESULTS_LIMIT_PER_PAGE = 50;
 
@@ -58,7 +67,8 @@ interface AccountGroup {
   accountId: string;
   /** Owner of the connected account — cost-dashboard attribution (Apify actor run). */
   userId: string;
-  pageUrl: string;
+  /** The rebuilt Page/profile url submitted as the run's single `startUrls` entry. */
+  crawlUrl: string;
   /** platformPostId -> PlatformPost.id, for matching actor results back. */
   postIdByPlatformId: Map<string, string>;
 }
@@ -86,8 +96,13 @@ function readApifyToken(): string | null {
 
 /**
  * Group stale, refreshable Facebook PlatformPost rows by connected account and
- * resolve each account's crawlable FB Page url. Accounts without a usable page
+ * resolve each account's crawlable FB url. Accounts without a usable Facebook
  * identifier are skipped (logged), so they never produce an empty actor run.
+ *
+ * METRICS_ONLY accounts are excluded in the WHERE clause: they belong to
+ * worker/facebook-profile-discover.ts, which runs on its own (daily) cadence
+ * and its own budget. Two jobs crawling one account would double the Apify
+ * bill for it and race on the same columns.
  */
 async function collectAccountGroups(): Promise<{
   groups: AccountGroup[];
@@ -130,16 +145,16 @@ async function collectAccountGroups(): Promise<{
 
     let group = byAccount.get(account.id);
     if (!group) {
-      const pageUrl = buildFacebookPageUrl(account);
-      if (!pageUrl) {
+      const crawlUrl = buildFacebookCrawlUrl(account);
+      if (!crawlUrl) {
         console.warn(
-          `[fb-metrics] account ${account.id} has no usable FB Page identifier — skipping`,
+          `[fb-metrics] account ${account.id} has no usable FB identifier — skipping`,
         );
         // Mark it seen but with no group so we never revisit it this run.
         byAccount.set(account.id, {
           accountId: account.id,
           userId: account.userId,
-          pageUrl: "",
+          crawlUrl: "",
           postIdByPlatformId: new Map(),
         });
         continue;
@@ -147,16 +162,16 @@ async function collectAccountGroups(): Promise<{
       group = {
         accountId: account.id,
         userId: account.userId,
-        pageUrl,
+        crawlUrl,
         postIdByPlatformId: new Map(),
       };
       byAccount.set(account.id, group);
     }
-    if (group.pageUrl) group.postIdByPlatformId.set(post.platformPostId, post.id);
+    if (group.crawlUrl) group.postIdByPlatformId.set(post.platformPostId, post.id);
   }
 
   const groups = [...byAccount.values()].filter(
-    (g) => g.pageUrl && g.postIdByPlatformId.size > 0,
+    (g) => g.crawlUrl && g.postIdByPlatformId.size > 0,
   );
   return { groups, accountsConsidered: seenAccounts.size };
 }
@@ -193,16 +208,16 @@ export async function runFacebookMetricsRefresh(
     return result;
   }
 
-  // ONE actor run per page (serial). `resultsLimit` is a per-RUN budget, so a
-  // page must own its own run. Serial keeps matching unambiguous — the run IS
-  // exactly one account's page — and bounds concurrent actor cost.
+  // ONE actor run per account (serial). `resultsLimit` is a per-RUN budget, so
+  // each start url must own its own run. Serial keeps matching unambiguous —
+  // the run IS exactly one account's Page — and bounds concurrent actor cost.
   for (const group of groups) {
     result.runs++;
     // Captured BEFORE the provider call (cost-dashboard meter.ts contract).
     const occurredAt = new Date();
     let run;
     try {
-      run = await runActor(token, [group.pageUrl], {
+      run = await runActor(token, [group.crawlUrl], {
         resultsLimit: RESULTS_LIMIT_PER_PAGE,
       });
     } catch (err) {

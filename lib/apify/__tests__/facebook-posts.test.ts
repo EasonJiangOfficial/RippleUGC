@@ -13,7 +13,7 @@ import { join } from "node:path";
 import {
   apifyItemCandidateIds,
   buildFacebookMetricsUpdate,
-  buildFacebookPageUrl,
+  buildFacebookCrawlUrl,
   extractFacebookPostId,
   hasWritableMetrics,
   mapApifyPostMetrics,
@@ -249,34 +249,34 @@ describe("apifyItemCandidateIds", () => {
   });
 });
 
-describe("buildFacebookPageUrl", () => {
+describe("buildFacebookCrawlUrl", () => {
   it("prefers fbPageId", () => {
     expect(
-      buildFacebookPageUrl({ fbPageId: "111", platformUserId: "222", username: "x" }),
+      buildFacebookCrawlUrl({ fbPageId: "111", platformUserId: "222", username: "x" }),
     ).toBe("https://www.facebook.com/111");
   });
 
   it("falls back to platformUserId when fbPageId is null", () => {
     expect(
-      buildFacebookPageUrl({ fbPageId: null, platformUserId: "222", username: "x" }),
+      buildFacebookCrawlUrl({ fbPageId: null, platformUserId: "222", username: "x" }),
     ).toBe("https://www.facebook.com/222");
   });
 
   it("falls back to a plausible username handle, stripping a leading @", () => {
     expect(
-      buildFacebookPageUrl({ fbPageId: null, platformUserId: null, username: "@BBCEarth" }),
+      buildFacebookCrawlUrl({ fbPageId: null, platformUserId: null, username: "@BBCEarth" }),
     ).toBe("https://www.facebook.com/BBCEarth");
   });
 
   it("rejects an implausible username (spaces) rather than build a broken url", () => {
     expect(
-      buildFacebookPageUrl({ fbPageId: null, platformUserId: null, username: "BBC Earth" }),
+      buildFacebookCrawlUrl({ fbPageId: null, platformUserId: null, username: "BBC Earth" }),
     ).toBeNull();
   });
 
   it("returns null when no identifier is usable", () => {
     expect(
-      buildFacebookPageUrl({ fbPageId: "  ", platformUserId: null, username: null }),
+      buildFacebookCrawlUrl({ fbPageId: "  ", platformUserId: null, username: null }),
     ).toBeNull();
   });
 });

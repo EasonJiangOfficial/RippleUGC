@@ -16,7 +16,7 @@ import {
 const APIFY_BASE = "https://api.apify.com/v2";
 
 export interface RunActorOptions {
-  /** Max recent posts to pull per page url (caps actor cost + run time). */
+  /** Max recent posts to pull per start url (caps actor cost + run time). */
   resultsLimit?: number;
   /** Server-side run cap in seconds; Apify returns HTTP 408 if exceeded. */
   timeoutSecs?: number;
@@ -33,9 +33,15 @@ export interface ApifyRunResult {
 }
 
 /**
- * Run the facebook-posts-scraper actor synchronously against a batch of FB PAGE
- * urls and return its dataset items. Uses `run-sync-get-dataset-items` (one HTTP
- * round-trip that returns the items directly).
+ * Run the facebook-posts-scraper actor synchronously against a batch of FB Page
+ * **or personal-profile** urls and return its dataset items. Uses
+ * `run-sync-get-dataset-items` (one HTTP round-trip that returns the items
+ * directly).
+ *
+ * `startUrls` is an OUTBOUND-FETCH SINK: whatever lands here is fetched by the
+ * vendor on our behalf. Never pass a user-pasted string through — every caller
+ * must hand over a url REBUILT from parsed parts
+ * (buildFacebookCrawlUrl / lib/apify/facebook-profile.ts).
  *
  * NEVER throws: network / actor / rate-limit / timeout failures resolve to
  * `{ ok: false }` with the HTTP status when available, so one bad batch cannot
@@ -44,13 +50,13 @@ export interface ApifyRunResult {
  */
 export async function runFacebookPostsScraper(
   token: string,
-  pageUrls: string[],
+  startUrls: string[],
   options: RunActorOptions = {},
 ): Promise<ApifyRunResult> {
-  if (pageUrls.length === 0) return { ok: true, items: [] };
+  if (startUrls.length === 0) return { ok: true, items: [] };
 
   const input: ApifyFacebookInput = {
-    startUrls: pageUrls.map((url) => ({ url })),
+    startUrls: startUrls.map((url) => ({ url })),
     ...(options.resultsLimit ? { resultsLimit: options.resultsLimit } : {}),
     ...(options.onlyPostsNewerThan
       ? { onlyPostsNewerThan: options.onlyPostsNewerThan }

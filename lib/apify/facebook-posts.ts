@@ -7,12 +7,26 @@
  * stays side-effect-free (Watch-Out rail: never couple worker and app code —
  * shared PURE logic lives in lib/).
  *
- * Actor reality (verified against the live actor build + a live probe run on
- * 2026-07-17, fixture __tests__/fixtures/facebook-posts-scraper.sample.json):
- * the actor accepts Facebook PAGE urls (`startUrls`) and returns the N
- * most-recent posts per page (capped by `resultsLimit`, a per-RUN budget). It
- * does NOT accept a list of individual post urls, so metrics are collected ONE
- * actor run per page and matched back to our PlatformPost rows by post id.
+ * Actor reality: the actor accepts Facebook PAGE **or personal-profile** urls
+ * (`startUrls`) and returns the N most-recent posts per start url (capped by
+ * `resultsLimit`, a per-RUN budget). It does NOT accept a list of individual
+ * post urls, so metrics are collected ONE actor run per start url and matched
+ * back to our PlatformPost rows by post id.
+ *
+ * SCOPE OF THE 2026-07-17 PROBE — read this before re-narrowing the comment.
+ * The recorded probe run (fixture
+ * __tests__/fixtures/facebook-posts-scraper.sample.json) submitted a PAGE
+ * vanity url (facebook.com/BBCEarth), so it demonstrates Page support and says
+ * NOTHING about profiles either way. Until 2026-08-09 this docblock read
+ * "the actor accepts Facebook PAGE urls", which turned the scope of one probe
+ * into an asserted product limitation. Personal-profile support is
+ * owner-confirmed (he configured the actor himself) and is what
+ * worker/facebook-profile-discover.ts depends on. Do not re-word this back
+ * into a limitation without a probe that actually tested a profile url.
+ *
+ * Only two fields in the recorded payload are Page-specific (`pageName`,
+ * `pageAdLibrary`); nothing in this module keys off either, so the mapper is
+ * shape-identical for a profile item.
  */
 
 /** The locked vendor actor id (owner decision — do not swap). */
@@ -20,7 +34,11 @@ export const APIFY_FACEBOOK_POSTS_ACTOR_ID = "KoJrdxJCTtpon81KY";
 
 const FACEBOOK_HOST_RE = /(?:facebook\.com|fb\.com|fb\.watch)/i;
 
-/** Input accepted by the actor (the subset we use). `startUrls` = FB PAGE urls. */
+/**
+ * Input accepted by the actor (the subset we use). `startUrls` = FB Page **or
+ * personal-profile** urls (see the module docblock on the scope of the
+ * 2026-07-17 Page-only probe).
+ */
 export interface ApifyFacebookInput {
   startUrls: { url: string }[];
   resultsLimit?: number;
@@ -39,7 +57,7 @@ export interface ApifyFacebookPost {
   topLevelUrl?: string | null;
   /** Numeric FB post id as string — matches the /posts/{id} segment. */
   postId?: string | null;
-  /** The page url we submitted (echoed from startUrls) — run-level correlation. */
+  /** The start url we submitted (echoed from startUrls) — run-level correlation. */
   inputUrl?: string | null;
   /** View count — present on video/reel posts, ABSENT on photo posts. */
   viewsCount?: number | null;
@@ -109,13 +127,25 @@ function firstPositiveCount(...vals: unknown[]): number | undefined {
 }
 
 /**
- * Build a Facebook PAGE url the actor can crawl from a connected account.
- * Prefers the explicit FB Page id, falls back to `platformUserId` (which IS the
- * FB Page id for FACEBOOK accounts, per normalize-facebook-post-id), then the
- * username handle. Returns null when no usable identifier exists — the caller
- * skips that account.
+ * Build a crawlable Facebook url (Page **or** personal profile) for a connected
+ * account. Prefers the explicit FB Page id, falls back to `platformUserId`
+ * — which is the FB Page id for PFM Page rows (per normalize-facebook-post-id)
+ * and the canonical numeric profile id / vanity handle for METRICS_ONLY
+ * profile rows (lib/apify/facebook-profile.ts writes it) — then the username
+ * handle. Returns null when no usable identifier exists: the caller skips that
+ * account.
+ *
+ * NAMED FOR THE CAPABILITY, NOT THE VENDOR SHAPE. This was
+ * `buildFacebookPageUrl` until 2026-08-09; a function whose NAME asserts "Page"
+ * re-misleads the next reader no matter what the comment says. No back-compat
+ * alias — a dead alias is its own kind of lie.
+ *
+ * A vanity handle only builds a url when it matches /^[A-Za-z0-9.]+$/, so a
+ * display name with a space, or a raw `profile.php?id=<n>` string, returns
+ * null. Profile claims therefore store the PARSED numeric id in
+ * `platformUserId`, never the pasted url.
  */
-export function buildFacebookPageUrl(account: {
+export function buildFacebookCrawlUrl(account: {
   fbPageId?: string | null;
   platformUserId?: string | null;
   username?: string | null;
@@ -135,6 +165,18 @@ export function buildFacebookPageUrl(account: {
  * Pull the numeric post/reel/video id out of a Facebook url. Handles /reel/,
  * /videos/, /posts/, /watch?v=, /permalink/ and story_fbid forms. Returns null
  * for opaque `pfbid...` slugs (no numeric id) and non-facebook urls.
+ *
+ * DO NOT "FIX" THE pfbid CASE BY ACCEPTING THE SLUG. `pfbid…` permalinks are
+ * PER-VIEWER and non-stable — the same post yields a different slug to a
+ * different session — so keying `PlatformPost.platformPostId` on one would mint
+ * a duplicate row on every scrape pass (and, for a campaign-attached account,
+ * pay for the same video twice). Personal-profile VIDEO and REEL permalinks
+ * carry numeric ids and extract cleanly; text/photo/share permalinks are the
+ * ones that drop, and RippleUGC pays on video views. The profile discovery job
+ * COUNTS what it skips (`itemsSkippedNoId`) instead of guessing. If that
+ * counter ever shows profile VIDEOS arriving with only a pfbid, the fix is to
+ * key on `feedbackId` (base64 of `feedback:<numeric postId>`, stable), never to
+ * widen this extractor.
  */
 export function extractFacebookPostId(url: unknown): string | null {
   const u = clean(url);
