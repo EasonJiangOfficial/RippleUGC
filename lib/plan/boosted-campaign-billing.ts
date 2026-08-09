@@ -1,0 +1,1019 @@
+/**
+ * lib/plan/boosted-campaign-billing.ts — THE RECURRING CHARGE. Turning a
+ * campaign's boost ON, turning it OFF, and re-billing it every month.
+ *
+ * ═══ THE GAP THIS CLOSES ═══════════════════════════════════════════════════
+ * `lib/plan/boosted-campaigns.ts` has priced a boosted campaign at 50 credits a
+ * month since 2026-08-08, and until this module its own header said what was
+ * missing, verbatim: *"NOTHING CHARGES IT YET, AND NOTHING PRETENDS TO"*.
+ * Nothing in the tree could set `Campaign.fulfilment` to BOOSTED either, and
+ * that pairing was correct — a boost granted without being billed is the exact
+ * $25/month-per-campaign cost leak the NORMAL/BOOSTED split exists to close,
+ * pointing the other way. Both halves ship here.
+ *
+ * ═══ THE CHARGE MODEL, AND WHY IT IS THIS ONE ══════════════════════════════
+ * A boosted campaign is the FIRST recurring per-resource charge in this repo.
+ * The credit cycle GRANTS; it has never BILLED. Three questions had to be
+ * answered, and the answers are the whole design:
+ *
+ * ── (1) WHEN DOES IT CHARGE? ───────────────────────────────────────────────
+ * ON BOOST **and** ON EVERY BILLING-PERIOD RENEWAL, at the FULL price, with NO
+ * PRORATION either way. The unit of billing is one (campaign, billing period)
+ * pair at {@link BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits.
+ *
+ * Not "on the cycle tick only": that would give away the remainder of the
+ * current period free, and a creator who boosts on day 2, un-boosts on day 27
+ * and repeats would run partner campaigns — real $25/month cost — for nothing,
+ * forever.
+ *
+ * Not pro-rated: the OWNER's cost is not pro-rated. The partner bills $25 for
+ * the MONTH a campaign exists, not for the days it was switched on, so a
+ * day-counted price would sell below cost for exactly the usage pattern that is
+ * cheapest to abuse. Charging a whole period up front and serving the whole
+ * period is the honest version of the same trade, and it is what
+ * {@link BOOSTED_CAMPAIGN_REFUND_ON_UNBOOST} = false is the other half of.
+ *
+ * ── (2) WHAT HAPPENS WHEN THE BALANCE IS SHORT AT RENEWAL? ─────────────────
+ * The campaign is **SUSPENDED** — flipped back to NORMAL, `boostedAt` cleared —
+ * and the creator is **TOLD**, by name, with the price, their balance and the
+ * shortfall, through the inbox + email channel. Both halves are required and
+ * neither is optional:
+ *
+ *   · IT DOES NOT KEEP BOOSTING. Leaving it on would bill the OWNER $25/month
+ *     for a customer who has just demonstrated they cannot pay, indefinitely,
+ *     and would make the credit balance decorative.
+ *   · IT IS NEVER SILENT. `notifyBoostSuspended` is issued in the same sweep,
+ *     deduped per (campaign, period) so a daily re-run cannot spam, and the
+ *     cron raises an operator ALERT with the totals.
+ *
+ * ⚠️ SUSPENSION ORDER IS THE ROSTER ORDER, so a creator who can afford SOME of
+ * their boosts keeps the ones they have held LONGEST and loses the newest. That
+ * is the same "first come, first free" rule the inclusion uses
+ * ({@link BOOSTED_CAMPAIGN_ORDER_BY}); using one rule for both means the answer
+ * to "which campaign is affected" never depends on which code path is asking.
+ *
+ * ⚠️ THE KILL SWITCH AND A FROZEN ACCOUNT ARE **NOT** INABILITY TO PAY, and
+ * must never suspend. Both are OPERATOR states (an incident; a deliberate
+ * freeze). Refusing the charge and retrying tomorrow is recoverable; tearing
+ * down every boosted campaign on the platform because somebody engaged the
+ * emergency stop is not. They are counted as `blocked` and reported.
+ *
+ * ── (3) HOW IS IT IDEMPOTENT? ──────────────────────────────────────────────
+ * {@link boostedCampaignChargeKey} — `boosted-campaign:<campaignId>:<cycleKey>`
+ * on `CreditLedgerEntry.idempotencyKey`, which is UNIQUE, consulted by
+ * `debitCreditsInTx` BEFORE every gate it has. Read that function's docblock
+ * before touching anything here: a monthly charge that runs twice is 50 stolen
+ * credits, and credits ROLL OVER, so there is no end-of-cycle sweep left to wash
+ * it away.
+ *
+ * The `cycleKey` comes from `billingCycleKey` — the user's ANNIVERSARY billing
+ * period, never wall-clock "now" — for the same reason the grant does
+ * (lib/credits/billing-cycle.ts). A `${y}-${m}` key would re-bill every creator
+ * whose anchor is not the 1st, once a month, permanently.
+ *
+ * ⚠️ THE SWEEP RUNS DAILY, NOT MONTHLY, exactly like the grant cron. On the ~29
+ * days that are not a given creator's anniversary every key is already charged
+ * and the run writes nothing; on the one that is, the period rolls. A missed day
+ * therefore SELF-HEALS instead of skipping a month.
+ *
+ * ═══ ⛳ THE GRANT-FIRST INVARIANT — WHY CRON ORDERING IS NOT LOAD-BEARING ═══
+ * A creator is charged for period K only once their GRANT for period K exists
+ * (`CreditCycleEvent` (account, K, GRANT)). Otherwise the sweep DEFERS: it
+ * writes nothing and counts the user, and the next daily tick picks them up.
+ *
+ * Without this, the two crons would be coupled by their schedule: bill at 03:00
+ * before the 03:00 grant lands and every creator whose anniversary is today is
+ * charged against LAST period's leftovers, most are short, and the sweep
+ * suspends the entire boosted population on their renewal morning. With it, the
+ * order the two jobs happen to run in cannot cause that — and neither can a
+ * grant that failed and is retrying, which is the case a schedule tweak would
+ * not have covered at all.
+ *
+ * ═══ ⚠️ THE COLUMNS DO NOT EXIST IN THE DATABASE YET ═══════════════════════
+ * `Campaign.fulfilment` (20260809120000_v2_pricing_ladder) and
+ * `Campaign.boostedAt` (20260810120000_campaign_boosted_at) are both WRITTEN
+ * and deliberately NOT APPLIED, so every query here fails at the database until
+ * an operator deploys them. That is caught, not ignored: see
+ * {@link isBoostedBillingUnavailable}. The route reports boosting as
+ * unavailable and the sweep reports itself unavailable rather than 500ing or
+ * alerting an outage every night — the same shape the admin roll-up already
+ * uses (app/api/admin/usage/route.ts).
+ *
+ * WORKER BOUNDARY: this module runs in the Railway worker, so it must not pull
+ * `next/*` or `next-auth`. It therefore takes the caller's already-resolved
+ * EFFECTIVE plan (like `lib/editor/requests.ts`) or resolves it through the
+ * worker-safe `resolveEffectivePlan`, and NEVER imports `lib/plan.ts`.
+ * ⚠️ It deliberately lives in `lib/plan/` and NOT in `lib/credits/`:
+ * `lib/credits/__tests__/boundary.test.ts` walks that directory's whole import
+ * closure, and the creator notification this module must send
+ * (`lib/notification-service.ts`) reaches the email stack. Putting the driver
+ * there would have meant either breaking that sentinel or suspending boosts
+ * silently, and silence is the one thing the owner ruled out.
+ */
+import { Prisma } from "@prisma/client";
+import type { Plan as PrismaPlan } from "@prisma/client";
+
+import { prisma } from "@/lib/prisma";
+import { billingCycleKey } from "@/lib/credits/billing-cycle";
+import { debitCreditsInTx } from "@/lib/credits/debit";
+import {
+  CREDIT_EFFECTIVE_PLAN_SELECT,
+  resolveEffectivePlan,
+} from "@/lib/credits/effective-plan";
+import { getCreditBalance } from "@/lib/credits/account";
+import { CREDIT_TX_OPTIONS, type PrismaTx } from "@/lib/credits/tx";
+import { createNotification } from "@/lib/notification-service";
+import {
+  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+  BOOSTED_CAMPAIGN_ORDER_BY,
+  BOOSTED_CAMPAIGN_REF_TYPE,
+  BOOSTED_CAMPAIGN_WHERE,
+  CAMPAIGN_FULFILMENT,
+  boostedCampaignChargeKey,
+  quoteCampaignBoost,
+  splitBoostedCampaignRoster,
+  type BoostedCampaignQuote,
+} from "@/lib/plan/boosted-campaigns";
+import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
+
+/**
+ * The notification type string for a suspended boost. A plain string like every
+ * other `Notification.type` in this repo (the column is a String, not an enum).
+ */
+export const BOOST_SUSPENDED_NOTIFICATION_TYPE = "BOOSTED_CAMPAIGN_SUSPENDED";
+
+/**
+ * ⚠️ IS THIS FAILURE "THE MIGRATION IS NOT DEPLOYED" RATHER THAN A REAL ERROR?
+ *
+ * `Campaign.fulfilment` and `Campaign.boostedAt` exist in schema.prisma and in
+ * the generated client, but NOT in the database — both migrations are written
+ * and unapplied on purpose. Prisma surfaces that as `P2022` (column does not
+ * exist) or, for a missing enum type, `P2021`/a raw 42703/42704.
+ *
+ * Recognised so the surfaces above can say "boosting is not switched on yet"
+ * instead of 500ing at a creator or paging an operator every night. It is
+ * deliberately NARROW — any other database error still propagates, because
+ * "swallow everything" in a money path is how an unbilled month goes unnoticed.
+ */
+export function isBoostedBillingUnavailable(err: unknown): boolean {
+  if (err instanceof Prisma.PrismaClientKnownRequestError) {
+    if (err.code === "P2022" || err.code === "P2021") return true;
+  }
+  const message = err instanceof Error ? err.message : String(err ?? "");
+  return (
+    /column .*(fulfilment|boostedAt)/i.test(message) ||
+    /type "CampaignFulfilment" does not exist/i.test(message)
+  );
+}
+
+/**
+ * Transaction-scoped advisory lock serialising every BOOST DECISION for ONE
+ * creator.
+ *
+ * ⚠️ WITHOUT IT, THE INCLUSION IS NOT A CAP. Two boost requests racing for the
+ * same PRO account both read "0 boosted campaigns", both conclude they are
+ * inside the inclusion of 1, and both go through free — $25/month of partner
+ * cost with no charge behind it, created by a double-click. Neither the ledger's
+ * per-entry unique key nor the credit account's `version` CAS can catch that:
+ * the two calls debit NOTHING and touch two DIFFERENT campaign rows, so there is
+ * no row and no key for them to collide on. (This repo has been bitten by
+ * exactly this shape before — a per-row CAS proves two actors cannot claim the
+ * same row, and proves nothing at all about "at most N per actor".)
+ *
+ * Its OWN key namespace, so it can never collide with `credit-account:*`
+ * (lib/credits/tx.ts) or `escrow-account:*`. MUST be the first statement in the
+ * transaction, before the count it protects — a lock taken after its read is as
+ * broken as no lock.
+ *
+ * ⚠️ THE `-lock` SUFFIX IS NOT NOISE. Without it this key would read
+ * `boosted-campaign:<userId>` and the CHARGE key reads
+ * `boosted-campaign:<campaignId>:<cycleKey>` — two different namespaces, two
+ * different id kinds, one prefix, and a guard that looks for hand-written
+ * charge keys could not tell them apart. Distinct prefixes make both the human
+ * and the guard unambiguous.
+ */
+async function acquireBoostedCampaignLock(tx: PrismaTx, userId: string): Promise<void> {
+  if (typeof (tx as { $executeRaw?: unknown }).$executeRaw !== "function") return;
+  await tx.$executeRaw(
+    Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`boosted-campaign-lock:${userId}`}, 0))`,
+  );
+}
+
+/** The campaign columns every path here reads. One constant so they cannot drift. */
+const BOOST_CAMPAIGN_SELECT = {
+  id: true,
+  name: true,
+  userId: true,
+  fulfilment: true,
+  boostedAt: true,
+  archivedAt: true,
+  masterCampaignId: true,
+} as const;
+
+interface BoostCampaignRow {
+  id: string;
+  name: string;
+  userId: string;
+  fulfilment: "NORMAL" | "BOOSTED";
+  boostedAt: Date | null;
+  archivedAt: Date | null;
+  masterCampaignId: string | null;
+}
+
+export type BoostRefusalReason =
+  /** No such campaign, or it is not this creator's. */
+  | "NOT_FOUND"
+  /** LITE / FREE / ADMIN — no premium rail, so no boost, whatever they bought. */
+  | "PLAN_NOT_ELIGIBLE"
+  /** A joined brand/community replica. Not the creator's campaign to boost. */
+  | "JOINED_REPLICA"
+  /** Archived campaigns are assumed torn down at the partner. */
+  | "ARCHIVED"
+  /** Not enough credits. Render the top-up upsell — `shortfallCredits` says how many. */
+  | "INSUFFICIENT_CREDITS"
+  /** The credit kill switch is engaged (or unreadable — it fails CLOSED). */
+  | "CREDITS_HALTED"
+  /** Operator freeze on this credit account. */
+  | "ACCOUNT_FROZEN"
+  /** The columns are not deployed yet. Nothing is wrong with the request. */
+  | "BILLING_UNAVAILABLE";
+
+export type BoostCampaignResult =
+  | {
+      ok: true;
+      campaignId: string;
+      /** True when the campaign was ALREADY boosted — nothing was charged. */
+      alreadyBoosted: boolean;
+      chargedCredits: number;
+      /** True when this boost fell inside the plan's inclusion (free). */
+      withinInclusion: boolean;
+      balanceCredits: number | null;
+      cycleKey: string;
+      quote: BoostedCampaignQuote;
+    }
+  | {
+      ok: false;
+      reason: BoostRefusalReason;
+      message: string;
+      requiredCredits?: number;
+      balanceCredits?: number;
+      shortfallCredits?: number;
+    };
+
+/**
+ * ⛳ TURN BOOSTING **ON** for one campaign the creator owns.
+ *
+ * ═══ CHARGE AND FLIP COMMIT TOGETHER, OR NEITHER DOES ══════════════════════
+ * The debit and the `fulfilment` write are in ONE transaction, the same
+ * discipline `lib/editor/requests.ts` and `lib/scheduling/hooks.ts` use. The two
+ * failure modes that buys out of existence are both permanent:
+ *   · charged but not boosted — the creator paid 50 credits for nothing, and no
+ *     row exists to point at when they complain;
+ *   · boosted but not charged — the owner pays the partner $25/month forever
+ *     for a campaign nobody was billed for. This is THE leak.
+ *
+ * `plan` is the caller's already-resolved **EFFECTIVE** plan, never
+ * `user.plan`: 135 of production's 140 MAX rows are trial-created and a lapsed
+ * trial still stores MAX, which would hand a free-rider the partner rail.
+ */
+export async function boostCampaign(input: {
+  userId: string;
+  plan: PrismaPlan;
+  campaignId: string;
+  /** Injected by tests; production passes nothing and gets the real clock. */
+  now?: Date;
+  purchasedAddOns?: number;
+}): Promise<BoostCampaignResult> {
+  const now = input.now ?? new Date();
+
+  // The plan gate FIRST, before any campaign read — a LITE creator must not be
+  // able to probe campaign ids through the difference between NOT_FOUND and
+  // PLAN_NOT_ELIGIBLE, and must not reach the credit path at all.
+  if (!isExternalHandoffPlan(input.plan)) {
+    return {
+      ok: false,
+      reason: "PLAN_NOT_ELIGIBLE",
+      message:
+        "Boosting runs on the partner rail, which this plan does not include. " +
+        "Upgrade to Pro or Max to boost a campaign.",
+    };
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { id: input.userId },
+    select: { id: true, createdAt: true },
+  });
+  if (!user) {
+    return { ok: false, reason: "NOT_FOUND", message: "Campaign not found" };
+  }
+  const cycleKey = billingCycleKey(user, now);
+
+  try {
+    return await prisma.$transaction(async (tx) => {
+      // ⚠️ FIRST STATEMENT, before the count it protects. See the lock's docblock.
+      await acquireBoostedCampaignLock(tx, input.userId);
+
+      const campaign = (await tx.campaign.findFirst({
+        where: { id: input.campaignId, userId: input.userId },
+        select: BOOST_CAMPAIGN_SELECT,
+      })) as BoostCampaignRow | null;
+
+      if (!campaign) {
+        return { ok: false as const, reason: "NOT_FOUND" as const, message: "Campaign not found" };
+      }
+
+      // ALREADY ON — idempotent, and charges nothing. A double-submit, a retried
+      // fetch and a stale UI all land here rather than buying a second period.
+      if (campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED) {
+        const roster = await liveBoostedCampaigns(tx, input.userId);
+        return {
+          ok: true as const,
+          campaignId: campaign.id,
+          alreadyBoosted: true,
+          chargedCredits: 0,
+          withinInclusion: splitBoostedCampaignRoster(
+            input.plan,
+            roster,
+            input.purchasedAddOns,
+          ).included.some((c) => c.id === campaign.id),
+          balanceCredits: null,
+          cycleKey,
+          quote: quoteCampaignBoost(
+            input.plan,
+            Math.max(0, roster.length - 1),
+            input.purchasedAddOns,
+          ),
+        };
+      }
+
+      if (campaign.archivedAt !== null) {
+        return {
+          ok: false as const,
+          reason: "ARCHIVED" as const,
+          message:
+            "This campaign is archived. Restore it before boosting — an archived " +
+            "campaign is assumed torn down at the partner.",
+        };
+      }
+
+      // A JOINED replica belongs to somebody else's program. It never ate the
+      // plan quota (owner bug, 2026-07-02) and must not eat a boost entitlement
+      // — the same exclusion BOOSTED_CAMPAIGN_WHERE makes on the counting side,
+      // stated here on the WRITING side so the two can never disagree about
+      // which population is billable.
+      if (campaign.masterCampaignId !== null) {
+        return {
+          ok: false as const,
+          reason: "JOINED_REPLICA" as const,
+          message:
+            "This is your copy of a campaign you joined. Ask the brand or community " +
+            "to boost their program — boosting is set on the campaign you own.",
+        };
+      }
+
+      const existing = await liveBoostedCampaigns(tx, input.userId);
+      const quote = quoteCampaignBoost(input.plan, existing.length, input.purchasedAddOns);
+
+      let chargedCredits = 0;
+      let balanceCredits: number | null = null;
+
+      if (quote.chargeCredits > 0) {
+        const debit = await debitCreditsInTx(tx, {
+          userId: input.userId,
+          plan: input.plan,
+          action: "BOOSTED_CAMPAIGN",
+          unitCount: 1,
+          refType: BOOSTED_CAMPAIGN_REF_TYPE,
+          refId: campaign.id,
+          idempotencyKey: boostedCampaignChargeKey(campaign.id, cycleKey),
+          cycleKey,
+          memo: `Boosted campaign "${campaign.name}" — ${cycleKey}`,
+        });
+
+        if (!debit.ok) {
+          // RETURNING, not throwing: nothing has been written yet, so the
+          // transaction commits an empty change set and the campaign stays
+          // NORMAL. Throwing would work too, but the refusal carries the numbers
+          // the top-up upsell needs and an exception would strand them.
+          return {
+            ok: false as const,
+            reason: debit.reason,
+            message: debit.message,
+            requiredCredits: debit.requiredCredits,
+            balanceCredits: debit.balanceCredits,
+            shortfallCredits: debit.shortfallCredits,
+          };
+        }
+        chargedCredits = debit.metered ? debit.chargedCredits : 0;
+        balanceCredits = debit.metered ? debit.balanceCredits : null;
+      }
+
+      await tx.campaign.update({
+        where: { id: campaign.id },
+        // `boostedAt` is written in the SAME statement as `fulfilment`, so a
+        // BOOSTED row can never exist without the timestamp the inclusion order
+        // is decided by.
+        data: { fulfilment: CAMPAIGN_FULFILMENT.BOOSTED, boostedAt: now },
+      });
+
+      return {
+        ok: true as const,
+        campaignId: campaign.id,
+        alreadyBoosted: false,
+        chargedCredits,
+        withinInclusion: quote.withinInclusion,
+        balanceCredits,
+        cycleKey,
+        quote,
+      };
+    }, CREDIT_TX_OPTIONS);
+  } catch (err) {
+    if (isBoostedBillingUnavailable(err)) return billingUnavailableRefusal();
+    throw err;
+  }
+}
+
+function billingUnavailableRefusal(): BoostCampaignResult {
+  return {
+    ok: false,
+    reason: "BILLING_UNAVAILABLE",
+    message:
+      "Boosted campaigns are not switched on for this environment yet. " +
+      "No charge was made and nothing was changed.",
+  };
+}
+
+/** The creator's LIVE boosted campaigns, in inclusion order. ONE definition. */
+async function liveBoostedCampaigns(
+  tx: PrismaTx,
+  userId: string,
+): Promise<BoostCampaignRow[]> {
+  return (await tx.campaign.findMany({
+    where: { userId, ...BOOSTED_CAMPAIGN_WHERE },
+    select: BOOST_CAMPAIGN_SELECT,
+    orderBy: [...BOOSTED_CAMPAIGN_ORDER_BY],
+  })) as unknown as BoostCampaignRow[];
+}
+
+export interface UnboostCampaignResult {
+  ok: boolean;
+  reason?: "NOT_FOUND" | "BILLING_UNAVAILABLE";
+  message?: string;
+  campaignId?: string;
+  /** True when it was already NORMAL — nothing changed. */
+  alreadyNormal?: boolean;
+  /**
+   * The period the creator has already paid for and will be served for. NOT
+   * refunded — see {@link BOOSTED_CAMPAIGN_REFUND_ON_UNBOOST}.
+   */
+  paidThroughCycleKey?: string;
+}
+
+/**
+ * ⛳ TURN BOOSTING **OFF**. Stops every future charge. Refunds NOTHING.
+ *
+ * The no-refund rule is stated in
+ * {@link BOOSTED_CAMPAIGN_REFUND_ON_UNBOOST} and is a policy decision, not a
+ * missing feature: the partner's $25 for the month is already spent, so a
+ * pro-rata refund would return revenue against an unrecoverable cost and would
+ * make boost/un-boost churn a way to run partner campaigns for nearly free.
+ * `lib/credits/refund.ts` exists and an operator can still use it for a genuine
+ * exception.
+ *
+ * ⚠️ NO CREDIT WRITE HAPPENS HERE AT ALL, which is why there is no idempotency
+ * key: the only mutation is `fulfilment → NORMAL`, and setting a column to the
+ * value it already holds is its own idempotency.
+ */
+export async function unboostCampaign(input: {
+  userId: string;
+  campaignId: string;
+  now?: Date;
+}): Promise<UnboostCampaignResult> {
+  const now = input.now ?? new Date();
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: input.userId },
+      select: { id: true, createdAt: true },
+    });
+    if (!user) return { ok: false, reason: "NOT_FOUND", message: "Campaign not found" };
+
+    const campaign = (await prisma.campaign.findFirst({
+      where: { id: input.campaignId, userId: input.userId },
+      select: BOOST_CAMPAIGN_SELECT,
+    })) as BoostCampaignRow | null;
+    if (!campaign) return { ok: false, reason: "NOT_FOUND", message: "Campaign not found" };
+
+    const paidThroughCycleKey = billingCycleKey(user, now);
+
+    if (campaign.fulfilment !== CAMPAIGN_FULFILMENT.BOOSTED) {
+      return { ok: true, campaignId: campaign.id, alreadyNormal: true, paidThroughCycleKey };
+    }
+
+    await prisma.campaign.update({
+      where: { id: campaign.id },
+      data: { fulfilment: CAMPAIGN_FULFILMENT.NORMAL, boostedAt: null },
+    });
+
+    return { ok: true, campaignId: campaign.id, alreadyNormal: false, paidThroughCycleKey };
+  } catch (err) {
+    if (isBoostedBillingUnavailable(err)) {
+      return {
+        ok: false,
+        reason: "BILLING_UNAVAILABLE",
+        message: "Boosted campaigns are not switched on for this environment yet.",
+      };
+    }
+    throw err;
+  }
+}
+
+/** What the creator is shown BEFORE they confirm. */
+export interface BoostPreview {
+  available: boolean;
+  eligible: boolean;
+  campaignId: string;
+  /** Is this campaign boosted right now? */
+  boosted: boolean;
+  boostedAt: string | null;
+  /** Live boosted campaigns this creator runs (this one included). */
+  activeCount: number;
+  entitledCount: number;
+  /** Inclusion slots still unused. */
+  remainingIncluded: number;
+  /** Credits turning this ON costs right now. 0 inside the inclusion. */
+  chargeCredits: number;
+  /** ...and every period after, if left on. Same number — it RECURS. */
+  recurringCredits: number;
+  /** The period this quote is for. */
+  cycleKey: string;
+  /** When the next charge would fall due. ISO, UTC. */
+  nextChargeAt: string | null;
+  balanceCredits: number | null;
+  /** Credits they would need to buy. 0 when they can already afford it. */
+  shortfallCredits: number;
+  /** True when this campaign cannot be boosted for a structural reason. */
+  blockedReason: BoostRefusalReason | null;
+}
+
+/**
+ * ⛳ THE NUMBER THE CREATOR SEES BEFORE THEY CONFIRM.
+ *
+ * Read-only, and it is NOT a reservation: the balance can move between this call
+ * and {@link boostCampaign}, which stays the only authority — the same contract
+ * `quoteCredits` states in lib/credits/debit.ts. It exists because the owner's
+ * rule for the whole credit system is that a charge is visible BEFORE the act,
+ * not after it, and because "50 credits a month, every month" is the single
+ * fact about this feature a creator most needs to have been told.
+ */
+export async function previewCampaignBoost(input: {
+  userId: string;
+  plan: PrismaPlan;
+  campaignId: string;
+  now?: Date;
+  purchasedAddOns?: number;
+}): Promise<BoostPreview> {
+  const now = input.now ?? new Date();
+  const eligible = isExternalHandoffPlan(input.plan);
+
+  const empty = (
+    over: Partial<BoostPreview> = {},
+  ): BoostPreview => ({
+    available: true,
+    eligible,
+    campaignId: input.campaignId,
+    boosted: false,
+    boostedAt: null,
+    activeCount: 0,
+    entitledCount: 0,
+    remainingIncluded: 0,
+    chargeCredits: 0,
+    recurringCredits: 0,
+    cycleKey: "",
+    nextChargeAt: null,
+    balanceCredits: null,
+    shortfallCredits: 0,
+    blockedReason: null,
+    ...over,
+  });
+
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: input.userId },
+      select: { id: true, createdAt: true },
+    });
+    if (!user) return empty({ blockedReason: "NOT_FOUND" });
+
+    const cycleKey = billingCycleKey(user, now);
+    const nextChargeAt = nextBillingPeriodStart(user, now).toISOString();
+
+    const campaign = (await prisma.campaign.findFirst({
+      where: { id: input.campaignId, userId: input.userId },
+      select: BOOST_CAMPAIGN_SELECT,
+    })) as BoostCampaignRow | null;
+    if (!campaign) return empty({ cycleKey, blockedReason: "NOT_FOUND" });
+
+    if (!eligible) {
+      return empty({ cycleKey, nextChargeAt, blockedReason: "PLAN_NOT_ELIGIBLE" });
+    }
+
+    const live = (await prisma.campaign.findMany({
+      where: { userId: input.userId, ...BOOSTED_CAMPAIGN_WHERE },
+      select: BOOST_CAMPAIGN_SELECT,
+      orderBy: [...BOOSTED_CAMPAIGN_ORDER_BY],
+    })) as unknown as BoostCampaignRow[];
+
+    const boosted = campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED;
+    // EXCLUDING this campaign, because the quote answers "what does ONE MORE
+    // cost" and a campaign already on the list is not one more.
+    const others = live.filter((c) => c.id !== campaign.id);
+    const quote = quoteCampaignBoost(input.plan, others.length, input.purchasedAddOns);
+
+    const balance = await getCreditBalance(input.userId);
+    const shortfallCredits = Math.max(0, quote.chargeCredits - balance.balanceCredits);
+
+    const blockedReason: BoostRefusalReason | null =
+      campaign.archivedAt !== null
+        ? "ARCHIVED"
+        : campaign.masterCampaignId !== null
+          ? "JOINED_REPLICA"
+          : null;
+
+    return {
+      available: true,
+      eligible,
+      campaignId: campaign.id,
+      boosted,
+      boostedAt: campaign.boostedAt ? campaign.boostedAt.toISOString() : null,
+      activeCount: live.length,
+      entitledCount: quote.entitledCount,
+      remainingIncluded: quote.remainingIncluded,
+      chargeCredits: quote.chargeCredits,
+      recurringCredits: quote.recurringCredits,
+      cycleKey,
+      nextChargeAt,
+      balanceCredits: balance.balanceCredits,
+      shortfallCredits,
+      blockedReason,
+    };
+  } catch (err) {
+    if (isBoostedBillingUnavailable(err)) {
+      return empty({ available: false, blockedReason: "BILLING_UNAVAILABLE" });
+    }
+    throw err;
+  }
+}
+
+/**
+ * Start of the NEXT billing period — i.e. when the recurring charge falls due.
+ *
+ * Derived from `billingPeriodStart` + one calendar month rather than "+30 days":
+ * the anchor day is clamped to 1..28 (lib/credits/billing-cycle.ts), so adding a
+ * month is exact and needs no month-length table.
+ */
+function nextBillingPeriodStart(user: { createdAt: Date }, now: Date): Date {
+  const day = Math.min(Math.max(user.createdAt.getUTCDate(), 1), 28);
+  const y = now.getUTCFullYear();
+  const m = now.getUTCMonth();
+  return now.getUTCDate() >= day
+    ? new Date(Date.UTC(y, m + 1, day))
+    : new Date(Date.UTC(y, m, day));
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// THE DAILY SWEEP
+// ══════════════════════════════════════════════════════════════════════════
+
+/** Users per cursor page. Small — the population is "creators with at least one
+ *  live boosted campaign", which is a handful, and each one costs a transaction. */
+export const BOOSTED_CHARGE_PAGE_SIZE = 200;
+
+/**
+ * Per-user work in flight. LOWER than the grant driver's 8 on purpose: this runs
+ * in the same worker process, on the same connection pool, and each user here is
+ * up to N transactions (one per chargeable campaign) rather than one.
+ */
+export const BOOSTED_CHARGE_CONCURRENCY = 4;
+
+/** Blast-radius fuse, exactly like `CREDIT_CYCLE_MAX_USERS`. Not a tuning knob. */
+export const BOOSTED_CHARGE_MAX_USERS = 100_000;
+
+export interface BoostedChargeRunSummary {
+  /** False when the columns are not deployed. Every other number is 0. */
+  available: boolean;
+  /** Creators with at least one live boosted campaign. */
+  scanned: number;
+  /** Campaigns charged 50 credits by THIS run. */
+  charged: number;
+  chargedCredits: number;
+  /** Campaigns whose charge for this period already existed — the steady state. */
+  alreadyCharged: number;
+  /** Campaigns inside a plan's inclusion. Free, never charged. */
+  included: number;
+  /** Campaigns un-boosted because the balance could not cover the renewal. */
+  suspended: number;
+  /** Campaigns un-boosted because the plan no longer reaches the premium rail. */
+  suspendedIneligible: number;
+  /**
+   * Campaigns whose charge was refused by the KILL SWITCH or an account FREEZE.
+   * NOT suspended — an operator state is not an inability to pay.
+   */
+  blocked: number;
+  /** Creators skipped because their period's GRANT has not landed yet. */
+  deferred: number;
+  /** Creators whose sweep threw. The run CONTINUED past each one. */
+  failed: number;
+  truncated: boolean;
+  durationMs: number;
+}
+
+export interface RunBoostedChargesOptions {
+  now?: Date;
+  pageSize?: number;
+  concurrency?: number;
+  maxUsers?: number;
+}
+
+const emptySummary = (): BoostedChargeRunSummary => ({
+  available: true,
+  scanned: 0,
+  charged: 0,
+  chargedCredits: 0,
+  alreadyCharged: 0,
+  included: 0,
+  suspended: 0,
+  suspendedIneligible: 0,
+  blocked: 0,
+  deferred: 0,
+  failed: 0,
+  truncated: false,
+  durationMs: 0,
+});
+
+interface SweepUser {
+  id: string;
+  createdAt: Date;
+  plan: PrismaPlan;
+  trialEndsAt: Date | null;
+  stripeSubscriptionId: string | null;
+  trialDecisionMade: boolean;
+}
+
+/**
+ * ⛳⛳ THE RECURRING CHARGE. Runs DAILY; bills once per (campaign, period).
+ *
+ * Read this module's header before changing anything here — in particular the
+ * GRANT-FIRST INVARIANT (why a creator whose period grant has not landed is
+ * DEFERRED rather than charged and suspended) and the suspension rules.
+ *
+ * ─── PARTIAL FAILURE: ISOLATE AND CONTINUE, NEVER ABORT ───────────────────
+ * Same contract as `runCreditCycle`: one creator's sweep failing must not cost
+ * every later creator theirs, so each is independently try/caught, counted into
+ * `failed`, and the walk continues. That is safe precisely BECAUSE every charge
+ * is idempotent per (campaign, period) — a failed creator retries, correctly, on
+ * the next tick. A PAGE read failing does abort: that is not a per-user
+ * condition and means the database is unavailable.
+ */
+export async function runBoostedCampaignCharges(
+  options: RunBoostedChargesOptions = {},
+): Promise<BoostedChargeRunSummary> {
+  const now = options.now ?? new Date();
+  const pageSize = options.pageSize ?? BOOSTED_CHARGE_PAGE_SIZE;
+  const concurrency = options.concurrency ?? BOOSTED_CHARGE_CONCURRENCY;
+  const maxUsers = options.maxUsers ?? BOOSTED_CHARGE_MAX_USERS;
+  const startedAt = Date.now();
+  const summary = emptySummary();
+
+  let cursor: string | undefined;
+
+  try {
+    for (;;) {
+      if (summary.scanned >= maxUsers) {
+        summary.truncated = true;
+        break;
+      }
+      const take = Math.min(pageSize, maxUsers - summary.scanned);
+
+      // The candidate set is EXACTLY "creators with at least one live boosted
+      // campaign", expressed through the one frozen predicate so it can never be
+      // measured over a different population than the admin roll-up or the
+      // per-user roster.
+      const page = (await prisma.user.findMany({
+        where: { campaigns: { some: { ...BOOSTED_CAMPAIGN_WHERE } } },
+        select: { id: true, createdAt: true, ...CREDIT_EFFECTIVE_PLAN_SELECT },
+        orderBy: { id: "asc" },
+        take,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      })) as unknown as SweepUser[];
+
+      if (page.length === 0) break;
+      cursor = page[page.length - 1].id;
+      summary.scanned += page.length;
+
+      await mapWithConcurrency(page, concurrency, async (user) => {
+        try {
+          await sweepOneUser(user, now, summary);
+        } catch (err) {
+          summary.failed += 1;
+          console.error(
+            `[boosted-charge] sweep FAILED for user ${user.id} ` +
+              `(cycle ${billingCycleKey(user, now)}): ` +
+              `${err instanceof Error ? err.message : String(err)} — ` +
+              `continuing; this user retries on the next tick.`,
+            err,
+          );
+        }
+      });
+
+      if (page.length < take) break;
+    }
+  } catch (err) {
+    if (!isBoostedBillingUnavailable(err)) throw err;
+    // The columns are not deployed. Not an incident — report it and stop.
+    summary.available = false;
+    summary.durationMs = Date.now() - startedAt;
+    return summary;
+  }
+
+  summary.durationMs = Date.now() - startedAt;
+  return summary;
+}
+
+async function sweepOneUser(
+  user: SweepUser,
+  now: Date,
+  summary: BoostedChargeRunSummary,
+): Promise<void> {
+  const plan = resolveEffectivePlan(user, now);
+  const cycleKey = billingCycleKey(user, now);
+
+  const live = (await prisma.campaign.findMany({
+    where: { userId: user.id, ...BOOSTED_CAMPAIGN_WHERE },
+    select: BOOST_CAMPAIGN_SELECT,
+    orderBy: [...BOOSTED_CAMPAIGN_ORDER_BY],
+  })) as unknown as BoostCampaignRow[];
+  if (live.length === 0) return;
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // NO LONGER ON A PREMIUM-RAIL PLAN (a PRO/MAX creator who dropped to LITE,
+  // or a trial that lapsed). Their entitlement is 0 and always will be, so
+  // there is nothing to charge and no future in which these campaigns become
+  // payable — every one costs the OWNER $25/month for a rail the customer no
+  // longer buys. Suspend them all, and TELL THEM, for the same reason a short
+  // balance is never a silent un-boost.
+  // ══════════════════════════════════════════════════════════════════════════
+  if (!isExternalHandoffPlan(plan)) {
+    for (const campaign of live) {
+      await suspendBoost(campaign, cycleKey, {
+        title: "Boosting stopped on " + campaign.name,
+        body:
+          `Your plan no longer includes boosted campaigns, so "${campaign.name}" has been ` +
+          `moved back to normal API posting. Nothing was charged. Upgrade to Pro or Max to ` +
+          `turn boosting back on.`,
+      });
+      summary.suspendedIneligible += 1;
+    }
+    return;
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // ⛳ THE GRANT-FIRST INVARIANT. See the module header — this is what makes the
+  // two crons' ORDER not matter. Charging a creator for a period whose allotment
+  // has not been granted yet would find most of them short and suspend the whole
+  // boosted population on their renewal morning.
+  // ══════════════════════════════════════════════════════════════════════════
+  const account = await prisma.creditAccount.findUnique({
+    where: { userId: user.id },
+    select: { id: true },
+  });
+  const granted = account
+    ? await prisma.creditCycleEvent.findUnique({
+        where: {
+          creditAccountId_cycleKey_kind: {
+            creditAccountId: account.id,
+            cycleKey,
+            kind: "GRANT",
+          },
+        },
+        select: { id: true },
+      })
+    : null;
+  if (!granted) {
+    summary.deferred += 1;
+    return;
+  }
+
+  const roster = splitBoostedCampaignRoster(plan, live);
+  summary.included += roster.included.length;
+
+  // Roster order: the campaigns held LONGEST are charged first and therefore
+  // survive a partial-affordability sweep. Same rule as the inclusion.
+  for (const campaign of roster.chargeable) {
+    const debit = await prisma.$transaction(
+      async (tx) =>
+        debitCreditsInTx(tx, {
+          userId: user.id,
+          plan,
+          action: "BOOSTED_CAMPAIGN",
+          unitCount: 1,
+          refType: BOOSTED_CAMPAIGN_REF_TYPE,
+          refId: campaign.id,
+          idempotencyKey: boostedCampaignChargeKey(campaign.id, cycleKey),
+          cycleKey,
+          memo: `Boosted campaign "${campaign.name}" — ${cycleKey}`,
+        }),
+      CREDIT_TX_OPTIONS,
+    );
+
+    if (debit.ok && debit.metered) {
+      if (debit.duplicate) summary.alreadyCharged += 1;
+      else {
+        summary.charged += 1;
+        summary.chargedCredits += debit.chargedCredits;
+      }
+      continue;
+    }
+    if (debit.ok) continue; // not metered — cannot happen for a premium-rail plan
+
+    // ⚠️ AN OPERATOR STATE IS NOT AN INABILITY TO PAY. The kill switch is an
+    // incident and a freeze is a deliberate act; neither says the creator cannot
+    // afford the renewal, and tearing down every boosted campaign on the
+    // platform because somebody hit the emergency stop is not recoverable.
+    // Refuse, count, retry tomorrow.
+    if (debit.reason !== "INSUFFICIENT_CREDITS") {
+      summary.blocked += 1;
+      continue;
+    }
+
+    await suspendBoost(campaign, cycleKey, {
+      title: `Boosting stopped on ${campaign.name}`,
+      body:
+        `We could not renew the boost on "${campaign.name}": it costs ` +
+        `${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month and your balance was ` +
+        `${debit.balanceCredits}. The campaign has been moved back to normal API posting — ` +
+        `it is still running, just not on the partner rail. Top up ` +
+        `${debit.shortfallCredits} credit${debit.shortfallCredits === 1 ? "" : "s"} and turn ` +
+        `boosting back on whenever you like. Nothing was charged.`,
+    });
+    summary.suspended += 1;
+  }
+}
+
+/**
+ * Un-boost a campaign the creator did not choose to un-boost, and TELL THEM.
+ *
+ * ⚠️ THE NOTIFICATION IS NOT OPTIONAL AND IS NOT BEST-EFFORT DECORATION. The
+ * owner's rule for this whole path is that a boost may stop, but it may never
+ * stop SILENTLY. `createNotification` writes the inbox row AND enqueues the
+ * email, deduped on (campaign, period) so the daily re-run cannot spam a creator
+ * who is still short tomorrow.
+ *
+ * The write happens FIRST and the notification second: if the notification
+ * throws, the campaign is still off the partner rail (the owner has stopped
+ * paying) and the failure is logged. The other order would risk telling a
+ * creator their boost stopped while it kept running and kept costing money.
+ */
+async function suspendBoost(
+  campaign: BoostCampaignRow,
+  cycleKey: string,
+  copy: { title: string; body: string },
+): Promise<void> {
+  await prisma.campaign.update({
+    where: { id: campaign.id },
+    data: { fulfilment: CAMPAIGN_FULFILMENT.NORMAL, boostedAt: null },
+  });
+  try {
+    await createNotification({
+      userId: campaign.userId,
+      type: BOOST_SUSPENDED_NOTIFICATION_TYPE,
+      title: copy.title,
+      body: copy.body,
+      linkUrl: `/campaigns/${campaign.id}`,
+      dedupeKey: `boosted-campaign-suspended:${campaign.id}:${cycleKey}`,
+    });
+  } catch (err) {
+    console.error(
+      `[boosted-charge] campaign ${campaign.id} was un-boosted but the creator could NOT be ` +
+        `notified: ${err instanceof Error ? err.message : String(err)}`,
+      err,
+    );
+  }
+}
+
+/** Run `fn` over `items` with at most `limit` in flight. Mirrors the grant
+ *  driver's helper; rejections are the caller's to handle. */
+async function mapWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<void>,
+): Promise<void> {
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    for (;;) {
+      const i = next;
+      next += 1;
+      if (i >= items.length) return;
+      await fn(items[i]);
+    }
+  });
+  await Promise.all(workers);
+}

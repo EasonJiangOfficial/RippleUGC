@@ -16,6 +16,7 @@ import { ScheduledPostsPagination } from "@/components/posts/ScheduledPostsPagin
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
 import { AccountStatusIndicator } from "@/components/campaigns/AccountStatusIndicator";
 import { CampaignStatsCard } from "@/components/campaigns/CampaignStatsCard";
+import { BoostCampaignPanel } from "@/components/campaigns/BoostCampaignPanel";
 import {
   ManualMatchPanel,
   creatorMatchPanelEndpoints,
@@ -2383,6 +2384,16 @@ export default function CampaignDetailPage() {
           )}
         </div>
       </div>
+
+      {/* HOW THIS CAMPAIGN IS FULFILLED, and the only control that changes it.
+          A boosted campaign runs on the partner's phone farm and is the one
+          RECURRING charge in the product (50 credits/month beyond the 1 that
+          Pro includes and the 3 that Max does), so the panel quotes the price
+          and the inclusion BEFORE the creator confirms. It renders nothing on a
+          joined replica, or on a database where the fulfilment migrations are
+          not deployed. `refetchCampaign` re-reads the row so the header's
+          fulfilment copy cannot go stale after a flip. */}
+      <BoostCampaignPanel campaignId={id} onChanged={fetchCampaign} />
 
       {/* Campaign engagement metrics — aggregate views/likes/comments/
           shares/saved across the campaign's connected accounts, plus the

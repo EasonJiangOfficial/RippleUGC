@@ -163,6 +163,7 @@ import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { isScheduleCreditsRefusedError } from "@/lib/scheduling/hooks";
 import { loadEffectivePlan } from "@/lib/credits/effective-plan";
 import { runCreditCycle } from "@/lib/credits/cycle-driver";
+import { runBoostedCampaignCharges } from "@/lib/plan/boosted-campaign-billing";
 import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
 import type { WiseBatchJobData } from "@/lib/payout/wise-batch-queue";
 import { runWiseBatchPayout } from "@/lib/payout/wise-batch";
@@ -2844,6 +2845,92 @@ if (roles.has("housekeeping")) cron.schedule("0 3 * * *", () => {
     // run without one. The digest line + the ERROR alert above are the run's
     // observability. Adding "credit-cycle-rollover" to that union is a
     // one-line follow-up for whoever owns it.
+  });
+});
+
+// ─── BOOSTED CAMPAIGNS: the recurring 50-credit charge — daily at 03:20 UTC ──
+//
+// THE REPO'S FIRST RECURRING PER-RESOURCE CHARGE. Every other credit debit is a
+// one-shot event (a premium post, an edit); a boosted campaign falls due EVERY
+// MONTH for as long as it exists, because the partner bills the owner $25/month
+// for as long as it exists. Until this cron, `Campaign.fulfilment` had a price,
+// an entitlement table and an admin cost roll-up and nothing that charged it —
+// lib/plan/boosted-campaigns.ts said so in its own header.
+//
+// ⚠️ DAILY, NOT MONTHLY, for the same reason the grant above is: the key is the
+// creator's BILLING PERIOD (lib/credits/billing-cycle.ts), not the clock, so on
+// the ~29 days that are not a given creator's anniversary every charge key is
+// already spent and the run writes NOTHING. On the one day that is, the period
+// renews. A missed tick self-heals on the next one instead of skipping a month
+// — which for a CHARGE means a month of partner cost nobody paid for.
+//
+// ⚠️ 03:20, AFTER THE 03:00 GRANT — BUT THE ORDER IS NOT LOAD-BEARING, AND
+// THAT IS DELIBERATE. The driver refuses to bill a creator for a period whose
+// GRANT has not landed yet (the GRANT-FIRST INVARIANT; see the module header)
+// and defers them to the next tick instead. Without it, a bill that ran before
+// the grant would find nearly every renewing creator short and SUSPEND the
+// entire boosted population on their renewal morning. The 20-minute gap is
+// belt; the invariant is braces, and it also covers the case a schedule tweak
+// never could — a grant that FAILED and is retrying.
+//
+// ⚠️ THIS MOVES MONEY:
+//   - idempotency is STRUCTURAL — `CreditLedgerEntry.idempotencyKey` is UNIQUE
+//     and `boostedCampaignChargeKey(campaignId, cycleKey)` derives it, so a
+//     redelivered / overlapping / hand-re-run tick charges nothing twice;
+//   - the run is BOUNDED — cursor-paged, capped concurrency, hard user ceiling;
+//   - each creator is isolated and fail-softs, so one poisoned account cannot
+//     cost every later creator's campaigns their renewal.
+//
+// ⚠️ `available: false` IS NOT AN INCIDENT. `Campaign.fulfilment` and
+// `Campaign.boostedAt` are both WRITTEN and deliberately UNAPPLIED migrations,
+// so on any database where an operator has not deployed them the sweep reports
+// itself unavailable and does nothing. That is logged at INFO, not alerted —
+// otherwise this would page every night until the deploy.
+if (roles.has("housekeeping")) cron.schedule("20 3 * * *", () => {
+  void safeWithCronLock("boosted-campaign-charges", 30 * 60 * 1000, async () => {
+    console.log("[cron] Running boosted-campaign recurring charges...");
+    const s = await runBoostedCampaignCharges();
+
+    if (!s.available) {
+      console.log(
+        "[cron] boosted-campaign-charges: SKIPPED — Campaign.fulfilment / " +
+          "Campaign.boostedAt are not deployed on this database yet.",
+      );
+      return;
+    }
+
+    // Digest line even when nothing changed (proof-of-run) — mirrors every
+    // other daily money cron in this file.
+    console.log(
+      `[cron] boosted-campaign-charges: ${s.scanned} creators scanned, ` +
+        `${s.charged} charged (-${s.chargedCredits} credits), ${s.alreadyCharged} already-charged, ` +
+        `${s.included} inside inclusion, ${s.suspended} suspended (short balance), ` +
+        `${s.suspendedIneligible} suspended (plan no longer eligible), ${s.blocked} blocked, ` +
+        `${s.deferred} deferred (grant not landed), ${s.failed} failed` +
+        `${s.truncated ? ", TRUNCATED at the user ceiling" : ""} in ${s.durationMs}ms`,
+    );
+
+    // A SUSPENSION is a customer-visible event the owner should know happened
+    // (each one is $25/month of partner cost switched off and a creator told
+    // their boost stopped), and a `failed` creator is a campaign that may be
+    // running UNBILLED. Both deserve the same ERROR the grant driver raises —
+    // the driver deliberately swallows each per-creator error to protect the
+    // rest of the run, so this alert is the only signal it happened.
+    if (s.failed > 0 || s.truncated || s.suspended > 0 || s.suspendedIneligible > 0 || s.blocked > 0) {
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.WORKER_PROCESS,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message:
+          `Boosted-campaign charges: ${s.suspended} campaign(s) un-boosted for a short balance, ` +
+          `${s.suspendedIneligible} for an ineligible plan, ${s.blocked} blocked by the kill switch ` +
+          `or a frozen account, ${s.failed} creator(s) failed` +
+          `${s.truncated ? ` and the run was TRUNCATED at the ${s.scanned}-creator ceiling` : ""}. ` +
+          `Every suspended creator was notified. A FAILED creator may be running a boosted ` +
+          `campaign UNBILLED until the next daily tick retries them.`,
+        context: { ...s },
+      });
+    }
   });
 });
 
