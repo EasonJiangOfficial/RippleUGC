@@ -131,6 +131,13 @@ import { useToast } from "@/lib/toast-context";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { safeJson } from "@/lib/safe-json";
 import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
+// ⛳ THE PREMIUM RAIL — the per-post choice between the free API rail and the
+// partner's real-device rail. The control is shared with PlannerSlideout (one
+// component, two homes, exactly like ComposerAssetsStep); the hide/disable rule
+// and the price both live in lib/plan/premium-rail.ts.
+import { PremiumRailControl } from "@/components/posts/composer/PremiumRailControl";
+import { usePremiumRailGate } from "@/components/posts/composer/use-premium-rail-gate";
+import { PREMIUM_RAIL_OPT_IN_DEFAULT } from "@/lib/plan/publish-routing";
 import {
   COMPOSER_STEP_HINTS,
   COMPOSER_STEP_TITLES,
@@ -288,6 +295,24 @@ export function NewVideoComposer({
   // that screen renders rather than by fetching it for everyone.
   const [editGate, setEditGate] = useState<EditRequestGateDto | null>(null);
   const gateFetchedRef = useRef(false);
+
+  // ─── The premium (partner real-device) rail — owner, 2026-08-08 ───────────
+  //
+  // *"I keep the normal api posting for all plans … then have OPTION to do the
+  // higher quality posting with warmup and thats on the credit system"*.
+  //
+  // ⚠️ INITIALISES TO `PREMIUM_RAIL_OPT_IN_DEFAULT` (false), IMPORTED RATHER
+  // THAN TYPED. The default is the product — every post that does not opt in
+  // takes the free API rail — and reading it from the module that documents it
+  // means a change to that decision cannot leave this composer behind.
+  // `resetAll` puts it back for the same reason `autoEdit` is reset: the second
+  // post of a session must never inherit the first one's paid opt-in.
+  const [premiumRail, setPremiumRail] = useState(PREMIUM_RAIL_OPT_IN_DEFAULT);
+  // Fetched LAZILY, the first time the SCHEDULE step is reached — the step the
+  // control lives on. Most of a composer session happens before that, and a
+  // gate probe on mount would run for every creator including the ones the
+  // control is never rendered for.
+  const { gate: premiumRailGate } = usePremiumRailGate(step === "schedule");
 
   const [uploading, setUploading] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
@@ -525,6 +550,11 @@ export function NewVideoComposer({
     // meaningless on the next.
     setAutoEdit(false);
     setEditorNotes("");
+    // Back to the API rail. The premium rail is a per-POST choice that costs
+    // real credits, so inheriting it would spend a creator's balance on a post
+    // they never opted in for — the same per-request-consent argument as the
+    // editor toggle directly above.
+    setPremiumRail(PREMIUM_RAIL_OPT_IN_DEFAULT);
     setTiktokByAccount({});
     setYoutubeByAccount({});
     setInstagramByAccount({});
@@ -822,6 +852,14 @@ export function NewVideoComposer({
       };
       if (campaignId) body.campaignId = campaignId;
       if (videoId) body.videoId = videoId;
+      // ⛳ THE RAIL. Sent ONLY when the creator opted in, so the overwhelming
+      // majority of requests carry no field at all and the row keeps the
+      // column's `false` default — "every existing client omits the field and
+      // therefore keeps posting free, which is exactly right"
+      // (app/api/posts/route.ts). The server re-decides eligibility,
+      // availability and the charge from `resolvePublishRouting`; this flag is
+      // a request, never a grant.
+      if (premiumRail) body.premiumRail = true;
       if (tiktokSelected.length > 0) {
         body.tiktokSettings = Object.fromEntries(
           tiktokSelected.map((a) => [a.id, tiktokByAccount[a.id]]),
@@ -915,6 +953,7 @@ export function NewVideoComposer({
     instagramSelected,
     onCreated,
     path,
+    premiumRail,
     resetAll,
     scheduledAt,
     sendToEditor,
@@ -1211,6 +1250,30 @@ export function NewVideoComposer({
                   {AUTO_EDIT_SCHEDULE_NOTICE}
                 </p>
               )}
+              {/* ⛳ THE FULFILMENT RAIL — the ONE paid choice in this flow.
+
+                  IT LIVES ON THE SCHEDULE STEP, not on `platforms` and not on
+                  its own, for two reasons. First, this is the point of
+                  DECISION: the creator is about to press "Schedule it", so the
+                  cost is shown where it is about to be incurred rather than
+                  four screens earlier where it would be forgotten. Second,
+                  `lib/planner/composer-steps.ts` is explicit that a single
+                  toggle does not earn its own screen ("a screen most creators
+                  answer by pressing Continue") — and unlike the editor toggle
+                  this one is not a precondition for anything, so it cannot
+                  block `canAdvance` and is deliberately absent from it.
+
+                  It RENDERS NOTHING for a tier the partner does not serve, or
+                  on a deployment whose handoff Sheet is unconfigured — the two
+                  states `resolvePublishRouting` silently downgrades. See
+                  lib/plan/premium-rail.ts. */}
+              <PremiumRailControl
+                gate={premiumRailGate}
+                checked={premiumRail}
+                onChange={setPremiumRail}
+                disabled={submitting}
+                testId="composer-premium-rail-toggle"
+              />
               <p className="text-xs text-themed-dim">
                 Times are in your timezone. You can move it later by dragging
                 the row in the Planner.

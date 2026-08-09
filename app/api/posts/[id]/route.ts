@@ -131,6 +131,32 @@ const patchSchema = z.object({
    * route: the default belongs to the composer, not the API.
    */
   creatorRequireApproval: z.boolean().optional(),
+  /**
+   * ⛳ THE FULFILMENT RAIL (owner, 2026-08-08). Mirrors POST /api/posts.
+   *
+   * `false`/absent = the API rail (Post-for-Me): free on every plan, bounded
+   * only by `PLAN_LIMITS[plan].postsPerDay`. `true` = the PREMIUM rail: the
+   * partner warms the accounts up and posts by hand, for 2 credits.
+   *
+   * ⚠️ IT HAS TO BE HERE, NOT ONLY ON `POST /api/posts`. This route is the
+   * PRIMARY compose path — `PLANNER_OPTIMISTIC_DRAFTS` defaults ON, so the
+   * planner pre-creates a blank draft and the composer FINALIZES it with a
+   * PATCH, and `NewVideoComposer` always finishes this way. Accepting the flag
+   * only on the create route would have left the composer control inert for
+   * most posts, which is the same trap `creatorRequireApproval` above
+   * documents.
+   *
+   * ⚠️ `.optional()` WITH NO `.default(false)`, AND THE DIFFERENCE MATTERS.
+   * `POST` defaults it because it is CREATING a row and a column needs a value.
+   * A PATCH that defaulted it would write `premiumRail = false` on every
+   * caption autosave and every drag-reschedule, silently clearing an opt-in the
+   * composer set moments earlier. Absent must mean "leave the column alone".
+   *
+   * ⚠️ IGNORED ONCE THE ROW IS PUBLISHABLE — see `railLocked` below. That is
+   * what stops a free re-rail of an already-charged (or already-uncharged)
+   * post.
+   */
+  premiumRail: z.boolean().optional(),
   // Per-account TikTok + YouTube compliance settings keyed by
   // connectedAccountId. Required for every TIKTOK / YOUTUBE accountId
   // in `postToAccountIds` (no app defaults — TikTok CSG + COPPA).
@@ -1389,7 +1415,69 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     );
   }
 
-  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, instagramSettings, campaignId: nextCampaignId, footageAction, creatorRequireApproval: nextCreatorRequireApproval, resubmitForReview } = parsed.data;
+  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, instagramSettings, campaignId: nextCampaignId, footageAction, creatorRequireApproval: nextCreatorRequireApproval, resubmitForReview, premiumRail: requestedPremiumRail } = parsed.data;
+
+  // ═══ ⛳ THE FULFILMENT RAIL — WHEN A PATCH MAY STILL MOVE IT ═══════════════
+  //
+  // ONCE, BEFORE THE ROW IS PUBLISHABLE. After that it is frozen.
+  //
+  // ─── WHY THE FREEZE IS THE WHOLE OF THE SAFETY ARGUMENT ─────────────────
+  // The 2-credit PREMIUM_POST charge falls at PROMOTION (`promotesToPublishable`
+  // below, and `enqueueScheduledPublish` for the other paths) — the moment a row
+  // gains a video AND targets AND a publish job. Every LATER re-enqueue path
+  // (reschedule, release-from-hold, brand approve, managed dispatch) re-resolves
+  // the destination FROM THE ROW's `premiumRail` column and does NOT re-charge,
+  // by design: `scheduledPostChargeKey` is a function of the post id, so a second
+  // pass replay-acks. That design is only sound while the column cannot change
+  // after the charge:
+  //
+  //   false → true on a charged-nothing row  =  a partner post, at $1.20 of the
+  //           owner's money, for FREE. The reschedule path would hand it to the
+  //           Sheet and nothing would ever bill it.
+  //   true → false on a charged row          =  2 credits taken for an API post.
+  //           There is no refund path for a rail the creator chose to leave.
+  //
+  // So the flag is honoured only while BOTH markers are still null — i.e. while
+  // the row has never been enqueued (`publishJobId`) and never been handed off
+  // (`publishHandoff`). That is exactly the window the two compose paths write
+  // in: the blank-draft PATCH and the composer's finalize PATCH both promote the
+  // row in the SAME request that carries the flag, so the charge below sees the
+  // new value and the freeze costs the product nothing.
+  //
+  // IGNORED, NOT REFUSED, when the window has closed. A stray flag on a
+  // drag-reschedule must not fail a paying customer's edit — the same fail-safe
+  // direction `resolvePublishRouting` takes when it downgrades instead of
+  // throwing. The rail simply stays what it was.
+  //
+  // ─── THE THIRD LOCK: A ROW THAT IS NO LONGER `SCHEDULED` ────────────────
+  // A HELD row (PENDING_APPROVAL) carries `publishJobId = NULL` **and**
+  // `publishHandoff = NULL`, so neither marker above catches it — yet the brand
+  // /approve path (`handleApprovalDecision`, BYPASS SITE 4) re-resolves the
+  // destination from `post.premiumRail` and mints the handoff WITHOUT charging,
+  // because the charge already fell when the row was created or promoted.
+  // Letting a later PATCH flip the column on a held row would therefore buy a
+  // partner post for nothing. FAILED / REJECTED are locked for the same reason:
+  // their re-queue path re-derives the rail from the row and does not re-charge.
+  //
+  // This costs the product nothing: both compose surfaces write the flag on the
+  // request that FINALIZES a `SCHEDULED`, never-enqueued draft — the one shape
+  // `isDraftFinalize` charges for — and neither renders the control on a row in
+  // any other state.
+  const railLocked =
+    post.publishJobId !== null ||
+    post.publishHandoff !== null ||
+    post.status !== "SCHEDULED";
+  const nextPremiumRail =
+    requestedPremiumRail !== undefined && !railLocked
+      ? requestedPremiumRail
+      : undefined;
+  /**
+   * The rail this post will be on AFTER this write — the value the promotion
+   * charge must be computed from. Reading `post.premiumRail` alone would charge
+   * nothing for the request that OPTS IN, since the column is still false when
+   * the charge runs (the parent write is ~700 lines below).
+   */
+  const effectivePremiumRail = nextPremiumRail ?? post.premiumRail;
 
   let footageWorkflowPatch: Record<string, unknown> | null = null;
   if (footageAction) {
@@ -1465,6 +1553,13 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     // PENDING_APPROVAL), so it must not slip past the editable-statuses guard
     // onto a PUBLISHED / PUBLISHING / CANCELLED row.
     resubmitForReview !== undefined ||
+    // And again for the rail: it decides which pipeline publishes the post and
+    // whether it costs 2 credits, so it must not slip past the editable-
+    // statuses guard onto a PUBLISHED / PUBLISHING / CANCELLED row. `railLocked`
+    // already neutralises it on any row that has been enqueued or handed off —
+    // this is the second, independent line, in the same belt-and-braces spirit
+    // as the Codex HIGH 3 note above.
+    requestedPremiumRail !== undefined ||
     tiktokSettings !== undefined ||
     youtubeSettings !== undefined ||
     instagramSettings !== undefined ||
@@ -1819,6 +1914,24 @@ async function patchHandler(req: NextRequest, { params }: Params) {
           hasVideo: true,
           hasTargets: true,
           willPublish: true,
+          // ⛳ THE RAIL, AND IT IS WHAT MAKES THIS CHARGE NON-ZERO AT ALL.
+          //
+          // Until this line the intent omitted `premiumRail`, so
+          // `isPremiumRailIntent` was false for every promotion and this whole
+          // block charged NOTHING — correct while no UI could opt in, and a
+          // free partner rail the moment one could. `effectivePremiumRail` is
+          // the post-write value (this request's flag when the window is still
+          // open, else the row's), so the request that OPTS IN is the request
+          // that pays.
+          //
+          // The eligibility and Sheet-availability halves are NOT re-derived
+          // here — `recordScheduledPostPublishable` resolves the effective plan
+          // itself and routes through `resolvePublishRouting`, the same
+          // predicate the DESTINATION uses. A downgraded opt-in therefore
+          // costs nothing here AND lands on the publish queue there, which is
+          // the invariant that stops a creator paying for a rail they did not
+          // get.
+          premiumRail: effectivePremiumRail,
         },
         id,
       );
@@ -2225,6 +2338,17 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     ...(nextCreatorRequireApproval !== undefined
       ? { creatorRequireApproval: nextCreatorRequireApproval }
       : {}),
+    // ⛳ PERSIST THE RAIL. The four paths that later mint a publish job for this
+    // row (brand approval, release-from-hold, reschedule, managed dispatch) all
+    // re-resolve the destination FROM THE ROW and have no intent to read the
+    // choice from — without the column an opted-in post would silently return
+    // to the free API rail after the creator had already paid for the partner
+    // one. Same reasoning as `buildCreateData` in POST /api/posts.
+    //
+    // `nextPremiumRail` is already `undefined` on a locked row and on a request
+    // that did not mention the flag, so an omitted field leaves the column
+    // exactly as it was rather than clearing an opt-in.
+    ...(nextPremiumRail !== undefined ? { premiumRail: nextPremiumRail } : {}),
     // ─── The forced hold's EXIT column — deliberately AFTER the client's ────
     //
     // A forced hold (resubmit, or a video swap that superseded an approval)

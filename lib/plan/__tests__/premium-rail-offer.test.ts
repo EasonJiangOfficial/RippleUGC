@@ -1,0 +1,254 @@
+/**
+ * THE PREMIUM RAIL'S OFFER RULE — what the composer may SHOW, and when.
+ *
+ * The server-side rail decision (`resolvePublishRouting`) already has a suite.
+ * This one pins the DIFFERENT question the UI has to answer, and the reason it
+ * is a different question is the whole point of the module under test:
+ *
+ *   `resolvePublishRouting` NEVER THROWS. An opt-in from an ineligible tier, or
+ *   on a deployment whose handoff Sheet is unconfigured, is silently downgraded
+ *   to the free API rail and NOT charged. That is correct for a stray flag and
+ *   catastrophic for a rendered control — the creator flips a switch, is charged
+ *   nothing, gets the ordinary API post, and believes they bought the premium
+ *   one.
+ *
+ * So the invariant these tests exist to hold is:
+ *
+ *   ⛳ THE TOGGLE IS NEVER OFFERED IN A STATE THE SERVER WOULD DOWNGRADE.
+ *
+ * and it is pinned in BOTH directions — a hide that cannot fire is as useless
+ * as no hide at all — plus the two conditions that DISABLE rather than hide,
+ * plus spec Q8 (no credit words on a plan outside the credit system).
+ */
+import { describe, expect, it } from "vitest";
+
+import { priceCredits } from "@/lib/credits/rates";
+import { CREDIT_METERED_PLANS } from "@/lib/credits/plans";
+import { PLAN_TIERS } from "@/lib/plan-tiers";
+import {
+  EXTERNAL_HANDOFF_PLANS,
+  isExternalHandoffPlan,
+  resolvePublishRouting,
+  PREMIUM_RAIL_OPT_IN_DEFAULT,
+} from "@/lib/plan/publish-routing";
+import {
+  PREMIUM_RAIL_CREDIT_COST,
+  evaluatePremiumRailOffer,
+  mayBeOfferedPremiumRail,
+  premiumRailCostNote,
+  premiumRailCredits,
+  type PremiumRailGate,
+} from "@/lib/plan/premium-rail";
+
+/** An eligible, available, funded, unfrozen MAX creator — the offer case. */
+function gate(over: Partial<PremiumRailGate> = {}): PremiumRailGate {
+  return {
+    plan: "MAX",
+    planEligible: true,
+    railAvailable: true,
+    creditMetered: true,
+    balanceCredits: 50,
+    requiredCredits: PREMIUM_RAIL_CREDIT_COST,
+    accountStatus: "ACTIVE",
+    ...over,
+  };
+}
+
+describe("the price is READ from the rate table, never written", () => {
+  it("equals priceCredits('PREMIUM_POST', 1) — the same call the charge makes", () => {
+    // lib/scheduling/hooks.ts charges `priceCredits(SCHEDULED_POST_BILLABLE_ACTION, 1)`.
+    // A literal here would be a second price a rate-table version bump cannot move.
+    expect(PREMIUM_RAIL_CREDIT_COST).toBe(priceCredits("PREMIUM_POST", 1));
+  });
+
+  it("is a positive whole number of credits (guards the guard)", () => {
+    // If the table ever priced it at 0 the affordability check below would pass
+    // vacuously for a broke creator.
+    expect(Number.isInteger(PREMIUM_RAIL_CREDIT_COST)).toBe(true);
+    expect(PREMIUM_RAIL_CREDIT_COST).toBeGreaterThan(0);
+  });
+});
+
+describe("⛳ NEVER OFFERED WHERE THE SERVER SILENTLY DOWNGRADES", () => {
+  it.each(PLAN_TIERS)(
+    "%s: the offer agrees with resolvePublishRouting, tier for tier",
+    (plan) => {
+      // THE CENTRAL PROPERTY, derived from the tree rather than listed: for
+      // every tier in the Plan enum, "would the UI offer it?" must equal
+      // "would an opt-in actually reach the partner?". Adding a tier without
+      // deciding its rail fails here as well as in publish-routing's own suite.
+      const serverWouldHonour =
+        resolvePublishRouting({
+          plan,
+          premiumRail: true,
+          premiumRailAvailable: true,
+        }) === "EXTERNAL_HANDOFF";
+
+      const offer = evaluatePremiumRailOffer(
+        gate({
+          plan,
+          planEligible: isExternalHandoffPlan(plan),
+          // Keep the OTHER blockers clear so this asserts the tier alone.
+          creditMetered: true,
+          balanceCredits: 999,
+        }),
+      );
+      expect(offer.offered).toBe(serverWouldHonour);
+    },
+  );
+
+  it("hides for an INELIGIBLE tier — LITE/FREE/ADMIN get no control at all", () => {
+    for (const plan of ["LITE", "FREE", "ADMIN"] as const) {
+      expect(isExternalHandoffPlan(plan)).toBe(false);
+      const offer = evaluatePremiumRailOffer(gate({ plan, planEligible: false }));
+      expect(offer).toEqual({ offered: false, reason: "PLAN_INELIGIBLE" });
+    }
+  });
+
+  it("hides when the handoff Sheet is UNCONFIGURED — true in every environment today", () => {
+    // lib/sheets/handoff-config.ts: "nothing here is present in the repo today".
+    // The server downgrades on this, so the control must not exist. Rendering a
+    // "temporarily unavailable" plate instead would be a coming-soon affordance
+    // for every PRO/MAX creator, forever.
+    const offer = evaluatePremiumRailOffer(gate({ railAvailable: false }));
+    expect(offer).toEqual({ offered: false, reason: "RAIL_UNAVAILABLE" });
+  });
+
+  it("hides while the gate is still LOADING — never flash a control that may vanish", () => {
+    expect(evaluatePremiumRailOffer(null)).toEqual({
+      offered: false,
+      reason: "LOADING",
+    });
+  });
+
+  it("the tier check is answered BEFORE any credit figure is read (spec Q8's substance)", () => {
+    // An ineligible creator must never be shown a credit upsell for a rail they
+    // cannot reach. Same ordering discipline as evaluateEditRequestReadiness.
+    const offer = evaluatePremiumRailOffer(
+      gate({ planEligible: false, creditMetered: true, balanceCredits: 0 }),
+    );
+    expect(offer.offered).toBe(false);
+    expect(offer).not.toHaveProperty("shortfallCredits");
+  });
+
+  it("an INELIGIBLE tier is hidden even when the rail IS available (both hides fire independently)", () => {
+    // Guards the guard: if the two hide conditions were accidentally ANDed,
+    // one of them alone would stop working and this would be the case that
+    // still passed.
+    expect(
+      evaluatePremiumRailOffer(gate({ planEligible: false, railAvailable: true })),
+    ).toEqual({ offered: false, reason: "PLAN_INELIGIBLE" });
+    expect(
+      evaluatePremiumRailOffer(gate({ planEligible: true, railAvailable: false })),
+    ).toEqual({ offered: false, reason: "RAIL_UNAVAILABLE" });
+  });
+});
+
+describe("⛳ THE AFFORDABILITY PRE-CHECK — disabled, not hidden", () => {
+  it("offers and unblocks a creator who can pay", () => {
+    const offer = evaluatePremiumRailOffer(gate());
+    expect(offer).toMatchObject({ offered: true, blocked: null, shortfallCredits: 0 });
+  });
+
+  it("blocks EXACTLY below the price, and not at it — the boundary is the price", () => {
+    const atPrice = evaluatePremiumRailOffer(
+      gate({ balanceCredits: PREMIUM_RAIL_CREDIT_COST }),
+    );
+    expect(atPrice).toMatchObject({ offered: true, blocked: null });
+
+    const oneShort = evaluatePremiumRailOffer(
+      gate({ balanceCredits: PREMIUM_RAIL_CREDIT_COST - 1 }),
+    );
+    expect(oneShort).toMatchObject({
+      offered: true,
+      blocked: { reason: "INSUFFICIENT_CREDITS" },
+      shortfallCredits: 1,
+    });
+  });
+
+  it("still RENDERS the control when short — the creator is told what to do", () => {
+    // The house rule from ComposerAssetsStep: "a disabled control with a reason
+    // teaches the rule in one read". It applies to a blocker the creator can
+    // CLEAR, which this one is.
+    const offer = evaluatePremiumRailOffer(gate({ balanceCredits: 0 }));
+    expect(offer.offered).toBe(true);
+    if (!offer.offered) throw new Error("unreachable");
+    expect(offer.blocked?.detail).toContain(
+      premiumRailCredits(PREMIUM_RAIL_CREDIT_COST),
+    );
+    expect(offer.blocked?.detail).toMatch(/top up/i);
+  });
+
+  it("a FROZEN account outranks the balance — 'top up' would be the wrong instruction", () => {
+    // A frozen account cannot spend a credit it holds. Telling a creator with
+    // 500 credits to buy more is the failure this ordering prevents.
+    const offer = evaluatePremiumRailOffer(
+      gate({ accountStatus: "FROZEN", balanceCredits: 500 }),
+    );
+    expect(offer).toMatchObject({
+      offered: true,
+      blocked: { reason: "ACCOUNT_FROZEN" },
+    });
+    if (!offer.offered) throw new Error("unreachable");
+    expect(offer.blocked?.detail).not.toMatch(/top up/i);
+  });
+});
+
+describe("SPEC Q8 — nothing credit-worded on a plan outside the credit system", () => {
+  it("PARITY: every premium-eligible tier is credit-metered, and vice versa", () => {
+    // The two predicates live in different modules and nothing forces them to
+    // agree. They agree TODAY (PRO, MAX). If that ever changes, this fails and
+    // the non-metered branch below stops being dead code — which is exactly
+    // when someone needs to read it.
+    expect([...EXTERNAL_HANDOFF_PLANS].sort()).toEqual(
+      [...CREDIT_METERED_PLANS].sort(),
+    );
+  });
+
+  it("an eligible-but-unmetered plan is offered with NO price and NO balance", () => {
+    // Unreachable today (see the parity test above) and written anyway: the
+    // alternative is a future tier being quoted a price it cannot be charged.
+    const offer = evaluatePremiumRailOffer(gate({ creditMetered: false }));
+    expect(offer).toMatchObject({
+      offered: true,
+      blocked: null,
+      creditMetered: false,
+      balanceCredits: 0,
+      shortfallCredits: 0,
+    });
+    expect(premiumRailCostNote(offer)).toBeNull();
+  });
+
+  it("the cost note is present for a metered creator and absent for everyone else", () => {
+    // Q8 is STRUCTURAL: the caller renders whatever comes back and never has to
+    // remember the rule.
+    expect(premiumRailCostNote(evaluatePremiumRailOffer(gate()))).toContain(
+      premiumRailCredits(PREMIUM_RAIL_CREDIT_COST),
+    );
+    expect(
+      premiumRailCostNote(evaluatePremiumRailOffer(gate({ planEligible: false }))),
+    ).toBeNull();
+    expect(premiumRailCostNote(evaluatePremiumRailOffer(null))).toBeNull();
+  });
+});
+
+describe("the default", () => {
+  it("is OFF, and that is the owner's stated product", () => {
+    // "I keep the normal api posting for all plans … then have OPTION".
+    expect(PREMIUM_RAIL_OPT_IN_DEFAULT).toBe(false);
+  });
+
+  it("mayBeOfferedPremiumRail is the routing table, not a second list", () => {
+    for (const plan of PLAN_TIERS) {
+      expect(mayBeOfferedPremiumRail(plan)).toBe(isExternalHandoffPlan(plan));
+    }
+  });
+});
+
+describe("premiumRailCredits", () => {
+  it("singularises — a hard-coded plural reads as a bug to whoever has one left", () => {
+    expect(premiumRailCredits(1)).toBe("1 credit");
+    expect(premiumRailCredits(0)).toBe("0 credits");
+    expect(premiumRailCredits(2)).toBe("2 credits");
+  });
+});
