@@ -12,15 +12,24 @@
  * - Below: the timeline, newest first, with a "Load more" cursor. Each row:
  *   relative date, an authorRole badge ("You" for the viewing leader's own
  *   notes, "Leader note" for another manager's, plain name for the member's
- *   own), body text, and — for a leader viewer — a delete affordance
- *   (moderation, every row, per the DELETE route's semantics).
+ *   own), a "Private" badge on staff-only entries, body text, and — for a
+ *   leader viewer — a delete affordance (moderation, every row, per the DELETE
+ *   route's semantics).
+ *
+ * VISIBILITY. This is a LEADER surface, so it shows EVERY entry — including
+ * the PRIVATE ones written by Discord's `/note`, which the creator's own
+ * progress view excludes (lib/org/progress-log.ts's CREATOR_VISIBLE_ENTRY_SCOPE).
+ * Private rows are badged rather than hidden: a manager needs to know which
+ * notes the creator has actually read. The composer here writes SHARED entries,
+ * and says so under the character counter — the only other way to discover that
+ * is to post something you assumed was private.
  * - Empty state: "No updates yet — nothing posted, and no notes added."
  *
  * There is deliberately NO leader-facing edit: a leader edits their own note
  * by deleting and reposting (mirrors the API's own PATCH-free surface).
  */
 import { useCallback, useEffect, useState } from "react";
-import { Trash2 } from "lucide-react";
+import { Lock, Trash2 } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
 import type { ProgressLogEntryPayload } from "@/lib/org/progress-log";
 
@@ -175,6 +184,14 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
             <span className="text-xs text-themed-dim tabular-nums">
               {note.length}/{BODY_MAX}
             </span>
+            {/* Say which way this composer writes. Notes posted HERE are
+                SHARED — the creator reads them on their own dashboard — while
+                Discord's `/note` writes a PRIVATE one. Without this line the
+                only way to learn the difference is to post something you
+                thought nobody would read. */}
+            <span className="text-xs text-themed-dim">
+              Notes posted here are visible to the creator
+            </span>
             <button
               type="button"
               onClick={() => void post()}
@@ -202,12 +219,23 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
                 className="flex items-start justify-between gap-3 rounded-lg surface-secondary px-3 py-2.5"
               >
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 text-xs text-themed-dim">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-themed-dim">
                     <span className="font-medium text-themed">
                       {authorLabel(entry)}
                     </span>
                     <span aria-hidden>·</span>
                     <span>{fmtRelativeDate(entry.entryDate)}</span>
+                    {/* A PRIVATE entry (written by Discord's `/note`) is staff-
+                        only — the creator's own progress view excludes it. It
+                        is badged here so a manager can tell at a glance which
+                        rows the creator has read, and so nobody replies to a
+                        private note as though it were shared. */}
+                    {entry.visibility === "PRIVATE" && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-400">
+                        <Lock className="h-3 w-3" aria-hidden />
+                        Private
+                      </span>
+                    )}
                   </div>
                   <p className="mt-1 whitespace-pre-wrap text-sm text-themed">
                     {entry.body}

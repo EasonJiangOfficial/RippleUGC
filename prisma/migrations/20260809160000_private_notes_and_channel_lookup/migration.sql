@@ -1,0 +1,64 @@
+-- (1) PRIVATE progress-log notes  (owner, 2026-08-09: "it should be private, it
+--     only pushes to the website, students shouldnt be able to see")
+-- (2) Reverse index for channel -> creator resolution (owner, same message:
+--     "depending on the discord channel im in it should know which student to
+--     push the notes and reminders to")
+--
+-- Purely ADDITIVE: one new enum, one new NOT NULL column WITH A DEFAULT, one new
+-- non-unique index. No table is created (so the post-baseline RLS guard does not
+-- apply — both tables are baseline tables with row-level security already on),
+-- no data is rewritten, and nothing is dropped.
+--
+-- WRITTEN, NOT APPLIED (no database is reachable from this worktree).
+
+-- ─── (1) ProgressLogEntry.visibility ────────────────────────────────────────
+--
+-- DEFAULT 'SHARED' IS THE WHOLE SAFETY ARGUMENT, and it is doing two separate
+-- jobs. Read both before ever changing it:
+--
+--   a) EXISTING ROWS. Postgres backfills every existing row with 'SHARED', which
+--      is exactly what those rows already mean today. There is no separate
+--      backfill statement here BECAUSE there must not be one: flipping historic
+--      leader notes to PRIVATE would retroactively HIDE from students entries
+--      they can currently read and have very likely already read. Making history
+--      disappear is a worse failure than leaving it visible.
+--
+--   b) EXISTING WRITERS. Neither web composer (the leader POST at
+--      /api/org/members/[creatorId]/progress-log, nor the member self-report at
+--      /api/community/member/progress-log) sets this column, so both keep
+--      inserting 'SHARED' and the web product's meaning is BYTE-IDENTICAL to
+--      before this migration. Defaulting to PRIVATE would have silently turned
+--      every note a manager types on the website into a hidden one — a product
+--      change nobody asked for, delivered by a schema default.
+--
+-- Only the Discord `/note` slash command writes 'PRIVATE', explicitly, and it
+-- says so in its confirmation message every time.
+--
+-- NOT NULL: "unset" is not a meaningful third state. Every entry has an
+-- audience; a NULL would force every reader to decide what null means, and a
+-- reader that guesses wrong on a creator-facing surface is the exact leak this
+-- column exists to prevent.
+CREATE TYPE "ProgressLogVisibility" AS ENUM ('SHARED', 'PRIVATE');
+
+ALTER TABLE "ProgressLogEntry" ADD COLUMN     "visibility" "ProgressLogVisibility" NOT NULL DEFAULT 'SHARED';
+
+-- ─── (2) CreatorApprovalChannel.channelId index ─────────────────────────────
+--
+-- The table already has @@unique(campaignMessagingId, creatorUserId) and an
+-- index on creatorUserId — both FORWARD lookups ("which channel does this
+-- creator's approvals go to?"). The slash commands need the REVERSE ("I am
+-- typing in this channel, which creator is it about?"), which neither index can
+-- serve, so without this every /note and /remind from a mapped channel is a
+-- sequential scan inside Discord's 3-second interaction budget.
+--
+-- Deliberately NOT UNIQUE. The existing unique key is on (messaging, creator),
+-- so the schema permits two creators in one connection to share a channel, and
+-- permits two brands to map the same channel id. Adding a UNIQUE here would fail
+-- the migration on any production data that already does either. The resolver
+-- treats a multi-row answer as AMBIGUOUS and refuses to guess.
+--
+-- Created non-CONCURRENTLY: this table holds one row per (brand connection,
+-- creator) — thousands at most, not millions — so the brief ACCESS EXCLUSIVE
+-- lock is cheaper than the operational cost of the concurrent path. (The repo's
+-- CONCURRENTLY convention exists for indexes over large, hot tables.)
+CREATE INDEX "CreatorApprovalChannel_channelId_idx" ON "CreatorApprovalChannel"("channelId");

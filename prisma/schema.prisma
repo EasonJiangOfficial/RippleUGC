@@ -404,6 +404,40 @@ model User {
   /// sees the card until they act on it once).
   joinDiscordDismissed Boolean @default(false)
 
+  /// The Discord SNOWFLAKE of the Discord account this user has linked, or null
+  /// when they have never linked one (the default for every existing row — the
+  /// column is nullable and UNIQUE, so "not linked" needs no backfill and the
+  /// unique index tolerates unlimited nulls).
+  ///
+  /// WHY IT EXISTS: a Discord slash-command interaction arrives carrying a
+  /// snowflake and NOTHING else — no session, no cookie, no email. Without this
+  /// column app/api/webhooks/discord cannot answer "which Ripple user is this?",
+  /// so a command that writes org-scoped private data about a named creator has
+  /// no safe way to proceed. Nothing else in an interaction may stand in for it:
+  /// a username is renameable and non-unique, a nickname is per-guild and
+  /// self-chosen, and a channel says where the message was typed, not who typed
+  /// it. See lib/discord/commands/roster.ts.
+  ///
+  /// IT IS AN IDENTITY, NOT A PERMISSION. Knowing the Ripple user says nothing
+  /// about which orgs they may write to; every command re-derives that from
+  /// BrandTeamMember/role server-side on every call, exactly as the web routes
+  /// do. Set ONLY by the `scope=identify` OAuth callback
+  /// (/api/oauth/discord/link/callback), which requires a live Ripple session,
+  /// so the two accounts are proven to be the same human in the same request.
+  ///
+  /// UNIQUE so one Discord account cannot act as two Ripple users: a second
+  /// Ripple account attempting to claim an already-linked snowflake is refused
+  /// (`discord=already_linked`) rather than silently stealing it.
+  ///
+  /// NO Discord TOKEN IS STORED anywhere. The OAuth access token is used once,
+  /// inside the callback, to read GET /users/@me, and thrown away — so there is
+  /// nothing here to encrypt, rotate, or leak.
+  discordUserId   String?   @unique
+  /// When the link above was established/refreshed. Null iff discordUserId is
+  /// null. Kept separate from createdAt so "linked, unlinked, relinked" is
+  /// legible in support.
+  discordLinkedAt DateTime?
+
   /// Delivery status from Resend / SES bounce + complaint webhooks.
   /// "ok"         — no delivery problems recorded
   /// "bounced"    — hard bounce (mailbox full / does-not-exist / blocked)
@@ -3082,6 +3116,19 @@ model CreatorApprovalChannel {
 
   @@unique([campaignMessagingId, creatorUserId])
   @@index([creatorUserId])
+  // REVERSE lookup: channelId -> creator. The Discord slash commands
+  // (lib/discord/commands/channel-map.ts) read this mapping BACKWARDS — "I'm
+  // typing in this channel, so who is this note about?" — which the forward
+  // unique key above cannot serve. Without this index that read is a sequential
+  // scan on every /note and /remind sent from a mapped channel.
+  //
+  // NOT unique, and that is a real property of the data rather than an
+  // oversight: the unique key is (messaging, creator), so nothing prevents two
+  // creators inside ONE connection from sharing a channel, nor two different
+  // brands from mapping the same channel id. The reverse resolver therefore
+  // MUST handle a multi-row answer as genuinely ambiguous instead of taking the
+  // first row.
+  @@index([channelId])
 }
 
 model ApprovalRecord {
@@ -3380,6 +3427,30 @@ model ProgressLogEntry {
   // (mirrors CreatorTodo.dueDate convention) — server-defaulted to "today" at
   // write time for MEMBER entries; leader entries may backdate
   body      String   @db.Text
+  /// WHO MAY READ THIS ENTRY (owner, 2026-08-09: "it should be private, it only
+  /// pushes to the website, students shouldnt be able to see").
+  ///
+  /// SHARED  — the historical behaviour and the DEFAULT: the entry rides the
+  ///           member's own progress view alongside their self-reports. Every
+  ///           row that existed before this column, and every entry either web
+  ///           composer writes, is SHARED — so nothing a student can see today
+  ///           becomes hidden, and no existing writer changes meaning.
+  /// PRIVATE — org staff only. Written by the Discord `/note` slash command
+  ///           (lib/discord/commands/handle.ts). It appears on the leader
+  ///           timeline, badged, and is EXCLUDED from every creator-facing read
+  ///           (lib/org/progress-log.ts's CREATOR_VISIBLE_ENTRY_SCOPE, applied
+  ///           in lib/community/member-progress-log.ts).
+  ///
+  /// PRIVATE is legal ONLY on a LEADER entry. A MEMBER's own self-report marked
+  /// private would be hidden from the very person who wrote it, so
+  /// assertVisibilityForAuthorRole refuses the combination and a structure test
+  /// pins it.
+  ///
+  /// This is a DISCRIMINATOR on an append-only table, deliberately NOT a second
+  /// column on BrandMembership: `trackerNotes` is private but is ONE
+  /// overwritable text field, so appending to it from a chat command is a
+  /// read-modify-write and two managers typing at once lose one note for good.
+  visibility ProgressLogVisibility @default(SHARED)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -3397,6 +3468,14 @@ model ProgressLogEntry {
 enum ProgressLogAuthorRole {
   MEMBER
   LEADER
+}
+
+/// Who may READ one ProgressLogEntry. SHARED is the default and the historical
+/// behaviour (the member sees it on their own progress view); PRIVATE is org
+/// staff only and never leaves a leader surface. See ProgressLogEntry.visibility.
+enum ProgressLogVisibility {
+  SHARED
+  PRIVATE
 }
 
 // ─── Per-creator manager reminders (manager-private org to-dos) ──────────────

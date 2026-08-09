@@ -23,6 +23,7 @@ function entry(over: Record<string, unknown> = {}) {
     authorName: "Casey Creator",
     entryDate: "2026-07-22T00:00:00.000Z",
     body: "Posted 2 reels today",
+    visibility: "SHARED",
     createdAt: "2026-07-22T09:00:00.000Z",
     updatedAt: "2026-07-22T09:00:00.000Z",
     editable: false,
@@ -146,5 +147,64 @@ describe("ProgressLogTimeline · moderation delete", () => {
     render(<ProgressLogTimeline orgKind="community" creatorId="c1" readOnly />);
     await waitFor(() => expect(screen.getByText("Casey Creator")).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: /delete entry/i })).not.toBeInTheDocument();
+  });
+});
+
+describe("ProgressLogTimeline · visibility (owner 2026-08-09: notes must be private)", () => {
+  it("badges a PRIVATE entry so a manager can see the student can't", async () => {
+    mockFetch([
+      entry({
+        id: "p1",
+        authorRole: "LEADER",
+        authorName: "Manager",
+        body: "chase the missed call",
+        visibility: "PRIVATE",
+      }),
+    ]);
+    render(<ProgressLogTimeline orgKind="community" creatorId="c1" />);
+    await waitFor(() =>
+      expect(screen.getByText("chase the missed call")).toBeInTheDocument(),
+    );
+    expect(screen.getByText("Private")).toBeInTheDocument();
+  });
+
+  it("does NOT badge a SHARED entry (the badge would be meaningless on every row)", async () => {
+    mockFetch([entry({ id: "s1", visibility: "SHARED" })]);
+    render(<ProgressLogTimeline orgKind="community" creatorId="c1" />);
+    await waitFor(() =>
+      expect(screen.getByText("Posted 2 reels today")).toBeInTheDocument(),
+    );
+    expect(screen.queryByText("Private")).not.toBeInTheDocument();
+  });
+
+  it("still SHOWS the private entry's body — a leader surface hides nothing", async () => {
+    // Badged, not redacted: a manager needs to read their own private notes.
+    mockFetch([entry({ id: "p1", visibility: "PRIVATE", body: "secret note" })]);
+    render(<ProgressLogTimeline orgKind="brand" creatorId="c1" />);
+    await waitFor(() =>
+      expect(screen.getByText("secret note")).toBeInTheDocument(),
+    );
+  });
+
+  it("tells the leader that notes typed HERE are visible to the creator", async () => {
+    // The composer writes SHARED; Discord's /note writes PRIVATE. Without this
+    // line the only way to learn the difference is to post something you
+    // believed was private.
+    mockFetch([]);
+    render(<ProgressLogTimeline orgKind="community" creatorId="c1" />);
+    await waitFor(() =>
+      expect(
+        screen.getByText(/notes posted here are visible to the creator/i),
+      ).toBeInTheDocument(),
+    );
+  });
+
+  it("read-only View-as shows the badge but no composer hint", async () => {
+    mockFetch([entry({ id: "p1", visibility: "PRIVATE" })]);
+    render(<ProgressLogTimeline orgKind="community" creatorId="c1" readOnly />);
+    await waitFor(() => expect(screen.getByText("Private")).toBeInTheDocument());
+    expect(
+      screen.queryByText(/notes posted here are visible to the creator/i),
+    ).not.toBeInTheDocument();
   });
 });
