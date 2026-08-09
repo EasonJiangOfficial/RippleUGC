@@ -138,6 +138,10 @@ import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
 import { PremiumRailControl } from "@/components/posts/composer/PremiumRailControl";
 import { usePremiumRailGate } from "@/components/posts/composer/use-premium-rail-gate";
 import { PREMIUM_RAIL_OPT_IN_DEFAULT } from "@/lib/plan/publish-routing";
+// The ONE way out of a credit wall. NOT a hand-rolled `/credits` link: this
+// preflights `GET /api/credits/packs` and refuses to navigate when nothing is
+// sellable, so a blocked creator is never walked to a page that can only say no.
+import { startCreditTopup } from "@/components/credits/start-topup";
 import {
   COMPOSER_STEP_HINTS,
   COMPOSER_STEP_TITLES,
@@ -721,6 +725,29 @@ export function NewVideoComposer({
     }).catch(() => undefined);
   }, []);
 
+  /**
+   * ⛳ THE WAY OUT OF THE COMPOSER'S CREDIT WALL.
+   *
+   * When `assetsStepRefusal` reports INSUFFICIENT_CREDITS the whole assets step
+   * collapses to the refusal panel — no toggle, no uploader — so before this
+   * the creator had nothing to act on and only the sidebar to discover. It was
+   * the last unlinked credit wall in the product.
+   *
+   * ⚠️ `startCreditTopup`, NOT A `/credits` LINK. It preflights
+   * `GET /api/credits/packs` and REFUSES to navigate when nothing is sellable
+   * (no Stripe price configured) or the plan is not credit-metered — walking
+   * someone to a page that can only say no is the dead end that module exists
+   * to delete. The error is returned, never thrown, so it lands on the toast
+   * this flow already has.
+   *
+   * `"create"` is the origin TOKEN — not a path. Nothing here or on the server
+   * accepts a caller-supplied URL, so no caller can steer the redirect.
+   */
+  const handleBuyCredits = useCallback(async () => {
+    const res = await startCreditTopup("create");
+    if (!res.ok) toast.error(res.error);
+  }, [toast]);
+
   // Fetch the editing gate the first time the assets step is reached — never
   // on mount. Most composer sessions are the Post path and never touch this.
   // `loadEditGate` is itself idempotent (a ref lock), so a re-render of the
@@ -1135,6 +1162,10 @@ export function NewVideoComposer({
               onRemove={handleAssetRemove}
               onToggleAutoEdit={setAutoEdit}
               onNotesChange={setEditorNotes}
+              // The row slideout deliberately does NOT pass this — it renders
+              // its own buy-credits button beneath the same step. See the prop's
+              // docblock in ComposerAssetsStep.
+              onBuyCredits={() => void handleBuyCredits()}
             />
           )}
 

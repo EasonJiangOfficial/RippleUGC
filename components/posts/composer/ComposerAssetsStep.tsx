@@ -99,13 +99,15 @@
  */
 
 import { useRef } from "react";
-import { Film, Image as ImageIcon, Music, Scissors, UploadCloud, X } from "lucide-react";
+import { Coins, Film, Image as ImageIcon, Music, Scissors, UploadCloud, X } from "lucide-react";
+import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
   INGREDIENT_ACCEPT_ATTRIBUTE,
   MAX_INGREDIENTS_PER_REQUEST,
   evaluateEditRequestReadiness,
   formatBytes,
+  type EditRequestBlocker,
   type IngredientKind,
 } from "@/lib/editor/ingredients";
 // PURE (zero imports) — safe in a client bundle, and the same constant the
@@ -157,6 +159,27 @@ export interface ComposerAssetsStepProps {
   readonly onRemove: (storagePath: string) => void;
   readonly onToggleAutoEdit: (next: boolean) => void;
   readonly onNotesChange: (next: string) => void;
+  /**
+   * ⛳ THE WAY OUT OF THE CREDIT WALL. Rendered ONLY on the
+   * `INSUFFICIENT_CREDITS` refusal, and only when supplied.
+   *
+   * ═══ WHY IT IS OPTIONAL, AND WHY THE ROW SLIDEOUT DOES NOT PASS IT ════════
+   * This component has two homes. In the guided composer it is the ONLY thing
+   * on screen when a creator hits the wall — the sidebar's credit block is the
+   * only other route to /credits anywhere in the flow, and a refusal that names
+   * a shortfall while offering no way to clear it is a dead end. In the planner
+   * row slideout, `PostEditRequestPanel` ALREADY renders its own
+   * "Buy top-up credits" button directly beneath this step (keyed on the same
+   * predicate). Passing a handler there would render the same action twice, one
+   * above the other. So the affordance is the CALLER'S to supply, and the
+   * absence in the slideout is a decision rather than an omission.
+   *
+   * The handler belongs to `components/credits/start-topup.ts` and must not be
+   * hand-rolled: it PREFLIGHTS `GET /api/credits/packs` and refuses to navigate
+   * when nothing is sellable, so a creator is never walked to a page that can
+   * only say no.
+   */
+  readonly onBuyCredits?: () => void;
 }
 
 /**
@@ -176,7 +199,7 @@ export function assetsStepRefusal(input: {
   gate: EditRequestGateDto | null;
   hasReferenceVideo: boolean;
   assetCount: number;
-}): { title: string; detail: string } | null {
+}): { reason: EditRequestBlocker | "OTHER"; title: string; detail: string } | null {
   if (!input.gate) return null;
 
   const readiness = evaluateEditRequestReadiness({
@@ -206,9 +229,15 @@ export function assetsStepRefusal(input: {
   });
   if (readiness.canSubmit) return null;
 
+  // ⚠️ THE `reason` IS RETURNED ALONGSIDE THE PROSE, NOT DERIVED FROM IT.
+  // The refusal panel now carries an ACTION on one branch (the credit wall's
+  // "Buy top-up credits"), and the only honest way to decide which branch is
+  // showing is the blocker token. Matching on the title string would be a
+  // second, silent copy of this switch that a copy edit could break.
   switch (readiness.blockers[0]) {
     case "PLAN_NOT_ELIGIBLE":
       return {
+        reason: "PLAN_NOT_ELIGIBLE",
         title: "Editing requests are on Pro and Max",
         detail:
           "You can still plan this post — upgrade if you want an editor to cut it for you.",
@@ -219,12 +248,21 @@ export function assetsStepRefusal(input: {
       // so "buy more credits" would be both untrue and useless — the thing that
       // unblocks them is choosing a plan.
       return {
+        reason: "TRIAL_EDIT_LIMIT",
         title: `Your trial's ${TRIAL_FREE_EDITS} edited videos are used up`,
         detail:
           "You can still plan and post this video. Choose a plan to keep sending material to the editors.",
       };
     case "INSUFFICIENT_CREDITS":
       return {
+        // ⛳ THE ONLY BRANCH WITH A WAY OUT — the panel renders "Buy top-up
+        // credits" on this token and on no other. Q8 is STRUCTURAL here rather
+        // than a condition anyone has to remember: `evaluateEditRequestReadiness`
+        // computes a shortfall of 0 for a plan that is not credit-metered
+        // (lib/editor/ingredients.ts), so this blocker cannot be raised for a
+        // creator outside the credit system and the credit-worded panel cannot
+        // be rendered to them.
+        reason: "INSUFFICIENT_CREDITS",
         title: `You need ${readiness.shortfallCredits} more credit${
           readiness.shortfallCredits === 1 ? "" : "s"
         }`,
@@ -235,12 +273,14 @@ export function assetsStepRefusal(input: {
       // cannot be persisted at all. So the honest thing is to say so here
       // rather than accept uploads that can never be sent.
       return {
+        reason: "NO_REFERENCE_VIDEO",
         title: "Pick a reference first",
         detail:
           "An editor needs something to aim at. Go back one step and choose a reference video, then come back here.",
       };
     default:
       return {
+        reason: "OTHER",
         title: "This can't be sent to an editor yet",
         detail: `A request can hold at most ${MAX_INGREDIENTS_PER_REQUEST} files.`,
       };
@@ -259,6 +299,7 @@ export function ComposerAssetsStep({
   onRemove,
   onToggleAutoEdit,
   onNotesChange,
+  onBuyCredits,
 }: ComposerAssetsStepProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const refusal = assetsStepRefusal({
@@ -289,6 +330,34 @@ export function ComposerAssetsStep({
         <div className="rounded-xl border border-themed bg-black/[0.03] px-4 py-3 dark:bg-white/[0.04]">
           <p className="text-sm font-medium text-themed">{refusal.title}</p>
           <p className="mt-1 text-xs text-themed-muted">{refusal.detail}</p>
+          {/* ⛳ Q6 — "BLOCK, WITH AN UPSELL TO BUY TOP-UPS", AND THE UPSELL HAS
+              TO BE HERE. This panel replaces the whole step: when it renders,
+              the toggle and the uploader are gone, so a creator standing at the
+              credit wall in the guided composer had NOTHING to act on and only
+              the sidebar to discover. It was the last unlinked credit wall in
+              the product.
+
+              ONE branch only. `PLAN_NOT_ELIGIBLE` is an upgrade, not a top-up;
+              `TRIAL_EDIT_LIMIT` is deliberately NOT a credit sentence (a
+              trialing creator usually still holds credits — buying more would
+              not unblock them); `NO_REFERENCE_VIDEO` is one step back. Selling
+              credits on any of those would be selling the wrong thing.
+
+              Q8 needs no guard here: `INSUFFICIENT_CREDITS` is unreachable for
+              a plan outside the credit system — see the branch in
+              `assetsStepRefusal`. */}
+          {refusal.reason === "INSUFFICIENT_CREDITS" && onBuyCredits && (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="mt-3"
+              onClick={onBuyCredits}
+              data-testid="composer-assets-buy-credits"
+            >
+              <Coins className="mr-1.5 h-4 w-4" />
+              Buy top-up credits
+            </Button>
+          )}
         </div>
       )}
 
