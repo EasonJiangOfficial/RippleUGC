@@ -109,6 +109,42 @@ describe("metered (PRO/MAX)", () => {
     expect(link.tagName).toBe("A");
     expect(link.getAttribute("href")).toBe("/credits");
   });
+
+  /**
+   * ⬅️ ADDED 2026-08-08. A balance is only actionable NEXT TO A PRICE: "142
+   * credits" answers nothing on its own, and the two figures that turn it into
+   * an answer were already on the wire and being dropped on the floor here.
+   *
+   * The expected strings are DERIVED FROM THE FIXTURE, never typed as 1 and 4.
+   * The rate table is versioned (`CREDIT_RATE_VERSION`); a literal would keep
+   * passing after a rate change while the component rendered the new number,
+   * which is the exact failure this guard exists to catch.
+   */
+  it("says what the next actions cost, read from the wire and not restated", () => {
+    render(<SidebarCredits balance={METERED} />);
+    const costs = screen.getByTestId("sidebar-credits-costs");
+    expect(costs.textContent).toContain(
+      `Post ${METERED.postCostCredits} · Edit ${METERED.editCostCredits}`,
+    );
+  });
+
+  it("moves with the rate table instead of pinning today's prices", () => {
+    // Not vacuous: the SAME query above found 1/4, so this proves the numbers
+    // are rendered from props rather than hard-coded anywhere.
+    render(
+      <SidebarCredits balance={{ ...METERED, postCostCredits: 7, editCostCredits: 9 }} />,
+    );
+    expect(screen.getByTestId("sidebar-credits-costs").textContent).toContain(
+      "Post 7 · Edit 9",
+    );
+  });
+
+  it("a FROZEN account still sees the prices — it is a price list, not an offer", () => {
+    render(<SidebarCredits balance={{ ...METERED, accountStatus: "FROZEN" }} />);
+    expect(screen.getByTestId("sidebar-credits-costs")).toBeTruthy();
+    // …and still no way to buy. The two are independent.
+    expect(screen.queryByTestId("sidebar-credits-topup")).toBeNull();
+  });
 });
 
 describe("unlimited (ADMIN)", () => {
@@ -168,8 +204,26 @@ describe("the collapsed icon rail", () => {
     expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("142");
     expect(screen.queryByTestId("sidebar-credits-meter")).toBeNull();
     expect(screen.queryByTestId("sidebar-credits-topup")).toBeNull();
-    // The full readout survives for screen readers and the hover title.
-    expect(screen.getByText("142 credits of 500 this month")).toBeTruthy();
+    // The full readout survives for screen readers and the hover title. ⬅️
+    // LOOSENED from an exact string to a substring on 2026-08-08, when the
+    // prices joined the readout — the assertion is "the balance sentence is
+    // still spoken", and pinning the WHOLE node made it fail on an addition it
+    // was never about.
+    expect(screen.getByText(/142 credits of 500 this month/)).toBeTruthy();
+  });
+
+  it("speaks the prices too — a bare figure is not actionable without them", () => {
+    render(<SidebarCredits balance={METERED} collapsed />);
+    // Derived from the fixture, never literals: the rate table is versioned and
+    // a hard-coded 4 would keep passing after a rate change while the component
+    // rendered the new number.
+    expect(
+      screen.getByText(
+        new RegExp(
+          `premium post costs ${METERED.postCostCredits} credit.*edit costs ${METERED.editCostCredits} credits`,
+        ),
+      ),
+    ).toBeTruthy();
   });
 });
 

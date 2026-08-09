@@ -91,16 +91,16 @@ export function estimateCredits(videos: number, edited: number): UsageEstimate {
  *
  * ⚠️ A CREDIT NOW HAS A CASH VALUE, AND THESE PACKS IMPLY PRICES.
  * Owner, 2026-08-08: "One credit is $1 USD" (`CREDIT_CENTS`,
- * lib/credits/cash-value.ts). At that value these packs must sell for **$100 /
- * $300 / $750**. That is NOT asserted here and CANNOT be: the amounts live in
- * Stripe, which is the whole point of the paragraph above. Selling a pack below
- * its face value silently erases the 12.5% editing margin the editor pay rate
- * was derived from (lib/editor/earnings.ts, EDITOR_PAY_RATE_CENTS_V3). Flagged
- * for the owner in docs/plans/ripple-v2-spec-decisions.md, Q16.
+ * lib/credits/cash-value.ts). At that value these packs must sell for **$25 /
+ * $100 / $300 / $750**. That is NOT asserted here and CANNOT be: the amounts
+ * live in Stripe, which is the whole point of the paragraph above. Selling a
+ * pack below its face value silently erases the 12.5% editing margin the editor
+ * pay rate was derived from (lib/editor/earnings.ts, EDITOR_PAY_RATE_CENTS_V3).
+ * Flagged for the owner in docs/plans/ripple-v2-spec-decisions.md, Q16.
  */
 export interface CreditPack {
   /** Stable token. The topup route maps it to a price from a CLOSED table. */
-  id: "starter" | "creator" | "studio";
+  id: "refill" | "starter" | "creator" | "studio";
   name: string;
   credits: number;
   priceEnvVar: string;
@@ -109,12 +109,49 @@ export interface CreditPack {
 }
 
 /**
+ * The pack shape a BROWSER is allowed to see.
+ *
+ * `priceEnvVar` is deliberately absent. It is the name of a server env var, and
+ * `GET /api/credits/packs` ships this type instead of `CreditPack` so the wire
+ * cannot carry either the variable's NAME or (by a later careless edit) its
+ * value. The client sends back only `id`; the server re-resolves the price.
+ */
+export type PublicCreditPack = Omit<CreditPack, "priceEnvVar">;
+
+/** Strip the server-only field. The one place the wire shape is produced. */
+export function toPublicPack(pack: CreditPack): PublicCreditPack {
+  const { priceEnvVar: _priceEnvVar, ...rest } = pack;
+  return rest;
+}
+
+/**
  * `starter` is the pack that exists today (CREDIT_TOPUP_PACK_CREDITS = 100 and
  * STRIPE_CREDIT_TOPUP_PRICE_ID), so this page can sell something on day one.
- * The larger two are declared but inert until their price ids are created in
+ * The other three are declared but inert until their price ids are created in
  * Stripe — see `sellablePacks`.
+ *
+ * ═══ WHY THERE IS A 25-CREDIT PACK BELOW THE STARTER (2026-08-08) ══════════
+ * The ladder had a $100 floor. The commonest top-up moment in this product is
+ * NOT "I am planning next month" — it is "I am 2 credits short of the edit I am
+ * looking at right now" (`PostEditRequestPanel`'s INSUFFICIENT_CREDITS branch,
+ * where the shortfall is usually a single-digit number). Charging $100 to
+ * unblock a $4 action is the kind of price wall people abandon rather than pay,
+ * and the whole model depends on top-ups being easy because the monthly
+ * allotment is deliberately a SAMPLE (PRO 90 / MAX 190), not full coverage.
+ *
+ * 25 rather than 10: at 1 credit = $1 (lib/credits/cash-value.ts) a 10-credit
+ * pack is a $10 card transaction, where the processing fee is a real fraction
+ * of the sale. 25 covers 6 premium posts or 2 edited videos — an unblocking
+ * purchase with a little runway left over, which is the point.
  */
 export const CREDIT_PACKS: readonly CreditPack[] = Object.freeze([
+  {
+    id: "refill",
+    name: "Refill",
+    credits: 25,
+    priceEnvVar: "STRIPE_CREDIT_PACK_REFILL_PRICE_ID",
+    blurb: "12 premium posts, or 4 premium posts with an edit each.",
+  },
   {
     id: "starter",
     name: "Starter",
@@ -154,10 +191,21 @@ export function sellablePacks(
  * plus a repeat purchase is the honest answer. Returns null only when there is
  * genuinely nothing to sell.
  */
-export function recommendPack(
+export function recommendPack<T extends { credits: number }>(
   totalCredits: number,
-  packs: readonly CreditPack[] = CREDIT_PACKS,
-): CreditPack | null {
+  packs: readonly T[],
+): T | null;
+export function recommendPack(totalCredits: number): CreditPack | null;
+/**
+ * GENERIC over the pack shape so /credits can recommend from the PUBLIC packs
+ * the server said are sellable. It reads `credits` and nothing else; requiring
+ * a full `CreditPack` would have forced the page to keep a client-side copy of
+ * the table — the exact drift `sellablePacks` exists to prevent.
+ */
+export function recommendPack<T extends { credits: number }>(
+  totalCredits: number,
+  packs: readonly T[] = CREDIT_PACKS as unknown as readonly T[],
+): T | null {
   if (packs.length === 0) return null;
   const ascending = [...packs].sort((a, b) => a.credits - b.credits);
   return ascending.find((p) => p.credits >= totalCredits) ?? ascending[ascending.length - 1];

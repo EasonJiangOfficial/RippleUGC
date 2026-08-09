@@ -10,7 +10,12 @@
  * below assert the BALANCE after a replay, not a returned flag.
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { readFileSync } from "fs";
+import { join } from "path";
 import type Stripe from "stripe";
+
+import { stripComments } from "@/__tests__/design/strip-comments";
+import { CREDIT_PACKS } from "@/lib/credits/packs";
 
 const holder = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock("@/lib/prisma", () => ({
@@ -145,6 +150,107 @@ describe("REPLAY", () => {
     await creditTopupFromCheckoutSession(session());
     await creditTopupFromCheckoutSession(session({ id: "cs_test_2" }));
     expect(await balanceOf("u1")).toBe(200);
+  });
+
+  /**
+   * ⬅️ ADDED 2026-08-08 with the four-size pack ladder (25 / 100 / 300 / 750).
+   *
+   * Until then every top-up was 100 credits, so "the replay credited the same
+   * amount" was true by construction and untested. With packs of different
+   * sizes it stops being free: `refId` is the session id, and if the SIZE were
+   * not also part of the idempotency contract then a second delivery claiming
+   * `credits: "750"` for a session that bought 25 would either double-credit or
+   * silently upgrade the purchase.
+   *
+   * It cannot, because `postCreditEntry` compares the whole payload —
+   * `amountCredits` included — and THROWS `IdempotencyPayloadMismatchError`
+   * rather than acking (lib/credits/ledger.ts). Throwing is the right answer
+   * even though it makes Stripe retry: the entry is already written, the money
+   * is already right, and a mismatch means something upstream changed shape and
+   * a human should see it.
+   */
+  it("⛔ a replay claiming a DIFFERENT pack size is REFUSED, never acked or upgraded", async () => {
+    await creditTopupFromCheckoutSession(
+      session({ metadata: { kind: CREDIT_TOPUP_KIND, userId: "u1", credits: "25" } }),
+    );
+    expect(await balanceOf("u1")).toBe(25);
+
+    await expect(
+      creditTopupFromCheckoutSession(
+        // SAME session id, bigger claim.
+        session({ metadata: { kind: CREDIT_TOPUP_KIND, userId: "u1", credits: "750" } }),
+      ),
+    ).rejects.toThrow();
+
+    expect(await balanceOf("u1")).toBe(25);
+    expect(fp.ledgerEntries.size).toBe(1);
+  });
+
+  it("credits EXACTLY what the session's metadata says, at every pack size", async () => {
+    // Derived from the real table so a pack added tomorrow is covered here.
+    let expected = 0;
+    for (const pack of CREDIT_PACKS) {
+      await creditTopupFromCheckoutSession(
+        session({
+          id: `cs_${pack.id}`,
+          metadata: {
+            kind: CREDIT_TOPUP_KIND,
+            userId: "u1",
+            credits: String(pack.credits),
+          },
+        }),
+      );
+      expected += pack.credits;
+      expect(await balanceOf("u1")).toBe(expected);
+    }
+    expect(fp.ledgerEntries.size).toBe(CREDIT_PACKS.length);
+  });
+});
+
+/**
+ * ═══ THE KEY IS THE SESSION, AND THAT MUST STAY TRUE BY INSPECTION ════════
+ *
+ * Every behavioural test above would still pass if the key were changed to
+ * something else session-scoped, but the failure mode this guards is specific
+ * and expensive: keying on the EVENT id. One session produces two events with
+ * different ids and the same money (`checkout.session.completed` unpaid, then
+ * `async_payment_succeeded` paid), so an event-keyed handler double-credits a
+ * pack — permanently, because credits roll over.
+ *
+ * A source-level assertion is warranted because the tempting wrong key is the
+ * OBVIOUS one, and because `creditTopupFromCheckoutSession` is not even handed
+ * the event — a future refactor that passes it in would have to add the
+ * parameter, and this test is what makes that visible.
+ *
+ * ⚠️ COMMENTS ARE STRIPPED FIRST. The module's own docblock discusses `event.id`
+ * at length, explaining why it is the wrong key. Matching raw source would
+ * punish the file for documenting the rule it obeys — a mistake this repo has
+ * made before.
+ */
+describe("the idempotency key is derived from the SESSION, not the event", () => {
+  const SRC = stripComments(
+    readFileSync(join(process.cwd(), "lib/stripe/credit-topup.ts"), "utf8"),
+  );
+
+  it("is not vacuous — the stripped source still contains the handler", () => {
+    expect(SRC).toContain("creditTopupFromCheckoutSession");
+    expect(SRC.length).toBeGreaterThan(500);
+  });
+
+  it("keys on session.id", () => {
+    expect(SRC).toMatch(/idempotencyKey:\s*`credit-topup:\$\{session\.id\}`/);
+  });
+
+  it("⛔ never reads an event id anywhere in the executable source", () => {
+    expect(SRC).not.toMatch(/event/i);
+  });
+
+  it("refId is the SESSION id too — a replay must present an identical payload", () => {
+    // NOT the PaymentIntent: `session.payment_intent` is absent on an unsettled
+    // snapshot of the same session, so a PI refId would make the settled
+    // delivery look like a different payload and throw instead of deduping.
+    expect(SRC).toMatch(/refId:\s*session\.id/);
+    expect(SRC).not.toMatch(/refId:\s*paymentIntentId/);
   });
 });
 

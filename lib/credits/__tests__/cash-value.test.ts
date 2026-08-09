@@ -94,9 +94,25 @@ describe("what a $1 credit IMPLIES elsewhere — the half of this pair that live
    * numbers so the discrepancy is visible to the next person instead of being
    * rediscovered.
    */
-  it("implies pack prices of $100 / $300 / $750 — NOT verifiable from this repo", () => {
+  /**
+   * ⬅️ UPDATED 2026-08-08, NOT LOOSENED. A fourth pack was added BELOW the
+   * Starter — `refill`, 25 credits — because the ladder's floor was $100 and
+   * the commonest top-up moment in this product is "I am 2 credits short of the
+   * edit in front of me". The list is still a LITERAL and must stay one: the
+   * whole value of this guard is that changing the ladder forces a human to
+   * re-read what the owner has to create in Stripe. Deriving the expectation
+   * from `CREDIT_PACKS` would make it pass for any ladder at all.
+   *
+   * SO: the owner must create FOUR one-time Stripe prices — $25, $100, $300 and
+   * $750 — named by `STRIPE_CREDIT_PACK_REFILL_PRICE_ID`,
+   * `STRIPE_CREDIT_TOPUP_PRICE_ID`, `STRIPE_CREDIT_PACK_CREATOR_PRICE_ID` and
+   * `STRIPE_CREDIT_PACK_STUDIO_PRICE_ID`. Only the second exists today; the
+   * other three packs are inert until their price ids are set (`sellablePacks`,
+   * and `GET /api/credits/packs`, which is what stops /credits offering them).
+   */
+  it("implies pack prices of $25 / $100 / $300 / $750 — NOT verifiable from this repo", () => {
     const implied = CREDIT_PACKS.map((p) => creditsToCents(p.credits) / 100);
-    expect(implied).toEqual([100, 300, 750]);
+    expect(implied).toEqual([25, 100, 300, 750]);
     // And there is genuinely no amount stored next to them to compare against —
     // only a price-id env var name. That absence is the design, not an omission.
     for (const pack of CREDIT_PACKS) {
