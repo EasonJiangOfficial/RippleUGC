@@ -1,15 +1,24 @@
 /**
- * POST /api/webhooks/discord — Discord Interactions endpoint (Auto Feedback).
+ * POST /api/webhooks/discord — Discord Interactions endpoint.
  *
  * Discord posts here for endpoint verification (PING), for every button click
- * on an approval message, and for reject-reason modal submits. The flow:
+ * on an approval message, for reject-reason modal submits, and — since the
+ * slash-command lane — for `/remind` and `/note` plus their `creator:`
+ * autocomplete. ONE endpoint, ONE signature check, five interaction types. The
+ * flow:
  *   1. Verify the Ed25519 signature over `X-Signature-Timestamp + rawBody`
  *      against DISCORD_PUBLIC_KEY — for EVERY interaction type (button AND
  *      modal submit alike). Bad/absent signature ⇒ 401 (Discord drops the
  *      endpoint and emails us otherwise; it also routinely sends BAD
  *      signatures to confirm we reject them).
  *   2. PING (type 1) ⇒ PONG (type 1).
- *   3. MESSAGE_COMPONENT (type 3):
+ *   3. APPLICATION_COMMAND (type 2) ⇒ lib/discord/commands/handle.ts. Identity
+ *      is the caller's LINKED Discord account (User.discordUserId); authority
+ *      is re-derived from BrandTeamMember on every call. Answers immediately
+ *      (never deferred) with an EPHEMERAL message, success or failure.
+ *   4. APPLICATION_COMMAND_AUTOCOMPLETE (type 4) ⇒ the `creator:` picker,
+ *      scoped to the caller's own roster.
+ *   5. MESSAGE_COMPONENT (type 3):
  *      - `approve:{id}` ⇒ one-click handleApprovalDecision(postId, "DISCORD",
  *        APPROVED, …) and respond UPDATE_MESSAGE (type 7) so the buttons
  *        clear immediately.
@@ -17,16 +26,21 @@
  *        input. NO decision yet — dismissing the modal leaves the post held
  *        and the original message (with its buttons) untouched, because a
  *        type-9 response never edits/consumes the source message.
- *   4. MODAL_SUBMIT (type 5) with `reject_modal:{id}` ⇒ extract the reason
+ *   6. MODAL_SUBMIT (type 5) with `reject_modal:{id}` ⇒ extract the reason
  *      from data.components (Label- or legacy ActionRow-wrapped — both
  *      validated as untrusted input), then handleApprovalDecision(REJECTED)
  *      with the reason threaded through. Respond UPDATE_MESSAGE clearing the
  *      buttons with the rejected embed + the quoted reason (UPDATE_MESSAGE is
  *      valid for a modal submit whose source was a message component).
  *
- * Channel binding (Codex defense-in-depth) is preserved on BOTH paths: the
- * button's and the modal submit's `channel_id` are threaded to
- * handleApprovalDecision, which refuses a decision from the wrong channel.
+ * Channel binding (Codex defense-in-depth) is preserved on BOTH approval paths:
+ * the button's and the modal submit's `channel_id` are threaded to
+ * handleApprovalDecision, which refuses a decision from the wrong channel. The
+ * SLASH-COMMAND paths deliberately do NOT bind on channel: a command is not a
+ * decision on a routed message, it is an authenticated write by a known user,
+ * and its boundary is `User.discordUserId` + a fresh org-authority read. Adding
+ * a channel check there would be security theatre (anyone who can see a channel
+ * can type in it) while breaking the DM case.
  *
  * Runtime: Node (WebCrypto Ed25519 + raw body). Reads DISCORD_PUBLIC_KEY at
  * call time; a missing key fails gracefully as a 401 (never a crash).
@@ -38,11 +52,15 @@ import {
   buildRejectReasonModal,
   quoteReason,
   DISCORD_INTERACTION_PING,
+  DISCORD_INTERACTION_APPLICATION_COMMAND,
   DISCORD_INTERACTION_MESSAGE_COMPONENT,
+  DISCORD_INTERACTION_AUTOCOMPLETE,
   DISCORD_INTERACTION_MODAL_SUBMIT,
   DISCORD_RESPONSE_PONG,
+  DISCORD_RESPONSE_MESSAGE,
   DISCORD_RESPONSE_UPDATE_MESSAGE,
   DISCORD_RESPONSE_MODAL,
+  DISCORD_FLAG_EPHEMERAL,
   DISCORD_REJECT_REASON_INPUT_ID,
 } from "@/lib/messaging/discord";
 import {
@@ -52,21 +70,34 @@ import {
   normalizeRejectReason,
 } from "@/lib/messaging/decision";
 import { handleApprovalDecision } from "@/lib/messaging";
+import {
+  handleDiscordCommand,
+  handleDiscordAutocomplete,
+} from "@/lib/discord/commands/handle";
 
 // Force Node runtime — Edge can't do WebCrypto Ed25519 import + we need the raw
 // body untouched for signature verification.
 export const runtime = "nodejs";
 
-/** CHANNEL_MESSAGE_WITH_SOURCE — used for ephemeral notices. */
-const DISCORD_RESPONSE_EPHEMERAL_MESSAGE = 4;
-/** Message flag: EPHEMERAL (only the clicker sees it). */
-const DISCORD_FLAG_EPHEMERAL = 64;
+/**
+ * CHANNEL_MESSAGE_WITH_SOURCE — used for ephemeral notices. Aliased to the
+ * shared constant (it used to be re-declared here) so the slash-command layer
+ * and this route can never disagree about the wire values.
+ */
+const DISCORD_RESPONSE_EPHEMERAL_MESSAGE = DISCORD_RESPONSE_MESSAGE;
 
 interface DiscordInteraction {
   type: number;
-  // `components` is the MODAL_SUBMIT input tree — kept `unknown` and walked
-  // defensively (extractDiscordModalValue) because it is untrusted input.
-  data?: { custom_id?: string; components?: unknown };
+  // `components` is the MODAL_SUBMIT input tree, `options` the slash-command
+  // option list — both kept `unknown` and walked defensively
+  // (extractDiscordModalValue / lib/discord/commands/interaction.ts) because
+  // they are untrusted input. `name` is the slash command's name.
+  data?: {
+    custom_id?: string;
+    components?: unknown;
+    name?: string;
+    options?: unknown;
+  };
   member?: { user?: { id?: string; username?: string; global_name?: string } };
   user?: { id?: string; username?: string; global_name?: string };
   // WHERE the interaction happened — threaded to handleApprovalDecision for
@@ -125,7 +156,29 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ type: DISCORD_RESPONSE_PONG });
   }
 
-  // 2) Button click.
+  // 2) Slash command (APPLICATION_COMMAND, type 2) — /remind, /note.
+  //
+  // A FOURTH branch on this already-signature-verified endpoint, not a second
+  // endpoint and not a gateway connection: a slash command is just another
+  // interaction type on the same URL. Identity comes from the caller's LINKED
+  // Discord account (User.discordUserId) and authority is re-derived from
+  // BrandTeamMember on every call — never from the channel or guild this was
+  // typed in, which say WHERE and not WHO. Answered immediately (never
+  // deferred); see lib/discord/commands/handle.ts for that decision.
+  if (interaction.type === DISCORD_INTERACTION_APPLICATION_COMMAND) {
+    const response = await handleDiscordCommand(interaction);
+    return NextResponse.json(response);
+  }
+
+  // 3) Autocomplete (type 4) — the `creator:` picker, scoped to the caller's
+  // OWN roster. Cannot be deferred by Discord's design, so the handler is kept
+  // to two indexed reads.
+  if (interaction.type === DISCORD_INTERACTION_AUTOCOMPLETE) {
+    const response = await handleDiscordAutocomplete(interaction);
+    return NextResponse.json(response);
+  }
+
+  // 4) Button click.
   if (interaction.type === DISCORD_INTERACTION_MESSAGE_COMPONENT) {
     const parsed = parseDiscordCustomId(interaction.data?.custom_id);
     if (!parsed) {
@@ -190,7 +243,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     });
   }
 
-  // 3) Reject-reason modal submit.
+  // 5) Reject-reason modal submit.
   if (interaction.type === DISCORD_INTERACTION_MODAL_SUBMIT) {
     const postId = parseDiscordRejectModalId(interaction.data?.custom_id);
     if (!postId) {

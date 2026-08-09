@@ -16,12 +16,64 @@
  * lib/org/member-statuses.ts, so every org-scoped feature fails closed on
  * tenant selection the exact same way.
  */
-import type { ProgressLogAuthorRole } from "@prisma/client";
+import type {
+  ProgressLogAuthorRole,
+  ProgressLogVisibility,
+} from "@prisma/client";
 // Reuse — do NOT duplicate — the shared orgKind parser.
 import { parseOrgKindParam } from "@/lib/org/member-statuses";
 
 export { parseOrgKindParam };
-export type { ProgressLogAuthorRole };
+export type { ProgressLogAuthorRole, ProgressLogVisibility };
+
+/**
+ * ═══ THE CREATOR-FACING READ SCOPE — THE LOAD-BEARING LINE OF THIS FEATURE ══
+ *
+ * Spread into the `where` of EVERY query whose results can reach the creator
+ * the entries are about (owner, 2026-08-09: "it should be private, it only
+ * pushes to the website, students shouldnt be able to see").
+ *
+ * It exists as ONE exported constant rather than an inline `visibility:
+ * "SHARED"` at each call site for two reasons:
+ *   · a new creator-facing reader has an obvious thing to reuse, and the
+ *     structure test can pin its presence BY NAME at every such call site
+ *     (lib/org/__tests__/progress-log-visibility.structure.test.ts), which an
+ *     inline literal makes far harder to assert; and
+ *   · it FAILS CLOSED. The predicate is an allow-list — "SHARED, and only
+ *     SHARED" — not a deny-list of PRIVATE. If a third visibility is ever added
+ *     (TEAM_ONLY, ARCHIVED, …) every creator-facing reader hides it by default
+ *     until someone deliberately widens this constant. `NOT: { visibility:
+ *     PRIVATE }` would have leaked each new value on the day it was introduced.
+ *
+ * LEADER surfaces deliberately do NOT apply it: a manager sees the whole
+ * timeline, private entries included and badged, which is the entire point of
+ * writing one.
+ */
+export const CREATOR_VISIBLE_ENTRY_SCOPE = {
+  visibility: "SHARED",
+} as const satisfies { visibility: ProgressLogVisibility };
+
+/**
+ * PRIVATE is legal only on a LEADER entry.
+ *
+ * A MEMBER's own self-report marked private would be invisible to the very
+ * person who wrote it — the creator-facing read excludes private rows, and a
+ * member's only view of their journal IS that read. So the combination is not
+ * "unusual", it is incoherent, and it is refused at the one place both writers
+ * pass through rather than being left to each call site to remember.
+ *
+ * Returns an error string suitable for a 400 body, or null when the pairing is
+ * fine.
+ */
+export function assertVisibilityForAuthorRole(
+  authorRole: ProgressLogAuthorRole,
+  visibility: ProgressLogVisibility,
+): string | null {
+  if (visibility === "PRIVATE" && authorRole !== "LEADER") {
+    return "Only a leader note can be private";
+  }
+  return null;
+}
 
 /** Body free-text bound (trimmed). Matches TRACKER_NOTES_MAX. */
 export const PROGRESS_LOG_BODY_MAX = 2000;
@@ -41,6 +93,13 @@ export const PROGRESS_LOG_STALE_DAYS = 3;
 export interface ProgressLogEntryPayload {
   id: string;
   authorRole: "MEMBER" | "LEADER";
+  /**
+   * Who may read this entry. On a MEMBER surface this is always "SHARED" — a
+   * private row never reaches that payload at all (CREATOR_VISIBLE_ENTRY_SCOPE)
+   * — so it is carried mainly for the LEADER timeline, which renders a
+   * "Private" badge from it. Emitting it on both keeps ONE payload shape.
+   */
+  visibility: ProgressLogVisibility;
   authorName: string | null;
   /** ISO date (UTC midnight) — the calendar day this entry is FOR. */
   entryDate: string;
@@ -203,6 +262,7 @@ export function computeEditable(
 export interface ProgressLogEntryRow extends ProgressLogEntryRowLike {
   id: string;
   body: string;
+  visibility: ProgressLogVisibility;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -222,6 +282,7 @@ export function toEntryPayload(
   return {
     id: row.id,
     authorRole: row.authorRole,
+    visibility: row.visibility,
     authorName,
     entryDate: row.entryDate.toISOString(),
     body: row.body,
