@@ -67,6 +67,26 @@ interface InspirationSectionProps {
   onUseTranscript?: (transcript: string, videoId: string) => void;
   /** ID of the video whose transcript is currently used — highlights that card */
   usedVideoId?: string | null;
+  /**
+   * Presentation-only slot for a control that scopes the WHOLE block, rendered
+   * as a strip immediately under the "Video Inspiration" header and *inside*
+   * the card — visible whether the block is expanded or collapsed.
+   *
+   * Added for the /inspiration "Tracked competitors" section (owner, 2026-08:
+   * "campaign selector should be built into the block"), whose campaign
+   * <select> used to float to the right of the section heading, outside this
+   * card. It gets its own full-width strip rather than a seat in the header
+   * row for three reasons: the header row is itself a single <button>, so a
+   * <select> nested in it would be invalid markup that swallows the toggle;
+   * a strip wraps instead of crushing at narrow widths; and it keeps the
+   * campaign picker visually separate from the add-source row's platform
+   * picker + Add button further down, so the block never reads as a bank of
+   * competing dropdowns.
+   *
+   * Undefined for every other caller (campaign detail page, planner slideout),
+   * which renders exactly as before.
+   */
+  headerAccessory?: React.ReactNode;
 }
 
 function renderSourceChip(
@@ -186,7 +206,7 @@ function renderShowMoreToggle(
  */
 type EditState = "unknown" | "readonly" | "editable";
 
-export function InspirationSection({ campaignId, compact = false, onUseTranscript, usedVideoId }: InspirationSectionProps) {
+export function InspirationSection({ campaignId, compact = false, onUseTranscript, usedVideoId, headerAccessory }: InspirationSectionProps) {
   const [expanded, setExpanded] = useState(true);
   // Read-only "View as" signal — carried on GET /api/campaigns/[id]/inspiration
   // (cookie-presence parity with the middleware's mutation block) now that the
@@ -483,6 +503,18 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
           <ChevronDown className="w-5 h-5 text-themed/50" />
         )}
       </button>
+
+      {/* Block-scope control strip (see headerAccessory). Deliberately OUTSIDE
+          the AnimatePresence below: whatever scopes the block must stay
+          reachable when the block is collapsed. */}
+      {headerAccessory && (
+        <div
+          data-testid="inspiration-header-accessory"
+          className="flex flex-wrap items-center gap-2 border-t border-themed px-5 py-3"
+        >
+          {headerAccessory}
+        </div>
+      )}
 
       <AnimatePresence>
         {expanded && (
