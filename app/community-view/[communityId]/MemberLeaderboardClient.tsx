@@ -81,6 +81,10 @@ import type {
   MemberViewResponse,
 } from "@/lib/community/member-view/types";
 import type { DashboardWindow } from "@/lib/community/dashboard-types";
+// The SHARED block list — the SAME module the settings card and the server
+// filter import, so a key can never exist in one place but not the other
+// (lib/org/member-blocks.ts). Client-safe: pure data + pure functions.
+import { ANALYTICS_MASTER_BLOCK_KEYS } from "@/lib/org/member-blocks";
 import { MemberHeroKpiRow } from "./charts/MemberHeroKpiRow";
 
 /**
@@ -426,6 +430,20 @@ export function MemberLeaderboardClient({
   // throwing — it is never read as peer metrics).
   const leaderboard = useMemo(() => data?.leaderboard ?? [], [data]);
   const viewerStats = data?.viewerStats ?? null;
+  // WHICH BLOCKS THE MANAGER SWITCHED OFF (owner, 2026-08-08). Read straight
+  // from the payload — the server already resolved the coarse master and the
+  // per-block list into one set (lib/org/member-blocks.ts) and, more
+  // importantly, already WITHHELD the data. This set only decides whether to
+  // render a heading/empty-state, so a hidden block reads as "gone", not as
+  // "empty". A cached/older payload with the coarse flag but no `hiddenBlocks`
+  // key is folded in through the SAME shared constant, so the two can't drift.
+  const hiddenBlocks = useMemo(() => {
+    const set = new Set<string>(data?.hiddenBlocks ?? []);
+    if (data?.communityAnalyticsHidden === true) {
+      for (const key of ANALYTICS_MASTER_BLOCK_KEYS) set.add(key);
+    }
+    return set;
+  }, [data]);
   // Who to highlight as "You". Comes from the server's own `isViewer` flag
   // (exactly one entry carries it) — never from a client-side identity guess.
   const viewerCreatorId = useMemo(
@@ -463,12 +481,17 @@ export function MemberLeaderboardClient({
   if (!data) return null;
 
   const dashboard = data.dashboard;
-  // Owner hid community-WIDE analytics (server withholds hero totals, dashboard
-  // bands, and the peer leaderboard). Drop those surfaces; keep the member's OWN
-  // rank ("You're #N of M"). Server-enforced — this is the matching UI, not the
-  // security boundary: the server sends leaderboard:[] then, so no peer name,
-  // rank or view count exists in the payload to reveal.
-  const analyticsHidden = data.communityAnalyticsHidden === true;
+  // True when EVERY community-wide analytics block is off — the coarse master,
+  // or the same thing reached one per-block toggle at a time. It only changes
+  // the page EYEBROW ("Your standing" instead of "Community analytics"), so it
+  // has to mean "there is no community-wide analytics left on this page",
+  // which is a question about the resolved block set, not about one column.
+  // Each block's own visibility is decided by `hiddenBlocks` at its render
+  // site. Server-enforced throughout — this is the matching UI, not the
+  // security boundary.
+  const analyticsHidden = [...ANALYTICS_MASTER_BLOCK_KEYS].every((key) =>
+    hiddenBlocks.has(key),
+  );
 
   // 1–2 letter initials for the generated monogram shown when the community
   // org has no uploaded logo, so the header is never logo-less.
@@ -537,12 +560,13 @@ export function MemberLeaderboardClient({
       </div>
 
       {/* Hero KPI row (Members · Videos · Views — NO earnings). Rich variant when
-          the money-free dashboard bundle is present; falls back to the simple
-          stat cards on the defensive empty-community path. Entirely HIDDEN when
-          the owner withheld community-wide analytics (these ARE community-wide
-          totals — only the member's own rank above stays). */}
-      {!analyticsHidden &&
-        (dashboard ? (
+          the money-free dashboard bundle carries the hero band; falls back to
+          the simple stat cards on the defensive empty-community path. Entirely
+          HIDDEN when the manager switched the "hero" block off (these ARE
+          community-wide totals — only the member's own rank above stays); the
+          server then sends neither `dashboard.hero` NOR non-zero totals. */}
+      {!hiddenBlocks.has("hero") &&
+        (dashboard?.hero ? (
           <MemberHeroKpiRow hero={dashboard.hero} />
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -591,23 +615,28 @@ export function MemberLeaderboardClient({
           inside this module (it scopes the trend series only). NO Campaigns
           band and NO earnings anywhere; NO Creators band and NO top-videos grid
           either (both rank/name PEERS — the server no longer builds them). */}
-      {dashboard && (
+      {dashboard && (dashboard.trends || dashboard.content) && (
         <MemberDashboardCharts
           trends={dashboard.trends}
           content={dashboard.content}
           // Drive the toggle from the LOADED window (not the requested `window`
           // state) so a failed 30d/90d refetch can't highlight the new range
           // while the charts/subtitles still show the old series — they stay in
-          // sync because both come from `dashboard.trends`.
-          window={dashboard.trends.window}
+          // sync because both come from the loaded bundle. `dashboard.window`
+          // is the bundle-level copy, always present even when the manager hid
+          // the trends band (in which case the toggle isn't rendered anyway).
+          window={dashboard.trends?.window ?? dashboard.window}
           onWindowChange={handleWindowChange}
           isRefreshing={isLoading}
         />
       )}
 
-      {/* The viewer's OWN stats. Community-wide analytics off → the server sends
-          viewerStats:null and only the "#N of M" line above survives. */}
-      {!analyticsHidden && viewerStats && <ViewerStatsCard row={viewerStats} />}
+      {/* The viewer's OWN stats. "ownStats" block off (directly, or via the
+          coarse analytics master) → the server sends viewerStats:null and only
+          the "#N of M" line above survives. */}
+      {!hiddenBlocks.has("ownStats") && viewerStats && (
+        <ViewerStatsCard row={viewerStats} />
+      )}
 
       {/* LEADERBOARD — views-ranked, the viewer's own row highlighted.
           Owner, 2026-08-08: "on the brand and communtiy side creator view into
@@ -618,11 +647,12 @@ export function MemberLeaderboardClient({
           use — so the creator-facing board and the team board cannot drift
           apart again. Money-free: the payload has no earnings field for anyone,
           so the shared component's optional earnings line never appears.
-          Still hidden entirely when the owner withheld community analytics. The
-          server sends leaderboard:[] then, so there is nothing in the payload to
-          reveal; this condition only stops the "No members yet" empty state from
-          claiming the community is empty when it isn't. */}
-      {!analyticsHidden && (
+          Still hidden entirely when the manager switched the "leaderboard" block
+          off — directly, or through the coarse analytics master. The server
+          sends leaderboard:[] then, so no peer name/rank/view count exists in
+          the payload to reveal; this condition only stops the "No members yet"
+          empty state from claiming the community is empty when it isn't. */}
+      {!hiddenBlocks.has("leaderboard") && (
       <GlassCard className="p-0 overflow-hidden">
         <div className="px-5 py-4 border-b border-themed flex items-center gap-2">
           <Trophy className="w-4 h-4 text-blue-500" />

@@ -34,6 +34,14 @@ function stubPrograms(
      * CreatorProgramNav.relations.test.tsx.
      */
     relation?: string;
+    /**
+     * Per-block member visibility (owner, 2026-08-08). The route resolves the
+     * Course block server-side and reports it as this boolean. Optional here so
+     * every pre-existing fixture keeps meaning "nothing hidden" — the component
+     * treats an absent value as enabled (fail open), so those assertions are
+     * unchanged.
+     */
+    courseEnabled?: boolean;
   }>,
 ) {
   const rows = programs.map((p) => ({ relation: "MEMBER", ...p }));
@@ -189,6 +197,43 @@ describe("CreatorProgramNav · community programs", () => {
 
     await screen.findByText("Creator Catalyst");
     expect(screen.queryByRole("link", { name: /opportunities/i })).toBeNull();
+  });
+
+  it("omits the Course tab when the org hid the Course member BLOCK", async () => {
+    stubPrograms([
+      {
+        id: "community-1",
+        name: "Creator Catalyst",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+        courseEnabled: false,
+      },
+    ]);
+    render(<CreatorProgramNav />);
+
+    await screen.findByText("Creator Catalyst");
+    // The deep link goes with the tab — otherwise the sidebar would keep
+    // pointing `?tab=course` at a tab bar that no longer has it.
+    expect(screen.queryByRole("link", { name: /course/i })).toBeNull();
+    expect(screen.getByRole("link", { name: /members/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /roadmap/i })).toBeTruthy();
+  });
+
+  it("courseEnabled ABSENT (older payload) keeps the Course tab — fail open", async () => {
+    stubPrograms([
+      {
+        id: "community-1",
+        name: "Creator Catalyst",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+      },
+    ]);
+    render(<CreatorProgramNav />);
+
+    await screen.findByText("Creator Catalyst");
+    expect(screen.getByRole("link", { name: /course/i })).toBeTruthy();
   });
 
   it("renders one collapsible group per program, each with its own tab links", async () => {

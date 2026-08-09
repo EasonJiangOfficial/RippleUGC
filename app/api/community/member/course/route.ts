@@ -15,7 +15,14 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "communityId is required" }, { status: 400 });
   }
 
-  const { memberId, error } = await requireCommunityMember(communityId);
+  // BLOCK GATE (owner, 2026-08-08): the manager may switch the Course block off
+  // for members entirely. That is a "master"-kind toggle — the tab goes AND this
+  // route stops answering (404 `course_hidden`), so a hidden course tree is
+  // never fetchable by a member who kept the URL. Their own authoring surface
+  // (/community/course) is untouched. See lib/org/member-blocks.ts.
+  const { memberId, error } = await requireCommunityMember(communityId, {
+    block: "course",
+  });
   if (error) return error;
 
   const courses = await getPublishedCoursesForMember(communityId, memberId);

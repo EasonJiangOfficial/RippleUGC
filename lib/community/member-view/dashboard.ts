@@ -47,13 +47,25 @@
 import type { DashboardWindow } from "@/lib/community/dashboard-types";
 import type {
   MemberContentData,
+  MemberDashboardBands,
   MemberDashboardData,
+  FullMemberDashboardData,
 } from "@/lib/community/member-view/dashboard-types";
 import {
   aggregateMemberTrends,
   aggregateMemberHeroKpis,
 } from "@/lib/community/dashboard/trends";
 import { aggregateContent } from "@/lib/community/dashboard/content";
+
+/**
+ * Default band filter: build EVERYTHING. Used when a caller passes no filter at
+ * all, which is the "no block is hidden" case and also every existing caller.
+ */
+const ALL_BANDS: MemberDashboardBands = {
+  hero: true,
+  trends: true,
+  content: true,
+};
 
 /** Member identity passed in so the content label map needs no re-query. */
 export interface MemberDashboardIdentity {
@@ -75,27 +87,56 @@ export interface MemberDashboardIdentity {
  * @param window      trend-series window (30d default / 90d) — widens the trend
  *                    charts only; hero deltas stay fixed at 30d-vs-prior-30d.
  *
- * Returns a fully-shaped (zeroed where empty) bundle so the client renders empty
- * states, not gaps. Runs ZERO money queries. Always community-scoped (no
- * `scopeBrandId`): the member view is the coaching lens across all the member's
- * content, never a single brand's slice.
+ * @param bands       WHICH bands to build (owner, 2026-08-08: per-block member
+ *                    visibility). Omit it entirely and every band is built —
+ *                    that overload returns `FullMemberDashboardData`, so a
+ *                    caller who hides nothing never has to null-check. Pass a
+ *                    filter and a `false` band's aggregation is SKIPPED and its
+ *                    key is ABSENT from the returned bundle: withheld at the
+ *                    server, not hidden in the browser.
+ *
+ * Returns a fully-shaped (zeroed where empty) bundle for every band it builds,
+ * so the client renders empty states, not gaps. Runs ZERO money queries. Always
+ * community-scoped (no `scopeBrandId`): the member view is the coaching lens
+ * across all the member's content, never a single brand's slice.
  */
+export function buildMemberDashboard(
+  communityId: string,
+  memberIds: readonly string[],
+  identities: ReadonlyArray<MemberDashboardIdentity>,
+  window: DashboardWindow,
+): Promise<FullMemberDashboardData>;
+export function buildMemberDashboard(
+  communityId: string,
+  memberIds: readonly string[],
+  identities: ReadonlyArray<MemberDashboardIdentity>,
+  window: DashboardWindow,
+  bands: MemberDashboardBands,
+): Promise<MemberDashboardData>;
 export async function buildMemberDashboard(
   communityId: string,
   memberIds: readonly string[],
   identities: ReadonlyArray<MemberDashboardIdentity>,
   window: DashboardWindow,
+  bands: MemberDashboardBands = ALL_BANDS,
 ): Promise<MemberDashboardData> {
   const ids = [...memberIds];
 
+  // PER-BLOCK WITHHOLDING (owner, 2026-08-08: "allow managers to turn off or on
+  // what blocks students see"). A band the org has hidden is not merely dropped
+  // from the response — its aggregation NEVER RUNS. `undefined` here is what
+  // makes the key absent from the serialized JSON, so the data never reaches
+  // the browser rather than being hidden with CSS. See lib/org/member-blocks.ts.
   const [hero, trends, fullContent] = await Promise.all([
-    aggregateMemberHeroKpis(ids, communityId),
-    aggregateMemberTrends(ids, window, communityId),
-    aggregateContent(
-      ids,
-      identities.map((m) => ({ creatorId: m.creatorId, name: m.name })),
-      12,
-    ),
+    bands.hero ? aggregateMemberHeroKpis(ids, communityId) : undefined,
+    bands.trends ? aggregateMemberTrends(ids, window, communityId) : undefined,
+    bands.content
+      ? aggregateContent(
+          ids,
+          identities.map((m) => ({ creatorId: m.creatorId, name: m.name })),
+          12,
+        )
+      : undefined,
   ]);
 
   // EXPLICIT allowlist, never a spread: `aggregateContent` also computes the
@@ -103,12 +144,21 @@ export async function buildMemberDashboard(
   // may not see. Copying the identity-free keys one by one means a future
   // per-creator addition to `ContentData` has to be added HERE to reach a
   // member — it cannot ride along silently.
-  const content: MemberContentData = {
-    platformViews: fullContent.platformViews,
-    platformVideos: fullContent.platformVideos,
-    totalVideosDeduped: fullContent.totalVideosDeduped,
-    viewDistribution: fullContent.viewDistribution,
-  };
+  const content: MemberContentData | undefined = fullContent
+    ? {
+        platformViews: fullContent.platformViews,
+        platformVideos: fullContent.platformVideos,
+        totalVideosDeduped: fullContent.totalVideosDeduped,
+        viewDistribution: fullContent.viewDistribution,
+      }
+    : undefined;
 
-  return { window, hero, trends, content };
+  // Keys are OMITTED (not set to undefined) for a hidden band so the serialized
+  // payload has no such property at all — `"hero" in payload.dashboard` is the
+  // assertion the guard test makes, and it must be false.
+  const bundle: MemberDashboardData = { window };
+  if (hero) bundle.hero = hero;
+  if (trends) bundle.trends = trends;
+  if (content) bundle.content = content;
+  return bundle;
 }

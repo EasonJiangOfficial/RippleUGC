@@ -16,6 +16,7 @@ import { MemberLeaderboardClient } from "@/app/community-view/[communityId]/Memb
 import type { MemberViewResponse } from "@/lib/community/member-view/types";
 import type { MemberDashboardData } from "@/lib/community/member-view/dashboard-types";
 import type { BrandThemeColors } from "@/lib/brand-theme";
+import { ANALYTICS_MASTER_BLOCK_KEYS } from "@/lib/org/member-blocks";
 
 // framer-motion → plain elements (AnimatePresence renders children, motion.* are divs).
 vi.mock("framer-motion", () => {
@@ -709,4 +710,122 @@ describe("MemberLeaderboardClient — community analytics visibility", () => {
     expect(container.textContent).toBeTruthy();
   });
 
+});
+
+// ───────── PER-BLOCK MEMBER VISIBILITY (owner, 2026-08-08) ────────────────
+// "allow managers to turn off or on what blocks students see". The server has
+// already WITHHELD the data by the time the client sees it — these tests feed
+// the client the exact payloads the route produces and pin that the matching UI
+// disappears, and (just as important) that ONE block off does not take the
+// others with it. The security assertion lives on the payload, in
+// app/api/community/[communityId]/members-view/__tests__/member-blocks.test.ts.
+describe("MemberLeaderboardClient — per-block visibility", () => {
+  /** The payload the route sends when exactly `keys` are hidden. */
+  function withBlocksHidden(keys: string[]): MemberViewResponse {
+    const base = sampleResponse();
+    const dashboard = base.dashboard ? { ...base.dashboard } : null;
+    if (dashboard) {
+      if (keys.includes("hero")) delete dashboard.hero;
+      if (keys.includes("trends")) delete dashboard.trends;
+      if (keys.includes("content")) delete dashboard.content;
+    }
+    const bandsLeft =
+      dashboard && (dashboard.hero || dashboard.trends || dashboard.content);
+    return {
+      ...base,
+      totalVideos: keys.includes("hero") ? 0 : base.totalVideos,
+      totalViews: keys.includes("hero") ? 0 : base.totalViews,
+      leaderboard: keys.includes("leaderboard") ? [] : base.leaderboard,
+      viewerStats: keys.includes("ownStats") ? null : base.viewerStats,
+      dashboard: bandsLeft ? dashboard : null,
+      communityAnalyticsHidden: false,
+      hiddenBlocks: keys,
+    };
+  }
+
+  it("hero OFF: no hero KPI row and NO fallback stat cards either", async () => {
+    mockFetchOk(withBlocksHidden(["hero"]));
+    render(<MemberLeaderboardClient communityId="community-1" />);
+
+    await waitFor(() => expect(screen.getAllByTestId("lb-row").length).toBe(3));
+    expect(screen.queryByText(/^Total Views$/i)).toBeNull();
+    // The other blocks are untouched — this is per-block, not all-or-nothing.
+    expect(screen.getByTestId("member-dashboard-charts")).toBeTruthy();
+    expect(screen.getByText("Your stats")).toBeTruthy();
+  });
+
+  it("leaderboard OFF: no board and NO misleading 'No members yet' empty state", async () => {
+    mockFetchOk(withBlocksHidden(["leaderboard"]));
+    render(<MemberLeaderboardClient communityId="community-1" />);
+
+    await waitFor(() => expect(screen.getByText("Your stats")).toBeTruthy());
+    expect(screen.queryAllByTestId("lb-row")).toHaveLength(0);
+    // The heading and the empty state are BOTH gone: an empty state would tell
+    // the member the community has nobody in it, which is false.
+    expect(screen.queryByText(/No members yet/)).toBeNull();
+    expect(screen.queryByText("Leaderboard")).toBeNull();
+    // The member's own standing survives.
+    expect(screen.getByText("#2")).toBeTruthy();
+  });
+
+  it("ownStats OFF: the 'Your stats' card goes, the leaderboard stays", async () => {
+    mockFetchOk(withBlocksHidden(["ownStats"]));
+    render(<MemberLeaderboardClient communityId="community-1" />);
+
+    await waitFor(() => expect(screen.getAllByTestId("lb-row").length).toBe(3));
+    expect(screen.queryByText("Your stats")).toBeNull();
+    expect(screen.getByText("#2")).toBeTruthy();
+  });
+
+  it("trends + content OFF: the whole chart bundle is not mounted", async () => {
+    mockFetchOk(withBlocksHidden(["trends", "content"]));
+    render(<MemberLeaderboardClient communityId="community-1" />);
+
+    await waitFor(() => expect(screen.getAllByTestId("lb-row").length).toBe(3));
+    expect(screen.queryByTestId("member-dashboard-charts")).toBeNull();
+    // Hero + leaderboard + own stats survive.
+    expect(screen.getByText("Your stats")).toBeTruthy();
+  });
+
+  it("the analytics eyebrow only flips when EVERY analytics block is off", async () => {
+    mockFetchOk(withBlocksHidden(["hero"]));
+    const { unmount } = render(
+      <MemberLeaderboardClient communityId="community-1" />,
+    );
+    await waitFor(() =>
+      expect(screen.getByText("Community analytics")).toBeTruthy(),
+    );
+    unmount();
+
+    mockFetchOk(
+      withBlocksHidden([...ANALYTICS_MASTER_BLOCK_KEYS]),
+    );
+    render(<MemberLeaderboardClient communityId="community-1" />);
+    await waitFor(() => expect(screen.getByText("Your standing")).toBeTruthy());
+  });
+
+  it("a payload with NO hiddenBlocks key renders everything (legacy safety)", async () => {
+    const legacy = sampleResponse();
+    delete (legacy as { hiddenBlocks?: string[] }).hiddenBlocks;
+    mockFetchOk(legacy);
+    render(<MemberLeaderboardClient communityId="community-1" />);
+
+    await waitFor(() => expect(screen.getAllByTestId("lb-row").length).toBe(3));
+    expect(screen.getByText("Your stats")).toBeTruthy();
+  });
+
+  it("hiding blocks NEVER surfaces money (no toggle can)", async () => {
+    for (const keys of [[], ["hero"], ["leaderboard"], ["ownStats"]]) {
+      mockFetchOk(withBlocksHidden(keys));
+      const { unmount } = render(
+        <MemberLeaderboardClient communityId="community-1" />,
+      );
+      await waitFor(() => expect(screen.getByText("The Pod")).toBeTruthy());
+      const text = (document.body.textContent ?? "").toLowerCase();
+      for (const term of ["earning", "payout", "$"]) {
+        expect(text.includes(term), `"${term}" leaked with ${keys}`).toBe(false);
+      }
+      unmount();
+    }
+  });
 });

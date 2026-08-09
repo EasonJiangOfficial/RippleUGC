@@ -41,8 +41,11 @@ import { WindowToggle } from "@/app/community/dashboard/charts/chart-kit";
 import { MemberTrendsSection } from "./MemberTrendsSection";
 
 interface MemberDashboardChartsProps {
-  trends: MemberTrendsData;
-  content: MemberContentData;
+  /** The trends band, or undefined when the org hid the "trends" block — the
+   *  server never built it, so there is nothing to render (not a CSS hide). */
+  trends?: MemberTrendsData;
+  /** The platform-mix band, or undefined when the org hid the "content" block. */
+  content?: MemberContentData;
   /** Selected trend window (scopes the Trends band only). */
   window: DashboardWindow;
   /** Change the trend window — triggers a refetch in the parent page. */
@@ -60,25 +63,34 @@ export default function MemberDashboardCharts({
 }: MemberDashboardChartsProps) {
   return (
     <div className="space-y-10">
-      <MemberTrendsSection
-        trends={trends}
-        windowControl={
-          <WindowToggle
-            value={window}
-            onChange={onWindowChange}
-            disabled={isRefreshing}
-          />
-        }
-      />
+      {/* PER-BLOCK VISIBILITY (owner, 2026-08-08). Each band renders only when
+          the server actually SENT it. This is the matching UI, never the
+          security boundary: a hidden block's data was never aggregated and is
+          absent from the payload, so there is no hidden node to reveal in
+          devtools. See lib/org/member-blocks.ts. */}
+      {trends && (
+        <MemberTrendsSection
+          trends={trends}
+          windowControl={
+            <WindowToggle
+              value={window}
+              onChange={onWindowChange}
+              disabled={isRefreshing}
+            />
+          }
+        />
+      )}
       {/* `platformMixOnly` drops the top-videos grid (peer-named cards) and
           renders the platform donuts + view histogram, all community-wide
           aggregates. `topVideos: []` only satisfies the shared leader prop type
           — the member payload has no such field, and in this mode the grid is
           not rendered at all. */}
-      <ContentSection
-        content={{ ...content, topVideos: [] }}
-        platformMixOnly
-      />
+      {content && (
+        <ContentSection
+          content={{ ...content, topVideos: [] }}
+          platformMixOnly
+        />
+      )}
     </div>
   );
 }
