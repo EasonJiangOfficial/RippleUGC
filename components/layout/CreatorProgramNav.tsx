@@ -66,6 +66,11 @@ interface CreatorProgram {
   orgType: string | null;
   roadmapEnabled: boolean;
   opportunitiesEnabled: boolean;
+  /** Member-view BLOCK state for the Course tab (owner, 2026-08-08), already
+   *  resolved by /api/creator/programs through the shared reconciler. Optional
+   *  so an older/cached payload without it reads as enabled — the same
+   *  fail-open convention the tab bar itself uses. */
+  courseEnabled?: boolean;
   relation: ProgramRelation;
 }
 
@@ -94,6 +99,10 @@ function visibleTabsFor(program: CreatorProgram): ProgramTab[] {
     if (isTemporarilyHiddenTab(t.tab)) return false;
     if (t.tab === "roadmap") return program.roadmapEnabled;
     if (t.tab === "opportunities") return program.opportunitiesEnabled;
+    // Per-block member visibility (owner, 2026-08-08). Without this the sidebar
+    // would keep deep-linking `?tab=course` at a tab bar that no longer has the
+    // tab — the same dead-link the temporary hide above had to fix.
+    if (t.tab === "course") return program.courseEnabled !== false;
     return true;
   });
 }

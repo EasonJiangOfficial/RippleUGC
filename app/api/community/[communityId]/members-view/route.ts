@@ -3,26 +3,37 @@
  *
  * CREATOR-FACING community view. `[communityId]` is the COMMUNITY org id
  * directly (a `User` with `orgType === "COMMUNITY"`). Returns:
- *  - `roster` — the community's members, IDENTITY ONLY (creatorId · name ·
- *    image · isViewer), name-sorted, with the viewer's entry flagged.
+ *  - `leaderboard` — the community's members, VIEWS-RANKED, carrying rank ·
+ *    name · image · totalViews · videoCount · isViewer. Money-free.
  *  - `viewerStats` + `viewerRank` — the viewer's OWN metrics and standing.
  *  - community-WIDE totals + a money-free, peer-free `dashboard` bundle.
  *
- * PEER-ANALYTICS PRIVACY (owner, 2026-08-08: "on student view can you remove
- * them being able to see the other members analytics?"). This route used to
- * return a ranked LEADERBOARD carrying every peer's views, de-duped video count,
- * avg views, posting cadence, engagement rate, follower count, platforms and
- * individual videos. It no longer does — and the fix is at the SERVER, not in
- * the client: the ranked pass still runs (it is what produces `viewerRank` and
- * the community-wide totals), but peers are PROJECTED down to
- * {@link MemberRosterEntry} before serialization, so no peer metric ever
- * reaches the browser to be un-hidden with devtools. The roster is sorted by
- * NAME, not by views, so the ORDER leaks nothing either.
+ * PEER VISIBILITY — TWO OWNER INSTRUCTIONS (both 2026-08-08). The reasoning
+ * lives on `MemberLeaderboardEntry` in lib/community/member-view/types.ts;
+ * the short version:
  *
- * The members LIST itself was kept: the ask was to remove the analytics, not
- * the roster. Leaders are untouched — this route is member-facing only; the
- * leader lenses (app/api/community/dashboard, .../creators) still show member
- * analytics as before.
+ *  (1) "on student view can you remove them being able to see the other members
+ *      analytics?" — this route stopped serializing every peer's views, avg
+ *      views, cadence, engagement, followers, platforms and videos.
+ *  (2) "there shouldnt just be a member list it should be the leaderboard" —
+ *      because a creator on a BRAND CAMPAIGN already sees precisely that board
+ *      (`/api/campaigns/[id]/leaderboard` → `CampaignCreatorRow`: rank, views,
+ *      video count, engagement, even a per-peer video drill-down).
+ *
+ * So peer PERFORMANCE is shared here again, in the ranked order the aggregation
+ * produces. What is NOT shared, ever, for anybody but yourself, is MONEY — the
+ * invariant the campaign board states outright and the one real line. This
+ * route reads no money column, imports no earnings aggregator, and a derived
+ * test asserts the whole payload is money-free.
+ *
+ * The re-widening is deliberate and NARROW: peers are still PROJECTED, through
+ * an explicit field allowlist (`toLeaderboardEntry`), to exactly what the UI
+ * renders. Cadence, followers, per-peer videos, platforms, avg views and
+ * engagement stay server-side — shipping bytes the client merely hides is the
+ * non-fix this route rejected in (1), and that reasoning survives (2).
+ * Leaders are untouched — this route is member-facing only; the leader lenses
+ * (app/api/community/dashboard, .../creators) still show member analytics as
+ * before.
  *
  * MEMBER-GUARDED (security-critical):
  *  - the caller is resolved from the SESSION (`requireSession().userId`) — we
@@ -64,9 +75,13 @@ import { resolveDisplayImage } from "@/lib/resolve-image";
 import type { DashboardWindow } from "@/lib/community/dashboard-types";
 import type {
   MemberLeaderboardRow,
-  MemberRosterEntry,
+  MemberLeaderboardEntry,
   MemberViewResponse,
 } from "@/lib/community/member-view/types";
+import {
+  resolveHiddenMemberBlocks,
+  type MemberBlockKey,
+} from "@/lib/org/member-blocks";
 
 /**
  * PEER PROJECTION (the privacy boundary — owner, 2026-08-08).
@@ -77,30 +92,61 @@ import type {
  * payload: it simply is not copied. Sorted by name by the caller, so the ORDER
  * carries no performance signal either.
  */
-function toRosterEntry(row: MemberLeaderboardRow): MemberRosterEntry {
+/**
+ * Project a fully-computed member row down to what a PEER may see.
+ *
+ * This is an EXPLICIT ALLOWLIST, not a spread — every field a peer receives is
+ * named here, so a metric added to `MemberLeaderboardRow` later is withheld by
+ * DEFAULT rather than leaking the moment someone extends the row. The route's
+ * derived test bans exactly `fields(MemberLeaderboardRow) \ fields(MemberLeaderboardEntry)`,
+ * so the ban list widens automatically too.
+ *
+ * WHY THESE FIVE, AND NOT THE OTHERS (owner, 2026-08-08: the member view
+ * "shouldnt just be a member list it should be the leaderboard"). Each is
+ * justified against the board a creator ALREADY sees on a brand campaign
+ * (`lib/campaigns/creator-leaderboard/types.ts` → `CampaignCreatorRow`):
+ *
+ *   rank        CampaignCreatorRow.rank        — and it is the whole ask
+ *   name/image  CampaignCreatorRow.name/image  — identity, already shipped
+ *   totalViews  CampaignCreatorRow.totalViews  — the board's primary metric
+ *   videoCount  CampaignCreatorRow.videoCount  — its secondary metric
+ *   isViewer    CampaignCreatorRow.isViewer    — "You" highlight, already shipped
+ *
+ * WITHHELD even though the campaign board carries them: `platforms`,
+ * `avgViews`, `engagementRate`, and the per-peer `videos[]` drill-down —
+ * because NOTHING on this surface renders them for a peer, and shipping bytes
+ * the UI hides is precisely the non-fix this route rejected when the metrics
+ * were first removed. WITHHELD with no precedent at all: `followers` and
+ * `postsPerWeek`, which not even the campaign board exposes peer-to-peer.
+ *
+ * WITHHELD ABSOLUTELY, FOREVER: money. No earnings field exists on either shape
+ * and no money column is read on this path. That — not performance — is the
+ * privacy line this product holds.
+ */
+function toLeaderboardEntry(row: MemberLeaderboardRow): MemberLeaderboardEntry {
   return {
+    rank: row.rank,
     creatorId: row.creatorId,
     name: row.name,
     image: row.image,
+    totalViews: row.totalViews,
+    videoCount: row.videoCount,
     isViewer: row.isViewer,
   };
 }
 
 /**
- * The community roster a member may see: every member as identity only, sorted
- * by display name (unnamed members last, then by id for a stable order) —
- * deliberately NOT by views, which would re-expose the ranking the peer metrics
- * were removed for.
+ * The community leaderboard a member may see: every member, in the RANKED order
+ * the aggregation already produced (total views desc, rank positional).
+ *
+ * It was name-sorted while peer metrics were withheld, specifically so the
+ * ORDER could not leak the ranking. The owner then asked for the leaderboard
+ * back, so the ranking is the point again and the views order is restored.
  */
-function buildRoster(rows: readonly MemberLeaderboardRow[]): MemberRosterEntry[] {
-  return rows.map(toRosterEntry).sort((a, b) => {
-    const an = a.name?.trim() ?? "";
-    const bn = b.name?.trim() ?? "";
-    if (!an && bn) return 1;
-    if (an && !bn) return -1;
-    const byName = an.localeCompare(bn);
-    return byName !== 0 ? byName : a.creatorId.localeCompare(b.creatorId);
-  });
+function buildLeaderboard(
+  rows: readonly MemberLeaderboardRow[],
+): MemberLeaderboardEntry[] {
+  return rows.map(toLeaderboardEntry);
 }
 
 interface RouteContext {
@@ -159,6 +205,11 @@ export async function GET(
       // Owner toggle: when false, community-WIDE analytics are withheld from
       // members (see the branch below). Absent/true → shown (default).
       showMemberCommunityAnalytics: true,
+      // PER-BLOCK member visibility (owner, 2026-08-08). The stable keys the
+      // manager switched off; folded together with the coarse flag above by the
+      // ONE shared reconciler `resolveHiddenMemberBlocks`. Default [] → nothing
+      // hidden → today's behaviour for every existing community.
+      hiddenMemberBlocks: true,
     },
   });
 
@@ -226,6 +277,18 @@ export async function GET(
   );
   const memberIds = await getCommunityMemberIds(communityId);
 
+  // PER-BLOCK MEMBER VISIBILITY (owner, 2026-08-08: "allow managers to turn off
+  // or on what blocks students see"). ONE reconciler folds the legacy coarse
+  // `showMemberCommunityAnalytics` master together with the per-block
+  // `hiddenMemberBlocks` refinement into a single hidden-key set — see
+  // lib/org/member-blocks.ts for the precedence rule (master hides the whole
+  // analytics group; the array can only ever add). Everything below reads THIS
+  // set, so there is exactly one place that decides what a member may see.
+  const hiddenBlocks = resolveHiddenMemberBlocks(community);
+  const shows = (key: MemberBlockKey) => !hiddenBlocks.has(key);
+  // Sorted for a stable payload; KEYS only, never data.
+  const hiddenBlockKeys = [...hiddenBlocks].sort();
+
   // Defensive: caller is a member, so there is always ≥1 id — but stay safe.
   if (memberIds.length === 0) {
     const empty: MemberViewResponse = {
@@ -236,72 +299,82 @@ export async function GET(
       totalVideos: 0,
       totalViews: 0,
       viewerRank: null,
-      roster: [],
+      leaderboard: [],
       viewerStats: null,
       dashboard: null,
+      hiddenBlocks: hiddenBlockKeys,
     };
     return NextResponse.json(empty);
   }
 
   // The ranked pass still runs SERVER-SIDE — it is what yields the viewer's own
   // rank, the viewer's own stats row, and the community-wide totals. What
-  // changed is what gets SERIALIZED: peers are projected to identity-only
-  // roster entries below and their metrics never leave this process.
+  // changed is what gets SERIALIZED: peers are projected below to the narrow
+  // leaderboard entry, and every metric outside it stays in this process.
   const rankedRows = await aggregateMemberLeaderboard(memberIds, userId);
 
   const viewerRow = rankedRows.find((r) => r.isViewer) ?? null;
   const viewerRank = viewerRow?.rank ?? null;
 
-  // OWNER VISIBILITY GATE (defense-in-depth, primary): when the org owner has
-  // hidden community-wide analytics (showMemberCommunityAnalytics=false),
-  // WITHHOLD the community-WIDE surfaces at the SERVER so the data never reaches
-  // the browser — not merely hidden CSS. We DROP the roster (`roster: []`) and
-  // the viewer's own stats card, skip the heavy dashboard builder entirely
-  // (`dashboard: null`), and zero the community-wide totals. The member's OWN
-  // standing is preserved: `viewerRank` + `totalMembers` still surface "You're
-  // #N of M". Absent/true → full (peer-free) analytics — the default.
+  // OWNER VISIBILITY GATE (defense-in-depth, primary): every block the manager
+  // switched off is WITHHELD AT THE SERVER so its data never reaches the browser
+  // — not merely hidden CSS. A `display:none` block is a privacy setting that
+  // leaks to anyone who opens devtools, which is precisely why this surface
+  // already withholds peer metrics server-side.
   //
-  // Orthogonal to the peer-analytics rule below: this flag is the OWNER's
-  // control over COMMUNITY-WIDE surfaces. Peer METRICS are withheld either way.
-  if (community.showMemberCommunityAnalytics === false) {
-    const hidden: MemberViewResponse = {
-      communityName,
-      communityLogo,
-      theme,
-      totalMembers: memberIds.length,
-      totalVideos: 0,
-      totalViews: 0,
-      viewerRank,
-      roster: [],
-      viewerStats: null,
-      dashboard: null,
-      communityAnalyticsHidden: true,
-    };
-    return NextResponse.json(hidden);
-  }
+  // This one gate now covers BOTH mechanisms, reconciled above by
+  // `resolveHiddenMemberBlocks`:
+  //   · the coarse `showMemberCommunityAnalytics=false` master, which resolves
+  //     to ALL FIVE analytics keys → the response below is byte-for-byte what it
+  //     was before per-block toggles existed (dashboard:null, leaderboard:[],
+  //     viewerStats:null, community totals zeroed, own rank kept), and
+  //   · the per-block `hiddenMemberBlocks` refinement, which hides any subset.
+  //
+  // The member's OWN standing is NEVER hidden by either: `viewerRank` +
+  // `totalMembers` always surface "You're #N of M" — that is the member's own
+  // rank, not community-wide analytics.
+  //
+  // Orthogonal to the peer-analytics rule: peer METRICS beyond the leaderboard
+  // projection are withheld from members ALWAYS, block toggles or no.
+  const showHero = shows("hero");
+  const showTrends = shows("trends");
+  const showContent = shows("content");
 
   // Money-free, peer-free dashboard bundle scoped to THIS community's members.
   // The ranked rows already carry every member's identity (name + image), so the
   // dashboard's content label map needs no extra `User` query. This builder
   // NEVER computes or serializes money, and no longer emits the per-peer bands
   // (see `lib/community/member-view/dashboard.ts`).
+  //
+  // Every band hidden → the builder is not called AT ALL (`dashboard: null`),
+  // so none of its queries run. Some bands hidden → it is called with a band
+  // filter and skips exactly those aggregations; the hidden keys are ABSENT from
+  // the bundle rather than zeroed.
   const identities = rankedRows.map((r) => ({
     creatorId: r.creatorId,
     name: r.name,
     image: r.image,
   }));
-  const dashboard = await buildMemberDashboard(
-    communityId,
-    memberIds,
-    identities,
-    window,
-  );
+  const dashboard =
+    showHero || showTrends || showContent
+      ? await buildMemberDashboard(communityId, memberIds, identities, window, {
+          hero: showHero,
+          trends: showTrends,
+          content: showContent,
+        })
+      : null;
 
   // Community-WIDE totals (not per-peer): summed from the ranked rows here, on
   // the server, precisely so the per-member numbers they are summed from don't
-  // have to be shipped for the client to add up.
-  const totalVideos = rankedRows.reduce((sum, r) => sum + r.videoCount, 0);
-  const totalViews = rankedRows.reduce((sum, r) => sum + r.totalViews, 0);
+  // have to be shipped for the client to add up. They ARE the hero block's
+  // fallback numbers, so the hero toggle governs them: hidden → zeroed, exactly
+  // as the coarse flag has always zeroed them.
+  const totalVideos = showHero
+    ? rankedRows.reduce((sum, r) => sum + r.videoCount, 0)
+    : 0;
+  const totalViews = showHero
+    ? rankedRows.reduce((sum, r) => sum + r.totalViews, 0)
+    : 0;
 
   const response: MemberViewResponse = {
     communityName,
@@ -311,13 +384,19 @@ export async function GET(
     totalVideos,
     totalViews,
     viewerRank,
-    // Identity-only projection — the ONE place peers cross the wire.
-    roster: buildRoster(rankedRows),
+    // The ONE place peers cross the wire. Explicit field allowlist, ranked
+    // order, money-free — see `toLeaderboardEntry`. Hidden → the empty array;
+    // no peer name, rank, image or view count is serialized at all.
+    leaderboard: shows("leaderboard") ? buildLeaderboard(rankedRows) : [],
     // The viewer's OWN row keeps its full metrics ("other members' analytics"
     // was the ask). Exactly one row can be flagged `isViewer`.
-    viewerStats: viewerRow,
+    viewerStats: shows("ownStats") ? viewerRow : null,
     dashboard,
-    communityAnalyticsHidden: false,
+    // Unchanged meaning: the COARSE master's own state, which the client uses
+    // for the "Your standing" eyebrow. The per-block detail travels separately
+    // on `hiddenBlocks` so neither field has to be re-derived from the other.
+    communityAnalyticsHidden: community.showMemberCommunityAnalytics === false,
+    hiddenBlocks: hiddenBlockKeys,
   };
 
   return NextResponse.json(response);

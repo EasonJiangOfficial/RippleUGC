@@ -21,6 +21,60 @@
 import { Eye } from "lucide-react";
 import type { LeaderboardAccount } from "@/lib/community/types";
 
+/** Podium semantics, exposed as `data-medal` for tests and styling hooks. */
+const MEDALS = ["gold", "silver", "bronze"] as const;
+
+/**
+ * Rank chip classes. #1 keeps the deliberate gold "top" accent; #2/#3 (and the
+ * rest) are the neutral themed plate — the podium stays legible via
+ * `data-medal`, but off-palette silver/bronze tints are not invented here.
+ *
+ * MOVED, NOT RESTYLED. These are byte-for-byte the classes
+ * `components/leaderboard/RankedCreatorRows.tsx` already shipped; relocating
+ * them here is what makes ONE chip possible, and changing them at the same
+ * time would have made the move unreviewable. `__tests__/CreatorLeaderboard`'s
+ * "only #1 gets the amber 'top' hue" guard still pins them, unchanged.
+ */
+export function rankBadgeClass(rank: number): string {
+  if (rank === 1) return "border-amber-400 bg-amber-400 text-white";
+  return "border-themed bg-[var(--surface)] text-themed-muted";
+}
+
+/**
+ * THE rank marker — ONE implementation for every community leaderboard surface.
+ *
+ * HISTORY (owner, 2026-08-08, looking at a screenshot: *"why does the student
+ * view of the community dashboard leaderboard thing look different than the
+ * team member view"*). It looked different because it WAS different: the
+ * team/staff rows rendered this styled chip, while
+ * `app/community-view/[communityId]/MemberLeaderboardClient.tsx` kept a private
+ * `RankBadge` that painted EMOJI MEDALS on ranks 1-3. Emoji ignore the palette
+ * completely, cannot be tinted, and rasterise differently on every OS — three
+ * reasons a rank marker cannot be one. One concept had two implementations and
+ * had already drifted, so it now has exactly one, and it lives in the shared
+ * leaderboard barrel beside the other shared leaderboard primitives.
+ *
+ * `app/community-view/[communityId]/__tests__/leaderboard-parity.test.tsx`
+ * asserts the two call sites render a BYTE-IDENTICAL chip for the same rank —
+ * in the DOM, not in the source — and ratchets the remaining forks (the
+ * campaign/onboarding boards, deliberately untouched) so a new one is caught.
+ */
+export function RankBadge({ rank }: { rank: number }) {
+  const medal = rank <= 3 ? MEDALS[rank - 1] : undefined;
+  return (
+    <span
+      data-testid="lb-rank-badge"
+      data-medal={medal}
+      aria-label={medal ? `Rank ${rank}, ${medal} medal` : `Rank ${rank}`}
+      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-bold shadow-sm ${rankBadgeClass(
+        rank,
+      )}`}
+    >
+      {rank}
+    </span>
+  );
+}
+
 // Pure formatters live in ./format (no "use client" boundary) so SERVER
 // components can call them; re-exported here so the many client consumers that
 // import `{ fmtCompact, fmtMoney }` from this module keep working unchanged.

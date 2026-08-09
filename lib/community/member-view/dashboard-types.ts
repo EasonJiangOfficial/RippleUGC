@@ -91,10 +91,42 @@ export type MemberContentData = Omit<ContentData, "topVideos">;
  * carries earnings), NO creators-health band and NO top-videos grid (both are
  * per-peer analytics — owner, 2026-08-08). A member's OWN metrics travel
  * separately on `MemberViewResponse.viewerStats`.
+ *
+ * EVERY BAND IS OPTIONAL (owner, 2026-08-08: "allow managers to turn off or on
+ * what blocks students see"). A manager may hide the `hero`, `trends`, or
+ * `content` block independently (lib/org/member-blocks.ts). When a block is
+ * hidden the key is ABSENT here — not zeroed, not empty — because the
+ * aggregation that fills it is never run and the bytes never reach the browser.
+ * That is the whole point: a `display:none` block is a privacy setting anyone
+ * can defeat with devtools, and this surface already withholds peer metrics at
+ * the server for exactly that reason. `window` is always present (it labels the
+ * request, not a member-visible metric).
  */
 export interface MemberDashboardData {
   window: DashboardWindow;
-  hero: MemberHeroKpis;
-  trends: MemberTrendsData;
-  content: MemberContentData;
+  hero?: MemberHeroKpis;
+  trends?: MemberTrendsData;
+  content?: MemberContentData;
+}
+
+/**
+ * The bundle with EVERY band present — what {@link MemberDashboardData} was
+ * before the per-block toggles, and what `buildMemberDashboard` returns when it
+ * is called with no band filter at all. Exists so callers/tests that hide
+ * nothing keep the un-narrowed type and never have to null-check a band they
+ * explicitly asked for.
+ */
+export type FullMemberDashboardData = MemberDashboardData &
+  Required<Pick<MemberDashboardData, "hero" | "trends" | "content">>;
+
+/**
+ * WHICH bands to build, one boolean per optional band on
+ * {@link MemberDashboardData}. Derived by the route from the org's hidden-block
+ * set; a `false` here means the band's queries are SKIPPED entirely, so hiding
+ * a block is cheaper as well as private.
+ */
+export interface MemberDashboardBands {
+  hero: boolean;
+  trends: boolean;
+  content: boolean;
 }

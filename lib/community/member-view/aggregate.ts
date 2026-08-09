@@ -10,9 +10,11 @@
  * the other members analytics"). This pass still runs for the WHOLE community
  * because it is what yields the viewer's own row, the viewer's rank, and the
  * community-wide totals — but `app/api/community/[communityId]/members-view`
- * projects every OTHER member down to identity-only `MemberRosterEntry` before
- * serializing. Adding a metric here does not expose it to peers; see that
- * route's derived no-peer-metrics test.
+ * projects every OTHER member down to the narrow `MemberLeaderboardEntry`
+ * (rank · identity · totalViews · videoCount · isViewer) before serializing.
+ * Adding a metric here does not expose it to peers; see that route's derived
+ * no-peer-metrics test, which bans exactly the fields the peer entry does not
+ * declare, so the ban list widens automatically.
  *
  * REUSES the existing VIEW/metrics infra — it does NOT rebuild it:
  *  - de-duped video count + total reach come from the shared

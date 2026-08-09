@@ -41,11 +41,17 @@ const ALL_TABS: { id: Tab; label: string; Icon: typeof Users }[] = [
  * fallback below both read it, so an invisible tab can never be reachable by
  * one path and not the other.
  *
- * Three independent gates, all "drop the entry entirely" (never "render it
+ * Four independent gates, all "drop the entry entirely" (never "render it
  * disabled"), which is what makes an unavailable `?tab=` deep-link fall back to
  * Members with no special case:
  *  - Opportunities → the org's opportunitiesEnabled master toggle.
  *  - Roadmap → the org's roadmapEnabled master toggle.
+ *  - Course → the org's per-block member-visibility list (owner, 2026-08-08:
+ *    "allow managers to turn off or on what blocks students see"), resolved SSR
+ *    from `User.hiddenMemberBlocks` through the ONE shared list in
+ *    lib/org/member-blocks.ts. Roadmap and Opportunities are deliberately NOT
+ *    in that list — they already have a dedicated MASTER toggle and must not be
+ *    double-gated, the same call hideable-nav-items.ts makes for the same keys.
  *  - To-Dos / Weekly Goals → TEMPORARY owner-requested hide (2026-08-08), the
  *    ONE switch in lib/community/hidden-tabs.ts shared with the member sidebar
  *    (CreatorProgramNav) and the leader member-ops card. Nothing is deleted:
@@ -53,11 +59,16 @@ const ALL_TABS: { id: Tab; label: string; Icon: typeof Users }[] = [
  *    still mounted below, so flipping that constant brings the tabs straight
  *    back.
  */
-function visibleTabs(opportunitiesEnabled: boolean, roadmapEnabled: boolean) {
+function visibleTabs(
+  opportunitiesEnabled: boolean,
+  roadmapEnabled: boolean,
+  courseEnabled: boolean,
+) {
   return ALL_TABS.filter((t) => {
     if (isTemporarilyHiddenTab(t.id)) return false;
     if (t.id === "opportunities") return opportunitiesEnabled;
     if (t.id === "roadmap") return roadmapEnabled;
+    if (t.id === "course") return courseEnabled;
     return true;
   });
 }
@@ -76,12 +87,22 @@ interface CommunityMemberTabsProps {
    *  matching the Sidebar's nav-flag convention) so existing callers/tests
    *  that don't pass it keep the current behavior. */
   roadmapEnabled?: boolean;
+  /** Member-view BLOCK toggle for the Course tab (owner, 2026-08-08 — "allow
+   *  managers to turn off or on what blocks students see"; resolved SSR by the
+   *  parent page from `User.hiddenMemberBlocks`, see lib/org/member-blocks.ts).
+   *  When false the Course tab is dropped entirely and `?tab=course` falls back
+   *  to Members through the same path a disabled Opportunities deep-link takes.
+   *  This is the visible half of a MASTER-kind block: every member-facing course
+   *  route also 404s, so nothing here is a CSS hide. Defaults true (fail open,
+   *  matching roadmapEnabled) so existing callers/tests keep today's behavior. */
+  courseEnabled?: boolean;
 }
 
 export function CommunityMemberTabs({
   communityId,
   opportunitiesEnabled = false,
   roadmapEnabled = true,
+  courseEnabled = true,
 }: CommunityMemberTabsProps) {
   // Every gate lives in `visibleTabs` (opportunities flag · roadmap master
   // toggle · the temporary To-Dos/Weekly-Goals owner hide) and each one DROPS
@@ -89,7 +110,7 @@ export function CommunityMemberTabs({
   // below "just work": an unavailable tab id no longer matches any entry in
   // `tabs`, so it falls back to Members like any other unrecognized tab id —
   // no separate disabled-tab special case needed.
-  const tabs = visibleTabs(opportunitiesEnabled, roadmapEnabled);
+  const tabs = visibleTabs(opportunitiesEnabled, roadmapEnabled, courseEnabled);
 
   // Deep-linkable: `?tab=roadmap` opens that tab (e.g. the dashboard "View full
   // roadmap" link). Falls back to Members for anything unrecognized — including
@@ -108,14 +129,14 @@ export function CommunityMemberTabs({
   useEffect(() => {
     const visible =
       !!requested &&
-      visibleTabs(opportunitiesEnabled, roadmapEnabled).some(
+      visibleTabs(opportunitiesEnabled, roadmapEnabled, courseEnabled).some(
         (t) => t.id === requested,
       );
     if (visible) {
       setTab(requested as Tab);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requested, opportunitiesEnabled, roadmapEnabled]);
+  }, [requested, opportunitiesEnabled, roadmapEnabled, courseEnabled]);
 
   return (
     <div>
@@ -137,7 +158,12 @@ export function CommunityMemberTabs({
       </nav>
 
       {tab === "members" && <MemberLeaderboardClient communityId={communityId} />}
-      {tab === "course" && <MemberCourseView communityId={communityId} />}
+      {/* `tab` can never BE "course" while the block is off (it is not in
+          `tabs`, and a deep-link to it resets to Members) — the `courseEnabled`
+          conjunct is defense in depth, matching the Opportunities pane. */}
+      {tab === "course" && courseEnabled && (
+        <MemberCourseView communityId={communityId} />
+      )}
       {tab === "roadmap" && <MemberRoadmapView communityId={communityId} />}
       {tab === "opportunities" && opportunitiesEnabled && (
         <MemberOpportunitiesView communityId={communityId} />
