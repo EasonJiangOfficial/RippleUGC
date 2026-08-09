@@ -182,10 +182,24 @@ describe("LITE IS limited by the OLD plan-quota path (spec Q8)", () => {
   /*
    * TOMBSTONE (2026-08-08): "refuses auto-warmup for LITE (warmupsPerDay 0 —
    * provisional, see report)" lived here. `canCreateWarmupSession` went with the
-   * in-app warmup product. `PLAN_LIMITS.*.warmupsPerDay` still EXISTS in
-   * lib/plan-features.ts with zero consumers — a concurrent lane owns that file,
-   * so dropping the field is a follow-up.
+   * in-app warmup product, and `PLAN_LIMITS.*.warmupsPerDay` has now gone too
+   * (v2-max-tier lane) — see the `PlanLimit` tombstone in lib/plan-features.ts.
    */
+
+  it("LITE is STILL 'without auto warmup' — now enforced by the rails, not a cap", () => {
+    // ⬅️ REPLACES the deleted warmup-cap assertion. The owner's constraint
+    // ("lite is only limited to api posting without auto warmup or editing")
+    // did not go away when its counter did; what enforces it moved. Warmup is
+    // now the partner's phone farm, reachable ONLY through the premium rail and
+    // paid for with credits — and LITE can reach neither. Asserting the two
+    // predicates directly is a STRONGER guard than the 0 ever was: the 0 had no
+    // reader, these both do.
+    expect(isExternalHandoffPlan("LITE")).toBe(false);
+    expect(isCreditMeteredPlan("LITE")).toBe(false);
+    // Anti-vacuity — the same predicates admit the tiers that DO get warmup.
+    expect(isExternalHandoffPlan("PRO")).toBe(true);
+    expect(isExternalHandoffPlan("MAX")).toBe(true);
+  });
 });
 
 describe("LITE's limits are an INDEPENDENT row, not an alias of FREE", () => {
@@ -201,12 +215,14 @@ describe("LITE's limits are an INDEPENDENT row, not an alias of FREE", () => {
   });
 
   it("sits at or below PRO on every dimension (LITE is the entry tier)", () => {
-    for (const key of [
-      "campaigns",
-      "postsPerDay",
-      "refreshesPerDay",
-      "warmupsPerDay",
-    ] as const) {
+    // DERIVED from the row rather than hand-listed — `warmupsPerDay` used to be
+    // the fourth entry in a literal array here, and a literal array is exactly
+    // the shape that silently stops covering a field somebody adds later.
+    const dimensions = Object.keys(PLAN_LIMITS.LITE) as Array<
+      keyof typeof PLAN_LIMITS.LITE
+    >;
+    expect(dimensions.length).toBeGreaterThanOrEqual(3);
+    for (const key of dimensions) {
       expect(PLAN_LIMITS.LITE[key]).toBeLessThanOrEqual(PLAN_LIMITS.PRO[key]);
     }
   });
@@ -250,14 +266,25 @@ describe("ULTRA RESTRICTIONS deliberately NOT inherited by MAX", () => {
     expect(MARKETED_LIMITS).not.toHaveProperty("ultra");
   });
 
-  it("the warmup-bot RESTRICTION is gone entirely — every paid tier keeps the bot", () => {
-    // `isBotWarmupAllowed` was DELETED with the tier (Q17 §1, owner: "Just
-    // remove the ULTRA branch") — its whole body was the ULTRA branch, so what
-    // remained was a function that always returned true. Inheriting the
-    // restriction instead would have disabled the warmup bot for all 140
-    // paying MAX users. The caps below are the only warmup gate now.
-    expect(PLAN_LIMITS.MAX.warmupsPerDay).toBeGreaterThan(0);
-    expect(PLAN_LIMITS.PRO.warmupsPerDay).toBeGreaterThan(0);
+  it("⬅️ INVERTED — the warmup-bot RESTRICTION is moot: the BOT is gone, not just its ULTRA branch", () => {
+    // WAS: `expect(PLAN_LIMITS.{MAX,PRO}.warmupsPerDay).toBeGreaterThan(0)`,
+    // guarding that folding ULTRA into MAX did not fold ULTRA's warmupsPerDay=0
+    // in with it and disable the bot for 140 paying creators.
+    //
+    // That risk no longer exists in either direction: the in-app warmup BOT was
+    // deleted (2026-07-12 engine, 2026-08-08 flag/queue/routes) and the field it
+    // was measured in left `PlanLimit` with it. Re-adding `warmupsPerDay: 0` to
+    // MAX today would restrict nothing, because nothing reads it — which is
+    // precisely why the assertion had to be inverted rather than kept: it would
+    // have kept passing while protecting nothing at all.
+    //
+    // INVERTED, NOT DELETED. The real invariant survives: MAX must not inherit a
+    // deleted tier's restriction. The axis it applies to now is the PREMIUM
+    // rail, and it is asserted against live predicates.
+    expect(PLAN_LIMITS.MAX).not.toHaveProperty("warmupsPerDay");
+    expect(PLAN_LIMITS.PRO).not.toHaveProperty("warmupsPerDay");
+    expect(isExternalHandoffPlan("MAX")).toBe(true);
+    expect(isExternalHandoffPlan("PRO")).toBe(true);
   });
 
   it("the free portfolio is no longer conditional on a real subscription", () => {

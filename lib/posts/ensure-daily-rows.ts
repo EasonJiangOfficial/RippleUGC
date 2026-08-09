@@ -35,8 +35,17 @@
  * ANTI-RUNAWAY BOUND
  * ──────────────────
  * Unfilled rows accumulate day to day. To stop an idle creator from piling up
- * forever, if a campaign already has ≥ MAX_UNFILLED_AUTO_ROWS EMPTY unfilled
+ * forever, if a campaign already has ≥ the plan's runway of EMPTY unfilled
  * drafts (videoId null AND no targets), we create 0 for it today.
+ *
+ * ⬅️ THE BOUND IS PER-PLAN SINCE 2026-08-08 (`plannerRunwayRows`,
+ * lib/plan/max-benefits.ts). It used to be the flat `MAX_UNFILLED_AUTO_ROWS`
+ * (30), whose own comment sized it as "ten days at 3/day" — which is about two
+ * HOURS of one campaign for a MAX creator entitled to 100 API posts a day. MAX
+ * (and ADMIN) now get 120; **LITE, PRO and FREE resolve to the same 30 they
+ * always had**, so this is purely additive and no existing customer's planner
+ * changed. The constant is still exported and is still that 30 — see
+ * `PLANNER_RUNWAY_ROWS_BASE`.
  *
  * RACE TOLERANCE
  * ──────────────
@@ -50,16 +59,32 @@ import { createScheduledPostRows } from "@/lib/scheduling/create";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import {
+  effectivePlan,
+  type EffectivePlanUser,
+} from "@/lib/plan-entitlement";
+import {
+  PLANNER_RUNWAY_ROWS_BASE,
+  plannerRunwayRows,
+} from "@/lib/plan/max-benefits";
+import {
   MANAGED_FULFILMENT_SELECT,
   isVaManagedFulfilmentActive,
 } from "@/lib/va/managed-creator";
 
 /**
  * Cap on accumulated EMPTY unfilled drafts (videoId null AND no targets) per
- * campaign. Once a campaign holds this many, daily generation stops adding
- * more until the creator fills or deletes some. 30 ≈ ten days at 3/day.
+ * campaign, for every tier BELOW Max. Once a campaign holds this many, daily
+ * generation stops adding more until the creator fills or deletes some.
+ * 30 ≈ ten days at 3/day.
+ *
+ * ⚠️ THIS VALUE HAS NOT MOVED AND MUST NOT. It is what LITE, PRO and FREE get,
+ * and it is byte-identical to the flat constant every tier shared before the
+ * per-plan runway existed — the proof that MAX's larger runway took nothing
+ * from anybody. Aliased to `PLANNER_RUNWAY_ROWS_BASE` rather than re-typed so
+ * the two can never drift; the export is kept because existing tests and
+ * callers name it.
  */
-export const MAX_UNFILLED_AUTO_ROWS = 30;
+export const MAX_UNFILLED_AUTO_ROWS = PLANNER_RUNWAY_ROWS_BASE;
 
 /** Local-day window expressed as a UTC half-open interval `[startUtc, endUtc)`. */
 export interface LocalDayWindow {
@@ -219,6 +244,17 @@ export async function ensureDailyRows(
     return { created: 0 };
   }
 
+  // The planner runway is per-plan (lib/plan/max-benefits.ts). NO EXTRA QUERY:
+  // `MANAGED_FULFILMENT_SELECT` already spreads `EFFECTIVE_PLAN_SELECT`, so the
+  // four columns `effectivePlan` needs were loaded above for the fulfilment
+  // gate. Resolve the EFFECTIVE plan, never the raw column — most stored MAX
+  // rows are trial-created and a lapsed trial must get the base runway.
+  // A missing/short row falls through to the base 30, i.e. fail-closed onto the
+  // value every tier had before this existed.
+  const runwayRows = owner
+    ? plannerRunwayRows(effectivePlan(owner as EffectivePlanUser))
+    : PLANNER_RUNWAY_ROWS_BASE;
+
   const window = localDayWindowUtc(today, tzOffsetMinutes);
   if (window === null) {
     // Malformed date — the route validates this, but defend in depth.
@@ -342,10 +378,10 @@ export async function ensureDailyRows(
           status: { not: "CANCELLED" },
         },
       });
-      if (unfilledCount >= MAX_UNFILLED_AUTO_ROWS) continue;
+      if (unfilledCount >= runwayRows) continue;
 
       // Never let the day's fill push total empty drafts past the cap.
-      const room = MAX_UNFILLED_AUTO_ROWS - unfilledCount;
+      const room = runwayRows - unfilledCount;
       const toCreate = Math.min(deficit, room);
       if (toCreate <= 0) continue;
 

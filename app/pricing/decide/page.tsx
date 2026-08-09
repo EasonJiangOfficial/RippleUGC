@@ -10,6 +10,7 @@ import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
 import {
   PRICING,
+  PLAN_RAILS_SUMMARY,
   UGC_VIDEO_RATE,
   vidsForPrice,
   formatPrice,
@@ -269,6 +270,14 @@ export default function PricingDecidePage() {
             <span className="font-medium text-themed">
               No charge until you pick a plan.
             </span>
+          </p>
+          {/* THE TWO RAILS — the same sentence /pricing and the landing page
+              show, from lib/plan-features.ts. This is the surface where it
+              matters most: a trialing user is being asked to price credits
+              they have never spent, and the default (wrong) reading is that
+              credits fund their posting. They do not. */}
+          <p className="mx-auto mt-3 max-w-2xl text-body-sm text-themed-dim">
+            {PLAN_RAILS_SUMMARY}
           </p>
         </motion.div>
 

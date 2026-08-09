@@ -32,6 +32,11 @@ import {
   BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   INCLUDED_BOOSTED_CAMPAIGNS,
 } from "@/lib/plan/boosted-campaigns";
+import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
+import {
+  PLANNER_RUNWAY_ROWS_MAX,
+  PREMIUM_POST_CREDITS,
+} from "@/lib/plan/max-benefits";
 import type { PlanTier } from "@/lib/plan-tiers";
 
 export type { PlanTier } from "@/lib/plan-tiers";
@@ -54,11 +59,29 @@ export interface PlanFeature {
   max: string | boolean;
 }
 
+/**
+ * ⚠️ `warmupsPerDay` WAS THE FOURTH FIELD HERE AND IS GONE (2026-08-08).
+ *
+ * TOMBSTONE. It was the daily cap on the IN-APP WARMUP product — the headless
+ * browser bot that liked / followed / scrolled around each publish. Its only
+ * reader was `canCreateWarmupSession` (lib/plan.ts), whose only caller was
+ * `POST /api/accounts/[id]/auto-warmup`; the bot ENGINE went 2026-07-12 and the
+ * route, the counter, the `warmup-session` queue, the `EngagementSession`
+ * rows behind it and the `WARMUP_FEATURE_ENABLED` flag all went with the
+ * product on 2026-08-08 (see the tombstones in lib/plan.ts,
+ * lib/feature-flags.ts and lib/posts/warmup-gate.ts). The field then sat here
+ * with ZERO consumers, kept only because a concurrent lane owned this file.
+ *
+ * "Warmup" now means the PARTNER'S PHONE FARM, which is billed per post on the
+ * premium credit rail (`PREMIUM_POST`, lib/credits/rates.ts) and bundled per
+ * BOOSTED CAMPAIGN (lib/plan/boosted-campaigns.ts). Neither is a per-day
+ * counter, so do NOT re-add a `warmupsPerDay` to represent it — it would be a
+ * limit nothing enforces, advertised beside three that are.
+ */
 export interface PlanLimit {
   campaigns: number;
   postsPerDay: number;
   refreshesPerDay: number;
-  warmupsPerDay: number;
 }
 
 export const PLAN_LIMITS = {
@@ -71,7 +94,6 @@ export const PLAN_LIMITS = {
     // This marketed number MUST mirror that enforced 0 — the pricing table
     // renders "Daily view refreshes" as ✗ for free (see PLAN_FEATURES below).
     refreshesPerDay: 0,
-    warmupsPerDay: 0,
   },
   /**
    * ═══ LITE'S CAPS ARE NOW AN OWNER DECISION (2026-08-08) ═══════════════════
@@ -80,8 +102,8 @@ export const PLAN_LIMITS = {
    * auto warmup or editing"*.
    *
    * `LITE_LIMITS_ARE_PROVISIONAL` (below) is therefore now **false**. What the
-   * owner supplied is `postsPerDay` — read the per-field notes: two of the four
-   * fields on this row are STILL not owner-set and say so.
+   * owner supplied is `postsPerDay` — read the per-field notes: one of the
+   * three fields on this row is STILL not owner-set and says so.
    *
    * ⚠️ LITE'S `postsPerDay` IS THE ENTIRE METERING SURFACE FOR THE TIER, and
    * that is now a deliberate design rather than an accident. LITE holds ZERO
@@ -105,19 +127,23 @@ export const PLAN_LIMITS = {
    *   refreshesPerDay 0 — ⚠️ STILL NO OWNER NUMBER. Unchanged. View refresh
    *                       burns metered RapidAPI provider budget
    *                       (lib/scrape/*-budget.ts) and those guards FAIL OPEN,
-   *                       so a brand-new tier starts at 0. Most likely of the
-   *                       four to be wrong: the codebase repeatedly calls
+   *                       so a brand-new tier starts at 0. The most likely of
+   *                       the three to be wrong: the codebase repeatedly calls
    *                       refresh "a paid feature" and LITE is a paid tier.
-   *   warmupsPerDay   0 — CONFIRMED by the same quote: LITE is "without auto
-   *                       warmup". This is the OLD in-app warmup counter; the
-   *                       PARTNER's warmup rides on `PREMIUM_POST` credits,
-   *                       which LITE also cannot reach (it has none).
+   *
+   * (A fourth field, `warmupsPerDay: 0`, stood here and was CONFIRMED by the
+   * same quote — LITE is "without auto warmup". It went with the field itself
+   * on 2026-08-08; see the tombstone on {@link PlanLimit}. The owner's "without
+   * auto warmup" is still true of LITE and is still ENFORCED, just not by a
+   * counter: the partner's warmup rides on `PREMIUM_POST` credits and bundled
+   * boosted campaigns, and LITE can reach neither — it is outside the credit
+   * system (lib/credits/plans.ts) and off the premium rail
+   * (lib/plan/publish-routing.ts).)
    */
   lite: {
     campaigns: Infinity,
     postsPerDay: 40,
     refreshesPerDay: 0,
-    warmupsPerDay: 0,
   },
   /**
    * `postsPerDay` 60 — OWNER, 2026-08-08: *"for pro do 60"* (his first message
@@ -133,14 +159,13 @@ export const PLAN_LIMITS = {
    * and it was reasoning about the wrong rail.
    *
    * `campaigns` is `Infinity` — see the LITE row: normal campaigns cost Ripple
-   * nothing, so every sold tier gets unlimited ones. `refreshesPerDay` and
-   * `warmupsPerDay` are UNCHANGED; the owner gave posts/day and campaigns.
+   * nothing, so every sold tier gets unlimited ones. `refreshesPerDay` is
+   * UNCHANGED; the owner gave posts/day and campaigns.
    */
   pro: {
     campaigns: Infinity,
     postsPerDay: 60,
     refreshesPerDay: 3,
-    warmupsPerDay: 10,
   },
   /**
    * `postsPerDay` 100 — OWNER, 2026-08-08: *"for max do 100"*, *"70/100 is per
@@ -151,7 +176,6 @@ export const PLAN_LIMITS = {
     campaigns: Infinity,
     postsPerDay: 100,
     refreshesPerDay: 5,
-    warmupsPerDay: 25,
   },
 } as const satisfies Record<"free" | "lite" | "pro" | "max", PlanLimit>;
 
@@ -252,6 +276,49 @@ function boostedCampaignsCell(tier: PlanTier): string | boolean {
   return `${included} included, then ${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits/mo each`;
 }
 
+/**
+ * Render the monthly credit allotment cell.
+ *
+ * `false` for LITE is NOT "0 credits" — it is the one thing this codebase most
+ * insists on (lib/credits/plans.ts): LITE is OUTSIDE the credit system
+ * entirely, so `MONTHLY_CREDIT_ALLOTMENT` has deliberately no LITE key at all
+ * and a cell reading "0 credits" would model it as an empty balance, which is
+ * exactly the misreading that would block every LITE user with
+ * INSUFFICIENT_CREDITS the day the credit gate goes live.
+ *
+ * DERIVED from the allotment record, so the owner's 90/190 can never be
+ * re-typed here and drift from what the ledger actually grants.
+ */
+function creditsCell(tier: "LITE" | "PRO" | "MAX"): string | boolean {
+  const allotment = MONTHLY_CREDIT_ALLOTMENT[tier as "PRO" | "MAX"];
+  if (allotment === undefined) return false;
+  return `${allotment} credits / month`;
+}
+
+/**
+ * ═══ THE TWO RAILS, IN ONE SENTENCE, FOR EVERY PRICING SURFACE ═════════════
+ *
+ * The single most important thing a buyer must understand about V2 pricing, and
+ * the thing every surface omitted until 2026-08-08: **there are two fulfilment
+ * rails and only one of them costs credits.**
+ *
+ *   API RAIL      Post-for-Me. Scheduling and auto-posting to every platform.
+ *                 On EVERY plan including LITE, bounded only by
+ *                 `PLAN_LIMITS[plan].postsPerDay`, and priced at ZERO credits —
+ *                 `POST` was REMOVED from the rate table in v2, not zeroed
+ *                 (lib/credits/rates.ts), so there is no price to charge.
+ *   PREMIUM RAIL  The partner's phone farm: the account is warmed up and the
+ *                 post is placed by hand. OPT-IN, per post, PRO/MAX only
+ *                 (lib/plan/publish-routing.ts), and the ONLY posting that
+ *                 spends credits.
+ *
+ * Credits therefore buy exactly two things — the phone farm and editing — and a
+ * customer who never opts in never spends one. A pricing page that presents
+ * credits as "your posting budget" is describing a product we do not sell.
+ */
+export const PLAN_RAILS_SUMMARY =
+  "Auto-posting through the API is free on every plan — credits are only for the phone-farm rail (warm up + post by hand) and for editing.";
+
 export const PLAN_FEATURES: readonly PlanFeature[] = [
   {
     feature: "Schedule & auto-post to Instagram, TikTok, YouTube & Facebook",
@@ -291,11 +358,39 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     max: boostedCampaignsCell("MAX"),
   },
   {
-    feature: "Posts per day",
-    name: "Posts per day",
+    // ⬅️ RENAMED 2026-08-08. It read "Posts per day", which is the one thing it
+    // is NOT: it counts the API rail only. A buyer comparing this row against
+    // the credits row below has to be told which rail each one governs, or the
+    // obvious (wrong) reading is "credits are my posting budget" — and on that
+    // reading MAX's 190 credits look like the whole difference between the
+    // tiers, which is precisely the arithmetic that made MAX look unbuyable.
+    //
+    // ⚠️ THIS ROW IS MAX'S LARGEST NON-PURCHASABLE ADVANTAGE, AND IT IS THE ONE
+    // NOBODY WAS TOLD ABOUT. There is no credit price for an API post (the
+    // `POST` action was REMOVED in rate-table v2, not zeroed), so PRO's 60/day
+    // cannot be raised by any top-up at any price. MAX's +40/day is +1,200
+    // posts a month that money cannot buy on PRO. See
+    // `MAX_ONLY_BENEFITS["api-post-headroom"]` (lib/plan/max-benefits.ts).
+    feature: "API auto-posting — no credits, ever",
+    name: "API auto-posting — no credits, ever",
     lite: `${PLAN_LIMITS.lite.postsPerDay} / day`,
     pro: `${PLAN_LIMITS.pro.postsPerDay} / day`,
     max: `${PLAN_LIMITS.max.postsPerDay} / day`,
+  },
+  {
+    // The OTHER rail, and the row that was missing entirely. PRO 90 / MAX 190
+    // (owner, 2026-08-08) is the single biggest per-month difference between
+    // the two paid tiers and no pricing surface stated it — the comparison
+    // table, the landing cards and the decide page all omitted credits
+    // completely, which left MAX's price rise looking unexplained.
+    //
+    // LITE is `false` rather than "0": it is outside the credit system, not on
+    // an empty balance. See `creditsCell`.
+    feature: `Credits for premium posting & editing (${PREMIUM_POST_CREDITS} per premium post)`,
+    name: `Credits for premium posting & editing (${PREMIUM_POST_CREDITS} per premium post)`,
+    lite: creditsCell("LITE"),
+    pro: creditsCell("PRO"),
+    max: creditsCell("MAX"),
   },
   {
     // Refresh is a paid feature — lite is enforced at 0 (see PLAN_LIMITS.lite
@@ -361,5 +456,25 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     lite: true,
     pro: true,
     max: true,
+  },
+  {
+    // ⬅️ THE FIRST MAX-ONLY ROW SINCE THE 2026-08 PARITY PASS, AND IT IS
+    // ADDITIVE. `lite`/`pro` are `false` because the allowance did not exist
+    // for ANY tier before this row did — LITE and PRO keep the exact same 30
+    // open slots per campaign they have always had
+    // (`PLANNER_RUNWAY_ROWS_BASE`), and a guard
+    // (lib/plan/__tests__/max-benefits.test.ts) pins that 30 so it can never be
+    // lowered to flatter this row.
+    //
+    // Why it is worth a row at all: `ensureDailyRows` pre-creates empty,
+    // fillable planner slots per campaign and stops at the runway. 30 was sized
+    // as "ten days at 3/day" — for a MAX creator entitled to 100 API posts a
+    // day it is about two hours of one campaign. Marginal cost to Ripple: zero
+    // (empty Postgres rows with no video, no targets and no publish job).
+    feature: "Planner runway — open slots held per campaign",
+    name: "Planner runway — open slots held per campaign",
+    lite: false,
+    pro: false,
+    max: `${PLANNER_RUNWAY_ROWS_MAX} slots`,
   },
 ] as const;

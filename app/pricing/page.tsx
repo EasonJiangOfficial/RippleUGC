@@ -9,6 +9,7 @@ import Link from "next/link";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
 import {
   PRICING,
+  PLAN_RAILS_SUMMARY,
   UGC_VIDEO_RATE,
   vidsForPrice,
   formatPrice,
@@ -116,6 +117,14 @@ export default function PricingPage() {
           <h1 className="text-heading-1 text-themed">Pick your plan</h1>
           <p className="mt-2 text-body text-themed-muted">
             Start free on Max for 7 days. Cancel anytime.
+          </p>
+          {/* THE TWO RAILS. Without this line a buyer reads the credit numbers
+              in the table below as their posting budget and prices the whole
+              product wrong — API posting is free on every plan. Sourced from
+              lib/plan-features.ts so all three pricing surfaces say it
+              identically and none of them can drift. */}
+          <p className="mx-auto mt-3 max-w-2xl text-body-sm text-themed-dim">
+            {PLAN_RAILS_SUMMARY}
           </p>
         </div>
 

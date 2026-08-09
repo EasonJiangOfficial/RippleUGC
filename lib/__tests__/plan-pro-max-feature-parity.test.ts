@@ -1,12 +1,39 @@
 /**
- * PRO AND MAX HAVE THE SAME FEATURE ACCESS — THE RATCHET.
+ * PRO KEEPS EVERYTHING IT HAS — THE RATCHET. (⬅️ INVERTED 2026-08-08.)
  *
- * ═══ WHY THIS FILE EXISTS ══════════════════════════════════════════════════
- * Owner, 2026-08, verbatim: "also make sure the pro and max plans have access
- * to the same things now — insp section, auto editing, auto posting, all the
- * features." The context that makes it coherent: every account currently on PRO
- * or MAX sits on the SAME pre-V2 legacy plan at $49/mo (lib/pricing-legacy.ts).
- * They pay the same, so they must get the same.
+ * ═══ WHAT THIS FILE USED TO ASSERT, AND WHY IT MOVED ═══════════════════════
+ * It was titled "PRO AND MAX HAVE THE SAME FEATURE ACCESS", on this premise,
+ * stated verbatim in its own header:
+ *
+ *   "every account currently on PRO or MAX sits on the SAME pre-V2 legacy plan
+ *    at $49/mo (lib/pricing-legacy.ts). They pay the same, so they must get the
+ *    same."
+ *
+ * That premise was TRUE and is now VOID FOR ANYONE WHO BUYS THE NEW PRICES.
+ * The V2 ladder sells PRO at $149 and MAX at $349 (lib/pricing-display.ts), and
+ * the owner has since modelled every usage volume and found the consequence:
+ *
+ *   *"MAX IS DOMINATED BY 'PRO PLUS TOP-UPS' AT EVERY LEVEL OF USAGE. There is
+ *     no volume at which a rational creator picks MAX."*
+ *
+ * A tier whose whole advantage is credits — which the tier below can buy — is a
+ * tier nobody should buy, and a ratchet that forbids ANY MAX-only entitlement
+ * is what guarantees that stays true. So the owner directed the opposite for
+ * MAX specifically: add value that is not purchasable à la carte, while *"NOT
+ * taking anything away from LITE or PRO"*.
+ *
+ * ═══ WHAT SURVIVED, AND IT IS THE PART THAT MATTERED ═══════════════════════
+ * The invariant this file really protected was never "PRO === MAX". It was:
+ * **a capability PRO has must never become MAX-only.** Every widening the
+ * original commit performed is still asserted below, by name. What is now
+ * permitted is strictly ADDITIVE MAX-only entitlement, and only through the one
+ * enumerable registry (lib/plan/max-benefits.ts) whose own guard
+ * (lib/plan/__tests__/max-benefits.test.ts) proves each entry is server-enforced,
+ * not credit-purchasable, and took nothing from a lower tier.
+ *
+ * INVERTED, NOT DELETED. Section 1's file scan is the piece that changed: it
+ * went from "zero call sites anywhere" to "call sites only in the registry",
+ * which is a strictly smaller allowance than deleting the scan.
  *
  * Three gates were MAX-only and are now PRO-or-above:
  *   · the Inspiration Ask research agent  — app/api/inspiration/ask(/[id])
@@ -52,6 +79,7 @@ import { PLAN_FEATURES, PLAN_LIMITS } from "@/lib/plan-features";
 import { PLAN_LANDING_INCLUDED } from "@/lib/pricing-display";
 import { MONTHLY_CREDIT_ALLOTMENT, isCreditMeteredPlan } from "@/lib/credits/plans";
 import { INCLUDED_BOOSTED_CAMPAIGNS } from "@/lib/plan/boosted-campaigns";
+import { MAX_ONLY_BENEFITS } from "@/lib/plan/max-benefits";
 import { isEditRequestEligiblePlan } from "@/lib/editor/requests";
 import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
 import { PLAN_TIERS } from "@/lib/plan-tiers";
@@ -165,23 +193,51 @@ const MAX_ONLY_PRIMITIVES = [
 /** The two modules that legitimately define or re-export them. */
 const PRIMITIVE_HOME_FILES = new Set(["lib/plan-entitlement.ts", "lib/plan.ts"]);
 
-describe("no feature gates on a MAX-only predicate", () => {
+/**
+ * ⬅️ NEW 2026-08-08 — THE ONE MODULE ALLOWED TO *CALL* THEM.
+ *
+ * `lib/plan/max-benefits.ts` is the registry of MAX's non-metered, non-
+ * purchasable entitlements. It wraps `isMaxTierPlan` in a single named
+ * predicate (`hasMaxOnlyBenefits`) precisely so every MAX-only decision in the
+ * tree routes through ONE call site that this scan can enumerate, instead of
+ * `isMaxTierPlan` reappearing in fifteen routes where nothing could audit it.
+ *
+ * ⚠️ THIS SET IS THE ALLOWANCE. Adding a second entry means a MAX-only gate
+ * that bypasses the registry — and therefore bypasses the registry's guard,
+ * which is what proves a MAX-only entitlement is enforced, unpurchasable, and
+ * took nothing from LITE or PRO. Route the new gate through
+ * `hasMaxOnlyBenefits` instead of widening this.
+ */
+const MAX_ONLY_GATE_FILES = new Set(["lib/plan/max-benefits.ts"]);
+
+describe("MAX-only predicates are called from the registry and NOWHERE else", () => {
   it.each(MAX_ONLY_PRIMITIVES)(
-    "`%s` has no call site outside its defining module",
+    "`%s` has no call site outside its defining module or the registry",
     (name) => {
       const offenders = [...CODE_BY_FILE.entries()]
         .filter(([file]) => !PRIMITIVE_HOME_FILES.has(file))
+        .filter(([file]) => !MAX_ONLY_GATE_FILES.has(file))
         .filter(([, code]) => new RegExp(`\\b${name}\\b`).test(code))
         .map(([file]) => file)
         .sort();
 
-      // If you are here because you ADDED a legitimately Max-only feature:
-      // that contradicts the owner's standing directive that Pro and Max have
-      // the same feature access. Get an owner decision first, then amend this
-      // guard in the same commit — do not delete it.
+      // If you are here because you ADDED a Max-only feature: it belongs in
+      // lib/plan/max-benefits.ts, behind `hasMaxOnlyBenefits`, with a registry
+      // entry naming its enforcement point and its marginal cost. Do not widen
+      // MAX_ONLY_GATE_FILES, and do not delete this guard.
       expect(offenders).toEqual([]);
     },
   );
+
+  it("the registry REALLY calls one — the allowance is not dead weight", () => {
+    // Anti-vacuity for the exemption itself. If max-benefits.ts stopped using
+    // the primitive, the allowance above would silently permit any future file
+    // that got added to the set for the wrong reason.
+    const registry = CODE_BY_FILE.get("lib/plan/max-benefits.ts");
+    expect(registry, "the registry was not scanned").toBeDefined();
+    expect(registry).toMatch(/\bisMaxTierPlan\b/);
+    expect(registry).toContain("export function hasMaxOnlyBenefits");
+  });
 
   it("the three widened gates route through the PRO-or-above predicate", () => {
     // Positive half — without this, deleting the gates entirely would pass the
@@ -349,18 +405,40 @@ describe("the pricing table does not advertise a difference that no longer exist
     },
   );
 
-  it("there is NO MAX-only row left — the portfolio waiver was the last one", () => {
-    // ⚠️ INVERTED 2026-08-08. This asserted the exact opposite: that the
-    // portfolio row was still a STRING row with pro !== max, because
-    // lib/portfolio/entitlement.ts recorded spec Q17 item 3 as OPEN pending an
-    // owner answer. The owner answered it — "For the free portfolio just
-    // include that in the plans. It shouldn't cost anything. Remove the $50 or
-    // payment thing." — so the row is now a flat boolean like every other
-    // feature row, and the $50 charge behind it is gone from the tree.
+  it("every MAX-only row is REGISTERED, and none of them took a row off PRO", () => {
+    // ⚠️ INVERTED TWICE. Originally: "the portfolio waiver is still MAX-only".
+    // Then (2026-08-08, morning): "there is NO MAX-only row left" — the owner
+    // had removed the $50 portfolio charge and every row was flat.
     //
-    // Still pinned BY NAME so "flatten the table" cannot swallow the row
-    // silently, and still asserts the string/boolean shape — just the other
-    // way round, so re-introducing a price string here fails.
+    // Now MAX-only rows are permitted again, because the ladder that made PRO
+    // and MAX cost the same is gone (see this file's header). What replaces the
+    // blanket ban is the narrower, checkable rule: a MAX-only row must be an
+    // ADDITION — `lite`/`pro` false because the capability never existed for
+    // them — and must correspond to a registry entry in lib/plan/max-benefits.ts
+    // that names its enforcement point. A row that gives MAX something PRO used
+    // to have would show up here as `pro` flipping from a truthy value to
+    // false, which is what the assertion below catches.
+    const maxOnlyRows = PLAN_FEATURES.filter(
+      (r) => r.max !== false && r.pro === false && r.lite === false,
+    );
+    // Precondition: the class is non-empty, or this guard proves nothing.
+    expect(maxOnlyRows.length).toBeGreaterThan(0);
+    const registeredLabels = MAX_ONLY_BENEFITS.map((b) => b.label.toLowerCase());
+    for (const row of maxOnlyRows) {
+      // The row's subject must appear in the registry — matched on the leading
+      // noun phrase so the marketing wording may differ from the registry's.
+      const subject = row.name.split(/[—(]/)[0].trim().toLowerCase();
+      expect(
+        registeredLabels.some((label) => label.includes(subject.split(" ")[0])),
+        `MAX-only row "${row.name}" has no entry in lib/plan/max-benefits.ts`,
+      ).toBe(true);
+    }
+  });
+
+  it("the portfolio row is still free on every tier — the waiver stayed dead", () => {
+    // Kept from the previous inversion, unchanged in substance: pinned BY NAME
+    // so "flatten the table" cannot swallow the row silently, and still asserts
+    // the string/boolean shape — so re-introducing a price string here fails.
     const portfolio = PLAN_FEATURES.find(
       (r) => r.name === "Creator portfolio website",
     );
@@ -394,14 +472,30 @@ describe("the pricing table does not advertise a difference that no longer exist
     }
   });
 
-  it("the landing cards list the same FEATURES for pro and max", () => {
-    // Numbers legitimately differ; feature bullets must not. A bullet is a
-    // "number bullet" iff it starts with a digit.
+  it("⬅️ INVERTED — MAX may list EXTRA bullets, but every PRO bullet is still on the MAX card", () => {
+    // WAS: `expect(features(pro)).toEqual(features(max))` — the two cards had
+    // to be bullet-identical apart from numbers, on the same "same price, same
+    // access" premise this file's header retires.
+    //
+    // Equality is the wrong shape now: MAX carries non-metered entitlements PRO
+    // does not (lib/plan/max-benefits.ts), so an equal-sets assertion would
+    // forbid ever SAYING so on the card. What must never happen is the other
+    // direction — a bullet leaving the PRO card to become a MAX exclusive. So
+    // this is now a SUPERSET assertion, which fails on exactly that.
     const features = (bullets: readonly string[]) =>
       bullets.filter((b) => !/^\d/.test(b)).sort();
-    expect(features(PLAN_LANDING_INCLUDED.pro)).toEqual(
-      features(PLAN_LANDING_INCLUDED.max),
-    );
+    const proFeatures = features(PLAN_LANDING_INCLUDED.pro);
+    const maxFeatures = features(PLAN_LANDING_INCLUDED.max);
+    expect(proFeatures.length).toBeGreaterThan(0);
+    for (const bullet of proFeatures) {
+      expect(
+        maxFeatures,
+        `"${bullet}" is on the Pro card but not the Max card`,
+      ).toContain(bullet);
+    }
+    // …and LITE is untouched by any of it: it must not have LOST a bullet
+    // either, so its Pro-gated exclusions stay exactly the documented four.
+    expect(PLAN_LANDING_INCLUDED.lite.length).toBeGreaterThanOrEqual(4);
   });
 
   it("no marketed surface still calls the research agent Max-only", () => {

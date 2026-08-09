@@ -43,26 +43,52 @@ describe("PLAN_LIMITS", () => {
       // Refresh is a paid feature — enforced at 0 for FREE in both refresh
       // routes; the marketed number mirrors that (see plan-features.ts).
       refreshesPerDay: 0,
-      warmupsPerDay: 0,
     });
     // ⬅️ 2026-08-08 pricing ladder. `postsPerDay` 10→60 and 40→100 (owner: "for
     // pro do 60 and for max do 100"); `campaigns` 3/10→Infinity (a NORMAL
     // campaign is API posting only and costs Ripple $0, so there is nothing to
     // ration — the cost that DOES exist moved to BOOSTED campaigns, a separate
-    // axis in lib/plan/boosted-campaigns.ts). `refreshesPerDay` and
-    // `warmupsPerDay` are UNCHANGED; the owner gave posts/day and campaigns.
+    // axis in lib/plan/boosted-campaigns.ts). `refreshesPerDay` is UNCHANGED;
+    // the owner gave posts/day and campaigns.
     expect(PLAN_LIMITS.PRO).toEqual({
       campaigns: Infinity,
       postsPerDay: 60,
       refreshesPerDay: 3,
-      warmupsPerDay: 10,
     });
     expect(PLAN_LIMITS.MAX).toEqual({
       campaigns: Infinity,
       postsPerDay: 100,
       refreshesPerDay: 5,
-      warmupsPerDay: 25,
     });
+  });
+
+  /**
+   * ⬅️ REPLACES the `warmupsPerDay` assertions that used to ride along in the
+   * three `toEqual`s above (FREE 0 / PRO 10 / MAX 25 / ADMIN Infinity).
+   *
+   * The field was dropped from `PlanLimit` on 2026-08-08 — the in-app warmup
+   * product it capped is gone, and after `canCreateWarmupSession` was deleted it
+   * had ZERO readers. `toEqual` is EXACT, so those three assertions would have
+   * failed on the extra key had it been left behind; they are still doing their
+   * job, just over a three-field shape.
+   *
+   * This is the INVERSION, not a deletion: it asserts the field is ABSENT. A
+   * silent re-add — the exact thing that leaves a marketed limit nothing
+   * enforces — now fails here by name instead of being absorbed by whichever
+   * `toEqual` happened to be updated.
+   */
+  it("⬅️ INVERTED — `warmupsPerDay` is GONE from every row, not merely 0", () => {
+    for (const plan of ["FREE", "LITE", "PRO", "MAX", "ADMIN"] as const) {
+      expect(PLAN_LIMITS[plan]).not.toHaveProperty("warmupsPerDay");
+    }
+    // Anti-vacuity: the rows themselves still exist and still carry the three
+    // fields that remain, so the assertion above cannot pass by the table
+    // having been emptied.
+    expect(Object.keys(PLAN_LIMITS.MAX).sort()).toEqual([
+      "campaigns",
+      "postsPerDay",
+      "refreshesPerDay",
+    ]);
   });
 });
 

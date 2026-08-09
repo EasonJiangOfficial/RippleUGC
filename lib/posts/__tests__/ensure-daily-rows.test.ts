@@ -30,6 +30,7 @@ import {
   isCampaignEligibleForDay,
   MAX_UNFILLED_AUTO_ROWS,
 } from "@/lib/posts/ensure-daily-rows";
+import { PLANNER_RUNWAY_ROWS_MAX } from "@/lib/plan/max-benefits";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 
 import {
@@ -306,6 +307,117 @@ describe("ensureDailyRows", () => {
     expect(mocks.prisma.scheduledPost.createMany).not.toHaveBeenCalled();
     // Short-circuits before checking the unfilled-draft cap.
     expect(mocks.prisma.scheduledPost.count).toHaveBeenCalledTimes(1);
+  });
+
+  /**
+   * ═══ THE PER-PLAN PLANNER RUNWAY (2026-08-08, v2-max-tier lane) ═══════════
+   *
+   * The bound below used to be the flat `MAX_UNFILLED_AUTO_ROWS` for everybody.
+   * It is now `plannerRunwayRows(effectivePlan(owner))` — MAX/ADMIN 120, every
+   * other tier the SAME 30 as before. These four cases are the proof of both
+   * halves, and the LITE/PRO ones are the ones that matter: this change is only
+   * legitimate if it took nothing from a paying customer.
+   *
+   * They also pin that no EXTRA query was added — the plan columns ride along
+   * on the `user.findUnique` the managed-fulfilment gate already performs.
+   */
+  it.each([
+    ["LITE", MAX_UNFILLED_AUTO_ROWS],
+    ["PRO", MAX_UNFILLED_AUTO_ROWS],
+    ["MAX", PLANNER_RUNWAY_ROWS_MAX],
+    ["ADMIN", PLANNER_RUNWAY_ROWS_MAX],
+  ] as const)(
+    "%s stops at a runway of %i unfilled drafts",
+    async (plan, runway) => {
+      mocks.prisma.user.findUnique.mockResolvedValue({
+        plan,
+        trialEndsAt: null,
+        stripeSubscriptionId: null,
+        trialDecisionMade: true,
+      });
+      mocks.prisma.campaign.findMany.mockResolvedValue([
+        {
+          id: "camp-1",
+          dailyVideos: 3,
+          createdAt: new Date("2026-06-01T00:00:00Z"),
+        },
+      ]);
+      mocks.prisma.scheduledPost.count
+        .mockResolvedValueOnce(0) // deficit = 3
+        .mockResolvedValueOnce(runway); // exactly at THIS plan's runway
+
+      const res = await ensureDailyRows({
+        userId: "u1",
+        today: "2026-06-18",
+        tzOffsetMinutes: 0,
+      });
+
+      expect(res.created).toBe(0);
+      expect(mocks.prisma.scheduledPost.createMany).not.toHaveBeenCalled();
+      // No extra round trip for the plan — the fulfilment gate's read supplies it.
+      expect(mocks.prisma.user.findUnique).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("MAX keeps generating exactly where PRO would have stopped", async () => {
+    // The positive half. At 30 accumulated drafts a PRO campaign creates 0
+    // (asserted above); a MAX campaign still has 90 slots of room, so the same
+    // fixture must produce a full day's fill. Without this, setting MAX's
+    // runway to 30 by accident would still pass every assertion above.
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      plan: "MAX",
+      trialEndsAt: null,
+      stripeSubscriptionId: null,
+      trialDecisionMade: true,
+    });
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      {
+        id: "camp-1",
+        dailyVideos: 3,
+        createdAt: new Date("2026-06-01T00:00:00Z"),
+      },
+    ]);
+    mocks.prisma.scheduledPost.count
+      .mockResolvedValueOnce(0) // deficit = 3
+      .mockResolvedValueOnce(MAX_UNFILLED_AUTO_ROWS); // PRO's wall
+
+    const res = await ensureDailyRows({
+      userId: "u1",
+      today: "2026-06-18",
+      tzOffsetMinutes: 0,
+    });
+
+    expect(res.created).toBe(3);
+    expect(PLANNER_RUNWAY_ROWS_MAX).toBeGreaterThan(MAX_UNFILLED_AUTO_ROWS);
+  });
+
+  it("a LAPSED MAX trial gets the BASE runway, not Max's", async () => {
+    // Most stored MAX rows are trial-created. Reading the raw column instead of
+    // `effectivePlan` would hand the larger runway to every lapsed free-rider.
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      plan: "MAX",
+      trialEndsAt: new Date(Date.now() - 86_400_000),
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+    });
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      {
+        id: "camp-1",
+        dailyVideos: 3,
+        createdAt: new Date("2026-06-01T00:00:00Z"),
+      },
+    ]);
+    mocks.prisma.scheduledPost.count
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(MAX_UNFILLED_AUTO_ROWS);
+
+    const res = await ensureDailyRows({
+      userId: "u1",
+      today: "2026-06-18",
+      tzOffsetMinutes: 0,
+    });
+
+    expect(res.created).toBe(0);
   });
 
   it("respects the MAX_UNFILLED bound: at the cap → creates 0", async () => {

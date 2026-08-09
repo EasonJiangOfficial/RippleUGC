@@ -8,11 +8,26 @@
 > `SOLD_TIERS` / `SoldTier` (lib/pricing-display.ts) make that a compile error.
 > ADMIN is operator-granted and ULTRA is a DB tombstone; neither is sold either.
 >
-> Prices: **Lite $49/mo ($490/yr) · Pro $129/mo ($1,290/yr) · Max $349/mo
+> Prices: **Lite $49/mo ($490/yr) · Pro $149/mo ($1,490/yr) · Max $349/mo
 > ($3,490/yr)**. Annual is **2 months free** (pay 10, get 12) — a RULE, applied
 > uniformly by `annualise()` in lib/pricing-display.ts, not three literals.
 > No existing user is migrated or re-billed; retired Stripe price ids keep
 > resolving to their original tier via `STRIPE_PRICE_LEGACY_*`.
+> ⬅️ PRO was $129 here until 2026-08-08; the owner moved it to $149 in the
+> pricing-ladder change (*"im willing to increase price to 149 and 349"*).
+>
+> ## ⚠️ THERE ARE TWO FULFILMENT RAILS. READ THIS BEFORE THE MATRIX.
+> **API RAIL** — Post-for-Me. Scheduling + auto-posting to every platform, on
+> EVERY plan including LITE, bounded only by `PLAN_LIMITS[plan].postsPerDay`
+> (40 / 60 / 100) and costing **ZERO credits**: the `POST` action was REMOVED
+> from rate-table v2, not zeroed (`lib/credits/rates.ts`), so no top-up can
+> raise that cap at any price.
+> **PREMIUM RAIL** — the partner's phone farm (warm the account up, then post by
+> hand). Opt-in per post, PRO/MAX only (`lib/plan/publish-routing.ts`), 2 credits
+> a post. Credits buy exactly two things: this rail and editing.
+> `PLAN_RAILS_SUMMARY` (lib/plan-features.ts) is the one sentence every pricing
+> surface renders; a guard (`lib/__tests__/pricing-two-rails-honesty.test.ts`)
+> pins that all three do.
 
 **Source of truth for limits: `lib/plan-features.ts` (`PLAN_LIMITS`, lower-case
 keys) — this is CANONICAL.** `lib/plan.ts` RE-EXPORTS those exact numbers under
@@ -34,35 +49,44 @@ prices: `lib/pricing-display.ts` (`PRICING`) — display only; the real charge
 comes from the Stripe price IDs in `lib/stripe.ts`.
 
 ## Tier matrix
-Verified line-by-line against `lib/plan-features.ts` on 2026-07-30. The previous
-version of this table was wrong in four places (FREE refreshes, no ULTRA column,
-ULTRA warmups, the refresh bypass) — all four are corrected here.
+⬅️ **REWRITTEN 2026-08-08 against `lib/plan-features.ts`.** The previous version
+predated the pricing ladder and was wrong in NINE places: Pro's price, all three
+campaign caps, all three posts/day caps, the credit allotments, the ULTRA
+column (the tier was deleted by spec Q17), the auto-warmup row (the product was
+deleted, and `warmupsPerDay` no longer exists as a field), the "still
+provisional" warning (resolved), and three feature rows that were widened to PRO
+in 2026-08 but still read ❌ here.
 
-| Capability | FREE (internal) | LITE ⚠️ ($49/mo) | PRO ($129/mo) | MAX ($349/mo) | ULTRA | ADMIN |
-|---|---|---|---|---|---|---|
-| Campaigns | 1 | 1 | 3 | 10 | 25 | unlimited |
-| Posts / day¹ | 3 | 3 | 10 | 40 | 100 | unlimited |
-| View refreshes / day | **0** | **0** | 3 | 5 | 25 | unlimited |
-| Auto-warmups / day | 0 | 0 | 10 | 25 | **0**² | unlimited |
-| Inspiration page | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ |
-| Research agent (Inspiration "AI Ask") | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ |
-| Inspiration scraper / search / trending | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ |
-| Google Drive batch import | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ |
-| Discord/Slack auto-feedback | ❌ | ❌ | ❌³ | ✅ | ✅ | ✅ |
-| Engagement dashboard / warmup recording | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ |
-| AI Video Feedback (Sapient) | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ |
-| Editing marketplace (`EditRequest`) | ❌ | ❌ | ✅ | ✅ | ✅ | ❌ |
-| Credit-metered (Hyper Credits) | ❌ | **❌**⁴ | ✅ 100/mo | ✅ 500/mo | ❌⁵ | ❌ |
-| Scheduled posts auto-publish? | auto | **auto**⁶ | handoff | handoff | handoff | auto |
+| Capability | FREE (internal) | LITE ($49/mo) | PRO ($149/mo) | MAX ($349/mo) | ADMIN |
+|---|---|---|---|---|---|
+| Campaigns | 1 | unlimited | unlimited | unlimited | unlimited |
+| API posts / day¹ (credit-free) | 3 | 40 | 60 | 100 | unlimited |
+| View refreshes / day | **0** | **0** | 3 | 5 | unlimited |
+| Credits / month (premium rail + editing) | ❌ | **❌**⁴ | 90 | 190 | ❌ |
+| Boosted campaigns included | 0 | 0 | 1 | 3 | 0 |
+| Planner runway (open slots / campaign)⁷ | 30 | 30 | 30 | **120** | 120 |
+| Inspiration page | ❌ | ❌ | ✅ | ✅ | ✅ |
+| Research agent (Inspiration "AI Ask") | ❌ | ❌ | ✅³ | ✅ | ✅ |
+| Inspiration scraper / search / trending | ❌ | ❌ | ✅ | ✅ | ✅ |
+| Google Drive batch import | ❌ | ❌ | ✅ | ✅ | ✅ |
+| Discord/Slack auto-feedback | ❌ | ❌ | ✅³ | ✅ | ✅ |
+| AI Video Feedback (Sapient) | ❌ | ❌ | ✅³ | ✅ | ✅ |
+| Creator portfolio website | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Editing marketplace (`EditRequest`) | ❌ | ❌ | ✅ | ✅ | ❌ |
+| Premium (phone-farm) rail reachable? | ❌ | ❌ | ✅ opt-in | ✅ opt-in | ❌ |
 
-⚠️ **LITE's four numeric caps are STILL PROVISIONAL** — a fail-closed floor, not
-an owner decision. See `LITE_LIMITS_ARE_PROVISIONAL` in `lib/plan-features.ts`.
-The owner set LITE's **price** on 2026-07-31 but not its **caps**, and spec Q8
-only says LITE "keeps posting via Post-for-Me under the existing plan limits" —
-i.e. it points at this table rather than supplying numbers.
-**Consequence, and it is a live product question:** LITE's marketed capability
-row below is identical to FREE's, and it now costs $49/mo. Raising it is an
-owner decision, not a cleanup.
+✅ **LITE's caps are NO LONGER PROVISIONAL.** Owner, 2026-08-08, verbatim: *"for
+lite keep it at 40 posts a day on api posting for pro do 60 and for max do
+100"*. `LITE_LIMITS_ARE_PROVISIONAL` is `false`. The one field on that row still
+without an owner number is `refreshesPerDay` (0) — a provider-cost decision, and
+flagged individually in the per-field notes in `lib/plan-features.ts`.
+
+⚠️ **THE AUTO-WARMUP ROW IS GONE, NOT MOVED.** `PLAN_LIMITS[plan].warmupsPerDay`
+was deleted from `PlanLimit` on 2026-08-08 along with the in-app warmup product
+(bot engine 2026-07-12; flag, queue, routes and counter 2026-08-08). "Warmup"
+now means the PARTNER'S phone farm, which is billed per post on the credit rail
+and bundled per boosted campaign — neither is a per-day counter. Do not re-add
+one.
 
 Also: **`LITE` is not yet in the production database's `Plan` enum** (verified
 read-only against `pg_enum`, 2026-07-30) — it exists in `schema.prisma` and in
@@ -73,23 +97,38 @@ deploys** — including a Stripe webhook resolving a LITE price id, which would
 throw at the database. Ship the migration before creating the LITE prices in
 Stripe.
 
-² ULTRA's `warmupsPerDay` is **0 on purpose**, not "unlimited": the automated
-warmup bot is DISABLED for ULTRA because a human VA warms manually
-(`isBotWarmupAllowed`, `lib/posts/warmup-gate.ts`). This is an ULTRA
-RESTRICTION, not an entitlement — do not "fold" it into MAX.
+² *(footnote retired — it explained ULTRA's `warmupsPerDay`, and both the tier
+and the field are gone.)*
 
-³ Discord/Slack auto-feedback is `isMaxTierPlan` (MAX+), not Pro.
+³ ⬅️ **CORRECTED.** This footnote used to read "Discord/Slack auto-feedback is
+`isMaxTierPlan` (MAX+), not Pro." That has been false since 2026-08: the owner
+directed that PRO and MAX carry the same feature access, and THREE gates were
+widened to PRO-or-above in one commit — the Inspiration research agent
+(`requireProUser` on `/api/inspiration/ask(/[id])`), AI Video Feedback
+(`isProTierPlan`, `lib/sapient/access.ts`) and Discord/Slack auto-feedback (the
+setup route AND the sessionless send path). All three are ✅ for PRO above.
+`lib/__tests__/plan-pro-max-feature-parity.test.ts` walks the tree to keep them
+that way.
 
-⁴ LITE is **outside** the credit system entirely (spec Q8) — its 0 is not a
+⁴ LITE is **outside** the credit system entirely (spec Q8) — its ❌ is not a
 zero balance. `isCreditMeteredPlan("LITE")` is false and
 `monthlyCreditAllotment("LITE")` returns `null`, never `0`.
 
-⁵ ULTRA is deliberately unmetered pending an owner decision — see
-`lib/credits/plans.ts`.
+⁵ *(footnote retired — it recorded ULTRA's metering status.)*
 
-⁶ Spec Q4: the Sheet replaces auto-posting for PRO/MAX; LITE keeps
-Post-for-Me. The tier predicate is `publishRoutingForPlan`
-(`lib/plan/publish-routing.ts`) — **currently INERT**, nothing consumes it yet.
+⁶ *(footnote retired — superseded by the TWO RAILS block at the top. Spec Q4's
+"the Sheet replaces auto-posting for PRO/MAX" was overturned by the 2026-08-08
+ladder: the premium rail is now OPT-IN PER POST, not per tier, and the API rail
+stays the default on every plan. See `lib/plan/publish-routing.ts`.)*
+
+⁷ **Planner runway** — the per-campaign cap on accumulated EMPTY, unfilled
+planner drafts (`ensureDailyRows`, `lib/posts/ensure-daily-rows.ts`). It was a
+flat 30 for every tier, sized as "ten days at 3/day"; MAX/ADMIN now get 120 and
+**every other tier keeps exactly the 30 it had** (`PLANNER_RUNWAY_ROWS_BASE`).
+It is one of MAX's NON-METERED, NON-PURCHASABLE entitlements — see
+`lib/plan/max-benefits.ts`, which is the enumerable registry of all of them, and
+its guard, which proves each is server-enforced, has no credit price, and took
+nothing from a lower tier.
 
 ¹ A "post" = **1 across all platforms**. Cross-posting one video to
 IG + TikTok + YouTube + Facebook is ONE post toward the daily limit
@@ -101,11 +140,12 @@ the same posts/day cap as every other platform.
 | Feature | Route(s) | Gate |
 |---|---|---|
 | Inspiration page + scraper/search/trending/niches | `/api/inspiration/*` (except ask) | `requireProUser()` → PRO\|MAX\|ADMIN\|trial |
-| **Research agent (AI Ask)** | `/api/inspiration/ask` (+ `[id]`) | **`requireMaxUser()` → MAX\|ADMIN\|trial only** |
-| Campaign create | `canCreateCampaign()` | per-plan campaign cap (free/lite 1, pro 3, max 10, ultra 25), counts only **non-archived** campaigns |
-| Post create | `canCreatePost()` | per-plan posts/day cap (free/lite 3, pro 10, max 40, ultra 100), counted per video |
-| View refreshes | `app/api/dashboard`, `app/api/campaigns/[id]/refresh-views`, `lib/refresh-cap.ts` | per-plan refresh cap (free/lite **0**, pro 3, max 5). **The bypass is `User.adminRole === "ADMIN"`, NOT `plan === "ADMIN"`** — the old plan-shaped check silently never fired (`lib/refresh-cap.ts:48-58`). Both refresh entry points hardcode a `MAX\|ULTRA / PRO / else-0` ladder, so **every tier outside that ladder — including LITE — lands on 0.** |
-| Auto-warmup | warmup routes/worker | per-plan warmup cap (free/lite 0, pro 10, max 25, **ultra 0**) |
+| **Research agent (AI Ask)** | `/api/inspiration/ask` (+ `[id]`) | ⬅️ **`requireProUser()` since 2026-08 → PRO\|MAX\|ADMIN\|trial.** It was `requireMaxUser()`; see footnote ³ |
+| Campaign create | `canCreateCampaign()` | ⬅️ per-plan campaign cap — **`Infinity` on every SOLD tier since 2026-08-08**, so only FREE (cap 1, the lapsed-trial state) is still gated. Counts only **non-archived**, non-joined campaigns |
+| Post create | `canCreatePost()` | ⬅️ per-plan **API** posts/day cap (free 3, lite 40, pro 60, max 100), counted per video. Not credit-metered on any tier |
+| Premium (phone-farm) post | `resolvePublishRouting()` (`lib/plan/publish-routing.ts`) + `lib/scheduling/hooks.ts` | PRO/MAX only AND opt-in per post; debits 2 credits (`PREMIUM_POST`) |
+| Planner runway | `ensureDailyRows()` | `plannerRunwayRows(effectivePlan(owner))` — MAX/ADMIN 120, every other tier 30 |
+| View refreshes | `app/api/dashboard`, `app/api/campaigns/[id]/refresh-views`, `lib/refresh-cap.ts` | per-plan refresh cap (free/lite **0**, pro 3, max 5). **The bypass is `User.adminRole === "ADMIN"`, NOT `plan === "ADMIN"`** — the old plan-shaped check silently never fired (`lib/refresh-cap.ts:48-58`). Both refresh entry points hardcode a `MAX / PRO / else-0` ladder, so **every tier outside that ladder — including LITE — lands on 0.** ⚠️ This spends metered RapidAPI provider budget, so MAX's +2/day is a REAL cost, not a free differentiator |
 | **Google Drive batch import** | `/api/videos/from-drive-batch`, `/api/videos/from-drive-folder`, `/api/drive/folders`, `/api/oauth/google-drive`, `POST /api/campaigns/[id]/drive-watch` | **`requireProUser()`** (hardened — these were session-only before; the UI greyed the Drive section but the API was a Free-user bypass) |
 | Single Drive URL (per-post source) | `/api/videos/from-drive` | session-only — equivalent to uploading one video; NOT the Pro batch feature |
 | Reference video (Inspiration picker) | `/api/posts/[id]/reference-video` (+ `/from-url`) | `requireProUser()` |
@@ -171,8 +211,19 @@ campaigns than the new cap allows. Resolution (see `lib/campaign-archive.ts`):
   **add LITE to `PRO_TIER_PLANS`** — an entitlement decision — and only then
   flip the marketing columns. Flipping the columns alone advertises routes the
   server 403s.
-- **MAX-only:** API `requireMaxUser()`, page `redirectIfNotMax()`.
-  Tier set: `MAX_TIER_PLANS` = **MAX, ADMIN**.
+- **MAX-only:** ⬅️ **route it through `hasMaxOnlyBenefits()`
+  (`lib/plan/max-benefits.ts`) — NOT through `requireMaxUser()` / `isMaxTierPlan`
+  directly.** Tier set is still `MAX_TIER_PLANS` = **MAX, ADMIN**, but a
+  ratchet (`lib/__tests__/plan-pro-max-feature-parity.test.ts`) permits exactly
+  one call site for those primitives: the benefits registry. Every MAX-only
+  entitlement must have an entry there recording where it is enforced, what one
+  more unit costs Ripple, that it has no credit price, and that LITE/PRO gave up
+  nothing for it.
+  ⚠️ **DIFFERENTIATE UP, NEVER DOWN.** MAX-only gates were forbidden outright
+  from 2026-08 until 2026-08-08 because PRO and MAX both billed at the same
+  legacy $49/mo. The V2 ladder ($149 / $349) voids that premise, but the
+  invariant it protected does not move: a capability PRO has TODAY may never
+  become MAX-only. Add; never take away.
 - **Limit-based:** read `PLAN_LIMITS[plan]` and use `lib/plan.ts` helpers.
 - ⚠️ **Never hand-roll the tier list.** Use `isProTierPlan` / `isMaxTierPlan`.
   Two client components still hand-roll it and therefore classify LITE by

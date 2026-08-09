@@ -49,7 +49,7 @@ import {
 } from "lucide-react";
 import { useInView } from "framer-motion";
 import { Toggle } from "@/components/ui/Toggle";
-import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, vidsForPrice, formatPrice, ANNUAL_MONTHS_FREE, PLAN_LANDING_INCLUDED, PLAN_CARD_TAGLINES } from "@/lib/pricing-display";
+import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, vidsForPrice, formatPrice, ANNUAL_MONTHS_FREE, PLAN_LANDING_INCLUDED, PLAN_CARD_TAGLINES, PLAN_RAILS_SUMMARY } from "@/lib/pricing-display";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 
 /* ─── Animation helpers ─────────────────────────────────────────── */
@@ -2484,8 +2484,16 @@ export default function LandingPage() {
           <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-themed tracking-tight mb-4">
             Pricing, <span className="font-display italic font-normal text-shimmer">made simple</span>
           </motion.h2>
-          <motion.p variants={fadeUp} className="text-base md:text-lg text-themed-muted mb-6">
+          <motion.p variants={fadeUp} className="text-base md:text-lg text-themed-muted mb-3">
             Start with a 7-day free trial. Cancel anytime.
+          </motion.p>
+          {/* THE TWO RAILS — the same sentence /pricing and /pricing/decide
+              show, sourced from lib/plan-features.ts. The cards below now list
+              credit allotments, and a credit number with no explanation reads
+              as a posting budget. It is not one: API posting is free on every
+              plan and has no credit price at all. */}
+          <motion.p variants={fadeUp} className="mx-auto max-w-2xl text-sm md:text-base text-themed-dim mb-6">
+            {PLAN_RAILS_SUMMARY}
           </motion.p>
         </motion.div>
 
