@@ -916,6 +916,22 @@ model Campaign {
   // no rows. Boosting is only ever an explicit, purchased act.
   fulfilment       CampaignFulfilment @default(NORMAL)
 
+  // WHEN boosting was turned on. Null for every NORMAL campaign, and null is
+  // what all 195 existing rows get (no backfill — see the migration).
+  //
+  // ⚠️ THIS IS NOT DECORATION, IT IS WHICH CAMPAIGN IS FREE. A PRO plan
+  // includes ONE boosted campaign; a creator running three has exactly one free
+  // slot and something has to decide, deterministically and every month, which
+  // campaign holds it. The rule is FIRST COME, FIRST FREE — earliest boostedAt
+  // wins, ties broken by id (BOOSTED_CAMPAIGN_ORDER_BY,
+  // lib/plan/boosted-campaigns.ts). Ordering by `createdAt` instead would let a
+  // newly-boosted OLD campaign jump the queue and silently push a campaign that
+  // was free yesterday into the 50-credits-a-month tier.
+  //
+  // Cleared when boosting is turned off — by the creator, or by the recurring
+  // charge sweep when the balance cannot cover a renewal.
+  boostedAt        DateTime?
+
   // Auto pay-cycle anchor (consumed by autoCreatePayCycles, lib/pay-cycle-service.ts).
   // payCycleAnchorDay:     MONTHLY only — UTC day-of-month the cycle starts (1-28).
   // payCycleAnchorWeekday: WEEKLY/BIWEEKLY only — UTC weekday the cycle starts

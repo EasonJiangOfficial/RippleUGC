@@ -241,7 +241,18 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // deliberate: the features are gone, so the ticks must go with them. See the
     // tombstones at those three sites in worker/index.ts and in
     // lib/posts/warmup-gate.ts.
-    expect(cronLineIdxs.length).toBe(47);
+    //
+    // 47 -> 48 (2026-08-09, boosted-campaign billing): ONE cron added —
+    // "boosted-campaign-charges" ("20 3 * * *", role `housekeeping`), the
+    // repo's first RECURRING per-resource charge. A boosted campaign costs the
+    // owner $25/month at the partner for as long as it exists; before this tick
+    // `Campaign.fulfilment` had a price, an entitlement table and an admin cost
+    // roll-up and NOTHING that charged it. This is the 46->47 lesson again in
+    // its original direction: the registration is the whole feature, because
+    // without it every boosted campaign renews free forever. See
+    // lib/plan/boosted-campaign-billing.ts and its GRANT-FIRST invariant for
+    // why the 03:20 slot (after the 03:00 grant) is belt rather than braces.
+    expect(cronLineIdxs.length).toBe(48);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {

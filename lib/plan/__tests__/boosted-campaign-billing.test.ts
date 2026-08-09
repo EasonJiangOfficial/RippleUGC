@@ -1,0 +1,897 @@
+/**
+ * lib/plan/boosted-campaign-billing.ts — THE RECURRING CHARGE.
+ *
+ * ═══ WHAT WOULD SHIP WITHOUT THIS FILE ═════════════════════════════════════
+ * `Campaign.fulfilment` shipped on 2026-08-08 with a price (50 credits/month),
+ * an entitlement table (Pro 1, Max 3), a counting predicate and an admin cost
+ * roll-up — and nothing that could set a campaign to BOOSTED, and nothing that
+ * charged. `lib/plan/boosted-campaigns.ts` said so in capitals in its own
+ * header. The FIRST describe below is the mutation sentinel for the write half;
+ * the idempotency describe is the sentinel for the charge half, and it is the
+ * one that matters most: a monthly charge that runs twice is 50 stolen credits
+ * ($50), and credits ROLL OVER, so there is no sweep left to wash it away.
+ *
+ * The claims, each a specific way this goes silently wrong:
+ *   1. A BOOST BEYOND THE INCLUSION CHARGES, AND ONE INSIDE IT DOES NOT.
+ *   2. A SECOND TICK IN THE SAME PERIOD WRITES NOTHING. Asserted on the BALANCE
+ *      and on the ledger ENTRY COUNT, not on a return flag — a driver that
+ *      charged twice and reported `duplicate` would pass a flag-only test.
+ *   3. THE KEY IS THE BILLING PERIOD, NOT THE CLOCK. A creator whose anchor is
+ *      the 15th must not be re-billed on the 1st.
+ *   4. A SHORT BALANCE SUSPENDS AND NOTIFIES. Never silently keeps boosting,
+ *      never silently un-boosts.
+ *   5. THE KILL SWITCH AND A FROZEN ACCOUNT DO **NOT** SUSPEND. An operator
+ *      state is not an inability to pay.
+ *   6. THE GRANT-FIRST INVARIANT. A creator whose period grant has not landed is
+ *      DEFERRED, not charged-then-suspended.
+ *   7. UN-BOOSTING STOPS FUTURE CHARGES AND REFUNDS NOTHING.
+ *   8. THE INCLUSION IS FIRST-COME-FIRST-FREE, and it survives a re-order.
+ */
+import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
+
+const holder = vi.hoisted(() => ({ current: null as unknown }));
+vi.mock("@/lib/prisma", () => ({
+  prisma: new Proxy(
+    {},
+    { get: (_t, prop) => (holder.current as Record<string, unknown>)[prop as string] },
+  ),
+}));
+
+const notified = vi.hoisted(() => ({
+  calls: [] as Array<{
+    userId: string;
+    type: string;
+    title: string;
+    body: string;
+    dedupeKey?: string;
+  }>,
+  throwNext: false,
+}));
+vi.mock("@/lib/notification-service", () => ({
+  createNotification: vi.fn(async (params: Record<string, unknown>) => {
+    if (notified.throwNext) {
+      notified.throwNext = false;
+      throw new Error("simulated notification failure");
+    }
+    notified.calls.push(params as never);
+    return { ok: true, notificationId: `n_${notified.calls.length}` };
+  }),
+}));
+
+import { createBoostedFakePrisma } from "@/lib/plan/__tests__/fake-boosted-prisma";
+
+const fp = createBoostedFakePrisma();
+holder.current = fp.client;
+
+import {
+  boostCampaign,
+  isBoostedBillingUnavailable,
+  previewCampaignBoost,
+  runBoostedCampaignCharges,
+  unboostCampaign,
+} from "@/lib/plan/boosted-campaign-billing";
+import {
+  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+  boostedCampaignChargeKey,
+} from "@/lib/plan/boosted-campaigns";
+import { grantCycleCredits } from "@/lib/credits/cycle";
+import { billingCycleKey } from "@/lib/credits/billing-cycle";
+import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
+
+/** Anchor day 15 — deliberately NOT the 1st, so a wall-clock key differs. */
+const ANCHOR_15 = new Date("2025-03-15T09:30:00.000Z");
+/** Mid-period for an anchor-15 user: the 2026-07-15 cycle. */
+const MID_CYCLE = new Date("2026-07-20T03:20:00.000Z");
+/** Still inside the SAME period, but a different calendar month. */
+const SAME_PERIOD_NEXT_MONTH = new Date("2026-08-01T03:20:00.000Z");
+/** The NEXT anniversary — the renewal moment. */
+const NEXT_ANCHOR = new Date("2026-08-15T03:20:00.000Z");
+
+const PRICE = BOOSTED_CAMPAIGN_CREDITS_PER_MONTH;
+
+const balanceOf = async (userId: string) =>
+  (await fp.client.creditAccount.findUnique({ where: { userId } }))?.balanceCredits ?? null;
+
+const boostChargeEntries = () =>
+  [...fp.ledgerEntries.values()].filter((e) => e.refType === "BOOSTED_CAMPAIGN");
+
+const fulfilmentOf = (id: string) => fp.campaigns.get(id)?.fulfilment;
+
+/** A funded creator: seeded user + their cycle grant actually posted. */
+async function fundCreator(
+  id: string,
+  plan: "PRO" | "MAX" | "LITE",
+  now: Date,
+  credits?: number,
+) {
+  fp.seedUser({ id, plan, createdAt: ANCHOR_15 });
+  const user = fp.users.get(id)!;
+  await grantCycleCredits({
+    userId: id,
+    plan,
+    cycleKey: billingCycleKey(user, now),
+    ...(credits !== undefined ? { credits } : {}),
+  });
+}
+
+beforeEach(() => {
+  fp.reset();
+  notified.calls.length = 0;
+  notified.throwNext = false;
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("⛳ SOMETHING CAN FINALLY SET A CAMPAIGN TO BOOSTED", () => {
+  it("MUTATION SENTINEL — boosting flips the column and stamps boostedAt", async () => {
+    // Before this unit, NOTHING in the tree could write BOOSTED. Make
+    // `boostCampaign` a no-op and this is the first thing that fails.
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1" });
+
+    const res = await boostCampaign({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "c1",
+      now: MID_CYCLE,
+    });
+
+    expect(res.ok).toBe(true);
+    expect(fulfilmentOf("c1")).toBe("BOOSTED");
+    expect(fp.campaigns.get("c1")!.boostedAt).toEqual(MID_CYCLE);
+  });
+
+  it("the FIRST boost on PRO is INCLUDED — nothing is charged", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1" });
+    const before = await balanceOf("u1");
+
+    const res = await boostCampaign({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "c1",
+      now: MID_CYCLE,
+    });
+
+    expect(res).toMatchObject({ ok: true, chargedCredits: 0, withinInclusion: true });
+    expect(await balanceOf("u1")).toBe(before);
+    expect(boostChargeEntries()).toHaveLength(0);
+  });
+
+  it("⛔ the SECOND boost on PRO costs 50 credits, and the campaign only flips if it paid", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1" });
+    fp.seedCampaign({ id: "c2", userId: "u1" });
+    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "c1", now: MID_CYCLE });
+    const before = (await balanceOf("u1"))!;
+
+    const res = await boostCampaign({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "c2",
+      now: MID_CYCLE,
+    });
+
+    expect(res).toMatchObject({ ok: true, chargedCredits: PRICE, withinInclusion: false });
+    expect(await balanceOf("u1")).toBe(before - PRICE);
+    expect(fulfilmentOf("c2")).toBe("BOOSTED");
+  });
+
+  it("MAX includes THREE — the fourth is the first to cost", async () => {
+    await fundCreator("u1", "MAX", MID_CYCLE);
+    for (const id of ["c1", "c2", "c3", "c4"]) fp.seedCampaign({ id, userId: "u1" });
+
+    const charged: number[] = [];
+    for (const id of ["c1", "c2", "c3", "c4"]) {
+      const res = await boostCampaign({
+        userId: "u1",
+        plan: "MAX",
+        campaignId: id,
+        // Distinct instants so boostedAt orders them — same period.
+        now: new Date(MID_CYCLE.getTime() + charged.length * 1000),
+      });
+      charged.push(res.ok ? res.chargedCredits : -1);
+    }
+
+    expect(charged).toEqual([0, 0, 0, PRICE]);
+  });
+
+  it("⛔ LITE cannot boost AT ALL, and never reaches the credit path", async () => {
+    // The fail-safe direction: a boost that should not exist costs the owner
+    // $25/month forever. LITE is not credit-metered either, so a debit would
+    // silently succeed as NOT_CREDIT_METERED — the plan gate is what stops it.
+    await fundCreator("u1", "LITE", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1" });
+
+    const res = await boostCampaign({
+      userId: "u1",
+      plan: "LITE",
+      campaignId: "c1",
+      now: MID_CYCLE,
+    });
+
+    expect(res).toMatchObject({ ok: false, reason: "PLAN_NOT_ELIGIBLE" });
+    expect(fulfilmentOf("c1")).toBe("NORMAL");
+  });
+
+  it("⛔ a JOINED replica is not the creator's to boost", async () => {
+    // It never ate the plan quota (owner bug, 2026-07-02) and must not eat a
+    // boost entitlement — the WRITE side of BOOSTED_CAMPAIGN_WHERE's exclusion.
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1", masterCampaignId: "master1" });
+
+    const res = await boostCampaign({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "c1",
+      now: MID_CYCLE,
+    });
+
+    expect(res).toMatchObject({ ok: false, reason: "JOINED_REPLICA" });
+    expect(fulfilmentOf("c1")).toBe("NORMAL");
+  });
+
+  it("⛔ an ARCHIVED campaign cannot be boosted — it is assumed torn down at the partner", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1", archivedAt: new Date("2026-07-01") });
+
+    const res = await boostCampaign({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "c1",
+      now: MID_CYCLE,
+    });
+
+    expect(res).toMatchObject({ ok: false, reason: "ARCHIVED" });
+  });
+
+  it("⛔ a campaign somebody else owns is NOT_FOUND, not a 403", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u_other" });
+
+    const res = await boostCampaign({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "c1",
+      now: MID_CYCLE,
+    });
+
+    expect(res).toMatchObject({ ok: false, reason: "NOT_FOUND" });
+  });
+
+  it("⛔ a SHORT balance refuses the boost and changes NOTHING", async () => {
+    // Charge-and-flip commit together or neither does. A refusal that left the
+    // campaign BOOSTED would be the exact unbilled-cost leak the split exists
+    // to close.
+    await fundCreator("u1", "PRO", MID_CYCLE, 10);
+    fp.seedCampaign({ id: "c1", userId: "u1" });
+    fp.seedCampaign({ id: "c2", userId: "u1" });
+    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "c1", now: MID_CYCLE });
+
+    const res = await boostCampaign({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "c2",
+      now: MID_CYCLE,
+    });
+
+    expect(res).toMatchObject({
+      ok: false,
+      reason: "INSUFFICIENT_CREDITS",
+      shortfallCredits: PRICE - 10,
+    });
+    expect(fulfilmentOf("c2")).toBe("NORMAL");
+    expect(await balanceOf("u1")).toBe(10);
+  });
+
+  it("⛔ takes the per-creator advisory lock BEFORE it counts", async () => {
+    // Without it the inclusion is not a cap: two racing boosts both read "0
+    // boosted" and both go through free — $25/month of partner cost created by
+    // a double-click, with no row and no key for them to collide on.
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1" });
+    // The grant above legitimately took `credit-account:*` locks. Clear the log
+    // so what is asserted is the BOOST transaction's own lock discipline.
+    fp.lockLog.length = 0;
+
+    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "c1", now: MID_CYCLE });
+
+    // FIRST, not merely present: a lock taken after the read it protects is as
+    // broken as no lock at all.
+    expect(fp.lockLog[0]).toBe("boosted-campaign-lock:u1");
+    // ...and its OWN namespace, so it can never collide with the credit locks.
+    expect("boosted-campaign-lock:u1".startsWith("credit-account:")).toBe(false);
+  });
+
+  it("boosting an ALREADY-boosted campaign charges nothing (double-submit is free)", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1" });
+    fp.seedCampaign({ id: "c2", userId: "u1" });
+    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "c1", now: MID_CYCLE });
+    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "c2", now: MID_CYCLE });
+    const after = await balanceOf("u1");
+
+    const again = await boostCampaign({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "c2",
+      now: MID_CYCLE,
+    });
+
+    expect(again).toMatchObject({ ok: true, alreadyBoosted: true, chargedCredits: 0 });
+    expect(await balanceOf("u1")).toBe(after);
+    expect(boostChargeEntries()).toHaveLength(1);
+  });
+});
+
+describe("⛳⛳ IDEMPOTENCY — a monthly charge that runs twice is 50 stolen credits", () => {
+  it("⛔ A SECOND TICK IN THE SAME PERIOD WRITES NOTHING", async () => {
+    // THE test of this unit. Asserted on the BALANCE and the ENTRY COUNT, not
+    // on a `duplicate` flag — a driver that charged twice and reported
+    // `duplicate: true` would satisfy a flag-only assertion.
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
+    fp.seedCampaign({ id: "c2", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-02") });
+
+    const first = await runBoostedCampaignCharges({ now: MID_CYCLE });
+    const afterFirst = await balanceOf("u1");
+    const entriesAfterFirst = boostChargeEntries().length;
+
+    const second = await runBoostedCampaignCharges({ now: MID_CYCLE });
+
+    expect(first).toMatchObject({ charged: 1, chargedCredits: PRICE, included: 1 });
+    expect(second).toMatchObject({ charged: 0, chargedCredits: 0, alreadyCharged: 1 });
+    expect(await balanceOf("u1")).toBe(afterFirst);
+    expect(boostChargeEntries()).toHaveLength(entriesAfterFirst);
+    expect(entriesAfterFirst).toBe(1);
+  });
+
+  it("⛔ THE KEY IS THE BILLING PERIOD, NOT THE CLOCK", async () => {
+    // An anchor-15 creator spends 2026-07-15 → 2026-08-15 on ONE allotment. A
+    // `${y}-${m}` key would call the second half "2026-08" and re-bill every
+    // boosted campaign on the 1st — silently, monthly, forever.
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
+    fp.seedCampaign({ id: "c2", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-02") });
+
+    await runBoostedCampaignCharges({ now: MID_CYCLE });
+    const after = await balanceOf("u1");
+
+    // A different calendar month, the SAME billing period.
+    const s = await runBoostedCampaignCharges({ now: SAME_PERIOD_NEXT_MONTH });
+
+    expect(s.charged).toBe(0);
+    expect(s.alreadyCharged).toBe(1);
+    expect(await balanceOf("u1")).toBe(after);
+  });
+
+  it("the key names the campaign AND the period, so the NEXT period does charge", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
+    fp.seedCampaign({ id: "c2", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-02") });
+    await runBoostedCampaignCharges({ now: MID_CYCLE });
+
+    // Roll the user into the next period and grant it, as the credit cron would.
+    const user = fp.users.get("u1")!;
+    await grantCycleCredits({
+      userId: "u1",
+      plan: "PRO",
+      cycleKey: billingCycleKey(user, NEXT_ANCHOR),
+    });
+    const s = await runBoostedCampaignCharges({ now: NEXT_ANCHOR });
+
+    expect(s.charged).toBe(1);
+    expect(boostChargeEntries()).toHaveLength(2);
+    const keys = boostChargeEntries().map((e) => e.idempotencyKey).sort();
+    expect(keys).toEqual(
+      [
+        boostedCampaignChargeKey("c2", billingCycleKey(user, MID_CYCLE)),
+        boostedCampaignChargeKey("c2", billingCycleKey(user, NEXT_ANCHOR)),
+      ].sort(),
+    );
+  });
+
+  it("a boost charged AT boost time is not charged AGAIN by the same period's sweep", async () => {
+    // The two entrypoints derive the same key, which is the whole reason the
+    // key is a function and not a literal at either call site.
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1" });
+    fp.seedCampaign({ id: "c2", userId: "u1" });
+    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "c1", now: MID_CYCLE });
+    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "c2", now: MID_CYCLE });
+    const after = await balanceOf("u1");
+
+    const s = await runBoostedCampaignCharges({ now: MID_CYCLE });
+
+    expect(s.charged).toBe(0);
+    expect(s.alreadyCharged).toBe(1);
+    expect(await balanceOf("u1")).toBe(after);
+  });
+
+  it("re-boosting inside a period already paid for is FREE — the period was bought", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1" });
+    fp.seedCampaign({ id: "c2", userId: "u1" });
+    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "c1", now: MID_CYCLE });
+    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "c2", now: MID_CYCLE });
+    const after = await balanceOf("u1");
+
+    await unboostCampaign({ userId: "u1", campaignId: "c2", now: MID_CYCLE });
+    const res = await boostCampaign({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "c2",
+      now: MID_CYCLE,
+    });
+
+    expect(res).toMatchObject({ ok: true });
+    expect(await balanceOf("u1")).toBe(after);
+    expect(boostChargeEntries()).toHaveLength(1);
+  });
+});
+
+describe("⛳ THE GRANT-FIRST INVARIANT — why the two crons' ORDER cannot matter", () => {
+  it("⛔ a creator whose period GRANT has not landed is DEFERRED, not charged", async () => {
+    // Bill before the grant and nearly every renewing creator is short, so the
+    // sweep would suspend the whole boosted population on their renewal
+    // morning. This is what makes that unreachable — including when the grant
+    // did not merely run late but FAILED and is retrying.
+    fp.seedUser({ id: "u1", plan: "PRO", createdAt: ANCHOR_15 });
+    fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
+    fp.seedCampaign({ id: "c2", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-02") });
+
+    const s = await runBoostedCampaignCharges({ now: MID_CYCLE });
+
+    expect(s).toMatchObject({ deferred: 1, charged: 0, suspended: 0 });
+    expect(fulfilmentOf("c2")).toBe("BOOSTED");
+    expect(notified.calls).toHaveLength(0);
+  });
+
+  it("...and it SELF-HEALS on the next tick once the grant lands", async () => {
+    fp.seedUser({ id: "u1", plan: "PRO", createdAt: ANCHOR_15 });
+    fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
+    fp.seedCampaign({ id: "c2", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-02") });
+    await runBoostedCampaignCharges({ now: MID_CYCLE });
+
+    const user = fp.users.get("u1")!;
+    await grantCycleCredits({
+      userId: "u1",
+      plan: "PRO",
+      cycleKey: billingCycleKey(user, MID_CYCLE),
+    });
+    const s = await runBoostedCampaignCharges({ now: MID_CYCLE });
+
+    expect(s).toMatchObject({ deferred: 0, charged: 1 });
+    expect(await balanceOf("u1")).toBe(MONTHLY_CREDIT_ALLOTMENT.PRO - PRICE);
+  });
+});
+
+describe("⛳ A SHORT BALANCE AT RENEWAL — suspend, and SAY SO", () => {
+  it("⛔ un-boosts the campaign it cannot renew AND notifies the creator", async () => {
+    // Owner's two rules, both enforced here: do NOT silently keep boosting a
+    // campaign the creator cannot pay for, and do NOT silently un-boost.
+    await fundCreator("u1", "PRO", MID_CYCLE, 10);
+    fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
+    fp.seedCampaign({ id: "c2", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-02") });
+
+    const s = await runBoostedCampaignCharges({ now: MID_CYCLE });
+
+    expect(s.suspended).toBe(1);
+    expect(fulfilmentOf("c2")).toBe("NORMAL");
+    expect(fp.campaigns.get("c2")!.boostedAt).toBeNull();
+    // The INCLUDED one is untouched — it costs nothing, so it cannot be short.
+    expect(fulfilmentOf("c1")).toBe("BOOSTED");
+    expect(notified.calls).toHaveLength(1);
+    expect(notified.calls[0]).toMatchObject({
+      userId: "u1",
+      type: "BOOSTED_CAMPAIGN_SUSPENDED",
+    });
+    // The numbers a creator needs to act are IN the message, not implied.
+    expect(notified.calls[0].body).toContain(String(PRICE));
+    expect(notified.calls[0].body).toContain("40");
+    expect(await balanceOf("u1")).toBe(10);
+  });
+
+  it("the suspension notice is DEDUPED per (campaign, period) — a daily re-run cannot spam", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE, 10);
+    fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
+    fp.seedCampaign({ id: "c2", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-02") });
+
+    await runBoostedCampaignCharges({ now: MID_CYCLE });
+    const user = fp.users.get("u1")!;
+
+    expect(notified.calls[0].dedupeKey).toBe(
+      `boosted-campaign-suspended:c2:${billingCycleKey(user, MID_CYCLE)}`,
+    );
+  });
+
+  it("keeps the campaigns held LONGEST and drops the newest when it can afford SOME", async () => {
+    // Same "first come, first free" rule as the inclusion, so the answer to
+    // "which campaign is affected" never depends on which path is asking.
+    await fundCreator("u1", "PRO", MID_CYCLE, PRICE + 5);
+    fp.seedCampaign({ id: "a", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-01-01") });
+    fp.seedCampaign({ id: "b", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-02-01") });
+    fp.seedCampaign({ id: "c", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-03-01") });
+
+    const s = await runBoostedCampaignCharges({ now: MID_CYCLE });
+
+    expect(s).toMatchObject({ included: 1, charged: 1, suspended: 1 });
+    expect(fulfilmentOf("a")).toBe("BOOSTED"); // included
+    expect(fulfilmentOf("b")).toBe("BOOSTED"); // paid
+    expect(fulfilmentOf("c")).toBe("NORMAL"); // the newest, dropped
+  });
+
+  it("⛔ the campaign is OFF even if the creator could not be notified", async () => {
+    // The write happens FIRST on purpose: the other order risks telling a
+    // creator their boost stopped while it keeps running and keeps costing.
+    await fundCreator("u1", "PRO", MID_CYCLE, 1);
+    fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
+    fp.seedCampaign({ id: "c2", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-02") });
+    notified.throwNext = true;
+
+    const s = await runBoostedCampaignCharges({ now: MID_CYCLE });
+
+    expect(s.suspended).toBe(1);
+    expect(s.failed).toBe(0);
+    expect(fulfilmentOf("c2")).toBe("NORMAL");
+  });
+
+  it("a plan that no longer reaches the premium rail has EVERY boost suspended, with notice", async () => {
+    // A PRO creator who dropped to LITE. Their entitlement is 0 and always will
+    // be, so there is no future in which these become payable — every one is
+    // $25/month of partner cost for a rail they no longer buy.
+    fp.seedUser({ id: "u1", plan: "LITE", createdAt: ANCHOR_15 });
+    fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
+    fp.seedCampaign({ id: "c2", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-02") });
+
+    const s = await runBoostedCampaignCharges({ now: MID_CYCLE });
+
+    expect(s.suspendedIneligible).toBe(2);
+    expect(s.charged).toBe(0);
+    expect(fulfilmentOf("c1")).toBe("NORMAL");
+    expect(fulfilmentOf("c2")).toBe("NORMAL");
+    expect(notified.calls).toHaveLength(2);
+    // NOT charged for the privilege of being downgraded.
+    expect(boostChargeEntries()).toHaveLength(0);
+  });
+});
+
+describe("⛔ AN OPERATOR STATE IS NOT AN INABILITY TO PAY", () => {
+  it("the KILL SWITCH blocks the charge and suspends NOTHING", async () => {
+    // Tearing down every boosted campaign on the platform because somebody hit
+    // the emergency stop is not a recoverable action. Refuse, count, retry.
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
+    fp.seedCampaign({ id: "c2", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-02") });
+    fp.setKillSwitch({ engaged: true, reason: "incident 4412" });
+
+    const s = await runBoostedCampaignCharges({ now: MID_CYCLE });
+
+    expect(s).toMatchObject({ blocked: 1, suspended: 0, charged: 0 });
+    expect(fulfilmentOf("c2")).toBe("BOOSTED");
+    expect(notified.calls).toHaveLength(0);
+  });
+
+  it("a FROZEN account blocks the charge and suspends NOTHING", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
+    fp.seedCampaign({ id: "c2", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-02") });
+    const account = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
+    fp.accounts.get(account!.id)!.status = "FROZEN";
+
+    const s = await runBoostedCampaignCharges({ now: MID_CYCLE });
+
+    expect(s).toMatchObject({ blocked: 1, suspended: 0 });
+    expect(fulfilmentOf("c2")).toBe("BOOSTED");
+  });
+});
+
+describe("un-boosting", () => {
+  it("stops future charges", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
+    fp.seedCampaign({ id: "c2", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-02") });
+    await runBoostedCampaignCharges({ now: MID_CYCLE });
+
+    await unboostCampaign({ userId: "u1", campaignId: "c2", now: MID_CYCLE });
+    const user = fp.users.get("u1")!;
+    await grantCycleCredits({
+      userId: "u1",
+      plan: "PRO",
+      cycleKey: billingCycleKey(user, NEXT_ANCHOR),
+    });
+    const s = await runBoostedCampaignCharges({ now: NEXT_ANCHOR });
+
+    expect(s.charged).toBe(0);
+    expect(boostChargeEntries()).toHaveLength(1);
+  });
+
+  it("⛔ REFUNDS NOTHING for the period already paid for", async () => {
+    // A policy decision, not a missing feature: the partner's $25 for the month
+    // is already spent, so a pro-rata refund would return revenue against an
+    // unrecoverable cost and make boost/un-boost churn nearly free.
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1" });
+    fp.seedCampaign({ id: "c2", userId: "u1" });
+    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "c1", now: MID_CYCLE });
+    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "c2", now: MID_CYCLE });
+    const afterCharge = await balanceOf("u1");
+
+    const res = await unboostCampaign({ userId: "u1", campaignId: "c2", now: MID_CYCLE });
+
+    expect(res.ok).toBe(true);
+    expect(await balanceOf("u1")).toBe(afterCharge);
+    expect([...fp.ledgerEntries.values()].some((e) => e.type === "REFUND")).toBe(false);
+    // ...and it says which period they are served through.
+    expect(res.paidThroughCycleKey).toBe(
+      billingCycleKey(fp.users.get("u1")!, MID_CYCLE),
+    );
+  });
+
+  it("promotes the next campaign into the free slot for the FOLLOWING period", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "a", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-01-01") });
+    fp.seedCampaign({ id: "b", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-02-01") });
+    await runBoostedCampaignCharges({ now: MID_CYCLE });
+
+    // Drop the OLD one; `b` is now the only boosted campaign and is included.
+    await unboostCampaign({ userId: "u1", campaignId: "a", now: MID_CYCLE });
+    const user = fp.users.get("u1")!;
+    await grantCycleCredits({
+      userId: "u1",
+      plan: "PRO",
+      cycleKey: billingCycleKey(user, NEXT_ANCHOR),
+    });
+    const s = await runBoostedCampaignCharges({ now: NEXT_ANCHOR });
+
+    expect(s).toMatchObject({ included: 1, charged: 0 });
+  });
+
+  it("un-boosting an already-NORMAL campaign is a no-op, not an error", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1" });
+
+    const res = await unboostCampaign({ userId: "u1", campaignId: "c1", now: MID_CYCLE });
+
+    expect(res).toMatchObject({ ok: true, alreadyNormal: true });
+  });
+});
+
+describe("the preview — what the creator is told BEFORE they confirm", () => {
+  it("says INCLUDED while the inclusion has room", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1" });
+
+    const p = await previewCampaignBoost({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "c1",
+      now: MID_CYCLE,
+    });
+
+    expect(p).toMatchObject({
+      available: true,
+      eligible: true,
+      boosted: false,
+      entitledCount: 1,
+      remainingIncluded: 1,
+      chargeCredits: 0,
+      shortfallCredits: 0,
+    });
+  });
+
+  it("⛔ says the price AND that it RECURS once the inclusion is used", async () => {
+    // The single fact most likely to be missed. If `recurringCredits` is ever
+    // 0 here, the UI stops being able to say "and every month after".
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1" });
+    fp.seedCampaign({ id: "c2", userId: "u1" });
+    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "c1", now: MID_CYCLE });
+
+    const p = await previewCampaignBoost({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "c2",
+      now: MID_CYCLE,
+    });
+
+    expect(p.chargeCredits).toBe(PRICE);
+    expect(p.recurringCredits).toBe(PRICE);
+    expect(p.remainingIncluded).toBe(0);
+    expect(p.activeCount).toBe(1);
+    // The date the next charge falls due — the next anniversary, not +30 days.
+    expect(p.nextChargeAt).toBe("2026-08-15T00:00:00.000Z");
+    expect(p.cycleKey).toBe("2026-07-15");
+  });
+
+  it("reports the SHORTFALL so the UI can send them to a top-up", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE, 10);
+    fp.seedCampaign({ id: "c1", userId: "u1" });
+    fp.seedCampaign({ id: "c2", userId: "u1" });
+    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "c1", now: MID_CYCLE });
+
+    const p = await previewCampaignBoost({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "c2",
+      now: MID_CYCLE,
+    });
+
+    expect(p.balanceCredits).toBe(10);
+    expect(p.shortfallCredits).toBe(PRICE - 10);
+  });
+
+  it("an INELIGIBLE plan is told so, and is quoted nothing", async () => {
+    await fundCreator("u1", "LITE", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1" });
+
+    const p = await previewCampaignBoost({
+      userId: "u1",
+      plan: "LITE",
+      campaignId: "c1",
+      now: MID_CYCLE,
+    });
+
+    expect(p).toMatchObject({
+      eligible: false,
+      blockedReason: "PLAN_NOT_ELIGIBLE",
+      chargeCredits: 0,
+    });
+  });
+});
+
+describe("⚠️ THE COLUMNS ARE NOT DEPLOYED YET — that is reported, not thrown", () => {
+  it("recognises the missing-column failure and nothing else", async () => {
+    const { Prisma } = await import("@prisma/client");
+    const missing = new Prisma.PrismaClientKnownRequestError("boom", {
+      code: "P2022",
+      clientVersion: "test",
+    });
+    expect(isBoostedBillingUnavailable(missing)).toBe(true);
+    expect(
+      isBoostedBillingUnavailable(
+        new Error(`The column \`Campaign.fulfilment\` does not exist`),
+      ),
+    ).toBe(true);
+    // ⚠️ NARROW ON PURPOSE. "Swallow everything" in a money path is how an
+    // unbilled month goes unnoticed.
+    expect(isBoostedBillingUnavailable(new Error("connection reset"))).toBe(false);
+    expect(
+      isBoostedBillingUnavailable(
+        new Prisma.PrismaClientKnownRequestError("unique", {
+          code: "P2002",
+          clientVersion: "test",
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("the sweep reports `available: false` instead of alerting an outage every night", async () => {
+    const original = fp.client.user.findMany;
+    const { Prisma } = await import("@prisma/client");
+    fp.client.user.findMany = (async () => {
+      throw new Prisma.PrismaClientKnownRequestError("no such column", {
+        code: "P2022",
+        clientVersion: "test",
+      });
+    }) as typeof original;
+    try {
+      const s = await runBoostedCampaignCharges({ now: MID_CYCLE });
+      expect(s.available).toBe(false);
+      expect(s.charged).toBe(0);
+      expect(s.failed).toBe(0);
+    } finally {
+      fp.client.user.findMany = original;
+    }
+  });
+
+  it("a REAL database error still propagates out of the sweep", async () => {
+    const original = fp.client.user.findMany;
+    fp.client.user.findMany = (async () => {
+      throw new Error("connection reset by peer");
+    }) as typeof original;
+    try {
+      await expect(runBoostedCampaignCharges({ now: MID_CYCLE })).rejects.toThrow(
+        /connection reset/,
+      );
+    } finally {
+      fp.client.user.findMany = original;
+    }
+  });
+});
+
+describe("the sweep is BOUNDED and ISOLATES failures", () => {
+  it("pages through creators on the cursor and honours the user ceiling", async () => {
+    for (let i = 0; i < 5; i += 1) {
+      const id = `u${i}`;
+      await fundCreator(id, "PRO", MID_CYCLE);
+      fp.seedCampaign({
+        id: `c${i}`,
+        userId: id,
+        fulfilment: "BOOSTED",
+        boostedAt: new Date("2026-06-01"),
+      });
+    }
+
+    const paged = await runBoostedCampaignCharges({ now: MID_CYCLE, pageSize: 2 });
+    expect(paged.scanned).toBe(5);
+
+    const capped = await runBoostedCampaignCharges({
+      now: MID_CYCLE,
+      pageSize: 2,
+      maxUsers: 3,
+    });
+    expect(capped.scanned).toBe(3);
+    expect(capped.truncated).toBe(true);
+  });
+
+  it("⛔ one poisoned creator does not cost every later creator their renewal", async () => {
+    await fundCreator("u_bad", "PRO", MID_CYCLE);
+    await fundCreator("u_good", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "cb1", userId: "u_bad", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
+    fp.seedCampaign({ id: "cg1", userId: "u_good", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
+    fp.seedCampaign({ id: "cg2", userId: "u_good", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-02") });
+
+    const original = fp.client.creditAccount.findUnique;
+    fp.client.creditAccount.findUnique = (async (args: { where: { userId?: string } }) => {
+      if (args.where.userId === "u_bad") throw new Error("poisoned account row");
+      return original(args as never);
+    }) as typeof original;
+
+    try {
+      const s = await runBoostedCampaignCharges({ now: MID_CYCLE, concurrency: 1 });
+      expect(s.failed).toBe(1);
+      expect(s.charged).toBe(1);
+      expect(fulfilmentOf("cg2")).toBe("BOOSTED");
+    } finally {
+      fp.client.creditAccount.findUnique = original;
+    }
+  });
+
+  it("a creator with no boosted campaigns is not even a candidate", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1" });
+
+    const s = await runBoostedCampaignCharges({ now: MID_CYCLE });
+
+    expect(s.scanned).toBe(0);
+    expect(s.charged).toBe(0);
+  });
+
+  it("⛔ an ARCHIVED boosted campaign is neither counted nor charged", async () => {
+    // BOOSTED_CAMPAIGN_WHERE's `archivedAt: null` — an archived campaign is
+    // assumed torn down at the partner, so billing for it would charge a
+    // customer for something nobody is running.
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
+    fp.seedCampaign({
+      id: "c2",
+      userId: "u1",
+      fulfilment: "BOOSTED",
+      boostedAt: new Date("2026-06-02"),
+      archivedAt: new Date("2026-06-20"),
+    });
+
+    const s = await runBoostedCampaignCharges({ now: MID_CYCLE });
+
+    expect(s).toMatchObject({ included: 1, charged: 0 });
+  });
+
+  it("⛔ a JOINED replica is neither counted nor charged", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
+    fp.seedCampaign({
+      id: "c2",
+      userId: "u1",
+      fulfilment: "BOOSTED",
+      boostedAt: new Date("2026-06-02"),
+      masterCampaignId: "master1",
+    });
+
+    const s = await runBoostedCampaignCharges({ now: MID_CYCLE });
+
+    expect(s).toMatchObject({ included: 1, charged: 0 });
+  });
+});

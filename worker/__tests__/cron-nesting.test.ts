@@ -130,6 +130,15 @@ describe("worker — no cron is registered inside another cron's callback (#76)"
     // Derived from the tree, not hand-listed. 47 after the 2026-08-08 warmup
     // deletion removed THREE: `* * * * *` va-warmup-missed-sweep,
     // `15 8 * * *` va-warmup-queue, and `0 6 * * *` va-trend-alerts (50 -> 47).
-    expect(sites.length).toBe(47);
+    //
+    // 47 -> 48 (2026-08-09, boosted-campaign billing): "boosted-campaign-charges",
+    // "20 3 * * *", gated on roles.has("housekeeping"). The repo's FIRST
+    // recurring per-resource charge — a boosted campaign costs the owner
+    // $25/month at the partner for as long as it exists, and until this tick
+    // `Campaign.fulfilment` had a price and no charge. The registration IS the
+    // feature in the same sense the 46->47 note above describes: without the
+    // tick, every boosted campaign renews free forever. See
+    // lib/plan/boosted-campaign-billing.ts.
+    expect(sites.length).toBe(48);
   });
 });

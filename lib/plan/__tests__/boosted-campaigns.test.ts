@@ -17,19 +17,45 @@
  *      credits in the margin arithmetic;
  *   3. an extra one costs 50 credits, NOT 25, because 25 would be break-even;
  *   4. LITE can never have one, whatever it buys.
+ *
+ * ⚠️ 2026-08-09 — THE SECOND HALF LANDED. This header used to end at "no
+ * charge anywhere in the product", and that was a statement about the WHOLE
+ * product, not just this module: nothing could set a campaign to BOOSTED and
+ * nothing debited the 50 credits. `lib/plan/boosted-campaign-billing.ts` is
+ * both. THIS file still tests the POLICY only (it is the pure module's suite);
+ * the charge, the idempotency key and the suspension rules are tested in
+ * lib/plan/__tests__/boosted-campaign-billing.test.ts. What is new HERE is the
+ * arithmetic that policy gained and the driver must not re-invent:
+ *   5. the idempotency key is one function, used by BOTH charge entrypoints;
+ *   6. the inclusion is FIRST COME, FIRST FREE, over `boostedAt`;
+ *   7. un-boosting refunds nothing, and that is written down as a value.
  */
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+// The SHARED comment stripper (__tests__/design/strip-comments.ts). Every
+// dangerous pattern the source guards below look for is DISCUSSED at length in
+// the docblocks of exactly the files being scanned, so matching raw text would
+// fail on the prose that explains why the thing is not there.
+import { stripComments } from "@/__tests__/design/strip-comments";
 
 import {
   BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH,
   BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   BOOSTED_CAMPAIGN_MARGIN_CENTS,
+  BOOSTED_CAMPAIGN_ORDER_BY,
+  BOOSTED_CAMPAIGN_REF_TYPE,
+  BOOSTED_CAMPAIGN_REFUND_ON_UNBOOST,
   BOOSTED_CAMPAIGN_WHERE,
   CAMPAIGN_FULFILMENT,
   INCLUDED_BOOSTED_CAMPAIGNS,
+  boostedCampaignChargeKey,
   boostedCampaignEntitlement,
   boostedCampaignUsage,
   includedBoostedCampaigns,
+  quoteCampaignBoost,
+  splitBoostedCampaignRoster,
 } from "@/lib/plan/boosted-campaigns";
 import { CREDIT_CENTS } from "@/lib/credits/cash-value";
 import { priceCredits } from "@/lib/credits/rates";
@@ -237,3 +263,291 @@ describe("⛳ THE LADDER'S ARITHMETIC — bundled campaigns are cost, not decora
     expect(Math.round((withoutBundle / MONTHLY_LIST_PRICE.pro) * 100)).toBe(47);
   });
 });
+
+
+// ══════════════════════════════════════════════════════════════════════════
+// THE CHARGE POLICY (2026-08-09) — the arithmetic the driver must not
+// re-invent. The DRIVER's own behaviour lives in
+// lib/plan/__tests__/boosted-campaign-billing.test.ts.
+// ══════════════════════════════════════════════════════════════════════════
+
+describe("⛳⛳ THE IDEMPOTENCY KEY — a monthly charge that runs twice is theft", () => {
+  it("names the CAMPAIGN and the PERIOD, and nothing else", () => {
+    expect(boostedCampaignChargeKey("camp_1", "2026-07-15")).toBe(
+      "boosted-campaign:camp_1:2026-07-15",
+    );
+  });
+
+  it("⛔ does NOT name the PRICE", () => {
+    // The activation top-up's key deliberately DOES name its target allotment,
+    // so a re-run at a higher one tops up again. A boost is one flat price per
+    // period, so putting 50 in the key would mean a future price change
+    // re-charged every already-paid campaign in the current period at the new
+    // number.
+    expect(boostedCampaignChargeKey("camp_1", "2026-07-15")).not.toContain(
+      String(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH),
+    );
+  });
+
+  it("is stable — two calls in the same period produce the SAME key", () => {
+    // The entire idempotency guarantee is that this is a pure function of
+    // (campaign, period). A key with a timestamp or a random component in it
+    // would make every tick a fresh charge.
+    expect(boostedCampaignChargeKey("c", "2026-07-15")).toBe(
+      boostedCampaignChargeKey("c", "2026-07-15"),
+    );
+    expect(boostedCampaignChargeKey("c", "2026-07-15")).not.toBe(
+      boostedCampaignChargeKey("c", "2026-08-15"),
+    );
+    expect(boostedCampaignChargeKey("c1", "2026-07-15")).not.toBe(
+      boostedCampaignChargeKey("c2", "2026-07-15"),
+    );
+  });
+
+  it("⛔ is the ONLY producer of boosted-campaign charge keys in the tree", () => {
+    // Derived from the tree, not from a list: a hand-written
+    // `boosted-campaign:${id}:${cycle}` at a second call site is exactly how the
+    // two entrypoints come to disagree about the key and charge twice for one
+    // period. Comments are stripped first — this key is discussed in prose in
+    // three files, and prose has outranked real code in this repo before.
+    const skip = new Set(["boosted-campaigns.ts"]);
+    const offenders = boostedSourceFiles()
+      .filter(([name]) => !skip.has(name))
+      .filter(([, src]) => /["'`]boosted-campaign:\$\{/.test(src))
+      .map(([name]) => name);
+    expect(offenders).toEqual([]);
+  });
+
+  it("every charge is booked under one refType, so a past charge can be refunded", () => {
+    // refType + refId is the identity a REFUND is bounded over
+    // (lib/credits/refund.ts). A charge written under a typo'd refType is a
+    // charge nobody can ever refund.
+    expect(BOOSTED_CAMPAIGN_REF_TYPE).toBe("BOOSTED_CAMPAIGN");
+  });
+});
+
+describe("⛳ FIRST COME, FIRST FREE — which boosted campaign is the free one", () => {
+  const at = (iso: string) => new Date(iso);
+
+  it("orders by boostedAt, then id — and NOT by createdAt", () => {
+    // Under createdAt, boosting a campaign made last year jumps the queue and
+    // evicts whichever campaign held the free slot — so a creator adding a
+    // boost silently starts paying for a DIFFERENT campaign that was free a
+    // moment earlier, and the quote they just confirmed described the wrong one.
+    expect(BOOSTED_CAMPAIGN_ORDER_BY).toEqual([{ boostedAt: "asc" }, { id: "asc" }]);
+    expect(Object.isFrozen(BOOSTED_CAMPAIGN_ORDER_BY)).toBe(true);
+  });
+
+  it("PRO's one inclusion goes to the campaign boosted EARLIEST", () => {
+    const roster = splitBoostedCampaignRoster("PRO", [
+      { id: "b", boostedAt: at("2026-03-01") },
+      { id: "a", boostedAt: at("2026-01-01") },
+      { id: "c", boostedAt: at("2026-02-01") },
+    ]);
+    expect(roster.included.map((c) => c.id)).toEqual(["a"]);
+    expect(roster.chargeable.map((c) => c.id)).toEqual(["c", "b"]);
+    expect(roster.periodCredits).toBe(2 * BOOSTED_CAMPAIGN_CREDITS_PER_MONTH);
+  });
+
+  it("sorts in JS as well as taking a pre-sorted list", () => {
+    // A caller that forgot the `orderBy` would otherwise charge whichever rows
+    // Postgres happened to return first — a different customer's bill on every
+    // run, with nothing to notice it by.
+    const unsorted = splitBoostedCampaignRoster("PRO", [
+      { id: "z", boostedAt: at("2026-05-01") },
+      { id: "a", boostedAt: at("2026-01-01") },
+    ]);
+    expect(unsorted.included.map((c) => c.id)).toEqual(["a"]);
+  });
+
+  it("⛔ a NULL boostedAt sorts LAST, never first", () => {
+    // "We do not know when this was boosted" must land in the PAID tier: the
+    // fail-safe direction for an unknown is to charge, because guessing it was
+    // first would evict a campaign whose timestamp we DO have.
+    const roster = splitBoostedCampaignRoster("PRO", [
+      { id: "unknown", boostedAt: null },
+      { id: "known", boostedAt: at("2026-04-01") },
+    ]);
+    expect(roster.included.map((c) => c.id)).toEqual(["known"]);
+    expect(roster.chargeable.map((c) => c.id)).toEqual(["unknown"]);
+  });
+
+  it("ties break on id, so the split is TOTAL and never depends on row order", () => {
+    const same = at("2026-01-01");
+    const roster = splitBoostedCampaignRoster("PRO", [
+      { id: "b", boostedAt: same },
+      { id: "a", boostedAt: same },
+    ]);
+    expect(roster.included.map((c) => c.id)).toEqual(["a"]);
+  });
+
+  it("⛔ an INELIGIBLE plan has NO free slots — every boost it holds is chargeable", () => {
+    const roster = splitBoostedCampaignRoster("LITE", [
+      { id: "a", boostedAt: at("2026-01-01") },
+    ]);
+    expect(roster.entitledCount).toBe(0);
+    expect(roster.included).toEqual([]);
+    expect(roster.chargeable.map((c) => c.id)).toEqual(["a"]);
+  });
+
+  it("MAX's three inclusions are handed out in the same order", () => {
+    const roster = splitBoostedCampaignRoster(
+      "MAX",
+      ["e", "d", "c", "b", "a"].map((id, i) => ({
+        id,
+        boostedAt: at(`2026-0${5 - i}-01`),
+      })),
+    );
+    expect(roster.included.map((c) => c.id)).toEqual(["a", "b", "c"]);
+    expect(roster.chargeable.map((c) => c.id)).toEqual(["d", "e"]);
+  });
+});
+
+describe("⛳ THE QUOTE — what ONE MORE costs, before the creator confirms", () => {
+  it("is FREE while the inclusion has room", () => {
+    expect(quoteCampaignBoost("PRO", 0)).toMatchObject({
+      eligible: true,
+      withinInclusion: true,
+      remainingIncluded: 1,
+      chargeCredits: 0,
+    });
+  });
+
+  it("⛔ says the price AND that it RECURS — the fact most likely to be missed", () => {
+    const q = quoteCampaignBoost("PRO", 1);
+    expect(q.chargeCredits).toBe(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH);
+    // Same number, stated twice ON PURPOSE: the UI needs to say "50 now AND 50
+    // every month after". A `recurringCredits` of 0 here would let the copy
+    // quietly become a one-off.
+    expect(q.recurringCredits).toBe(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH);
+    expect(q.withinInclusion).toBe(false);
+  });
+
+  it("⛔ an INELIGIBLE plan is quoted NOTHING, not a price it could pay", () => {
+    // LITE holds no credits and has no premium rail. Quoting it 50 would render
+    // a buyable-looking control that can only ever refuse.
+    const q = quoteCampaignBoost("LITE", 0);
+    expect(q).toMatchObject({ eligible: false, chargeCredits: 0, entitledCount: 0 });
+  });
+
+  it("agrees with the roster split at every boundary", () => {
+    // Two pieces of arithmetic for one rule is how the number a creator is
+    // QUOTED and the number the driver DEBITS come to differ. Cross-checked
+    // rather than trusted.
+    for (const plan of ["PRO", "MAX"] as const) {
+      for (let existing = 0; existing <= 5; existing += 1) {
+        const rows = Array.from({ length: existing + 1 }, (_, i) => ({
+          id: `c${i}`,
+          boostedAt: new Date(2026, 0, i + 1),
+        }));
+        const roster = splitBoostedCampaignRoster(plan, rows);
+        const newest = rows[rows.length - 1];
+        const quote = quoteCampaignBoost(plan, existing);
+        const rosterSaysCharged = roster.chargeable.some((c) => c.id === newest.id);
+        expect(quote.chargeCredits > 0, `${plan}/${existing}`).toBe(rosterSaysCharged);
+      }
+    }
+  });
+});
+
+describe("⛔ UN-BOOSTING REFUNDS NOTHING — a decision, written down as a value", () => {
+  it("the rule is a constant, so it cannot be an omission somebody 'fixes'", () => {
+    // The OWNER's cost is already spent — the partner bills $25 for the MONTH a
+    // campaign existed, not for the days it was on. A pro-rata refund would
+    // return revenue against an unrecoverable cost AND make a
+    // boost-then-immediately-unboost loop a way to run partner campaigns for
+    // nearly free.
+    expect(BOOSTED_CAMPAIGN_REFUND_ON_UNBOOST).toBe(false);
+  });
+
+  it("⛔ nothing in the boosted-campaign unit calls refundCredits", () => {
+    // Derived from the tree, comments stripped. If the owner ever reverses this,
+    // INVERT this test with their words rather than deleting it.
+    const offenders = boostedSourceFiles()
+      .filter(([, src]) => /\brefundCredits\b/.test(src))
+      .map(([name]) => name);
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe("⛳ THE DRIVER IS WIRED — an engine with no caller is not a feature", () => {
+  it("⛔ the recurring charge has a CRON caller", async () => {
+    // This repo has already shipped this exact failure once: `grantCycleCredits`
+    // was a complete, tested engine with ZERO non-test callers, so every metered
+    // creator sat at a 0 balance. Pointing the other way, a charge driver with
+    // no caller means every boosted campaign runs unbilled forever.
+    const { readFileSync } = await import("node:fs");
+    const { fileURLToPath } = await import("node:url");
+    const worker = stripComments(
+      readFileSync(
+        fileURLToPath(new URL("../../../worker/index.ts", import.meta.url)),
+        "utf8",
+      ),
+    );
+    expect(worker).toMatch(/runBoostedCampaignCharges\s*\(/);
+    expect(worker).toMatch(
+      /cron\.schedule\(\s*["'][^"']+["']\s*,[\s\S]{0,4000}?runBoostedCampaignCharges/,
+    );
+  });
+
+  it("⛔ the ONE creator-facing write path is the boost route", async () => {
+    // `Campaign.fulfilment` is a money column: a second writer is a second
+    // place the charge can be forgotten. Derived from the tree over app/ and
+    // lib/, comments stripped.
+    const { readdirSync, statSync, readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { fileURLToPath } = await import("node:url");
+    const root = fileURLToPath(new URL("../../..", import.meta.url));
+
+    const walk = (dir: string, out: string[] = []): string[] => {
+      for (const entry of readdirSync(dir)) {
+        if (entry === "node_modules" || entry === "__tests__") continue;
+        const full = join(dir, entry);
+        if (statSync(full).isDirectory()) walk(full, out);
+        else if (/\.tsx?$/.test(entry) && !/\.test\.tsx?$/.test(entry)) out.push(full);
+      }
+      return out;
+    };
+
+    const ALLOWED = new Set([
+      "lib/plan/boosted-campaign-billing.ts",
+      "lib/plan/boosted-campaigns.ts",
+    ]);
+    const writers: string[] = [];
+    for (const file of [...walk(join(root, "app")), ...walk(join(root, "lib"))]) {
+      const rel = file.slice(root.length).replace(/\\/g, "/");
+      if (ALLOWED.has(rel)) continue;
+      const src = stripComments(readFileSync(file, "utf8"));
+      // A write is `fulfilment:` appearing in a Prisma `data` position. The
+      // cheap, honest approximation: the token followed by a BOOSTED/NORMAL
+      // value anywhere outside the two owning modules.
+      if (/fulfilment\s*:\s*(?:CAMPAIGN_FULFILMENT\.)?["']?(BOOSTED|NORMAL)["']?/.test(src)) {
+        writers.push(rel);
+      }
+    }
+    expect(writers).toEqual([]);
+  });
+});
+
+/**
+ * Every non-test source file in the boosted-campaign unit, as
+ * `[basename, comment-stripped source]`.
+ *
+ * Comments are stripped through the SHARED helper because every dangerous
+ * pattern these guards look for — the raw key template, `refundCredits` — is
+ * DISCUSSED at length in the docblocks of exactly these files. Matching raw
+ * text would fail on prose that explains why the thing is not there.
+ */
+function boostedSourceFiles(): Array<[string, string]> {
+  const root = join(__dirname, "..", "..", "..");
+  const files = [
+    join(root, "lib", "plan", "boosted-campaigns.ts"),
+    join(root, "lib", "plan", "boosted-campaign-billing.ts"),
+    join(root, "app", "api", "campaigns", "[id]", "boost", "route.ts"),
+    join(root, "components", "campaigns", "BoostCampaignPanel.tsx"),
+  ];
+  return files.map((f) => [
+    f.split("/").pop()!,
+    stripComments(readFileSync(f, "utf8")),
+  ]);
+}

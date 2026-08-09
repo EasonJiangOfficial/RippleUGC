@@ -47,15 +47,27 @@
  * NORMAL — see the migration, which adds the column with a default and writes
  * no rows — so the leak closes without touching a single customer.
  *
- * ═══ WHAT THIS MODULE DELIBERATELY DOES **NOT** DO ═════════════════════════
- * IT DOES NOT CHARGE. It knows the PRICE of an extra boosted campaign — 50
- * credits per month, the owner's number, read straight out of the rate table —
- * but nothing debits it, because a RECURRING per-resource charge is a driver
- * this repo does not have (the credit cycle grants; it does not bill). See
- * {@link BOOSTED_CAMPAIGN_CREDITS_PER_MONTH}. Nothing in the tree can set a
- * campaign to BOOSTED either, and that is correct while the charge is missing:
- * a boost that is granted without being billed is the exact cost leak this file
- * exists to close, pointing the other way.
+ * ═══ WHAT THIS MODULE DOES, AND WHAT ITS SIBLING DOES ══════════════════════
+ * ⚠️ 2026-08-09 — THE CHARGE NOW EXISTS. Until this date this header said "IT
+ * DOES NOT CHARGE … nothing in the tree can set a campaign to BOOSTED either",
+ * and that was true and correct at the time: a boost granted without being
+ * billed is the exact cost leak this file exists to close, pointing the other
+ * way. Both halves shipped together:
+ *
+ *   · `lib/plan/boosted-campaign-billing.ts` — the Prisma side. Turning a
+ *     campaign ON (and charging for it), turning it OFF, and the DAILY
+ *     recurring-charge sweep that re-bills every period. That module owns the
+ *     I/O; this one owns the POLICY it reads.
+ *   · `app/api/campaigns/[id]/boost` — the creator's route: a quote before they
+ *     confirm, the boost itself, and un-boosting.
+ *
+ * THIS module still performs no I/O and holds no Prisma runtime. What it gained
+ * is the arithmetic the driver must not re-invent: {@link
+ * boostedCampaignChargeKey} (the idempotency key — read its docblock before
+ * touching anything in the charge path), {@link BOOSTED_CAMPAIGN_ORDER_BY} and
+ * {@link splitBoostedCampaignRoster} (which campaigns are inside the inclusion),
+ * {@link quoteCampaignBoost} (what one more costs) and {@link
+ * BOOSTED_CAMPAIGN_REFUND_ON_UNBOOST} (that un-boosting refunds nothing).
  *
  * PURE: type-only Prisma import, no I/O, no `next/*`, and no Prisma runtime.
  * Safe in the Railway worker and in a client bundle — which matters, because
@@ -117,13 +129,19 @@ export const BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH = 2500;
  * owner most wants sold at zero margin is the trap. At 50 it returns $0.50 per
  * credit — the best rate in the table.
  *
- * ⚠️⚠️ NOTHING CHARGES IT YET, AND NOTHING PRETENDS TO. A boosted campaign is a
- * RECURRING monthly cost, and this repo has no recurring per-resource charge
- * driver — the credit cycle grants, it does not bill. So there is no debit for
- * this action anywhere, `boostedCampaignUsage` REPORTS an overage rather than
- * charging one, and nothing in the tree can set a campaign to BOOSTED in the
- * first place. The price is recorded now so that whoever writes that driver has
- * one number to read instead of a question to re-ask.
+ * ⚠️⚠️ THIS IS NOW CHARGED, AND IT IS THE ONLY RECURRING CHARGE IN THE REPO.
+ * Until 2026-08-09 this paragraph read "NOTHING CHARGES IT YET, AND NOTHING
+ * PRETENDS TO". `lib/plan/boosted-campaign-billing.ts` is the driver that closed
+ * that gap: it debits this number ONCE PER (campaign, billing period), keyed by
+ * {@link boostedCampaignChargeKey} so a second tick in the same period writes
+ * nothing. Two things did NOT change and are worth stating because they are the
+ * usual place this goes wrong:
+ *   · `boostedCampaignUsage` below still REPORTS. It is the admin roll-up's
+ *     arithmetic over the OWNER's cost in cents; it is not the charge, it never
+ *     gates anything, and `overEntitled` is not an error state.
+ *   · the price is still read out of the rate table rather than restated, so
+ *     what a creator is QUOTED before they confirm and what the driver DEBITS a
+ *     month later are one number by construction.
  */
 export const BOOSTED_CAMPAIGN_CREDITS_PER_MONTH = priceCredits("BOOSTED_CAMPAIGN");
 
@@ -230,18 +248,234 @@ export const BOOSTED_CAMPAIGN_WHERE = Object.freeze({
 /**
  * ⚠️ THERE IS DELIBERATELY NO `countBoostedCampaigns(userId)` HELPER HERE.
  *
- * The only live reader is the fleet-wide admin roll-up
- * (app/api/admin/usage/route.ts), which needs a `groupBy`, not N counts — and a
- * per-user helper with no caller is a function that gets written to a slightly
- * different predicate the first time somebody needs one. {@link
- * BOOSTED_CAMPAIGN_WHERE} is the shared piece, and a per-user count is one line
- * on top of it:
+ * The live readers are the fleet-wide admin roll-up
+ * (app/api/admin/usage/route.ts), which needs a `groupBy` rather than N counts,
+ * and the recurring-charge driver (lib/plan/boosted-campaign-billing.ts), which
+ * needs the ROWS (it must know WHICH campaigns are inside the inclusion — see
+ * {@link BOOSTED_CAMPAIGN_ORDER_BY}) rather than a count. A per-user count
+ * helper would serve neither, and a helper with no caller is a function that
+ * gets rewritten to a slightly different predicate the first time somebody
+ * needs one. {@link BOOSTED_CAMPAIGN_WHERE} is the shared piece, and a per-user
+ * count is one line on top of it:
  *
  *   db.campaign.count({ where: { userId, ...BOOSTED_CAMPAIGN_WHERE } })
  *
- * Write that at the call site when the recurring-charge driver needs it, and it
- * is measured over the same population as everything else by construction.
+ * measured over the same population as everything else by construction.
  */
+
+/**
+ * ⛳ FIRST COME, FIRST FREE — the order the inclusion is handed out in.
+ *
+ * A PRO creator includes ONE boosted campaign. If they run three, exactly one is
+ * free and two cost 50 credits each — and SOMETHING has to decide which one is
+ * the free one, every month, deterministically. This is that rule: the campaign
+ * BOOSTED EARLIEST holds the free slot, ties broken by id.
+ *
+ * ⚠️ WHY `boostedAt` AND NOT `createdAt`. They differ, and the difference is the
+ * user's money. Under `createdAt`, boosting a campaign made LAST YEAR would
+ * insert it at the FRONT of the queue and displace a campaign that had held the
+ * free slot for months into the paid tier — so a creator adding a boost would
+ * silently start paying for a campaign that was free yesterday, and the "what
+ * will this cost" preview they were shown a second earlier would already be
+ * wrong. `boostedAt` is monotonic in the only act that matters (turning boosting
+ * ON), so a NEW boost can only ever land at the BACK of the queue and can only
+ * ever charge for ITSELF.
+ *
+ * The consequence is the one people expect: un-boosting an OLD campaign PROMOTES
+ * the next one into the free slot for the following period, and nothing else
+ * moves.
+ */
+export const BOOSTED_CAMPAIGN_ORDER_BY = Object.freeze([
+  Object.freeze({ boostedAt: "asc" } as const),
+  Object.freeze({ id: "asc" } as const),
+] as const);
+
+/**
+ * `CreditLedgerEntry.refType` for every boosted-campaign charge.
+ *
+ * A named constant rather than a string literal at the call site for the same
+ * reason `EDIT_REQUEST_REF_TYPE` is one: `refId` + `refType` are the identity a
+ * REFUND is bounded over (lib/credits/refund.ts), so a charge written under a
+ * typo'd refType is a charge nobody can ever refund.
+ */
+export const BOOSTED_CAMPAIGN_REF_TYPE = "BOOSTED_CAMPAIGN";
+
+/**
+ * ⛳⛳ THE IDEMPOTENCY KEY. ONE CHARGE PER (CAMPAIGN, BILLING PERIOD). EVER.
+ *
+ * This is the single most load-bearing function in the boosted-campaign billing
+ * unit, because the thing it prevents is THEFT: a monthly charge that runs twice
+ * takes 50 credits — $50 — that the customer never agreed to, and credits ROLL
+ * OVER (2026-07-31), so there is no end-of-cycle sweep left to wash it away.
+ *
+ * ═══ THE GUARD IS STRUCTURAL, NOT A CONVENTION ═════════════════════════════
+ * `CreditLedgerEntry.idempotencyKey` is UNIQUE, and `debitCreditsInTx` consults
+ * it BEFORE the kill switch, before the frozen check and before the balance
+ * check (lib/credits/debit.ts) — so a replay of an already-charged key is acked
+ * with `duplicate: true` and writes NOTHING, even if the balance has since gone
+ * to zero. That is the same shape `grantCycleCreditsInTx` gets from
+ * `CreditCycleEvent`'s UNIQUE (account, cycleKey, kind), which is why the KEY
+ * here is built from a `cycleKey` from the same derivation
+ * (lib/credits/billing-cycle.ts) rather than from wall-clock "now".
+ *
+ * ⚠️ IT IS NOT KEYED ON `CreditCycleEvent`, AND IT CANNOT BE. That table's
+ * unique triple is (account, cycleKey, kind) — at most ONE row per account per
+ * period per kind. A creator can hold SEVEN chargeable boosted campaigns in one
+ * period, which is seven separate charges under one account and one cycleKey.
+ * The ledger's per-entry unique key is the only guard in the schema with the
+ * right cardinality.
+ *
+ * ═══ THREE CONSEQUENCES, ALL DELIBERATE ═══════════════════════════════════
+ *   1. A SECOND TICK IN THE SAME PERIOD WRITES NOTHING. The driver runs DAILY
+ *      (like the grant cron, for the same self-healing reason), so ~29 of every
+ *      30 runs re-derive keys that are already charged and ack them.
+ *   2. RE-BOOSTING INSIDE A PERIOD YOU ALREADY PAID FOR IS FREE. Boost → unboost
+ *      → re-boost on the same campaign in one period re-derives the same key and
+ *      charges once. That is the honest reading: the period was bought.
+ *   3. THE KEY DOES NOT NAME THE PRICE. Unlike the activation top-up's key
+ *      (`credit-plan-topup:<account>:<cycle>:<allotment>`, which deliberately
+ *      names its target so a re-run at a HIGHER allotment tops up again), a
+ *      boosted campaign is one flat price per period. Putting 50 in the key
+ *      would mean a future price change re-charged every already-paid campaign
+ *      in the current period at the new number.
+ */
+export function boostedCampaignChargeKey(
+  campaignId: string,
+  cycleKey: string,
+): string {
+  return `boosted-campaign:${campaignId}:${cycleKey}`;
+}
+
+/**
+ * ⚠️ UN-BOOSTING DOES NOT REFUND THE CURRENT PERIOD. WRITTEN DOWN SO IT IS A
+ * DECISION AND NOT AN OMISSION.
+ *
+ * The rule, in full: turning boosting OFF stops every FUTURE charge immediately
+ * and refunds NOTHING for the period already paid for. The campaign is served on
+ * the partner rail until the period ends, exactly as if it had been left on.
+ *
+ * WHY, and the reason is not "refunds are hard": the OWNER'S cost is already
+ * spent. The partner bills $25 for the MONTH the campaign existed, not for the
+ * days it was switched on, so a pro-rata refund would hand back revenue against
+ * a cost that cannot be recovered — and would make a boost-then-immediately-
+ * unboost loop a way to run partner campaigns for nearly free.
+ * `lib/credits/refund.ts` exists and works; this is a policy decision not to
+ * call it, and an operator who wants to make an exception has that capability.
+ */
+export const BOOSTED_CAMPAIGN_REFUND_ON_UNBOOST = false;
+
+/**
+ * One live boosted campaign, as the roster arithmetic needs to see it. A
+ * structural type rather than a Prisma model so the split below is testable
+ * without a database.
+ */
+export interface BoostedCampaignRow {
+  readonly id: string;
+  readonly name?: string | null;
+  /** When boosting was turned ON. Null only for rows written before the column
+   *  existed — sorted LAST, never first, so a null can never steal a free slot
+   *  from a campaign with a real timestamp. */
+  readonly boostedAt?: Date | null;
+}
+
+/** How the inclusion falls across a creator's live boosted campaigns. */
+export interface BoostedCampaignRoster<T extends BoostedCampaignRow> {
+  /** Inside the plan's inclusion — free, this period and every period. */
+  readonly included: readonly T[];
+  /** Beyond the inclusion — 50 credits each, every period, per campaign. */
+  readonly chargeable: readonly T[];
+  readonly entitledCount: number;
+  /** Credits the WHOLE roster costs for one period. */
+  readonly periodCredits: number;
+}
+
+/**
+ * ⛳ SPLIT A CREATOR'S LIVE BOOSTED CAMPAIGNS INTO FREE AND CHARGEABLE.
+ *
+ * PURE, and the single definition of "which ones are free" — the boost route,
+ * the monthly driver and the creator-facing preview all call THIS, so the number
+ * a creator is quoted before they confirm and the number the driver debits a
+ * month later cannot come from two different pieces of arithmetic.
+ *
+ * Sorts by {@link BOOSTED_CAMPAIGN_ORDER_BY}'s rule in JS as well as taking a
+ * pre-sorted list, because a caller that forgot the `orderBy` would otherwise
+ * charge whichever rows Postgres happened to return first — a silently
+ * different customer's bill on every run.
+ */
+export function splitBoostedCampaignRoster<T extends BoostedCampaignRow>(
+  plan: PrismaPlan,
+  campaigns: readonly T[],
+  purchasedAddOns = 0,
+): BoostedCampaignRoster<T> {
+  const entitledCount = boostedCampaignEntitlement(plan, purchasedAddOns);
+  const ordered = [...campaigns].sort((a, b) => {
+    // A null `boostedAt` sorts LAST. It means "we do not know when this was
+    // boosted", and the fail-safe direction for an unknown is the PAID tier:
+    // guessing it was first would evict a campaign whose timestamp we DO have.
+    const at = a.boostedAt ? a.boostedAt.getTime() : Number.POSITIVE_INFINITY;
+    const bt = b.boostedAt ? b.boostedAt.getTime() : Number.POSITIVE_INFINITY;
+    if (at !== bt) return at - bt;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+  const included = ordered.slice(0, entitledCount);
+  const chargeable = ordered.slice(entitledCount);
+  return {
+    included,
+    chargeable,
+    entitledCount,
+    periodCredits: chargeable.length * BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+  };
+}
+
+/**
+ * What turning boosting ON for ONE MORE campaign costs, right now.
+ *
+ * PURE arithmetic over a count that has already been taken — the same split
+ * rule as {@link splitBoostedCampaignRoster}, expressed for the "one more"
+ * question the confirm dialog asks. A NEW boost always lands at the BACK of the
+ * queue (see {@link BOOSTED_CAMPAIGN_ORDER_BY}), so it is free iff the campaigns
+ * ALREADY boosted have not used the inclusion up — which is why this takes the
+ * count EXCLUDING the campaign being boosted.
+ */
+export interface BoostedCampaignQuote {
+  /** May this plan boost at all? False ⇒ every other field is moot. */
+  readonly eligible: boolean;
+  /** Live boosted campaigns NOT counting the one being quoted. */
+  readonly activeCount: number;
+  readonly entitledCount: number;
+  /** Inclusion slots still free. Never negative. */
+  readonly remainingIncluded: number;
+  /** Does THIS boost fall inside the inclusion? */
+  readonly withinInclusion: boolean;
+  /** Credits this boost costs NOW. 0 inside the inclusion, else 50. */
+  readonly chargeCredits: number;
+  /** Credits it will cost EVERY period after this one, if left on. Same number
+   *  — a boost is a recurring charge, and the quote says so out loud. */
+  readonly recurringCredits: number;
+}
+
+export function quoteCampaignBoost(
+  plan: PrismaPlan,
+  activeCountExcludingThis: number,
+  purchasedAddOns = 0,
+): BoostedCampaignQuote {
+  const eligible = isExternalHandoffPlan(plan);
+  const entitledCount = boostedCampaignEntitlement(plan, purchasedAddOns);
+  const remainingIncluded = Math.max(0, entitledCount - activeCountExcludingThis);
+  const withinInclusion = eligible && remainingIncluded > 0;
+  const chargeCredits = !eligible || withinInclusion
+    ? 0
+    : BOOSTED_CAMPAIGN_CREDITS_PER_MONTH;
+  return {
+    eligible,
+    activeCount: activeCountExcludingThis,
+    entitledCount,
+    remainingIncluded,
+    withinInclusion,
+    chargeCredits,
+    recurringCredits: chargeCredits,
+  };
+}
 
 /** What a creator's boosted footprint costs, and how much of it they are entitled to. */
 export interface BoostedCampaignUsage {

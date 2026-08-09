@@ -22,13 +22,30 @@ import path from "node:path";
 const WORKER_INDEX = path.resolve(__dirname, "..", "index.ts");
 const SRC = fs.readFileSync(WORKER_INDEX, "utf8");
 
-/** The registration block, from its `cron.schedule` to the end of the tick. */
+/**
+ * The registration block: EXACTLY one cron registration, from the start of the
+ * line that opens it to the start of the next `cron.schedule(` in the file.
+ *
+ * ⚠️ REPLACED (not deleted) 2026-08-09, and the old version was WEAKER THAN IT
+ * LOOKED. It started at the `cron.schedule(` token — which cuts off the
+ * `if (roles.has("housekeeping")) ` prefix sitting on the same line — and ran a
+ * FIXED 2500 characters, which spilled into whatever cron happened to be
+ * registered next. So the "is gated on the `housekeeping` role" assertion below
+ * was passing on the FOLLOWING cron's role gate, not on this one's: delete this
+ * cron's gate and the test stayed green. Adding a new cron between them is what
+ * exposed it.
+ *
+ * Both ends are fixed. The start is the LINE start, so the inline role guard is
+ * inside the block; the end is the next registration, so a block can never
+ * borrow its neighbour's properties again.
+ */
 function cronBlock(lockName: string): string {
   const at = SRC.indexOf(`safeWithCronLock("${lockName}"`);
   if (at === -1) return "";
-  // Back up to the `cron.schedule(` that owns it, forward a generous span.
-  const start = SRC.lastIndexOf("cron.schedule(", at);
-  return SRC.slice(start === -1 ? at : start, at + 2500);
+  const schedule = SRC.lastIndexOf("cron.schedule(", at);
+  const start = schedule === -1 ? at : SRC.lastIndexOf("\n", schedule) + 1;
+  const next = SRC.indexOf("cron.schedule(", at);
+  return SRC.slice(start, next === -1 ? at + 2500 : next);
 }
 
 describe("THE CREDIT CYCLE CRON IS REGISTERED — the engine has a caller", () => {
@@ -74,6 +91,69 @@ describe("THE CREDIT CYCLE CRON IS REGISTERED — the engine has a caller", () =
 
   it("logs a digest line even on a clean run (proof-of-run)", () => {
     expect(block).toMatch(/credit-cycle-rollover: \$\{s\.scanned\} scanned/);
+  });
+});
+
+describe("THE BOOSTED-CAMPAIGN CHARGE CRON IS REGISTERED — the CHARGE has a caller", () => {
+  const block = cronBlock("boosted-campaign-charges");
+
+  it("exists at all", () => {
+    // ⚠️ THE SENTINEL, POINTING THE OTHER WAY FROM THE ONE ABOVE. The grant
+    // engine shipped with zero callers and every metered creator sat at 0
+    // credits. A CHARGE driver with zero callers is the mirror failure: every
+    // boosted campaign runs at $25/month of partner cost, forever, unbilled —
+    // which is precisely the leak `Campaign.fulfilment` was added to close.
+    // Delete the registration and every unit test in lib/plan still passes;
+    // this is what fails.
+    expect(block, "no `boosted-campaign-charges` cron in worker/index.ts").not.toBe("");
+    expect(SRC).toContain("runBoostedCampaignCharges");
+    expect(SRC).toContain('from "@/lib/plan/boosted-campaign-billing"');
+  });
+
+  it("runs DAILY, and AFTER the 03:00 grant", () => {
+    // Daily for the same reason the grant is: the key is the creator's BILLING
+    // PERIOD, so a non-anniversary day re-derives an already-charged key and
+    // writes nothing, and a missed tick self-heals instead of skipping a month
+    // — which for a CHARGE would be a month of partner cost nobody paid for.
+    //
+    // The 03:20 slot is belt only. The braces are the GRANT-FIRST INVARIANT in
+    // the driver (a creator whose period grant has not landed is DEFERRED), so
+    // the ORDER of the two crons is deliberately not load-bearing.
+    expect(block).toMatch(/cron\.schedule\(\s*"20 3 \* \* \*"/);
+  });
+
+  it("is gated on the `housekeeping` role", () => {
+    // Without the gate every Railway replica bills the same campaigns
+    // concurrently. The ledger's unique idempotencyKey means they cannot
+    // double-charge, but they would fight for the same rows every night.
+    expect(block).toMatch(/roles\.has\("housekeeping"\)/);
+  });
+
+  it("holds a cron lock", () => {
+    expect(block).toMatch(/safeWithCronLock\(\s*"boosted-campaign-charges",\s*30 \* 60 \* 1000/);
+  });
+
+  it("⛔ ALERTS on a suspension — a creator's boost stopping is not a silent event", () => {
+    // Every suspension is $25/month of partner cost switched off AND a creator
+    // told their campaign left the partner rail. A `failed` creator may be
+    // running a boosted campaign UNBILLED until the next tick. Both must reach
+    // an operator, and the driver deliberately swallows per-creator errors, so
+    // this alert is the only signal.
+    expect(block).toMatch(/s\.suspended > 0/);
+    expect(block).toMatch(/s\.failed > 0/);
+    expect(block).toMatch(/recordAlert/);
+    expect(block).toMatch(/severity: "ERROR"/);
+  });
+
+  it("⛔ an UNDEPLOYED migration is logged, NOT alerted", () => {
+    // `Campaign.fulfilment` / `Campaign.boostedAt` are written-and-unapplied
+    // migrations. Alerting on that would page every night until the deploy, and
+    // an alert nobody can act on is an alert everybody learns to ignore.
+    expect(block).toMatch(/!s\.available/);
+  });
+
+  it("logs a digest line even on a clean run (proof-of-run)", () => {
+    expect(block).toMatch(/boosted-campaign-charges: \$\{s\.scanned\} creators scanned/);
   });
 });
 

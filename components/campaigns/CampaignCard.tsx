@@ -64,6 +64,18 @@ export interface Campaign {
     orgType?: "BRAND" | "COMMUNITY" | null;
   } | null;
   isSponsored?: boolean;
+  /**
+   * How this campaign is fulfilled. "BOOSTED" = the partner warms the accounts
+   * up and posts by hand — $25/month of real cost to Ripple, and 50 credits a
+   * month to the creator beyond the 1 Pro includes / 3 Max includes
+   * (lib/plan/boosted-campaigns.ts).
+   *
+   * ⚠️ OPTIONAL, AND IT MUST STAY OPTIONAL. `Campaign.fulfilment` is a WRITTEN,
+   * UNAPPLIED migration, so on a database where it is not deployed the list
+   * payload carries no such key — the card then shows no tag, which is exactly
+   * right, rather than crashing or claiming "Normal".
+   */
+  fulfilment?: "NORMAL" | "BOOSTED" | null;
   connectedAccounts: ConnectedAccount[];
   _count: {
     scheduledPosts: number;
@@ -167,6 +179,21 @@ export function CampaignCard({
               {campaign.isSponsored && (
                 <span className="shrink-0 rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro uppercase text-[var(--link)]">
                   Sponsored
+                </span>
+              )}
+              {/* Which campaigns are boosted, answerable at a glance — the
+                  creator is paying 50 credits a month for each one beyond
+                  their inclusion, and until this tag the only way to find out
+                  was to open every campaign in turn. The spec's tag treatment
+                  (1px current-colour border, micro mono caps), in the SUCCESS
+                  hue rather than the link hue so it reads as a state the
+                  campaign is IN and not as a second sponsorship label. */}
+              {campaign.fulfilment === "BOOSTED" && (
+                <span
+                  data-testid="campaign-card-boosted"
+                  className="shrink-0 rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro uppercase text-[var(--color-success)]"
+                >
+                  Boosted
                 </span>
               )}
             </div>
