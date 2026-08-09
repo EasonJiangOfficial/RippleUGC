@@ -41,6 +41,7 @@ import { ViewProfileButton } from "@/components/marketplace/ViewProfileButton";
 import { useToast } from "@/lib/toast-context";
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import { ProgressLogTimeline } from "@/components/org/ProgressLogTimeline";
+import { CreatorRemindersCard } from "@/components/org/CreatorRemindersCard";
 
 interface CreatorDetail {
   id: string;
@@ -439,6 +440,12 @@ export default function BrandCreatorDetailPage({
       {/* Daily progress log — the creator's own dated check-ins, plus any
           leader notes added alongside them. */}
       <ProgressLogTimeline orgKind="brand" creatorId={creatorId} readOnly={readOnly} />
+
+      {/* Manager-private reminders about this creator, on a date of the
+          manager's choosing — they surface on the dashboard on the day. The
+          SAME card the community twin mounts. Nothing here is ever shown or
+          sent to the creator. */}
+      <CreatorRemindersCard orgKind="brand" creatorId={creatorId} readOnly={readOnly} />
 
       {/* ── BRAND-EXCLUSIVE cards ────────────────────────────────────────────
           Money (payout info, payment customise) and the matching library stay

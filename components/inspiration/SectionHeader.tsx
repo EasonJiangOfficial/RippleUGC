@@ -39,8 +39,19 @@ function resolveAccent(accent: SectionAccent): "blue" | "red" {
 }
 
 interface SectionHeaderProps {
-  /** Short uppercase eyebrow label, e.g. "Live feed". */
-  eyebrow: string;
+  /**
+   * Short uppercase eyebrow label, e.g. "Ultra managed".
+   *
+   * OPTIONAL, and omitted by every section on the /inspiration page itself
+   * (owner, 2026-08: "make the inspiration section more simple, remove the
+   * subtext and mini text above the title", repeated for Trending now,
+   * Tracked competitors, Popular creators and Trending formats). The prop
+   * survives because <AllCreatorsSection> still passes one — that hub is an
+   * ADMIN surface rendered from AdminInspirationTab and deliberately kept off
+   * /inspiration (see creators-hub-consolidation.test.ts), so the owner's
+   * screenshots never covered it and its label was not his to lose.
+   */
+  eyebrow?: string;
   /** Section title. Wrap one word in <em> for the display-font emphasis. */
   title: React.ReactNode;
   /** One-line supporting copy. */
@@ -53,8 +64,9 @@ interface SectionHeaderProps {
 
 /**
  * Unified section header for the Inspiration page. Gives every section a
- * distinct identity via an accent-colored eyebrow + tinted icon chip while
- * keeping the title/description rhythm consistent.
+ * distinct identity via a tinted icon chip (plus, where one is supplied, an
+ * accent-colored eyebrow) while keeping the title/description rhythm
+ * consistent. With no `eyebrow` the title is the first line of the block.
  */
 export function SectionHeader({
   eyebrow,
@@ -77,15 +89,17 @@ export function SectionHeader({
           <Icon className={cn("h-5 w-5", a.icon)} aria-hidden />
         </span>
         <div className="min-w-0 space-y-1">
-          <p
-            className={cn(
-              "flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em]",
-              a.text,
-            )}
-          >
-            <span className={cn("h-1.5 w-1.5 rounded-full", a.dot)} aria-hidden />
-            {eyebrow}
-          </p>
+          {eyebrow && (
+            <p
+              className={cn(
+                "flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em]",
+                a.text,
+              )}
+            >
+              <span className={cn("h-1.5 w-1.5 rounded-full", a.dot)} aria-hidden />
+              {eyebrow}
+            </p>
+          )}
           <h2 className="text-xl font-semibold leading-tight text-themed [&_em]:font-display [&_em]:italic [&_em]:font-normal [&_em]:text-[1.08em]">
             {title}
           </h2>

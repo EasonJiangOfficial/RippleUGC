@@ -65,6 +65,7 @@ import {
   type OverviewPeriod,
 } from "@/lib/brand/overview-period";
 import { AlertNotificationStrip } from "@/components/alerts/AlertNotificationStrip";
+import { CreatorRemindersDueCard } from "@/components/org/CreatorRemindersDueCard";
 import { CommunityRoadmapOverview } from "@/components/community/CommunityRoadmapOverview";
 import { EditorProductivitySection } from "@/components/community/EditorProductivitySection";
 import { BrandOverviewSection } from "@/app/brand/dashboard/BrandOverviewSection";
@@ -381,6 +382,12 @@ export default function CommunityDashboardPage() {
           failures are silent (alerts are secondary to the dashboard).
           MONEY-FREE: community alert rows carry no pay data. */}
       <AlertNotificationStrip variant="community" />
+
+      {/* Per-creator reminders this team set that have come due today (or
+          earlier). The SAME card the brand dashboard mounts — a manager's
+          private to-do about a student is not a side-specific feature. Renders
+          NOTHING unless somebody here scheduled something. */}
+      <CreatorRemindersDueCard variant="community" />
 
       {/* OVERVIEW band — the brand dashboard's range-filterable hero tiles
           (shared component), community variant: Members · Videos · Views ·

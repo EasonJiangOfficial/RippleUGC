@@ -4,7 +4,7 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { Compass, Lock } from "lucide-react";
+import { Lock } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { CampaignInspirationPanel } from "./CampaignInspirationPanel";
 import { PopularCreatorsSection } from "./PopularCreatorsSection";
@@ -139,12 +139,11 @@ export function InspirationCreatorsPage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-10 px-4 py-8 sm:px-6">
-      {/* Page header */}
-      <header className="space-y-2">
-        <p className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-themed-dim">
-          <Compass className="h-4 w-4 text-[var(--color-primary)]" />
-          Research desk
-        </p>
+      {/* Page header — owner, 2026-08: "make the inspiration section more
+          simple, remove the subtext and mini text above the title". Both the
+          "Research desk" eyebrow (with its compass) and the paragraph under
+          the title are gone; the title alone carries the page. */}
+      <header>
         <h1 className="text-2xl font-bold text-themed sm:text-3xl">
           Find your next{" "}
           <span className="font-display text-[1.1em] font-normal italic text-[var(--color-primary)]">
@@ -152,10 +151,6 @@ export function InspirationCreatorsPage() {
           </span>{" "}
           idea
         </h1>
-        <p className="max-w-2xl text-sm leading-relaxed text-themed-muted">
-          Ask the research agent, watch what is trending right now, track
-          competitors, and study the creators and formats winning in your niche.
-        </p>
       </header>
 
       {plan.isPro ? (

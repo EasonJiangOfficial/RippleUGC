@@ -130,8 +130,10 @@ export function TrendingNowSection({
       className="space-y-5"
       aria-labelledby="trending-now-heading"
     >
+      {/* Owner, 2026-08 ("remove live feed and video counter"): no eyebrow and
+          no "N videos" pill. The description line stays — he asked about the
+          mini text above the title, not the supporting copy under it. */}
       <SectionHeader
-        eyebrow="Live feed"
         icon={Flame}
         accent="orange"
         title={
@@ -140,13 +142,6 @@ export function TrendingNowSection({
           </>
         }
         description="The fastest-moving videos from popular creators, ranked by views per hour and weighted for recency."
-        meta={
-          !loading && !error && items.length > 0 ? (
-            <span className="hidden rounded-full surface-secondary px-3 py-1 text-xs font-medium text-themed-muted sm:inline">
-              {items.length} videos
-            </span>
-          ) : undefined
-        }
       />
 
       <div

@@ -60,6 +60,11 @@ export function rankBadgeClass(rank: number): string {
  * The V2.1 data voice: a square hairline plate with a mono, tabular numeral —
  * an identifier, not a grey bubble (the rationale the member view documented
  * for its own sub-podium ranks, now applied to every rank on both sides).
+ *
+ * `app/community-view/[communityId]/__tests__/leaderboard-parity.test.tsx`
+ * asserts the two call sites render a BYTE-IDENTICAL chip for the same rank —
+ * in the DOM, not in the source — and ratchets the remaining forks (the
+ * campaign/onboarding boards, deliberately untouched) so a new one is caught.
  */
 export function RankBadge({ rank }: { rank: number }) {
   const medal = rank <= 3 ? MEDALS[rank - 1] : undefined;

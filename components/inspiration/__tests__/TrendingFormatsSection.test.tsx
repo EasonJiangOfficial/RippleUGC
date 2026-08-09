@@ -523,3 +523,27 @@ describe("TrendingFormatsSection · Week/Month measure format trendiness, not cl
     expect(screen.getByText("No formats trending this week")).toBeInTheDocument();
   });
 });
+
+/**
+ * Owner pass, 2026-08 (verbatim, over the Trending formats screenshot):
+ * "remove mini text" — which on that screenshot is the "PLAYBOOK" eyebrow.
+ * The word still appears legitimately in two EMPTY-STATE strings ("No format
+ * playbook for X yet", "proven playbooks land here"), so this asserts the
+ * eyebrow's exact standalone text rather than the substring.
+ */
+describe("TrendingFormatsSection · simplified header (owner: remove mini text)", () => {
+  it("renders no 'Playbook' eyebrow", async () => {
+    vi.stubGlobal("fetch", mockFetch([makeFormat("a")]));
+    render(<TrendingFormatsSection {...defaultProps} />);
+    await screen.findByText("Format a");
+    expect(screen.queryByText("Playbook")).toBeNull();
+  });
+
+  it("still renders the title and the supporting line he did NOT ask to remove", async () => {
+    vi.stubGlobal("fetch", mockFetch([makeFormat("a")]));
+    const { container } = render(<TrendingFormatsSection {...defaultProps} />);
+    await screen.findByText("Format a");
+    expect(container.textContent).toContain("Trending");
+    expect(container.textContent).toContain("Content formats and hooks that are working right now");
+  });
+});

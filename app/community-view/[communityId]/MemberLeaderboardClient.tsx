@@ -7,18 +7,27 @@
  * money-free dashboard (hero KPIs · trends · platform mix), and the community
  * LEADERBOARD.
  *
+ * ONE LOOK ACROSS BOTH SIDES (owner, 2026-08-08, on a screenshot: "why does
+ * the student view of the community dashboard leaderboard thing look different
+ * than the team member view"). It looked different because it WAS different.
+ * The rank marker is now the SHARED `components/leaderboard/shared` RankBadge —
+ * this file used to fork it into emoji medals — and platform names go through
+ * the SHARED community label map rather than being printed as the raw Prisma
+ * enum ("INSTAGRAM · TIKTOK · YOUTUBE" on a customer's screen).
+ *
  * PEER VISIBILITY — TWO OWNER INSTRUCTIONS, both 2026-08-08. The full reasoning
  * is on `MemberLeaderboardEntry` in lib/community/member-view/types.ts.
  *
  *  (1) "on student view can you remove them being able to see the other members
  *      analytics?" — the expandable peer rows (video grid + avg views, cadence,
  *      engagement, followers, platforms) went away, withheld at the SERVER.
- *  (2) "there shouldnt just be a member list it should be the leaderboard",
- *      because a creator on a brand campaign ALREADY sees a full peer board
- *      (components/campaigns/CampaignCreatorLeaderboard.tsx). So the ranking and
- *      its two headline metrics came back.
+ *  (2) "on the brand and communtiy side creator view into the community or
+ *      brand there shouldnt just be a member list it should be the
+ *      leaderboard", because a creator on a brand campaign ALREADY sees a full
+ *      peer board (components/campaigns/CampaignCreatorLeaderboard.tsx). So the
+ *      ranking and its two headline metrics came back.
  *
- * The line that held through both is MONEY: no earnings for any peer, ever, and
+ * The line that held through BOTH is MONEY: no earnings for any peer, ever, and
  * the payload has no field to carry them. Performance is shared; money is not.
  * What is still withheld from peers — cadence, followers, platforms, avg views,
  * engagement and the per-peer video drill-down — is withheld at the SERVER, not
@@ -28,7 +37,11 @@
  *
  * The board renders through the SHARED `RankedCreatorRows`, the same component
  * the leader dashboards use, so this view and the team view cannot diverge
- * again. Data is fetched from the member-guarded
+ * again. That is the fork the parity guard existed to close, closed at the
+ * component level rather than just the rank chip.
+ *
+ * NO money anywhere — the API never sends earnings and this view never renders
+ * any. Data is fetched from the member-guarded
  * `GET /api/community/[communityId]/members-view` (no @/lib/community barrel
  * import — client uses API calls only). See docs/plans/community-feature.md.
  */
@@ -188,10 +201,12 @@ function VideoCard({ video }: { video: MemberVideo }) {
  * The viewer's OWN stats — the one member row that still carries metrics.
  *
  * PEER-ANALYTICS PRIVACY (owner, 2026-08-08): this replaced the expandable
- * PEER leaderboard rows. Peers now arrive as identity-only roster entries
- * (`MemberRosterEntry`) with no metric fields at all, so there is nothing about
- * another member to expand into. This card is fed by `viewerStats`, which the
- * server fills from the viewer's own row only.
+ * PEER leaderboard rows. Peers arrive as the narrow `MemberLeaderboardEntry`
+ * (rank · identity · totalViews · videoCount), so there is nothing about
+ * another member to expand into — cadence, followers, platforms, avg views,
+ * engagement and their videos are all withheld at the SERVER. This card is fed
+ * by `viewerStats`, which the server fills from the viewer's OWN row only, and
+ * it is the only place those deeper numbers ever render.
  */
 function ViewerStatsCard({ row }: { row: MemberLeaderboardRow }) {
   // De-duped because two raw values can share one label (and a payload may
@@ -581,8 +596,9 @@ export function MemberLeaderboardClient({
       )}
 
       {/* LEADERBOARD — views-ranked, the viewer's own row highlighted.
-          Owner, 2026-08-08: "there shouldnt just be a member list it should be
-          the leaderboard", after pointing out that a creator on a brand
+          Owner, 2026-08-08: "on the brand and communtiy side creator view into
+          the community or brand there shouldnt just be a member list it should
+          be the leaderboard", after pointing out that a creator on a brand
           campaign already sees exactly such a board. It renders through the
           SHARED `RankedCreatorRows` — the same component the leader dashboards
           use — so the creator-facing board and the team board cannot drift

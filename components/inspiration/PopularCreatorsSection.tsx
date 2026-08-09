@@ -128,8 +128,9 @@ export function PopularCreatorsSection({
 
   return (
     <section className="space-y-5" aria-labelledby="popular-creators-heading">
+      {/* Owner, 2026-08 ("same with this remove the mini text and the counter
+          of creators"): no eyebrow and no "N creators" pill. Description kept. */}
       <SectionHeader
-        eyebrow="Curated picks"
         icon={Star}
         accent="amber"
         title={
@@ -138,13 +139,6 @@ export function PopularCreatorsSection({
           </>
         }
         description="Hand-picked accounts worth studying: their best videos, grouped by niche."
-        meta={
-          !loading && !error && creators.length > 0 ? (
-            <span className="hidden rounded-full surface-secondary px-3 py-1 text-xs font-medium text-themed-muted sm:inline">
-              {creators.length} creators
-            </span>
-          ) : undefined
-        }
       />
 
       {loading ? (

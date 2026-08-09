@@ -13,6 +13,7 @@ import { prisma } from "@/lib/prisma";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import {
   toEntryPayload,
+  CREATOR_VISIBLE_ENTRY_SCOPE,
   type ProgressLogEntryPayload,
 } from "@/lib/org/progress-log";
 
@@ -46,7 +47,19 @@ export async function getProgressLogEntriesForMember(
   );
 
   const rows = await prisma.progressLogEntry.findMany({
-    where: { creatorId: memberId, brandId: { in: brandIds } },
+    where: {
+      creatorId: memberId,
+      brandId: { in: brandIds },
+      // ═══ THE LINE THAT KEEPS PRIVATE NOTES PRIVATE ═══════════════════════
+      // This is the ONLY read that puts progress-log entries in front of the
+      // creator they are about, so it is the single place a manager's private
+      // note could leak to the student it is about. It is an allow-list
+      // ("SHARED, and only SHARED"), not `NOT: { visibility: PRIVATE }`, so a
+      // future third visibility is hidden here by default rather than exposed
+      // on the day it is introduced. Removing this spread is caught by
+      // lib/org/__tests__/progress-log-visibility.structure.test.ts.
+      ...CREATOR_VISIBLE_ENTRY_SCOPE,
+    },
     orderBy: [{ entryDate: "desc" }, { createdAt: "desc" }],
   });
 
@@ -187,7 +200,18 @@ export type MemberWriteResult =
  *  is enforced by construction: a member can never touch a leader's note or
  *  another member's entry (the row simply won't match). */
 function ownWhere(entryId: string, memberId: string) {
-  return { id: entryId, authorUserId: memberId, authorRole: "MEMBER" as const };
+  return {
+    id: entryId,
+    authorUserId: memberId,
+    authorRole: "MEMBER" as const,
+    // Redundant TODAY and deliberately kept: a MEMBER entry can never be
+    // PRIVATE (assertVisibilityForAuthorRole refuses it), so this narrows
+    // nothing. It is here so that EVERY creator-facing predicate in this file
+    // carries the scope uniformly — which is what lets the structure test
+    // assert "every creator-facing query, no exceptions" instead of maintaining
+    // a list of blessed omissions that the next reader has to trust.
+    ...CREATOR_VISIBLE_ENTRY_SCOPE,
+  };
 }
 
 /**

@@ -37,6 +37,7 @@ function entryRow(over: Record<string, unknown> = {}) {
     authorUserId: "member-1",
     entryDate: new Date("2026-07-22T00:00:00.000Z"),
     body: "Posted a reel today",
+    visibility: "SHARED",
     createdAt: new Date("2026-07-22T09:00:00.000Z"),
     updatedAt: new Date("2026-07-22T09:00:00.000Z"),
     ...over,
@@ -75,6 +76,12 @@ describe("getProgressLogEntriesForMember", () => {
     expect(call.where).toEqual({
       creatorId: "member-1",
       brandId: { in: ["community-A", "community-B"] },
+      // *** THE PRIVACY LINE ***. This is the ONLY read that puts progress-log
+      // entries in front of the creator they are about, so the visibility scope
+      // must be part of the WHERE — asserted here as an exact object so that
+      // DELETING the scope fails this test rather than merely returning more
+      // rows a mocked Prisma would happily hand back anyway.
+      visibility: "SHARED",
     });
   });
 
@@ -213,6 +220,10 @@ describe("updateMemberProgressLogEntry", () => {
       id: "e1",
       authorUserId: "member-1",
       authorRole: "MEMBER",
+      // Redundant with authorRole=MEMBER (a member entry can never be PRIVATE),
+      // and carried anyway so EVERY creator-facing predicate in that module
+      // looks identical — no blessed exceptions for a reader to have to trust.
+      visibility: "SHARED",
     });
   });
 
@@ -234,7 +245,12 @@ describe("updateMemberProgressLogEntry", () => {
     const r = await updateMemberProgressLogEntry("e1", "member-1", "edited body", NOW);
     expect(r.error).toBeNull();
     expect(mockPrisma.progressLogEntry.updateMany).toHaveBeenCalledWith({
-      where: { id: "e1", authorUserId: "member-1", authorRole: "MEMBER" },
+      where: {
+        id: "e1",
+        authorUserId: "member-1",
+        authorRole: "MEMBER",
+        visibility: "SHARED",
+      },
       data: { body: "edited body" },
     });
   });
@@ -267,7 +283,12 @@ describe("deleteMemberProgressLogEntry", () => {
     const r = await deleteMemberProgressLogEntry("e1", "member-1", NOW);
     expect(r.error).toBeNull();
     expect(mockPrisma.progressLogEntry.deleteMany).toHaveBeenCalledWith({
-      where: { id: "e1", authorUserId: "member-1", authorRole: "MEMBER" },
+      where: {
+        id: "e1",
+        authorUserId: "member-1",
+        authorRole: "MEMBER",
+        visibility: "SHARED",
+      },
     });
   });
 });

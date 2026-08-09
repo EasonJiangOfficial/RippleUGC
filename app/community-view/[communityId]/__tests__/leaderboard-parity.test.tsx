@@ -29,16 +29,18 @@
  * …and, most importantly, that unifying the LOOK did not unify the DATA:
  *
  *   4. PRIVACY. The student view is peer-analytics-free by SERVER contract
- *      (`MemberRosterEntry` is identity-only; a prior lane withheld peer
- *      metrics at the route, not with CSS). A shared component that rendered a
- *      rank or a metric on a ROSTER row would be a privacy regression dressed
- *      as a parity win, so the roster is asserted to carry neither.
+ *      (peer metrics are withheld at the ROUTE, not with CSS). Section 3
+ *      below was INVERTED hours later by the owner's second instruction of the
+ *      same day and now guards the boundary the product ACTUALLY holds —
+ *      MONEY — plus the narrowness of the re-widening. Read its docblock: both
+ *      instructions are recorded, in order.
  *
  * MUTATION-PROOF (verified when written): re-inlining the emoji `RankBadge` in
  * the member view turns 2 and 3 RED; reverting the platforms line to
- * `row.platforms.join(" · ")` turns 1 RED; putting a `<RankBadge>` on a roster
- * row turns 4 RED; changing either view's chip alone turns the byte-identity
- * assertion RED.
+ * `row.platforms.join(" · ")` turns 1 RED; adding `totalEarnings` to the peer
+ * shape turns 3 RED; widening the server projection to send `followers` or
+ * `platforms` to peers turns 3 RED; changing either view's chip alone turns the
+ * byte-identity assertion RED.
  */
 import { readFileSync, readdirSync, statSync } from "fs";
 import path from "path";
@@ -275,10 +277,17 @@ describe("community leaderboards · one rank chip, no emoji medals", () => {
     expect(chips[1].getAttribute("data-medal")).toBe("silver");
     expect(chips[2].getAttribute("data-medal")).toBe("bronze");
     expect(chips[3].getAttribute("data-medal")).toBeNull();
-    // …and the gold accent is a TOKEN, so it re-themes. Raw amber is what put
-    // this file's sibling on the hardcoded-palette allowlist.
+    // …and ONLY #1 carries the gold "top" hue — the breadth main's copy of this
+    // guard asserted, kept, but RE-POINTED from raw `amber-400` to the token.
+    // The V2 lane tokenised this chip to `--color-warning` and deleted the
+    // sibling's hardcoded-palette allowlist entry; raw amber cannot respond to
+    // Day/Night, so asserting it would re-litigate that decision via a test.
     expect(chips[0].className).toContain("--color-warning");
     expect(chips[0].className).not.toContain("amber");
+    for (const chip of chips.slice(1)) {
+      expect(chip.className).not.toContain("--color-warning");
+      expect(chip.className).not.toContain("amber");
+    }
   });
 });
 
@@ -352,6 +361,12 @@ describe("student leaderboard · the re-widening is narrow, and MONEY never cros
     // A peer row is not expandable: no per-peer video drill-down came back.
     expect(alice.querySelector("[aria-expanded]")).toBeNull();
     expect(within(alice).queryByRole("button")).toBeNull();
+    // …and no PLATFORM reaches a peer row either — `platforms` is one of the
+    // fields the server projection still refuses to send. (Ported from main's
+    // copy of this suite at the production -> V2 merge.)
+    for (const label of Object.values(PLATFORM_LABELS)) {
+      expect(alice.textContent ?? "").not.toContain(label);
+    }
     expect(container).toBeTruthy();
   });
 

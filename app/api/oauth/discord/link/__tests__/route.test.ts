@@ -110,6 +110,21 @@ describe("GET /api/oauth/discord/link — starting the flow", () => {
     expect((await START()).status).toBe(401);
   });
 
+  /**
+   * Ported from main's copy of this suite at the production -> V2 merge
+   * (2026-08-10). The epic reads the client id through
+   * `discordLinkClientId()`, which accepts DISCORD_APP_ID as an alias; main
+   * read `process.env.DISCORD_CLIENT_ID || process.env.DISCORD_APP_ID`
+   * inline. The shared helper won, so the alias needs a test on THIS side or
+   * the behaviour main guarded becomes unguarded by the merge.
+   */
+  it("accepts DISCORD_APP_ID as the alias the rest of the repo also accepts", async () => {
+    delete process.env.DISCORD_CLIENT_ID;
+    process.env.DISCORD_APP_ID = "app-999";
+    const url = new URL(locationOf((await START()) as NextResponse));
+    expect(url.searchParams.get("client_id")).toBe("app-999");
+  });
+
   it("fails closed with a clear 503 when DISCORD_CLIENT_ID is unset", async () => {
     delete process.env.DISCORD_CLIENT_ID;
     delete process.env.DISCORD_APP_ID;

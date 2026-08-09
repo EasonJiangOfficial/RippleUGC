@@ -103,3 +103,47 @@ describe("missing secret", () => {
     expect(verifyDiscordLinkState(token)).toBeNull();
   });
 });
+
+/**
+ * ─── MERGE ADDENDUM (production -> V2 epic, 2026-08-10) ────────────────────
+ * main's copy of this suite ended with:
+ *
+ *     it("isSnowflake accepts 17-20 digits and rejects everything else", ...)
+ *
+ * asserting a SECOND `isSnowflake` that main had defined inside link-state.ts.
+ * That guard is not deleted here, it is RE-POINTED, because the merge
+ * invalidated its subject rather than its intent:
+ *
+ *   · the epic already owns a canonical `isSnowflake` in
+ *     lib/discord/community-config.ts (a file main does not have), and it
+ *     deliberately accepts 15-21 digits so a valid-but-unusual id is never the
+ *     reason a link is refused. main's 17-20 range CONTRADICTS that, so
+ *     keeping main's assertion verbatim would re-litigate a V2 decision via a
+ *     test. Its behavioural coverage lives in community-config.test.ts.
+ *   · what is worth guarding after the merge is that the FORK does not return:
+ *     two predicates with different ranges over the same value, which is what
+ *     the merged callback route would otherwise have imported both of.
+ */
+describe("snowflake validation has exactly one owner (merge guard)", () => {
+  it("link-state.ts does not export a second isSnowflake", async () => {
+    const mod = await import("../link-state");
+    expect(Object.keys(mod).sort()).toEqual([
+      "createDiscordLinkState",
+      "verifyDiscordLinkState",
+    ]);
+  });
+
+  it("the canonical predicate is community-config's, and it is more permissive than main's was", async () => {
+    const { isSnowflake } = await import("../community-config");
+    // main's range (17-20) — still accepted by the canonical one.
+    expect(isSnowflake("12345678901234567")).toBe(true);
+    expect(isSnowflake("12345678901234567890")).toBe(true);
+    // the widening main's guard would have rejected (16 and 21 digits).
+    expect(isSnowflake("1234567890123456")).toBe(true);
+    expect(isSnowflake("123456789012345678901")).toBe(true);
+    // …and the rejections main asserted are still rejections.
+    expect(isSnowflake("12345678901234567a")).toBe(false);
+    expect(isSnowflake(123456789012345678)).toBe(false);
+    expect(isSnowflake(null)).toBe(false);
+  });
+});
