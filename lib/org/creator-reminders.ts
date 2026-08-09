@@ -12,46 +12,61 @@
  * Notification row, enqueues an email, or pings Discord. The creator is the
  * SUBJECT of the reminder, never its audience.
  *
- * WHO SEES IT — PRIVATE TO THE AUTHOR, DELIBERATELY
- * ─────────────────────────────────────────────────
- * A reminder is visible to EXACTLY ONE person: the manager who created it. The
- * owner asked to "remind whoever set the reminder to check in on them", and an
- * org can hold many OWNER/MANAGER seats (BrandTeamMember). Scoping by org alone
- * would put one manager's private note about a named student — "chase them about
- * the missed call", "they seemed upset, check in" — on every colleague's
- * dashboard. That is a privacy decision, so it is made explicitly here rather
- * than falling out of a `brandId` filter:
+ * WHO SEES IT — THE WHOLE ORG. THIS WAS REVERSED ON 2026-08-09, READ BOTH QUOTES
+ * ──────────────────────────────────────────────────────────────────────────────
+ * A reminder is visible to EVERY team member with org authority on the org whose
+ * dashboard is being read. It is NOT private to its author.
  *
- *   NOT org-visible. `createdByUserId` is the audience, and it is a REQUIRED
- *   column precisely because it is load-bearing rather than attribution.
+ * This is the SECOND ruling on the question and it overrides the first. Both are
+ * recorded verbatim so the reversal is legible to whoever reads this next:
  *
- * Two people needing the same nudge is not a real loss — they each set one, and
- * each can word it for themselves. The alternative leaks by default and cannot
- * be undone after the fact. If org-wide visibility is ever wanted it should
- * arrive as an explicit per-reminder "share with the team" flag, not by widening
- * this predicate.
+ *   owner, 2026-08-09 (FIRST, now SUPERSEDED — shipped as PR #1272):
+ *     "remind whoever set the reminder to check in on them"
  *
- * SCOPING IS THEREFORE TWO PREDICATES, NOT ONE, on every single read and write:
- *   · createdByUserId === the acting signed-in user  (WHO it belongs to), and
+ *   owner, 2026-08-09 (SECOND, CURRENT — this is the rule in force):
+ *     "it should just set the reminder on the creator, whoever set it doesnt
+ *      matter because it's a team member on the community dashboard or brand
+ *      dashboard it should just show the reminder to whoever is logged in"
+ *     "and the reminder should have a complete button"
+ *
+ * So the AUDIENCE is the ORG, and `createdByUserId` is now ATTRIBUTION ONLY. The
+ * column is deliberately KEPT (it is genuinely useful — a dashboard of five
+ * reminders from three managers is unreadable without "set by Sam" — and
+ * dropping it would need a migration for no gain), but nothing reads it as a
+ * filter any more. Because colleagues now see each other's rows, the wire
+ * payload CARRIES the author: see {@link toReminderPayload}, which used to omit
+ * it on purpose and now must not.
+ *
+ * SCOPING IS THEREFORE ONE PREDICATE, and it is load-bearing ON ITS OWN:
  *   · membership.brandId === the session-resolved org (WHICH tenant it is in).
- * The second is not redundant: a manager holding a brand seat AND a community
- * seat must see their brand reminders on the brand dashboard only. See
- * {@link reminderOwnerScope}.
+ * Do not read this as "the scope got weaker so it barely matters". It is now the
+ * ONLY thing standing between two tenants: a manager holding a brand seat AND a
+ * community seat must still never see brand reminders on the community
+ * dashboard, and a second org sharing the same creator has a DIFFERENT
+ * BrandMembership row and must see nothing. See {@link reminderOrgScope}.
  *
  * WHEN THE PEOPLE INVOLVED LEAVE
  * ──────────────────────────────
  *   · The CREATOR leaves the roster → `removeCreatorFromOrg` deletes the
  *     BrandMembership row and the DB cascades the reminders away. Nothing
  *     dangles, and no application code has to remember.
- *   · The MANAGER's account is deleted → the User cascade takes their reminders.
- *   · The MANAGER loses their SEAT (removed from the team, or their role changed
- *     to one without org authority) → a BrandTeamMember row is not an FK parent
- *     here, so this is handled in application code: lib/team/manage.ts deletes
- *     that user's reminders FOR THAT ORG inside the same transaction as the seat
- *     change. This mirrors detachEditorFromOrg in the same function, which exists
- *     for the identical failure mode — rows left "invisible to the pool, nudged
- *     at a user who has left". Without it a departed manager's private notes
- *     would linger forever, visible to nobody and deletable by nobody.
+ *   · The MANAGER loses their SEAT (removed from the team, or demoted to a role
+ *     without org authority) → NOTHING HAPPENS, AND THAT IS THE POINT. Until
+ *     2026-08-09 lib/team/manage.ts deleted that user's reminders for that org
+ *     (lib/org/reminder-seat-cleanup.ts, now removed), justified by "the rows
+ *     would be invisible to everyone else". That justification died with the
+ *     private-to-the-author rule: an org-visible reminder outlives its author's
+ *     seat perfectly well, every remaining manager still sees it, and the team
+ *     still wants the work done. Deleting "check in on Sam, he seemed upset"
+ *     because the person who typed it changed jobs is silent data loss of work
+ *     the org owns.
+ *   · The MANAGER's account is DELETED → the User FK is still onDelete: Cascade,
+ *     so their reminders go with it. That is now a KNOWN, DOCUMENTED wart rather
+ *     than a design: under org visibility the row arguably should survive with a
+ *     null author. Fixing it means making `createdByUserId` nullable + SetNull,
+ *     which is a schema migration on a live table, so it is left for the owner
+ *     to decide rather than smuggled into this change. Account deletion is far
+ *     rarer than seat departure, which is the case that actually bit.
  *
  * WHERE IT LIVES
  * ──────────────
@@ -138,23 +153,26 @@ export const DASHBOARD_REMINDER_LIMIT = 50;
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /**
- * THE scope predicate for every reminder read and every reminder mutation —
- * BOTH halves, always, in one place so no call site can express only half of it.
+ * THE scope predicate for every reminder read and every reminder mutation, in
+ * one place so no call site can express a weaker one.
  *
- *   · `createdByUserId` — a reminder belongs to the manager who wrote it and is
- *     shown to nobody else, not even a colleague on the same org (see the
- *     privacy note at the top of this file).
- *   · `membership.brandId` — and only within the org whose dashboard is being
- *     read, so a manager holding both a brand seat and a community seat never
- *     sees one workspace's reminders on the other's.
+ *   · `membership.brandId` — the org whose dashboard is being read, and NOTHING
+ *     ELSE. Every team member with authority on that org sees every reminder on
+ *     it (owner, 2026-08-09: "it should just show the reminder to whoever is
+ *     logged in").
  *
- * `actingUserId` MUST be the session-resolved user (`org.userId`) and `orgId`
- * the session-resolved org (`org.brandId`) — never a value taken from the
- * request. Both come back from `requireOrgSession`.
+ * The author predicate this used to also carry (`createdByUserId === the acting
+ * user`) was REMOVED on 2026-08-09 — see the reversal note at the top of this
+ * file. It was renamed from `reminderOwnerScope` in the same change ON PURPOSE:
+ * a rename is a compile error at every call site, which is the only way to be
+ * sure each one was re-read rather than silently re-pointed.
+ *
+ * Because there is now only one predicate, it is the WHOLE tenant boundary.
+ * `orgId` MUST be the session-resolved org (`org.brandId` from
+ * `requireOrgSession`) and never a value taken from the request.
  */
-export function reminderOwnerScope(actingUserId: string, orgId: string) {
+export function reminderOrgScope(orgId: string) {
   return {
-    createdByUserId: actingUserId,
     membership: { brandId: orgId },
   } as const;
 }
@@ -237,6 +255,24 @@ export interface CreatorReminderPayload {
   /** ISO instant the reminder was marked done, or null while it is still live. */
   doneAt: string | null;
   createdAt: string;
+  /**
+   * Display name of the manager who set it, or null when the account has
+   * neither a personal name nor a brand name. ATTRIBUTION ONLY — nothing
+   * filters on the author any more.
+   *
+   * A NAME, never an email and never a user id: this is rendered on a
+   * dashboard, the org-facing surfaces here deliberately never expose member
+   * email, and the viewer already gets everything they need from
+   * {@link CreatorReminderPayload.createdByYou} without a teammate's id
+   * crossing the wire.
+   */
+  createdByName: string | null;
+  /**
+   * True when the signed-in viewer wrote it. Resolved SERVER-side (the client
+   * has no session user id to compare against) so the card can say "set by you"
+   * instead of reading your own name back at you.
+   */
+  createdByYou: boolean;
 }
 
 /** A due reminder as the DASHBOARD block renders it — carries its creator. */
@@ -246,6 +282,20 @@ export interface DueCreatorReminderPayload extends CreatorReminderPayload {
   creatorImage: string | null;
 }
 
+/**
+ * The `select` EVERY reminder read must join for the author name. Exported so
+ * the three routes cannot drift into selecting different author shapes — and so
+ * `createdByName` can never be silently null because one route forgot the join.
+ *
+ * `brandName` is read as well as `name` because the author may be the ORG
+ * ACCOUNT itself (a role=BRAND User), which is what an unlinked Discord
+ * `/remind` attributes to — see lib/discord/commands/guild-org.ts. Those rows
+ * carry a brandName and often no personal `name`.
+ */
+export const REMINDER_AUTHOR_SELECT = {
+  select: { name: true, brandName: true },
+} as const;
+
 /** The stored columns {@link toReminderPayload} projects from. */
 export interface CreatorReminderRow {
   id: string;
@@ -253,19 +303,39 @@ export interface CreatorReminderRow {
   body: string;
   doneAt: Date | null;
   createdAt: Date;
+  createdByUserId: string;
+  /** Joined author. Optional so a caller that legitimately has no join still
+   * type-checks — the name simply degrades to null rather than throwing. */
+  createdBy?: { name?: string | null; brandName?: string | null } | null;
+}
+
+/**
+ * Best display label for a reminder's author, or null when the account has
+ * neither a personal name nor a brand name.
+ */
+export function reminderAuthorName(
+  createdBy: { name?: string | null; brandName?: string | null } | null | undefined,
+): string | null {
+  const personal = createdBy?.name?.trim();
+  if (personal) return personal;
+  const brand = createdBy?.brandName?.trim();
+  if (brand) return brand;
+  return null;
 }
 
 /**
  * Project a stored reminder to the wire payload. ONE mapper shared by the
  * per-creator route and the dashboard route so the two surfaces can never drift.
  *
- * Deliberately carries NO author field: a reminder is only ever returned to the
- * person who wrote it, so "set by <you>" would be noise on every row — and
- * emitting an author name here would make it look as though these are shared,
- * inviting a future reader to widen the query.
+ * CARRIES THE AUTHOR, and that is a 2026-08-09 REVERSAL. It used to omit the
+ * author deliberately, because a reminder only ever reached the person who wrote
+ * it, so naming them was noise. Now that every colleague on the org sees every
+ * reminder (see the top of this file), a dashboard of five reminders from three
+ * managers is unattributable without it — so the author is emitted, always.
  */
 export function toReminderPayload(
   row: CreatorReminderRow,
+  viewerUserId: string,
 ): CreatorReminderPayload {
   return {
     id: row.id,
@@ -273,7 +343,21 @@ export function toReminderPayload(
     body: row.body,
     doneAt: row.doneAt ? row.doneAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
+    createdByName: reminderAuthorName(row.createdBy),
+    createdByYou: row.createdByUserId === viewerUserId,
   };
+}
+
+/**
+ * "you" for your own rows, the author's name for a colleague's, and a neutral
+ * fallback for a nameless account. Shared by both cards so the two surfaces word
+ * attribution identically, and so neither can accidentally render a raw id.
+ */
+export function reminderAuthorLabel(
+  reminder: Pick<CreatorReminderPayload, "createdByName" | "createdByYou">,
+): string {
+  if (reminder.createdByYou) return "you";
+  return reminder.createdByName ?? "a teammate";
 }
 
 /**

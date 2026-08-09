@@ -3,11 +3,15 @@
  *
  * Contract:
  *  - orgKind gating identical to the parent route;
- *  - *** the reminder is located by the path id AND createdByUserId === the
- *    signed-in user AND membership.brandId === the session org AND
- *    membership.creatorId === the path creator. An id belonging to another org
- *    OR to a COLLEAGUE on the same org is a 404, never a 403 — a 403 would
- *    confirm the id exists somewhere. ***
+ *  - *** the reminder is located by the path id AND membership.brandId === the
+ *    session org AND membership.creatorId === the path creator. An id belonging
+ *    to another org is a 404, never a 403 — a 403 would confirm the id exists
+ *    somewhere. The AUTHOR predicate was removed on 2026-08-09 (owner: "whoever
+ *    set it doesnt matter"), so a COLLEAGUE on the same org CAN now complete,
+ *    snooze, edit and delete a reminder somebody else set — those assertions
+ *    below are INVERTED. The cross-org ones are untouched and are now the ONLY
+ *    boundary, so they are also STRENGTHENED to assert the predicate itself
+ *    rather than only a stubbed empty result. ***
  *  - `done: true/false` is the acknowledge / un-acknowledge lifecycle edge;
  *  - `dueOn` is the reschedule edge AND the snooze mechanism (no snooze column);
  *  - validation runs BEFORE the lookup so a malformed body never probes for ids.
@@ -59,7 +63,8 @@ const updated = {
   body: "note",
   doneAt: null as Date | null,
   createdAt: new Date("2026-08-01T10:00:00.000Z"),
-  createdBy: { name: "Morgan Manager" },
+  createdByUserId: "manager-1",
+  createdBy: { name: "Morgan Manager", brandName: null },
 };
 
 beforeEach(() => {
@@ -103,39 +108,55 @@ describe("orgKind + auth gating", () => {
 });
 
 describe("*** org scoping — a foreign reminder id is a 404, not a 403 ***", () => {
-  it("scopes the lookup by AUTHOR, session org AND path creator", async () => {
+  it("scopes the lookup by session org AND path creator — and NOT by author", async () => {
     stubOrg("org-A", "manager-1");
     await PATCH(patchReq({ done: true }), params("creator-1", "r1"));
+    // INVERTED 2026-08-09: `createdByUserId: "manager-1"` used to be part of
+    // this exact object. It is asserted ABSENT now, by full equality, so it
+    // cannot creep back in unnoticed.
     expect(mockPrisma.creatorReminder.findFirst).toHaveBeenCalledWith({
       where: {
         id: "r1",
-        createdByUserId: "manager-1",
         membership: { brandId: "org-A", creatorId: "creator-1" },
       },
       select: { id: true },
     });
   });
 
-  it("*** a COLLEAGUE on the SAME org cannot mark my reminder done ***", async () => {
+  /**
+   * BOTH INVERTED, 2026-08-09. These asserted "*** a COLLEAGUE on the SAME org
+   * cannot mark my reminder done ***" and "... cannot delete my reminder ***".
+   * The owner reversed it: "whoever set it doesnt matter ... it should just show
+   * the reminder to whoever is logged in", plus "the reminder should have a
+   * complete button". A reminder a colleague can SEE on their dashboard but
+   * cannot COMPLETE would be worse than not showing it at all.
+   *
+   * The old versions only stubbed `findFirst -> null`, which would have passed
+   * even with the predicate removed. These assert the real thing: the lookup
+   * MATCHES and the write HAPPENS.
+   */
+  it("*** a COLLEAGUE on the SAME org CAN complete a reminder they didn't set ***", async () => {
     stubOrg("org-A", "manager-2");
-    // Same tenant, same creator — only the author predicate excludes it, and the
-    // scoped lookup therefore returns nothing.
-    mockPrisma.creatorReminder.findFirst.mockResolvedValue(null);
+    mockPrisma.creatorReminder.findFirst.mockResolvedValue({ id: "r1" });
     const res = await PATCH(patchReq({ done: true }), params());
-    expect(res.status).toBe(404);
-    expect(mockPrisma.creatorReminder.update).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(mockPrisma.creatorReminder.update).toHaveBeenCalledTimes(1);
     expect(
       mockPrisma.creatorReminder.findFirst.mock.calls[0][0].where.createdByUserId,
-    ).toBe("manager-2");
+    ).toBeUndefined();
   });
 
-  it("*** a COLLEAGUE on the SAME org cannot delete my reminder ***", async () => {
+  it("*** a COLLEAGUE on the SAME org CAN delete a reminder they didn't set ***", async () => {
     stubOrg("org-A", "manager-2");
-    mockPrisma.creatorReminder.findFirst.mockResolvedValue(null);
+    mockPrisma.creatorReminder.findFirst.mockResolvedValue({ id: "r1" });
     const res = await DELETE(delReq(), params());
-    expect(res.status).toBe(404);
-    expect(mockPrisma.creatorReminder.delete).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(mockPrisma.creatorReminder.delete).toHaveBeenCalledWith({
+      where: { id: "r1" },
+    });
   });
+
+  /* ── CROSS-ORG ISOLATION: UNCHANGED IN INTENT, STRENGTHENED IN PROOF ───── */
 
   it("org B PATCHing org A's reminder id gets 404 and writes NOTHING", async () => {
     stubOrg("org-B", "manager-2");
@@ -145,6 +166,11 @@ describe("*** org scoping — a foreign reminder id is a 404, not a 403 ***", ()
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: "Reminder not found" });
     expect(mockPrisma.creatorReminder.update).not.toHaveBeenCalled();
+    // ...and prove the ORG predicate is what did it, rather than the stub. With
+    // the author half gone this single line is the whole tenant boundary.
+    expect(
+      mockPrisma.creatorReminder.findFirst.mock.calls[0][0].where.membership,
+    ).toEqual({ brandId: "org-B", creatorId: "creator-1" });
   });
 
   it("org B DELETEing org A's reminder id gets 404 and deletes NOTHING", async () => {
@@ -153,6 +179,20 @@ describe("*** org scoping — a foreign reminder id is a 404, not a 403 ***", ()
     const res = await DELETE(delReq(), params());
     expect(res.status).toBe(404);
     expect(mockPrisma.creatorReminder.delete).not.toHaveBeenCalled();
+    expect(
+      mockPrisma.creatorReminder.findFirst.mock.calls[0][0].where.membership,
+    ).toEqual({ brandId: "org-B", creatorId: "creator-1" });
+  });
+
+  it("the PATH creator is bound too — an id under a DIFFERENT creator is a 404", async () => {
+    stubOrg("org-A", "manager-1");
+    mockPrisma.creatorReminder.findFirst.mockResolvedValue(null);
+    const res = await PATCH(patchReq({ done: true }), params("creator-9", "r1"));
+    expect(res.status).toBe(404);
+    expect(
+      mockPrisma.creatorReminder.findFirst.mock.calls[0][0].where.membership
+        .creatorId,
+    ).toBe("creator-9");
   });
 
   it("the update targets the id returned by the SCOPED lookup", async () => {
@@ -161,6 +201,25 @@ describe("*** org scoping — a foreign reminder id is a 404, not a 403 ***", ()
     expect(mockPrisma.creatorReminder.update.mock.calls[0][0].where).toEqual({
       id: "scoped-id",
     });
+  });
+
+  it("the PATCH response re-attributes the row to the VIEWER correctly", async () => {
+    // The row was set by manager-1; manager-2 is completing it.
+    stubOrg("org-A", "manager-2");
+    mockPrisma.creatorReminder.update.mockResolvedValue({
+      ...updated,
+      createdByUserId: "manager-1",
+    });
+    const body = await (
+      await PATCH(patchReq({ done: true }), params())
+    ).json();
+    expect(body.reminder.createdByName).toBe("Morgan Manager");
+    expect(body.reminder.createdByYou).toBe(false);
+    // The author relation must be joined on the UPDATE too, or the name is null.
+    expect(
+      mockPrisma.creatorReminder.update.mock.calls[0][0].include.createdBy
+        .select,
+    ).toEqual({ name: true, brandName: true });
   });
 });
 

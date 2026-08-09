@@ -8,9 +8,16 @@
  *  - it sends the BROWSER's own local calendar day as `today` (the timezone
  *    contract — a UTC-derived value would fire reminders a day early for every
  *    manager west of UTC after 16:00);
- *  - Done and Snooze both clear the row from the dashboard, and Snooze does it
- *    by moving `dueOn` to the viewer's local TOMORROW (no snooze column);
+ *  - COMPLETE and Snooze both clear the row from the dashboard, and Snooze does
+ *    it by moving `dueOn` to the viewer's local TOMORROW (no snooze column).
+ *    The button was labelled "Done" until 2026-08-09; the owner asked for it by
+ *    his own word ("and the reminder should have a complete button"), so the
+ *    LABEL changed and the PATCH did not;
  *  - a failed action ROLLS BACK, so a reminder is never silently lost;
+ *  - *** every row NAMES WHO SET IT. Reminders became ORG-VISIBLE on 2026-08-09
+ *    (owner: "it should just show the reminder to whoever is logged in"), so
+ *    this block now renders colleagues' reminders too and an unattributed row
+ *    would be unactionable; ***
  *  - it is variant-parameterized identically on both sides.
  */
 import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
@@ -45,6 +52,10 @@ function due(over: Record<string, unknown> = {}) {
     body: "ask about the missed session",
     doneAt: null,
     createdAt: "2026-08-01T10:00:00.000Z",
+    // Set by a COLLEAGUE, not the viewer — the default case now that the list
+    // is shared, and the one the old suite could not express at all.
+    createdByName: "Morgan Manager",
+    createdByYou: false,
     creatorId: "creator-1",
     creatorName: "Casey Creator",
     creatorImage: null,
@@ -179,7 +190,49 @@ describe.each(["brand", "community"] as const)(
       );
     });
 
-    it("Done PATCHes done:true through the creator-scoped route and clears the row", async () => {
+    it("*** the acknowledge button is labelled COMPLETE, not Done ***", async () => {
+      // owner, 2026-08-09: "and the reminder should have a complete button".
+      stubDue([due()]);
+      render(<CreatorRemindersDueCard variant={variant} />);
+      await waitFor(() =>
+        expect(screen.getByText("Casey Creator")).toBeInTheDocument(),
+      );
+      expect(
+        screen.getByRole("button", { name: "Complete" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Done" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("*** names WHO SET each reminder — a shared list must attribute ***", async () => {
+      stubDue([due()]);
+      render(<CreatorRemindersDueCard variant={variant} />);
+      await waitFor(() =>
+        expect(screen.getByText("Casey Creator")).toBeInTheDocument(),
+      );
+      expect(screen.getByText("set by Morgan Manager")).toBeInTheDocument();
+    });
+
+    it("says 'set by you' for your own row instead of your own name", async () => {
+      stubDue([due({ createdByName: "Me Myself", createdByYou: true })]);
+      render(<CreatorRemindersDueCard variant={variant} />);
+      await waitFor(() =>
+        expect(screen.getByText("Casey Creator")).toBeInTheDocument(),
+      );
+      expect(screen.getByText("set by you")).toBeInTheDocument();
+    });
+
+    it("falls back to a neutral label rather than a blank for a nameless author", async () => {
+      stubDue([due({ createdByName: null, createdByYou: false })]);
+      render(<CreatorRemindersDueCard variant={variant} />);
+      await waitFor(() =>
+        expect(screen.getByText("Casey Creator")).toBeInTheDocument(),
+      );
+      expect(screen.getByText("set by a teammate")).toBeInTheDocument();
+    });
+
+    it("Complete PATCHes done:true through the creator-scoped route and clears the row", async () => {
       stubDue([due()]);
       render(<CreatorRemindersDueCard variant={variant} />);
       await waitFor(() =>
@@ -187,7 +240,7 @@ describe.each(["brand", "community"] as const)(
       );
 
       await act(async () => {
-        screen.getByRole("button", { name: "Done" }).click();
+        screen.getByRole("button", { name: "Complete" }).click();
       });
       await flush();
 
@@ -261,13 +314,38 @@ describe("failure handling — a reminder is never silently lost", () => {
     );
 
     await act(async () => {
-      screen.getByRole("button", { name: "Done" }).click();
+      screen.getByRole("button", { name: "Complete" }).click();
     });
     await flush();
 
     // Restored, not lost.
     expect(screen.getByText("Casey Creator")).toBeInTheDocument();
     expect(stableToast.error).toHaveBeenCalled();
+  });
+
+  it("a COLLEAGUE'S reminder is completable too — the row is not read-only", async () => {
+    // The reason this matters: the row is rendered because the ORG owns it, and
+    // a reminder you can see but cannot clear would be worse than not seeing it.
+    stubDue([due({ createdByName: "Morgan Manager", createdByYou: false })]);
+    render(<CreatorRemindersDueCard variant="brand" />);
+    await waitFor(() =>
+      expect(screen.getByText("set by Morgan Manager")).toBeInTheDocument(),
+    );
+
+    const complete = screen.getByRole("button", { name: "Complete" });
+    expect(complete).not.toBeDisabled();
+    await act(async () => {
+      complete.click();
+    });
+    await flush();
+
+    const patch = fetchMock.mock.calls.find(
+      (c) => (c[1] as { method?: string })?.method === "PATCH",
+    );
+    expect(JSON.parse((patch![1] as { body: string }).body)).toEqual({
+      done: true,
+    });
+    expect(screen.queryByText("Casey Creator")).not.toBeInTheDocument();
   });
 });
 
