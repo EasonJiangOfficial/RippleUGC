@@ -15,14 +15,12 @@ import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { isScheduleCreditsRefusedError } from "@/lib/scheduling/hooks";
 import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
-import { scheduleVaWarmupRemindersForUltraPost } from "@/lib/va/warmup-reminder";
 import { canCreatePost, incrementPostUsage, requireProUser, effectivePlan, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
 import {
   MANAGED_CREATOR_SELECT,
   type ManagedCreator,
 } from "@/lib/va/managed-creator";
 import { createManagedUltraPost, isVaGridManaged } from "@/lib/ultra/snap-schedule";
-import { mintWarmupTasks } from "@/lib/ultra/dispatch-effects";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
 import { assertCompleteVideoDownload } from "@/lib/posting/video-download-integrity";
@@ -197,7 +195,7 @@ export async function POST(req: NextRequest) {
     // step (Video/ScheduledPost create) throws — otherwise it orphans forever.
     let uploadedPath: string | null = null;
     // Flips true the instant the durable rows (Video + ScheduledPost) are both
-    // committed. Past that point a later failure (enqueue/reminder/warmup mint)
+    // committed. Past that point a later failure (enqueue/reminder)
     // must NEVER delete the uploaded media: the post points at it and the
     // (userId, driveFileId) dedupe marker survives, so deleting would strand a
     // live post on missing media AND make the file un-re-importable (E1).
@@ -378,7 +376,7 @@ export async function POST(req: NextRequest) {
       // Too-SOON floor — NON-managed (client-time) path ONLY. PR #719 gated this
       // on the manual create path (app/api/posts/route.ts); the batch path never
       // got it. A managed file's time is assigned by the VA-grid snap below
-      // (onBrandApproval already guarantees slot − now ≥ 5-min buffer + warmup
+      // (onBrandApproval already guarantees slot − now ≥ 5-min buffer + the grid's pre-slot
       // lead), so a soon client time is snapped forward, never rejected. A
       // non-managed file at now+1min still gets the buffer error, exactly as before.
       // (scheduledMs/nowMs captured above with the horizon cap — reuse them.)
@@ -552,9 +550,6 @@ export async function POST(req: NextRequest) {
       // later (the (userId, driveFileId) unique would otherwise block a retry).
       let post: Awaited<ReturnType<typeof createScheduledPost>>;
       let scheduledDate = requestedAt;
-      let warmupMintVaUserId: string | null = null;
-      let warmupPreMin: number | null = null;
-      let warmupPostMin: number | null = null;
       if (managed) {
         const result = await createManagedUltraPost({
           campaignId: campaign.id,
@@ -609,9 +604,6 @@ export async function POST(req: NextRequest) {
         }
         post = result.post;
         scheduledDate = result.slot;
-        warmupMintVaUserId = result.vaUserId;
-        warmupPreMin = result.warmupPreMin;
-        warmupPostMin = result.warmupPostMin;
       } else {
         // Wrapped in a transaction ONLY so the credit debit has one to join —
         // see the identical note in app/api/posts/route.ts. The insert is a
@@ -660,8 +652,8 @@ export async function POST(req: NextRequest) {
         }
       } else {
         // Shared scheduling layer (lib/scheduling/enqueue.ts) — mints the
-        // versioned publishJobId, persists it, enqueues the delayed
-        // `publish-post` job and the ~5-min warm-up reminder.
+        // versioned publishJobId, persists it, and enqueues the delayed
+        // `publish-post` job.
         await enqueueScheduledPublish({
           postId: post.id,
           scheduledAt: scheduledDate,
@@ -673,28 +665,10 @@ export async function POST(req: NextRequest) {
             hasTargets: accounts.length > 0,
             willPublish: true,
           },
-          // Next.js-coupled tail — kept at the call site because
-          // lib/va/warmup-reminder.ts transitively imports next/server via
-          // @/lib/plan, and lib/scheduling must stay worker-safe.
-          afterEnqueue: async () => {
-            await scheduleVaWarmupRemindersForUltraPost(
-              post.id,
-              scheduledDate,
-              userId!,
-            );
-
-            // Inc 9 (S.gap0): a VA-grid-managed NON-approval import occupies a VA
-            // grid slot but produced NO VaWarmupTask rows (only brand-APPROVED posts
-            // are minted by dispatchUltraPost), so it was invisible to the VA
-            // runsheet AND the MISSED sweep. Mint the PRE/POST rows here (idempotent
-            // upsert) so the structured warmup accountability covers it.
-            if (warmupMintVaUserId && warmupPreMin != null && warmupPostMin != null) {
-              await mintWarmupTasks(post.id, warmupMintVaUserId, scheduledDate, {
-                warmupPreMin,
-                warmupPostMin,
-              });
-            }
-          },
+          // TOMBSTONE (2026-08-08): the Next.js-coupled `afterEnqueue` tail
+          // used to schedule the VA warmup reminders and mint the PRE/POST
+          // `VaWarmupTask` rows for a VA-grid-managed NON-approval import
+          // (Inc 9 S.gap0). Both went with the in-app warmup product.
         });
       }
 
@@ -741,7 +715,7 @@ export async function POST(req: NextRequest) {
       console.error(`[from-drive-batch] Error processing ${file.filename}:`, err);
       // Clean up the uploaded object ONLY when no durable rows were committed
       // (E1). Once `persisted` is true the Video + ScheduledPost exist and point
-      // at this object: a post-commit failure (enqueue/reminder/warmup mint) must
+      // at this object: a post-commit failure (enqueue/reminder) must
       // leave the media intact so the recoverable post isn't stranded and the
       // (userId, driveFileId) dedupe marker keeps matching real media. A pre-commit
       // failure still frees the orphan exactly as before.

@@ -317,14 +317,19 @@ describe("lib/community/auth — requireOrgLeader (shared Course/Roadmap guard)"
 });
 
 /**
- * requireOrgManager — the STRICTER raw-role guard behind the money-/QA-sensitive
- * warmup routes (checkout, QA GET, QA verdict POST, bot-toggle). It re-checks the
- * acting user's TRUE BrandTeamMember.role via the REAL canManageTeamInvites, so a
- * VA or EDITOR — which requireOrgSession collapses to teamRole "MANAGER" — is
- * DENIED (the collapse-bypass this closes), while a true OWNER/MANAGER and the
- * org-account owner are admitted.
+ * requireOrgManager — the STRICTER raw-role guard behind the brand team's
+ * staff-management routes (editor + VA overview/detail, VA shift editor). It
+ * re-checks the acting user's TRUE BrandTeamMember.role via the REAL
+ * canManageTeamInvites, so a VA or EDITOR — which requireOrgSession collapses to
+ * teamRole "MANAGER" — is DENIED (the collapse-bypass this closes), while a true
+ * OWNER/MANAGER and the org-account owner are admitted.
+ *
+ * TOMBSTONE (2026-08-08): the guard was introduced for the warmup add-on
+ * checkout, the warmup-QA GET/verdict and the bot-toggle. Those four routes were
+ * deleted with the in-app warmup product; the guard itself is not warmup-specific
+ * and stays on its six surviving call sites.
  */
-describe("lib/community/auth — requireOrgManager (raw-role warmup guard)", () => {
+describe("lib/community/auth — requireOrgManager (raw-role staff-management guard)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     // Default org row so requireOrgLeader resolves; role decision is separate.

@@ -93,32 +93,19 @@ describe("this repo's jobId shapes under the real rule", () => {
   });
 
   /**
-   * REGRESSION GUARD for a bug this suite FOUND and this PR FIXES (#75).
+   * TOMBSTONE (2026-08-08) — the `vaWarmupReminderJobId` case lived here.
    *
-   * `vaWarmupReminderJobId` used to return `ultra-va-warmup-<kind>:<postId>` —
-   * ONE colon — so the enqueue at lib/va/warmup-reminder.ts:72-76 threw on
-   * BullMQ >= 5.58.7 and VA warmup reminders silently stopped scheduling from
-   * the 5.34 → 5.81 bump onward. The mocked unit suite could not see it; only
-   * a real Redis could.
+   * It was the regression guard for a bug THIS suite found (#75): the helper
+   * returned `ultra-va-warmup-<kind>:<postId>` — ONE colon — so every VA warmup
+   * reminder enqueue threw on BullMQ >= 5.58.7 and the reminders silently
+   * stopped scheduling from the 5.34 → 5.81 bump onward. The mocked unit suite
+   * could not see it; only a real Redis could.
    *
-   * The separator is now `-`. This test asserts the enqueue SUCCEEDS, so a
-   * reintroduced colon fails here instead of in production. `cancelVaWarmup-
-   * Reminders` resolves ids through the same helper, so both sides moved
-   * together; no migration was needed because nothing ever enqueued.
+   * `vaWarmupReminderQueue` and its jobId helper were deleted with the in-app
+   * warmup product. The COLON RULE THIS PROVED IS NOT WARMUP-SPECIFIC and the
+   * remaining cases in this describe block still enforce it against every live
+   * custom jobId shape in the repo — keep them.
    */
-  it("vaWarmupReminderJobId is colon-free and the real enqueue succeeds", async () => {
-    const id = queues.vaWarmupReminderJobId("post_123", "pre");
-    expect(id).toBe("ultra-va-warmup-pre-post_123");
-    expect(id).not.toContain(":");
-
-    // Exactly what lib/va/warmup-reminder.ts:72-76 does.
-    const job = await queues.vaWarmupReminderQueue.add(
-      "va-warmup-reminder",
-      { scheduledPostId: "post_123", kind: "pre" },
-      { delay: 60_000, jobId: id },
-    );
-    expect(job.id).toBe(id);
-  });
 
   /**
    * REGRESSION GUARD for the second instance of the same bug, also fixed here.

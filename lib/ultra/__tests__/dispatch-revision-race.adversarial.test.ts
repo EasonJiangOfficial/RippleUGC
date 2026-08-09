@@ -25,9 +25,6 @@ const h = vi.hoisted(() => ({
   scheduledPostFindUnique: vi.fn(),
   scheduledPostUpdateMany: vi.fn(),
   postTargetUpdateMany: vi.fn(),
-  vaWarmupTaskUpsert: vi.fn(),
-  vaWarmupTaskUpdateMany: vi.fn(),
-  vaWarmupTaskDeleteMany: vi.fn(),
   postQueueAdd: vi.fn(),
   enqueuePostReminder: vi.fn(),
   cancelPostReminderJob: vi.fn(),
@@ -35,8 +32,6 @@ const h = vi.hoisted(() => ({
   acquireVaSlotLockForCreator: vi.fn(),
   publishPostEvent: vi.fn(),
   createNotification: vi.fn(),
-  cancelVaWarmupReminderJobs: vi.fn(),
-  scheduleVaWarmupRemindersForUltraPost: vi.fn(),
   adminRecipients: vi.fn(),
   enqueueEmail: vi.fn(),
 }));
@@ -48,11 +43,9 @@ vi.mock("@/lib/prisma", () => {
       updateMany: (...a: unknown[]) => h.scheduledPostUpdateMany(...a),
     },
     postTarget: { updateMany: (...a: unknown[]) => h.postTargetUpdateMany(...a) },
-    vaWarmupTask: {
-      upsert: (...a: unknown[]) => h.vaWarmupTaskUpsert(...a),
-      updateMany: (...a: unknown[]) => h.vaWarmupTaskUpdateMany(...a),
-      deleteMany: (...a: unknown[]) => h.vaWarmupTaskDeleteMany(...a),
-    },
+    // TOMBSTONE (2026-08-08): the `vaWarmupTask` delegate lived here. Dispatch
+    // minted two rows inside the tx; the in-app warmup product was deleted.
+    // Omitting the delegate makes a reintroduced mint fail LOUDLY.
     $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(prismaObj),
   };
   return { prisma: prismaObj };
@@ -73,11 +66,10 @@ vi.mock("@/lib/ultra/schedule-context", () => ({
 vi.mock("@/lib/notification-service", () => ({
   createNotification: (...a: unknown[]) => h.createNotification(...a),
 }));
-vi.mock("@/lib/va/warmup-reminder", () => ({
-  cancelVaWarmupReminderJobs: (...a: unknown[]) => h.cancelVaWarmupReminderJobs(...a),
-  scheduleVaWarmupRemindersForUltraPost: (...a: unknown[]) =>
-    h.scheduleVaWarmupRemindersForUltraPost(...a),
-}));
+// TOMBSTONE (2026-08-08): `vi.mock("@/lib/va/warmup-reminder", …)` lived here
+// (cancelVaWarmupReminderJobs + scheduleVaWarmupRemindersForUltraPost). The
+// module was deleted with the in-app warmup product; a stale mock of a
+// non-existent path is inert, so it is removed rather than left behind.
 vi.mock("@/lib/admin-recipients", () => ({
   adminRecipients: (...a: unknown[]) => h.adminRecipients(...a),
 }));
@@ -173,13 +165,8 @@ beforeEach(() => {
   h.acquireVaSlotLockForCreator.mockResolvedValue(undefined);
   h.postQueueAdd.mockResolvedValue({ id: "job" });
   h.postTargetUpdateMany.mockResolvedValue({ count: 1 });
-  h.vaWarmupTaskUpsert.mockResolvedValue({});
-  h.vaWarmupTaskUpdateMany.mockResolvedValue({ count: 0 });
-  h.vaWarmupTaskDeleteMany.mockResolvedValue({ count: 2 });
   h.enqueuePostReminder.mockResolvedValue(undefined);
   h.cancelPostReminderJob.mockResolvedValue(undefined);
-  h.cancelVaWarmupReminderJobs.mockResolvedValue(undefined);
-  h.scheduleVaWarmupRemindersForUltraPost.mockResolvedValue(undefined);
   h.createNotification.mockResolvedValue({ ok: true });
   // A recipient IS available — so "no admin alert" proves the code CHOSE not to
   // alert, not that there was nobody to email.
@@ -225,7 +212,6 @@ describe("dispatchUltraPost — revision lands inside the claim window (S2)", ()
     // the atomic unit ran, and nothing after the tx ran.
     expect(claimAttempts()).toBe(1);
     expect(h.postTargetUpdateMany).not.toHaveBeenCalled();
-    expect(h.vaWarmupTaskUpsert).not.toHaveBeenCalled();
     expect(h.postQueueAdd).not.toHaveBeenCalled();
 
     // DECISIVE: a mid-revision approve is NOT an ops failure — it must never page
@@ -252,7 +238,6 @@ describe("dispatchUltraPost — revision lands inside the claim window (S2)", ()
     // Never scheduled a row with a null videoId (the worker would break on it).
     expect(h.postQueueAdd).not.toHaveBeenCalled();
     expect(h.postTargetUpdateMany).not.toHaveBeenCalled();
-    expect(h.vaWarmupTaskUpsert).not.toHaveBeenCalled();
     expect(h.enqueueEmail).not.toHaveBeenCalled();
   });
 
@@ -284,7 +269,6 @@ describe("dispatchUltraPost — revision lands inside the claim window (S2)", ()
     expect(res.scheduledAt?.getTime()).toBe(EXPECTED_SLOT.getTime());
     expect(claimAttempts()).toBe(1);
     expect(h.postTargetUpdateMany).toHaveBeenCalledTimes(1);
-    expect(h.vaWarmupTaskUpsert).toHaveBeenCalledTimes(2);
     expect(h.postQueueAdd).toHaveBeenCalledTimes(1);
   });
 });

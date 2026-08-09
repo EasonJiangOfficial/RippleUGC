@@ -6,12 +6,14 @@
  *   - getPlanStatus: daysLeft ceil boundaries, trialUser (trialing & no sub),
  *     trialExpired masking when the effective plan is paid, ADMIN-with-trial,
  *     and the null-user path.
- *   - canCreateWarmupSession: the FREE plan's warmupsPerDay=0 "Pro/Max only"
- *     message vs ADMIN unlimited.
  *   - isRealStripeSubscriptionId: null/undefined/sentinel/empty/prefix edges.
  *
- * effectivePlan/getPlanStatus/canCreateWarmupSession all read the DB via
- * prisma, so prisma + stripe are mocked — no live DB, no Stripe.
+ * TOMBSTONE (2026-08-08): a `canCreateWarmupSession` block also lived here (the
+ * FREE plan's warmupsPerDay=0 "Pro/Max only" message vs ADMIN unlimited). That
+ * function went with the in-app warmup product.
+ *
+ * effectivePlan/getPlanStatus both read the DB via prisma, so prisma + stripe
+ * are mocked — no live DB, no Stripe.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -36,7 +38,6 @@ vi.mock("@/lib/stripe", () => ({
 }));
 
 import {
-  canCreateWarmupSession,
   effectivePlan,
   getPlanStatus,
   isRealStripeSubscriptionId,
@@ -183,57 +184,6 @@ describe("isRealStripeSubscriptionId", () => {
   it("rejects strings that merely contain sub_ but do not start with it", () => {
     expect(isRealStripeSubscriptionId("not_a_sub_123")).toBe(false);
     expect(isRealStripeSubscriptionId(" sub_123")).toBe(false);
-  });
-});
-
-// ── canCreateWarmupSession — FREE (zero quota) vs ADMIN (unlimited) ───────────
-
-describe("canCreateWarmupSession — quota edges", () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it("blocks a FREE user with the Pro/Max upsell message (warmupsPerDay = 0)", async () => {
-    mockUserFindUnique.mockResolvedValue({ plan: "FREE", trialEndsAt: null });
-
-    const result = await canCreateWarmupSession("u1");
-
-    expect(result.allowed).toBe(false);
-    if (!result.allowed) {
-      expect(result.reason).toBe("Auto warmup is available on Pro and Max plans.");
-    }
-    // The zero-quota branch must short-circuit BEFORE counting sessions.
-    expect(mockEngagementSessionCount).not.toHaveBeenCalled();
-  });
-
-  it("allows an ADMIN user unconditionally (Infinity quota) without counting", async () => {
-    mockUserFindUnique.mockResolvedValue({ plan: "ADMIN", trialEndsAt: null });
-
-    const result = await canCreateWarmupSession("u1");
-
-    expect(result).toEqual({ allowed: true });
-    expect(mockEngagementSessionCount).not.toHaveBeenCalled();
-  });
-
-  it("returns User not found when the user row is missing", async () => {
-    mockUserFindUnique.mockResolvedValue(null);
-
-    const result = await canCreateWarmupSession("ghost");
-
-    expect(result.allowed).toBe(false);
-    if (!result.allowed) expect(result.reason).toBe("User not found");
-  });
-
-  it("treats an active-trial FREE user as MAX (warmup allowed, counted against 25)", async () => {
-    mockUserFindUnique.mockResolvedValue({
-      plan: "FREE",
-      trialEndsAt: new Date(Date.now() + 60_000),
-    });
-    mockEngagementSessionCount.mockResolvedValue(24);
-
-    const result = await canCreateWarmupSession("u1");
-
-    expect(result).toEqual({ allowed: true });
-    // It reached the count step (so it did NOT take the zero-quota FREE branch).
-    expect(mockEngagementSessionCount).toHaveBeenCalledTimes(1);
   });
 });
 

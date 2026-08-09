@@ -127,31 +127,14 @@ describe("roster + query scoping (IDOR surface)", () => {
         where: { userId: { in: ids }, archivedAt: null },
       }),
     );
-    // The today-window row query is roster-scoped…
-    expect(vaWarmupTaskFindMany).toHaveBeenCalledTimes(1);
-    const todayWhere = (
-      vaWarmupTaskFindMany.mock.calls[0][0] as {
-        where: { scheduledPost: { userId: { in: string[] } } };
-      }
-    ).where;
-    expect(todayWhere.scheduledPost.userId.in).toEqual(ids);
-    // …and the all-time MISSED total is ONE DB count per roster creator,
-    // each pinned to a single roster id (never an unscoped count).
-    expect(vaWarmupTaskCount).toHaveBeenCalledTimes(ids.length);
-    const countedIds = vaWarmupTaskCount.mock.calls.map(
-      (call) =>
-        (
-          call[0] as {
-            where: { status: string; scheduledPost: { userId: string } };
-          }
-        ).where.scheduledPost.userId,
-    );
-    expect(countedIds.sort()).toEqual([...ids].sort());
-    for (const call of vaWarmupTaskCount.mock.calls) {
-      expect(
-        (call[0] as { where: { status: string } }).where.status,
-      ).toBe("MISSED");
-    }
+    // TOMBSTONE + INVERSION (2026-08-08): two more roster-scoping assertions
+    // lived here — the today-window `vaWarmupTask.findMany` had to carry
+    // `scheduledPost.userId.in === roster ids`, and the all-time MISSED total
+    // had to be ONE `count` per roster creator, each pinned to a SINGLE id with
+    // `status: "MISSED"` (never an unscoped count). Both queries went with the
+    // in-app warmup product; the IDOR surface they guarded no longer exists.
+    expect(vaWarmupTaskFindMany).not.toHaveBeenCalled();
+    expect(vaWarmupTaskCount).not.toHaveBeenCalled();
   });
 
   it("leaked foreign rows (userId outside the roster) never surface in the response", async () => {
@@ -169,9 +152,8 @@ describe("roster + query scoping (IDOR surface)", () => {
         campaignId: "camp-a",
       },
     ]);
-    // Today-window rows leak a foreign user; the per-creator MISSED counts
-    // are pinned to roster ids by construction (count where userId = <id>),
-    // so the leak surface is the row query only.
+    // Seeded but UNREAD: the warmup row query is deleted, so even a leaky
+    // delegate cannot reach the response.
     vaWarmupTaskFindMany.mockResolvedValue([
       {
         kind: "PRE",
@@ -204,14 +186,16 @@ describe("roster + query scoping (IDOR surface)", () => {
     // Foreign post at 01:00 doesn't become anyone's nextPostAt.
     expect(rowA.nextPostAt).toBe("2026-07-08T12:00:00.000Z");
     expect(rowB.nextPostAt).toBeNull();
-    // Foreign warmup chips / missed counts / campaign warnings don't bleed.
+    // Foreign campaign warnings don't bleed, and the deleted warmup fields are
+    // absent from the payload entirely (they cannot leak what is not projected).
     for (const row of body.creators) {
-      expect(row.todayTasks).toEqual([]);
-      expect(row.missedCount).toBe(0);
+      expect(row.todayTasks).toBeUndefined();
+      expect(row.missedCount).toBeUndefined();
       expect(row.warnings).not.toContain(
         "Foreign Brand: no Drive folder linked",
       );
     }
+    expect(vaWarmupTaskFindMany).not.toHaveBeenCalled();
   });
 
   it("VaProfile lookup dedupes a shared VA and is scoped to assigned vaIds only", async () => {

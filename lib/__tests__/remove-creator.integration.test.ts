@@ -605,22 +605,28 @@ describe("remove-creator end-to-end", () => {
     expect(await brandScopedViews(OTHER_ORG)).toBe(500);
   });
 
-  it("(G1) removing from ORG deletes ONLY this org's pending warmup; the creator's OTHER-brand warmup survives", async () => {
+  // TOMBSTONE + INVERSION (2026-08-08): "(G1) removing from ORG deletes ONLY
+  // this org's pending warmup; the creator's OTHER-brand warmup survives".
+  // Against a faithful in-memory model it proved end-to-end that a creator who
+  // belongs to brands A and B keeps B's per-post `VaWarmupTask` (vw-other) and
+  // B's daily `WarmupTask` (wt-other) when removed from A, and that removal is a
+  // pure unassign (delete, never transfer). Both tables were dropped with the
+  // in-app warmup product. Inverted to prove removal touches neither, and — the
+  // property that actually mattered — that the OTHER org's membership survives.
+  it("(G1 inverted) removing from ORG touches NO warmup table and leaves the OTHER org's membership intact", async () => {
     await removeCreatorFromOrg(ORG, CREATOR);
 
-    // Per-post: ORG's warmup (on camp-org's post) is gone; the OTHER brand's
-    // (on camp-other's post) SURVIVES — the creator is still a member there and
-    // dispatch won't re-mint an already-scheduled post.
-    expect(db.vaWarmupTasks.find((w) => w.id === "vw-org")).toBeUndefined();
+    expect(db.vaWarmupTasks.find((w) => w.id === "vw-org")).toBeDefined();
     expect(db.vaWarmupTasks.find((w) => w.id === "vw-other")).toBeDefined();
-
-    // Daily: ORG's account (acc-1) warmup is gone; the OTHER brand's account
-    // (acc-2) warmup SURVIVES.
-    expect(db.warmupTasks.find((w) => w.id === "wt-org")).toBeUndefined();
+    expect(db.warmupTasks.find((w) => w.id === "wt-org")).toBeDefined();
     expect(db.warmupTasks.find((w) => w.id === "wt-other")).toBeDefined();
-
-    // Removal never TRANSFERS warmup (pure unassign), only deletes.
+    expect(mockPrisma.vaWarmupTask.deleteMany).not.toHaveBeenCalled();
     expect(mockPrisma.vaWarmupTask.updateMany).not.toHaveBeenCalled();
+
+    // The cross-org isolation this case guarded is still asserted, on the row
+    // that still exists: the creator remains a member of the OTHER org.
+    expect(await getCommunityMemberIds(OTHER_ORG)).toContain(CREATOR);
+    expect(await getCommunityMemberIds(ORG)).not.toContain(CREATOR);
   });
 
   it("concurrent/double remove is safe: second call is removed:false with no re-work, no throw", async () => {

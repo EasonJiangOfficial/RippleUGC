@@ -94,20 +94,12 @@ export interface EditorDashboardResponse {
   activity: WorkspaceActivityItem[];
 }
 
-export interface VaDashboardOverview {
-  warmupCompleted: number;
-  warmupTodayDone: number;
-  warmupTodayTotal: number;
-  assignedCreators: number;
-  upcomingPosts: number;
-  completionRate: number | null;
-}
-
-export interface VaDashboardResponse {
-  period: WorkspacePeriod;
-  overview: VaDashboardOverview;
-  trend: WorkspaceTrendPoint[];
-  byCreator: WorkspacePersonRow[];
-  todayQueue: WorkspaceQueueBar[];
-  activity: WorkspaceActivityItem[];
-}
+/*
+ * TOMBSTONE (2026-08-08): `VaDashboardOverview` and `VaDashboardResponse` lived
+ * here — the wire shape of `GET /api/va/dashboard`. Every field on the overview
+ * (`warmupCompleted`, `warmupTodayDone`, `warmupTodayTotal`, `completionRate`)
+ * plus the `trend`, `todayQueue` and `activity` arrays were `WarmupTask`-derived,
+ * so the route, `lib/va/dashboard.ts` and this contract all went with the in-app
+ * warmup product. `VaDashboardView` now reads `GET /api/va/creators` directly.
+ * See lib/posts/warmup-gate.ts.
+ */

@@ -8,7 +8,6 @@ import { describe, it, expect, vi } from "vitest";
 
 vi.mock("@/lib/feature-flags", () => ({
   TWO_FACTOR_ENABLED: false,
-  WARMUP_FEATURE_ENABLED: false,
 }));
 
 import { passesTwoFactorGate } from "@/lib/auth/authorize-gate";

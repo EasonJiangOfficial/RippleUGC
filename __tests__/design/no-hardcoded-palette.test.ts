@@ -152,7 +152,6 @@ const NOT_YET_CONVERTED = [
   // the design call the entry was waiting for had been made, and the merge
   // only had to spend it in tokens (--color-primary for the counts,
   // --color-success for the money stat). The ratchet only turns one way.
-  "app/community/warmup-qa/page.tsx",
   "components/accounts/ConnectWarmupWarningModal.tsx",
   "components/brand/DocumentList.tsx",
   "components/brand/DocumentUpload.tsx",
@@ -202,7 +201,6 @@ const NOT_YET_CONVERTED = [
   // ── Non-UI / dev-only ──────────────────────────────────────────────────
   // A route handler returning class-name strings as data, a design-lab page,
   // a form-control accent, and a debug scan view.
-  "app/api/va/dashboard/route.ts",
   "app/design-lab/loader/page.tsx",
   "components/brand/ConnectBankCard.tsx",
   "components/brand/CreatorPaymentCustomizeCard.tsx",

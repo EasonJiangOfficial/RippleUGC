@@ -42,8 +42,6 @@ import type { CreatorTrendAlertType } from "@/lib/alerts/creator-trends/types";
 import { alertChipText as creatorAlertChipText } from "@/lib/alerts/creator-trends/chip";
 import type { EditorTrendAlertType } from "@/lib/alerts/editor-trends/types";
 import { alertChipText as editorAlertChipText } from "@/lib/alerts/editor-trends/chip";
-import type { VaTrendAlertType } from "@/lib/alerts/va-trends/types";
-import { alertChipText as vaAlertChipText } from "@/lib/alerts/va-trends/chip";
 import type { CampaignTrendAlertType } from "@/lib/alerts/campaign-trends/types";
 import { alertChipText as campaignAlertChipText } from "@/lib/alerts/campaign-trends/chip";
 import type { OrgTrendAlertDTO } from "@/lib/alerts/org-trend-feed";
@@ -74,12 +72,10 @@ const EDITOR_TYPE_ICON: Record<EditorTrendAlertType, LucideIcon> = {
   EDITOR_QUEUE_CLEARED: CheckCircle2,
 };
 
-const VA_TYPE_ICON: Record<VaTrendAlertType, LucideIcon> = {
-  VA_WARMUP_BACKLOG: Clock,
-  VA_WARMUP_SLOW: TrendingDown,
-  VA_WARMUP_STRONG: TrendingUp,
-  VA_QUEUE_CLEARED: CheckCircle2,
-};
+// TOMBSTONE (2026-08-08): `VA_TYPE_ICON` mapped the four `VaTrendAlert` types
+// (VA_WARMUP_BACKLOG / _SLOW / _STRONG / VA_QUEUE_CLEARED) and the `case "va"`
+// arm below rendered them with a "View VA →" link. All four thresholds were
+// `WarmupTask` counts, so the family went with the in-app warmup product.
 
 const CAMPAIGN_TYPE_ICON: Record<CampaignTrendAlertType, LucideIcon> = {
   UNDER_DELIVERY: TrendingDown,
@@ -112,7 +108,7 @@ export function AlertCard({
   const isWin = alert.group === "WINS";
 
   // Per-subjectKind derived display fields. A switch (rather than nested
-  // ternaries) keeps this readable now that there are 4 subject kinds.
+  // ternaries) keeps this readable now that there are 3 subject kinds.
   const subject = (() => {
     switch (alert.subjectKind) {
       case "editor":
@@ -128,20 +124,6 @@ export function AlertCard({
           label: "View Editor →",
           unknownName: "Unknown editor",
           ariaKind: "editor",
-        };
-      case "va":
-        return {
-          icon: VA_TYPE_ICON[alert.alertType] ?? Zap,
-          chip: vaAlertChipText(alert),
-          name: alert.vaName,
-          image: alert.vaImage,
-          href:
-            variant === "brand"
-              ? `/brand/team/va/${alert.vaId}`
-              : `/community/team/va/${alert.vaId}`,
-          label: "View VA →",
-          unknownName: "Unknown VA",
-          ariaKind: "VA",
         };
       case "campaign":
         // Org dashboards have no dedicated per-campaign detail page — the

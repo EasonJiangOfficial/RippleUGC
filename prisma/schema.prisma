@@ -695,8 +695,9 @@ model User {
   creatorTrendAlerts CreatorTrendAlert[] @relation("CreatorTrendAlerts")
   brandEditorTrendAlerts EditorTrendAlert[] @relation("BrandEditorTrendAlerts")
   editorTrendAlerts      EditorTrendAlert[] @relation("EditorTrendAlerts")
-  brandVaTrendAlerts     VaTrendAlert[]     @relation("BrandVaTrendAlerts")
-  vaTrendAlerts          VaTrendAlert[]     @relation("VaTrendAlerts")
+  // TOMBSTONE (2026-08-08): `brandVaTrendAlerts` / `vaTrendAlerts`
+  // (VaTrendAlert[]) — the warmup-derived VA trend alerts. See the model
+  // tombstone further down this file.
   brandCampaignTrendAlerts CampaignTrendAlert[] @relation("BrandCampaignTrendAlerts")
 
   // Creator Marketplace — inquiries received through this creator's listed
@@ -724,17 +725,14 @@ model User {
   managedByVa      VaAssignment?  @relation("ManagedByVa")
   vaInvites        VaInvite[]     @relation("VaInvites")
   // VA shift/timezone profile (one per VA human — see model VaProfile). The
-  // grid scheduler anchors every warmup slot to this profile's shift.
+  // grid scheduler still anchors every posting slot to this profile's shift.
   vaProfile        VaProfile?
-  // As a VA, the per-post warmup tasks assigned to me (see model VaWarmupTask).
-  // Named distinctly from the older daily WarmupTask relations below.
-  assignedVaWarmupTasks VaWarmupTask[] @relation("VaWarmupTaskVa")
 
-  // HUMAN-in-the-loop daily warmup queue (VA product, #172). As a VA, the
-  // warmup tasks assigned to me; as a creator, the tasks a VA works on my
-  // accounts. See model WarmupTask.
-  warmupTasksAsVa      WarmupTask[] @relation("WarmupTaskVa")
-  warmupTasksAsCreator WarmupTask[] @relation("WarmupTaskCreator")
+  // TOMBSTONE (2026-08-08): three warmup relations lived here —
+  // `assignedVaWarmupTasks` (VaWarmupTask[], the per-post PRE/POST runsheet
+  // tasks) and `warmupTasksAsVa` / `warmupTasksAsCreator` (WarmupTask[], the
+  // daily human warmup checklist). Both models were dropped with the in-app
+  // warmup product; see their tombstones further down this file.
 
   // EDITOR team-staff workflow (org-scoped): as an editor (a BrandTeamMember
   // with role="EDITOR"), the students this account edits for; as a student, the
@@ -764,10 +762,9 @@ model User {
   // Per-job editor earnings — RECORDED ONLY, money OFF (Q13). NEVER escrow.
   editorEarnings        EditorEarning[] @relation("EditorEarningEditor")
 
-  // Paid VA-warmup add-on entitlement for this org (VA product, #172). One row
-  // per org (this brand/community User), created/toggled ACTIVE only by the
-  // Stripe webhook — server-authoritative. See model WarmupEntitlement.
-  warmupEntitlement WarmupEntitlement? @relation("WarmupEntitlementOrg")
+  // TOMBSTONE (2026-08-08): `warmupEntitlement` (WarmupEntitlement?) — the paid
+  // VA-warmup add-on, one row per org, webhook-written. Dropped with the in-app
+  // warmup product; see the model tombstone further down this file.
 
   // Per-user metering rollup (admin cost dashboard, docs/plans — see
   // lib/usage/meter.ts). SetNull on delete: a deleted user's historical usage
@@ -1188,9 +1185,20 @@ model ConnectedAccount {
   browserCookies  String?   @db.Text // AES-256-GCM encrypted JSON array of cookies
   cookieLinkedAt  DateTime? // when cookies were last saved
   cookieExpiresAt DateTime? // estimated expiry (IG: 90d, TikTok: 30d)
-  autoWarmup      Boolean   @default(false) // auto warmup before/after scheduled posts
+  // TOMBSTONE (2026-08-08): `autoWarmup Boolean @default(false)` — the per-account
+  // opt-in for the automated warmup bot. It was HALF of `isWarmupEligibleAccount`
+  // (the other half being `browserCookies`), and the UI toggle that wrote it had
+  // already been removed. Dropped with the in-app warmup product.
+  //
+  // `browserCookies` / `cookieLinkedAt` / `cookieExpiresAt` / `proxyUrl` /
+  // `fingerprintSeed` are DELIBERATELY KEPT: they are the bot's ENCRYPTED
+  // CREDENTIALS, they were already inert after the 2026-07-12 bot strip, and a
+  // dense set of leak guards (.semgrep/rippleugc.yml,
+  // lib/connected-account/forbidden-response-fields.ts, and ~8
+  // credential-sentinel route tests) exists specifically to prove they never
+  // reach a client. Removing the columns would remove those guards' subject.
 
-  // Warmup bot anti-detection config
+  // Warmup bot anti-detection config (inert — see the tombstone above)
   proxyUrl        String? @db.Text // per-account residential/mobile proxy — AES-256-GCM encrypted "http://user:pass@host:port"
   fingerprintSeed String? // stable random seed (UUID) for deterministic per-account browser fingerprint
 
@@ -1220,7 +1228,8 @@ model ConnectedAccount {
   scheduledPosts     PostTarget[]
   platformPosts      PlatformPost[]
   engagementSessions EngagementSession[]
-  warmupTasks        WarmupTask[]
+  // TOMBSTONE (2026-08-08): `warmupTasks WarmupTask[]` — the daily human warmup
+  // checklist rows for this account (@@unique([connectedAccountId, day])).
   refreshTargets     RefreshTarget[]
   // Reverse of PublicCreator.sourcedFromConnectedAccount — the popular-creator
   // corpus row(s) this account currently backs (usually 0 or 1; see
@@ -1375,8 +1384,10 @@ model ScheduledPost {
   hashtags        String?    @db.Text
   firstComment    String?    @db.Text
   scheduledAt     DateTime
-  recordWarmup    Boolean    @default(false) // record warmup sessions for this post
-  warmupScheduled Boolean    @default(false) // true only when warmup jobs were actually enqueued for this post
+  // TOMBSTONE (2026-08-08): `recordWarmup` (screen-record the bot's warmup
+  // session) and `warmupScheduled` (the per-post warmup decision the publish
+  // worker gated its warmup enqueue on) lived here. Both were dropped with the
+  // in-app warmup product; the composer had already hard-coded both to false.
   publishJobId    String? // current BullMQ job ID — used to detect stale jobs after reschedule
   rejectionReason String?    @db.Text // brand's reason for rejection
   status          PostStatus @default(SCHEDULED)
@@ -1702,7 +1713,8 @@ model ScheduledPost {
   engagementSessions EngagementSession[]
   comments           PostComment[]
   approvalRecords    ApprovalRecord[]
-  vaWarmupTasks      VaWarmupTask[]
+  // TOMBSTONE (2026-08-08): `vaWarmupTasks VaWarmupTask[]` — this post's two
+  // PRE/POST VA warmup blocks.
   // ULTRA shared editor POOL (Inc 6b): the 1:1 claimable pool task minted from
   // this Ultra script row. Additive; null on every non-Ultra / pre-mint row.
   editTask           EditTask?
@@ -5753,35 +5765,20 @@ model EditorTrendAlert {
   @@index([brandId, lastTriggeredAt(sort: Desc)])
   @@index([editorId])
 }
-/// VA warmup / queue alert — one row per (org, va, alertType, period).
-/// Money-free: warmup counts only (see lib/alerts/va-trends).
-model VaTrendAlert {
-  id       String @id @default(cuid())
-  brandId  String
-  vaId     String
-
-  alertType String // see lib/alerts/va-trends/catalog.ts
-  severity  String @default("WARN") // "WIN" | "INFO" | "WARN"
-  title     String
-  message   String @db.Text
-  context   Json?
-  period    String @default("7d")
-
-  readAt          DateTime?
-  dismissedAt     DateTime?
-  cooldownUntil   DateTime
-  lastTriggeredAt DateTime  @default(now())
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
-
-  brand User @relation("BrandVaTrendAlerts", fields: [brandId], references: [id], onDelete: Cascade)
-  va    User @relation("VaTrendAlerts", fields: [vaId], references: [id], onDelete: Cascade)
-
-  @@unique([brandId, vaId, alertType, period])
-  @@index([brandId, dismissedAt, readAt])
-  @@index([brandId, lastTriggeredAt(sort: Desc)])
-  @@index([vaId])
-}
+/// TOMBSTONE (2026-08-08) — `model VaTrendAlert` LIVED HERE.
+///
+/// One row per (org, va, alertType, period) for the four VA trend alerts:
+/// VA_WARMUP_BACKLOG, VA_WARMUP_SLOW, VA_WARMUP_STRONG and VA_QUEUE_CLEARED.
+/// EVERY one of those thresholds was computed from that VA's `WarmupTask`
+/// counts, so the whole family is warmup and went with the in-app warmup
+/// product (lib/alerts/va-trends/*, worker/va-trend-alerts.ts, the "va" arm of
+/// the org alert feed, and its 06:00 UTC cron).
+///
+/// ⚠️ REVIEWER NOTE: unlike WarmupTask / VaWarmupTask / WarmupEntitlement, this
+/// table's production row count was NOT independently verified before the drop.
+/// It is a derived ALERTS table (no user content, no money), and every row it
+/// can hold is a warmup alert — but confirm the count before APPLYING the
+/// migration.
 
 /// Campaign under-delivery / pace alert — one row per (org, campaign, alertType, period).
 /// Money-free: dailyVideos target + published-post counts only (see
@@ -6330,130 +6327,42 @@ model VaProfile {
   updatedAt    DateTime @updatedAt
 }
 
-/// ULTRA per-post VA warmup task — one row per (post, kind) minted by
-/// dispatchUltraPost when a brand-approved video takes a grid slot. Makes the
-/// P0 "silent missed warmup" class visible: a worker sweep flips `status`
-/// MISSED when a window closes unacknowledged.
-///   kind   = "PRE" | "POST"          (pre = [T−10,T] login+scroll; post = [T,T+5] engage)
-///   status = "PENDING" | "DONE" | "MISSED"   (String not enum — matches the
-///            recent editorState/approvalMode additive convention in this file;
-///            NOTE: the older WarmupTask model uses the WarmupTaskStatus enum)
-/// `vaUserId` FKs to the assigned VA (User) with ON DELETE CASCADE so a deleted
-/// VA can't orphan runsheet tasks (Codex MEDIUM); tasks are re-minted for the
-/// reassigned VA. @@unique([scheduledPostId, kind]) makes minting idempotent.
-/// See .claude/plan/ultra-workflow-v2.md §3.
-model VaWarmupTask {
-  id              String        @id @default(cuid())
-  scheduledPostId String
-  scheduledPost   ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
-  vaUserId        String
-  vaUser          User          @relation("VaWarmupTaskVa", fields: [vaUserId], references: [id], onDelete: Cascade)
-  kind            String
-  windowStart     DateTime
-  windowEnd       DateTime
-  status          String        @default("PENDING")
-  claimedAt       DateTime?
-  completedAt     DateTime?
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
-
-  @@unique([scheduledPostId, kind])
-  @@index([vaUserId, windowStart])
-  @@index([status, windowEnd])
-}
-
-/// HUMAN-in-the-loop DAILY warmup queue (VA product, #172). DISTINCT from the
-/// automated engagement bot (EngagementSession + worker/warmup.ts + warmupQueue):
-/// this is a checklist a VA works through BY HAND each day — one row per
-/// (connectedAccount, dayIndex). `day` is the UTC day index
-/// (floor(epochMs / 86_400_000)); @@unique([connectedAccountId, day]) makes the
-/// daily generation idempotent (createMany skipDuplicates upserts once per
-/// account per day, so a re-run or a second replica winning the cron-lock race
-/// never double-creates).
+/// TOMBSTONE (2026-08-08) — `model VaWarmupTask` LIVED HERE.
 ///
-/// Lifecycle: PENDING → CLAIMED (a VA takes it, stamps claimedAt) → DONE (VA
-/// finished, stamps completedAt) → QA_PASSED | QA_FAILED (leader/owner review,
-/// a follow-up UI). MONEY-FREE: warmup only, never earnings.
+/// The ULTRA per-post VA warmup task: one row per (post, kind), minted by
+/// `dispatchUltraPost` when a brand-approved video took a grid slot.
+///   kind   = "PRE" | "POST"   (PRE = [T−10, T] VPN + Chrome-profile login +
+///                              scroll; POST = [T, T+5] engage after go-live)
+///   status = "PENDING" | "DONE" | "MISSED", swept to MISSED by a 60s cron when
+///            a window closed unacknowledged (the "silent missed warmup" class)
+///   @@unique([scheduledPostId, kind]) made minting idempotent.
+/// It fed the `/va/today` runsheet and the subscribable iCal feed.
+/// VERIFIED 0 ROWS IN PRODUCTION 2026-08-08 (read-only) before deletion.
+
+/// TOMBSTONE (2026-08-08) — `model WarmupTask` AND `enum WarmupTaskStatus`
+/// LIVED HERE.
 ///
-/// `vaUserId` is deterministic: VaAssignment.creatorUserId is UNIQUE, so each
-/// creator (hence each of its accounts) maps to exactly one VA at generation
-/// time.
-model WarmupTask {
-  id                 String           @id @default(cuid())
-  vaUserId           String
-  creatorUserId      String
-  connectedAccountId String
-  day                Int // UTC day index = floor(epochMs / 86_400_000)
-  status             WarmupTaskStatus @default(PENDING)
-  claimedAt          DateTime?
-  completedAt        DateTime?
-  notes              String?          @db.Text
-  createdAt          DateTime         @default(now())
+/// The HUMAN-in-the-loop DAILY warmup queue (VA product, #172): one row per
+/// (connectedAccount, UTC day index), generated at 08:15 UTC for every assigned
+/// creator's live IG/TikTok account in an org holding an ACTIVE paid
+/// `WarmupEntitlement`, and worked by hand off `/va/warmup`. Lifecycle
+/// PENDING → CLAIMED → DONE → QA_PASSED | QA_FAILED.
+/// VERIFIED 0 ROWS IN PRODUCTION 2026-08-08 (read-only) before deletion.
 
-  va               User             @relation("WarmupTaskVa", fields: [vaUserId], references: [id], onDelete: Cascade)
-  creator          User             @relation("WarmupTaskCreator", fields: [creatorUserId], references: [id], onDelete: Cascade)
-  connectedAccount ConnectedAccount @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
-
-  @@unique([connectedAccountId, day])
-  @@index([vaUserId, day])
-  @@index([creatorUserId])
-}
-
-enum WarmupTaskStatus {
-  PENDING
-  CLAIMED
-  DONE
-  QA_PASSED
-  QA_FAILED
-}
-
-/// Paid VA-warmup ADD-ON entitlement for one org (VA product, #172).
+/// TOMBSTONE (2026-08-08) — `model WarmupEntitlement` LIVED HERE.
 ///
-/// The warmup product is sold as a SEPARATE Stripe subscription (its own price,
-/// STRIPE_WARMUP_PRICE_ID) on the org's existing Stripe customer — distinct from
-/// the org account's plan subscription. This row is the org-scoped entitlement
-/// the rest of the app gates on: the daily human warmup queue only generates for
-/// orgs whose entitlement is ACTIVE, and the (shelved) warmup bot only runs for
-/// an org that is BOTH active AND has opted in via `botRunEnabled`.
+/// The PAID VA-warmup add-on: one row per org, sold as a SEPARATE Stripe
+/// subscription (`STRIPE_WARMUP_PRICE_ID`) on the org's existing customer,
+/// distinct from the plan subscription. `active` / `stripeSubscriptionId` /
+/// `stripePriceId` / `currentPeriodEnd` / `subscriptionCreatedAt` were written
+/// EXCLUSIVELY by the Stripe webhook (never by a user-facing route);
+/// `botRunEnabled` was the leader's opt-in for the automated warmup bot.
+/// VERIFIED 0 ROWS AND 0 ACTIVE PAID ADD-ONS IN PRODUCTION 2026-08-08
+/// (read-only) before deletion.
 ///
-/// MONEY-SAFETY — SERVER-AUTHORITATIVE. `active`, `stripeSubscriptionId`,
-/// `stripePriceId` and `currentPeriodEnd` are written EXCLUSIVELY by the Stripe
-/// webhook (subscription created/updated/deleted + invoice.paid). No user-facing
-/// route ever sets `active` — a leader can only toggle `botRunEnabled`, and that
-/// flag is inert unless `active` is true (so a leader can never grant themselves
-/// warmup without the paid subscription, and a VA can never grant it at all).
-///
-/// Keyed unique on `brandId` (the org User id): one entitlement per org.
-model WarmupEntitlement {
-  id                   String    @id @default(cuid())
-  /// The org (brand/community User) that purchased the add-on. UNIQUE.
-  brandId              String    @unique
-  /// TRUE only while the Stripe warmup subscription is active/trialing.
-  /// Webhook-written ONLY — never set by a user-facing route.
-  active               Boolean   @default(false)
-  /// Leader opt-IN for the automated warmup bot assist. Inert unless `active`
-  /// AND the global WARMUP_FEATURE_ENABLED kill-switch is on. Defaults OFF.
-  botRunEnabled        Boolean   @default(false)
-  /// The Stripe warmup subscription id backing this entitlement (webhook-set).
-  stripeSubscriptionId String?
-  /// The Stripe warmup price id (webhook-set) — the add-on's own price.
-  stripePriceId        String?
-  /// Current billing-period end from Stripe (webhook-set), for display/audit.
-  /// NOT the out-of-order freshness key (an older annual sub can outlast a newer
-  /// monthly one) — see subscriptionCreatedAt.
-  currentPeriodEnd     DateTime?
-  /// The Stripe subscription's `created` timestamp (webhook-set). FRESHNESS KEY
-  /// for the out-of-order activate guard: a genuinely newer subscription always
-  /// has a later `created`, regardless of billing interval. Nullable (older rows
-  /// / a null incoming created can't be proven newer → never displaces a live sub).
-  subscriptionCreatedAt DateTime?
-  createdAt            DateTime  @default(now())
-  updatedAt            DateTime  @updatedAt
-
-  brand User @relation("WarmupEntitlementOrg", fields: [brandId], references: [id], onDelete: Cascade)
-
-  @@index([active])
-}
+/// The money-safety machinery it carried is documented in the webhook tombstone
+/// (app/api/stripe/webhook/route.ts) — read that before re-introducing any
+/// per-org add-on subscription.
 
 /// ULTRA: magic-link invite for a creator's dedicated VA account.
 /// Raw tokens are NEVER stored (Inc 9 hardening): `tokenHash` is the SHA-256

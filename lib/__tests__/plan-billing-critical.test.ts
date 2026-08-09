@@ -22,7 +22,7 @@ vi.mock("@/lib/stripe", () => ({
   stripe: { subscriptions: { cancel: vi.fn(), list: vi.fn() } },
 }));
 
-import { canCreatePost, canCreateWarmupSession } from "@/lib/plan";
+import { canCreatePost } from "@/lib/plan";
 
 describe("plan quota billing-critical behavior", () => {
   beforeEach(() => {
@@ -56,30 +56,18 @@ describe("plan quota billing-critical behavior", () => {
     }
   });
 
-  it("counts daily warmup sessions through EngagementSession, not enabled accounts", async () => {
-    mockUserFindUnique.mockResolvedValue({ plan: "PRO", trialEndsAt: null });
-    mockEngagementSessionCount.mockResolvedValue(9);
+  /*
+   * TOMBSTONE (2026-08-08): two cases lived here — "counts daily warmup sessions
+   * through EngagementSession, not enabled accounts" and "blocks warmup session
+   * creation at the daily session cap". Both drove `canCreateWarmupSession`,
+   * which read `PLAN_LIMITS[plan].warmupsPerDay` against a live
+   * `EngagementSession` COUNT. The function and its only route caller
+   * (POST /api/accounts/[id]/auto-warmup) went with the in-app warmup product.
+   *
+   * The `engagementSession.count` mock above is deliberately KEPT: the
+   * EngagementSession table itself was not dropped (its production row count was
+   * never verified), and removing the delegate from this prisma mock would make
+   * the mock diverge from the client.
+   */
 
-    const result = await canCreateWarmupSession("u1");
-
-    expect(result.allowed).toBe(true);
-    expect(mockEngagementSessionCount).toHaveBeenCalledWith({
-      where: expect.objectContaining({
-        sessionType: { in: ["pre-post", "post-post"] },
-        connectedAccount: { userId: "u1" },
-      }),
-    });
-  });
-
-  it("blocks warmup session creation at the daily session cap", async () => {
-    mockUserFindUnique.mockResolvedValue({ plan: "PRO", trialEndsAt: null });
-    mockEngagementSessionCount.mockResolvedValue(10);
-
-    const result = await canCreateWarmupSession("u1");
-
-    expect(result.allowed).toBe(false);
-    if (!result.allowed) {
-      expect(result.reason).toContain("Daily auto warmup limit reached (10/10)");
-    }
-  });
 });

@@ -149,11 +149,12 @@ describe("POST /api/pricing/decision/free", () => {
         planExpiresAt: null,
       },
     });
-    // Auto warmup is Pro-only — disabled on downgrade.
-    expect(mockConnectedAccountUpdateMany).toHaveBeenCalledWith({
-      where: { userId: "u1" },
-      data: { autoWarmup: false },
-    });
+    // TOMBSTONE + INVERSION (2026-08-08): this asserted the downgrade ALSO ran
+    // `connectedAccount.updateMany({ data: { autoWarmup: false } })` — auto
+    // warmup was Pro-only, so a self-downgrade to FREE had to turn it off on
+    // every account. `ConnectedAccount.autoWarmup` was dropped with the in-app
+    // warmup product, so the assertion is flipped: NO connectedAccount write.
+    expect(mockConnectedAccountUpdateMany).not.toHaveBeenCalled();
   });
 
   it("downgrades an expired-trial MAX user to FREE and marks the decision", async () => {

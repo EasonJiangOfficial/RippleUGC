@@ -134,7 +134,8 @@ export const CREATOR_SELF_SCOPED_API_ROUTES = [
   // ── /api/accounts — the creator's connected accounts; `where: { id, userId }` ─
   "/api/accounts",
   "/api/accounts/[id]",
-  "/api/accounts/[id]/auto-warmup",
+  // TOMBSTONE (2026-08-08): "/api/accounts/[id]/auto-warmup" was listed here —
+  // the per-account warmup-bot toggle, deleted with the in-app warmup product.
   "/api/accounts/[id]/cookies",
   "/api/accounts/[id]/sync",
   "/api/accounts/[id]/tiktok-creator-info",

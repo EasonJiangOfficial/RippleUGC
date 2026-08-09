@@ -11,7 +11,7 @@
  *   to creativePhase/editorState), so a live approve could otherwise schedule
  *   the STALE cut. Dispatch reads creativePhase/editorState FRESH and refuses
  *   anything that is not (FEEDBACK, DONE) with reason "not-ready" — no claim, no
- *   publish job, no warmup tasks, no admin alert; the post stays retryable.
+ *   publish job, no admin alert; the post stays retryable.
  *
  *   [S.edge0 — paused campaign] A campaign paused to dailyVideos 0 drops off the
  *   VA roster → no grid. The OLD path let onBrandApproval throw a generic error
@@ -33,9 +33,6 @@ const h = vi.hoisted(() => ({
   scheduledPostFindUnique: vi.fn(),
   scheduledPostUpdateMany: vi.fn(),
   postTargetUpdateMany: vi.fn(),
-  vaWarmupTaskUpsert: vi.fn(),
-  vaWarmupTaskDeleteMany: vi.fn(),
-  vaWarmupTaskUpdateMany: vi.fn(),
   postQueueAdd: vi.fn(),
   enqueuePostReminder: vi.fn(),
   cancelPostReminderJob: vi.fn(),
@@ -43,8 +40,6 @@ const h = vi.hoisted(() => ({
   acquireVaSlotLockForCreator: vi.fn(),
   publishPostEvent: vi.fn(),
   createNotification: vi.fn(),
-  cancelVaWarmupReminderJobs: vi.fn(),
-  scheduleVaWarmupRemindersForUltraPost: vi.fn(),
   adminRecipients: vi.fn(),
   enqueueEmail: vi.fn(),
   // per-test override for the pure scheduler's fill step (default: real impl)
@@ -60,11 +55,9 @@ vi.mock("@/lib/prisma", () => {
     postTarget: {
       updateMany: (...a: unknown[]) => h.postTargetUpdateMany(...a),
     },
-    vaWarmupTask: {
-      upsert: (...a: unknown[]) => h.vaWarmupTaskUpsert(...a),
-      deleteMany: (...a: unknown[]) => h.vaWarmupTaskDeleteMany(...a),
-      updateMany: (...a: unknown[]) => h.vaWarmupTaskUpdateMany(...a),
-    },
+    // TOMBSTONE (2026-08-08): the `vaWarmupTask` delegate lived here. Dispatch
+    // minted two rows inside the tx; the in-app warmup product was deleted.
+    // Omitting the delegate makes a reintroduced mint fail LOUDLY.
     // Interactive tx: same mock as `tx`; a callback throw rejects (real rollback
     // discards the no-op writes — none happen before the guards here anyway).
     $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(prismaObj),
@@ -91,11 +84,10 @@ vi.mock("@/lib/notification-service", () => ({
   createNotification: (...a: unknown[]) => h.createNotification(...a),
 }));
 
-vi.mock("@/lib/va/warmup-reminder", () => ({
-  cancelVaWarmupReminderJobs: (...a: unknown[]) => h.cancelVaWarmupReminderJobs(...a),
-  scheduleVaWarmupRemindersForUltraPost: (...a: unknown[]) =>
-    h.scheduleVaWarmupRemindersForUltraPost(...a),
-}));
+// TOMBSTONE (2026-08-08): `vi.mock("@/lib/va/warmup-reminder", …)` lived here
+// (cancelVaWarmupReminderJobs + scheduleVaWarmupRemindersForUltraPost). The
+// module was deleted with the in-app warmup product; a stale mock of a
+// non-existent path is inert, so it is removed rather than left behind.
 
 vi.mock("@/lib/admin-recipients", () => ({
   adminRecipients: (...a: unknown[]) => h.adminRecipients(...a),
@@ -141,7 +133,7 @@ const VA_ID = "va-1";
 const TZ = "America/Los_Angeles";
 
 // 08:00 local PDT → before the 09:00 shift start, so the first grid slot
-// (09:00 local) is warmup-doable and qualifies.
+// (09:00 local) qualifies.
 const NOW = new Date("2026-07-08T15:00:00.000Z");
 
 const PROFILE: VaShiftProfile = {
@@ -242,13 +234,8 @@ beforeEach(() => {
   h.acquireVaSlotLockForCreator.mockResolvedValue(undefined);
   h.postQueueAdd.mockResolvedValue({ id: "job" });
   h.postTargetUpdateMany.mockResolvedValue({ count: 1 });
-  h.vaWarmupTaskUpsert.mockResolvedValue({});
-  h.vaWarmupTaskDeleteMany.mockResolvedValue({ count: 2 });
-  h.vaWarmupTaskUpdateMany.mockResolvedValue({ count: 0 });
   h.enqueuePostReminder.mockResolvedValue(undefined);
   h.cancelPostReminderJob.mockResolvedValue(undefined);
-  h.cancelVaWarmupReminderJobs.mockResolvedValue(undefined);
-  h.scheduleVaWarmupRemindersForUltraPost.mockResolvedValue(undefined);
   h.createNotification.mockResolvedValue({ ok: true });
   // A recipient IS available — so any assertion of "no admin alert" proves the
   // code chose NOT to alert, not merely that there was nobody to email.
@@ -292,13 +279,12 @@ describe("dispatchUltraPost — footage-readiness guard (finding 0.0)", () => {
     expect(res.error).toMatch(/revision|not brand-ready/i);
 
     // Short-circuits BEFORE the locked tx: no lock, no context, no claim, no
-    // job, no target promotion, no warmup tasks. Post stays retryable.
+    // job, no target promotion. Post stays retryable.
     expect(h.acquireVaSlotLockForCreator).not.toHaveBeenCalled();
     expect(h.loadUltraScheduleContext).not.toHaveBeenCalled();
     expect(claimAttempts()).toBe(0);
     expect(h.postQueueAdd).not.toHaveBeenCalled();
     expect(h.postTargetUpdateMany).not.toHaveBeenCalled();
-    expect(h.vaWarmupTaskUpsert).not.toHaveBeenCalled();
     expect(db.postStatus).toBe("PENDING_APPROVAL");
 
     // NOT an ops failure — a mid-revision approve must never page admin.
@@ -316,7 +302,6 @@ describe("dispatchUltraPost — footage-readiness guard (finding 0.0)", () => {
     expect(res.ok).toBe(false);
     expect(res.reason).toBe("not-ready");
     expect(h.postQueueAdd).not.toHaveBeenCalled();
-    expect(h.vaWarmupTaskUpsert).not.toHaveBeenCalled();
   });
 
   it("early phase (FILMING / DONE) → 'not-ready' (creativePhase must be exactly FEEDBACK)", async () => {
@@ -340,7 +325,6 @@ describe("dispatchUltraPost — footage-readiness guard (finding 0.0)", () => {
     expect(res.reason).toBe("scheduled");
     expect(res.scheduledAt?.getTime()).toBe(EXPECTED_SLOT.getTime());
     expect(claimAttempts()).toBe(1);
-    expect(h.vaWarmupTaskUpsert).toHaveBeenCalledTimes(2);
     // And the per-VA advisory lock (S.bug0 dispatch path) was taken in the tx.
     expect(h.acquireVaSlotLockForCreator).toHaveBeenCalledWith(
       expect.anything(),
@@ -367,10 +351,9 @@ describe("dispatchUltraPost — paused campaign (finding S.edge0)", () => {
     // The roster read DID happen (that is how paused is detected), under the lock…
     expect(h.acquireVaSlotLockForCreator).toHaveBeenCalledTimes(1);
     expect(h.loadUltraScheduleContext).toHaveBeenCalledTimes(1);
-    // …but the claim/promote/mint NEVER ran → nothing committed, fully retryable.
+    // …but the claim/promote NEVER ran → nothing committed, fully retryable.
     expect(claimAttempts()).toBe(0);
     expect(h.postTargetUpdateMany).not.toHaveBeenCalled();
-    expect(h.vaWarmupTaskUpsert).not.toHaveBeenCalled();
     expect(h.postQueueAdd).not.toHaveBeenCalled();
     expect(db.postStatus).toBe("PENDING_APPROVAL");
 

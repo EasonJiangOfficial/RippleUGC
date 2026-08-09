@@ -38,7 +38,9 @@ export async function GET(req: NextRequest) {
       needsReauthAt: true,
       cookieLinkedAt: true,
       cookieExpiresAt: true,
-      autoWarmup: true,
+      // TOMBSTONE (2026-08-08): `autoWarmup` was selected + returned here for
+      // the (already removed) per-account auto-warmup toggle. The column went
+      // with the in-app warmup product.
       // proxyUrl is encrypted; we only surface a boolean to the client.
       proxyUrl: true,
       createdAt: true,

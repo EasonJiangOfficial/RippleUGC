@@ -5,8 +5,13 @@
  * Realistic multi-creator fixtures with exact expected outputs:
  *   - one fully-configured creator (VA + profile + brand campaign fully set),
  *   - one idle creator (nothing scheduled, no VA, no campaigns),
- *   - one degraded creator (VA without profile, MISSED tasks, READY folder
- *     and post interval unset).
+ *   - one degraded creator (VA without profile, READY folder and post interval
+ *     unset).
+ *
+ * TOMBSTONE (2026-08-08): the roster fixture also carried `todayTasks` (PRE/POST
+ * `VaWarmupTask` chips, deliberately unsorted to prove the windowStart sort) and
+ * `missedCounts` (per-creator all-time MISSED totals), and the exact-row
+ * assertions pinned both. All of it went with the in-app warmup product.
  * Plus: warning fire-exactly-when-missing / clear-when-set flips, personal
  * (brandId null) campaign exclusion, cross-creator isolation, foreign-row
  * drop, ordering guarantees, and input immutability.
@@ -79,32 +84,6 @@ function rosterInput(): OpsPanelInput {
         campaignId: "camp-f",
       },
     ],
-    todayTasks: [
-      // Deliberately unsorted: POST chip first — output must sort by
-      // windowStart ASC.
-      {
-        kind: "POST",
-        status: "PENDING",
-        windowStart: new Date("2026-07-08T10:10:00.000Z"),
-        scheduledPost: { userId: "c-full" },
-      },
-      {
-        kind: "PRE",
-        status: "DONE",
-        windowStart: new Date("2026-07-08T09:40:00.000Z"),
-        scheduledPost: { userId: "c-full" },
-      },
-      {
-        kind: "PRE",
-        status: "MISSED",
-        windowStart: new Date("2026-07-08T08:40:00.000Z"),
-        scheduledPost: { userId: "c-miss" },
-      },
-    ],
-    missedCounts: [
-      { userId: "c-miss", count: 2 },
-      { userId: "c-full", count: 1 },
-    ],
     campaigns: [
       campaign({ id: "camp-f", name: "Fully Set", userId: "c-full" }),
       campaign({
@@ -132,20 +111,6 @@ describe("buildOpsRows — realistic three-creator roster", () => {
       creatorEmail: "alice@x.com",
       nextPostAt: "2026-07-08T10:00:00.000Z", // own earliest, not roster earliest
       va: { name: "Vera", email: "vera@va.com" },
-      todayTasks: [
-        // sorted by windowStart ASC despite unsorted input
-        {
-          kind: "PRE",
-          status: "DONE",
-          windowStart: "2026-07-08T09:40:00.000Z",
-        },
-        {
-          kind: "POST",
-          status: "PENDING",
-          windowStart: "2026-07-08T10:10:00.000Z",
-        },
-      ],
-      missedCount: 1,
       warnings: [],
     });
   });
@@ -158,13 +123,11 @@ describe("buildOpsRows — realistic three-creator roster", () => {
       creatorEmail: "bob@x.com",
       nextPostAt: null,
       va: null,
-      todayTasks: [],
-      missedCount: 0,
       warnings: [WARN_NO_VA],
     });
   });
 
-  it("derives the exact degraded row (missed count, VA-no-profile + READY + interval warnings)", () => {
+  it("derives the exact degraded row (VA-no-profile + READY + interval warnings)", () => {
     const rows = buildOpsRows(rosterInput());
     expect(rows[2]).toEqual({
       creatorId: "c-miss",
@@ -172,14 +135,6 @@ describe("buildOpsRows — realistic three-creator roster", () => {
       creatorEmail: "cara@x.com",
       nextPostAt: "2026-07-08T09:00:00.000Z",
       va: { name: null, email: "victor@va.com" },
-      todayTasks: [
-        {
-          kind: "PRE",
-          status: "MISSED",
-          windowStart: "2026-07-08T08:40:00.000Z",
-        },
-      ],
-      missedCount: 2,
       warnings: [
         WARN_NO_VA_PROFILE,
         warnReadyFolder("Degraded"),
@@ -205,7 +160,6 @@ describe("buildOpsRows — realistic three-creator roster", () => {
         },
         ...input.upcomingPosts,
       ],
-      missedCounts: [...input.missedCounts, { userId: "intruder", count: 9 }],
       campaigns: [
         ...input.campaigns,
         campaign({
@@ -221,20 +175,19 @@ describe("buildOpsRows — realistic three-creator roster", () => {
     expect(rows.map((r) => r.creatorId)).toEqual(["c-full", "c-idle", "c-miss"]);
     // Intruder's earlier post must not become anyone's nextPostAt.
     expect(rows[0].nextPostAt).toBe("2026-07-08T10:00:00.000Z");
-    // Intruder's missed task and campaign warnings never surface.
-    expect(rows.map((r) => r.missedCount)).toEqual([1, 0, 2]);
+    // Intruder's campaign warnings never surface.
     for (const row of rows) {
       expect(row.warnings).not.toContain(warnNoDriveFolder("Intruder Camp"));
     }
   });
 
-  it("does not mutate its input (todayTasks order preserved after the sorted copy)", () => {
+  it("does not mutate its input (upcomingPosts order preserved)", () => {
     const input = rosterInput();
-    const originalOrder = input.todayTasks.map((t) =>
-      t.windowStart.toISOString(),
+    const originalOrder = input.upcomingPosts.map((p) =>
+      p.scheduledAt.toISOString(),
     );
     buildOpsRows(input);
-    expect(input.todayTasks.map((t) => t.windowStart.toISOString())).toEqual(
+    expect(input.upcomingPosts.map((p) => p.scheduledAt.toISOString())).toEqual(
       originalOrder,
     );
   });
@@ -253,8 +206,6 @@ describe("config warnings — fire exactly when missing, clear when set", () => 
       vaProfiles: withVa ? [{ vaUserId: "va-1", timezone: "UTC" }] : [],
       now: new Date("2026-07-08T12:00:00.000Z"),
       upcomingPosts: [],
-      todayTasks: [],
-      missedCounts: [],
       campaigns,
     };
   }
@@ -350,8 +301,6 @@ describe("config warnings — fire exactly when missing, clear when set", () => 
       ],
       now: new Date("2026-07-08T12:00:00.000Z"),
       upcomingPosts: [],
-      todayTasks: [],
-      missedCounts: [],
       campaigns: [
         campaign({ name: "Fine", userId: "c-full" }),
         campaign({

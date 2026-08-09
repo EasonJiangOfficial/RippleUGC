@@ -610,6 +610,11 @@ and `lib/worker/roles.ts`):
    service — a role active on zero services means its queues/crons never register
    anywhere (the coverage invariant `lib/worker/roles.ts` documents; enforced by
    `lib/worker/__tests__/worker-roles.test.ts`, not by anything at runtime).
+   **2026-08-08: `warmup` is a RETIRED-BUT-VALID token.** The in-app warmup
+   product was deleted, so it now owns zero queues and zero crons. Do NOT remove
+   it from `lib/worker/roles.ts` before removing it from the Scheduler-Poster's
+   `WORKER_ROLES` — `parseWorkerRoles` fails loud on an unknown token, so the
+   service would crash-loop at boot.
 3. For the canary specifically, confirm **exactly one** service has `housekeeping`
    active (owns `stripe-connect-payouts`, `wise-batch-payouts`,
    `media-url-backfill`, `email-outbox`). This is an **operational preference**,

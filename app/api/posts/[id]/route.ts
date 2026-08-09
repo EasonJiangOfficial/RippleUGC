@@ -15,15 +15,9 @@ import {
 import { prisma } from "@/lib/prisma";
 import {
   postQueue,
-  engagementQueue,
-  cancelWarmupJobs,
   cancelPostReminderJob,
   enqueuePostReminder,
 } from "@/lib/queue";
-import {
-  cancelVaWarmupReminderJobs,
-  scheduleVaWarmupRemindersForUltraPost,
-} from "@/lib/va/warmup-reminder";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import {
   buildReviewLinkSurface,
@@ -121,7 +115,7 @@ const patchSchema = z.object({
   // Opt into the 10-second minimum schedule buffer for "post now"
   // saves coming through the slideout. Mirrors POST /api/posts so the
   // blank-draft PATCH path enqueues immediately like fresh creates do.
-  // Only honored when no warmup / approval requires real lead time.
+  // Only honored when no approval requires real lead time.
   postNow: z.boolean().optional(),
   /**
    * Per-post CREATOR self-hold — the Auto Poster slideout's "Require approval
@@ -3115,11 +3109,9 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         /* job may be gone/active — publishJobId mismatch guard aborts it */
       }
     }
-    // Re-holding an approved Ultra post invalidates its dispatched VA warmup
-    // reminders — cancel them here too (the other reHold/cancel sites already do
-    // this; this one only cancelled the stale publish job). New warmup reminders
-    // are re-minted by dispatchUltraPost when the post is re-approved.
-    await cancelVaWarmupReminderJobs(id);
+    // TOMBSTONE (2026-08-08): re-holding an approved Ultra post used to also
+    // cancel its dispatched VA warmup reminders here. The in-app warmup product
+    // is gone, so only the stale publish job needs clearing.
     if (!isTutorialPost) {
       const heldCampaign = updated.campaignId
         ? await prisma.campaign.findUnique({
@@ -3316,19 +3308,8 @@ async function patchHandler(req: NextRequest, { params }: Params) {
             `handoff recovery sweep owns it from here.`,
         );
       }
-      try {
-        await cancelVaWarmupReminderJobs(id);
-        await scheduleVaWarmupRemindersForUltraPost(
-          id,
-          newScheduledAt ?? updated.scheduledAt,
-          userId!,
-        );
-      } catch (err) {
-        console.error(
-          `[posts] warm-up re-timing failed after Sheet handoff for ${id} (post still handed off):`,
-          err,
-        );
-      }
+      // TOMBSTONE (2026-08-08): a VA warmup-reminder re-timing block ran here
+      // after the Sheet handoff. Deleted with the in-app warmup product.
     } else if (releaseEligible) {
       try {
         await postQueue.add(
@@ -3340,12 +3321,6 @@ async function patchHandler(req: NextRequest, { params }: Params) {
           },
         );
         await enqueuePostReminder(id, newScheduledAt ?? updated.scheduledAt);
-        await cancelVaWarmupReminderJobs(id);
-        await scheduleVaWarmupRemindersForUltraPost(
-          id,
-          newScheduledAt ?? updated.scheduledAt,
-          userId!,
-        );
       } catch (err) {
         // Enqueue failed — UNDO THE WHOLE RELEASE, not just its status. Logged,
         // never thrown.
@@ -3611,10 +3586,8 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         // Job may not exist or be active — the publishJobId/handoff guards abort it.
       }
       await cancelPostReminderJob(id);
-      await cancelVaWarmupReminderJobs(id);
       // No `enqueuePostReminder` — it precedes a QUEUED publish job and there is
-      // none. Warm-up re-timing still runs (see the release arm above).
-      await scheduleVaWarmupRemindersForUltraPost(id, effectiveScheduledAt, userId!);
+      // none.
       const written = await writeScheduledPostToHandoffSheet(id);
       if (!written.ok) {
         console.error(
@@ -3652,85 +3625,27 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       // delayed reminder (BullMQ treats a duplicate jobId as a no-op, so we must
       // clear it before re-adding) then re-enqueue against the new time.
       await cancelPostReminderJob(id);
-      await cancelVaWarmupReminderJobs(id);
       await enqueuePostReminder(id, effectiveScheduledAt);
-      await scheduleVaWarmupRemindersForUltraPost(id, effectiveScheduledAt, userId!);
 
-      // Cancel any running warmup sessions for this post
-      const runningWarmups = await prisma.engagementSession.findMany({
-        where: { scheduledPostId: id, status: { in: ["PENDING", "RUNNING"] } },
-      });
-      if (runningWarmups.length > 0) {
-        await prisma.engagementSession.updateMany({
-          where: { id: { in: runningWarmups.map((s) => s.id) } },
-          data: { status: "CANCELLED" },
-        });
-      }
-
-      // Re-time warmup for the NEW publish time.
-      //
-      // Warmup is enqueued by the publish worker AT publish time, gated on
-      // `warmupScheduled` (worker/index.ts is the single warmup-enqueue site).
-      // So re-timing warmup is just: (1) remove any warmup jobs already queued
-      // for this post (e.g. a FAILED-post retry that already enqueued warmup at
-      // its old publish time — those `warmup-pre/post-<id>-<acct>` jobs must not
-      // fire against the stale time) and (2) keep `warmupScheduled` accurate so
-      // the next publish run re-enqueues warmup against the new time. Without
-      // step (1), a stale warmup job from the prior attempt would still be
-      // sitting in the queue tied to the old schedule.
-      try {
-        await cancelWarmupJobs(id);
-      } catch (err) {
-        console.warn(`[posts] Failed to cancel stale warmup jobs on reschedule for ${id}:`, err);
-      }
-
-      // Recompute whether this post still wants warmup, using the SAME
-      // eligibility the worker uses (autoWarmup + cookies on a browser-bot
-      // platform). A previously-warmup-scheduled post whose only eligible
-      // accounts were removed should stop being treated as warmup-scheduled;
-      // conversely, a reschedule that now includes eligible accounts on a post
-      // that already had the flag stays scheduled. We never silently TURN ON
-      // warmup the user opted out of — only posts that already had
-      // `warmupScheduled` true (the per-post runWarmup decision) are kept, and
-      // we clear it when no eligible target remains.
-      if (updated.warmupScheduled) {
-        const eligibleTargets = await prisma.postTarget.count({
-          where: {
-            scheduledPostId: id,
-            connectedAccount: {
-              autoWarmup: true,
-              browserCookies: { not: null },
-              platform: { in: ["INSTAGRAM", "TIKTOK"] },
-            },
-          },
-        });
-        if (eligibleTargets === 0) {
-          await prisma.scheduledPost.update({
-            where: { id },
-            data: { warmupScheduled: false },
-          });
-        }
-        // else: leave warmupScheduled=true — the worker re-enqueues warmup at
-        // the new publish time on the next publish-post run.
-      }
+      // TOMBSTONE (2026-08-08): a reschedule used to do THREE more things here,
+      // all belonging to the in-app warmup product: cancel the VA warmup
+      // reminders and re-schedule them against the new slot; CANCEL any
+      // PENDING/RUNNING bot `EngagementSession` rows for the post; remove the
+      // stale `warmup-pre/post-<id>-<acct>` BullMQ jobs and recompute
+      // `ScheduledPost.warmupScheduled` against the remaining eligible targets.
+      // The reminders, the queue and the column are all gone.
     }
   }
 
-  // When the post is being cancelled, remove any outstanding warmup jobs so
-  // the warmup worker never fires for a post that will not publish.
+  // When the post is being cancelled, remove the outstanding pre-publish
+  // reminder so it never fires for a post that will not publish.
+  // (TOMBSTONE 2026-08-08: this also cancelled the bot's warmup jobs and the VA
+  // warmup reminders, and cleared `ScheduledPost.warmupScheduled`.)
   if (updated.status === "CANCELLED") {
     try {
-      await cancelWarmupJobs(id);
       await cancelPostReminderJob(id);
-      await cancelVaWarmupReminderJobs(id);
-      // Clear the warmupScheduled flag so the "Cancel warmup" button
-      // never shows for a cancelled post.
-      await prisma.scheduledPost.update({
-        where: { id },
-        data: { warmupScheduled: false },
-      });
     } catch (err) {
-      console.warn(`[posts] Failed to cancel warmup jobs on status=CANCELLED for ${id}:`, err);
+      console.warn(`[posts] Failed to cancel the reminder job on status=CANCELLED for ${id}:`, err);
     }
 
     // A6: void this row's Ultra pool task (AVAILABLE or CLAIMED) so a cancelled
@@ -4046,25 +3961,16 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     console.warn(`[posts] Failed to remove publish job for ${id}:`, err);
   }
 
-  // Remove queued engagement jobs (non-fatal)
-  for (const session of post.engagementSessions) {
-    try {
-      const preJob = await engagementQueue.getJob(`engagement-pre-${session.id}`);
-      if (preJob) await preJob.remove();
-      const postJob = await engagementQueue.getJob(`engagement-post-${session.id}`);
-      if (postJob) await postJob.remove();
-    } catch (err) {
-      console.warn(`[posts] Failed to remove engagement job for ${session.id}:`, err);
-    }
-  }
+  // TOMBSTONE (2026-08-08): a defensive `engagementQueue.getJob(...)` sweep over
+  // `post.engagementSessions`, plus `cancelWarmupJobs` and
+  // `cancelVaWarmupReminderJobs`, ran here. All three queues went with the
+  // in-app warmup product; only the creator pre-publish reminder is left.
 
-  // Remove queued warmup jobs + the warm-up reminder (non-fatal)
+  // Remove the queued pre-publish reminder (non-fatal)
   try {
-    await cancelWarmupJobs(id);
     await cancelPostReminderJob(id);
-    await cancelVaWarmupReminderJobs(id);
   } catch (err) {
-    console.warn(`[posts] Failed to cancel warmup/reminder jobs for ${id}:`, err);
+    console.warn(`[posts] Failed to cancel the reminder job for ${id}:`, err);
   }
 
   // HARDENING (LOW — storage-before-DB ordering): delete the Supabase object

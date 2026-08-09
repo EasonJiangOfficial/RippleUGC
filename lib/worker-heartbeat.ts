@@ -28,7 +28,6 @@ export type ServiceName =
   | "capacity-check"
   | "creator-trend-alerts"
   | "editor-trend-alerts"
-  | "va-trend-alerts"
   | "campaign-pace-alerts"
   | "creator-performance-emails"
   | "post-milestone-emails"
@@ -76,8 +75,8 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   // Stray-creator inspiration rotation — day-gated (once per UTC day) behind
   // `withCronLock("inspiration-rotation")` across replicas, with hourly
   // catch-up ticks. Same once/24h + cross-replica-lock shape as
-  // va-trend-alerts below, so it takes that finding's widened 3h margin
-  // instead of the 1h a fresh 25h threshold would leave.
+  // the campaign-pace-alerts entry below, so it takes that same widened 3h
+  // margin instead of the 1h a fresh 25h threshold would leave.
   "inspiration-scraper":   27 * 60 * 60 * 1000,  // 27 hours (daily + 3h slack)
   "inspiration-reconciler": 25 * 60 * 60 * 1000, // 25 hours (runs daily)
   // Umbrella liveness marker for the hourly refresh crons. This used to move
@@ -113,23 +112,19 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   // Creator trend alerts — runs daily at 05:30 UTC.
   "creator-trend-alerts":  25 * 60 * 60 * 1000,
   "editor-trend-alerts":  25 * 60 * 60 * 1000,
-  // health-sweep finding 4: va-trend-alerts fires ONCE/24h (cron "0 6 * * *"),
-  // and unlike the other once-daily crons in this table this one is gated
-  // behind safeWithCronLock across 3 replicas racing the SAME tick — a 25h
-  // threshold left only a 1h margin over its exact 24h cadence, so ordinary
-  // node-cron drift / a replica restart right after a run / lock contention
-  // on a given day tripped a false CRITICAL "worker down" (measured oc 92)
-  // even though the process was fine and just ran a bit later that day.
-  // Widened to a 3h margin (still catches a genuine 1+ day outage promptly).
-  // Scoped to va-trend-alerts ONLY per the health-sweep finding — the other
-  // once-daily crons above share the same tight-margin shape and were NOT
-  // touched (out of this fix's scope; flagged as a follow-up concern).
-  "va-trend-alerts":  27 * 60 * 60 * 1000,
-  // Campaign pace/under-delivery alerts — runs daily at 06:31 UTC, same
-  // once/24h + safeWithCronLock-across-replicas shape as va-trend-alerts
-  // above, so it inherits the same widened 3h margin from day one rather
-  // than reintroducing the tight-margin false-CRITICAL bug that finding
-  // fixed (a fresh 25h threshold would leave only ~1h of slack again).
+  // TOMBSTONE (2026-08-08): "va-trend-alerts" was here with a 27h threshold.
+  // Health-sweep finding 4 had widened it from 25h because that once/24h cron
+  // was gated behind safeWithCronLock across 3 replicas racing the SAME tick
+  // and a 1h margin tripped false CRITICALs. The cron evaluated the four
+  // WarmupTask-derived VaTrendAlert types and went with the in-app warmup
+  // product; its ServiceName is removed so nothing alerts on a heartbeat no
+  // process writes any more. THE 3h-MARGIN LESSON STILL APPLIES to every
+  // once-daily + cross-replica-locked cron below — do not narrow them to 25h.
+  // Campaign pace/under-delivery alerts — runs daily at 06:31 UTC, the same
+  // once/24h + safeWithCronLock-across-replicas shape, so it inherits that
+  // widened 3h margin from day one rather than reintroducing the tight-margin
+  // false-CRITICAL bug that finding fixed (a fresh 25h threshold would leave
+  // only ~1h of slack again).
   "campaign-pace-alerts": 27 * 60 * 60 * 1000,
   // Weekly performance check-in emails — runs daily at 06:15 UTC.
   "creator-performance-emails": 25 * 60 * 60 * 1000,

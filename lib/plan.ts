@@ -198,18 +198,12 @@ async function countPostsCreatedToday(userId: string): Promise<number> {
   });
 }
 
-export async function countWarmupSessionsCreatedToday(
-  userId: string,
-): Promise<number> {
-  const { start, end } = todayWindow();
-  return prisma.engagementSession.count({
-    where: {
-      createdAt: { gte: start, lt: end },
-      sessionType: { in: ["pre-post", "post-post"] },
-      connectedAccount: { userId },
-    },
-  });
-}
+/*
+ * TOMBSTONE (2026-08-08): `countWarmupSessionsCreatedToday(userId)` lived here.
+ * It counted today's `EngagementSession` rows of sessionType "pre-post" /
+ * "post-post" for a user's accounts, and was the live counter behind
+ * `canCreateWarmupSession` (below). Both went with the in-app warmup product.
+ */
 
 export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   const user = await prisma.user.findUnique({
@@ -275,35 +269,18 @@ export async function canCreateCampaign(
   return { allowed: true };
 }
 
-export async function canCreateWarmupSession(
-  userId: string,
-): Promise<LimitCheckResult> {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: EFFECTIVE_PLAN_SELECT,
-  });
-  if (!user) return { allowed: false, reason: "User not found" };
-
-  const plan = effectivePlan(user as EffectivePlanUser);
-  const limit = PLAN_LIMITS[plan].warmupsPerDay;
-  if (limit === Infinity) return { allowed: true };
-  if (limit <= 0) {
-    return {
-      allowed: false,
-      reason: "Auto warmup is available on Pro and Max plans.",
-    };
-  }
-
-  const warmupsToday = await countWarmupSessionsCreatedToday(userId);
-  if (warmupsToday >= limit) {
-    return {
-      allowed: false,
-      reason: `Daily auto warmup limit reached (${warmupsToday}/${limit}). Try again tomorrow.`,
-    };
-  }
-
-  return { allowed: true };
-}
+/*
+ * TOMBSTONE (2026-08-08): `canCreateWarmupSession(userId)` lived here. It read
+ * `PLAN_LIMITS[plan].warmupsPerDay` (0 for FREE/LITE → "Auto warmup is
+ * available on Pro and Max plans.", 10 PRO, 25 MAX, Infinity ADMIN) and
+ * compared it against today's EngagementSession count. Its ONLY caller was
+ * `POST /api/accounts/[id]/auto-warmup`, deleted with the in-app warmup product.
+ *
+ * ⚠️ `warmupsPerDay` ITSELF IS DELIBERATELY STILL IN `PlanLimit`
+ * (lib/plan-features.ts) and therefore still in `ADMIN_LIMIT` above. It now has
+ * ZERO consumers. It was left in place ONLY because a concurrent lane owns
+ * lib/plan-features.ts; drop the field there (and here) in a follow-up.
+ */
 
 /**
  * DAILY post limits are still counted from `ScheduledPost.createdAt` — this
@@ -647,17 +624,12 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
         );
         return { success: true };
       }
-      // Downgrade to FREE disables auto-warmup on every connected account
-      // (a Pro/Max-only feature). OWNER DECISION: this is intentionally NOT
-      // mirrored on re-activation — auto-warmup is opt-in, so a later upgrade
-      // (activatePro in the webhook, or a heal sync above) leaves autoWarmup
-      // as-is and the user re-enables it per account. Auto-restoring would
-      // silently resume warmup on accounts the user may have deliberately
-      // turned off. See the test pinning this behavior.
-      await prisma.connectedAccount.updateMany({
-        where: { userId },
-        data: { autoWarmup: false },
-      });
+      // TOMBSTONE (2026-08-08): a downgrade to FREE used to disable auto-warmup
+      // on every connected account here (`autoWarmup: false`) because it was a
+      // Pro/Max-only feature — deliberately NOT mirrored on re-activation,
+      // since auto-warmup was opt-in and auto-restoring would silently resume
+      // warmup on accounts a user had turned off. The column went with the
+      // in-app warmup product.
     }
     return { success: true };
   } catch (err) {

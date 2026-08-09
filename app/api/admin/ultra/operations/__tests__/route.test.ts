@@ -2,8 +2,17 @@
  * Inc 9 — adversarial route tests for GET /api/admin/ultra/operations.
  *
  * Auth boundary (401/403 before ANY query), exact response shape, correct
- * query scoping (today window, MISSED filter, archivedAt null, roster ids),
- * and warning derivation through the real lib/ultra/ops-panel module.
+ * query scoping (archivedAt null, roster ids), and warning derivation through
+ * the real lib/ultra/ops-panel module.
+ *
+ * TOMBSTONE + INVERTED GUARD (2026-08-08): the panel also returned today's
+ * `VaWarmupTask` chips and a DB-counted all-time MISSED total, and this file
+ * pinned their queries — the 3-UTC-day SUPERSET window (exactly 72h, both bounds
+ * on UTC midnight) and one `count({ status: "MISSED", scheduledPost: { userId }})`
+ * per roster creator. Both went with the in-app warmup product. The
+ * `vaWarmupTask` delegate is KEPT in the prisma mock precisely so the
+ * `not.toHaveBeenCalled()` assertions below are a real tripwire: if the route
+ * ever queries it again, they go red.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextResponse } from "next/server";
@@ -130,16 +139,12 @@ describe("query scoping + response shape", () => {
         campaignId: "camp-1",
       },
     ]);
-    // findMany serves a 3-day superset; buildOpsRows clamps to the creator's
-    // VA-local day. The VA's timezone is UTC (mock below), so a task at the
-    // request instant is always within today's UTC window — use `now` so the
-    // echo assertion is independent of the wall clock the test runs at.
-    const taskNow = new Date();
+    // Seeded but UNUSED: the route must not read either delegate any more.
     vaWarmupTaskFindMany.mockResolvedValue([
       {
         kind: "PRE",
         status: "DONE",
-        windowStart: taskNow,
+        windowStart: new Date(),
         scheduledPost: { userId: "creator-1" },
       },
     ]);
@@ -174,14 +179,6 @@ describe("query scoping + response shape", () => {
         creatorEmail: "alice@x.com",
         nextPostAt: "2026-07-08T15:00:00.000Z",
         va: { name: "Vera", email: "vera@va.com" },
-        todayTasks: [
-          {
-            kind: "PRE",
-            status: "DONE",
-            windowStart: taskNow.toISOString(),
-          },
-        ],
-        missedCount: 2,
         warnings: [],
       },
     ]);
@@ -198,35 +195,9 @@ describe("query scoping + response shape", () => {
       select: { userId: true, scheduledAt: true, campaignId: true },
     });
 
-    // Fetch window: a 3-UTC-day SUPERSET ([todayStart − 24h, todayStart + 48h))
-    // so no VA-local "today" is missed; buildOpsRows does the per-creator clamp.
-    // Still roster-scoped, and the ONLY vaWarmupTask row fetch (misses are
-    // DB-counted).
-    expect(vaWarmupTaskFindMany).toHaveBeenCalledTimes(1);
-    const todayCall = vaWarmupTaskFindMany.mock.calls[0][0] as {
-      where: {
-        status?: string;
-        scheduledPost: { userId: { in: string[] } };
-        windowStart: { gte: Date; lt: Date };
-      };
-    };
-    expect(todayCall.where.status).toBeUndefined();
-    expect(todayCall.where.scheduledPost.userId.in).toEqual(["creator-1"]);
-    const { gte, lt } = todayCall.where.windowStart;
-    // Bounds land on UTC midnight and span exactly three UTC days.
-    expect(gte.toISOString()).toMatch(/T00:00:00\.000Z$/);
-    expect(lt.toISOString()).toMatch(/T00:00:00\.000Z$/);
-    expect(lt.getTime() - gte.getTime()).toBe(3 * 24 * 60 * 60 * 1000);
-
-    // Missed total: a DB COUNT per roster creator — status MISSED, scoped to
-    // exactly that creator, no select (no rows fetched).
-    expect(vaWarmupTaskCount).toHaveBeenCalledTimes(1);
-    expect(vaWarmupTaskCount).toHaveBeenCalledWith({
-      where: {
-        status: "MISSED",
-        scheduledPost: { userId: "creator-1" },
-      },
-    });
+    // INVERTED GUARD: neither warmup delegate is touched at all any more.
+    expect(vaWarmupTaskFindMany).not.toHaveBeenCalled();
+    expect(vaWarmupTaskCount).not.toHaveBeenCalled();
 
     // Campaigns: active only (archivedAt null), with the folder columns.
     expect(campaignFindMany).toHaveBeenCalledWith({
@@ -328,29 +299,22 @@ describe("query scoping + response shape", () => {
     expect(body.creators[0].warnings).toEqual([]);
   });
 
-  it("MISSED counting stays per-creator (a second creator's misses don't bleed over)", async () => {
+  // TOMBSTONE + INVERSION (2026-08-08): "MISSED counting stays per-creator (a
+  // second creator's misses don't bleed over)" proved the route issued exactly
+  // ONE `vaWarmupTask.count` per roster creator, each pinned to a single
+  // `scheduledPost.userId`, so one creator's MISSED total could never land on
+  // another's row. The count went with the in-app warmup product; inverted to
+  // prove the route issues NO count at all, however many creators are on the
+  // roster.
+  it("issues NO warmup count, for any roster size (the MISSED total is gone)", async () => {
     userFindMany.mockResolvedValue([
       CREATOR,
       { id: "creator-2", name: null, email: "bob@x.com" },
     ]);
-    vaWarmupTaskCount.mockImplementation((args: unknown) => {
-      const where = (args as { where: { scheduledPost: { userId: string } } })
-        .where;
-      return Promise.resolve(
-        where.scheduledPost.userId === "creator-2" ? 3 : 0,
-      );
-    });
     const res = await GET();
     const body = await res.json();
-    // One count per roster creator, each pinned to a single creator id.
-    expect(vaWarmupTaskCount).toHaveBeenCalledTimes(2);
-    const rowA = body.creators.find(
-      (r: { creatorId: string }) => r.creatorId === "creator-1",
-    );
-    const rowB = body.creators.find(
-      (r: { creatorId: string }) => r.creatorId === "creator-2",
-    );
-    expect(rowA.missedCount).toBe(0);
-    expect(rowB.missedCount).toBe(3);
+    expect(vaWarmupTaskCount).not.toHaveBeenCalled();
+    expect(body.creators).toHaveLength(2);
+    expect(body.creators.every((r: { missedCount?: number }) => r.missedCount === undefined)).toBe(true);
   });
 });

@@ -1,6 +1,6 @@
 /**
  * GET /api/va/creators — the VA's assigned creators + the per-creator data a
- * VA needs to manage their posting + warmup schedules.
+ * VA needs to manage their posting schedules.
  *
  * ASSIGNMENT-SCOPED (IDOR guard): every row returned is keyed off
  * `requireVa().creatorIds` — the exact set of creators assigned to the acting
@@ -8,12 +8,12 @@
  * VA's creators. Non-VA sessions get 401/403 from the guard.
  *
  * MONEY-FREE: this endpoint deliberately selects NO earnings / pay / payout /
- * Stripe fields. A VA manages posting + warmup, not money.
+ * Stripe fields. A VA manages posting, not money.
  *
- * Read-only for now. VA-driven actions that don't need new schema (e.g.
- * toggling a connected account's `autoWarmup`) are a clean follow-up seam;
- * the warmup-queue claim→run→mark→QA mechanics need new schema and ship in a
- * separate PR.
+ * TOMBSTONE (2026-08-08): this used to also project per-account warmup
+ * readiness (`autoWarmup`, `cookieLinked`, `cookieExpiresAt`) and per-post
+ * warmup flags (`warmupScheduled`, `recordWarmup`) for the VA warmup queue.
+ * All of it went with the in-app warmup product.
  */
 import { NextResponse } from "next/server";
 import { startOfDay } from "date-fns";
@@ -57,9 +57,6 @@ export async function GET() {
         platform: true,
         username: true,
         followersCount: true,
-        autoWarmup: true,
-        cookieLinkedAt: true,
-        cookieExpiresAt: true,
       },
       orderBy: { createdAt: "asc" },
     }),
@@ -75,8 +72,6 @@ export async function GET() {
         description: true,
         scheduledAt: true,
         status: true,
-        warmupScheduled: true,
-        recordWarmup: true,
         campaign: { select: { id: true, name: true, color: true } },
       },
       orderBy: { scheduledAt: "asc" },
@@ -106,20 +101,12 @@ export async function GET() {
           platform: a.platform,
           username: a.username,
           followersCount: a.followersCount,
-          // Warmup readiness signals (existing schema): whether auto-warmup is
-          // on for this account, and whether its engagement-bot cookies are
-          // linked / near expiry.
-          autoWarmup: a.autoWarmup,
-          cookieLinked: Boolean(a.cookieLinkedAt),
-          cookieExpiresAt: a.cookieExpiresAt,
         })),
         upcomingPosts: creatorPosts.slice(0, UPCOMING_LIMIT).map((p) => ({
           id: p.id,
           description: p.description,
           scheduledAt: p.scheduledAt,
           status: p.status,
-          warmupScheduled: p.warmupScheduled,
-          recordWarmup: p.recordWarmup,
           campaign: p.campaign,
         })),
         upcomingCount: creatorPosts.length,

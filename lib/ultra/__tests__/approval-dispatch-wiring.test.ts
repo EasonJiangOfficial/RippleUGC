@@ -13,7 +13,7 @@
  * Only the true I/O boundaries are mocked: Prisma (in-memory store), the BullMQ
  * client (lib/queue), redis-pubsub, the reminder/notification services, the
  * outbox, storage, encrypt, and the decision-email enqueue.  The scheduling
- * MATH is real, so the assertions pin the EXACT grid slot + the EXACT warmup
+ * MATH is real, so the assertions pin the EXACT grid slot + the EXACT warmup (historical)
  * window boundaries — a test that would silently pass if dispatch stored the
  * wrong time or minted the wrong windows.
  *
@@ -24,9 +24,9 @@
  *     the versioned jobId, vaDecidedAt stamped, targets → SCHEDULED.
  *  B. Routing keys on the creator's ROSTER MEMBERSHIP, not the campaign's brand
  *     shape and NOT the plan (spec Q17 deleted the ULTRA tier): an UNROSTERED
- *     paying (MAX) approval does NOT dispatch (legacy path — no warmup tasks, no
+ *     paying (MAX) approval does NOT dispatch (legacy path — no
  *     vaDecidedAt, scheduledAt UNCHANGED), while a ROSTERED creator on a
- *     COMMUNITY (non-brand) campaign NOW DISPATCHES (warmup tasks minted,
+ *     COMMUNITY (non-brand) campaign NOW DISPATCHES (
  *     vaDecidedAt stamped, scheduledAt snapped to a grid slot). The owner
  *     product change: staff fulfilment is Ripple's own creator offer, not a
  *     brand concept.
@@ -46,6 +46,11 @@ import { NextRequest } from "next/server";
 const store = vi.hoisted(() => ({
   posts: new Map<string, any>(),
   targets: [] as any[],
+  // TOMBSTONE + INVERTED GUARD (2026-08-08): this faithful in-memory
+  // `VaWarmupTask` table is deliberately KEPT, along with its prisma delegate
+  // below. Dispatch used to mint two rows into it per approval; the in-app
+  // warmup product was deleted, so every assertion on it is now
+  // `toHaveLength(0)` — a reintroduced mint writes here and turns them red.
   warmupTasks: [] as any[],
   approvalRecords: [] as any[],
   vaAssignments: [] as any[],
@@ -302,10 +307,10 @@ vi.mock("@/lib/queue", () => ({
   enqueuePostReminder: (...a: unknown[]) => enqueuePostReminder(...a),
   cancelPostReminderJob: (...a: unknown[]) => cancelPostReminderJob(...a),
 }));
-vi.mock("@/lib/va/warmup-reminder", () => ({
-  cancelVaWarmupReminderJobs: (...a: unknown[]) => cancelVaWarmupReminderJobs(...a),
-  scheduleVaWarmupRemindersForUltraPost: (...a: unknown[]) => scheduleVaWarmupReminders(...a),
-}));
+// TOMBSTONE (2026-08-08): `vi.mock("@/lib/va/warmup-reminder", …)` lived here
+// (cancelVaWarmupReminderJobs + scheduleVaWarmupRemindersForUltraPost). The
+// module was deleted with the in-app warmup product; a stale mock of a
+// non-existent path is inert, so it is removed rather than left behind.
 vi.mock("@/lib/redis-pubsub", () => ({ publishPostEvent: (...a: unknown[]) => publishEvent(...a) }));
 vi.mock("@/lib/notification-service", () => ({
   createNotification: (...a: unknown[]) => createNotification(...a),
@@ -476,7 +481,7 @@ afterEach(() => {
 
 // ─── A. Ultra brand approval → dispatch ─────────────────────────────────────────
 describe("handleApprovalDecision — Ultra brand-sponsored APPROVED routes through dispatch", () => {
-  it("assigns the exact grid slot, mints two warmup windows, enqueues one publish job", async () => {
+  it("assigns the exact grid slot and enqueues one publish job", async () => {
     seedRoster();
     // Seed a placeholder scheduledAt FAR from any grid base (09:00/11:00/13:00Z)
     // so "scheduledAt changed to the slot" can't pass by coincidence with jitter.
@@ -499,16 +504,11 @@ describe("handleApprovalDecision — Ultra brand-sponsored APPROVED routes throu
     // Versioned publish job id persisted (CAS token).
     expect(row.publishJobId).toMatch(/^post-post-A-\d+$/);
 
-    // Exactly two warmup tasks with EXACT windows.
-    expect(store.warmupTasks).toHaveLength(2);
-    const pre = store.warmupTasks.find((t) => t.kind === "PRE");
-    const post = store.warmupTasks.find((t) => t.kind === "POST");
-    expect(pre).toMatchObject({ scheduledPostId: "post-A", vaUserId: VA, status: "PENDING" });
-    expect(post).toMatchObject({ scheduledPostId: "post-A", vaUserId: VA, status: "PENDING" });
-    expect(pre.windowStart.getTime()).toBe(slot.getTime() - WARMUP_PRE * MS_MIN);
-    expect(pre.windowEnd.getTime()).toBe(slot.getTime());
-    expect(post.windowStart.getTime()).toBe(slot.getTime());
-    expect(post.windowEnd.getTime()).toBe(slot.getTime() + WARMUP_POST * MS_MIN);
+    // TOMBSTONE (2026-08-08): two `VaWarmupTask` rows with EXACT windows
+    // (PRE [slot − 10, slot], POST [slot, slot + 5], both PENDING and stamped
+    // with the assigned VA) were asserted here. The in-app warmup product was
+    // deleted, so dispatch mints nothing — the store stays empty.
+    expect(store.warmupTasks).toHaveLength(0);
 
     // Exactly one publish job, enqueued via lib/queue with the versioned id + delay.
     expect(queueAdd).toHaveBeenCalledTimes(1);
@@ -522,13 +522,14 @@ describe("handleApprovalDecision — Ultra brand-sponsored APPROVED routes throu
     expect(store.targets.every((t) => t.status === "SCHEDULED")).toBe(true);
     expect(publishEvent).toHaveBeenCalledWith("post-A", { status: "SCHEDULED" });
     expect(enqueuePostReminder).toHaveBeenCalledTimes(1);
-    expect(scheduleVaWarmupReminders).toHaveBeenCalledTimes(1);
+    // …and NO VA warmup reminder — that helper module is gone.
+    expect(scheduleVaWarmupReminders).not.toHaveBeenCalled();
   });
 });
 
 // ─── B. Off-roster bypasses dispatch; on-roster (any campaign) dispatches ───────
 describe("handleApprovalDecision — routing keys on ROSTER MEMBERSHIP, not brand shape or plan", () => {
-  it("Q17 ANCHOR — an UNROSTERED paying MAX brand approval mints NO warmup tasks and keeps scheduledAt (legacy)", async () => {
+  it("Q17 ANCHOR — an UNROSTERED paying MAX brand approval keeps scheduledAt (legacy)", async () => {
     // REGRESSION (rewrite of the old wiring:479): an unrostered creator's brand
     // post stays on the legacy path. This is the load-bearing case for spec Q17:
     // if this chokepoint were widened from MEMBERSHIP to plan ∈ {PRO,MAX}, this
@@ -597,8 +598,9 @@ describe("handleApprovalDecision — routing keys on ROSTER MEMBERSHIP, not bran
     // DELIBERATE REWRITE of the old wiring:500 (which asserted BYPASS). OWNER
     // PRODUCT CHANGE: staff fulfilment is Ripple's own creator offer, unrelated
     // to brands — a rostered creator's community/own post is scheduled + warmed
-    // by the VA grid exactly like a brand post. So the discriminators now flip TRUE:
-    // warmup tasks minted, vaDecidedAt stamped, scheduledAt replaced by a grid slot.
+    // by the VA grid exactly like a brand post. So the discriminators now flip
+    // TRUE: vaDecidedAt stamped, scheduledAt replaced by a grid slot. (TOMBSTONE
+    // 2026-08-08: "warmup tasks minted" was the third discriminator.)
     const COMM = "camp-comm";
     store.vaAssignments.push({ creatorUserId: CREATOR, vaUserId: VA, vpnRegion: "us-west" });
     store.vaProfiles.push({ vaUserId: VA, timezone: "UTC", workingHours: { start: "09:00", end: "17:00" } });
@@ -621,12 +623,10 @@ describe("handleApprovalDecision — routing keys on ROSTER MEMBERSHIP, not bran
     const row = store.posts.get("post-B2");
     expect(row.status).toBe("SCHEDULED");
     // Dispatch WAS taken — the exact discriminators the old test asserted absent.
-    expect(store.warmupTasks).toHaveLength(2);
     expect(row.vaDecidedAt).toBeInstanceOf(Date);
     expect(row.vaDecidedAt.getTime()).toBe(NOW.getTime());
     // Snapped onto the VA grid (NOT honored to the requested minute).
     expect(row.scheduledAt.getTime()).not.toBe(seededAt.getTime());
-    expect(scheduleVaWarmupReminders).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -656,14 +656,13 @@ describe("handleApprovalDecision — a WEBHOOK approve dispatches a non-brand RO
 
     const row = store.posts.get("post-wh");
     expect(row.status).toBe("SCHEDULED");
-    expect(store.warmupTasks).toHaveLength(2); // dispatch minted PRE/POST
     expect(row.vaDecidedAt).toBeInstanceOf(Date);
   });
 });
 
 // ─── C. Idempotent replay ───────────────────────────────────────────────────────
 describe("handleApprovalDecision — idempotent Ultra dispatch", () => {
-  it("a replayed approve does not double-enqueue or double-mint", async () => {
+  it("a replayed approve does not double-enqueue", async () => {
     seedRoster();
     seedHeldPost("post-C");
 
@@ -673,7 +672,6 @@ describe("handleApprovalDecision — idempotent Ultra dispatch", () => {
     expect(first.success).toBe(true);
     expect(second.success).toBe(false); // loser: already SCHEDULED
     expect(queueAdd).toHaveBeenCalledTimes(1);
-    expect(store.warmupTasks).toHaveLength(2);
   });
 });
 
@@ -704,7 +702,7 @@ describe("dispatch — creator with no VA assigned fails safe", () => {
 
 // ─── E. Enqueue failure SELF-HEALS (no revert) ──────────────────────────────────
 describe("dispatchUltraPost — enqueue failure self-heals", () => {
-  it("keeps the post SCHEDULED with tasks minted so recover-scheduled re-enqueues", async () => {
+  it("keeps the post SCHEDULED so recover-scheduled re-enqueues", async () => {
     seedRoster();
     seedHeldPost("post-E");
     queueAdd.mockRejectedValueOnce(new Error("redis down"));
@@ -721,8 +719,6 @@ describe("dispatchUltraPost — enqueue failure self-heals", () => {
     expect(row.publishJobId).not.toBeNull();
     expect(row.vaDecidedAt).toBeInstanceOf(Date);
     expect(store.targets.every((t) => t.status === "SCHEDULED")).toBe(true);
-    // Both warmup tasks stay minted — the enqueue failure never deletes them.
-    expect(store.warmupTasks).toHaveLength(2);
     errSpy.mockRestore();
   });
 });

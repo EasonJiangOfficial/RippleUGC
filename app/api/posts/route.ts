@@ -21,7 +21,6 @@ import {
 } from "@/lib/scheduling/enqueue";
 import { canCreatePost, incrementPostUsage, effectivePlan, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
 import { createManagedUltraPost, isVaGridManaged } from "@/lib/ultra/snap-schedule";
-import { mintWarmupTasks } from "@/lib/ultra/dispatch-effects";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPublicUrlSafe } from "@/lib/media/safe-url";
 import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
@@ -30,12 +29,10 @@ import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { TERMINAL_PHASES } from "@/lib/planner/creative-phase";
 import { comparePlannerWireOrder } from "@/lib/planner/wire-order";
 import { PLANNER_ROW_CAP, PLANNER_HIDDEN_HEADER } from "@/lib/planner/window";
-import { shouldScheduleWarmupAtCreation } from "@/lib/posts/warmup-gate";
 import {
   MANAGED_FULFILMENT_SELECT,
   type ManagedFulfilmentUser,
 } from "@/lib/va/managed-creator";
-import { scheduleVaWarmupRemindersForUltraPost } from "@/lib/va/warmup-reminder";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { notifyApprovalRequest } from "@/lib/messaging";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
@@ -61,16 +58,16 @@ const createSchema = z.object({
     { message: "Maximum 5 hashtags allowed" }
   ),
   firstComment: z.string().max(2200).optional(),
-  recordWarmup: z.boolean().default(false),
-  // Per-post override: if false, skip pre/post warmup sessions for this
-  // post even when the connected account has autoWarmup=true. Defaults
-  // to true so existing behavior is preserved.
-  runWarmup: z.boolean().default(true),
+  // TOMBSTONE (2026-08-08): `recordWarmup` (record the bot's warmup session)
+  // and `runWarmup` (per-post opt-out of pre/post warmup) were accepted here.
+  // Both were dead — the composer hard-coded them to `false` — and both went
+  // with the in-app warmup product. UNKNOWN KEYS ARE IGNORED by this schema, so
+  // an old client that still posts them gets a 201, not a 400.
   /**
    * Override the minimum-future-time buffer. When true, the only floor
    * is the bare minimum BullMQ needs to pick up the job (~10 seconds).
    * Set by the "Post Now" UI affordance for users who want immediate
-   * publishing. Has no effect when warmup is required — warmup needs real
+   * publishing. Has no effect when approval is required — approval needs real
    * lead time and can't be skipped.
    */
   postNow: z.boolean().default(false),
@@ -169,14 +166,14 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { videoId, description, script, scheduledAt, accountIds, campaignId, hashtags, firstComment, recordWarmup, runWarmup, postNow, creatorRequireApproval } = parsed.data;
+  const { videoId, description, script, scheduledAt, accountIds, campaignId, hashtags, firstComment, postNow, creatorRequireApproval } = parsed.data;
   // `let` so Post Now can override it to "as soon as possible" below (the UI's
   // time picker is minute-granular, so without this Post Now waits for the next
   // whole-minute slot instead of publishing immediately).
   let scheduledDate = new Date(scheduledAt);
 
   // Sanity: must be in the future at all (more nuanced buffer check happens
-  // after campaign lookup, since warmup requirements affect it). Post Now is
+  // after campaign lookup, since approval requirements affect it). Post Now is
   // exempt — its time is overridden to now + the minimal buffer below, so the
   // client may legitimately send the current minute.
   if (!postNow && scheduledDate.getTime() <= Date.now()) {
@@ -300,16 +297,17 @@ export async function POST(req: NextRequest) {
 
   // Buffer logic — needs 5 min only when something has to happen BEFORE the
   // scheduled time:
-  //   - Pre-post warmup (any selected account with autoWarmup + cookies on a
-  //     warmup-eligible platform AND runWarmup=true for this post)
   //   - Approval: a held post that's later approved publishes via a 5-min
   //     buffer, so reserve the lead time up front and ignore postNow.
   // Otherwise 30 sec is enough for BullMQ to pick up the publish job.
-  const willRunWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts);
-  const needsLeadTime = willRunWarmup || needsApproval;
+  //
+  // TOMBSTONE (2026-08-08): pre-post WARMUP was the other lead-time reason
+  // (`shouldScheduleWarmupAtCreation(runWarmup, accounts)`). The in-app warmup
+  // product is deleted, so approval is now the only thing that needs lead time.
+  const needsLeadTime = needsApproval;
   // postNow opts into the absolute minimum buffer (10 sec) — barely
   // enough for BullMQ to pick up the job. Only honored when there's
-  // no warmup requirement, since warmup needs real lead time and can't
+  // no lead-time requirement, since approval needs real lead time and can't
   // be skipped. The UI should disable the Post Now checkbox in that case.
   let minBufferMs: number;
   let minBufferLabel: string;
@@ -326,7 +324,7 @@ export async function POST(req: NextRequest) {
   // Post Now = publish as soon as BullMQ can pick the job up. The time picker is
   // minute-granular, so the UI rounds "now" up to the next whole minute (up to
   // ~60s away) — overriding to now + the minimal buffer makes it genuinely
-  // immediate. Only when no lead time is required (warmup/approval can't be
+  // immediate. Only when no lead time is required (approval can't be
   // skipped). This also means the early "must be in the future" sanity check
   // never blocks Post Now even if the client sends the current minute.
   if (postNow && !needsLeadTime) {
@@ -335,8 +333,8 @@ export async function POST(req: NextRequest) {
 
   // Buffer check applies to the NON-managed (client-time) path only. A managed
   // row's time is assigned by the VA-grid snap inside the locked create tx below
-  // (`onBrandApproval` already guarantees slot − now ≥ 5-min buffer + warmup
-  // lead), so a soon client time must NOT be rejected here — the snap pushes it
+  // (`onBrandApproval` already guarantees slot − now ≥ 5-min buffer + the grid's
+  // pre-slot lead), so a soon client time must NOT be rejected here — the snap pushes it
   // to the next qualifying grid slot.
   if (!isManaged && scheduledDate.getTime() - Date.now() < minBufferMs) {
     return NextResponse.json(
@@ -418,7 +416,6 @@ export async function POST(req: NextRequest) {
       description,
       ...(script ? { script } : {}),
       scheduledAt,
-      recordWarmup,
       status: initialStatus,
       // Explicit sortOrder so new posts never inherit the 0 sentinel
       // from the column default — see lib/planner/sort-order.ts. New
@@ -525,12 +522,8 @@ export async function POST(req: NextRequest) {
         }),
     );
 
-  // VA-managed rows: snap + create as ONE advisory-locked unit (Inc 9). The
-  // returned vaUserId/warmup mins feed the non-approval warmup-task mint below.
+  // VA-managed rows: snap + create as ONE advisory-locked unit (Inc 9).
   let post: Awaited<ReturnType<typeof createScheduledPost>>;
-  let warmupMintVaUserId: string | null = null;
-  let warmupPreMin: number | null = null;
-  let warmupPostMin: number | null = null;
   try {
   if (isManaged) {
     const managed = await createManagedUltraPost({
@@ -561,12 +554,9 @@ export async function POST(req: NextRequest) {
       );
     }
     post = managed.post;
-    // Side effects below (enqueue delay, reminders, warmup mint) use the SNAPPED
-    // slot, not the raw client time.
+    // Side effects below (enqueue delay, reminders) use the SNAPPED slot, not
+    // the raw client time.
     scheduledDate = managed.slot;
-    warmupMintVaUserId = managed.vaUserId;
-    warmupPreMin = managed.warmupPreMin;
-    warmupPostMin = managed.warmupPostMin;
   } else {
     // ⚠️ WRAPPED IN A TRANSACTION *ONLY* SO THE CREDIT DEBIT HAS ONE TO JOIN.
     // The insert itself is a single statement with a nested `targets.create`,
@@ -646,9 +636,9 @@ export async function POST(req: NextRequest) {
       }
     } else {
       // Shared scheduling layer (lib/scheduling/enqueue.ts): mints the
-      // versioned publishJobId, persists it, enqueues the delayed
-      // `publish-post` job and the ~5-min warm-up reminder. Identical to the
-      // sequence that used to be inlined here.
+      // versioned publishJobId, persists it, and enqueues the delayed
+      // `publish-post` job. Identical to the sequence that used to be inlined
+      // here.
       await enqueueScheduledPublish({
         postId: post.id,
         scheduledAt: scheduledDate,
@@ -660,50 +650,21 @@ export async function POST(req: NextRequest) {
           hasTargets: accounts.length > 0,
           willPublish: true,
         },
-        // Next.js-coupled tail — kept at the call site because
-        // lib/va/warmup-reminder.ts transitively imports next/server via
-        // @/lib/plan, and lib/scheduling must stay worker-safe.
-        afterEnqueue: async () => {
-          await scheduleVaWarmupRemindersForUltraPost(post.id, scheduledDate, userId!);
-
-          // Inc 9 (S.gap0): a VA-grid-managed NON-approval post occupies a VA grid
-          // slot but — unlike a brand-APPROVED post (minted later by
-          // dispatchUltraPost) — produced NO VaWarmupTask rows, so it was invisible
-          // to the VA runsheet AND the MISSED sweep. Mint the PRE/POST rows here
-          // (idempotent upsert on [scheduledPostId, kind]) so the structured warmup
-          // accountability covers it too. `warmupMintVaUserId` is set only for a
-          // managed row whose snap resolved a real VA context.
-          if (warmupMintVaUserId && warmupPreMin != null && warmupPostMin != null) {
-            await mintWarmupTasks(post.id, warmupMintVaUserId, scheduledDate, {
-              warmupPreMin,
-              warmupPostMin,
-            });
-          }
-        },
+        // TOMBSTONE (2026-08-08): the Next.js-coupled `afterEnqueue` tail used
+        // to (a) schedule the delayed VA warmup reminders and (b) mint the
+        // PRE/POST `VaWarmupTask` rows for a VA-grid-managed NON-approval post
+        // (Inc 9 S.gap0). Both belonged to the in-app warmup product, which was
+        // deleted — see the tombstone in lib/posts/warmup-gate.ts. The seam
+        // itself stays on `enqueueScheduledPublish` (it is what keeps
+        // lib/scheduling free of next/server), it just has no body here now.
       });
     }
 
-    // Warmup is enqueued by the publish worker (the SINGLE authoritative
-    // enqueue site — worker/index.ts), which runs the pre-post warmup right
-    // before publishing (blocking until it finishes) and the post-post warmup
-    // right after. The worker gates that on `post.warmupScheduled`, so this
-    // route's only warmup responsibility is to RECORD the per-post decision:
-    // set the flag true iff warmup is wanted (per-post runWarmup override on)
-    // AND at least one selected account is warmup-eligible (autoWarmup +
-    // cookies on a browser-bot platform). YouTube is API-only, never warms up.
-    //
-    // This single flag is the end-to-end gate: runWarmup=false leaves it
-    // false (no warmup anywhere), and the "Cancel warmup" button / cancel
-    // paths clear it (so the worker skips warmup too). It also drives the
-    // "Cancel warmup" button visibility in the planner slideout.
-    const willScheduleWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts);
-
-    if (willScheduleWarmup) {
-      await prisma.scheduledPost.update({
-        where: { id: post.id },
-        data: { warmupScheduled: true },
-      });
-    }
+    // TOMBSTONE (2026-08-08): this route used to RECORD the per-post warmup
+    // decision by stamping `ScheduledPost.warmupScheduled` (true iff the
+    // per-post `runWarmup` override was on AND at least one selected account was
+    // warmup-eligible). That column, the flag, and the publish worker's
+    // warmup-enqueue site are all gone with the in-app warmup product.
   } catch (queueErr) {
     // ── D3: THE STAFF-SHEET HANDOFF FAILURE IS NOT AN ORDINARY QUEUE BLIP ────
     //

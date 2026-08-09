@@ -217,7 +217,8 @@ export async function GET(_req: NextRequest, { params }: Params) {
           needsReauthAt: true,
           cookieLinkedAt: true,
           cookieExpiresAt: true,
-          autoWarmup: true,
+          // TOMBSTONE (2026-08-08): `autoWarmup` — dropped with the in-app
+          // warmup product.
           createdAt: true,
         },
       },
@@ -693,7 +694,6 @@ export async function PATCH(req: NextRequest, { params }: Params) {
             platformUserId: true,
             provider: true,
             tokenExpiresAt: true,
-            autoWarmup: true,
             createdAt: true,
           },
         },

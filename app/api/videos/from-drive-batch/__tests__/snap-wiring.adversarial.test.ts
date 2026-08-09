@@ -10,7 +10,7 @@
  *     batch route never returns a top-level 409), OTHER files still process, AND
  *     the already-uploaded Video is undone (row + storage) so a retry works;
  *   - a managed row that snaps persists the SNAPPED slot (from the locked helper),
- *     not the client time, and mints the PRE/POST warmup tasks (S.gap0);
+ *     not the client time (S.gap0's warmup mint is deleted — see below);
  *   - the gate is fed the loaded planUser + the per-file campaign.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -92,10 +92,10 @@ vi.mock("@/lib/queue", () => ({
   enqueuePostReminder: queueMocks.enqueuePostReminder,
 }));
 
+// TOMBSTONE (2026-08-08): `vi.mock("@/lib/va/warmup-reminder", …)` lived here —
+// the module went with the in-app warmup product. `warmupMock` survives as the
+// tripwire below.
 const warmupMock = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/va/warmup-reminder", () => ({
-  scheduleVaWarmupRemindersForUltraPost: warmupMock,
-}));
 
 const notifyMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/messaging", () => ({ notifyApprovalRequest: notifyMock }));
@@ -282,7 +282,7 @@ describe("from-drive-batch snap wiring", () => {
     );
   });
 
-  it("MANAGED + snap success persists the SNAPPED slot (not the client time) and mints warmup tasks", async () => {
+  it("MANAGED + snap success persists the SNAPPED slot (not the client time), minting nothing", async () => {
     const requestedIso = futureIsoWithMs("456");
     const snappedSlot = new Date(Date.now() + 3 * 60 * 60 * 1000); // 3h out, distinct
     snapMocks.createManagedUltraPost.mockImplementation(
@@ -326,18 +326,11 @@ describe("from-drive-batch snap wiring", () => {
     // constrains it (the whole point of the per-VA slot serialization backstop).
     expect(store.posts[0].vaGridManaged).toBe(true);
 
-    // S.gap0: a VA-grid-managed NON-approval import mints PRE/POST warmup tasks
-    // anchored to the SNAPPED slot, owned by the resolved VA.
-    expect(mintMock).toHaveBeenCalledTimes(1);
-    const [, vaUserId, slotArg, mins] = mintMock.mock.calls[0] as unknown as [
-      string,
-      string,
-      Date,
-      { warmupPreMin: number; warmupPostMin: number },
-    ];
-    expect(vaUserId).toBe("va-1");
-    expect(slotArg.getTime()).toBe(snappedSlot.getTime());
-    expect(mins).toEqual({ warmupPreMin: 10, warmupPostMin: 5 });
+    // TOMBSTONE + INVERSION (2026-08-08): S.gap0's warmup mint (PRE/POST rows
+    // anchored to the SNAPPED slot, owned by the resolved VA) was asserted here
+    // with its exact args. Deleted with the in-app warmup product.
+    expect(mintMock).not.toHaveBeenCalled();
+    expect(warmupMock).not.toHaveBeenCalled();
   });
 });
 

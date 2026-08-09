@@ -127,8 +127,16 @@ export function VaShiftCard() {
         </div>
       )}
 
+      {/*
+        TOMBSTONE (2026-08-08): this read "Warmup window: N min before each post,
+        M min after" — the PRE/POST `VaWarmupTask` block that used to be minted
+        around every slot. The in-app warmup product is deleted, but the two
+        VaProfile minutes are NOT: they still shape the posting grid's slot
+        spacing and the VA's shift capacity (lib/va/schedule/*), so the label is
+        re-worded to say what they actually do now.
+      */}
       <p className="mt-3 text-body-sm text-themed-dim">
-        Warmup window: {shift.prePostScrollMin} min before each post,{" "}
+        Slot padding: {shift.prePostScrollMin} min before each post,{" "}
         {shift.postPostScrollMin} min after.
       </p>
 

@@ -1,8 +1,9 @@
 /**
  * Tests for checkHeartbeatStaleness — specifically that stale heartbeats for
- * INTENTIONALLY-DISABLED services (auto view-sync off, warmup off) do NOT fire
- * the false-positive CRITICAL alerts that buried the System Health feed, while
- * a genuinely-stale real worker still alerts.
+ * INTENTIONALLY-DISABLED services (auto view-sync off, the retired
+ * engagement/warmup bot) do NOT fire the false-positive CRITICAL alerts that
+ * buried the System Health feed, while a genuinely-stale real worker still
+ * alerts.
  *
  * Also covers the auto-resolve-on-recovery behavior: a heartbeat-missed
  * CRITICAL alert must close itself the moment the worker writes a fresh
@@ -15,13 +16,10 @@ vi.mock("@/lib/worker-heartbeat", () => ({
   readAllHeartbeats: () => mockReadAllHeartbeats(),
 }));
 
-// Warmup OFF (prod) by default — flips engagement-bot into the disabled set.
-const warmupFlag = vi.hoisted(() => ({ value: false }));
-vi.mock("@/lib/feature-flags", () => ({
-  get WARMUP_FEATURE_ENABLED() {
-    return warmupFlag.value;
-  },
-}));
+// TOMBSTONE (2026-08-08): `engagement-bot` used to be suppressed CONDITIONALLY,
+// behind a mocked `WARMUP_FEATURE_ENABLED` flag that this file flipped per test.
+// The in-app warmup product (and that flag) were deleted, so the suppression is
+// unconditional and there is nothing left to mock.
 
 const mockGetSiteSettings = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/site-settings", () => ({
@@ -63,7 +61,6 @@ function openHeartbeatAlerts(...entityIds: string[]) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  warmupFlag.value = false;
   mockGetSiteSettings.mockResolvedValue({ autoRefreshEnabled: false });
   // Default: no open heartbeat alerts, so the auto-resolve pass is a no-op
   // unless a test explicitly seeds openAlerts.
@@ -83,7 +80,7 @@ describe("checkHeartbeatStaleness — skips intentionally-disabled services", ()
     expect(report.skippedDisabled).toContain("auto-refresh-views");
   });
 
-  it("does NOT alert for stale engagement-bot when warmup is OFF", async () => {
+  it("does NOT alert for the stale engagement-bot heartbeat (the bot is deleted, so its staleness is by design)", async () => {
     mockReadAllHeartbeats.mockResolvedValue({
       services: { "engagement-bot": hb("engagement-bot", true) },
       workerStartedAt: null,

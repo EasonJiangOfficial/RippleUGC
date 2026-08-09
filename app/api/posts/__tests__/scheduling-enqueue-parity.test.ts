@@ -12,14 +12,22 @@
  *   • that write happening BEFORE `postQueue.add`
  *   • the queue name, payload and `{ delay, jobId }` options
  *   • `enqueuePostReminder(postId, scheduledDate)`
- *   • `scheduleVaWarmupRemindersForUltraPost(postId, scheduledDate, sessionUserId)`
- *   • `mintWarmupTasks` ONLY on the VA-managed path
  *   • a HELD (PENDING_APPROVAL) post enqueuing nothing at all
+ *
+ * TOMBSTONE + INVERSION (2026-08-08): the `afterEnqueue` tail also called
+ * `scheduleVaWarmupRemindersForUltraPost(postId, scheduledDate, SESSION userId)`
+ * and, on the VA-managed path ONLY, `mintWarmupTasks(postId, vaUserId, slot,
+ * { warmupPreMin, warmupPostMin })` — and this file pinned the exact ORDER
+ * (create → update → queue.add → reminder → vaWarmupReminder → mintWarmupTasks)
+ * plus the load-bearing detail that the reminder got the SESSION user id, not
+ * the created row's `userId`. Both calls went with the in-app warmup product.
+ * The order assertions are kept, truncated, and the "session id" case is
+ * inverted into "no warmup call happens at all".
  *
  * IT PASSES AGAINST BOTH THE PRE-REFACTOR AND POST-REFACTOR SOURCE — it only
  * ever touches the route's public entry point and the mocked boundaries
- * (`@/lib/prisma`, `@/lib/queue`, `@/lib/va/warmup-reminder`,
- * `@/lib/ultra/dispatch-effects`), never the shared layer directly.
+ * (`@/lib/prisma`, `@/lib/queue`, `@/lib/ultra/dispatch-effects`), never the
+ * shared layer directly.
  *
  * Harness mirrors app/api/posts/__tests__/managed-stamp.adversarial.test.ts.
  */
@@ -86,6 +94,9 @@ const snapMocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/ultra/snap-schedule", () => snapMocks);
 
+// Deliberately still mocked: `mintWarmupTasks` no longer exists, so if the route
+// ever imports it again the mock factory below supplies it and the
+// `not.toHaveBeenCalled()` assertions become the tripwire.
 const mintMock = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => {}));
 vi.mock("@/lib/ultra/dispatch-effects", () => ({ mintWarmupTasks: mintMock }));
 
@@ -98,10 +109,8 @@ vi.mock("@/lib/queue", () => ({
   enqueuePostReminder: queueMocks.enqueuePostReminder,
 }));
 
+// Same tripwire shape for the deleted VA warmup reminder module.
 const warmupReminderMock = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => {}));
-vi.mock("@/lib/va/warmup-reminder", () => ({
-  scheduleVaWarmupRemindersForUltraPost: warmupReminderMock,
-}));
 
 const approvalMock = vi.hoisted(() => ({ postNeedsApproval: vi.fn(() => false) }));
 vi.mock("@/lib/approval/gate", () => approvalMock);
@@ -109,9 +118,6 @@ vi.mock("@/lib/approval/gate", () => approvalMock);
 const rateLimitMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: rateLimitMock }));
 vi.mock("@/lib/storage", () => ({ getPublicUrl: vi.fn(() => "https://x/y") }));
-vi.mock("@/lib/posts/warmup-gate", () => ({
-  shouldScheduleWarmupAtCreation: vi.fn(() => false),
-}));
 vi.mock("@/lib/messaging", () => ({ notifyApprovalRequest: vi.fn() }));
 
 import { POST } from "@/app/api/posts/route";
@@ -243,18 +249,12 @@ describe("POST /api/posts — publish-enqueue sequence (non-managed)", () => {
     ]);
   });
 
-  it("orders the side effects create -> update -> queue.add -> reminder -> vaWarmupReminder", async () => {
+  it("orders the side effects create -> update -> queue.add -> reminder", async () => {
     await POST(req());
-    expect(store.order).toEqual([
-      "create",
-      "update",
-      "queue.add",
-      "reminder",
-      "vaWarmupReminder",
-    ]);
+    expect(store.order).toEqual(["create", "update", "queue.add", "reminder"]);
   });
 
-  it("reminds with the scheduled date, and passes the SESSION user id to the VA warmup reminder", async () => {
+  it("reminds with the scheduled date, and fires NO VA warmup reminder", async () => {
     await POST(req());
 
     expect(queueMocks.enqueuePostReminder).toHaveBeenCalledTimes(1);
@@ -262,44 +262,12 @@ describe("POST /api/posts — publish-enqueue sequence (non-managed)", () => {
     expect(remindId).toBe("post-1");
     expect((remindAt as Date).toISOString()).toBe(SCHEDULED_ISO);
 
-    expect(warmupReminderMock).toHaveBeenCalledTimes(1);
-    const [waId, waAt, waUser] = warmupReminderMock.mock.calls[0] as [
-      string,
-      Date,
-      string,
-    ];
-    expect(waId).toBe("post-1");
-    expect(waAt.toISOString()).toBe(SCHEDULED_ISO);
-    expect(waUser).toBe(USER_ID);
+    expect(warmupReminderMock).not.toHaveBeenCalled();
   });
 
   it("does NOT mint VaWarmupTask rows for a non-managed row", async () => {
     await POST(req());
     expect(mintMock).not.toHaveBeenCalled();
-  });
-
-  it("passes the SESSION user id — NOT the created row's userId — to the VA warmup reminder", async () => {
-    // These two are the same value on the happy path, which makes the
-    // distinction invisible to the tests above. Force them apart so the
-    // assertion actually pins WHICH id the route reads. (Verified
-    // non-vacuous: swapping the route to `post.userId` turns this red.)
-    db.scheduledPost.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
-      store.order.push("create");
-      return {
-        ...data,
-        id: "post-1",
-        userId: "row-owner-not-session",
-        campaign: null,
-        user: { name: "C", email: "c@example.com" },
-        targets: [],
-      };
-    });
-
-    await POST(req());
-
-    expect(warmupReminderMock).toHaveBeenCalledTimes(1);
-    expect(warmupReminderMock.mock.calls[0][2]).toBe(USER_ID);
-    expect(warmupReminderMock.mock.calls[0][2]).not.toBe("row-owner-not-session");
   });
 });
 
@@ -308,7 +276,7 @@ describe("POST /api/posts — publish-enqueue sequence (VA-grid managed)", () =>
     snapMocks.isVaGridManaged.mockReturnValue(true);
   });
 
-  it("uses the SNAPPED slot for the delay, the reminder and the warmup mint", async () => {
+  it("uses the SNAPPED slot for the delay and the reminder", async () => {
     const res = await POST(req());
     expect(res.status).toBe(201);
 
@@ -323,24 +291,17 @@ describe("POST /api/posts — publish-enqueue sequence (VA-grid managed)", () =>
     expect((remindAt as Date).getTime()).toBe(SNAP_SLOT.getTime());
   });
 
-  it("mints VaWarmupTask rows AFTER the VA warmup reminder, with the snap's VA context", async () => {
+  // TOMBSTONE + INVERSION (2026-08-08): "mints VaWarmupTask rows AFTER the VA
+  // warmup reminder, with the snap's VA context" pinned the tail
+  // (…reminder → vaWarmupReminder → mintWarmupTasks) and the exact mint args
+  // `("post-1", "va-1", SNAP_SLOT, { warmupPreMin: 10, warmupPostMin: 5 })`.
+  // The managed path no longer mints anything.
+  it("mints NOTHING on the managed path either — the tail ends at the reminder", async () => {
     await POST(req());
 
-    expect(store.order).toEqual([
-      "create",
-      "update",
-      "queue.add",
-      "reminder",
-      "vaWarmupReminder",
-      "mintWarmupTasks",
-    ]);
-    expect(mintMock).toHaveBeenCalledTimes(1);
-    expect(mintMock.mock.calls[0]).toEqual([
-      "post-1",
-      "va-1",
-      SNAP_SLOT,
-      { warmupPreMin: 10, warmupPostMin: 5 },
-    ]);
+    expect(store.order).toEqual(["create", "update", "queue.add", "reminder"]);
+    expect(mintMock).not.toHaveBeenCalled();
+    expect(warmupReminderMock).not.toHaveBeenCalled();
   });
 });
 

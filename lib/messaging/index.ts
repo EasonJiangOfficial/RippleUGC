@@ -488,8 +488,9 @@ export async function handleApprovalDecision(
 
   // An ULTRA creator's approvals route through the single dispatch choke point
   // (lib/ultra/dispatch): it owns the atomic PENDING_APPROVAL → SCHEDULED claim,
-  // assigns the grid posting time, enqueues the publish job, mints the VA warmup
-  // tasks (PRE/POST), and fires the creator + VA reminders. On success we SKIP
+  // assigns the grid posting time, enqueues the publish job, and fires the
+  // creator reminder. (TOMBSTONE 2026-08-08: it also minted the PRE/POST VA
+  // warmup tasks and fired the VA reminder.) On success we SKIP
   // the legacy claim/enqueue block and fall through to the shared winner-only
   // tail below (ApprovalRecord stamp + decision email + platform message edits).
   //

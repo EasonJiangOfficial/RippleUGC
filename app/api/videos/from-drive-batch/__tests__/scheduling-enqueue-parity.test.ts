@@ -86,9 +86,10 @@ vi.mock("@/lib/queue", () => ({
   postQueue: { add: (...a: unknown[]) => postQueueAddMock(...a) },
   enqueuePostReminder: (...a: unknown[]) => enqueuePostReminderMock(...a),
 }));
-vi.mock("@/lib/va/warmup-reminder", () => ({
-  scheduleVaWarmupRemindersForUltraPost: (...a: unknown[]) => warmupReminderMock(...a),
-}));
+// TOMBSTONE (2026-08-08): `vi.mock("@/lib/va/warmup-reminder", …)` lived here.
+// The module was deleted with the in-app warmup product; `warmupReminderMock`
+// survives ONLY as the tripwire for the `not.toHaveBeenCalled()` assertions
+// below.
 vi.mock("@/lib/ultra/dispatch-effects", () => ({
   mintWarmupTasks: (...a: unknown[]) => mintWarmupTasksMock(...a),
 }));
@@ -231,29 +232,22 @@ describe("POST /api/videos/from-drive-batch — publish-enqueue sequence", () =>
     ]);
   });
 
-  it("orders create -> update -> queue.add -> reminder -> vaWarmupReminder", async () => {
+  // TOMBSTONE + INVERSION (2026-08-08): the tail used to end in
+  // "vaWarmupReminder", and the case below pinned that the reminder got the
+  // SESSION user id. Both went with the in-app warmup product.
+  it("orders create -> update -> queue.add -> reminder", async () => {
     await POST(makeRequest());
-    expect(order.calls).toEqual([
-      "create",
-      "update",
-      "queue.add",
-      "reminder",
-      "vaWarmupReminder",
-    ]);
+    expect(order.calls).toEqual(["create", "update", "queue.add", "reminder"]);
   });
 
-  it("reminds with the scheduled date and passes the session user to the VA warmup reminder", async () => {
+  it("reminds with the scheduled date and fires NO VA warmup reminder", async () => {
     await POST(makeRequest());
 
     const [remindId, remindAt] = enqueuePostReminderMock.mock.calls[0];
     expect(remindId).toBe("post-1");
     expect((remindAt as Date).toISOString()).toBe(SCHEDULED_ISO);
 
-    expect(warmupReminderMock).toHaveBeenCalledTimes(1);
-    const [waId, waAt, waUser] = warmupReminderMock.mock.calls[0] as [string, Date, string];
-    expect(waId).toBe("post-1");
-    expect(waAt.toISOString()).toBe(SCHEDULED_ISO);
-    expect(waUser).toBe(USER_ID);
+    expect(warmupReminderMock).not.toHaveBeenCalled();
   });
 
   it("does NOT mint VaWarmupTask rows for a non-managed import", async () => {

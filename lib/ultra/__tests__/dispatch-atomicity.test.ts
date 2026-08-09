@@ -1,21 +1,28 @@
 /**
  * lib/ultra/__tests__/dispatch-atomicity.test.ts — FIX 1 regression suite.
  *
- * Proves dispatchUltraPost's claim → promote-targets → mint-tasks writes are ONE
- * atomic unit and that a post-commit enqueue failure SELF-HEALS (never reverts):
+ * Proves dispatchUltraPost's claim → promote-targets writes are ONE atomic unit
+ * and that a post-commit enqueue failure SELF-HEALS (never reverts):
  *
  *   (i)   postTarget promotion throws INSIDE the tx  → nothing commits: post
- *         stays PENDING_APPROVAL, targets stay PENDING_APPROVAL, no tasks, no job.
- *   (ii)  task upsert throws INSIDE the tx           → same all-or-nothing (the
- *         already-applied target promotion is ALSO rolled back).
+ *         stays PENDING_APPROVAL, targets stay PENDING_APPROVAL, no job.
+ *   (ii)  INVERTED GUARD — the dispatch tx makes NO warmup writes at all.
  *   (iii) postQueue.add throws AFTER the tx commits  → SELF-HEAL: the committed
- *         unit STANDS (post + targets stay SCHEDULED, both tasks stay minted, NO
- *         deleteMany), an ops alert fires, and dispatch returns ok — the post is
- *         genuinely scheduled and recover-scheduled re-enqueues the missing job.
- *   (iv)  happy path                                 → exactly 2 tasks + 1 job +
- *         targets promoted, all committed together.
+ *         unit STANDS (post + targets stay SCHEDULED), an ops alert fires, and
+ *         dispatch returns ok — the post is genuinely scheduled and
+ *         recover-scheduled re-enqueues the missing job.
+ *   (iv)  happy path                                 → 1 job + targets promoted,
+ *         committed together.
  *
- * The scheduler + dispatch-effects (mint / refire / alert) are REAL;
+ * TOMBSTONE (2026-08-08): the third leg of the atomic unit was `mintWarmupTasks`
+ * — two `VaWarmupTask` upserts. Scenario (ii) originally injected a throw into
+ * that upsert to prove the ALREADY-APPLIED target promotion was rolled back with
+ * it. The in-app warmup product was deleted, so the mocked prisma below
+ * deliberately has NO `vaWarmupTask` delegate: if minting is ever reintroduced,
+ * dispatch throws on `undefined.upsert` and this whole suite goes red. That is
+ * the inversion — the guard still fails, for the opposite reason.
+ *
+ * The scheduler + dispatch-effects (refire / alert) are REAL;
  * loadUltraScheduleContext is stubbed to a fixed context so the test targets the
  * transaction, and a small in-memory Prisma models a FAITHFUL interactive
  * transaction (snapshot on entry, restore on throw).
@@ -27,7 +34,6 @@ const MIN = 60_000;
 // ─── Fault switches + boundary spies (hoisted for the vi.mock factories). ──────
 const h = vi.hoisted(() => ({
   throwOnPromote: false,
-  throwOnUpsert: false,
   // Slot-unique P2002 injection for the dispatch re-snap retry (D3): the next
   // `slotConflictClaims` claim writes (data.status === "SCHEDULED") throw `slotP2002`
   // BEFORE mutating the store, so the tx rolls back clean and the bounded re-snap
@@ -39,8 +45,6 @@ const h = vi.hoisted(() => ({
   cancelPostReminderJob: vi.fn(),
   publishPostEvent: vi.fn(),
   createNotification: vi.fn(),
-  cancelVaWarmupReminderJobs: vi.fn(),
-  scheduleVaWarmupRemindersForUltraPost: vi.fn(),
   adminRecipients: vi.fn(),
   enqueueEmail: vi.fn(),
   loadUltraScheduleContext: vi.fn(),
@@ -67,18 +71,9 @@ interface TargetRow {
   scheduledPostId: string;
   status: string;
 }
-interface WarmupRow {
-  scheduledPostId: string;
-  kind: string;
-  vaUserId: string;
-  windowStart: Date;
-  windowEnd: Date;
-  status: string;
-}
 const store = vi.hoisted(() => ({
   post: null as unknown,
   targets: [] as unknown[],
-  warmupTasks: [] as unknown[],
 }));
 
 vi.mock("@/lib/prisma", () => {
@@ -141,78 +136,22 @@ vi.mock("@/lib/prisma", () => {
         },
       ),
     },
-    vaWarmupTask: {
-      upsert: vi.fn(
-        async ({
-          where,
-          create,
-        }: {
-          where: { scheduledPostId_kind: { scheduledPostId: string; kind: string } };
-          create: WarmupRow;
-          update: Partial<WarmupRow>;
-        }) => {
-          if (h.throwOnUpsert) {
-            throw new Error("vaWarmupTask.upsert failed (injected)");
-          }
-          const key = where.scheduledPostId_kind;
-          const found = (store.warmupTasks as WarmupRow[]).find(
-            (t) => t.scheduledPostId === key.scheduledPostId && t.kind === key.kind,
-          );
-          if (found) return { ...found };
-          const row = { ...create };
-          (store.warmupTasks as WarmupRow[]).push(row);
-          return { ...row };
-        },
-      ),
-      deleteMany: vi.fn(
-        async ({ where }: { where: { scheduledPostId: string } }) => {
-          const arr = store.warmupTasks as WarmupRow[];
-          const before = arr.length;
-          store.warmupTasks = arr.filter(
-            (t) => t.scheduledPostId !== where.scheduledPostId,
-          );
-          return { count: before - (store.warmupTasks as WarmupRow[]).length };
-        },
-      ),
-      // W2 MISSED-scoped reset: flip matching (scheduledPostId, kind, status)
-      // rows' fields. Faithful — no MISSED rows are seeded here, so it is a no-op,
-      // but it models the real delegate so the mint step runs unchanged.
-      updateMany: vi.fn(
-        async ({
-          where,
-          data,
-        }: {
-          where: { scheduledPostId: string; kind?: string; status?: string };
-          data: Partial<WarmupRow>;
-        }) => {
-          let count = 0;
-          for (const t of store.warmupTasks as WarmupRow[]) {
-            if (
-              t.scheduledPostId === where.scheduledPostId &&
-              (where.kind === undefined || t.kind === where.kind) &&
-              (where.status === undefined || t.status === where.status)
-            ) {
-              Object.assign(t, data);
-              count += 1;
-            }
-          }
-          return { count };
-        },
-      ),
-    },
+    // NOTE (2026-08-08): there is deliberately NO `vaWarmupTask` delegate here.
+    // Dispatch used to mint two `VaWarmupTask` rows inside this transaction; the
+    // in-app warmup product was deleted. Omitting the delegate makes a
+    // reintroduced mint fail LOUDLY (TypeError on `undefined.upsert`) instead of
+    // silently passing against a stale mock.
     // Faithful interactive tx: snapshot → run → restore-on-throw (real rollback).
     $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
       const snap = {
         post: store.post ? { ...(store.post as PostRow) } : null,
         targets: (store.targets as TargetRow[]).map((t) => ({ ...t })),
-        warmupTasks: (store.warmupTasks as WarmupRow[]).map((t) => ({ ...t })),
       };
       try {
         return await fn(prisma);
       } catch (e) {
         store.post = snap.post;
         store.targets = snap.targets;
-        store.warmupTasks = snap.warmupTasks;
         throw e;
       }
     }),
@@ -234,11 +173,6 @@ vi.mock("@/lib/ultra/schedule-context", () => ({
 }));
 vi.mock("@/lib/notification-service", () => ({
   createNotification: (...a: unknown[]) => h.createNotification(...a),
-}));
-vi.mock("@/lib/va/warmup-reminder", () => ({
-  cancelVaWarmupReminderJobs: (...a: unknown[]) => h.cancelVaWarmupReminderJobs(...a),
-  scheduleVaWarmupRemindersForUltraPost: (...a: unknown[]) =>
-    h.scheduleVaWarmupRemindersForUltraPost(...a),
 }));
 vi.mock("@/lib/admin-recipients", () => ({
   adminRecipients: (...a: unknown[]) => h.adminRecipients(...a),
@@ -269,11 +203,6 @@ function slotConflictP2002(): Prisma.PrismaClientKnownRequestError {
     meta: { target: "ScheduledPost_campaignId_scheduledAt_vaGrid_active_key" },
   });
 }
-
-/** The mocked upsert spy (for asserting mint-then-delete call counts). */
-const upsertSpy = prisma.vaWarmupTask.upsert as unknown as {
-  mock: { calls: unknown[] };
-};
 
 // ─── Fixtures (mirror dispatch.test.ts so the real scheduler yields a slot). ───
 const POST_ID = "post-atomic";
@@ -326,17 +255,14 @@ function seedHeldPost(): void {
     { id: "t1", scheduledPostId: POST_ID, status: "PENDING_APPROVAL" },
     { id: "t2", scheduledPostId: POST_ID, status: "PENDING_APPROVAL" },
   ] satisfies TargetRow[];
-  store.warmupTasks = [];
 }
 
 const postRow = () => store.post as PostRow;
 const targetRows = () => store.targets as TargetRow[];
-const warmupRows = () => store.warmupTasks as WarmupRow[];
 
 beforeEach(() => {
   vi.clearAllMocks();
   h.throwOnPromote = false;
-  h.throwOnUpsert = false;
   h.slotConflictClaims = 0;
   h.slotP2002 = slotConflictP2002();
   seedHeldPost();
@@ -344,8 +270,6 @@ beforeEach(() => {
   h.postQueueAdd.mockResolvedValue({ id: "job" });
   h.enqueuePostReminder.mockResolvedValue(undefined);
   h.cancelPostReminderJob.mockResolvedValue(undefined);
-  h.cancelVaWarmupReminderJobs.mockResolvedValue(undefined);
-  h.scheduleVaWarmupRemindersForUltraPost.mockResolvedValue(undefined);
   h.createNotification.mockResolvedValue({ ok: true });
   h.adminRecipients.mockResolvedValue(["ops@example.com"]);
   h.enqueueEmail.mockResolvedValue({ outboxId: "o1", deduped: false });
@@ -353,13 +277,11 @@ beforeEach(() => {
 
 // ─── (iv) Happy path: everything commits together. ─────────────────────────────
 describe("dispatchUltraPost — atomic commit (happy path)", () => {
-  it("mints EXACTLY 2 tasks, enqueues EXACTLY 1 job, and promotes both targets", async () => {
+  it("enqueues EXACTLY 1 job and promotes both targets", async () => {
     const res = await dispatchUltraPost({ postId: POST_ID, now: NOW });
 
     expect(res.ok).toBe(true);
     expect(postRow().status).toBe("SCHEDULED");
-    expect(warmupRows()).toHaveLength(2);
-    expect(warmupRows().map((t) => t.kind).sort()).toEqual(["POST", "PRE"]);
     expect(h.postQueueAdd).toHaveBeenCalledTimes(1);
     expect(targetRows().every((t) => t.status === "SCHEDULED")).toBe(true);
     // Publish job id matches the persisted CAS token.
@@ -384,7 +306,6 @@ describe("dispatchUltraPost — target promotion fails inside the tx", () => {
     expect(postRow().vaDecidedAt).toBeNull();
     expect(postRow().scheduledAt).toBeNull();
     expect(targetRows().every((t) => t.status === "PENDING_APPROVAL")).toBe(true);
-    expect(warmupRows()).toHaveLength(0);
     // No publish job on a failed unit; the failure is alerted for ops.
     expect(h.postQueueAdd).not.toHaveBeenCalled();
     expect(h.enqueueEmail).toHaveBeenCalledTimes(1);
@@ -392,28 +313,37 @@ describe("dispatchUltraPost — target promotion fails inside the tx", () => {
   });
 });
 
-// ─── (ii) Task upsert throws inside the tx → the promote is rolled back too. ───
-describe("dispatchUltraPost — task minting fails inside the tx", () => {
-  it("rolls back BOTH the claim and the already-applied target promotion", async () => {
-    h.throwOnUpsert = true;
-    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-
+// ─── (ii) INVERTED (2026-08-08): the dispatch tx makes NO warmup writes. ──────
+//
+// This scenario used to inject a throw into the `VaWarmupTask` upsert to prove
+// that a failure in the THIRD leg of the transaction rolled back the SECOND (the
+// already-applied target promotion). The mint was deleted with the in-app warmup
+// product, so the injection point is gone — but the deletion itself now needs a
+// guard, and the mocked prisma above is it: it has no `vaWarmupTask` delegate at
+// all, so a reintroduced mint throws a TypeError inside the tx.
+describe("dispatchUltraPost — the transaction never touches a warmup table", () => {
+  it("succeeds against a prisma mock that has NO vaWarmupTask delegate", async () => {
     const res = await dispatchUltraPost({ postId: POST_ID, now: NOW });
 
-    expect(res.ok).toBe(false);
-    expect(postRow().status).toBe("PENDING_APPROVAL");
-    expect(postRow().publishJobId).toBeNull();
-    // The decisive property: targets promoted earlier in the SAME tx are reverted.
-    expect(targetRows().every((t) => t.status === "PENDING_APPROVAL")).toBe(true);
-    expect(warmupRows()).toHaveLength(0);
-    expect(h.postQueueAdd).not.toHaveBeenCalled();
-    errSpy.mockRestore();
+    // If dispatch minted anything, `prisma.vaWarmupTask.upsert` would throw
+    // inside the tx and this would be `ok: false` with the claim rolled back.
+    expect(res.ok).toBe(true);
+    expect(postRow().status).toBe("SCHEDULED");
+    expect(targetRows().every((t) => t.status === "SCHEDULED")).toBe(true);
+  });
+
+  it("the prisma mock genuinely lacks the delegate (the guard is not vacuous)", async () => {
+    const { prisma: mocked } = await import("@/lib/prisma");
+    expect("vaWarmupTask" in mocked).toBe(false);
+    // …and the delegates dispatch DOES use are present, so the mock is real.
+    expect("scheduledPost" in mocked).toBe(true);
+    expect("postTarget" in mocked).toBe(true);
   });
 });
 
 // ─── (iii) Enqueue throws AFTER commit → SELF-HEAL: the committed unit STANDS. ─
 describe("dispatchUltraPost — enqueue fails after the tx commits (self-heal)", () => {
-  it("keeps post + targets SCHEDULED, both tasks minted (no deleteMany), alerts, returns ok", async () => {
+  it("keeps post + targets SCHEDULED, alerts, returns ok", async () => {
     h.postQueueAdd.mockRejectedValueOnce(new Error("redis down"));
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
@@ -429,11 +359,6 @@ describe("dispatchUltraPost — enqueue fails after the tx commits (self-heal)",
     expect(postRow().publishJobId).not.toBeNull();
     expect(postRow().vaDecidedAt).toBeInstanceOf(Date);
     expect(targetRows().every((t) => t.status === "SCHEDULED")).toBe(true);
-    // Both warmup tasks stay minted — the enqueue failure never deletes them.
-    expect(warmupRows()).toHaveLength(2);
-    expect(warmupRows().map((t) => t.kind).sort()).toEqual(["POST", "PRE"]);
-    expect(upsertSpy.mock.calls).toHaveLength(2);
-    expect(prisma.vaWarmupTask.deleteMany).not.toHaveBeenCalled();
     // Admin ops alert fired for the enqueue failure (recover-scheduled will heal).
     expect(h.enqueueEmail).toHaveBeenCalledTimes(1);
     const emailArg = h.enqueueEmail.mock.calls[0][0] as { messageKey: string };
@@ -512,11 +437,10 @@ describe("dispatchUltraPost — one-shot slot-conflict on the claim (re-snap ret
       calls[1].data.scheduledAt.getTime(),
     );
 
-    // The committed unit stands: post SCHEDULED at the re-snapped slot, both
-    // warmup tasks minted, exactly one publish job.
+    // The committed unit stands: post SCHEDULED at the re-snapped slot, exactly
+    // one publish job.
     expect(postRow().status).toBe("SCHEDULED");
     expect(postRow().scheduledAt?.getTime()).toBe(RESNAP_SECOND.getTime());
-    expect(warmupRows()).toHaveLength(2);
     expect(h.postQueueAdd).toHaveBeenCalledTimes(1);
     expect(h.slotConflictClaims).toBe(0);
   });
@@ -544,7 +468,6 @@ describe("dispatchUltraPost — persistent slot-conflict (bounded retry exhausts
     expect(postRow().publishJobId).toBeNull();
     expect(postRow().scheduledAt).toBeNull();
     expect(targetRows().every((t) => t.status === "PENDING_APPROVAL")).toBe(true);
-    expect(warmupRows()).toHaveLength(0);
     expect(h.postQueueAdd).not.toHaveBeenCalled();
     // Ops is alerted once the bounded retries exhaust (the enqueued alert email).
     expect(h.enqueueEmail).toHaveBeenCalledTimes(1);

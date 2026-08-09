@@ -1,19 +1,22 @@
 /**
  * Basic merge tests for listOrgTrendAlerts / mark / dismiss routing.
+ *
+ * TOMBSTONE (2026-08-08): a FOURTH subject kind, `"va"` (the `VaTrendAlert`
+ * family: VA_WARMUP_BACKLOG / _SLOW / _STRONG / VA_QUEUE_CLEARED), was merged
+ * here and its mark/dismiss leg was asserted in the routing order. Every one of
+ * those thresholds was a `WarmupTask` count, so the family went with the in-app
+ * warmup product — see lib/posts/warmup-gate.ts.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mockListCreator = vi.hoisted(() => vi.fn());
 const mockListEditor = vi.hoisted(() => vi.fn());
-const mockListVa = vi.hoisted(() => vi.fn());
 const mockListCampaign = vi.hoisted(() => vi.fn());
 const mockMarkCreator = vi.hoisted(() => vi.fn());
 const mockMarkEditor = vi.hoisted(() => vi.fn());
-const mockMarkVa = vi.hoisted(() => vi.fn());
 const mockMarkCampaign = vi.hoisted(() => vi.fn());
 const mockDismissCreator = vi.hoisted(() => vi.fn());
 const mockDismissEditor = vi.hoisted(() => vi.fn());
-const mockDismissVa = vi.hoisted(() => vi.fn());
 const mockDismissCampaign = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/alerts/creator-trends/queries", () => ({
@@ -32,12 +35,6 @@ vi.mock("@/lib/alerts/editor-trends/queries", () => ({
   listEditorTrendAlerts: mockListEditor,
   markEditorTrendAlertRead: mockMarkEditor,
   dismissEditorTrendAlert: mockDismissEditor,
-}));
-
-vi.mock("@/lib/alerts/va-trends/queries", () => ({
-  listVaTrendAlerts: mockListVa,
-  markVaTrendAlertRead: mockMarkVa,
-  dismissVaTrendAlert: mockDismissVa,
 }));
 
 vi.mock("@/lib/alerts/campaign-trends/queries", () => ({
@@ -102,30 +99,6 @@ beforeEach(() => {
     page: 1,
     limit: 20,
   });
-  mockListVa.mockResolvedValue({
-    alerts: [
-      {
-        id: "v1",
-        vaId: "va-a",
-        vaName: "Vera",
-        vaImage: null,
-        alertType: "VA_WARMUP_STRONG",
-        severity: "WIN",
-        group: "WINS",
-        title: "Strong warmups",
-        message: "Great pace",
-        context: { warmupCompleted7d: 12 },
-        readAt: null,
-        dismissedAt: null,
-        lastTriggeredAt: "2026-06-12T10:00:00.000Z",
-        createdAt: "2026-06-12T10:00:00.000Z",
-      },
-    ],
-    unreadCount: 1,
-    total: 1,
-    page: 1,
-    limit: 20,
-  });
   mockListCampaign.mockResolvedValue({
     alerts: [
       {
@@ -153,16 +126,14 @@ beforeEach(() => {
   });
   mockMarkCreator.mockResolvedValue("not-found");
   mockMarkEditor.mockResolvedValue("not-found");
-  mockMarkVa.mockResolvedValue("not-found");
   mockMarkCampaign.mockResolvedValue("ok");
   mockDismissCreator.mockResolvedValue("not-found");
   mockDismissEditor.mockResolvedValue("not-found");
-  mockDismissVa.mockResolvedValue("not-found");
   mockDismissCampaign.mockResolvedValue("ok");
 });
 
 describe("listOrgTrendAlerts", () => {
-  it("merges creator + editor + VA + campaign alerts newest-first and tags subjectKind", async () => {
+  it("merges creator + editor + campaign alerts newest-first and tags subjectKind", async () => {
     const res = await listOrgTrendAlerts("brand-1", {
       status: "all",
       group: "all",
@@ -170,22 +141,20 @@ describe("listOrgTrendAlerts", () => {
       limit: 20,
       includeDismissed: false,
     });
-    expect(res.alerts).toHaveLength(4);
+    expect(res.alerts).toHaveLength(3);
     expect(res.alerts[0].subjectKind).toBe("campaign");
-    expect(res.alerts[1].subjectKind).toBe("va");
-    expect(res.alerts[2].subjectKind).toBe("editor");
-    expect(res.alerts[3].subjectKind).toBe("creator");
-    expect(res.unreadCount).toBe(5);
-    expect(res.total).toBe(4);
+    expect(res.alerts[1].subjectKind).toBe("editor");
+    expect(res.alerts[2].subjectKind).toBe("creator");
+    expect(res.unreadCount).toBe(4);
+    expect(res.total).toBe(3);
   });
 });
 
 describe("markOrgTrendAlertRead", () => {
-  it("tries creator then editor then VA then campaign table, in order", async () => {
+  it("tries creator then editor then campaign table, in order", async () => {
     expect(await markOrgTrendAlertRead("brand-1", "cmp1")).toBe("ok");
     expect(mockMarkCreator).toHaveBeenCalledBefore(mockMarkEditor);
-    expect(mockMarkEditor).toHaveBeenCalledBefore(mockMarkVa);
-    expect(mockMarkVa).toHaveBeenCalledBefore(mockMarkCampaign);
+    expect(mockMarkEditor).toHaveBeenCalledBefore(mockMarkCampaign);
   });
 
   it("returns not-found when no table has a matching row", async () => {
@@ -195,11 +164,10 @@ describe("markOrgTrendAlertRead", () => {
 });
 
 describe("dismissOrgTrendAlert", () => {
-  it("tries creator then editor then VA then campaign table, in order", async () => {
+  it("tries creator then editor then campaign table, in order", async () => {
     expect(await dismissOrgTrendAlert("brand-1", "cmp1")).toBe("ok");
     expect(mockDismissCreator).toHaveBeenCalledBefore(mockDismissEditor);
-    expect(mockDismissEditor).toHaveBeenCalledBefore(mockDismissVa);
-    expect(mockDismissVa).toHaveBeenCalledBefore(mockDismissCampaign);
+    expect(mockDismissEditor).toHaveBeenCalledBefore(mockDismissCampaign);
   });
 
   it("returns not-found when no table has a matching row", async () => {

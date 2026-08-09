@@ -197,7 +197,7 @@ describe("POST /api/admin/ultra/va-assignments", () => {
     expect(body.error).toBe("VA not found");
   });
 
-  it("(S7) REASSIGNS a creator from VA A to VA B — updates the assignment AND transfers warmup, never a second row", async () => {
+  it("(S7) REASSIGNS a creator from VA A to VA B — updates the assignment, never a second row", async () => {
     const tx = makeTx({
       existingAssignment: { id: "assign-1", vaUserId: "va-A" },
       vaCount: 0, // target VA B is empty
@@ -212,15 +212,16 @@ describe("POST /api/admin/ultra/va-assignments", () => {
       data: { vaUserId: "va-B" },
     });
     expect(vaCreateMock).not.toHaveBeenCalled();
-    // Per-post warmup TRANSFERS to B (updateMany → vaUserId B), not deleted.
-    expect(tx._spies.vaWarmupUpdateMany).toHaveBeenCalledTimes(1);
-    const transfer = tx._spies.vaWarmupUpdateMany.mock.calls[0][0];
-    expect(transfer.data.vaUserId).toBe("va-B");
-    expect(transfer.data.claimedAt).toBeNull();
-    expect(transfer.where.scheduledPost).toEqual({ userId: "creator-1" });
+    // TOMBSTONE + INVERSION (2026-08-08): the reassign used to TRANSFER warmup
+    // in the same tx — per-post `VaWarmupTask.updateMany` onto VA B with
+    // `claimedAt: null` (a stale claim would mislabel the new VA's runsheet
+    // row), plus a daily `WarmupTask.deleteMany` so the
+    // `@@unique([connectedAccountId, day])` no longer blocked B's re-mint. Both
+    // tables went with the in-app warmup product; a reassign now strands
+    // nothing, so it must touch neither.
+    expect(tx._spies.vaWarmupUpdateMany).not.toHaveBeenCalled();
     expect(tx._spies.vaWarmupDeleteMany).not.toHaveBeenCalled();
-    // Daily rows cleared so the [account, day] unique no longer blocks B's mint.
-    expect(tx._spies.warmupDeleteMany).toHaveBeenCalledTimes(1);
+    expect(tx._spies.warmupDeleteMany).not.toHaveBeenCalled();
   });
 
   it("(S7) reassign is idempotent (same VA) — returns 200 with no writes", async () => {
@@ -581,7 +582,7 @@ describe("POST platform-org auto-attach", () => {
 });
 
 describe("DELETE /api/admin/ultra/va-assignments", () => {
-  it("deletes assignment by creatorUserId AND cancels the creator's stranded warmup in one tx", async () => {
+  it("deletes assignment by creatorUserId (and strands NO warmup — the tables are gone)", async () => {
     vaFindUniqueMock.mockResolvedValue({ id: "assign-1" });
     const vaWarmupDeleteMany = vi.fn().mockResolvedValue({ count: 0 });
     const warmupDeleteMany = vi.fn().mockResolvedValue({ count: 0 });
@@ -606,10 +607,13 @@ describe("DELETE /api/admin/ultra/va-assignments", () => {
     const res = await DELETE(req);
     expect(res.status).toBe(200);
     expect(vaDeleteMock).toHaveBeenCalledWith({ where: { id: "assign-1" } });
-    // Pure UNASSIGN → per-post PENDING warmup DELETED (never transferred).
-    expect(vaWarmupDeleteMany).toHaveBeenCalledTimes(1);
+    // TOMBSTONE + INVERSION (2026-08-08): a pure UNASSIGN used to DELETE the
+    // creator's actionable per-post `VaWarmupTask` rows (never transfer them)
+    // and clear today/future unclaimed daily `WarmupTask` rows, in this SAME tx.
+    // Both tables went with the in-app warmup product.
+    expect(vaWarmupDeleteMany).not.toHaveBeenCalled();
     expect(vaWarmupUpdateMany).not.toHaveBeenCalled();
-    expect(warmupDeleteMany).toHaveBeenCalledTimes(1);
+    expect(warmupDeleteMany).not.toHaveBeenCalled();
     // …and the legacy drive-folder backfill runs in the SAME tx, scoped to this
     // creator and to rows that have neither a raw nor a ready folder yet.
     expect(driveFindMany).toHaveBeenCalledWith({

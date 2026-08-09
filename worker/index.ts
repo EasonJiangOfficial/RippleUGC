@@ -148,7 +148,6 @@ import type {
   PublishJobData,
   MatchJobData,
   PostReminderJobData,
-  VaWarmupReminderJobData,
 } from "@/lib/queue";
 import {
   driveWatchQueue,
@@ -249,7 +248,6 @@ import {
 import { runFacebookMetricsRefresh } from "./facebook-metrics-refresh";
 import { evaluateAllCreatorTrends } from "./creator-trend-alerts";
 import { evaluateAllEditorTrends } from "./editor-trend-alerts";
-import { evaluateAllVaTrends } from "./va-trend-alerts";
 import { evaluateAllCampaignTrends } from "./campaign-pace-alerts";
 import { runCreatorPerformanceEmails } from "./creator-performance-emails";
 import { runPostMilestoneEmails } from "./post-milestone-emails";
@@ -259,17 +257,10 @@ import { runCreatorTodoReminders } from "./creator-todo-reminders";
 import { runWeeklyGoalReminders } from "./weekly-goal-reminders";
 import { runDailyDiscordDigest } from "./daily-discord-digest";
 import { runDiscordMemberProvisioningSweep } from "./discord-member-provision";
-import { generateDailyWarmupTasks } from "@/lib/va/warmup-queue";
-import { markMissedWarmupTasks } from "@/lib/va/warmup-missed-sweep";
 import { mintPoolTasksForOpenUltraRows } from "@/lib/editor/pool-mint";
 import { sweepStalePoolTasks } from "@/lib/editor/stale-nudge";
 import { sweepEditRequestTimeouts } from "@/lib/editor/request-sweep";
 import { sweepOrphanEditRequestIngredients } from "@/lib/editor/ingredient-storage";
-import {
-  processVaWarmupReminderJob,
-  enqueueVaPostWarmupReminderAfterPublish,
-  scheduleVaWarmupRemindersForUltraPost,
-} from "@/lib/va/warmup-reminder";
 import { runUltraScriptDrop } from "./ultra-script-drop";
 import { runUltraLateRollover } from "@/lib/ultra/late-rollover";
 import { runBackfillMirrorThumbnails } from "@/scripts/backfill-mirror-thumbnails";
@@ -831,10 +822,11 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
 
     await log("INFO", `Publishing started — ${post.targets.length} target(s)`);
 
-    // Auto-warmup bot removed (owner decision 2026-07-12: VAs do warmups, not a
-    // bot). The publish worker no longer enqueues pre-post warmup sessions or
-    // blocks on them; ULTRA VA warmup reminders are handled below via
-    // scheduleVaWarmupRemindersForUltraPost / the va-warmup-reminder queue.
+    // TOMBSTONE: the publish worker used to be the SINGLE authoritative
+    // warmup-enqueue site — it blocked on a pre-post bot warmup session here and
+    // fired a post-post one after publish. The bot went 2026-07-12; the VA
+    // warmup reminders that replaced it went 2026-08-08 with the rest of the
+    // in-app warmup product. Nothing warmup-related happens on this path now.
 
     // Atomic claim (architecture P0-1 / scenarios P0-1): flip the post to
     // PUBLISHING only from a not-yet-finished state, gated on publishJobId.
@@ -1606,19 +1598,10 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     //    Notification.dedupeKey) and never throws.
     await runPublishOutcomeEffects(scheduledPostId, finalStatus);
 
-    // ULTRA: notify the assigned VA to warm accounts after publish.
-    try {
-      await enqueueVaPostWarmupReminderAfterPublish(
-        scheduledPostId,
-        post.userId,
-      );
-    } catch (e) {
-      console.error("[worker] Failed to enqueue VA post-warmup reminder:", e);
-    }
-
-    // Post-post auto-warmup bot removed (owner decision 2026-07-12: VAs do
-    // warmups). The ULTRA VA post-warmup reminder is enqueued above via
-    // enqueueVaPostWarmupReminderAfterPublish.
+    // TOMBSTONE (2026-08-08): the post-publish tail used to enqueue the ULTRA
+    // VA's POST-warmup reminder (`enqueueVaPostWarmupReminderAfterPublish`).
+    // The bot's post-post session had already gone 2026-07-12; the reminder went
+    // with the rest of the in-app warmup product.
   },
   ),
   // stalledInterval bumped from 5min → 10min (effective stalled threshold is
@@ -1983,25 +1966,13 @@ if (publishActive) {
   console.log("[cap-retry] TikTok cap auto-retry cron registered (every 5m)");
 }
 
-// ─── VA warmup MISSED sweep cron ─────────────────────────────────────────────
+// ─── TOMBSTONE (2026-08-08): the VA warmup MISSED sweep cron lived here ──────
 //
-// Per-post VaWarmupTask rows are minted PENDING by dispatchUltraPost. When a
-// PRE/POST warmup window closes with the task still PENDING and UNCLAIMED, this
-// sweep flips it MISSED (ultra-workflow-v2.md §3) so a silent missed warmup
-// becomes a surfaced datapoint on the runsheet + VA accountability. ONE atomic
-// updateMany (lib/va/warmup-missed-sweep.ts) — no read-then-write; a claimed
-// task is left PENDING. Every 60s so a closed window is caught promptly.
-if (roles.has("warmup")) cron.schedule("* * * * *", () => {
-  void safeWithCronLock("va-warmup-missed-sweep", 5 * 60 * 1000, async () => {
-    const summary = await markMissedWarmupTasks();
-    if (summary.missed > 0) {
-      console.log(
-        `[cron] va-warmup-missed-sweep: ${summary.missed} marked MISSED`,
-      );
-    }
-  });
-});
-if (roles.has("warmup")) console.log("[va-warmup-missed-sweep] cron registered (every 60s)");
+// `* * * * *` under the `warmup` role, cron-locked as "va-warmup-missed-sweep".
+// One atomic `updateMany` flipped a per-post `VaWarmupTask` from PENDING to
+// MISSED once its PRE/POST window closed unclaimed, so a silently-skipped warmup
+// became a surfaced datapoint on the runsheet. Deleted with the in-app warmup
+// product — there is no VaWarmupTask table any more.
 
 // ─── ULTRA editor POOL: mint sweep + stale nudge (Inc 6b) ────────────────────
 //
@@ -2670,32 +2641,19 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
   });
 });
 
-// ─── VA daily warmup queue — runs daily at 08:15 UTC ─────────────────────────
-// Generates the day's HUMAN-in-the-loop warmup checklist: one WarmupTask per
-// (assigned creator's IG/TikTok account, UTC day). Idempotent — createMany
-// skipDuplicates against @@unique([connectedAccountId, day]) means a re-run, or
-// a second worker replica winning the cron-lock race, never double-creates.
+// ─── TOMBSTONE (2026-08-08): the VA daily warmup queue cron lived here ───────
 //
-// This is the ONLY warmup path now: the automated warmup bot (worker/warmup.ts
-// + warmupQueue) was removed 2026-07-12 (owner decision). This queue is worked
-// by a human VA in the /va/warmup workspace.
+// `15 8 * * *` under the `warmup` role, cron-locked as "va-warmup-queue". It
+// generated the day's HUMAN-in-the-loop checklist — one `WarmupTask` per
+// (assigned creator's live IG/TikTok account, UTC day index), idempotent via
+// `createMany skipDuplicates` against `@@unique([connectedAccountId, day])`, and
+// gated on the org holding an ACTIVE paid `WarmupEntitlement`. A VA worked it
+// off `/va/warmup`. Deleted with the in-app warmup product.
 //
-// TODO: gate on the warmup add-on subscription once billing lands — see the
-// same TODO in lib/va/warmup-queue.ts. No billing today; generate for all
-// active assignments.
-if (roles.has("warmup")) cron.schedule("15 8 * * *", () => {
-  void safeWithCronLock("va-warmup-queue", 10 * 60 * 1000, async () => {
-    try {
-      const summary = await generateDailyWarmupTasks();
-      console.log(
-        `[cron] va-warmup-queue: day ${summary.day} — ${summary.created} task(s) created ` +
-          `(${summary.assignments} assignment(s), ${summary.eligibleAccounts} eligible account(s))`,
-      );
-    } catch (err) {
-      console.error("[cron] va-warmup-queue error:", err);
-    }
-  });
-});
+// These two crons were the ONLY things the `warmup` WORKER ROLE gated. The role
+// token is deliberately KEPT VALID in lib/worker/roles.ts because the deployed
+// Railway env still sets `WORKER_ROLES=publish,housekeeping,warmup` and an
+// unknown token is a fail-loud boot crash.
 
 // ─── Ultra daily script-drop — runs daily at 07:00 UTC ───────────────────────
 // Drops real transcript/caption scripts into the planner for ULTRA creators.
@@ -3534,43 +3492,19 @@ if (roles.has("housekeeping")) cron.schedule("45 5 * * *", () => {
   });
 });
 
-// ─── VA trend alerts — runs daily at 06:00 UTC ───────────────────────────────
-// Evaluates VA warmup/queue alerts after editor-trend-alerts (05:45).
-
-if (roles.has("housekeeping")) cron.schedule("0 6 * * *", () => {
-  void safeWithCronLock("va-trend-alerts", 15 * 60 * 1000, async () => {
-    console.log("[cron] Running VA trend evaluation...");
-    const start = Date.now();
-    try {
-      const r = await evaluateAllVaTrends();
-      await heartbeat(
-        "va-trend-alerts",
-        "ok",
-        `Evaluated ${r.vas} VAs across ${r.orgs} orgs — ${r.upserted} alerts upserted, ${r.errors} errors`,
-        Date.now() - start,
-      );
-    } catch (err) {
-      console.error("[cron] VA trend evaluation error:", err);
-      await heartbeat(
-        "va-trend-alerts",
-        "error",
-        err instanceof Error ? err.message : "Unknown error",
-        Date.now() - start,
-      );
-      await recordAlert({
-        severity: "ERROR",
-        source: ALERT_SOURCES.CRON_VA_TREND_ALERTS,
-        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
-        message: err instanceof Error ? err.message : String(err),
-        error: err,
-      });
-    }
-  });
-});
+// ─── TOMBSTONE (2026-08-08): the VA trend-alert cron lived here ──────────────
+//
+// `0 6 * * *` under `housekeeping`, cron-locked as "va-trend-alerts", writing
+// the "va-trend-alerts" heartbeat. It evaluated the four `VaTrendAlert` types —
+// VA_WARMUP_BACKLOG / VA_WARMUP_SLOW / VA_WARMUP_STRONG / VA_QUEUE_CLEARED —
+// every one of which was a threshold over that VA's `WarmupTask` counts. The
+// whole family went with the in-app warmup product (worker/va-trend-alerts.ts,
+// lib/alerts/va-trends/*, the VaTrendAlert model, and the "va" arm of the org
+// alert feed).
 
 // ─── Campaign pace alerts — runs daily at 06:31 UTC ─────────────────────────
 // Evaluates campaign under-delivery (published pace vs dailyVideos target)
-// after va-trend-alerts (06:00).
+// after editor-trend-alerts (05:45).
 
 if (roles.has("housekeeping")) cron.schedule("31 6 * * *", () => {
   void safeWithCronLock("campaign-pace-alerts", 15 * 60 * 1000, async () => {
@@ -4296,19 +4230,12 @@ const postReminderWorker = roles.has("publish") ? new Worker<PostReminderJobData
 
 if (postReminderWorker) attachWorkerEventAlerts(postReminderWorker, ALERT_SOURCES.POST_REMINDER);
 
-// ─── VA warmup reminder worker (ULTRA managed tier) ─────────────────────────
-const vaWarmupReminderWorker = roles.has("publish") ? new Worker<VaWarmupReminderJobData, void>(
-  "va-warmup-reminder",
-  withWorkerAlerts<VaWarmupReminderJobData, void>(
-    { source: ALERT_SOURCES.VA_WARMUP_REMINDER },
-    async (job) => {
-      const { scheduledPostId, kind } = job.data;
-      await processVaWarmupReminderJob(scheduledPostId, kind);
-    },
-  ),
-  { connection: getRedisConnection(), concurrency: 5 },
-) : null;
-if (vaWarmupReminderWorker) attachWorkerEventAlerts(vaWarmupReminderWorker, ALERT_SOURCES.VA_WARMUP_REMINDER);
+// ─── TOMBSTONE (2026-08-08): the VA warmup reminder worker lived here ────────
+//
+// A `va-warmup-reminder` BullMQ Worker under the `publish` role, consuming the
+// delayed pre/post jobs that told an assigned VA to warm a creator's accounts
+// around each managed post. Deleted with the in-app warmup product, along with
+// its queue (lib/queue.ts) and its `VA_WARMUP_REMINDER` alert source.
 
 
 type DriveWatchFolderWithRelations = Awaited<
@@ -5834,19 +5761,9 @@ async function dispatchDriveImportedPost(args: {
         hasTargets: true,
         willPublish: true,
       },
-      // Injected because lib/va/warmup-reminder.ts transitively imports
-      // next/server via @/lib/plan; keeping it out of lib/scheduling is what
-      // stops this layer from widening the worker/Next boundary violation.
-      // NOTE the deliberate difference from the two Vercel paths: this one
-      // passes the POST's own userId (there is no session) and mints NO
-      // VaWarmupTask rows.
-      afterEnqueue: async () => {
-        await scheduleVaWarmupRemindersForUltraPost(
-          post.id,
-          scheduleTime,
-          post.userId,
-        );
-      },
+      // TOMBSTONE (2026-08-08): the `afterEnqueue` tail here scheduled the VA
+      // warmup reminders with the POST's own userId (there is no session on this
+      // path) and minted NO `VaWarmupTask` rows. Gone with the warmup product.
     });
   }
 }

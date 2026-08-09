@@ -4,7 +4,8 @@
  *
  * The ADDITIVE Ultra layer on top of the per-creator EditorAssignment flow —
  * non-Ultra editing is untouched. Four pure-ish mutations, each an ATOMIC
- * compare-and-set (the same style as app/api/editor/videos/[id] + VaWarmupTask):
+ * compare-and-set (the same style as app/api/editor/videos/[id]; the now-deleted
+ * VaWarmupTask claim used it too):
  *
  *   mintEditTask               RAW-arrival hook → one AVAILABLE task per Ultra
  *                              script row, idempotent on `scheduledPostId`.

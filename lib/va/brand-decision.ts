@@ -1,7 +1,7 @@
 /**
  * VA brand-decision mutations — the SENT / APPROVED / NEEDS_CHANGES transitions
  * for the Ultra brand-approval queue (Inc 4, plan §3), double-scoped exactly
- * like lib/va/warmup-actions.ts.
+ * like the (now deleted) lib/va/warmup-actions.ts.
  *
  * SECURITY / IDOR: every write is guarded by `userId ∈ creatorIds` (the acting
  * VA's assignment scope from requireVa) AND the expected status, so an
@@ -26,7 +26,6 @@
 import { prisma } from "@/lib/prisma";
 import { planFootageTransition } from "@/lib/footage/workflow";
 import { notifyEditorsRevisionRequested } from "@/lib/notification-service";
-import { cancelVaWarmupReminderJobs } from "@/lib/va/warmup-reminder";
 import { cancelPostReminderJob } from "@/lib/queue";
 import { reopenEditTaskForRevision } from "@/lib/editor/pool";
 
@@ -295,7 +294,8 @@ export async function requestBrandRevision(
     // 2nd revision of the same post isn't deduped away — the note must reach the editor.
     revisionCount: plan.patch.editRevisionCount,
   }).catch(() => {});
-  await cancelVaWarmupReminderJobs(post.id).catch(() => {});
+  // TOMBSTONE (2026-08-08): `cancelVaWarmupReminderJobs(post.id)` used to run
+  // here too — the in-app warmup product (and its BullMQ reminders) is gone.
   await cancelPostReminderJob(post.id).catch(() => {});
 
   return { ok: true };

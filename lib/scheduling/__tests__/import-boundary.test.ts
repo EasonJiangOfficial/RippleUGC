@@ -17,18 +17,22 @@
  *
  * The specific trap this layer was built around: `lib/va/warmup-reminder.ts`
  * looked harmless but reached `next/server` AND `next-auth` in one hop via
- * `@/lib/plan`. That is why the VA-warmup tail of the enqueue sequence is
- * injected by the caller (`afterEnqueue`) instead of being imported here.
+ * `@/lib/plan`. That is why the tail of the enqueue sequence is injected by the
+ * caller (`afterEnqueue`) instead of being imported here.
  *
- * ⚠️ AS OF SPEC Q17 THAT MODULE IS NO LONGER A TRAP. Deleting the ULTRA tier
- * removed its plan lookup — the roster (`VaAssignment`) query was always the
- * stricter gate — and with it the `@/lib/plan` edge, so `warmup-reminder.ts` now
- * walks clean. The `afterEnqueue` INJECTION IS DELIBERATELY LEFT IN PLACE: the
- * boundary is an architectural rule about what this layer may depend on, not a
- * reaction to one module's current import list, and re-coupling them would make
- * a future `@/lib/plan` import in warmup-reminder a production bundle failure
- * instead of a red test. The vacuity canary below therefore moved to a module
- * that still genuinely reaches `@/lib/plan`.
+ * ⚠️ TOMBSTONE (2026-08-08): THAT MODULE NO LONGER EXISTS. Spec Q17 had already
+ * removed its `@/lib/plan` edge (the roster `VaAssignment` query was always the
+ * stricter gate), and the module itself was DELETED with the in-app warmup
+ * product — along with every production `afterEnqueue` body, all three of which
+ * were warmup (VA reminders + `mintWarmupTasks`).
+ *
+ * THE `afterEnqueue` INJECTION IS DELIBERATELY LEFT IN PLACE, now carrying no
+ * production body. The boundary is an ARCHITECTURAL RULE about what this layer
+ * may depend on, not a reaction to one module's import list: the next
+ * Next-coupled tail someone needs after an enqueue must go through the seam, and
+ * removing it would make that a production bundle failure instead of a red test.
+ * The vacuity canary below points at a module that still genuinely reaches
+ * `@/lib/plan`, so this suite cannot go quietly vacuous.
  */
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
@@ -173,13 +177,15 @@ describe("lib/scheduling import boundary (worker-safe: Prisma only)", () => {
     expect(violations.some((v) => v.specifier === "lib/plan.ts")).toBe(true);
   });
 
-  it("Q17 FOLLOW-UP: lib/va/warmup-reminder.ts now walks CLEAN (recorded, not relied on)", () => {
-    // Pins the observation above so it is a deliberate, reviewable fact rather
-    // than something a reader has to re-derive. This is NOT permission to import
-    // the module from this layer — see the docblock.
-    const { violations } = walk(path.join(ROOT, "lib", "va", "warmup-reminder.ts"));
-    expect(violations).toEqual([]);
-  });
+  // TOMBSTONE (2026-08-08): "Q17 FOLLOW-UP: lib/va/warmup-reminder.ts now walks
+  // CLEAN (recorded, not relied on)" lived here. That module was the ORIGINAL
+  // reason `enqueueScheduledPublish` takes an injected `afterEnqueue` callback
+  // at all — it transitively reached `next/server` + `next-auth` through
+  // `@/lib/plan`, so importing it from lib/scheduling would have dragged Next.js
+  // into the worker bundle. Spec Q17 removed that plan edge and this case
+  // recorded the fact; the module itself was deleted 2026-08-08 with the in-app
+  // warmup product. The `afterEnqueue` SEAM stays (see below) — it is what keeps
+  // this layer worker-safe, and every production body it carried was warmup.
 
   it("the walker resolves the @/ alias (not silently skipping every internal import)", () => {
     const { visited } = walk(path.join(LAYER_DIR, "enqueue.ts"));

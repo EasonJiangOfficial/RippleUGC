@@ -4,8 +4,7 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 /**
  * AdminUltraOpsPanel — the admin "Today's operations" card (Inc 9, plan §299).
  * Pilot-minimal: one row per managed creator with next post time, assigned VA,
- * today's PRE/POST warmup chips, missed-count badge, and amber config
- * warnings (incl. "READY folder not configured"). Mounted at the top of
+ * and amber config warnings (incl. "READY folder not configured"). Mounted at the top of
  * AdminUltraTab (ops is the daily surface); follows the Inc 5
  * AdminVaShiftCard pattern: separate child component + dedicated admin route.
  */
@@ -20,11 +19,9 @@ import {
 } from "@/lib/admin/api-fetch";
 import type { OpsCreatorRow } from "@/lib/ultra/ops-panel";
 
-const TASK_CHIP: Record<string, string> = {
-  PENDING: "bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] text-[var(--color-warning)] border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)]",
-  DONE: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)] border-[color-mix(in_srgb,var(--color-success)_30%,transparent)]",
-  MISSED: "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)] border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)]",
-};
+// TOMBSTONE (2026-08-08): `TASK_CHIP` styled the PENDING / DONE / MISSED
+// per-post warmup chips this panel rendered under each creator, alongside an
+// "N missed" badge. Both went with the in-app warmup product.
 
 function formatNextPost(iso: string | null): string {
   if (!iso) return "—";
@@ -127,26 +124,8 @@ export function AdminUltraOpsPanel() {
                       {row.va ? row.va.name || row.va.email : "—"}
                     </span>
                   </span>
-                  {row.missedCount > 0 && (
-                    <Badge variant="error" className="tabular-nums">
-                      {row.missedCount} missed
-                    </Badge>
-                  )}
                 </div>
               </div>
-
-              {row.todayTasks.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {row.todayTasks.map((task, i) => (
-                    <span
-                      key={`${task.kind}-${task.windowStart}-${i}`}
-                      className={`inline-flex rounded-full border px-2 py-0.5 text-xs font-medium ${TASK_CHIP[task.status] ?? TASK_CHIP.PENDING}`}
-                    >
-                      {task.kind} · {task.status}
-                    </span>
-                  ))}
-                </div>
-              )}
 
               {row.warnings.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5">

@@ -7,15 +7,14 @@
  *   2. computes the grid posting time (Inc-1 pure scheduler),
  *   3. in ONE interactive transaction — atomically claims PENDING_APPROVAL →
  *      SCHEDULED (idempotency gate + publishJobId CAS, stamps `scheduledAt` +
- *      `vaDecidedAt`), promotes the PostTargets, and mints the two VaWarmupTask
- *      rows (PRE/POST). All three commit together or none do,
+ *      `vaDecidedAt`) and promotes the PostTargets. Both commit together or
+ *      neither does,
  *   4. enqueues the publish job via `@/lib/queue` (NEVER worker/index.ts) AFTER
  *      the tx commits — and SELF-HEALS (never reverts) if that enqueue fails:
  *      the committed row is already CONSISTENT, so an enqueue failure just fires
  *      an ops alert and STILL returns ok — `recoverOverdueScheduledPosts`
  *      re-enqueues the missing BullMQ job (publishJobId CAS) once overdue, and
- *   5. (re)fires the creator + VA reminders best-effort, with an immediate
- *      "warm up now" fallback when the pre-window has already opened.
+ *   5. (re)fires the creator pre-publish reminder best-effort.
  *
  * dispatchUltraPost NEVER throws: every failure resolves to a DispatchUltraResult
  * (tx failure → retryable { ok:false }; lost claim race → already-dispatched;
@@ -51,7 +50,6 @@ import {
 } from "@/lib/ultra/schedule-context";
 import { isSlotConflictError } from "@/lib/ultra/snap-schedule";
 import {
-  mintWarmupTasks,
   refireReminders,
   alertAdminDispatchFailed,
 } from "@/lib/ultra/dispatch-effects";
@@ -125,9 +123,9 @@ function toDateISO(now: Date, timezone: string): string {
 }
 
 /**
- * Dispatch a brand-approved ULTRA post: assign its posting time and mint the
- * warmup tasks + reminders. Returns `ok: true` only for the winner of the
- * atomic PENDING_APPROVAL → SCHEDULED claim.
+ * Dispatch a brand-approved ULTRA post: assign its posting time and fire its
+ * reminders. Returns `ok: true` only for the winner of the atomic
+ * PENDING_APPROVAL → SCHEDULED claim.
  */
 export async function dispatchUltraPost(args: {
   postId: string;
@@ -240,12 +238,12 @@ async function runUltraDispatch(
   const expectedVideoId = post.videoId;
 
   // ── Locked schedule + atomic claim in ONE transaction (Inc 9 race fix). ────
-  // Slot selection (placed-pool read → pick) AND the claim/promote/mint run
-  // UNDER a per-VA advisory lock, so two concurrent dispatches for the same VA
+  // Slot selection (placed-pool read → pick) AND the claim/promote run UNDER a
+  // per-VA advisory lock, so two concurrent dispatches for the same VA
   // serialize: the second re-reads the first's committed slot instead of both
-  // picking the same one. Either ALL of {status SCHEDULED, targets promoted,
-  // PRE/POST tasks minted} commit, or NONE do (the post stays PENDING_APPROVAL →
-  // fully retryable). The publish job is enqueued AFTER the commit.
+  // picking the same one. Either BOTH of {status SCHEDULED, targets promoted}
+  // commit, or NEITHER does (the post stays PENDING_APPROVAL → fully
+  // retryable). The publish job is enqueued AFTER the commit.
   //
   // Because the claim now STAMPS vaGridManaged (the row ENTERS the managed
   // protocol), it can hit the partial slot-unique index — an exact-instant
@@ -336,10 +334,9 @@ async function runUltraDispatch(
           data: { status: "SCHEDULED" },
         });
 
-        // (e) Mint the two PRE/POST warmup tasks in the SAME unit. Thread `now`
-        //     (the approval moment) so the MISSED re-dispatch reset decides "is the
-        //     new window still ahead?" against the SAME clock that picked the slot.
-        await mintWarmupTasks(postId, ctx.vaUserId, slot, ctx.profile, tx, now);
+        // (e) TOMBSTONE (2026-08-08): the two PRE/POST `VaWarmupTask` rows used
+        //     to be minted here, in the SAME atomic unit as the claim + target
+        //     promotion. The in-app warmup product is gone; nothing is minted.
 
         return { ctx, slot };
       });
@@ -451,14 +448,12 @@ async function runUltraDispatch(
   //
   // ═══ AND THE POST IS NOT UNATTENDED ═══════════════════════════════════════
   // Q4 wants a human between a PRO/MAX post and the platforms. A managed post
-  // HAS one: a VA wrote the script, an editor cut it, a VA approved it, it
-  // occupies a VA-grid slot constrained by the partial slot-unique index, and
-  // the transaction above minted the PRE/POST `VaWarmupTask` rows that VA works
-  // from a runsheet keyed on THIS publish time. Diverting the publish alone
-  // would leave those tasks, that slot and that runsheet pointing at a go-live
-  // nobody is obliged to perform, while a second staff queue (the Sheet, which
-  // Q9 defines as the queue for posts nobody is otherwise fulfilling) owned the
-  // actual posting. Two staff queues, one post.
+  // HAS one: a VA wrote the script, an editor cut it, a VA approved it, and it
+  // occupies a VA-grid slot constrained by the partial slot-unique index, keyed
+  // on THIS publish time. Diverting the publish alone would leave that slot
+  // pointing at a go-live nobody is obliged to perform, while a second staff
+  // queue (the Sheet, which Q9 defines as the queue for posts nobody is
+  // otherwise fulfilling) owned the actual posting. Two staff queues, one post.
   //
   // ═══ SO IT IS AN OWNER DECISION, AND IT IS NO LONGER SILENT ═══════════════
   // How VA-managed fulfilment composes with the Q4 Sheet handoff is a product
@@ -478,14 +473,14 @@ async function runUltraDispatch(
         `dispatch path while the V2 staff-Sheet handoff is configured. Every post ` +
         `here is PRO/MAX by construction (the fulfilment gate requires it), so ` +
         `spec Q4 would route it to the Sheet — but it is already owned by a named ` +
-        `VA, its grid slot, and its VaWarmupTask rows. Routing managed dispatch to ` +
-        `the Sheet is an OWNER decision; see the block comment at this line.`,
+        `VA and its grid slot. Routing managed dispatch to the Sheet is an OWNER ` +
+        `decision; see the block comment at this line.`,
     );
   }
 
   // ── Committed. Enqueue the publish job; SELF-HEAL (never revert) on failure. ──
-  // The tx already persisted a CONSISTENT post (SCHEDULED + targets promoted +
-  // PRE/POST tasks minted); the ONLY missing piece on an enqueue failure is the
+  // The tx already persisted a CONSISTENT post (SCHEDULED + targets promoted);
+  // the ONLY missing piece on an enqueue failure is the
   // BullMQ job, which `recoverOverdueScheduledPosts` re-enqueues (publishJobId
   // CAS) once the slot passes. So we do NOT unwind: alert ops and STILL return ok.
   const delay = Math.max(0, slot.getTime() - now.getTime());
@@ -498,7 +493,7 @@ async function runUltraDispatch(
   } catch (enqueueErr) {
     await alertAdminDispatchFailed(
       postId,
-      "publish enqueue failed after commit — post is SCHEDULED with tasks minted; recover-scheduled will re-enqueue",
+      "publish enqueue failed after commit — post is SCHEDULED with targets promoted; recover-scheduled will re-enqueue",
       enqueueErr,
     ).catch(() => {});
     // Fall through: the post IS scheduled. Reminders + SSE below still run.
@@ -509,15 +504,7 @@ async function runUltraDispatch(
   // ── Best-effort reminders AFTER commit + enqueue. The minted tasks are the
   // source of truth, so a reminder failure must NEVER unwind the dispatch. ──
   try {
-    await refireReminders(
-      postId,
-      ctx.creatorUserId,
-      ctx.vaUserId,
-      slot,
-      now,
-      ctx.profile.warmupPreMin,
-      ctx.profile.warmupPostMin,
-    );
+    await refireReminders(postId, slot, now);
   } catch (err) {
     console.error(
       `[ultra/dispatch] reminders failed for ${postId} (post still scheduled):`,

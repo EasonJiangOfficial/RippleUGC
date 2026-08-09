@@ -99,15 +99,20 @@ export async function middleware(req: NextRequest) {
     if (blocked) return blocked;
   }
 
-  // Token-guarded public ICS feed (§4b): calendar apps (Google/Apple) send NO
-  // auth headers, so EXACTLY `GET /api/va/calendar/<token>` authenticates by its
-  // own HMAC token IN THE ROUTE, not the session. It must bypass BOTH the editor
-  // and VA role-confinement gates below — for a session-less calendar fetch AND
-  // for a logged-in VA/editor who opens the URL. The predicate is exact + GET-
-  // only so nothing else opens: POST, any sub-path, and the authed
-  // /api/va/calendar-url all stay fully behind the role gates.
-  const isPublicCalendarFeed =
-    req.method === "GET" && /^\/api\/va\/calendar\/[^/]+$/.test(pathname);
+  // TOMBSTONE (2026-08-08): `isPublicCalendarFeed` LIVED HERE, and it was the
+  // ONE `/api/va/*` path exempt from the VA session blanket.
+  //
+  // It matched EXACTLY `GET /api/va/calendar/<token>` — the per-VA subscribable
+  // iCal feed of that VA's PRE/POST `VaWarmupTask` windows. Calendar apps
+  // (Google/Apple) send no auth headers, so the route authenticated itself by
+  // verifying an HMAC token in the path, and the predicate was deliberately
+  // exact + GET-only so nothing else opened: POST, any sub-path, and the authed
+  // `/api/va/calendar-url` all stayed behind the role gates.
+  //
+  // The feed, its token minter and the whole in-app warmup product were deleted
+  // (see lib/posts/warmup-gate.ts), so `/api/va/*` now has NO session exemption
+  // at all — which is strictly the safer state. Do NOT re-add a public bypass
+  // here without the same exact-path + method scoping.
 
   // VA-invite accept surface (Inc 9): an EXISTING staffer (VA — or EDITOR /
   // HEAD_EDITOR invited as a VA) accepting a creator's invite hits paths
@@ -115,7 +120,7 @@ export async function middleware(req: NextRequest) {
   // and the /api/ultra/va-invites/[token](/accept) routes — and would
   // otherwise be bounced/403'd by the role-confinement gates below. Exempt
   // exactly those three shapes (method + single-token-segment), mirroring the
-  // isPublicCalendarFeed tight-scoping: the creator-facing collection root
+  // (now deleted) isPublicCalendarFeed tight-scoping: the creator-facing collection root
   // (POST/GET-list/DELETE-revoke on /api/ultra/va-invites) stays confined.
   // The routes enforce their own auth/validity; tokens are hashed at rest.
   // Defined here — ABOVE the editor gate — so BOTH the editor and VA blocks
@@ -350,7 +355,7 @@ export async function middleware(req: NextRequest) {
         : undefined,
     );
 
-    if (isEditor && !isPublicCalendarFeed) {
+    if (isEditor) {
       const isEditorSurface = isEditorPage || isEditorApi;
       const isAuthApi = pathname.startsWith("/api/auth");
       // Dual-account exemption: an editor who opted INTO a creator account
@@ -414,9 +419,6 @@ export async function middleware(req: NextRequest) {
   //    403'd (API); anonymous page hits go to /login.
   const isVaPage = pathname === "/va" || pathname.startsWith("/va/");
   const isVaApi = pathname.startsWith("/api/va");
-  // The public ICS feed (isPublicCalendarFeed, defined above) bypasses the VA
-  // blanket for its EXACT GET path only — token-authed in the route.
-  //
   // The VA-invite accept surface (isVaInviteAcceptSurface, defined above the
   // editor gate so both blocks share it) is exempted below: an EXISTING VA
   // accepting a SECOND creator's invite hits paths OUTSIDE /va|/api/va and
@@ -437,7 +439,7 @@ export async function middleware(req: NextRequest) {
         : undefined,
     );
 
-    if (isVa && !isPublicCalendarFeed) {
+    if (isVa) {
       const isVaSurface = isVaPage || isVaApi;
       const isAuthApi = pathname.startsWith("/api/auth");
       // Dual-account exemption (mirrors the editor block): a VA who opted INTO a
@@ -463,7 +465,7 @@ export async function middleware(req: NextRequest) {
         }
         return NextResponse.redirect(new URL("/va", req.url));
       }
-    } else if (!isPublicCalendarFeed && (isVaPage || isVaApi)) {
+    } else if (isVaPage || isVaApi) {
       // Non-VA reaching the VA surface.
       if (!adminActingAs) {
         if (!token) {

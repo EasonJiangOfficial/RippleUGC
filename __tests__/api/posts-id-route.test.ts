@@ -1512,7 +1512,14 @@ describe("DELETE /api/posts/[id]", () => {
     warnSpy.mockRestore();
   });
 
-  it("attempts to clean up engagement jobs for each engagement session", async () => {
+  // TOMBSTONE + INVERSION (2026-08-08): "attempts to clean up engagement jobs
+  // for each engagement session" asserted DELETE did `engagementQueue.getJob()`
+  // twice per `EngagementSession` on the post (pre + post = 4 calls for 2
+  // sessions). `engagementQueue` was the warmup BOT's session queue; its
+  // producer and consumer died in the 2026-07-12 Tier B strip and the Queue
+  // itself was deleted on 2026-08-08 with the rest of the in-app warmup product.
+  // The case is INVERTED: DELETE must now touch NO engagement queue at all.
+  it("does NOT touch any engagement queue on delete (the warmup bot's queue is gone)", async () => {
     scheduledPostFindFirstMock.mockResolvedValueOnce({
       ...SCHEDULED_POST,
       engagementSessions: [{ id: "sess-1" }, { id: "sess-2" }],
@@ -1525,8 +1532,8 @@ describe("DELETE /api/posts/[id]", () => {
     });
     expect(res.status).toBe(200);
 
-    // Pre + post jobs per session × 2 sessions = 4 calls.
-    expect(engagementQueueGetJobMock).toHaveBeenCalledTimes(4);
+    expect(engagementQueueGetJobMock).not.toHaveBeenCalled();
+    expect(fakeJob.remove).not.toHaveBeenCalled();
   });
 });
 

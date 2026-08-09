@@ -7,6 +7,12 @@
 // exist. This page stays as a redirect stub only so a stray bookmark/link to
 // /engagement never 404s; the original implementation is preserved in git
 // history (see the commit that introduced this stub) if ever needed again.
+//
+// 2026-08-08: the REST of the in-app warmup product (the human VA warmup queue,
+// the per-post runsheet, the paid add-on) was deleted too — see the full
+// tombstone in lib/posts/warmup-gate.ts. This stub is DELIBERATELY KEPT: it is
+// three lines, it costs nothing, and deleting it would 404 bookmarks that are
+// less than a month old. Retire it whenever the bookmark risk is gone.
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";

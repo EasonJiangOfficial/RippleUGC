@@ -9,7 +9,7 @@
  *   - a non-managed row persists scheduledAt BYTE-IDENTICAL (ms precision) via a
  *     plain create — the locked `createManagedUltraPost` is NEVER invoked;
  *   - a managed row that snaps persists the SNAPPED slot (from the locked create
- *     helper), not the client time, AND mints the PRE/POST warmup tasks (S.gap0);
+ *     helper), not the client time (S.gap0's warmup mint is deleted — see below);
  *   - the gate is fed the loaded planUser + the resolved campaign.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -63,8 +63,8 @@ const planMocks = vi.hoisted(() => ({
   canCreatePost: vi.fn(async () => ({ allowed: true })),
   incrementPostUsage: vi.fn(async () => {}),
   EFFECTIVE_PLAN_SELECT: {},
-  // Consumed by @/lib/posts/warmup-gate (shouldScheduleWarmupAtCreation) — the
-  // snap gate is mocked separately, so this only needs to resolve a plan string.
+  // The snap gate is mocked separately, so this only needs to resolve a plan
+  // string.
   effectivePlan: vi.fn((u: { plan?: string } | null | undefined) => u?.plan ?? "FREE"),
 }));
 vi.mock("@/lib/plan", () => planMocks);
@@ -78,9 +78,8 @@ vi.mock("@/lib/queue", () => ({
   enqueuePostReminder: vi.fn(async () => {}),
 }));
 vi.mock("@/lib/messaging", () => ({ notifyApprovalRequest: vi.fn(async () => ({ sent: [], skipped: [], failed: [] })) }));
-vi.mock("@/lib/va/warmup-reminder", () => ({
-  scheduleVaWarmupRemindersForUltraPost: vi.fn(async () => {}),
-}));
+// TOMBSTONE (2026-08-08): `vi.mock("@/lib/va/warmup-reminder", …)` lived here —
+// the module went with the in-app warmup product.
 
 const dbState = vi.hoisted(() => ({
   campaign: null as Record<string, unknown> | null,
@@ -258,7 +257,7 @@ describe("POST /api/posts — snap wiring", () => {
     expect(mintMock).not.toHaveBeenCalled();
   });
 
-  it("managed + snap success persists the SNAPPED slot (not the client time) and mints warmup tasks", async () => {
+  it("managed + snap success persists the SNAPPED slot (not the client time), minting nothing", async () => {
     dbState.campaign = { ...BRAND_CAMPAIGN };
     const requestedIso = futureIsoWithMs("654");
     const snappedSlot = new Date(Date.now() + 2 * 60 * 60 * 1000);
@@ -298,19 +297,12 @@ describe("POST /api/posts — snap wiring", () => {
     expect(scheduledAt.getTime()).toBe(snappedSlot.getTime());
     expect(scheduledAt.getTime()).not.toBe(new Date(requestedIso).getTime());
 
-    // S.gap0: a VA-grid-managed NON-approval create mints the PRE/POST warmup
-    // tasks (owned by the resolved VA, anchored to the SNAPPED slot).
-    expect(mintMock).toHaveBeenCalledTimes(1);
-    const [postId, vaUserId, slotArg, mins] = mintMock.mock.calls[0] as unknown as [
-      string,
-      string,
-      Date,
-      { warmupPreMin: number; warmupPostMin: number },
-    ];
-    expect(postId).toBe(store.posts[0].id);
-    expect(vaUserId).toBe("va-1");
-    expect(slotArg.getTime()).toBe(snappedSlot.getTime());
-    expect(mins).toEqual({ warmupPreMin: 10, warmupPostMin: 5 });
+    // TOMBSTONE + INVERSION (2026-08-08): S.gap0 — a VA-grid-managed
+    // NON-approval create used to mint the PRE/POST warmup tasks here, owned by
+    // the resolved VA and anchored to the SNAPPED slot (this block asserted the
+    // exact args). The in-app warmup product was deleted, so the managed path
+    // mints nothing while the SNAP itself (asserted above) is unchanged.
+    expect(mintMock).not.toHaveBeenCalled();
   });
 
   it("feeds the gate the loaded planUser + the resolved campaign", async () => {

@@ -41,8 +41,10 @@ export function orderStripAlerts(
 
 
 function subjectDisplayName(a: OrgTrendAlertDTO): string {
+  // TOMBSTONE (2026-08-08): a `subjectKind === "va"` arm returned `a.vaName`.
+  // The VaTrendAlert family was WarmupTask-derived and went with the in-app
+  // warmup product.
   if (a.subjectKind === "editor") return a.editorName ?? "Unknown editor";
-  if (a.subjectKind === "va") return a.vaName ?? "Unknown VA";
   if (a.subjectKind === "campaign") return a.campaignName ?? "Unknown campaign";
   return a.creatorName ?? "Unknown creator";
 }

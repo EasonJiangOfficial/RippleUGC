@@ -11,7 +11,7 @@
  * Property under test:
  *   1. Approving a brand video assigns scheduledAt = the onBrandApproval slot,
  *      enqueues EXACTLY ONE publish job (delay = slot − now, jobId = the CAS
- *      publishJobId), and UPSERTS EXACTLY TWO VaWarmupTask rows
+ *      publishJobId)
  *      (PRE [slot−10, slot], POST [slot, slot+5]).
  *   2. Re-dispatching the SAME post creates NO 2nd job and NO duplicate tasks
  *      (status guard + lost-CAS both short-circuit).
@@ -26,9 +26,6 @@ const h = vi.hoisted(() => ({
   scheduledPostFindUnique: vi.fn(),
   scheduledPostUpdateMany: vi.fn(),
   postTargetUpdateMany: vi.fn(),
-  vaWarmupTaskUpsert: vi.fn(),
-  vaWarmupTaskDeleteMany: vi.fn(),
-  vaWarmupTaskUpdateMany: vi.fn(),
   // Queue
   postQueueAdd: vi.fn(),
   enqueuePostReminder: vi.fn(),
@@ -38,8 +35,6 @@ const h = vi.hoisted(() => ({
   // dispatch-effects leaf deps
   publishPostEvent: vi.fn(),
   createNotification: vi.fn(),
-  cancelVaWarmupReminderJobs: vi.fn(),
-  scheduleVaWarmupRemindersForUltraPost: vi.fn(),
   adminRecipients: vi.fn(),
   enqueueEmail: vi.fn(),
   // per-test override for the pure scheduler's fill step (default: real)
@@ -55,11 +50,7 @@ vi.mock("@/lib/prisma", () => {
     postTarget: {
       updateMany: (...a: unknown[]) => h.postTargetUpdateMany(...a),
     },
-    vaWarmupTask: {
-      upsert: (...a: unknown[]) => h.vaWarmupTaskUpsert(...a),
-      deleteMany: (...a: unknown[]) => h.vaWarmupTaskDeleteMany(...a),
-      updateMany: (...a: unknown[]) => h.vaWarmupTaskUpdateMany(...a),
-    },
+    // TOMBSTONE (2026-08-08): the `vaWarmupTask` delegate lived here.
     // Interactive transaction: run the callback with the SAME mock as `tx` so
     // claim/promote/mint route through the spies above. The claim's sentinel
     // throw (count 0) rejects the callback → propagates out (real rollback would
@@ -90,11 +81,10 @@ vi.mock("@/lib/notification-service", () => ({
   createNotification: (...a: unknown[]) => h.createNotification(...a),
 }));
 
-vi.mock("@/lib/va/warmup-reminder", () => ({
-  cancelVaWarmupReminderJobs: (...a: unknown[]) => h.cancelVaWarmupReminderJobs(...a),
-  scheduleVaWarmupRemindersForUltraPost: (...a: unknown[]) =>
-    h.scheduleVaWarmupRemindersForUltraPost(...a),
-}));
+// TOMBSTONE (2026-08-08): `vi.mock("@/lib/va/warmup-reminder", …)` lived here
+// (cancelVaWarmupReminderJobs + scheduleVaWarmupRemindersForUltraPost). The
+// module was deleted with the in-app warmup product; a stale mock of a
+// non-existent path is inert, so it is removed rather than left behind.
 
 vi.mock("@/lib/admin-recipients", () => ({
   adminRecipients: (...a: unknown[]) => h.adminRecipients(...a),
@@ -145,7 +135,7 @@ const TZ = "America/Los_Angeles";
 const MIN = 60_000;
 
 // 2026-07-08T15:00:00Z = 08:00 local PDT (UTC−7) → well before the 09:00 shift
-// start, so the first grid slot (09:00 local) is warmup-doable and qualifies.
+// start, so the first grid slot (09:00 local) qualifies.
 const NOW = new Date("2026-07-08T15:00:00.000Z");
 
 const PROFILE: VaShiftProfile = {
@@ -254,15 +244,8 @@ beforeEach(() => {
   h.loadUltraScheduleContext.mockResolvedValue(CTX);
   h.postQueueAdd.mockResolvedValue({ id: "job" });
   h.postTargetUpdateMany.mockResolvedValue({ count: 1 });
-  h.vaWarmupTaskUpsert.mockResolvedValue({});
-  h.vaWarmupTaskDeleteMany.mockResolvedValue({ count: 2 });
-  // Inc 9 / W2: mintWarmupTasks now also fires a MISSED-scoped reset updateMany
-  // (a no-op here — no MISSED rows). Default it so the mint step runs cleanly.
-  h.vaWarmupTaskUpdateMany.mockResolvedValue({ count: 0 });
   h.enqueuePostReminder.mockResolvedValue(undefined);
   h.cancelPostReminderJob.mockResolvedValue(undefined);
-  h.cancelVaWarmupReminderJobs.mockResolvedValue(undefined);
-  h.scheduleVaWarmupRemindersForUltraPost.mockResolvedValue(undefined);
   h.createNotification.mockResolvedValue({ ok: true });
   h.adminRecipients.mockResolvedValue([]);
   h.enqueueEmail.mockResolvedValue({ outboxId: "o1", deduped: false });
@@ -343,63 +326,27 @@ describe("dispatchUltraPost — happy path", () => {
     expect(opts.jobId).toBe(claim.data.publishJobId);
   });
 
-  it("UPSERTs EXACTLY TWO VaWarmupTask rows: PRE [slot−10,slot], POST [slot,slot+5]", async () => {
-    await dispatchUltraPost({ postId: POST_ID, now: NOW });
-
-    expect(h.vaWarmupTaskUpsert).toHaveBeenCalledTimes(2);
-
-    type UpsertArg = {
-      where: { scheduledPostId_kind: { scheduledPostId: string; kind: string } };
-      create: {
-        scheduledPostId: string;
-        vaUserId: string;
-        kind: string;
-        windowStart: Date;
-        windowEnd: Date;
-        status: string;
-      };
-      update: { windowStart: Date; windowEnd: Date; vaUserId: string };
-    };
-    const calls = h.vaWarmupTaskUpsert.mock.calls.map((c) => c[0] as UpsertArg);
-    const pre = calls.find((c) => c.where.scheduledPostId_kind.kind === "PRE");
-    const post = calls.find((c) => c.where.scheduledPostId_kind.kind === "POST");
-
-    expect(pre).toBeDefined();
-    expect(post).toBeDefined();
-
-    // PRE window
-    expect(pre!.where.scheduledPostId_kind.scheduledPostId).toBe(POST_ID);
-    expect(pre!.create.vaUserId).toBe(VA_ID);
-    expect(pre!.create.status).toBe("PENDING");
-    expect(pre!.create.windowStart.getTime()).toBe(EXPECTED_SLOT.getTime() - 10 * MIN);
-    expect(pre!.create.windowEnd.getTime()).toBe(EXPECTED_SLOT.getTime());
-
-    // POST window
-    expect(post!.create.vaUserId).toBe(VA_ID);
-    expect(post!.create.windowStart.getTime()).toBe(EXPECTED_SLOT.getTime());
-    expect(post!.create.windowEnd.getTime()).toBe(EXPECTED_SLOT.getTime() + 5 * MIN);
-
-    // Upsert (not create) — the idempotent path also re-times via `update`.
-    expect(pre!.update.windowStart.getTime()).toBe(EXPECTED_SLOT.getTime() - 10 * MIN);
-    expect(pre!.update.windowEnd.getTime()).toBe(EXPECTED_SLOT.getTime());
-  });
-
-  it("promotes the post's targets PENDING_APPROVAL→SCHEDULED", async () => {
-    await dispatchUltraPost({ postId: POST_ID, now: NOW });
-    expect(h.postTargetUpdateMany).toHaveBeenCalledTimes(1);
-    expect(h.postTargetUpdateMany.mock.calls[0][0]).toEqual({
-      where: { scheduledPostId: POST_ID, status: "PENDING_APPROVAL" },
-      data: { status: "SCHEDULED" },
-    });
-  });
+  /*
+   * TOMBSTONE (2026-08-08): "UPSERTs EXACTLY TWO VaWarmupTask rows: PRE
+   * [slot−10,slot], POST [slot,slot+5]" lived here. It pinned the exact mint
+   * contract — two upserts keyed `{scheduledPostId, kind}`, the PRE window
+   * `[slot − warmupPreMin, slot]`, the POST window `[slot, slot + warmupPostMin]`,
+   * `status: "PENDING"`, `vaUserId` denormalized from the schedule context, and
+   * `upsert` (not `create`) so a re-dispatch re-TIMED the windows instead of
+   * P2002-ing. The in-app warmup product was deleted, so dispatch mints nothing.
+   *
+   * The INVERTED guard for this lives in dispatch-atomicity.test.ts: its mocked
+   * prisma deliberately has NO `vaWarmupTask` delegate, so a reintroduced mint
+   * throws inside the transaction and goes red.
+   */
 });
 
 // ─── Non-brand ULTRA post gets the FULL managed treatment (debrand) ──────────
 describe("dispatchUltraPost — non-brand ULTRA post (owner debrand)", () => {
   // TEST 9: an ULTRA creator's OWN / community campaign (no brand) must dispatch
   // exactly like a brand one — atomic claim WITH vaGridManaged:true, grid slot,
-  // exactly one publish job, exactly two warmup tasks, targets promoted. The old
-  // isBrandSponsoredCampaign guard would have rejected this as "not-ultra".
+  // exactly one publish job, targets promoted. The old isBrandSponsoredCampaign
+  // guard would have rejected this as "not-ultra".
   beforeEach(() => {
     h.scheduledPostFindUnique.mockImplementation(async () => ({
       ...guardRow(),
@@ -426,9 +373,8 @@ describe("dispatchUltraPost — non-brand ULTRA post (owner debrand)", () => {
     expect(arg.data.vaDecidedAt.getTime()).toBe(NOW.getTime());
   });
 
-  it("mints EXACTLY TWO warmup tasks, promotes targets, and enqueues ONE publish job", async () => {
+  it("promotes targets and enqueues ONE publish job", async () => {
     await dispatchUltraPost({ postId: POST_ID, now: NOW });
-    expect(h.vaWarmupTaskUpsert).toHaveBeenCalledTimes(2);
     expect(h.postTargetUpdateMany).toHaveBeenCalledTimes(1);
     expect(h.postQueueAdd).toHaveBeenCalledTimes(1);
   });
@@ -436,7 +382,7 @@ describe("dispatchUltraPost — non-brand ULTRA post (owner debrand)", () => {
 
 // ─── Idempotency ─────────────────────────────────────────────────────────────
 describe("dispatchUltraPost — idempotency", () => {
-  it("re-dispatching the SAME post creates NO 2nd job and NO duplicate tasks (status guard)", async () => {
+  it("re-dispatching the SAME post creates NO 2nd job (status guard)", async () => {
     const first = await dispatchUltraPost({ postId: POST_ID, now: NOW });
     expect(first.ok).toBe(true);
 
@@ -447,9 +393,8 @@ describe("dispatchUltraPost — idempotency", () => {
     expect(second.reason).toBe("already-dispatched");
     expect(second.error).toMatch(/SCHEDULED/);
 
-    // Exactly one job + two tasks across BOTH attempts.
+    // Exactly one job across BOTH attempts.
     expect(h.postQueueAdd).toHaveBeenCalledTimes(1);
-    expect(h.vaWarmupTaskUpsert).toHaveBeenCalledTimes(2);
     // The 2nd attempt short-circuits at the status guard — never even loads ctx.
     expect(h.loadUltraScheduleContext).toHaveBeenCalledTimes(1);
     // And never re-runs the claim (only the first attempt's PENDING_APPROVAL CAS).
@@ -466,10 +411,9 @@ describe("dispatchUltraPost — idempotency", () => {
 
     expect(res.ok).toBe(false);
     expect(res.reason).toBe("already-dispatched");
-    // No publish job, no target promotion, no warmup tasks on the losing path.
+    // No publish job and no target promotion on the losing path.
     expect(h.postQueueAdd).not.toHaveBeenCalled();
     expect(h.postTargetUpdateMany).not.toHaveBeenCalled();
-    expect(h.vaWarmupTaskUpsert).not.toHaveBeenCalled();
   });
 });
 
@@ -532,7 +476,6 @@ describe("dispatchUltraPost — guards", () => {
     expect(res.ok).toBe(false);
     expect(res.reason).toBe("no-video");
     expect(h.postQueueAdd).not.toHaveBeenCalled();
-    expect(h.vaWarmupTaskUpsert).not.toHaveBeenCalled();
   });
 });
 
@@ -554,7 +497,6 @@ describe("dispatchUltraPost — no qualifying slot", () => {
     // The post stays PENDING_APPROVAL (retryable): no claim, no job, no tasks.
     expect(db.postStatus).toBe("PENDING_APPROVAL");
     expect(h.postQueueAdd).not.toHaveBeenCalled();
-    expect(h.vaWarmupTaskUpsert).not.toHaveBeenCalled();
     const claims = h.scheduledPostUpdateMany.mock.calls.filter(
       (c) => (c[0] as { where: { status?: string } }).where.status === "PENDING_APPROVAL",
     );

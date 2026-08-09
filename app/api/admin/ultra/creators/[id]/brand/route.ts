@@ -13,7 +13,6 @@ import {
 } from "@/lib/va/managed-creator";
 import { acquireCreatorLifecycleLock } from "@/lib/creator-lifecycle-lock";
 import { cleanupCreatorPoolTasks } from "@/lib/editor/pool-org-cleanup";
-import { transferOrCancelVaWarmup } from "@/lib/va/warmup-transfer";
 import { withOpportunityTxRetry } from "@/lib/community/opportunities/lock-order";
 import {
   forceDeclineMemberApplications,
@@ -276,11 +275,10 @@ export async function PATCH(
           data: { brandId: null },
         });
 
-        // (A3) Cancel the old VA's pending warmup work for this creator — the
-        // same shared teardown the va-assignments DELETE and remove-creator use.
-        // The VaAssignment was already deleted above, so this runs in UNASSIGN
-        // (cancel) mode: delete actionable per-post + today/future daily rows.
-        await transferOrCancelVaWarmup(tx, { creatorUserId: creatorId });
+        // TOMBSTONE (2026-08-08): (A3) used to cancel the old VA's pending
+        // warmup work for this creator here (the shared
+        // `transferOrCancelVaWarmup` teardown, in UNASSIGN mode). The in-app
+        // warmup product was deleted, so an org move strands no warmup rows.
       }
     }
 

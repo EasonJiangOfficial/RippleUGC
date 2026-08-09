@@ -145,7 +145,8 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
     "wise-batch-payouts",
     "drive-watch",
     "post-reminder",
-    "va-warmup-reminder",
+    // TOMBSTONE (2026-08-08): "va-warmup-reminder" was here — the VA warmup
+    // reminder Worker + queue went with the in-app warmup product.
     // scrape.ts
     "scrape-creator",
     "transcribe-video",
@@ -183,8 +184,12 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
   // 20 → 21: worker/video-mirror.ts now registers a SECOND Worker for the
   // speculative warm-at-ingest pool (`inspiration-video-mirror-warm`).
   // 21 → 22 (2026-08-02): worker/lesson-transcode.ts registers `lesson-transcode`.
-  it("index.ts registers exactly 22 queues across ROLE_QUEUES", () => {
-    expect(flatRoleQueues.length).toBe(22);
+  // 22 → 21 (2026-08-08): "va-warmup-reminder" was removed from
+  // ROLE_QUEUES.publish with the in-app warmup product. The `warmup` ROLE stays
+  // a valid token (it now owns zero queues AND zero crons) because the deployed
+  // Railway env still sets it and parseWorkerRoles fails loud on an unknown one.
+  it("index.ts registers exactly 21 queues across ROLE_QUEUES", () => {
+    expect(flatRoleQueues.length).toBe(21);
   });
 
   it("every known queue is owned by exactly one place (no orphan)", () => {

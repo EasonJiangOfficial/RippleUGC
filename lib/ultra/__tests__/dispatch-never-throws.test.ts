@@ -19,7 +19,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const h = vi.hoisted(() => ({
-  mintWarmupTasks: vi.fn(),
+  throwOnPromote: false,
   refireReminders: vi.fn(),
   alertAdminDispatchFailed: vi.fn(),
   postQueueAdd: vi.fn(),
@@ -89,6 +89,12 @@ vi.mock("@/lib/prisma", () => {
           where: { scheduledPostId: string; status: string };
           data: { status: string };
         }) => {
+          // TOMBSTONE (2026-08-08): the in-tx fault injection used to sit on
+          // `mintWarmupTasks` (the third leg of the transaction). That leg was
+          // deleted with the in-app warmup product, so the injection moved to
+          // the target promotion — still an in-tx write, still proving the
+          // failure is reported (alert attempted) and never propagates.
+          if (h.throwOnPromote) throw new Error("db write failed");
           let count = 0;
           for (const t of store.targets as TargetRow[]) {
             if (t.scheduledPostId === where.scheduledPostId && t.status === where.status) {
@@ -118,7 +124,6 @@ vi.mock("@/lib/ultra/schedule-context", () => ({
   acquireVaSlotLockForCreator: async () => {},
 }));
 vi.mock("@/lib/ultra/dispatch-effects", () => ({
-  mintWarmupTasks: (...a: unknown[]) => h.mintWarmupTasks(...a),
   refireReminders: (...a: unknown[]) => h.refireReminders(...a),
   alertAdminDispatchFailed: (...a: unknown[]) => h.alertAdminDispatchFailed(...a),
 }));
@@ -185,7 +190,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   seedHeldPost();
   h.loadUltraScheduleContext.mockResolvedValue(CTX);
-  h.mintWarmupTasks.mockResolvedValue(undefined);
+  h.throwOnPromote = false;
   h.refireReminders.mockResolvedValue(undefined);
   h.postQueueAdd.mockResolvedValue({ id: "job" });
   // The failure-reporting side effect ITSELF throws for this whole suite.
@@ -209,8 +214,8 @@ describe("dispatchUltraPost — never throws even when the ops alert throws", ()
   });
 
   it("an in-tx write fails AND the alert rejects → returns retryable ok:false, never propagates", async () => {
-    // Fault the in-tx mint so the whole transaction throws.
-    h.mintWarmupTasks.mockRejectedValueOnce(new Error("db write failed"));
+    // Fault the in-tx target promotion so the whole transaction throws.
+    h.throwOnPromote = true;
 
     const res = await dispatchUltraPost({ postId: POST_ID, now: NOW });
 

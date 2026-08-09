@@ -85,10 +85,9 @@ vi.mock("@/lib/queue", () => ({
   cancelPostReminderJob: vi.fn(),
   enqueuePostReminder: vi.fn(),
 }));
-vi.mock("@/lib/va/warmup-reminder", () => ({
-  cancelVaWarmupReminderJobs: cancelVaWarmupReminderJobsMock,
-  scheduleVaWarmupRemindersForUltraPost: vi.fn(),
-}));
+// TOMBSTONE (2026-08-08): `vi.mock("@/lib/va/warmup-reminder", …)` lived here.
+// The module went with the in-app warmup product; `cancelVaWarmupReminderJobsMock`
+// survives only as the tripwire for the inverted assertion below.
 vi.mock("@/lib/redis-pubsub", () => ({ publishPostEvent: vi.fn() }));
 vi.mock("@/lib/storage", () => ({
   createSignedDownloadUrl: vi.fn(),
@@ -379,7 +378,7 @@ describe("PATCH re-hold — never demotes a live target (Codex F5)", () => {
     expect(db.targets[0].status).toBe("PUBLISHING");
   });
 
-  it("F5-D (re-hold non-regression): a legit re-hold (all targets demotable) 200s, demotes targets to PENDING_APPROVAL, clears + removes the stale job, cancels VA warmups", async () => {
+  it("F5-D (re-hold non-regression): a legit re-hold (all targets demotable) 200s, demotes targets to PENDING_APPROVAL, clears + removes the stale job", async () => {
     db.post = makePost({
       status: "SCHEDULED",
       campaignId: "own-camp",
@@ -402,8 +401,10 @@ describe("PATCH re-hold — never demotes a live target (Codex F5)", () => {
     expect(db.post.publishJobId).toBeNull();
     expect(postQueueGetJobMock).toHaveBeenCalledWith(OLD_JOB);
     expect(postQueueRemoveMock).toHaveBeenCalledTimes(1);
-    // VA warmups cancelled, nothing enqueued for a held post.
-    expect(cancelVaWarmupReminderJobsMock).toHaveBeenCalled();
+    // TOMBSTONE + INVERSION (2026-08-08): a re-hold used to cancel the VA
+    // warmup reminders too (`cancelVaWarmupReminderJobs`) — gone with the in-app
+    // warmup product. Nothing is enqueued for a held post either way.
+    expect(cancelVaWarmupReminderJobsMock).not.toHaveBeenCalled();
     expect(postQueueAddMock).not.toHaveBeenCalled();
   });
 });

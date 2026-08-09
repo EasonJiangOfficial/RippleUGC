@@ -60,10 +60,10 @@ const mockNotifyEditors = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/notification-service", () => ({
   notifyEditorsRevisionRequested: (...a: unknown[]) => mockNotifyEditors(...a),
 }));
+// TOMBSTONE (2026-08-08): `vi.mock("@/lib/va/warmup-reminder", …)` lived here —
+// the module went with the in-app warmup product. `mockCancelWarmup` survives as
+// the tripwire for the inverted assertion below.
 const mockCancelWarmup = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/va/warmup-reminder", () => ({
-  cancelVaWarmupReminderJobs: (...a: unknown[]) => mockCancelWarmup(...a),
-}));
 const mockCancelReminder = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/queue", () => ({
   cancelPostReminderJob: (...a: unknown[]) => mockCancelReminder(...a),
@@ -427,7 +427,10 @@ describe("brand-decision — NEEDS_CHANGES routes to the editor, never schedules
     expect(mockNotifyEditors).toHaveBeenCalledWith(
       expect.objectContaining({ creatorUserId: "cA", postId: POST_ID }),
     );
-    expect(mockCancelWarmup).toHaveBeenCalledWith(POST_ID);
+    // TOMBSTONE + INVERSION (2026-08-08): a revision used to cancel the VA
+    // warmup reminders as well (`cancelVaWarmupReminderJobs(postId)`). Gone with
+    // the in-app warmup product; only the creator pre-publish reminder is left.
+    expect(mockCancelWarmup).not.toHaveBeenCalled();
     expect(mockCancelReminder).toHaveBeenCalledWith(POST_ID);
   });
 
@@ -487,7 +490,6 @@ describe("brand-decision — NEEDS_CHANGES routes to the editor, never schedules
 
   it("best-effort side-effect failure does NOT fail the decision (still 200 ok)", async () => {
     mockNotifyEditors.mockRejectedValue(new Error("editor pool offline"));
-    mockCancelWarmup.mockRejectedValue(new Error("redis down"));
     mockCancelReminder.mockRejectedValue(new Error("redis down"));
 
     const res = await call(POST_ID, { action: "NEEDS_CHANGES" });

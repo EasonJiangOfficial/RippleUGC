@@ -24,7 +24,7 @@
 import { useEffect, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { Flame, LayoutDashboard, LayoutGrid, CheckCircle } from "lucide-react";
+import { LayoutDashboard, CheckCircle } from "lucide-react";
 import {
   AccessCheckFailedCard,
   VerifyingAccessScreen,
@@ -36,16 +36,18 @@ import {
 } from "@/components/layout/WorkspaceShell";
 import { sessionIsVa, type VaSessionUser } from "@/lib/va/session";
 
-// The runsheet is the VA home (plan §3: VA = 2 screens — /va/approvals + /va/today).
-const VA_HOME = "/va/today";
+// Brand approvals are the VA home.
+//
+// TOMBSTONE (2026-08-08): the home used to be `/va/today` — the per-post WARMUP
+// runsheet (plan §3: "VA = 2 screens — /va/approvals + /va/today"). `/va/today`,
+// `/va/warmup` and `/va/overall` rendered nothing but `WarmupTask` /
+// `VaWarmupTask` rows and went with the in-app warmup product; approvals is what
+// is left of the VA's day. See the tombstone in lib/posts/warmup-gate.ts.
+const VA_HOME = "/va/approvals";
 
 const VA_NAV = [
-  // Front-loaded at shift start (plan §3): brand approvals are the VA's first
-  // pass of the day, before the posting runsheet.
-  { name: "Approvals", href: "/va/approvals", icon: CheckCircle },
-  { name: "Today", href: VA_HOME, icon: Flame },
+  { name: "Approvals", href: VA_HOME, icon: CheckCircle },
   { name: "Dashboard", href: "/va/dashboard", icon: LayoutDashboard },
-  { name: "Overall", href: "/va/overall", icon: LayoutGrid },
 ] as const;
 
 export default function VaLayout({ children }: { children: React.ReactNode }) {

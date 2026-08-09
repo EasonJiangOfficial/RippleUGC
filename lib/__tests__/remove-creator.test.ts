@@ -221,30 +221,23 @@ describe("removeCreatorFromOrg", () => {
     });
   });
 
-  it("(A2/G1) CANCELS the creator's pending per-post warmup + clears today/future daily rows, SCOPED to THIS org", async () => {
+  // TOMBSTONE + INVERSION (2026-08-08): this case was "(A2/G1) CANCELS the
+  // creator's pending per-post warmup + clears today/future daily rows, SCOPED
+  // to THIS org". It pinned `transferOrCancelVaWarmup`'s org scoping —
+  // `VaWarmupTask` by `scheduledPost.campaignId ∈ this org's campaigns`, daily
+  // `WarmupTask` by `connectedAccountId ∈ this org's accounts` (resolved BEFORE
+  // the detach nulls campaignId) — so removing a creator from brand A could
+  // never delete the warmup they still owed brand B. Both tables were dropped
+  // with the in-app warmup product; the case is INVERTED to prove the removal
+  // path touches neither.
+  it("(A2/G1 inverted) touches NO warmup table — the in-app warmup product is gone", async () => {
     await removeCreatorFromOrg(ORG, CREATOR);
 
-    // Pure unassign (no toVaUserId) → per-post PENDING, window-not-past rows are
-    // DELETED (never transferred), scoped to the creator's posts IN THIS ORG's
-    // campaigns (so a sibling brand the creator still belongs to is untouched).
-    const perPost = mockPrisma.vaWarmupTask.deleteMany.mock.calls[0]![0];
-    expect(perPost.where.scheduledPost).toEqual({
-      userId: CREATOR,
-      campaignId: { in: ["camp-this"] },
-    });
-    expect(perPost.where.status).toBe("PENDING");
-    expect(perPost.where.windowEnd).toHaveProperty("gte");
-    // Never transfers on a removal.
+    expect(mockPrisma.vaWarmupTask.deleteMany).not.toHaveBeenCalled();
     expect(mockPrisma.vaWarmupTask.updateMany).not.toHaveBeenCalled();
-
-    // Daily WarmupTask: today/future UNCLAIMED rows deleted for the creator,
-    // scoped to THIS org's connected accounts (resolved before the detach).
-    const daily = mockPrisma.warmupTask.deleteMany.mock.calls[0]![0];
-    expect(daily.where.creatorUserId).toBe(CREATOR);
-    expect(daily.where.status).toBe("PENDING");
-    expect(daily.where.claimedAt).toBeNull();
-    expect(daily.where.day).toHaveProperty("gte");
-    expect(daily.where.connectedAccountId).toEqual({ in: ["acc-this"] });
+    expect(mockPrisma.warmupTask.deleteMany).not.toHaveBeenCalled();
+    // …while the SIBLING org-scoped teardown it shipped alongside still runs.
+    expect(mockPrisma.editTask.deleteMany).toHaveBeenCalled();
   });
 
   it("(A2) skips ALL teardown on a non-member no-op (nothing to clean)", async () => {

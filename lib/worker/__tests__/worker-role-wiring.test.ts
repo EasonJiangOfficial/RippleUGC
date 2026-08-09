@@ -110,7 +110,10 @@ describe("worker/index.ts — new Worker( sites are gated per ROLE_QUEUES", () =
       (l) => /new Worker\b/.test(l) && !l.trim().startsWith("//"),
     );
     expect(rawLines.length).toBe(sites.length);
-    expect(sites.length).toBe(7);
+    // 7 -> 6 (2026-08-08): the `va-warmup-reminder` Worker was deleted with the
+    // in-app warmup product, along with its queue in lib/queue.ts and its entry
+    // in ROLE_QUEUES.publish.
+    expect(sites.length).toBe(6);
   });
 
   it("every site resolved a queue name (parse sanity)", () => {
@@ -228,7 +231,17 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // the email half only exists as this batched window — which makes the
     // registration the whole feature in the 46->47 sense again. See
     // worker/editor-job-digest.ts.
-    expect(cronLineIdxs.length).toBe(50);
+    //
+    // 50 -> 47 (2026-08-08, in-app warmup DELETED): THREE crons removed in one
+    // change — "va-warmup-missed-sweep" ("* * * * *", role `warmup`),
+    // "va-warmup-queue" ("15 8 * * *", role `warmup`) and "va-trend-alerts"
+    // ("0 6 * * *", role `housekeeping`). The first two were the ONLY crons the
+    // `warmup` role gated; the third evaluated four `WarmupTask`-derived
+    // VaTrendAlert types. This is the 46->47 lesson RUNNING IN REVERSE and it is
+    // deliberate: the features are gone, so the ticks must go with them. See the
+    // tombstones at those three sites in worker/index.ts and in
+    // lib/posts/warmup-gate.ts.
+    expect(cronLineIdxs.length).toBe(47);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {

@@ -203,10 +203,16 @@ export async function requireOrgLeader(): Promise<OrgLeaderResult> {
 }
 
 /**
- * STRICTER org-leader guard for MONEY- / QA-sensitive warmup surfaces (checkout,
- * QA queue read + verdict, bot opt-in). Unlike {@link requireOrgLeader}, this
- * gates on the acting user's TRUE `BrandTeamMember.role` — a real OWNER or
- * MANAGER — not the session `teamRole`.
+ * STRICTER org-leader guard for staff-management surfaces. Unlike
+ * {@link requireOrgLeader}, this gates on the acting user's TRUE
+ * `BrandTeamMember.role` — a real OWNER or MANAGER — not the session `teamRole`.
+ *
+ * TOMBSTONE (2026-08-08): it was introduced for the MONEY-/QA-sensitive WARMUP
+ * surfaces (the add-on checkout, the warmup-QA queue + verdict, the bot opt-in),
+ * all of which were deleted with the in-app warmup product. It is NOT
+ * warmup-specific and is STILL LOAD-BEARING on six live routes — the brand
+ * team's editor and VA overview/detail reads and the VA shift editor — so it
+ * stays exactly as it is.
  *
  * WHY: `requireOrgSession` COLLAPSES every non-owner membership (MANAGER, VA,
  * EDITOR) down to `teamRole === "MANAGER"`, so `requireOrgLeader` alone would

@@ -185,11 +185,13 @@ describe("PATCH /api/admin/ultra/creators/[id]/brand", () => {
       where: { userId: "creator-1", brandId: "brand-OLD" },
       data: { brandId: null },
     });
-    // (A3) The old VA's pending per-post warmup for this creator is cancelled
-    // (pure unassign — deleted, never transferred), and today/future daily rows.
-    expect(txMock.vaWarmupTask.deleteMany).toHaveBeenCalledTimes(1);
+    // TOMBSTONE + INVERSION (2026-08-08): (A3) the old VA's pending per-post
+    // `VaWarmupTask` rows were cancelled here (pure unassign — deleted, never
+    // transferred) along with today/future daily `WarmupTask` rows. Both tables
+    // went with the in-app warmup product, so an org move must touch neither.
+    expect(txMock.vaWarmupTask.deleteMany).not.toHaveBeenCalled();
     expect(txMock.vaWarmupTask.updateMany).not.toHaveBeenCalled();
-    expect(txMock.warmupTask.deleteMany).toHaveBeenCalledTimes(1);
+    expect(txMock.warmupTask.deleteMany).not.toHaveBeenCalled();
   });
 
   it("MOVING a creator with a CLAIMED old-org task VOIDS it (→ DONE) + resets the post so a new org re-enters cleanly", async () => {
@@ -235,12 +237,13 @@ describe("PATCH /api/admin/ultra/creators/[id]/brand", () => {
     expect(txMock.editTask.deleteMany).toHaveBeenCalledWith({
       where: { creatorUserId: "creator-1", brandId: { not: null }, status: "AVAILABLE" },
     });
-    // The OLD org's campaigns are unlinked, and the warmup is cancelled.
+    // The OLD org's campaigns are unlinked. (TOMBSTONE 2026-08-08: the warmup
+    // cancellation that ran alongside this is gone with the warmup tables.)
     expect(txMock.campaign.updateMany).toHaveBeenCalledWith({
       where: { userId: "creator-1", brandId: "brand-OLD" },
       data: { brandId: null },
     });
-    expect(txMock.vaWarmupTask.deleteMany).toHaveBeenCalledTimes(1);
+    expect(txMock.vaWarmupTask.deleteMany).not.toHaveBeenCalled();
   });
 
   it("NO-OP re-assign to the SAME org must NOT wipe the current org's legitimate VA/editor links", async () => {

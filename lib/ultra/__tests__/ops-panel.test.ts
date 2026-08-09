@@ -31,8 +31,6 @@ function baseInput(overrides: Partial<OpsPanelInput> = {}): OpsPanelInput {
     vaProfiles: [],
     now: NOW,
     upcomingPosts: [],
-    todayTasks: [],
-    missedCounts: [],
     campaigns: [],
     ...overrides,
   };
@@ -206,7 +204,7 @@ describe("buildOpsRows — campaign config warnings", () => {
   });
 });
 
-describe("buildOpsRows — next post / today tasks / missed count", () => {
+describe("buildOpsRows — next post + roster shape", () => {
   it("picks the FIRST upcoming post per creator (input is ASC) and null when none", () => {
     const rows = buildOpsRows(
       baseInput({
@@ -229,193 +227,39 @@ describe("buildOpsRows — next post / today tasks / missed count", () => {
     expect(rows[1].nextPostAt).toBeNull();
   });
 
-  it("maps today's tasks to chips sorted by windowStart and scoped per creator", () => {
-    const rows = buildOpsRows(
-      baseInput({
-        creators: [CREATOR_A, CREATOR_B],
-        todayTasks: [
-          {
-            kind: "POST",
-            status: "PENDING",
-            windowStart: new Date("2026-07-08T15:00:00.000Z"),
-            scheduledPost: { userId: CREATOR_A.id },
-          },
-          {
-            kind: "PRE",
-            status: "DONE",
-            windowStart: new Date("2026-07-08T14:50:00.000Z"),
-            scheduledPost: { userId: CREATOR_A.id },
-          },
-          {
-            kind: "PRE",
-            status: "MISSED",
-            windowStart: new Date("2026-07-08T09:50:00.000Z"),
-            scheduledPost: { userId: CREATOR_B.id },
-          },
-        ],
-      }),
-    );
-    expect(rows[0].todayTasks).toEqual([
-      { kind: "PRE", status: "DONE", windowStart: "2026-07-08T14:50:00.000Z" },
-      { kind: "POST", status: "PENDING", windowStart: "2026-07-08T15:00:00.000Z" },
-    ]);
-    expect(rows[1].todayTasks).toEqual([
-      { kind: "PRE", status: "MISSED", windowStart: "2026-07-08T09:50:00.000Z" },
-    ]);
-  });
-
-  it("maps the DB-counted MISSED totals per creator — other creators' counts are excluded", () => {
-    const rows = buildOpsRows(
-      baseInput({
-        creators: [CREATOR_A, CREATOR_B],
-        missedCounts: [
-          { userId: CREATOR_A.id, count: 2 },
-          { userId: CREATOR_B.id, count: 1 },
-        ],
-      }),
-    );
-    expect(rows.find((r) => r.creatorId === CREATOR_A.id)!.missedCount).toBe(2);
-    expect(rows.find((r) => r.creatorId === CREATOR_B.id)!.missedCount).toBe(1);
-  });
-
-  it("defaults missedCount to 0 for a creator with no count entry", () => {
-    const rows = buildOpsRows(
-      baseInput({
-        creators: [CREATOR_A, CREATOR_B],
-        missedCounts: [{ userId: CREATOR_A.id, count: 5 }],
-      }),
-    );
-    expect(rows.find((r) => r.creatorId === CREATOR_B.id)!.missedCount).toBe(0);
-  });
-
   it("returns an empty list for an empty roster and does not invent rows", () => {
-    const rows = buildOpsRows(
-      baseInput({
-        creators: [],
-        missedCounts: [{ userId: "ghost", count: 7 }],
-      }),
-    );
+    const rows = buildOpsRows(baseInput({ creators: [] }));
     expect(rows).toEqual([]);
   });
 
-  it("does not mutate its inputs (todayTasks sort works on a copy)", () => {
-    const tasks = [
-      {
-        kind: "POST",
-        status: "PENDING",
-        windowStart: new Date("2026-07-08T15:00:00.000Z"),
-        scheduledPost: { userId: CREATOR_A.id },
-      },
-      {
-        kind: "PRE",
-        status: "DONE",
-        windowStart: new Date("2026-07-08T14:50:00.000Z"),
-        scheduledPost: { userId: CREATOR_A.id },
-      },
-    ];
-    const input = baseInput({ todayTasks: tasks });
-    buildOpsRows(input);
-    expect(tasks[0].kind).toBe("POST"); // original order untouched
-    expect(input.todayTasks).toBe(tasks);
+  it("keeps rows in creators input order", () => {
+    const rows = buildOpsRows(baseInput({ creators: [CREATOR_B, CREATOR_A] }));
+    expect(rows.map((r) => r.creatorId)).toEqual([CREATOR_B.id, CREATOR_A.id]);
   });
 });
 
-describe("buildOpsRows — per-VA local-day windowing (F1)", () => {
-  // now = 02:00 UTC on 2026-07-08. In Asia/Tokyo (UTC+9) that is 11:00 on
-  // 2026-07-08, whose LOCAL day is [2026-07-07T15:00Z, 2026-07-08T15:00Z) — a
-  // window that straddles UTC midnight. The two tasks below sit on OPPOSITE
-  // sides of that straddle, so UTC-day logic and Tokyo-day logic disagree on
-  // BOTH of them, proving the clamp is the VA's local day, not the UTC day.
-  const NOW_0200Z = new Date("2026-07-08T02:00:00.000Z");
-  // 2026-07-07T20:00Z = 2026-07-08T05:00 JST → the VA's today (early morning),
-  // but UTC-2026-07-07 → a naive UTC-day panel would WRONGLY drop it.
-  const TASK_TOKYO_MORNING = {
-    kind: "PRE" as const,
-    status: "DONE" as const,
-    windowStart: new Date("2026-07-07T20:00:00.000Z"),
-    scheduledPost: { userId: CREATOR_A.id },
-  };
-  // 2026-07-08T18:00Z = 2026-07-09T03:00 JST → the VA's TOMORROW, but
-  // UTC-2026-07-08 → a naive UTC-day panel would WRONGLY show it as "today".
-  const TASK_UTC_TODAY = {
-    kind: "POST" as const,
-    status: "PENDING" as const,
-    windowStart: new Date("2026-07-08T18:00:00.000Z"),
-    scheduledPost: { userId: CREATOR_A.id },
-  };
-  const assignA = [
-    { creatorUserId: CREATOR_A.id, vaUserId: "va-1", va: VA_1 },
-  ];
-
-  it("a Tokyo VA whose window crosses UTC midnight sees today's task, not yesterday's/tomorrow's", () => {
-    const rows = buildOpsRows(
-      baseInput({
-        now: NOW_0200Z,
-        assignments: assignA,
-        vaProfiles: [{ vaUserId: "va-1", timezone: "Asia/Tokyo" }],
-        todayTasks: [TASK_UTC_TODAY, TASK_TOKYO_MORNING],
-      }),
-    );
-    // Only the Tokyo-local-today task survives — the 18:00Z task is the VA's
-    // tomorrow and is clamped out.
-    expect(rows[0].todayTasks).toEqual([
-      { kind: "PRE", status: "DONE", windowStart: "2026-07-07T20:00:00.000Z" },
-    ]);
-  });
-
-  it("a UTC VA is unchanged: the UTC-day task shows, the pre-midnight one is excluded", () => {
-    const rows = buildOpsRows(
-      baseInput({
-        now: NOW_0200Z,
-        assignments: assignA,
-        vaProfiles: [{ vaUserId: "va-1", timezone: "UTC" }],
-        todayTasks: [TASK_UTC_TODAY, TASK_TOKYO_MORNING],
-      }),
-    );
-    // Mirror image of the Tokyo case: UTC day [2026-07-08T00:00Z, +24h).
-    expect(rows[0].todayTasks).toEqual([
-      { kind: "POST", status: "PENDING", windowStart: "2026-07-08T18:00:00.000Z" },
-    ]);
-  });
-
-  it("a VA with no profile falls back to the UTC day (and still warns)", () => {
-    const rows = buildOpsRows(
-      baseInput({
-        now: NOW_0200Z,
-        assignments: assignA,
-        vaProfiles: [], // assigned, but the VA has no VaProfile → UTC fallback
-        todayTasks: [TASK_UTC_TODAY, TASK_TOKYO_MORNING],
-      }),
-    );
-    expect(rows[0].todayTasks).toEqual([
-      { kind: "POST", status: "PENDING", windowStart: "2026-07-08T18:00:00.000Z" },
-    ]);
-    expect(rows[0].warnings).toEqual([WARN_NO_VA_PROFILE]);
-  });
-
-  it("MISSED totals are byte-identical regardless of the VA timezone (windowing never touches them)", () => {
-    const tokyo = buildOpsRows(
-      baseInput({
-        now: NOW_0200Z,
-        assignments: assignA,
-        vaProfiles: [{ vaUserId: "va-1", timezone: "Asia/Tokyo" }],
-        todayTasks: [TASK_UTC_TODAY, TASK_TOKYO_MORNING],
-        missedCounts: [{ userId: CREATOR_A.id, count: 7 }],
-      }),
-    );
-    const utc = buildOpsRows(
-      baseInput({
-        now: NOW_0200Z,
-        assignments: assignA,
-        vaProfiles: [{ vaUserId: "va-1", timezone: "UTC" }],
-        todayTasks: [TASK_UTC_TODAY, TASK_TOKYO_MORNING],
-        missedCounts: [{ userId: CREATOR_A.id, count: 7 }],
-      }),
-    );
-    // Same all-time MISSED count even though the two zones clamp DIFFERENT
-    // today-task sets (Tokyo shows the 20:00Z task, UTC shows the 18:00Z task).
-    expect(tokyo[0].missedCount).toBe(7);
-    expect(utc[0].missedCount).toBe(7);
-    expect(tokyo[0].todayTasks).not.toEqual(utc[0].todayTasks);
-  });
-});
+/*
+ * TOMBSTONE (2026-08-08) — TWO DESCRIBE BLOCKS WERE DELETED FROM THIS FILE.
+ *
+ *   1. "buildOpsRows — next post / today tasks / missed count" also asserted
+ *      that today's `VaWarmupTask` rows mapped to per-creator chips sorted by
+ *      `windowStart`, that the DB-counted all-time MISSED totals landed on the
+ *      right creator (0 when absent), and that the sort did not mutate the
+ *      caller's array. Its non-warmup cases survive above.
+ *
+ *   2. "buildOpsRows — per-VA local-day windowing (F1)" proved the whole
+ *      timezone clamp: a Tokyo VA (UTC+9) whose local day straddles UTC
+ *      midnight saw the 2026-07-07T20:00Z task and NOT the 2026-07-08T18:00Z
+ *      one, a UTC VA saw the mirror image, a VA with no profile fell back to the
+ *      UTC day, and MISSED totals were byte-identical across zones.
+ *
+ * BOTH existed only to place WARMUP chips on the right day. The in-app warmup
+ * product was deleted (see lib/posts/warmup-gate.ts), taking `todayTasks`,
+ * `missedCounts`, `OpsWarmupChip` and `localDayWindow` with it — the panel is no
+ * longer day-windowed at all, so there is nothing left for these to assert.
+ *
+ * ⚠️ IF A DAY-WINDOWED FIELD IS EVER ADDED BACK TO THIS PANEL, RESTORE BLOCK 2.
+ * The Tokyo-straddles-UTC-midnight case is the one that catches a naive
+ * `utcStartOfDay` implementation, and it was written because the panel shipped
+ * with exactly that bug.
+ */

@@ -80,7 +80,6 @@ interface MockConnectedAccount {
   accessToken: string;
   tokenExpiresAt: Date | null;
   disconnectedAt: Date | null;
-  autoWarmup: boolean;
   browserCookies: string | null;
 }
 
@@ -187,19 +186,6 @@ async function syncYouTubeAccountViews(
   return vi.mocked(syncYouTubePosts)(accountId, channelId, token, viewFreezeDays);
 }
 
-/**
- * Mirrors warmup filter from worker/index.ts line ~148.
- * YouTube accounts are explicitly excluded — only INSTAGRAM and TIKTOK warm up.
- */
-function filterWarmupAccounts(accounts: MockConnectedAccount[]): MockConnectedAccount[] {
-  return accounts.filter(
-    (a) =>
-      a.autoWarmup &&
-      a.browserCookies !== null &&
-      (a.platform === "INSTAGRAM" || a.platform === "TIKTOK"),
-  );
-}
-
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
 
 function makeYouTubeAccount(overrides: Partial<MockConnectedAccount> = {}): MockConnectedAccount {
@@ -211,7 +197,6 @@ function makeYouTubeAccount(overrides: Partial<MockConnectedAccount> = {}): Mock
     accessToken: "raw-encrypted-token",
     tokenExpiresAt: null,
     disconnectedAt: null,
-    autoWarmup: true,
     browserCookies: '{"session":"abc"}',
     ...overrides,
   };
@@ -428,40 +413,12 @@ describe("Worker auto-refresh — syncYouTubePosts called with correct args", ()
   });
 });
 
-describe("Worker warmup filter — YOUTUBE excluded", () => {
-  it("filters out YOUTUBE accounts from warmup even when autoWarmup=true and cookies present", () => {
-    const accounts: MockConnectedAccount[] = [
-      makeYouTubeAccount({ platform: "YOUTUBE", autoWarmup: true, browserCookies: '{"s":"x"}' }),
-      { ...makeYouTubeAccount(), id: "ig-1", platform: "INSTAGRAM", autoWarmup: true, browserCookies: '{"s":"y"}' },
-      { ...makeYouTubeAccount(), id: "tt-1", platform: "TIKTOK", autoWarmup: true, browserCookies: '{"s":"z"}' },
-    ];
-
-    const warmup = filterWarmupAccounts(accounts);
-
-    expect(warmup).toHaveLength(2);
-    expect(warmup.every((a) => a.platform !== "YOUTUBE")).toBe(true);
-    expect(warmup.map((a) => a.platform).sort()).toEqual(["INSTAGRAM", "TIKTOK"]);
-  });
-
-  it("also excludes YOUTUBE accounts when autoWarmup=false", () => {
-    const accounts: MockConnectedAccount[] = [
-      makeYouTubeAccount({ platform: "YOUTUBE", autoWarmup: false, browserCookies: '{"s":"x"}' }),
-    ];
-    expect(filterWarmupAccounts(accounts)).toHaveLength(0);
-  });
-
-  it("excludes accounts with no browserCookies regardless of platform", () => {
-    const accounts: MockConnectedAccount[] = [
-      { ...makeYouTubeAccount(), id: "ig-no-cookie", platform: "INSTAGRAM", autoWarmup: true, browserCookies: null },
-    ];
-    expect(filterWarmupAccounts(accounts)).toHaveLength(0);
-  });
-
-  it("returns empty array when all accounts are YOUTUBE", () => {
-    const accounts: MockConnectedAccount[] = [
-      makeYouTubeAccount({ id: "yt-1" }),
-      makeYouTubeAccount({ id: "yt-2" }),
-    ];
-    expect(filterWarmupAccounts(accounts)).toHaveLength(0);
-  });
-});
+/*
+ * TOMBSTONE (2026-08-08): `describe("Worker warmup filter — YOUTUBE excluded")`
+ * lived here, alongside the `filterWarmupAccounts` mirror of the worker's
+ * eligibility filter (`autoWarmup && browserCookies !== null && platform ∈
+ * {INSTAGRAM, TIKTOK}`). Its point was that YouTube is API-only and never warms
+ * up. The whole in-app warmup product — the filter, the `autoWarmup` column and
+ * the publish-time warmup enqueue — was deleted, so the filter it mirrored no
+ * longer exists to drift from. See the tombstone in lib/posts/warmup-gate.ts.
+ */

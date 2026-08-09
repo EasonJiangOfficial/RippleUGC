@@ -51,23 +51,20 @@ export async function enqueueRetryTarget(
   );
 }
 
-// ─── Engagement queue ─────────────────────────────────────────────────────────
-// The producer (POST /api/accounts/[id]/engagement) and consumer (the worker's
-// engagement-session Worker + the browser-bot engine) were deleted in the
-// Tier B warmup-strip cleanup (owner decision 2026-07-12: VAs do warmups, not
-// a bot). The Queue instance stays — `app/api/posts/[id]/route.ts` still does
-// a defensive `engagementQueue.getJob(...)` lookup when cancelling/rescheduling
-// a post, mirroring `cancelWarmupJobs` below (harmless no-op now that nothing
-// ever enqueues into this queue, but safe to call).
-
-export const engagementQueue = new Queue("engagement-session", {
-  connection: getRedisConnection(),
-  defaultJobOptions: {
-    attempts: 1, // engagement sessions should not auto-retry
-    removeOnComplete: { count: 200 },
-    removeOnFail: { count: 500 },
-  },
-});
+/**
+ * TOMBSTONE (2026-08-08) — THE ENGAGEMENT QUEUE LIVED HERE.
+ *
+ * `engagementQueue` (BullMQ "engagement-session") carried the browser-bot's
+ * like/follow/comment sessions. Its producer (POST /api/accounts/[id]/engagement)
+ * and consumer (the engagement-session Worker + the Patchright engine) went in
+ * the 2026-07-12 Tier B strip; the Queue instance survived only so
+ * `app/api/posts/[id]/route.ts` could do a defensive `getJob(...)` on
+ * cancel/reschedule. That call site is gone too, so the queue is gone.
+ *
+ * The `EngagementSession` TABLE is deliberately still in the schema — it holds
+ * historical bot rows that were NOT verified empty in production, and it is not
+ * one of the four warmup models this deletion dropped.
+ */
 
 // ─── Video matching queue ───────────────────────────────────────────────────
 
@@ -104,66 +101,20 @@ export function matchJobId(userId: string): string {
   return `match-user-${userId}-${bucket}`;
 }
 
-// ─── Warmup queue ────────────────────────────────────────────────────────────
-
-export const warmupQueue = new Queue("warmup-session", {
-  connection: getRedisConnection(),
-  defaultJobOptions: {
-    attempts: 1,
-    removeOnComplete: { count: 500 },
-    removeOnFail: { count: 500 },
-  },
-});
-
-export interface WarmupJobData {
-  connectedAccountId: string;
-  platform: "INSTAGRAM" | "TIKTOK";
-  username: string;
-  scheduledPostId?: string;
-  sessionType: "pre-post" | "post-post";
-  recordVideo?: boolean;
-}
-
 /**
- * Cancel the queued warmup BullMQ jobs for a given post.
+ * TOMBSTONE (2026-08-08) — THE WARMUP QUEUE LIVED HERE AND IS GONE FOR GOOD.
  *
- * Removes the delayed `warmup-pre-<postId>-<accountId>` and
- * `warmup-post-<postId>-<accountId>` jobs from the warmup queue. If
- * `accountIds` is not provided, the account IDs are derived from the
- * post's PostTarget rows via Prisma.
+ * `warmupQueue` (BullMQ "warmup-session"), `WarmupJobData` and `cancelWarmupJobs`
+ * fed the automated browser-bot warmup: the publish worker enqueued
+ * `warmup-pre-<postId>-<accountId>` / `warmup-post-…` jobs around each publish,
+ * and cancel/reschedule removed them. The bot ENGINE went in the 2026-07-12 Tier
+ * B strip; the queue, its job type and the cancel helper went on 2026-08-08 with
+ * the rest of the in-app warmup product (zero rows, zero users — see the
+ * tombstone in lib/posts/warmup-gate.ts).
  *
- * "Job not found" errors are swallowed — it is safe to call this even if
- * no warmup was ever queued for the post.
+ * "Warmup" now means the PARTNER'S PHONE FARM: external fulfilment, no in-app
+ * jobs, billed with the post on the premium rail. Do not re-add a queue for it.
  */
-export async function cancelWarmupJobs(
-  postId: string,
-  accountIds?: string[],
-): Promise<void> {
-  let ids = accountIds;
-
-  if (!ids) {
-    // Lazy import to avoid circular dependency and keep the module
-    // usable in worker context where prisma may not be initialised yet.
-    const { prisma } = await import("@/lib/prisma");
-    const targets = await prisma.postTarget.findMany({
-      where: { scheduledPostId: postId },
-      select: { connectedAccountId: true },
-    });
-    ids = targets.map((t) => t.connectedAccountId);
-  }
-
-  for (const accountId of ids) {
-    for (const suffix of ["pre", "post"] as const) {
-      const jobId = `warmup-${suffix}-${postId}-${accountId}`;
-      try {
-        const job = await warmupQueue.getJob(jobId);
-        if (job) await job.remove();
-      } catch {
-        // Job not found or already completed — not an error condition.
-      }
-    }
-  }
-}
 
 // ─── Post warm-up reminder queue ────────────────────────────────────────────
 // A delayed job fired ~5 minutes before a scheduled post goes live. The worker
@@ -237,52 +188,20 @@ export async function enqueuePostReminder(
 }
 
 
-// ─── VA warmup reminder queue (ULTRA managed tier) ────────────────────────
-// Delayed jobs notify the assigned VA to warm a creator's accounts before/after
-// each scheduled post. DISTINCT from the creator-facing post-reminder queue.
-
-export const vaWarmupReminderQueue = new Queue("va-warmup-reminder", {
-  connection: getRedisConnection(),
-  defaultJobOptions: {
-    attempts: 2,
-    backoff: { type: "fixed", delay: 30_000 },
-    removeOnComplete: { count: 500 },
-    removeOnFail: { count: 500 },
-  },
-});
-
-export type VaWarmupReminderKind = "pre" | "post";
-
-export interface VaWarmupReminderJobData {
-  scheduledPostId: string;
-  kind: VaWarmupReminderKind;
-}
-
 /**
- * Deterministic jobId — one pre + one post reminder per post.
+ * TOMBSTONE (2026-08-08) — THE VA WARMUP REMINDER QUEUE LIVED HERE.
  *
- * SEPARATOR IS `-`, NOT `:`, AND THAT IS LOAD-BEARING. BullMQ 5.58.7 added
- * custom-jobId validation (`classes/job.js`): an id may contain ZERO colons,
- * or EXACTLY TWO (a carve-out for legacy repeatable ids). Anything else
- * throws `Custom Id cannot contain :`. This helper used to return
- * `ultra-va-warmup-<kind>:<postId>` — one colon — so every enqueue in
- * lib/va/warmup-reminder.ts threw from the moment the 5.34 → 5.81 bump
- * landed, and VA warmup reminders silently stopped scheduling. The unit
- * suite mocks bullmq wholesale, so nothing caught it; a real-Redis test did
- * (integration/bullmq-jobid-validation.redis.test.ts).
+ * `vaWarmupReminderQueue` (BullMQ "va-warmup-reminder"), `VaWarmupReminderKind`,
+ * `VaWarmupReminderJobData` and `vaWarmupReminderJobId` drove the delayed
+ * pre/post nudges telling an assigned VA to warm a creator's accounts around
+ * each managed post. Deleted with the in-app warmup product on 2026-08-08.
  *
- * `cancelVaWarmupReminders` looks jobs up through this SAME helper, so both
- * sides move together. No migration was needed: the enqueue had been
- * throwing, so no jobs exist under the old id.
- *
- * Do not reintroduce a colon here.
+ * The colon-free jobId rule that block documented is NOT warmup-specific and
+ * still applies to every custom BullMQ jobId in this file: BullMQ >= 5.58.7
+ * rejects an id containing exactly one colon ("Custom Id cannot contain :").
+ * Keep new deterministic ids `-`-separated.
  */
-export function vaWarmupReminderJobId(
-  postId: string,
-  kind: VaWarmupReminderKind,
-): string {
-  return `ultra-va-warmup-${kind}-${postId}`;
-}
+
 // ─── Stripe Connect payout queue ────────────────────────────────────────────
 
 export type StripeConnectPayoutJobData =

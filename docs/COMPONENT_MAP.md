@@ -61,7 +61,7 @@ Sides covered: **Creator, Brand, Editor, VA, Community, Admin, Auth/Onboarding, 
 | `/portfolio-maker/status` | StatusView `components/portfolio/StatusView.tsx` `[creator-only]` (composes LiveLogStream) |
 | `/portfolio-maker/check-email` | **NO design-system components** — hand-rolled. See §3E. |
 | `/inspiration` | InspirationCreatorsPage `components/inspiration/InspirationCreatorsPage.tsx` `[creator-only]` (composes AskPanel/CitationCard/PopularCreatorCard/…/EmptyState/CampaignInspirationPanel). CampaignInspirationPanel wraps `components/campaigns/InspirationSection` `[DUP-SUSPECT]`; TrendingNowSection renders AddToPlannerSlideout (2nd add-to-planner path) |
-| `/engagement` | **[DEAD]** — client redirect to /dashboard (warmup-bot feature removed 2026-07-12) |
+| `/engagement` | **[DEAD]** — client redirect to /dashboard (warmup-bot removed 2026-07-12; the rest of the in-app warmup product removed 2026-08-08 — the stub is kept only so stale bookmarks don't 404) |
 | `/tools` | CreatorToolsHub `components/creator/CreatorToolsHub.tsx` `[creator-only]`; Spinner `[shared]` |
 | `/(dashboard)/referrals` | GlassCard/Button/Badge/Spinner `[shared]`; ConnectPayoutsCard `[shared]` |
 | `/preview` | GlassCard `[shared]` — internal design-preview index (133L); `/preview/*` children unexplored |
@@ -106,14 +106,14 @@ Sides covered: **Creator, Brand, Editor, VA, Community, Admin, Auth/Onboarding, 
 
 | Route (file) | Renders (path — classification) |
 |---|---|
-| `/va` | redirect → /va/today |
-| `/va/dashboard` | VaDashboardView `components/workspace/dashboard/VaDashboardView.tsx` `[va-only]` — same shared six as EditorDashboardView + VaShiftCard `components/workspace/dashboard/VaShiftCard.tsx` `[va-only]` (only real difference). §3F. |
+| `/va` | redirect → /va/approvals |
+| `/va/dashboard` | VaDashboardView `components/workspace/dashboard/VaDashboardView.tsx` `[va-only]` — VaShiftCard `components/workspace/dashboard/VaShiftCard.tsx` `[va-only]` + AssignedPersonGrid `[shared]`. **2026-08-08: the six workspace primitives (tiles/trend/breakdown/queue-bars/activity) were WARMUP metrics and went with the in-app warmup product** — this view is now the VA's shift + their creators. §3F. |
 | `/va/approvals` | VaApprovalQueue `[va-only]` → VaBrandApprovalCard `components/va/VaBrandApprovalCard.tsx` `[va-only][DUP-SUSPECT]` ("Forked from" ApprovalCard — §3A #2) |
-| `/va/overall` | PlannerViewerBoard `[shared:editor,va]`; WorkspaceCompactOverview `[shared:editor,va]` |
-| `/va/today` (VA home) | VaRunsheetHero/VaRunsheetList/VaRunsheetAgenda/VaCalendarSubscribeCard `components/va/*` `[va-only]` (VaRunsheetList → RunsheetTaskRow `[va-only]`) |
-| `/va/warmup` | GlassCard/Spinner `[shared]`; (grep-truncated — likely WarmupTaskRow) |
+| ~~`/va/overall`~~ | **DELETED 2026-08-08** — its four tiles were warmup counts. |
+| ~~`/va/today`~~ (was the VA home) | **DELETED 2026-08-08** — the per-post warmup runsheet. VaRunsheetHero/VaRunsheetList/VaRunsheetAgenda/RunsheetTaskRow/VaCalendarSubscribeCard went with it. `/va/approvals` is the VA home now. |
+| ~~`/va/warmup`~~ | **DELETED 2026-08-08** — the daily human warmup queue (WarmupTaskRow). |
 | `/va/[creatorId]` | PlannerViewerBoard `[shared:editor,va]`; WorkspacePersonStatsBand `[shared:editor,va]`; GlassCard/Spinner `[shared]` |
-| `/va/[creatorId]/warmup` | WarmupTaskRow `components/va/WarmupTaskRow.tsx` `[va-only]`; GlassCard/Spinner `[shared]` |
+| ~~`/va/[creatorId]/warmup`~~ | **DELETED 2026-08-08** — per-student warmup tasks. |
 
 ### 2.5 Community
 
@@ -131,7 +131,7 @@ Sides covered: **Creator, Brand, Editor, VA, Community, Admin, Auth/Onboarding, 
 | `/community/leaderboard` | CreatorLeaderboard `components/leaderboard/CreatorLeaderboard.tsx` `[shared]` (brand/dashboard, campaigns/[id], community/dashboard); CommunityLeaderboard `app/community/CommunityLeaderboard.tsx` `[community-only]` (wraps RankedCreatorRows `[shared]`) |
 | `/community/roadmap` | self-contained 556L inline builder — **IS the shared unit** (brand re-exports it) |
 | `/community/course` | self-contained inline course builder — **IS the shared unit** (brand re-exports it) |
-| `/community/warmup-qa` | GlassCard/Button/Spinner `[shared]` only — community-only VA product |
+| ~~`/community/warmup-qa`~~ | **DELETED 2026-08-08** — the leader's warmup add-on / bot-toggle QA surface. |
 | `/community/login` (public) | AuthShell/AuthCard `[shared]` (all 5 auth entries); Button/Input `[shared]`. **2FA logic inline — §3A #4.** |
 | `/community/view/[creatorId]` | GlassCard/Spinner `[shared]`; ViewAsCreatorClient (route-local) |
 | `/community-view/[communityId]` (creator-facing, LIVE — linked from `app/campaigns/page.tsx:178`) | CommunityMemberTabs `components/community/CommunityMemberTabs.tsx` (→ MemberCourseView/MemberRoadmapView/MemberTodoView/MemberWeeklyGoalsView); BrandThemeStyle `[shared]`; MemberLeaderboardClient + charts reuse `@/app/community/dashboard/charts/*` `[shared]`. MemberWeeklyGoalsView → MyWeeklyGoalsCard (also CreatorWorkspaceHub — see §3C) |
@@ -298,7 +298,7 @@ Each: **verify no feature-flag / dynamic-string (`import()`, string-built path) 
 |---|---|
 | **roadmap/course re-export** — `app/brand/{roadmap,course}/page.tsx` are 11-line `export { default } from "@/app/community/…/page"` | Cleanest sharing pattern in the codebase — one owner, zero dup. |
 | **`components/leaderboard/*`** — CreatorLeaderboard/RankedCreatorRows/WindowedCreatorLeaderboard/shared.tsx/format.ts | Well-factored shared layer, 6 consumers, zero dup. |
-| **`components/workspace/dashboard/*` primitives** — AssignedPersonGrid/AssignedPersonCard `[shared:brand,editor,va]`; EditorDashboardView ≈ VaDashboardView (identical 6 primitives, differ only by VaShiftCard) | The convergence target for brand/dashboard (§3A #9). |
+| **`components/workspace/dashboard/*` primitives** — AssignedPersonGrid/AssignedPersonCard `[shared:brand,editor,va]`; EditorDashboardView still uses all 6 (VaDashboardView no longer does — see §2.4, 2026-08-08) | The convergence target for brand/dashboard (§3A #9). |
 | **editor/VA parameterized overview/detail views** — LeaderEditorOverviewView/DetailView, LeaderVaOverviewView/DetailView; PlannerViewerBoard + WorkspacePersonStatsBand | 4 route pairs perfectly deduped via one shared view each. |
 | **`components/campaigns/PayStructureForm.tsx`** — reused via CampaignPayEditor (/finances) + StepPay (/onboarding) | The pattern the inspiration/planner dups (§3A #14/#15) should follow. |
 | **`components/posts/ReadOnlyPostDetail.tsx`** — shared by EditorDashboardView + LeaderEditorDetailView (brand+editor) | Presentational post rendering, a possible base for the approval-card dedup (§3A #2). |

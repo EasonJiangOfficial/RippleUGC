@@ -135,12 +135,10 @@ async function postHandler() {
     }
   });
 
-  // Auto warmup is a Pro-only feature — disable it on every connected
-  // account, mirroring the Stripe-driven downgrade path in lib/plan.ts.
-  await prisma.connectedAccount.updateMany({
-    where: { userId: userId! },
-    data: { autoWarmup: false },
-  });
+  // TOMBSTONE (2026-08-08): a `connectedAccount.updateMany({ autoWarmup: false })`
+  // ran here, mirroring the Stripe-driven downgrade path in lib/plan.ts — auto
+  // warmup was a Pro-only feature and a downgrade to FREE had to disable it on
+  // every account. The column went with the in-app warmup product.
 
   return NextResponse.json({ ok: true, plan: "FREE" });
 }

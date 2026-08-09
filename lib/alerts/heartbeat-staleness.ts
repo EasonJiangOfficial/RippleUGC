@@ -49,15 +49,13 @@ export interface StaleHeartbeatReport {
 async function disabledServiceNames(): Promise<Set<string>> {
   const disabled = new Set<string>();
 
-  // Warmup + engagement bot run only behind the global warmup flag. Read it in
-  // its own try so a throwing flag module can't abort the whole staleness
-  // check — fail open (Codex review).
-  try {
-    const { WARMUP_FEATURE_ENABLED } = await import("@/lib/feature-flags");
-    if (!WARMUP_FEATURE_ENABLED) disabled.add("engagement-bot");
-  } catch {
-    // Unreadable flag → fail open (still alert on a genuinely-stale heartbeat).
-  }
+  // The engagement/warmup bot is PERMANENTLY off: the in-app warmup product was
+  // deleted 2026-08-08 (see lib/posts/warmup-gate.ts) and nothing writes this
+  // heartbeat any more. It used to be suppressed conditionally, behind
+  // `WARMUP_FEATURE_ENABLED` — that flag is gone, so the suppression is now
+  // unconditional. The `engagement-bot` ServiceName stays in STALE_THRESHOLDS
+  // because historical WorkerHeartbeat rows still carry it.
+  disabled.add("engagement-bot");
 
   // Daily auto view-sync is gated on a site setting; when off, the
   // auto-refresh-views cron returns before ever writing a heartbeat.

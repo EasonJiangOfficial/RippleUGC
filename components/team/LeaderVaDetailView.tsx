@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { CalendarClock, ChevronLeft, Flame, Link2, Percent, Users } from "lucide-react";
+import { CalendarClock, ChevronLeft, Link2, Users } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -10,14 +10,20 @@ import { WorkspacePeriodTabs } from "@/components/workspace/dashboard/WorkspaceP
 import { WorkspaceOverviewTiles } from "@/components/workspace/dashboard/WorkspaceOverviewTiles";
 import type { WorkspacePeriod } from "@/lib/workspace/period";
 
+/**
+ * TOMBSTONE (2026-08-08): the head carried `warmupCompleted` /
+ * `warmupTodayDone` / `warmupTodayTotal` (rendered as "Warmups done", "Today
+ * x/y" and a completion-rate tile) and each creator row carried
+ * `warmupTodayDone` / `warmupTodayTotal` (a "Today: x/y" line). All of them
+ * were `WarmupTask` counts and went with the in-app warmup product;
+ * `getOrgVaDetail` no longer returns them, so leaving the JSX would have
+ * rendered `undefined` / `NaN%`. See lib/posts/warmup-gate.ts.
+ */
 interface VaHead {
   userId: string;
   name: string | null;
   email: string;
   image: string | null;
-  warmupCompleted: number;
-  warmupTodayDone: number;
-  warmupTodayTotal: number;
   assignedCreators: number;
 }
 
@@ -26,15 +32,8 @@ interface VaCreator {
   name: string | null;
   email: string;
   image: string | null;
-  warmupTodayDone: number;
-  warmupTodayTotal: number;
   connectedAccounts: number;
   upcomingPosts: number;
-}
-
-function formatRate(done: number, total: number): string {
-  if (total <= 0) return "—";
-  return `${Math.round((done / total) * 100)}%`;
 }
 
 export interface LeaderVaDetailViewProps {
@@ -81,25 +80,6 @@ export function LeaderVaDetailView({
   const tiles = useMemo(() => {
     if (!va) return [];
     return [
-      {
-        label: "Warmups done",
-        value: va.warmupCompleted,
-        icon: Flame,
-        colorClass: "text-[var(--color-warning)]",
-      },
-      {
-        label: "Today",
-        value:
-          va.warmupTodayTotal > 0
-            ? `${va.warmupTodayDone}/${va.warmupTodayTotal}`
-            : "—",
-        icon: Flame,
-      },
-      {
-        label: "Completion rate",
-        value: formatRate(va.warmupTodayDone, va.warmupTodayTotal),
-        icon: Percent,
-      },
       { label: "Assigned creators", value: va.assignedCreators, icon: Users },
     ];
   }, [va]);
@@ -143,7 +123,7 @@ export function LeaderVaDetailView({
         />
       </div>
 
-      <WorkspaceOverviewTiles tiles={tiles} loading={loading} columns={4} />
+      <WorkspaceOverviewTiles tiles={tiles} loading={loading} columns={2} />
 
       <div className="space-y-4">
         <h2 className="text-heading-2 text-themed">Assigned creators</h2>
@@ -174,13 +154,6 @@ export function LeaderVaDetailView({
                   </div>
                 </div>
                 <ul className="space-y-1.5 font-mono text-mono-data nums text-themed-muted">
-                  <li className="flex items-center gap-2">
-                    <Flame className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    Today:{" "}
-                    {creator.warmupTodayTotal > 0
-                      ? `${creator.warmupTodayDone}/${creator.warmupTodayTotal}`
-                      : "—"}
-                  </li>
                   <li className="flex items-center gap-2">
                     <Link2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                     {creator.connectedAccounts} connected accounts

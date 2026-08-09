@@ -45,10 +45,10 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
-const selfPerfMock = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/va/analytics", () => ({
-  getVaSelfPerformance: (...a: unknown[]) => selfPerfMock(...a),
-}));
+// TOMBSTONE (2026-08-08): `lib/va/analytics.ts` (`getVaSelfPerformance`) was
+// mocked here — it counted `WarmupTask` rows to fill each overview row's
+// warmupCompleted / warmupTodayDone / warmupTodayTotal. Deleted with the in-app
+// warmup product; `assignedCreators` is now derived in leader-overview itself.
 
 const creatorStatsMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/va/creator-stats", () => ({
@@ -123,15 +123,7 @@ beforeEach(() => {
     })),
   );
   userFindUnique.mockResolvedValue({ name: "Vera VA", email: "vera@va.com", image: null });
-  selfPerfMock.mockResolvedValue({
-    warmupCompleted: 0,
-    warmupTodayTotal: 0,
-    warmupTodayDone: 0,
-    assignedCreators: 0,
-  });
   creatorStatsMock.mockResolvedValue({
-    warmupTodayDone: 0,
-    warmupTodayTotal: 0,
     connectedAccounts: 0,
     upcomingPosts: 0,
   });
@@ -168,7 +160,7 @@ describe("getOrgVaDetail — cross-org creator leak (the fix)", () => {
       const ids = (call[0] as { where: { id: { in: string[] } } }).where.id.in;
       expect(ids).not.toContain("c2-foreign");
     }
-    expect(creatorStatsMock).not.toHaveBeenCalledWith(VA, "c2-foreign");
+    expect(creatorStatsMock).not.toHaveBeenCalledWith("c2-foreign");
   });
 
   it("the vulnerable vaAssignment.findMany carries the org-membership double-scope", async () => {
@@ -196,8 +188,6 @@ describe("getOrgVaDetail — cross-org creator leak (the fix)", () => {
       { creatorId: "c2-foreign", brandId: ORG_B },
     ];
     creatorStatsMock.mockResolvedValue({
-      warmupTodayDone: 1,
-      warmupTodayTotal: 2,
       connectedAccounts: 3,
       upcomingPosts: 4,
     });
@@ -211,7 +201,7 @@ describe("getOrgVaDetail — cross-org creator leak (the fix)", () => {
     });
     // The foreign creator is still excluded even when a local one exists.
     expect(result!.creators.map((c) => c.id)).not.toContain("c2-foreign");
-    expect(creatorStatsMock).toHaveBeenCalledWith(VA, "c1-local");
-    expect(creatorStatsMock).not.toHaveBeenCalledWith(VA, "c2-foreign");
+    expect(creatorStatsMock).toHaveBeenCalledWith("c1-local");
+    expect(creatorStatsMock).not.toHaveBeenCalledWith("c2-foreign");
   });
 });

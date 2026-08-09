@@ -62,7 +62,6 @@ import {
   PLAN_LIMITS,
   canCreateCampaign,
   canCreatePost,
-  canCreateWarmupSession,
   effectivePlan,
   isMaxTierPlan,
   isProTierPlan,
@@ -157,13 +156,13 @@ describe("LITE IS limited by the OLD plan-quota path (spec Q8)", () => {
     expect((await canCreateCampaign("lite-user")).allowed).toBe(false);
   });
 
-  it("refuses auto-warmup for LITE (warmupsPerDay 0 — provisional, see report)", async () => {
-    prismaMock.user.findUnique.mockResolvedValue(settled("LITE"));
-    const result = await canCreateWarmupSession("lite-user");
-    expect(result.allowed).toBe(false);
-    // Fail-closed: the 0 cap short-circuits BEFORE any counting query runs.
-    expect(prismaMock.engagementSession.count).not.toHaveBeenCalled();
-  });
+  /*
+   * TOMBSTONE (2026-08-08): "refuses auto-warmup for LITE (warmupsPerDay 0 —
+   * provisional, see report)" lived here. `canCreateWarmupSession` went with the
+   * in-app warmup product. `PLAN_LIMITS.*.warmupsPerDay` still EXISTS in
+   * lib/plan-features.ts with zero consumers — a concurrent lane owns that file,
+   * so dropping the field is a follow-up.
+   */
 });
 
 describe("LITE's limits are an INDEPENDENT row, not an alias of FREE", () => {

@@ -1,9 +1,17 @@
 "use client";
 
+/**
+ * /va/[creatorId] — one assigned student's planner + a small stats band.
+ *
+ * TOMBSTONE (2026-08-08): the head loaded `GET /api/va/creators/[id]/warmup`
+ * (that student's daily `WarmupTask` rows) to render a "Today's warmups x/y"
+ * tile, and the header carried a "Warmup tasks" link to `/va/[id]/warmup`.
+ * Both went with the in-app warmup product; the creator head now comes from the
+ * money-free `/api/va/creators/[id]/stats` read the band already made.
+ */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import { useParams } from "next/navigation";
-import { CalendarClock, Flame, Link2 } from "lucide-react";
+import { CalendarClock, Link2 } from "lucide-react";
 import { PlannerViewerBoard } from "@/components/posts/PlannerViewerBoard";
 import { Avatar } from "@/components/ui/Avatar";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -21,27 +29,18 @@ export default function VaStudentPlannerPage() {
   const params = useParams<{ creatorId: string }>();
   const creatorId = params?.creatorId;
   const [creator, setCreator] = useState<CreatorHead | null>(null);
-  const [taskStats, setTaskStats] = useState({ total: 0, done: 0 });
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!creatorId) return;
     try {
-      const res = await fetch(`/api/va/creators/${creatorId}/warmup`);
+      const res = await fetch(`/api/va/creators/${creatorId}/stats`);
       if (res.status === 404) {
         throw new Error("This student isn't assigned to you.");
       }
       if (!res.ok) throw new Error(`Failed to load (${res.status})`);
-      const json = (await res.json()) as {
-        creator: CreatorHead;
-        tasks?: { status: string }[];
-      };
+      const json = (await res.json()) as { creator: CreatorHead };
       setCreator(json.creator);
-      const tasks = json.tasks ?? [];
-      const done = tasks.filter((t) =>
-        ["DONE", "QA_PASSED"].includes(t.status),
-      ).length;
-      setTaskStats({ total: tasks.length, done });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong");
     }
@@ -60,39 +59,19 @@ export default function VaStudentPlannerPage() {
   );
 
   const fallbackTiles = useMemo<WorkspaceOverviewTile[]>(
-    () => [
-      {
-        label: "Today's warmups",
-        value:
-          taskStats.total > 0
-            ? `${taskStats.done}/${taskStats.total}`
-            : "—",
-        icon: Flame,
-        colorClass: "text-[var(--color-warning)]",
-      },
-    ],
-    [taskStats],
+    () => [{ label: "Upcoming posts", value: "—", icon: CalendarClock }],
+    [],
   );
 
   const buildTiles = useMemo(
     () => (data: unknown) => {
       const stats = (data as {
         stats?: {
-          warmupTodayDone: number;
-          warmupTodayTotal: number;
           connectedAccounts: number;
           upcomingPosts: number;
         };
       }).stats;
-      const total = stats?.warmupTodayTotal ?? taskStats.total;
-      const done = stats?.warmupTodayDone ?? taskStats.done;
       return [
-        {
-          label: "Today's warmups",
-          value: total > 0 ? `${done}/${total}` : "—",
-          icon: Flame,
-          colorClass: "text-[var(--color-warning)]",
-        },
         {
           label: "Connected accounts",
           value: stats?.connectedAccounts ?? 0,
@@ -105,7 +84,7 @@ export default function VaStudentPlannerPage() {
         },
       ];
     },
-    [taskStats],
+    [],
   );
 
   if (error) {
@@ -139,15 +118,6 @@ export default function VaStudentPlannerPage() {
           <span className="block truncate font-mono text-mono-data text-themed-dim">
             {creator.email}
           </span>
-        }
-        actions={
-          <Link
-            href={`/va/${creatorId}/warmup`}
-            className="glass-button inline-flex h-9 items-center gap-1.5 px-4 text-body-sm font-medium text-themed"
-          >
-            <Flame className="h-4 w-4 text-[var(--color-warning)]" />
-            Warmup tasks
-          </Link>
         }
       />
 

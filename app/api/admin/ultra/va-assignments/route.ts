@@ -32,7 +32,6 @@ import {
   checkVaCapacity,
   capacityRejectionMessage,
 } from "@/lib/ultra/va-capacity";
-import { transferOrCancelVaWarmup } from "@/lib/va/warmup-transfer";
 import { isPlatformOrgId } from "@/lib/platform-org";
 import { demoteUltraDriveFolders } from "@/lib/drive/demote-ultra-folders";
 import {
@@ -262,9 +261,9 @@ export async function POST(req: NextRequest) {
         }
         // (S7) REASSIGN when a DIFFERENT VA currently holds the creator: the
         // capacity/profile guards below apply to the NEW VA, then we move the
-        // assignment AND transfer the warmup work in ONE tx (see the update +
-        // transferOrCancelVaWarmup below). The creator is still on the old VA at
-        // this point, so the target VA's count/roster correctly EXCLUDES them.
+        // assignment in ONE tx (see the update below). The creator is still on
+        // the old VA at this point, so the target VA's count/roster correctly
+        // EXCLUDES them.
         const isReassign = Boolean(existingForCreator);
 
         // Load the VA's profile — including their CONFIGURABLE creator cap
@@ -338,17 +337,18 @@ export async function POST(req: NextRequest) {
         }
 
         if (isReassign) {
-          // Move the (unique) assignment to the new VA and transfer the creator's
-          // actionable warmup work so it doesn't stay stranded under the old VA
-          // (per-post VaWarmupTask.vaUserId is denormalized; the daily
-          // [connectedAccountId, day] unique would block re-mint for the new VA).
+          // Move the (unique) assignment to the new VA.
+          //
+          // TOMBSTONE (2026-08-08): a `transferOrCancelVaWarmup` call used to
+          // follow this update, moving the creator's actionable per-post
+          // `VaWarmupTask` rows (whose `vaUserId` was denormalized at mint) and
+          // clearing the daily `WarmupTask` rows whose
+          // `@@unique([connectedAccountId, day])` would otherwise block a re-mint
+          // for the new VA. The in-app warmup product was deleted, so a reassign
+          // now strands nothing.
           await tx.vaAssignment.update({
             where: { creatorUserId },
             data: { vaUserId },
-          });
-          await transferOrCancelVaWarmup(tx, {
-            creatorUserId,
-            toVaUserId: vaUserId,
           });
         } else {
           await tx.vaAssignment.create({ data: { vaUserId, creatorUserId } });
@@ -412,11 +412,9 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ error: "Assignment not found" }, { status: 404 });
   }
 
-  // (S7 UNASSIGN) Delete the assignment AND cancel the creator's stranded warmup
-  // work in ONE tx: without this the per-post VaWarmupTask rows keep vaUserId=A
-  // (now invisible — A is no longer assigned) and the daily WarmupTask rows sit
-  // unclaimed under a VA who no longer manages the creator. Terminal
-  // (DONE/MISSED/window-past) rows are preserved for accounting.
+  // (S7 UNASSIGN) Delete the assignment. (TOMBSTONE 2026-08-08: this used to
+  // also cancel the creator's stranded per-post `VaWarmupTask` / daily
+  // `WarmupTask` rows in the SAME tx — the in-app warmup product is gone.)
   //
   // (Q17) AND backfill the creator's legacy drive-watch folders in the SAME tx.
   // This used to hang off the ULTRA plan write (app/api/admin/route.ts's
@@ -429,7 +427,6 @@ export async function DELETE(req: NextRequest) {
   // off-roster with unremediated folders.
   await prisma.$transaction(async (tx) => {
     await tx.vaAssignment.delete({ where: { id: assignment.id } });
-    await transferOrCancelVaWarmup(tx, { creatorUserId });
     await demoteUltraDriveFolders(tx, creatorUserId);
   });
   return NextResponse.json({ ok: true });
