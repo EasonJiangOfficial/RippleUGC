@@ -285,6 +285,51 @@ model User {
   /// lock-order step 1 (FOR SHARE) in lib/community/opportunities/lock-order.ts.
   opportunitiesEnabled Boolean @default(true)
 
+  /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) MASTER feature toggle for
+  /// the combined To-Dos + Weekly Goals system (owner, 2026-08-09: *"it should
+  /// be an option in settings to hide it for students on their auto poster not
+  /// get rid of it from coaching side ... or brand side ... you can remove it
+  /// from community and brand side too but by default it should be on, you
+  /// should be able to disable it for everyone in settings"*).
+  ///
+  /// ONE flag for BOTH features, deliberately — the owner named them together
+  /// every time, the temporary 2026-08-08 hide this REPLACES covered both with
+  /// a single constant, and `showMemberDashboardTodos` above is already the
+  /// same combined pair per the 2026-07-17 directive ("To-dos and Weekly goals
+  /// are never split from each other").
+  ///
+  /// UNLIKE `showMemberDashboardTodos` (a MEMBER-DASHBOARD visibility
+  /// preference that takes nothing out of effect) and unlike
+  /// `hiddenMemberBlocks` (MEMBER-facing only), this is the MASTER shape of
+  /// roadmapEnabled/alertsEnabled/opportunitiesEnabled and it covers BOTH
+  /// lenses, because the owner asked for it off "for everyone":
+  ///   LEADER  the To-dos + Weekly goals tabs leave the creator-detail
+  ///           member-ops card on the community AND brand sides, and every
+  ///           leader `/api/{brand,community}/creators/[id]/{todos,weekly-goals}`
+  ///           route 404s `todos_and_weekly_goals_disabled`.
+  ///   MEMBER  the To-Dos + Weekly Goals tabs leave /community-view and the
+  ///           sidebar's per-program deep links, and the org's assigned rows
+  ///           are dropped from the member summary payloads entirely (the
+  ///           bytes are gone, not CSS-hidden) — so a `?tab=todos` deep link
+  ///           resets to Members and a direct API call returns nothing.
+  ///   SENDING the daily to-do + weekly-goal reminder sweeps skip the org, and
+  ///           the manager Discord digest omits its to-dos/goals.
+  ///
+  /// A creator's OWN personal to-dos/goals (`SelfTodo`, `WeeklyGoal` with
+  /// `brandId = null`) are NEVER gated by this: they are cross-org, they belong
+  /// to the creator and not to any org, and one org must not be able to delete
+  /// another org's members' private lists. Only ORG-ASSIGNED rows are affected.
+  ///
+  /// Nothing is ever deleted — CreatorTodo/WeeklyGoal rows are untouched, so
+  /// re-enabling instantly restores everything. Defaults ON: on deploy every
+  /// existing org gets these tabs BACK, which is exactly what the owner asked
+  /// for after the temporary 2026-08-08 hide.
+  ///
+  /// MIGRATION prisma/migrations/20260810120000_user_todos_weekly_goals_enabled
+  /// IS WRITTEN BUT NOT APPLIED — additive (ADD COLUMN ... DEFAULT true), but
+  /// still a schema change on a LIVE database, to be run deliberately.
+  todosAndWeeklyGoalsEnabled Boolean @default(true)
+
   /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) VISIBILITY-ONLY preference
   /// (leader-UX item 3): stable nav-item keys (see
   /// lib/org/hideable-nav-items.ts) the org has opted to hide from its own +

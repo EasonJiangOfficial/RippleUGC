@@ -42,6 +42,13 @@ function stubPrograms(
      * unchanged.
      */
     courseEnabled?: boolean;
+    /**
+     * Org-wide To-Dos + Weekly Goals MASTER toggle (owner, 2026-08-09).
+     * Optional so every pre-existing fixture keeps meaning "enabled" — the
+     * component treats an absent value as ON (fail open, and ON is the
+     * requested default).
+     */
+    todosAndWeeklyGoalsEnabled?: boolean;
   }>,
 ) {
   const rows = programs.map((p) => ({ relation: "MEMBER", ...p }));
@@ -156,14 +163,42 @@ describe("CreatorProgramNav · community programs", () => {
     expect(
       screen.getByRole("link", { name: /opportunities/i }).getAttribute("href"),
     ).toBe("/community-view/community-1?tab=opportunities");
-    // To-Dos + Weekly Goals are withheld by the TEMPORARY owner hide
-    // (2026-08-08, lib/community/hidden-tabs.ts) — the same one switch the
-    // member tab bar reads, so the sidebar must not deep-link at tabs that no
-    // longer exist. These two assertions were INVERTED, not deleted; see
-    // components/community/__tests__/temporarily-hidden-tabs.test.tsx for the
-    // switch-off direction.
+    // To-Dos + Weekly Goals are ON BY DEFAULT (owner, 2026-08-09) — this
+    // fixture omits `todosAndWeeklyGoalsEnabled` entirely, which is the
+    // fail-open path an older/cached /api/creator/programs payload takes, so
+    // both deep links must be present. INVERTED, not deleted: these two lines
+    // previously pinned the temporary 2026-08-08 hide. The OFF direction is
+    // just below, and all four surfaces are covered in
+    // components/community/__tests__/todos-weekly-goals-setting.test.tsx.
+    expect(screen.getByRole("link", { name: /to-dos/i }).getAttribute("href")).toBe(
+      "/community-view/community-1?tab=todos",
+    );
+    expect(
+      screen.getByRole("link", { name: /weekly goals/i }).getAttribute("href"),
+    ).toBe("/community-view/community-1?tab=weekly-goals");
+  });
+
+  it("omits BOTH the To-Dos and Weekly Goals tabs when the org's todosAndWeeklyGoalsEnabled master toggle is off", async () => {
+    stubPrograms([
+      {
+        id: "community-1",
+        name: "Creator Catalyst",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+        todosAndWeeklyGoalsEnabled: false,
+      },
+    ]);
+    render(<CreatorProgramNav />);
+
+    await screen.findByText("Creator Catalyst");
+    await waitFor(() =>
+      expect(screen.getByRole("link", { name: /members/i })).toBeTruthy(),
+    );
     expect(screen.queryByRole("link", { name: /to-dos/i })).toBeNull();
     expect(screen.queryByRole("link", { name: /weekly goals/i })).toBeNull();
+    // Scoped: the tabs this setting does not govern stay.
+    expect(screen.getByRole("link", { name: /roadmap/i })).toBeTruthy();
   });
 
   it("omits the Roadmap tab when the org's roadmapEnabled master toggle is off", async () => {
