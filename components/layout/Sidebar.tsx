@@ -141,6 +141,22 @@ const PLAN_LABEL = "font-mono text-micro uppercase text-[var(--link)]";
 const PLAN_LINK =
   "mt-2 flex items-center gap-1 text-body-sm font-medium text-[var(--link)] hover:underline";
 
+/**
+ * The plans that HAVE somewhere to upgrade to, and therefore get the sidebar
+ * upgrade entry. Ascending order matches `PLAN_TIERS` (lib/plan-tiers.ts).
+ *
+ * MAX and ADMIN are absent ON PURPOSE. MAX is the top billable tier and ADMIN
+ * is not a billing tier at all, so an "Upgrade" link on either is a permanent
+ * dead end — worse than no link, because it advertises something that does not
+ * exist. A NEW tier above MAX would have to be added here deliberately; that is
+ * the intended failure mode (no link) rather than a wrong link.
+ *
+ * `string[]` rather than `PlanTier[]` because `PlanData.plan` is the raw
+ * `/api/user/plan` payload, which is a string — including the ULTRA tombstone,
+ * which correctly matches nothing here.
+ */
+const UPGRADEABLE_PLANS: readonly string[] = ["FREE", "LITE", "PRO"];
+
 type CreatorNavItem = {
   name: string;
   href: string;
@@ -1123,22 +1139,44 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
       {/* Plan CTAs — hidden in the icon rail (no room for the promo cards). */}
       {!collapsed && (
       <>
-      {/* Upgrade to Pro — only for genuine FREE creators. Trial users are on
-          MAX (effectivePlan) and get the "Stay Max" trial block below; expired
-          users get the "Choose your plan" block. Showing "Upgrade to Pro" to a
-          MAX trial user would contradict the trial CTA. Suppressed while the
-          org-workspace (coach) nav is active — coaching is an org-side role
-          with no plan, so creator plan CTAs would only confuse. */}
-      {!isBrand && !coachOnlyNav && userPlan === "FREE" && !isTrialUser && !trialExpired && (
-        <div className="mx-4 mb-3">
+      {/* Upgrade — for any creator who HAS somewhere to upgrade TO, labelled
+          with the plan they are actually on (owner: "in their app they should
+          see on the sidebar an option to upgrade").
+
+          WHY IT IS NOT `userPlan === "FREE"` ANY MORE. The V2 launch migration
+          (prisma/migrations/20260814120000_v2_all_users_to_lite) moves every
+          non-paying account to LITE, so a FREE-only gate would render this for
+          almost nobody the day V2 ships.
+
+          VISIBILITY IS {@link UPGRADEABLE_PLANS} — FREE, LITE, PRO. MAX and
+          ADMIN are deliberately absent: a permanent dead "Upgrade" link on a
+          top-tier account is worse than no link. `planLoaded` is required
+          because `planData` defaults to FREE, and this now PRINTS the plan — an
+          unloaded render would state a plan the user is not on.
+
+          Trial/expired/expiring users keep their own, more specific blocks
+          below ("Stay Max", "Choose your plan", "Regain Pro"); showing a second
+          generic upgrade CTA alongside one of those would contradict it.
+          Suppressed while the org-workspace (coach) nav is active — coaching is
+          an org-side role with no plan, so creator plan CTAs would only confuse. */}
+      {!isBrand &&
+        !coachOnlyNav &&
+        planLoaded &&
+        !isTrialUser &&
+        !trialExpired &&
+        !isExpiring &&
+        UPGRADEABLE_PLANS.includes(userPlan) && (
+        <PlanNote>
+          <p className={cn(PLAN_LABEL, "mb-2")}>Current plan · {userPlan}</p>
           <Link
             href="/pricing"
-            className="glass-button-primary flex items-center justify-center gap-1.5 px-3 py-2 text-body-sm font-medium"
+            data-testid="sidebar-upgrade"
+            className={cn(PLAN_LINK, "mt-0")}
           >
-            <Sparkles className="h-3.5 w-3.5" />
-            Upgrade to Pro
+            <Sparkles className="h-3 w-3" />
+            Upgrade
           </Link>
-        </div>
+        </PlanNote>
       )}
 
       {/* Trial countdown — active trial (PRO plan but no Stripe subscription) */}
