@@ -104,13 +104,35 @@ export async function getCreatorTodoSummariesForMember(
   memberId: string,
   now: Date = new Date(),
 ): Promise<CommunityTodoSummary[]> {
-  // Only communities the member still belongs to.
+  // Only communities the member still belongs to AND that still have the
+  // To-Dos + Weekly Goals feature switched on (owner, 2026-08-09 — the org-wide
+  // MASTER toggle `User.todosAndWeeklyGoalsEnabled`).
+  //
+  // Filtered HERE, at the aggregation, rather than in the tab bar: this is what
+  // makes "disabled for everyone" real instead of a CSS hide. A disabled org's
+  // assigned to-dos are never queried and never serialized, so the member's
+  // /api/community/member/todos payload — read by the community To-Dos tab AND
+  // by the dashboard to-do cards — simply does not contain them, whatever
+  // deep-link or direct fetch produced the request.
+  //
+  // Per-ORG, deliberately: this member may belong to several orgs and only some
+  // of them switched the feature off. One org disabling it must never blank out
+  // another org's assigned to-dos, and it never touches the member's OWN
+  // personal SelfTodo list (that is not the org's to remove).
   const memberships = await prisma.brandMembership.findMany({
     where: { creatorId: memberId },
-    select: { brandId: true, brand: { select: { name: true, brandName: true } } },
+    select: {
+      brandId: true,
+      brand: {
+        select: { name: true, brandName: true, todosAndWeeklyGoalsEnabled: true },
+      },
+    },
   });
-  if (memberships.length === 0) return [];
-  const brandIds = memberships.map((m) => m.brandId);
+  const enabledMemberships = memberships.filter(
+    (m) => m.brand.todosAndWeeklyGoalsEnabled !== false,
+  );
+  if (enabledMemberships.length === 0) return [];
+  const brandIds = enabledMemberships.map((m) => m.brandId);
 
   const rows = await prisma.creatorTodo.findMany({
     where: { creatorId: memberId, brandId: { in: brandIds } },
@@ -119,7 +141,10 @@ export async function getCreatorTodoSummariesForMember(
   if (rows.length === 0) return [];
 
   const nameByBrand = new Map(
-    memberships.map((m) => [m.brandId, m.brand.brandName ?? m.brand.name ?? "your community"]),
+    enabledMemberships.map((m) => [
+      m.brandId,
+      m.brand.brandName ?? m.brand.name ?? "your community",
+    ]),
   );
   const byBrand = new Map<string, CreatorTodoView[]>();
   for (const r of rows) {
@@ -154,6 +179,18 @@ export async function getCreatorTodoSummariesForMember(
  * Creator toggles one of THEIR OWN to-dos done/undone. Ownership-guarded: the
  * `updateMany` only matches when `creatorId === memberId`, so a member can never
  * toggle someone else's. Returns false when no row matched (not found / not owned).
+ *
+ * ALSO gated on the assigning org's To-Dos + Weekly Goals MASTER toggle (owner,
+ * 2026-08-09). Every `CreatorTodo` is org-assigned (`brandId` is required on the
+ * model), so when that org switched the feature off this row is out of effect:
+ * the `brandId` filter below simply stops matching and the caller 404s, the same
+ * "not found" a switched-off feature returns everywhere else. Without this the
+ * ONE member write path on this surface would still work by direct POST after
+ * the tab was withdrawn — which is exactly the deep-link illusion the setting
+ * exists to prevent.
+ *
+ * Fail OPEN on an org row that cannot be read (the sub-select just yields no
+ * disabled ids), matching lib/org/todos-weekly-goals-guard.ts.
  */
 export async function setCreatorTodoCompletion(
   todoId: string,
@@ -162,7 +199,11 @@ export async function setCreatorTodoCompletion(
   now: Date = new Date(),
 ): Promise<boolean> {
   const res = await prisma.creatorTodo.updateMany({
-    where: { id: todoId, creatorId: memberId },
+    where: {
+      id: todoId,
+      creatorId: memberId,
+      brand: { todosAndWeeklyGoalsEnabled: { not: false } },
+    },
     data: { completedAt: completed ? now : null },
   });
   return res.count > 0;
