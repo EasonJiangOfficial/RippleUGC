@@ -8,17 +8,28 @@
  * token, which the web app has no reason to hold for this purpose. So it lives
  * here, is invoked by hand, and prints exactly what it is about to do.
  *
+ * ⚠️ IF THE COMMANDS DO NOT APPEAR IN DISCORD'S PICKER, THIS SCRIPT IS WHY.
+ * Implementing a handler does not make a command exist. Discord only offers a
+ * slash command to a user if it has been REGISTERED against the application.
+ * That has never happened automatically and never will — see
+ * lib/discord/commands/__tests__/no-runtime-registration.guard.test.ts.
+ *
  * ─── USAGE ──────────────────────────────────────────────────────────────────
- *   # instant, one server — do this first, every time
- *   DISCORD_APP_ID=... DISCORD_BOT_TOKEN=... DISCORD_GUILD_ID=... \
- *     npx tsx scripts/register-discord-commands.ts
+ *   # 1. See exactly what would be sent, and where. THIS IS THE DEFAULT.
+ *   npx dotenv -e .env.local -- npx tsx scripts/register-discord-commands.ts
  *
- *   # global (all servers the bot is in) — up to ~1 hour to propagate
- *   DISCORD_APP_ID=... DISCORD_BOT_TOKEN=... \
- *     npx tsx scripts/register-discord-commands.ts --global
+ *   # 2. Do it for real — instant, one server. `--execute` is required.
+ *   DISCORD_GUILD_ID=<your server id> npx dotenv -e .env.local -- \
+ *     npx tsx scripts/register-discord-commands.ts --execute
  *
- *   # show the payload and exit without calling Discord
- *   npx tsx scripts/register-discord-commands.ts --dry-run
+ *   # 3. Global (every server the bot is in), up to ~1 hour to propagate.
+ *   npx dotenv -e .env.local -- \
+ *     npx tsx scripts/register-discord-commands.ts --execute --global --yes
+ *
+ * DRY-RUN IS THE DEFAULT, and that is deliberate: this is a bulk overwrite of a
+ * third-party surface, so the flagless invocation — the one someone types from
+ * memory, or an agent runs while exploring — must not be able to mutate
+ * anything. Going live takes an explicit `--execute`.
  *
  * GUILD-SCOPED FIRST is not a preference, it is the safe order: guild commands
  * appear the instant the PUT returns, so a typo is visible in seconds instead
@@ -34,9 +45,9 @@
  * reads the same constants, so a command can never be registered under a name
  * the handler does not answer to.
  *
- * SAFETY: `--global` requires an explicit second confirmation flag (`--yes`) in
- * non-interactive use, refuses to run without both credentials, and prints the
- * exact URL it will call before calling it. There is no delete mode.
+ * SAFETY: dry-run by default, `--global` needs a second confirmation (`--yes`),
+ * every missing credential is named before anything is sent, and the exact URL
+ * is printed on both paths. There is no delete mode.
  */
 import {
   DISCORD_COMMAND_DEFINITIONS,
@@ -45,89 +56,177 @@ import {
 
 const DISCORD_API = "https://discord.com/api/v10";
 
-interface Args {
-  global: boolean;
-  dryRun: boolean;
-  yes: boolean;
+/**
+ * Only the variables this script reads. Passed in so the plan stays pure.
+ *
+ * The index signature is what lets `process.env` (a `ProcessEnv`, all of whose
+ * keys are optional) be passed directly — without it TypeScript's weak-type
+ * check rejects the call, since an all-optional target shares no *required*
+ * property with anything.
+ */
+export interface RegistrationEnv {
+  readonly DISCORD_APP_ID?: string;
+  readonly DISCORD_CLIENT_ID?: string;
+  readonly DISCORD_BOT_TOKEN?: string;
+  readonly DISCORD_GUILD_ID?: string;
+  readonly [key: string]: string | undefined;
 }
 
-function parseArgs(argv: readonly string[]): Args {
-  return {
-    global: argv.includes("--global"),
-    dryRun: argv.includes("--dry-run"),
-    yes: argv.includes("--yes"),
-  };
+/**
+ * What this invocation will do. Computed BEFORE any I/O so the decision is
+ * testable without a network, a token, or a process exit.
+ *
+ * `dry-run` still carries the URL — printing the payload without the
+ * destination hides half of what a reviewer needs to check. When a credential
+ * is missing the URL is rendered with a `<NAMED_PLACEHOLDER>` and the variable
+ * is listed in `missing`, so the shape is still inspectable with no secrets set.
+ */
+export type RegistrationPlan =
+  | {
+      readonly kind: "dry-run";
+      readonly url: string;
+      readonly scope: string;
+      readonly missing: readonly string[];
+    }
+  | {
+      readonly kind: "execute";
+      readonly url: string;
+      readonly scope: string;
+      readonly botToken: string;
+    }
+  | { readonly kind: "refuse"; readonly message: string };
+
+/**
+ * Decide what to do. Pure: argv + env in, plan out. No process.env, no exit.
+ *
+ * `--dry-run` beats `--execute` if both are passed — of the two readings of a
+ * contradictory command line, only one of them can send a bulk overwrite to a
+ * live application.
+ */
+export function planRegistration(
+  argv: readonly string[],
+  env: RegistrationEnv,
+): RegistrationPlan {
+  const global = argv.includes("--global");
+  const execute = argv.includes("--execute") && !argv.includes("--dry-run");
+
+  const appId = env.DISCORD_APP_ID || env.DISCORD_CLIENT_ID;
+  const botToken = env.DISCORD_BOT_TOKEN;
+  const guildId = env.DISCORD_GUILD_ID;
+
+  // Hoisted, NOT inlined into the template below. The permanent sentinel in
+  // lib/discord/commands/__tests__/no-runtime-registration.guard.test.ts finds
+  // the registration endpoint with a regex that stops at a quote character, and
+  // proves itself against THIS file — so a `?? "<placeholder>"` inside the URL
+  // template blinds the guard that exists to keep registration out of the app.
+  const appIdForUrl = appId ?? "<DISCORD_APP_ID>";
+  const guildIdForUrl = guildId ?? "<DISCORD_GUILD_ID>";
+
+  const scope = global
+    ? "GLOBAL (every server this bot is in; up to ~1 hour to appear)"
+    : `GUILD ${guildIdForUrl} (appears immediately)`;
+
+  const url = global
+    ? `${DISCORD_API}/applications/${appIdForUrl}/commands`
+    : `${DISCORD_API}/applications/${appIdForUrl}/guilds/${guildIdForUrl}/commands`;
+
+  // Named, and ALL of them at once — three runs to discover three missing
+  // variables is how a five-minute task becomes an abandoned one.
+  const missing: string[] = [];
+  if (!appId) missing.push("DISCORD_APP_ID (or DISCORD_CLIENT_ID)");
+  if (!botToken) missing.push("DISCORD_BOT_TOKEN");
+  if (!global && !guildId) missing.push("DISCORD_GUILD_ID");
+
+  if (!execute) return { kind: "dry-run", url, scope, missing };
+
+  if (missing.length > 0) {
+    return {
+      kind: "refuse",
+      message: `Not set: ${missing.join(", ")}. Nothing was sent to Discord.${
+        missing.includes("DISCORD_GUILD_ID")
+          ? "\nRegister to ONE guild first (instant, one server), or pass --global --yes to publish everywhere."
+          : ""
+      }`,
+    };
+  }
+  if (global && !argv.includes("--yes")) {
+    return {
+      kind: "refuse",
+      message:
+        "--global replaces the command set for EVERY server this bot is in and can take an hour to propagate.\nRe-run with --yes if that is what you want.",
+    };
+  }
+
+  // `missing` is empty here, so botToken is set — narrow it for the type.
+  return { kind: "execute", url, scope, botToken: botToken as string };
 }
 
-function usage(message: string): never {
-  console.error(`\n${message}\n`);
-  console.error("Usage:");
-  console.error(
-    "  DISCORD_APP_ID=... DISCORD_BOT_TOKEN=... DISCORD_GUILD_ID=... npx tsx scripts/register-discord-commands.ts",
-  );
-  console.error(
-    "  DISCORD_APP_ID=... DISCORD_BOT_TOKEN=... npx tsx scripts/register-discord-commands.ts --global --yes",
-  );
-  console.error("  npx tsx scripts/register-discord-commands.ts --dry-run");
-  process.exit(1);
-}
-
-function describe(defs: readonly DiscordCommandDefinition[]): string {
+/** Human-readable command list, the way it will look in Discord's picker. */
+export function describeCommands(
+  defs: readonly DiscordCommandDefinition[],
+): string {
   return defs
     .map(
       (d) =>
         `  /${d.name} ${d.options
-          .map((o) => `${o.name}:<${o.required ? "required" : "optional"}${o.autocomplete ? ", autocomplete" : ""}>`)
+          .map(
+            (o) =>
+              `${o.name}:<${o.required ? "required" : "optional"}${
+                o.autocomplete ? ", autocomplete" : ""
+              }>`,
+          )
           .join(" ")}\n      ${d.description}`,
     )
     .join("\n");
 }
 
 async function main(): Promise<void> {
-  const args = parseArgs(process.argv.slice(2));
+  const plan = planRegistration(process.argv.slice(2), process.env);
 
   console.log("\nCommands to register:\n");
-  console.log(describe(DISCORD_COMMAND_DEFINITIONS));
+  console.log(describeCommands(DISCORD_COMMAND_DEFINITIONS));
   console.log("");
 
-  if (args.dryRun) {
+  if (plan.kind === "refuse") {
+    console.error(`\n${plan.message}\n`);
+    console.error("Usage:");
+    console.error(
+      "  npx tsx scripts/register-discord-commands.ts                        # dry run (default)",
+    );
+    console.error(
+      "  DISCORD_GUILD_ID=... npx tsx scripts/register-discord-commands.ts --execute",
+    );
+    console.error(
+      "  npx tsx scripts/register-discord-commands.ts --execute --global --yes",
+    );
+    process.exit(1);
+  }
+
+  console.log(`PUT ${plan.url}`);
+  console.log(`Scope: ${plan.scope}\n`);
+
+  if (plan.kind === "dry-run") {
     console.log(JSON.stringify(DISCORD_COMMAND_DEFINITIONS, null, 2));
-    console.log("\n--dry-run: nothing was sent to Discord.\n");
+    console.log("\n--- DRY RUN (the default) — nothing was sent to Discord. ---");
+    if (plan.missing.length > 0) {
+      console.log(`Not set: ${plan.missing.join(", ")}`);
+      console.log(
+        "The URL above shows <PLACEHOLDERS> where those values would go.",
+      );
+    }
+    console.log(
+      "Add --execute to register for real. Guild-scoped commands appear in the picker",
+    );
+    console.log(
+      "immediately; --global can take up to ~1 hour to propagate to every server.\n",
+    );
     return;
   }
 
-  const appId = process.env.DISCORD_APP_ID || process.env.DISCORD_CLIENT_ID;
-  const botToken = process.env.DISCORD_BOT_TOKEN;
-  if (!appId) usage("DISCORD_APP_ID (or DISCORD_CLIENT_ID) is not set.");
-  if (!botToken) usage("DISCORD_BOT_TOKEN is not set.");
-
-  const guildId = process.env.DISCORD_GUILD_ID;
-  if (!args.global && !guildId) {
-    usage(
-      "DISCORD_GUILD_ID is not set. Register to one guild first (instant, one server), or pass --global --yes to publish everywhere.",
-    );
-  }
-  if (args.global && !args.yes) {
-    usage(
-      "--global replaces the command set for EVERY server this bot is in and can take an hour to propagate. Re-run with --yes if that is what you want.",
-    );
-  }
-
-  const url = args.global
-    ? `${DISCORD_API}/applications/${appId}/commands`
-    : `${DISCORD_API}/applications/${appId}/guilds/${guildId}/commands`;
-
-  console.log(`PUT ${url}`);
-  console.log(
-    args.global
-      ? "Scope: GLOBAL (every server; up to ~1 hour to appear)\n"
-      : `Scope: GUILD ${guildId} (appears immediately)\n`,
-  );
-
-  const res = await fetch(url, {
+  const res = await fetch(plan.url, {
     method: "PUT",
     headers: {
-      Authorization: `Bot ${botToken}`,
+      Authorization: `Bot ${plan.botToken}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify(DISCORD_COMMAND_DEFINITIONS),
@@ -143,7 +242,11 @@ async function main(): Promise<void> {
   console.log("");
 }
 
-main().catch((err) => {
-  console.error("register-discord-commands failed:", err);
-  process.exit(1);
-});
+// Only when RUN, never when imported — the test imports `planRegistration` and
+// must not kick off a registration by doing so.
+if (process.argv[1]?.includes("register-discord-commands")) {
+  main().catch((err) => {
+    console.error("register-discord-commands failed:", err);
+    process.exit(1);
+  });
+}
