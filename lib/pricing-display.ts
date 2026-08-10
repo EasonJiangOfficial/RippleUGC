@@ -48,6 +48,10 @@
  * the rule) and let the arithmetic follow.
  */
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
+import {
+  computePlanCeiling,
+  type PlanCeiling,
+} from "@/lib/landing/earnings-flow";
 import { INCLUDED_BOOSTED_CAMPAIGNS } from "@/lib/plan/boosted-campaigns";
 import { MAX_ONLY_BENEFIT_LABELS } from "@/lib/plan/max-benefits";
 import { PLAN_LIMITS, PLAN_RAILS_SUMMARY } from "./plan-features";
@@ -160,108 +164,50 @@ export function vidsForPrice(monthlyPrice: number): number {
 /**
  * Earning-potential estimate shown on the pricing cards + landing page.
  *
- * Model (confirmed by product — "reinvest saved time"):
- *   RippleUGC automates upload + cross-platform posting,
- *   saving ~15 min per video. Filming + editing a video takes ~under an hour.
- *   The time you save is reinvested into producing MORE videos, each paying
- *   `EARNINGS_ASSUMPTIONS.payPerVideo`.
+ * ═══ THE MODEL MOVED TO lib/landing/earnings-flow.ts (2026-08-10) ══════════
+ * This file no longer owns an earnings model; it forwards to the ONE model
+ * that also powers the landing flow, so the two surfaces cannot contradict
+ * each other. The old `EARNINGS_ASSUMPTIONS` — 15 min saved a video, 54 min to
+ * make one, $20 a video — is gone, replaced by the owner's own figures
+ * (2026-08-10): **$25 base pay a video, and 15 / 10 / 10 / 10 minutes to edit,
+ * film, post and ideate**. Read that module's header before touching a number;
+ * it records which of them the owner supplied and which one this codebase had
+ * to choose (the 8-hour working day that stops MAX being modelled on a
+ * 22.5-hour one).
  *
- * ⚠️ THIS PARAGRAPH USED TO SAY "each paying ~$40 (a realistic entry UGC
- * rate)" WHILE `payPerVideo` WAS 20 — a straight contradiction inside one
- * docblock, and the kind that gets "fixed" in the wrong direction: raising the
- * constant to 40 would double every published earnings headline ($500 → $1,000
- * on LITE) without anyone deciding to. The published figures below are computed
- * from 20 and are correct at 20. The prose now points at the constant instead
- * of restating a number, so it cannot drift again.
- *
- * Base volume = (brands the tier's customer is modelled as serving) × 3
- * videos/brand/day, capped at the plan's daily post limit. The brand counts are
- * {@link EARNINGS_MODELLED_BRANDS} — read its docblock before touching them;
- * they are deliberately NOT `PLAN_LIMITS[tier].campaigns`, which went unlimited
- * on 2026-08-08. The daily cap no longer binds on any tier (3 < 40, 9 < 60,
- * 30 < 100), so the raise moved no earnings figure at all.
- * Yields roughly $500 (Lite) / $1,500 (Pro) /
- * $5,000 (Max) per month. All figures are rough, conservative "up to"
- * estimates — payPerVideo kept deliberately low so the headline isn't
- * over-promising.
+ * ⚠️ THE PUBLISHED HEADLINES MOVED, AND UPWARD. $1,500 (Pro) / $5,000 (Max)
+ * become **$5,250 / $5,825**, and LITE — now a card on the landing page again
+ * — gets $500. The driver is the owner's filming figure: the old model costed
+ * one extra video at 54 minutes, the owner says a video is 45 minutes of work
+ * end to end and only 10 of them survive automation. Nothing here was tuned to
+ * land on a nicer number; if these are too bold that is a decision about the
+ * INPUTS, made in earnings-flow.ts, not a rounding to apply here.
  *
  * `free` is still accepted as an INPUT (it is a real internal plan a lapsed
  * trial resolves to, and admin/reporting surfaces may compute against it) —
  * but it is never DISPLAYED as a purchasable option. See {@link SOLD_TIERS}.
  */
-export const EARNINGS_ASSUMPTIONS = {
-  videosPerBrandPerDay: 3,
-  filmMinutesPerVideo: 54,
-  /** Upload + cross-posting time RippleUGC removes per video. */
-  minutesSavedPerVideo: 15,
-  payPerVideo: 20,
-  daysPerMonth: 30,
-} as const;
+export {
+  DAYS_PER_MONTH,
+  DAYS_PER_WEEK,
+  WORKDAY_MINUTES,
+  MODELLED_BRANDS,
+  VIDEOS_PER_BRAND_PER_DAY,
+  FLOW_DEFAULTS,
+  PLAN_AUTOMATED_LEGS,
+  formatHours,
+} from "@/lib/landing/earnings-flow";
 
-export interface PlanEarnings {
-  /** Brands (campaigns) the plan allows. */
-  brands: number;
-  /** Videos/day after capping campaigns×3 at the daily post limit. */
-  videosPerDay: number;
-  hoursSavedPerMonth: number;
-  /** Extra videos you can film with the reclaimed time, per month. */
-  extraVideosPerMonth: number;
-  /** Additional monthly earning potential, in whole dollars. */
-  monthlyEarnings: number;
-}
+export type PlanEarnings = PlanCeiling;
 
 /**
- * How many brands the EARNINGS MODEL assumes a creator on each tier is working
- * with. ⚠️ NOT a cap — `PLAN_LIMITS[tier].campaigns` is `Infinity` on every sold
- * tier since 2026-08-08, because a normal campaign is API posting only and costs
- * Ripple nothing.
- *
- * ═══ WHY THIS EXISTS AT ALL, AND WHY THE OLD NUMBERS ═══════════════════════
- * The model used to read `PLAN_LIMITS[tier].campaigns` directly. When that
- * became `Infinity`, `Math.min(brands × 3, postsPerDay)` collapsed to
- * `postsPerDay` and the headline claim for LITE jumped from ~$500/month to over
- * $6,000 — a $49 plan advertising six thousand dollars a month because a CAP was
- * removed. That is a lie the arithmetic tells on its own, which is exactly the
- * class of thing this file's header warns about.
- *
- * The numbers below are the ones the published figures ($500 / $1,500 / $5,000)
- * were derived from, frozen at the moment the caps went away. Freezing them is
- * not nostalgia: **a campaign slot was never what limited a creator's output —
- * FILMING TIME is**, and the model's whole premise is reinvested time. Removing
- * an administrative cap does not give anybody more hours, so the estimate must
- * not move. `free` is included because it is a real internal state the model
- * still accepts as input.
- *
- * If the owner ever wants these raised, that is a MARKETING decision about how
- * many brands a tier's customer realistically serves — it is not derivable from
- * the plan limits any more, and it must not be re-derived from them.
+ * "Make up to $X/mo" for one plan. A thin alias over
+ * {@link computePlanCeiling} kept because four surfaces already import this
+ * name (the landing cards, /pricing, /pricing/decide and the Fable depth
+ * section) and renaming them buys nothing.
  */
-export const EARNINGS_MODELLED_BRANDS: Readonly<
-  Record<"free" | SoldTier, number>
-> = Object.freeze({ free: 1, lite: 1, pro: 3, max: 10 });
-
 export function computePlanEarnings(plan: "free" | SoldTier): PlanEarnings {
-  const limits = PLAN_LIMITS[plan];
-  const a = EARNINGS_ASSUMPTIONS;
-  const brands = EARNINGS_MODELLED_BRANDS[plan];
-  const videosPerDay = Math.min(
-    brands * a.videosPerBrandPerDay,
-    limits.postsPerDay,
-  );
-  const minutesSavedPerMonth =
-    videosPerDay * a.minutesSavedPerVideo * a.daysPerMonth;
-  const hoursSavedPerMonth = Math.round(minutesSavedPerMonth / 60);
-  const extraVideosPerMonth = Math.round(
-    minutesSavedPerMonth / a.filmMinutesPerVideo,
-  );
-  const monthlyEarnings = extraVideosPerMonth * a.payPerVideo;
-  return {
-    brands,
-    videosPerDay,
-    hoursSavedPerMonth,
-    extraVideosPerMonth,
-    monthlyEarnings,
-  };
+  return computePlanCeiling(plan);
 }
 
 /** "$23,625" — whole-dollar USD with thousands separators, no cents. */

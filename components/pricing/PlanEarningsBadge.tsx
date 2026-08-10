@@ -5,7 +5,9 @@ import { Info, TrendingUp } from "lucide-react";
 import {
   computePlanEarnings,
   formatUSD,
-  EARNINGS_ASSUMPTIONS,
+  DAYS_PER_MONTH,
+  FLOW_DEFAULTS,
+  formatHours,
   type SoldTier,
 } from "@/lib/pricing-display";
 
@@ -39,7 +41,13 @@ export function PlanEarningsBadge({
 }: PlanEarningsBadgeProps) {
   const [open, setOpen] = useState(false);
   const e = computePlanEarnings(plan);
-  const a = EARNINGS_ASSUMPTIONS;
+
+  /**
+   * THE ASSUMPTION, IN ONE LINE, SO A READER CAN FALSIFY IT. Every figure in
+   * it is interpolated from the same call that produced the headline — there
+   * is no sentence here that can be true of a number the card is not showing.
+   */
+  const assumption = `${e.videosPerDay} videos/day × ${e.minutesSavedPerVideo} min automated × ${DAYS_PER_MONTH} days = ${formatHours(e.hoursSavedPerMonth)} hrs back, reinvested at ${FLOW_DEFAULTS.minutesPerLeg.ideate + FLOW_DEFAULTS.minutesPerLeg.film + FLOW_DEFAULTS.minutesPerLeg.edit + FLOW_DEFAULTS.minutesPerLeg.post} min a video and ${formatUSD(FLOW_DEFAULTS.basePayPerVideo)} base pay.`;
 
   return (
     <div
@@ -64,43 +72,11 @@ export function PlanEarningsBadge({
           <p className="mb-2 text-heading-3 text-themed">
             Why <span className="nums">{formatUSD(e.monthlyEarnings)}+</span>/mo?
           </p>
-          <ul className="flex flex-col gap-1.5 text-xs leading-relaxed text-themed-muted">
-            <li>
-              RippleUGC automates upload &amp; cross-posting, about{" "}
-              <span className="nums font-semibold text-themed">
-                {a.minutesSavedPerVideo} min saved
-              </span>{" "}
-              per video.
-            </li>
-            <li>
-              {PLAN_LABEL[plan]}:{" "}
-              <span className="nums font-semibold text-themed">
-                {e.brands} brands × {a.videosPerBrandPerDay}/day ={" "}
-                {e.videosPerDay} videos/day
-              </span>
-              .
-            </li>
-            <li>
-              That&apos;s ~
-              <span className="nums font-semibold text-themed">
-                {e.hoursSavedPerMonth} hrs
-              </span>{" "}
-              back each month, enough to film{" "}
-              <span className="nums font-semibold text-themed">
-                ~{e.extraVideosPerMonth} more videos
-              </span>
-              .
-            </li>
-            <li>
-              At <span className="nums">${a.payPerVideo}</span>/video, that&apos;s{" "}
-              <span className="nums font-semibold text-[var(--color-success)]">
-                ~{formatUSD(e.monthlyEarnings)}+/month
-              </span>{" "}
-              in extra earning potential.
-            </li>
-          </ul>
-          <p className="mt-2 font-mono text-micro uppercase text-themed-dim">
-            Rough estimate. Doesn&apos;t include view bonuses.
+          <p className="nums text-xs leading-relaxed text-themed-muted">
+            {PLAN_LABEL[plan]}: {assumption}
+          </p>
+          <p className="mt-2 font-mono text-micro uppercase leading-relaxed text-themed-dim">
+            Bound by {e.boundBy === "plan-posting-cap" ? "this plan's posting cap" : e.boundBy === "working-day" ? "an 8-hour day" : "the brands modelled"}. Rough estimate; you still need the campaigns.
           </p>
         </div>
       )}
