@@ -76,21 +76,21 @@ export const PLANNER_VIEW_LABELS: Record<PlannerView, string> = {
 };
 
 /**
- * The full three-axis summary, e.g. `"Flat · Newest · List"`. Used only while
- * the menu ALSO carries Group + Sort (List mode, inside `PostPlannerTable`) —
- * naming the view here too follows the same rule `summarizePlannerView`
- * already applies to the other two: a summary that hid the axis this control
- * now ALSO sets would make it invisible until the menu is opened.
+ * The VISIBLE label on the three-axis trigger (List mode, inside
+ * `PostPlannerTable`).
+ *
+ * It is deliberately STATIC. This used to be `summarizePlannerControl`, which
+ * rendered the live state as the label — `"Flat · Newest · List"` — on the
+ * theory that a summary hiding an axis makes it invisible until the menu is
+ * opened. The owner rejected that: three stacked values read as a sentence
+ * fragment, not a control, and the button's job is to say what it DOES.
+ *
+ * The state is not lost. It still reaches assistive tech verbatim through
+ * `plannerControlLabel` below (the trigger's `aria-label`), and it is visible
+ * on the checked rows the moment the menu opens. Only the resting glyph
+ * changed.
  */
-export function summarizePlannerControl(
-  groupMode: PlannerGroupMode,
-  sortMode: PlannerSortMode,
-  view: PlannerView,
-): string {
-  return [summarizePlannerView(groupMode, sortMode), PLANNER_VIEW_LABELS[view]].join(
-    PLANNER_VIEW_SUMMARY_SEPARATOR,
-  );
-}
+export const PLANNER_ORGANIZE_LABEL = "Organize";
 
 /** Accessible name for the full three-axis trigger. */
 export function plannerControlLabel(

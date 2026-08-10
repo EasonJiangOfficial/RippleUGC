@@ -18,7 +18,7 @@ import userEvent from "@testing-library/user-event";
 import { PostPlannerTable } from "@/components/posts/PostPlannerTable";
 import { PLANNER_GROUP_LABELS } from "@/lib/planner/group-mode";
 import { PLANNER_SORT_LABELS } from "@/lib/planner/post-sort";
-import { summarizePlannerView } from "@/lib/planner/view-control";
+import { plannerControlLabel, summarizePlannerView } from "@/lib/planner/view-control";
 
 const { toastMock } = vi.hoisted(() => ({
   toastMock: {
@@ -151,11 +151,14 @@ describe("the two native selects are gone", () => {
     expect(screen.queryByLabelText("Sort posts")).not.toBeInTheDocument();
   });
 
-  it("replaces them with ONE trigger that summarises both axes", async () => {
+  it("replaces them with ONE trigger, labelled 'Organize'", async () => {
     await renderTable();
     const trigger = screen.getByTestId("planner-view-control");
     expect(trigger.tagName).toBe("BUTTON");
-    expect(trigger).toHaveTextContent(summarizePlannerView("none", "recent"));
+    // The visible label no longer summarises the axes (owner instruction);
+    // the accessible name still does — see the a11y assertion further down.
+    expect(trigger).toHaveTextContent("Organize");
+    expect(trigger).not.toHaveTextContent(summarizePlannerView("none", "recent"));
     // A real menu button, not a styled div — this is the a11y contract the
     // native <select> used to provide for free.
     expect(trigger).toHaveAttribute("aria-haspopup", "menu");
@@ -269,9 +272,13 @@ describe("behaviour is preserved through the new control", () => {
     window.localStorage.setItem("planner:sortMode", "earliest");
     await renderTable();
 
+    // The trigger's VISIBLE text is now the static "Organize", so the restored
+    // choice is read back off the accessible name instead — same property,
+    // the surface that carries it changed.
     await waitFor(() => {
-      expect(screen.getByTestId("planner-view-control")).toHaveTextContent(
-        summarizePlannerView("phase", "earliest"),
+      expect(screen.getByTestId("planner-view-control")).toHaveAttribute(
+        "aria-label",
+        plannerControlLabel("phase", "earliest", "list"),
       );
     });
   });
@@ -319,13 +326,23 @@ describe("the View section is folded into the SAME menu (D13)", () => {
     ).toHaveAttribute("aria-checked", "false");
   });
 
-  it("the trigger's label names the View axis too, alongside Group and Sort", async () => {
-    // Honesty rule already applied to Group/Sort (view-control.test.ts):
-    // hiding an axis this control now ALSO sets would make it invisible until
-    // the menu is opened.
+  it("the trigger reads 'Organize', not a summary of its own state", async () => {
+    // INVERTED (owner instruction, 2026-08-10). This previously asserted the
+    // trigger rendered all three axes — "Flat · Newest · List". The owner:
+    // "dont show the options just lable the button Organize". The state is not
+    // hidden, it moved: `aria-label` still names all three axes (asserted
+    // below), and the menu shows the checked rows once opened.
     await renderTable();
-    expect(screen.getByTestId("planner-view-control")).toHaveTextContent(
-      "Flat · Newest · List",
+    const trigger = screen.getByTestId("planner-view-control");
+    expect(trigger).toHaveTextContent("Organize");
+    expect(trigger).not.toHaveTextContent("Flat · Newest · List");
+  });
+
+  it("still names all three axes to assistive tech — the a11y path did NOT regress", async () => {
+    await renderTable();
+    expect(screen.getByTestId("planner-view-control")).toHaveAttribute(
+      "aria-label",
+      plannerControlLabel("none", "recent", "list"),
     );
   });
 
