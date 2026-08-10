@@ -13,6 +13,20 @@
  *
  * No chart/recharts usage on this page, so no chart-specific boundary
  * question applies here.
+ *
+ * ── 2026-08-09: the copy stopped lying ──────────────────────────────────────
+ * It used to read "there's nothing you need to do". A creator (`.rac`) saw
+ * this card after a rejected schedule and reported "it won't allow me to
+ * schedule/post it" — they were BLOCKED, mid-task, and the page told them to
+ * relax. The three boundaries in this page's escalation chain (this one,
+ * app/error.tsx, app/global-error.tsx) now say the two things that are
+ * actually true and useful: their saved work is safe, and this will not clear
+ * itself. The `chunk` branch is untouched — "reload to get the latest
+ * version" was already honest and already actionable.
+ *
+ * Most of this page no longer needs to reach here at all: each Auto Poster tab
+ * body now sits behind its own `SectionErrorBoundary`, so one broken panel
+ * costs that panel instead of the whole surface.
  */
 import { useEffect } from "react";
 import { reportClientError } from "@/lib/client-report";
@@ -48,7 +62,7 @@ export default function PostsCreateError({
         <p className="mb-6 text-body text-themed-muted">
           {chunk
             ? "The app was updated in the background. Reload to get the latest version."
-            : "This glitch was reported to us automatically — there's nothing you need to do. Try again, or head back to your dashboard."}
+            : "We've logged this automatically. Your scheduled posts and campaigns are safe — but this page won't work until it clears, so please try again. If it keeps happening, reload the page or head back to your dashboard."}
         </p>
         <div className="flex justify-center gap-3">
           <button

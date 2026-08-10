@@ -19,6 +19,12 @@ export default function GlobalError({
 
   const chunk = isChunkLoadError(error.name, error.message);
 
+  // 2026-08-09: dropped "there's nothing you need to do" — see app/error.tsx.
+  // This boundary in particular is NOT hypothetical for a working creator:
+  // `ToastWrapper` is mounted by AppLayout, a sibling of the routed children,
+  // so anything a toast throws during render skips every segment boundary and
+  // lands HERE with the whole app replaced. That is exactly how a rejected
+  // /posts/create save white-screened a creator.
   return (
     // `global-error` REPLACES the root layout, so it owns its own <html>/<body>
     // and nothing here inherits app/layout.tsx's theme class. The `light` class
@@ -42,7 +48,7 @@ export default function GlobalError({
           <p className="mb-6 text-body text-themed-muted">
             {chunk
               ? "The app was updated in the background. Reload to get the latest version."
-              : "This glitch was reported to us automatically — there's nothing you need to do."}
+              : "We've logged this automatically. Your saved work is safe — but the app won't work until it clears, so please try again, then reload the page if that doesn't help."}
           </p>
           <button
             onClick={chunk ? () => window.location.reload() : reset}

@@ -85,6 +85,7 @@ import { CreatorWorkspaceHub } from "@/components/creator/CreatorWorkspaceHub";
 import { CampaignsPageContent } from "@/components/campaigns/CampaignsPageContent";
 import { CreditBalanceCard } from "@/components/credits/CreditBalanceCard";
 import { startCreditTopup } from "@/components/credits/start-topup";
+import { SectionErrorBoundary } from "@/components/ui/SectionErrorBoundary";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { ACCOUNTS_SURFACE_PARAM } from "@/lib/accounts-surface";
 import type { PlannerView } from "@/lib/planner/view-control";
@@ -376,6 +377,59 @@ function AutoPosterPageInner() {
 
   const showTrendingStrip = setupLoaded && hasAccount && plannerIsEmpty;
 
+  // ─── The Planner tab's body ───────────────────────────────────────────────
+  // Lifted out of the JSX verbatim (same four branches, same order, same
+  // markup) so the tab's `SectionErrorBoundary` wraps ONE expression instead
+  // of a four-deep ternary — the alternative was three copies of the boundary
+  // or a wrapper that changes the layout. Nothing about which branch renders
+  // has changed.
+  const plannerBody = showFirstRun ? (
+    <FirstRunChecklist
+      hasCampaign={hasCampaign}
+      hasAccount={hasAccount}
+      onConnectAccounts={openAccounts}
+      onStartVideo={() => setActiveTab("new")}
+    />
+  ) : plannerView === "calendar" ? (
+    <div className="space-y-4">
+      {/* D13: the standalone List/Calendar segmented control is gone — the
+          same PlannerViewMenu the table uses lives here too, reduced to
+          its View section only (no groupMode/sortMode: neither applies to
+          a month grid). It is the only way back to List, so it must exist
+          here even though PostPlannerTable — which owns the full menu — is
+          unmounted while this branch renders. */}
+      <div className="flex justify-end">
+        <PlannerViewMenu view="calendar" onViewChange={setPlannerView} />
+      </div>
+      {/* PostCalendar's month grid + its footer legend are wider than a
+          390px viewport, and unwrapped they made the PAGE BODY scroll
+          sideways — the legend rendered outside the card, past the edge of
+          the screen. Contain the overflow in its own box instead: the
+          calendar scrolls, the page does not. The component itself is
+          untouched (it is shared with other surfaces). */}
+      <div className="-mx-2 overflow-x-auto px-2">
+        <div className="min-w-[22rem]">
+          <PostCalendar />
+        </div>
+      </div>
+    </div>
+  ) : (
+    <div data-tutorial="post-planner">
+      <PostPlannerTable
+        key={plannerKey}
+        refreshKey={plannerKey}
+        onViewChange={setPlannerView}
+        onRowClick={(campaignId, date, postId, slotIndex) => {
+          setSlideoutCampaignId(campaignId);
+          setSlideoutDate(date);
+          setSlideoutPostId(postId);
+          setSlideoutSlotIndex(slotIndex ?? 0);
+          setSlideoutOpen(true);
+        }}
+      />
+    </div>
+  );
+
   // ─── Render ───────────────────────────────────────────────────────────────
 
   return (
@@ -497,6 +551,15 @@ function AutoPosterPageInner() {
         </div>
       )}
 
+      {/* ─── Tab bodies, each behind its OWN boundary (2026-08-09) ─────────
+          A creator reported this page rendering nothing but "Something went
+          wrong". The three panels below fetch independently and share nothing
+          but this page, so one of them meeting an unexpected payload must cost
+          the creator that panel and not the whole Auto Poster — the composer
+          is how they work, and a white card is indistinguishable from data
+          loss. The boundaries also name the failing section in telemetry
+          (components/ui/SectionErrorBoundary.tsx). They are a floor, not a
+          licence: an unguarded payload is still a bug to fix at the source. */}
       {activeTab === "campaigns" ? (
         /* Owner 2026-08-02: "add campaigns tab back". The SAME component
            `/campaigns` renders — mounted, not copied — so the standalone route
@@ -504,82 +567,50 @@ function AutoPosterPageInner() {
            `hideHeading` only drops its <h1>: this page already has one, and the
            New Campaign / Join Brand buttons stay. */
         <div data-testid="campaigns-tab-panel">
-          <CampaignsPageContent hideHeading />
+          <SectionErrorBoundary name="campaigns" label="your campaigns">
+            <CampaignsPageContent hideHeading />
+          </SectionErrorBoundary>
         </div>
       ) : activeTab === "new" ? (
-        showFirstRun ? (
-          <FirstRunChecklist
-            hasCampaign={hasCampaign}
-            hasAccount={hasAccount}
-            onConnectAccounts={openAccounts}
-            onStartVideo={() => setActiveTab("new")}
-          />
-        ) : (
-          <NewVideoComposer
-            campaigns={campaigns.map((c) => ({
-              id: c.id,
-              name: c.name,
-              defaultHashtags: c.defaultHashtags ?? null,
-              connectedAccounts: c.connectedAccounts.map((a) => ({
-                id: a.id,
-                platform: a.platform,
-                username: a.username,
-                tokenExpiresAt: a.tokenExpiresAt,
-              })),
-            }))}
-            onCreated={() => {
-              setPlannerKey((k) => k + 1);
-              setActiveTab("planner");
-            }}
-            onConnectAccounts={openAccounts}
-            editingAvailable={editingAvailable}
-          />
-        )
-      ) : showFirstRun ? (
-        <FirstRunChecklist
-          hasCampaign={hasCampaign}
-          hasAccount={hasAccount}
-          onConnectAccounts={openAccounts}
-          onStartVideo={() => setActiveTab("new")}
-        />
-      ) : plannerView === "calendar" ? (
-        <div className="space-y-4">
-          {/* D13: the standalone List/Calendar segmented control is gone — the
-              same PlannerViewMenu the table uses lives here too, reduced to
-              its View section only (no groupMode/sortMode: neither applies to
-              a month grid). It is the only way back to List, so it must exist
-              here even though PostPlannerTable — which owns the full menu — is
-              unmounted while this branch renders. */}
-          <div className="flex justify-end">
-            <PlannerViewMenu view="calendar" onViewChange={setPlannerView} />
-          </div>
-          {/* PostCalendar's month grid + its footer legend are wider than a
-              390px viewport, and unwrapped they made the PAGE BODY scroll
-              sideways — the legend rendered outside the card, past the edge of
-              the screen. Contain the overflow in its own box instead: the
-              calendar scrolls, the page does not. The component itself is
-              untouched (it is shared with other surfaces). */}
-          <div className="-mx-2 overflow-x-auto px-2">
-            <div className="min-w-[22rem]">
-              <PostCalendar />
-            </div>
-          </div>
-        </div>
+        <SectionErrorBoundary name="composer" label="the composer">
+          {showFirstRun ? (
+            <FirstRunChecklist
+              hasCampaign={hasCampaign}
+              hasAccount={hasAccount}
+              onConnectAccounts={openAccounts}
+              onStartVideo={() => setActiveTab("new")}
+            />
+          ) : (
+            <NewVideoComposer
+              campaigns={campaigns.map((c) => ({
+                id: c.id,
+                name: c.name,
+                defaultHashtags: c.defaultHashtags ?? null,
+                // `?? []` — the same guard the slide-out branch below has
+                // always had. `/api/campaigns` includes the relation today, so
+                // this is belt-and-braces; the two branches reading the SAME
+                // field with different levels of trust is the drift that makes
+                // one of them the next outage.
+                connectedAccounts: (c.connectedAccounts ?? []).map((a) => ({
+                  id: a.id,
+                  platform: a.platform,
+                  username: a.username,
+                  tokenExpiresAt: a.tokenExpiresAt,
+                })),
+              }))}
+              onCreated={() => {
+                setPlannerKey((k) => k + 1);
+                setActiveTab("planner");
+              }}
+              onConnectAccounts={openAccounts}
+              editingAvailable={editingAvailable}
+            />
+          )}
+        </SectionErrorBoundary>
       ) : (
-        <div data-tutorial="post-planner">
-          <PostPlannerTable
-            key={plannerKey}
-            refreshKey={plannerKey}
-            onViewChange={setPlannerView}
-            onRowClick={(campaignId, date, postId, slotIndex) => {
-              setSlideoutCampaignId(campaignId);
-              setSlideoutDate(date);
-              setSlideoutPostId(postId);
-              setSlideoutSlotIndex(slotIndex ?? 0);
-              setSlideoutOpen(true);
-            }}
-          />
-        </div>
+        <SectionErrorBoundary name="planner" label="your planner">
+          {plannerBody}
+        </SectionErrorBoundary>
       )}
 
       {/* ── INSPIRATION IS A FOOTNOTE TO THE PLANNER, NOT A STAND-IN ────────

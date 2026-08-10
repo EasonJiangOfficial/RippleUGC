@@ -86,6 +86,7 @@
  * add-on was refused. A refusal becomes a sentence on the success toast.
  */
 
+import { resolveYouTubeTitle } from "@/lib/planner/youtube-title";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -382,7 +383,12 @@ export function NewVideoComposer({
     (accountId: string): YouTubeSettings =>
       youtubeByAccount[accountId] ?? {
         ...DEFAULT_YOUTUBE_SETTINGS,
-        title: caption.slice(0, 95),
+        // A YouTube title is SINGLE-LINE. `caption.slice(0, 95)` seeded it from
+        // the raw caption, so a two-paragraph caption pushed its second
+        // paragraph — newline and all — into the title field. resolveYouTubeTitle
+        // takes the caption's FIRST LINE, which is what YouTubePostSettings'
+        // docblock always claimed this did, and falls back to the filename.
+        title: resolveYouTubeTitle({ caption }),
       },
     [youtubeByAccount, caption],
   );
