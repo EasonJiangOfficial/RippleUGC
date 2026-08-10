@@ -1,13 +1,14 @@
 /**
  * GET /api/org/reminders/due?orgKind=brand|community&today=YYYY-MM-DD
  *
- * MY OWN reminders that are DUE for a manager whose local calendar day is
- * `today` — i.e. written by me, never acknowledged, and scheduled on or before
- * today — soonest-overdue first, each carrying the creator it is about.
+ * THE ORG'S reminders that are DUE for a viewer whose local calendar day is
+ * `today` — i.e. set by anyone on this org, never acknowledged, and scheduled on
+ * or before today — soonest-overdue first, each carrying the creator it is about
+ * and the name of whoever set it.
  *
- * This is the ONE read behind the dashboard block. It is literally the signed-in
- * manager's own to-do list, not a feed: it returns rows only when THEY personally
- * scheduled something, and it writes nothing.
+ * This is the ONE read behind the dashboard block. It is the TEAM's shared
+ * check-in list for this org (owner, 2026-08-09: "it should just show the
+ * reminder to whoever is logged in"), and it writes nothing.
  *
  * WHY THE CLIENT SUPPLIES `today`
  * ───────────────────────────────
@@ -24,25 +25,28 @@
  * fallback: falling back to UTC is precisely the day-shift bug this design
  * exists to prevent, and it would be invisible in testing from a UTC machine.
  *
- * Tenancy (no IDOR): TWO predicates, both session-derived, from
- * {@link reminderOwnerScope}:
- *   · `createdByUserId === org.userId` — the owner asked to remind "whoever set
- *     the reminder", so a COLLEAGUE on the same org sees nothing of mine;
- *   · `membership.brandId === org.brandId` — and only for the org whose
- *     dashboard this is, so a manager holding a brand seat AND a community seat
- *     does not see one workspace's reminders on the other's. Reminders hang off a
+ * Tenancy (no IDOR): ONE predicate now, session-derived, from
+ * {@link reminderOrgScope}:
+ *   · `membership.brandId === org.brandId` — only the org whose dashboard this
+ *     is, so a manager holding a brand seat AND a community seat does not see
+ *     one workspace's reminders on the other's. Reminders hang off a
  *     BrandMembership row, and a second org sharing the same creator has a
  *     DIFFERENT membership row, so it structurally cannot match here.
- * Neither value is ever read from the query string.
+ *
+ * The author predicate that used to ride alongside it was removed on 2026-08-09
+ * (see lib/org/creator-reminders.ts for both owner quotes). The org half is
+ * therefore no longer belt-and-braces — it is the ONLY thing separating two
+ * tenants on this read. It is never read from the query string.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireOrgSession } from "@/lib/brand-auth";
 import {
   DASHBOARD_REMINDER_LIMIT,
+  REMINDER_AUTHOR_SELECT,
   parseCalendarDate,
   parseOrgKindParam,
-  reminderOwnerScope,
+  reminderOrgScope,
   toReminderPayload,
   type DueCreatorReminderPayload,
 } from "@/lib/org/creator-reminders";
@@ -68,7 +72,7 @@ export async function GET(req: NextRequest) {
 
   const rows = await prisma.creatorReminder.findMany({
     where: {
-      ...reminderOwnerScope(org.userId, org.brandId),
+      ...reminderOrgScope(org.brandId),
       doneAt: null,
       dueOn: { lte: todayResult.date },
     },
@@ -82,11 +86,13 @@ export async function GET(req: NextRequest) {
           creator: { select: { name: true, image: true } },
         },
       },
+      // Five reminders from three managers are unattributable without this.
+      createdBy: REMINDER_AUTHOR_SELECT,
     },
   });
 
   const reminders: DueCreatorReminderPayload[] = rows.map((r) => ({
-    ...toReminderPayload(r),
+    ...toReminderPayload(r, org.userId),
     creatorId: r.membership.creatorId,
     creatorName: r.membership.creator?.name ?? null,
     creatorImage: r.membership.creator?.image ?? null,

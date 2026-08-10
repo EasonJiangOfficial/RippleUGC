@@ -8,11 +8,14 @@
  *    around, and it would be invisible when tested from a UTC machine. ***
  *  - the due predicate is `doneAt: null AND dueOn <= today` — acknowledged
  *    reminders can never re-fire, and a past-due one never silently expires;
- *  - *** scoping is TWO predicates: `createdByUserId === the signed-in user`
- *    (the owner asked to remind "whoever set the reminder", so a colleague on
- *    the same org sees nothing) AND `membership.brandId === session org` (a
- *    manager with seats at two orgs does not see one on the other's
- *    dashboard). ***
+ *  - *** scoping is ONE predicate now: `membership.brandId === session org`.
+ *    The author half was REMOVED on 2026-08-09 when the owner reversed the
+ *    privacy ruling ("whoever set it doesnt matter ... it should just show the
+ *    reminder to whoever is logged in"). The colleague-isolation assertions in
+ *    this file are therefore INVERTED — they now assert a colleague DOES see
+ *    the row — while the CROSS-ORG isolation assertions are untouched, because
+ *    those are still true and are now the ONLY tenant boundary this read has.
+ *    Read the inversions as a record of the reversal, not as a relaxed suite. ***
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
@@ -49,6 +52,10 @@ function row(over: Record<string, unknown> = {}) {
     body: "check in about the missed call",
     doneAt: null,
     createdAt: new Date("2026-08-01T10:00:00.000Z"),
+    // Set by a DIFFERENT manager from the signed-in one on purpose: the whole
+    // point of the change is that this row reaches the viewer anyway.
+    createdByUserId: "manager-2",
+    createdBy: { name: "Alex Manager", brandName: null },
     membership: {
       creatorId: "creator-1",
       creator: { name: "Casey Creator", image: "/img.png" },
@@ -145,7 +152,7 @@ describe("the due predicate", () => {
   });
 });
 
-describe("*** scoping — author AND org ***", () => {
+describe("*** scoping — the ORG, and ONLY the org ***", () => {
   it("scopes by the SESSION org through the membership relation", async () => {
     stubOrg("org-A");
     await GET(req(OK));
@@ -154,15 +161,27 @@ describe("*** scoping — author AND org ***", () => {
     ).toEqual({ brandId: "org-A" });
   });
 
-  it("*** scopes to the SIGNED-IN manager — a colleague's reminders are invisible ***", async () => {
+  /**
+   * INVERTED 2026-08-09. Yesterday this asserted "*** scopes to the SIGNED-IN
+   * manager — a colleague's reminders are invisible ***". The owner reversed
+   * that: "it's a team member on the community dashboard or brand dashboard it
+   * should just show the reminder to whoever is logged in". Kept as an
+   * inversion, not deleted, so the reversal is visible in the suite.
+   */
+  it("*** does NOT scope to the signed-in manager — colleagues share the list ***", async () => {
     stubOrg("org-A", "manager-1");
     await GET(req(OK));
-    expect(
-      mockPrisma.creatorReminder.findMany.mock.calls[0][0].where.createdByUserId,
-    ).toBe("manager-1");
+    const where = mockPrisma.creatorReminder.findMany.mock.calls[0][0].where;
+    expect(where.createdByUserId).toBeUndefined();
+    expect(Object.keys(where).sort()).toEqual([
+      "doneAt",
+      "dueOn",
+      "membership",
+    ]);
   });
 
-  it("two managers on ONE org get DIFFERENT author predicates", async () => {
+  it("*** two managers on ONE org get the IDENTICAL predicate ***", async () => {
+    // INVERTED: this used to assert the two predicates DIFFERED by author.
     stubOrg("org-A", "manager-1");
     await GET(req(OK));
     const a = mockPrisma.creatorReminder.findMany.mock.calls[0][0].where;
@@ -173,16 +192,23 @@ describe("*** scoping — author AND org ***", () => {
     await GET(req(OK));
     const b = mockPrisma.creatorReminder.findMany.mock.calls[0][0].where;
 
-    // Same tenant...
-    expect(a.membership).toEqual(b.membership);
-    // ...different audience. This is the line that keeps one manager's private
-    // note about a named student off their colleague's dashboard.
-    expect(a.createdByUserId).toBe("manager-1");
-    expect(b.createdByUserId).toBe("manager-2");
-    expect(a.createdByUserId).not.toBe(b.createdByUserId);
+    // Same tenant, same query: manager-2 sees exactly what manager-1 sees.
+    expect(a).toEqual(b);
   });
 
-  it("the SAME manager at TWO orgs gets a different org predicate per dashboard", async () => {
+  it("a colleague's reminder is RETURNED, not filtered out", async () => {
+    stubOrg("org-A", "manager-1");
+    // `row()` is authored by manager-2 — a different person from the viewer.
+    mockPrisma.creatorReminder.findMany.mockResolvedValue([row()]);
+    const body = await (await GET(req(OK))).json();
+    expect(body.reminders).toHaveLength(1);
+    expect(body.reminders[0].createdByName).toBe("Alex Manager");
+    expect(body.reminders[0].createdByYou).toBe(false);
+  });
+
+  /* ── CROSS-ORG ISOLATION: UNCHANGED, AND NOW THE ONLY BOUNDARY ─────────── */
+
+  it("*** the SAME manager at TWO orgs still gets a DIFFERENT org per dashboard ***", async () => {
     stubOrg("org-A", "manager-1");
     await GET(req(OK));
     const a = mockPrisma.creatorReminder.findMany.mock.calls[0][0].where;
@@ -193,9 +219,12 @@ describe("*** scoping — author AND org ***", () => {
     await GET(req("?orgKind=community&today=2026-08-14"));
     const b = mockPrisma.creatorReminder.findMany.mock.calls[0][0].where;
 
-    expect(a.createdByUserId).toBe(b.createdByUserId);
+    // A manager holding a brand seat AND a community seat must never see the
+    // brand's reminders on the community dashboard. With the author predicate
+    // gone this is the ENTIRE tenant boundary, so it matters more, not less.
     expect(a.membership).toEqual({ brandId: "org-A" });
     expect(b.membership).toEqual({ brandId: "org-B" });
+    expect(a.membership).not.toEqual(b.membership);
   });
 
   it("a different session org produces a different scope predicate", async () => {
@@ -206,15 +235,16 @@ describe("*** scoping — author AND org ***", () => {
     expect(where.membership).not.toEqual({ brandId: "org-A" });
   });
 
-  it("neither predicate is EVER read from the query string", async () => {
+  it("the org predicate is NEVER read from the query string", async () => {
     stubOrg("org-A", "manager-1");
-    // An attacker appends their target's org id and user id; both are ignored.
+    // An attacker appends their target's org id; it is ignored.
     await GET(
       req(`${OK}&brandId=org-B&orgId=org-B&createdByUserId=manager-2`),
     );
     const where = mockPrisma.creatorReminder.findMany.mock.calls[0][0].where;
     expect(where.membership).toEqual({ brandId: "org-A" });
-    expect(where.createdByUserId).toBe("manager-1");
+    // ...and the dropped author predicate did not come back via the URL.
+    expect(where.createdByUserId).toBeUndefined();
   });
 
   it("community orgKind resolves the COMMUNITY tenant", async () => {
@@ -234,6 +264,8 @@ describe("payload", () => {
         body: "check in about the missed call",
         doneAt: null,
         createdAt: "2026-08-01T10:00:00.000Z",
+        createdByName: "Alex Manager",
+        createdByYou: false,
         creatorId: "creator-1",
         creatorName: "Casey Creator",
         creatorImage: "/img.png",
@@ -251,17 +283,38 @@ describe("payload", () => {
     expect(body.reminders[0].creatorName).toBeNull();
   });
 
-  it("*** never emits an author field — the payload cannot imply org sharing ***", async () => {
+  /**
+   * BOTH INVERTED 2026-08-09. They used to assert "*** never emits an author
+   * field — the payload cannot imply org sharing ***" and "does not JOIN the
+   * author relation — nothing needs it". Org sharing is now the feature, so a
+   * dashboard row that does not say who set it is unattributable.
+   */
+  it("*** DOES emit the author's name — five reminders from three managers ***", async () => {
     mockPrisma.creatorReminder.findMany.mockResolvedValue([row()]);
     const body = await (await GET(req(OK))).json();
-    expect(Object.keys(body.reminders[0])).not.toContain("createdByName");
+    expect(body.reminders[0].createdByName).toBe("Alex Manager");
+    expect(body.reminders[0].createdByYou).toBe(false);
+    // A NAME, never a raw teammate id.
     expect(Object.keys(body.reminders[0])).not.toContain("createdByUserId");
+    expect(JSON.stringify(body)).not.toContain("manager-2");
   });
 
-  it("does not JOIN the author relation — nothing needs it", async () => {
+  it("*** JOINS the author relation, or createdByName is silently always null ***", async () => {
     await GET(req(OK));
     const include = mockPrisma.creatorReminder.findMany.mock.calls[0][0].include;
-    expect(include).not.toHaveProperty("createdBy");
+    expect(include).toHaveProperty("createdBy");
+    // A NAME only — never email, which the org lens deliberately never exposes.
+    expect(include.createdBy.select).toEqual({ name: true, brandName: true });
+    expect(Object.keys(include.createdBy.select)).not.toContain("email");
+  });
+
+  it("marks the VIEWER's own reminder as theirs, so the card can say 'you'", async () => {
+    stubOrg("org-A", "manager-1");
+    mockPrisma.creatorReminder.findMany.mockResolvedValue([
+      row({ createdByUserId: "manager-1", createdBy: { name: "Me" } }),
+    ]);
+    const body = await (await GET(req(OK))).json();
+    expect(body.reminders[0].createdByYou).toBe(true);
   });
 
   it("returns an empty list, not an error, when nothing is due", async () => {

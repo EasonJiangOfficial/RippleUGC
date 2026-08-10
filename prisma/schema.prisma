@@ -3096,6 +3096,18 @@ model CampaignMessaging {
   creatorChannels CreatorApprovalChannel[]
 
   @@unique([campaignId, platform])
+  // REVERSE lookup: guildId -> org. The Discord slash commands read this
+  // backwards — "this command came from guild X, whose roster am I writing
+  // to?" (lib/discord/commands/guild-org.ts) — which the (campaignId,
+  // platform) unique key above cannot serve. Without it, every /remind and
+  // /note is a sequential scan of every messaging connection in the system,
+  // inside Discord's 3-second interaction budget.
+  //
+  // NOT unique, deliberately: nothing in the schema stops two campaigns naming
+  // the same guild, and the resolver treats a multi-ORG answer as ambiguous and
+  // refuses rather than picking a row. Adding a unique constraint here would
+  // instead turn that into a failed WRITE on an unrelated settings save.
+  @@index([guildId])
 }
 
 // NEW (R1) — per-creator channel mapping. The brand maps each creator (by
@@ -3540,14 +3552,25 @@ model CreatorReminder {
   /// the row is kept for audit and stays visible on the creator's own card, but
   /// leaves the dashboard permanently, so a fired reminder cannot re-fire.
   doneAt DateTime?
-  /// The real signed-in manager who set it, and therefore the ONLY person it is
-  /// ever shown to (NOT the org id — a MANAGER seat's userId differs from the org
-  /// owner's). REQUIRED and Cascade, not optional and SetNull: this column IS the
-  /// audience, so a null would make the row permanently invisible to everyone,
-  /// and a deleted User must not leave a reminder aimed at an account that can no
-  /// longer sign in. (Losing the org's SEAT rather than the account is handled in
-  /// application code — lib/team/manage.ts's removeTeamMember/changeRole delete
-  /// that user's reminders for that org, mirroring detachEditorFromOrg.)
+  /// WHO SET IT — ATTRIBUTION ONLY, since 2026-08-09. It used to be the AUDIENCE
+  /// (a reminder was shown to its author and nobody else); the owner reversed
+  /// that — "whoever set it doesnt matter … it should just show the reminder to
+  /// whoever is logged in" — so the reminder is now visible to every team member
+  /// on the org and NOTHING FILTERS ON THIS COLUMN. It is kept because the
+  /// dashboard says "set by Sam", which is unreadable to drop.
+  ///
+  /// Usually the real signed-in manager; it is the ORG ACCOUNT's own id when an
+  /// unlinked Discord staff member ran /remind in the org's guild (see
+  /// lib/discord/commands/guild-org.ts) — both are real User rows, which is all
+  /// the FK requires.
+  ///
+  /// STILL REQUIRED + Cascade rather than optional + SetNull. Under org
+  /// visibility a null author would be survivable (the row stays visible, it just
+  /// loses its "set by"), so the cascade now means a deleted account takes
+  /// reminders the org still wanted. That is a known wart, NOT a design: fixing
+  /// it is a nullable-column migration on a live table and is left as an explicit
+  /// decision rather than smuggled in. Losing the SEAT (not the account) deletes
+  /// nothing at all any more — see lib/team/manage.ts.
   createdByUserId String
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt

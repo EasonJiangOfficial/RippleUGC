@@ -12,9 +12,13 @@
  *      endpoint and emails us otherwise; it also routinely sends BAD
  *      signatures to confirm we reject them).
  *   2. PING (type 1) ⇒ PONG (type 1).
- *   3. APPLICATION_COMMAND (type 2) ⇒ lib/discord/commands/handle.ts. Identity
- *      is the caller's LINKED Discord account (User.discordUserId); authority
- *      is re-derived from BrandTeamMember on every call. Answers immediately
+ *   3. APPLICATION_COMMAND (type 2) ⇒ lib/discord/commands/handle.ts. In a
+ *      CONNECTED GUILD the tenant is derived from `guild_id` and the caller is
+ *      authorised by their Discord staff roles (`member.roles`, declared below
+ *      for exactly this reason) — the personal `User.discordUserId` link is no
+ *      longer REQUIRED, only used to attribute the write to a real human when
+ *      it is present. In a DM the link is still the whole identity. Either way
+ *      authority is re-derived on every call, never cached. Answers immediately
  *      (never deferred) with an EPHEMERAL message, success or failure.
  *   4. APPLICATION_COMMAND_AUTOCOMPLETE (type 4) ⇒ the `creator:` picker,
  *      scoped to the caller's own roster.
@@ -40,7 +44,10 @@
  * decision on a routed message, it is an authenticated write by a known user,
  * and its boundary is `User.discordUserId` + a fresh org-authority read. Adding
  * a channel check there would be security theatre (anyone who can see a channel
- * can type in it) while breaking the DM case.
+ * can type in it) while breaking the DM case. Note the same reasoning is why
+ * guild MEMBERSHIP is not accepted as authority either: the slash-command
+ * boundary is a linked Ripple seat OR a configured Discord STAFF ROLE, never
+ * "you are in this server".
  *
  * Runtime: Node (WebCrypto Ed25519 + raw body). Reads DISCORD_PUBLIC_KEY at
  * call time; a missing key fails gracefully as a 401 (never a crash).
@@ -98,7 +105,15 @@ interface DiscordInteraction {
     name?: string;
     options?: unknown;
   };
-  member?: { user?: { id?: string; username?: string; global_name?: string } };
+  member?: {
+    user?: { id?: string; username?: string; global_name?: string };
+    // The caller's guild role snowflakes. Discord has always sent these; the
+    // type did not declare them until the slash commands started using them as
+    // the AUTHORISATION credential for a caller with no linked Ripple account
+    // (lib/discord/commands/guild-org.ts). Left `unknown` — untrusted JSON,
+    // shape-checked at the point of use, never cast.
+    roles?: unknown;
+  };
   user?: { id?: string; username?: string; global_name?: string };
   // WHERE the interaction happened — threaded to handleApprovalDecision for
   // the channel-binding check (Codex defense-in-depth). `channel_id` is the
