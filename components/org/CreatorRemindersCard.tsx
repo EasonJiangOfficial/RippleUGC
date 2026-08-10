@@ -185,8 +185,9 @@ export function CreatorRemindersCard({
         <h2 className="text-base font-semibold text-themed">Reminders</h2>
       </div>
       <p className="mb-4 text-sm text-themed-muted">
-        Notes to check in on this person, on a date you choose. They show up on
-        your team&apos;s dashboard on the day.{" "}
+        Notes to check in on this person, on a date you choose. They show up
+        on your team&apos;s dashboard right away — due, overdue, or
+        upcoming.{" "}
         <span className="font-medium">
           Everyone on your team sees these — the creator never does.
         </span>
@@ -239,7 +240,8 @@ export function CreatorRemindersCard({
         <p className="text-sm text-themed-muted">Loading…</p>
       ) : reminders.length === 0 ? (
         <p className="text-sm text-themed-muted">
-          No reminders yet — set one above and it will find you on the day.
+          No reminders yet — set one above and your team will see it right
+          away.
         </p>
       ) : (
         <ul className="space-y-2">

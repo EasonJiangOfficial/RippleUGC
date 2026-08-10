@@ -291,6 +291,51 @@ describe.each(["brand", "community"] as const)(
         )}`,
       );
       expect(sent.dueOn > today).toBe(true);
+      // *** BUG FIX, was `.not.toBeInTheDocument()`: this block has shown
+      // upcoming reminders (not just due-today ones) since the 2026-08-10
+      // widening, and the default `due()` fixture's dueOn is itself in the
+      // future relative to any real run date. Snoozing it must not vanish it
+      // off a list it still belongs on — only its date moves. ***
+      expect(screen.getByText("Casey Creator")).toBeInTheDocument();
+    });
+
+    it("*** BUG FIX: snoozing a reminder due TODAY keeps the row — it re-labels to the new date instead of disappearing ***", async () => {
+      // This is the exact case the old optimistic update got wrong: the
+      // comment it shipped with said dueOn removal was safe "because it is
+      // no longer due today" — true only back when this block excluded
+      // everything but today. Since the widening, "no longer due today"
+      // just means "now upcoming", and upcoming rows belong on this list too.
+      const today = localCalendarDate();
+      stubDue([due({ dueOn: today })]);
+      render(<CreatorRemindersDueCard variant={variant} />);
+      await waitFor(() => expect(screen.getByText("Today")).toBeInTheDocument());
+
+      await act(async () => {
+        screen.getByRole("button", { name: "Snooze" }).click();
+      });
+      await flush();
+
+      expect(screen.getByText("Casey Creator")).toBeInTheDocument();
+      const tomorrow = addCalendarDays(today, 1);
+      expect(screen.getByText(`Due ${tomorrow}`)).toBeInTheDocument();
+      expect(screen.queryByText("Today")).not.toBeInTheDocument();
+    });
+
+    it("Complete still removes the row even for an upcoming (not-due-today) reminder", async () => {
+      // Guards against overcorrecting: only Snooze's removal was wrong.
+      // Complete must keep clearing the row unconditionally.
+      const future = addCalendarDays(localCalendarDate(), 10);
+      stubDue([due({ dueOn: future })]);
+      render(<CreatorRemindersDueCard variant={variant} />);
+      await waitFor(() =>
+        expect(screen.getByText("Casey Creator")).toBeInTheDocument(),
+      );
+
+      await act(async () => {
+        screen.getByRole("button", { name: "Complete" }).click();
+      });
+      await flush();
+
       expect(screen.queryByText("Casey Creator")).not.toBeInTheDocument();
     });
   },
@@ -396,7 +441,10 @@ describe("multiple due reminders", () => {
     );
     expect(screen.getByText("Robin Roster")).toBeInTheDocument();
     expect(screen.getByText("send the brief")).toBeInTheDocument();
-    expect(screen.getByLabelText("2 reminders due")).toBeInTheDocument();
+    // *** BUG FIX (copy), was "2 reminders due": the badge counts due,
+    // overdue, AND upcoming rows since the 2026-08-10 widening, so "due" is
+    // no longer an accurate blanket label for the count. ***
+    expect(screen.getByLabelText("2 reminders")).toBeInTheDocument();
   });
 
   it("falls back to a placeholder for a nameless creator", async () => {
