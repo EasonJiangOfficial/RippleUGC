@@ -147,7 +147,25 @@ export const RETRYABLE_FAILURE_CODES: ReadonlySet<BatchFailureCode> =
 
 /** One item's final outcome. `ref` is the client's stable per-item key. */
 export type BatchOutcome =
-  | { readonly ref: string; readonly status: "planned"; readonly postId: string }
+  | {
+      readonly ref: string;
+      readonly status: "planned";
+      readonly postId: string;
+      /**
+       * Set when this row was ALSO sent to the editors (the creator marked it
+       * for auto-editing). See {@link evaluateBatchEditAssign}.
+       */
+      readonly editRequestId?: string;
+      /**
+       * ⚠️ THE ROW LANDED AND ITS EDIT REQUEST DID NOT. Deliberately NOT a
+       * `failed` outcome: the planner row is committed, so re-running this item
+       * would mint a SECOND row for the same video — the exact duplication
+       * {@link retryableRefs} exists to prevent. It is reported on the row it
+       * belongs to, with the server's own sentence, and the creator's recovery
+       * is the per-row "Send this to an editor" the slideout already carries.
+       */
+      readonly editFailure?: string;
+    }
   | {
       readonly ref: string;
       readonly status: "failed";
@@ -425,6 +443,256 @@ export function batchPremiumCostNote(offer: BatchPremiumOffer): string | null {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// THE EDIT ASSIGNMENT — SENDING BATCHED CLIPS TO THE EDITORS
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * The most clips ONE batch may send to the editors.
+ *
+ * ⚠️ UNCONFIRMED, AND IT IS A BLAST-RADIUS BOUND RATHER THAN A PRODUCT LIMIT.
+ * 10, matching `MAX_INGREDIENTS_PER_REQUEST` — the only in-repo precedent for
+ * "how many editor-bound things may ride on one action". Unlike a plain batch
+ * row, an edit assignment is not free and not fast: each one is a server-side
+ * object copy plus its OWN credit-charging transaction, all inside one
+ * serverless invocation. Fifty of them is 200 credits charged against a
+ * request that may well have been killed by a function timeout before it could
+ * report which ones landed — and a client that retries a timed-out batch would
+ * charge for them twice. The bound is refused UP FRONT, with nothing created,
+ * so the creator un-marks some rows and re-submits rather than discovering it
+ * halfway through.
+ */
+export const MAX_BATCH_EDIT_ITEMS = 10;
+
+/**
+ * Everything {@link evaluateBatchEditAssign} needs, and nothing that would drag
+ * Prisma into this module.
+ *
+ * Structurally satisfied by BOTH `CreatorEditRequestGate`
+ * (lib/editor/creator-requests.ts, what the route holds) and
+ * `EditRequestGateDto` (components/editing/edit-request-dto.ts, what the
+ * browser holds) — which is the point: the number quoted before the button and
+ * the number the server proves come from one function fed one shape.
+ */
+export interface BatchEditGate {
+  readonly planEligible: boolean;
+  readonly creditMetered: boolean;
+  readonly balanceCredits: number;
+  /** What ONE edit request costs. `EDIT_REQUEST_CREDIT_COST`, from the rate table. */
+  readonly requiredCredits: number;
+  readonly accountStatus: "ACTIVE" | "FROZEN" | null;
+  /** The free trial's remaining SUBSIDISED edits, or null when not trial-funded. */
+  readonly trialEditsRemaining?: number | null;
+}
+
+export type BatchEditBlockedReason =
+  | "ACCOUNT_FROZEN"
+  | "TRIAL_EDIT_LIMIT"
+  | "INSUFFICIENT_CREDITS"
+  | "TOO_MANY_EDITS"
+  | "NO_REFERENCE_VIDEO";
+
+export type BatchEditOffer =
+  | {
+      readonly offered: false;
+      /** `GATE_UNKNOWN` while the gate fetch is in flight — fail closed. */
+      readonly reason: "GATE_UNKNOWN" | "PLAN_NOT_ELIGIBLE";
+    }
+  | {
+      readonly offered: true;
+      readonly blocked: {
+        readonly reason: BatchEditBlockedReason;
+        readonly detail: string;
+      } | null;
+      readonly creditMetered: boolean;
+      /** What ONE edit costs. */
+      readonly perEditCredits: number;
+      /** How many clips in this batch are marked for the editors. */
+      readonly editCount: number;
+      /** ⛳ THE NUMBER THE CREATOR IS SHOWN. `perEditCredits × editCount`. */
+      readonly totalCredits: number;
+      readonly balanceCredits: number;
+      /** `totalCredits - balanceCredits`, floored at 0. */
+      readonly shortfallCredits: number;
+      readonly trialEditsRemaining: number | null;
+    };
+
+/**
+ * ⛳ MAY THIS CREATOR SEND **THESE N CLIPS** TO THE EDITORS, AND WHAT IS THE TOTAL?
+ *
+ * ═══ THE SAME BUG `evaluateBatchPremium` EXISTS TO PREVENT, ONLY WORSE ═════
+ * `evaluateEditRequestReadiness` answers affordability for **ONE** request:
+ * `shortfall = requiredCredits - balance`. Reusing it for a batch would let a
+ * creator holding 4 credits mark ten clips, see a green control, and be refused
+ * nine times. And unlike the premium rail — which stores INTENT and charges
+ * later — an edit request charges AT SUBMIT, so those nine refusals happen
+ * after the first one has already taken the creator's money. The whole batch is
+ * priced here, and refused whole, with nothing created.
+ *
+ * ═══ THE TRIAL CAP IS PRICED THE SAME WAY, FOR THE SAME REASON ════════════
+ * `assertTrialEditBudget` counts EDITS, not credits, and it is the authority —
+ * but it is enforced one request at a time inside `createEditRequest`'s
+ * transaction. A batch of ten against two remaining subsidised edits would
+ * therefore succeed twice and fail eight times. Comparing `editCount` against
+ * `trialEditsRemaining` up front turns that into one honest refusal. It does
+ * NOT replace the server-side cap: a creator can still submit between this read
+ * and that transaction, which is exactly why the per-item failure path below it
+ * exists.
+ *
+ * ═══ ORDER IS THE CONTRACT, AND IT MIRRORS `evaluateEditRequestReadiness` ══
+ *   1. PLAN — an ineligible plan hides the control entirely (no credit words
+ *      ever reach a LITE creator, Q8).
+ *   2. FROZEN — outranks the balance: a frozen account cannot spend a credit it
+ *      holds, so "top up" would be the wrong instruction.
+ *   3. THE TRIAL'S SUBSIDISED EDITS — before credits, because a trialing
+ *      creator who has spent them usually still HAS credits and selling them
+ *      more would not unblock anything.
+ *   4. CREDITS.
+ *   5. THE BATCH BOUND, then the reference video — assembly problems, reported
+ *      last so a money blocker is never hidden behind them.
+ *
+ * @param gate `null` while the gate fetch is in flight → not offered.
+ * @param editCount how many clips carry the mark. **0 is a real answer**: an
+ *        unmarked batch quotes nothing and can never render a credit figure.
+ * @param hasReferenceVideo whether the batch carries the one reference link
+ *        every `EditRequest` needs (Q12.3 — `referenceVideoId` is NOT NULL).
+ */
+export function evaluateBatchEditAssign(
+  gate: BatchEditGate | null,
+  editCount: number,
+  hasReferenceVideo: boolean,
+): BatchEditOffer {
+  if (!gate) return { offered: false, reason: "GATE_UNKNOWN" };
+  if (!gate.planEligible) return { offered: false, reason: "PLAN_NOT_ELIGIBLE" };
+
+  const count = Math.max(0, Math.trunc(editCount));
+  const perEditCredits = gate.requiredCredits;
+  const creditMetered = gate.creditMetered;
+  const totalCredits = creditMetered ? perEditCredits * count : 0;
+  const balanceCredits = creditMetered ? gate.balanceCredits : 0;
+  const shortfallCredits = Math.max(0, totalCredits - balanceCredits);
+  const trialEditsRemaining = gate.trialEditsRemaining ?? null;
+
+  const base = {
+    offered: true as const,
+    creditMetered,
+    perEditCredits,
+    editCount: count,
+    totalCredits,
+    balanceCredits,
+    shortfallCredits,
+    trialEditsRemaining,
+  };
+
+  // Nothing marked ⇒ nothing to refuse. A plain batch must never be blocked by
+  // a rule about a product it is not buying.
+  if (count === 0) return { ...base, blocked: null };
+
+  if (gate.accountStatus === "FROZEN") {
+    return {
+      ...base,
+      blocked: {
+        reason: "ACCOUNT_FROZEN",
+        detail:
+          "Your account is on hold, so these can't be sent to the editors. " +
+          "Contact support to sort it out.",
+      },
+    };
+  }
+
+  if (typeof trialEditsRemaining === "number" && trialEditsRemaining < count) {
+    return {
+      ...base,
+      blocked: {
+        reason: "TRIAL_EDIT_LIMIT",
+        detail:
+          trialEditsRemaining <= 0
+            ? "Your free trial's edited videos are all used up. Choose a plan to keep sending videos to the editors."
+            : `Your free trial has ${trialEditsRemaining} edited ${
+                trialEditsRemaining === 1 ? "video" : "videos"
+              } left and you marked ${count}. Un-mark some, or choose a plan.`,
+      },
+    };
+  }
+
+  if (shortfallCredits > 0) {
+    return {
+      ...base,
+      blocked: {
+        reason: "INSUFFICIENT_CREDITS",
+        detail:
+          `${count} ${count === 1 ? "edit costs" : "edits cost"} ` +
+          `${premiumRailCredits(totalCredits)}. You have ` +
+          `${premiumRailCredits(balanceCredits)} — top up, or unmark some.`,
+      },
+    };
+  }
+
+  if (count > MAX_BATCH_EDIT_ITEMS) {
+    return {
+      ...base,
+      blocked: {
+        reason: "TOO_MANY_EDITS",
+        detail: `One batch can send at most ${MAX_BATCH_EDIT_ITEMS} clips to the editors. Un-mark ${
+          count - MAX_BATCH_EDIT_ITEMS
+        } and send those in a second batch.`,
+      },
+    };
+  }
+
+  if (!hasReferenceVideo) {
+    return {
+      ...base,
+      blocked: {
+        reason: "NO_REFERENCE_VIDEO",
+        detail:
+          "Paste one reference link for the batch — an editor needs to see the video you want these cut like.",
+      },
+    };
+  }
+
+  return { ...base, blocked: null };
+}
+
+/** The mark's label, for N clips. Not the single-post copy — see `batchPremiumLabel`. */
+export function batchEditLabel(count: number): string {
+  return count === 1
+    ? "Send this one to an editor"
+    : `Send ${count} of these to an editor`;
+}
+
+/**
+ * The single sentence quoting what the marked clips will cost, or `null` when
+ * there is no number to quote.
+ *
+ * `null` for "nothing is marked" and for "this plan is not credit-metered".
+ *
+ * ⚠️ AND FOR EXACTLY ONE BLOCKER, NOT FOR ALL OF THEM.
+ * {@link batchPremiumCostNote} suppresses itself whenever its offer is blocked,
+ * which is right there because the premium rail's only blockers are about
+ * money and its refusal restates the same total — two sentences about one
+ * number, stacked. Here only `INSUFFICIENT_CREDITS` does that. The others
+ * (a missing reference link, the batch bound) say nothing about price, so
+ * hiding the total behind them would delete the number the creator most needs
+ * while deciding — the answer to "what will fixing this cost me?".
+ *
+ * ⚠️ "CHARGED NOW", NOT "CHARGED WHEN EACH ONE GOES OUT". The premium note says
+ * the latter and it is right about the premium rail, which stores intent. An
+ * edit request debits inside the transaction that creates it, so the money
+ * moves when this batch commits. Saying anything softer here would be the one
+ * kind of lie this whole module exists to prevent.
+ */
+export function batchEditCostNote(offer: BatchEditOffer): string | null {
+  if (!offer.offered) return null;
+  if (!offer.creditMetered) return null;
+  if (offer.editCount === 0) return null;
+  if (offer.blocked?.reason === "INSUFFICIENT_CREDITS") return null;
+  return (
+    `${offer.editCount} ${offer.editCount === 1 ? "clip goes" : "clips go"} to the editors — ` +
+    `${premiumRailCredits(offer.totalCredits)} in total, charged when the batch commits.`
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // RESULTS
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -434,6 +702,10 @@ export interface BatchSummary {
   readonly failed: number;
   /** How many of the failures a "Retry the failures" button would re-run. */
   readonly retryable: number;
+  /** Rows that landed AND reached the editors. */
+  readonly editsCreated: number;
+  /** Rows that landed but whose edit request did not. See `BatchOutcome`. */
+  readonly editsFailed: number;
 }
 
 export function summarizeBatch(
@@ -442,15 +714,19 @@ export function summarizeBatch(
   let planned = 0;
   let failed = 0;
   let retryable = 0;
+  let editsCreated = 0;
+  let editsFailed = 0;
   for (const o of outcomes) {
     if (o.status === "planned") {
       planned += 1;
+      if (o.editRequestId) editsCreated += 1;
+      if (o.editFailure) editsFailed += 1;
       continue;
     }
     failed += 1;
     if (RETRYABLE_FAILURE_CODES.has(o.code)) retryable += 1;
   }
-  return { total: outcomes.length, planned, failed, retryable };
+  return { total: outcomes.length, planned, failed, retryable, editsCreated, editsFailed };
 }
 
 /**
@@ -469,14 +745,28 @@ export function retryableRefs(
     .map((o) => o.ref);
 }
 
-/** `3 of 20 planned` — the one-line summary above the results list. */
+/**
+ * `3 of 20 planned` — the one-line summary above the results list.
+ *
+ * The editing clause is APPENDED rather than folded in, so a batch that sent
+ * nothing to the editors reads exactly as it always did.
+ */
 export function batchSummaryLine(summary: BatchSummary): string {
-  if (summary.total === 0) return "Nothing to plan.";
-  if (summary.failed === 0) {
-    return `All ${summary.total} planned.`;
-  }
-  if (summary.planned === 0) {
-    return `None planned — all ${summary.total} failed.`;
-  }
-  return `${summary.planned} of ${summary.total} planned, ${summary.failed} failed.`;
+  const head =
+    summary.total === 0
+      ? "Nothing to plan."
+      : summary.failed === 0
+        ? `All ${summary.total} planned.`
+        : summary.planned === 0
+          ? `None planned — all ${summary.total} failed.`
+          : `${summary.planned} of ${summary.total} planned, ${summary.failed} failed.`;
+
+  if (summary.editsCreated === 0 && summary.editsFailed === 0) return head;
+  const sent =
+    summary.editsCreated === 0
+      ? "None reached the editors"
+      : `${summary.editsCreated} sent to the editors`;
+  const missed =
+    summary.editsFailed === 0 ? "" : `, ${summary.editsFailed} couldn't be sent`;
+  return `${head} ${sent}${missed}.`;
 }

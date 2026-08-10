@@ -73,16 +73,28 @@ import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { PREMIUM_RAIL_DESCRIPTION } from "@/lib/plan/premium-rail";
 import { usePremiumRailGate } from "@/components/posts/composer/use-premium-rail-gate";
 import {
+  AutoEditGateNoticeBody,
+} from "@/components/discord/AutoEditGateNotice";
+import {
+  useAutoEditGate,
+  type AutoEditGatePayload,
+} from "@/components/discord/useAutoEditGate";
+import {
   DEFAULT_BATCH_INTERVAL_HOURS,
+  MAX_BATCH_EDIT_ITEMS,
   MAX_BATCH_INTERVAL_HOURS,
   MAX_BATCH_ITEMS,
   MIN_BATCH_INTERVAL_HOURS,
+  batchEditCostNote,
+  batchEditLabel,
   batchPremiumCostNote,
   batchPremiumLabel,
   batchSummaryLine,
+  evaluateBatchEditAssign,
   evaluateBatchPremium,
   spreadSchedule,
   summarizeBatch,
+  type BatchEditGate,
   type BatchOutcome,
   type BatchSource,
 } from "@/lib/planner/batch-plan";
@@ -111,6 +123,18 @@ export interface BatchPlanPanelProps {
    * the panel fetches `GET /api/posts/batch-plan` itself.
    */
   readonly allowance?: DayAllowance | null;
+  /**
+   * Pre-resolved editing gate (plan + balance + trial edits), for tests and the
+   * visual harness. Undefined means the panel fetches `GET /api/editing/requests`
+   * itself once the creator reaches the plan screen — the same laziness the
+   * premium gate applies, for the same reason (most batches never mark a clip).
+   */
+  readonly editGate?: BatchEditGate | null;
+  /**
+   * Pre-resolved Discord membership gate. Undefined means `useAutoEditGate`
+   * fetches it. Same seam, same precedent as `allowance` above.
+   */
+  readonly autoEditGate?: AutoEditGatePayload | null;
   /**
    * Transport overrides for the RUN, for the visual harness. Production passes
    * nothing and gets the real uploader.
@@ -155,6 +179,8 @@ export function BatchPlanPanel({
   onBack,
   onPlanned,
   allowance: providedAllowance,
+  editGate: providedEditGate,
+  autoEditGate: providedAutoEditGate,
   runDeps,
 }: BatchPlanPanelProps) {
   const toast = useToast();
@@ -177,6 +203,12 @@ export function BatchPlanPanel({
     String(DEFAULT_BATCH_INTERVAL_HOURS),
   );
   const [premium, setPremium] = useState(false);
+
+  // ── The editor assignment (owner: "assigning vids for auto editing") ────
+  // PER ITEM, unlike the premium mark: an edit costs real credits AT COMMIT, so
+  // "all of them" is a decision a creator makes about a few of them.
+  const [editRefs, setEditRefs] = useState<ReadonlySet<string>>(() => new Set());
+  const [referenceUrl, setReferenceUrl] = useState("");
 
   // ── Run ─────────────────────────────────────────────────────────────────
   const [running, setRunning] = useState(false);
@@ -222,6 +254,67 @@ export function BatchPlanPanel({
   const costNote = batchPremiumCostNote(premiumOffer);
   const premiumBlocked =
     premiumOffer.offered && premiumOffer.blocked !== null ? premiumOffer.blocked : null;
+
+  // ── The editing gate — plan, balance, and the trial's remaining edits ────
+  // Fetched from the EXISTING creator endpoint rather than a new one. It also
+  // returns the creator's requests and campaigns, which this panel ignores;
+  // that is one wasted read on a screen a creator reaches once per batch, and
+  // it is cheaper than a second gate endpoint that could disagree with the one
+  // the slideout and the composer already use.
+  const [editGate, setEditGate] = useState<BatchEditGate | null>(
+    providedEditGate ?? null,
+  );
+  useEffect(() => {
+    if (providedEditGate !== undefined) {
+      setEditGate(providedEditGate);
+      return;
+    }
+    if (screen !== "plan") return;
+    let live = true;
+    void (async () => {
+      try {
+        const res = await fetch("/api/editing/requests");
+        if (!res.ok) return;
+        const body = (await res.json()) as { gate?: BatchEditGate };
+        if (live && body?.gate) setEditGate(body.gate);
+      } catch {
+        // A failed read leaves the gate null, which HIDES the mark entirely.
+        // Fail closed: offering an editor handoff we cannot price is how a
+        // creator commits to a charge nobody quoted.
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [providedEditGate, screen]);
+
+  const fetchedAutoEditGate = useAutoEditGate({
+    enabled: providedAutoEditGate === undefined && screen === "plan",
+  });
+  const autoEditGate = providedAutoEditGate ?? fetchedAutoEditGate.gate;
+
+  const editCount = editRefs.size;
+  const editOffer = useMemo(
+    () => evaluateBatchEditAssign(editGate, editCount, referenceUrl.trim().length > 0),
+    [editGate, editCount, referenceUrl],
+  );
+  const editCostNote = batchEditCostNote(editOffer);
+  const editBlocked =
+    editOffer.offered && editOffer.blocked !== null ? editOffer.blocked : null;
+  // The Discord membership rule is the owner's, and it is a fact about the
+  // creator rather than about a clip — so it hides the whole control and shows
+  // the SHARED notice, never a bespoke sentence.
+  const autoEditGateClosed = autoEditGate !== null && !autoEditGate.allowed;
+  const editOffered = editOffer.offered && !autoEditGateClosed;
+
+  const toggleEdit = useCallback((ref: string, on: boolean) => {
+    setEditRefs((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(ref);
+      else next.delete(ref);
+      return next;
+    });
+  }, []);
 
   // ── Staging ─────────────────────────────────────────────────────────────
 
@@ -305,6 +398,14 @@ export function BatchPlanPanel({
 
   const removeItem = useCallback((ref: string) => {
     setItems((prev) => prev.filter((i) => i.ref !== ref));
+    // Drop the mark with the row. A stale ref would keep quoting (and charging
+    // for) a clip that is no longer in the batch.
+    setEditRefs((prev) => {
+      if (!prev.has(ref)) return prev;
+      const next = new Set(prev);
+      next.delete(ref);
+      return next;
+    });
   }, []);
 
   const setDescription = useCallback((ref: string, description: string) => {
@@ -338,6 +439,7 @@ export function BatchPlanPanel({
       const { outcomes: result } = await runBatchPlan({
         items: runItems,
         campaignId: campaignId || undefined,
+        referenceVideoId: referenceUrl.trim() || undefined,
         deps: {
           uploadVideo: (file, onProgress, signal) =>
             uploadVideoFile(file, { onProgress, signal }),
@@ -364,7 +466,7 @@ export function BatchPlanPanel({
       setRunning(false);
       abortRef.current = null;
     },
-    [campaignId, onPlanned, runDeps],
+    [campaignId, onPlanned, referenceUrl, runDeps],
   );
 
   const start = useCallback(() => {
@@ -377,6 +479,13 @@ export function BatchPlanPanel({
       toast.error(premiumBlocked.detail);
       return;
     }
+    // Same defence, same reason, for the mark that actually spends. The route
+    // re-proves the whole-batch quote and 402s, which is the check a hand-built
+    // request cannot skip.
+    if (editBlocked) {
+      toast.error(editBlocked.detail);
+      return;
+    }
     void execute(
       items.map((item, i) => ({
         ref: item.ref,
@@ -387,9 +496,21 @@ export function BatchPlanPanel({
         description: item.description,
         scheduledAt: times[i] ?? new Date(startAt).toISOString(),
         premiumRail: premium,
+        autoEdit: editOffered && editRefs.has(item.ref),
       })),
     );
-  }, [execute, items, premium, premiumBlocked, startAt, times, toast]);
+  }, [
+    editBlocked,
+    editOffered,
+    editRefs,
+    execute,
+    items,
+    premium,
+    premiumBlocked,
+    startAt,
+    times,
+    toast,
+  ]);
 
   const summary = useMemo(() => summarizeBatch(outcomes), [outcomes]);
 
@@ -411,9 +532,10 @@ export function BatchPlanPanel({
         description: item.description,
         scheduledAt: times[i] ?? new Date(startAt).toISOString(),
         premiumRail: premium,
+        autoEdit: editOffered && editRefs.has(item.ref),
       }));
     void execute(again);
-  }, [execute, items, outcomes, premium, startAt, times]);
+  }, [editOffered, editRefs, execute, items, outcomes, premium, startAt, times]);
 
   const stop = useCallback(() => abortRef.current?.abort(), []);
 
@@ -478,6 +600,17 @@ export function BatchPlanPanel({
             premiumBlockedDetail={premiumBlocked?.detail ?? null}
             costNote={costNote}
             capLine={capLine}
+            editOffered={editOffered}
+            editRefs={editRefs}
+            onToggleEdit={toggleEdit}
+            onToggleEditAll={(on) =>
+              setEditRefs(on ? new Set(items.map((i) => i.ref)) : new Set())
+            }
+            referenceUrl={referenceUrl}
+            onReferenceUrl={setReferenceUrl}
+            editCostNote={editCostNote}
+            editBlockedDetail={editBlocked?.detail ?? null}
+            autoEditGate={autoEditGateClosed ? autoEditGate : null}
             onStart={start}
           />
         )}
@@ -687,6 +820,15 @@ function PlanScreen({
   premiumBlockedDetail,
   costNote,
   capLine,
+  editOffered,
+  editRefs,
+  onToggleEdit,
+  onToggleEditAll,
+  referenceUrl,
+  onReferenceUrl,
+  editCostNote,
+  editBlockedDetail,
+  autoEditGate,
   onStart,
 }: {
   readonly campaigns: readonly BatchPlanCampaign[];
@@ -705,6 +847,18 @@ function PlanScreen({
   readonly premiumBlockedDetail: string | null;
   readonly costNote: string | null;
   readonly capLine: string | null;
+  /** False hides the editor block entirely — an ineligible plan, an unknown
+   *  gate, or a closed Discord gate (which renders the shared notice instead). */
+  readonly editOffered: boolean;
+  readonly editRefs: ReadonlySet<string>;
+  readonly onToggleEdit: (ref: string, on: boolean) => void;
+  readonly onToggleEditAll: (on: boolean) => void;
+  readonly referenceUrl: string;
+  readonly onReferenceUrl: (v: string) => void;
+  readonly editCostNote: string | null;
+  readonly editBlockedDetail: string | null;
+  /** Non-null ONLY when the Discord gate is closed. */
+  readonly autoEditGate: AutoEditGatePayload | null;
   readonly onStart: () => void;
 }) {
   return (
@@ -820,6 +974,79 @@ function PlanScreen({
         </div>
       )}
 
+      {/* ⛳ THE EDITOR ASSIGNMENT (owner: "assigning vids for auto editing").
+          Beside the premium mark, not in a modal and not in a fourth card —
+          both are decisions about the SAME staged clips, and separating them
+          would make the total cost of pressing one button live on two screens.
+
+          THE TWO MARKS DIFFER IN ONE WAY THAT MATTERS: premium is all-or-none
+          because it is stored intent, and this one is PER ITEM because it
+          spends. "Send all" is offered so the common case is still one click. */}
+      {autoEditGate !== null && (
+        <AutoEditGateNoticeBody gate={autoEditGate} className="rounded-xl" />
+      )}
+
+      {editOffered && (
+        <div
+          data-testid="batch-edit-block"
+          className="space-y-3 rounded-xl border border-themed p-3"
+        >
+          <label className="flex cursor-pointer items-start gap-3">
+            <input
+              type="checkbox"
+              checked={editRefs.size > 0 && editRefs.size === items.length}
+              onChange={(e) => onToggleEditAll(e.target.checked)}
+              data-testid="batch-edit-all-toggle"
+              className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-primary)]"
+            />
+            <span className="min-w-0">
+              <span className="block text-sm font-medium text-themed">
+                {batchEditLabel(items.length)}
+              </span>
+              <span className="mt-1 block text-control text-themed-muted">
+                An editor cuts each one for you and it comes back onto its
+                planner row. Tick individual clips below to send only some — up
+                to {MAX_BATCH_EDIT_ITEMS} in one batch.
+              </span>
+            </span>
+          </label>
+
+          {editRefs.size > 0 && (
+            <label className="block">
+              <span className="mb-1.5 block text-control text-themed-muted">
+                Reference link for all {editRefs.size} — the video you want
+                these cut like
+              </span>
+              <Input
+                type="url"
+                value={referenceUrl}
+                onChange={(e) => onReferenceUrl(e.target.value)}
+                placeholder="Paste a TikTok / Instagram / YouTube link"
+                aria-label="Reference link for the batch"
+                data-testid="batch-edit-reference"
+              />
+            </label>
+          )}
+
+          {editCostNote && (
+            <p
+              data-testid="batch-edit-cost"
+              className="text-control font-medium text-themed"
+            >
+              {editCostNote}
+            </p>
+          )}
+          {editBlockedDetail && (
+            <p
+              data-testid="batch-edit-blocked"
+              className="text-control text-[var(--color-danger)]"
+            >
+              {editBlockedDetail}
+            </p>
+          )}
+        </div>
+      )}
+
       {/* A BORDERED scroll region, not a stack of free-floating cards. The
           first shot of this screen clipped the sixth card's caption input
           halfway through with nothing around it, which reads as a rendering
@@ -836,6 +1063,20 @@ function PlanScreen({
                 {formatWhen(times[i])}
               </span>
             </div>
+            {editOffered && (
+              <label className="mt-1.5 flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={editRefs.has(item.ref)}
+                  onChange={(e) => onToggleEdit(item.ref, e.target.checked)}
+                  aria-label={`Send ${item.filename} to an editor`}
+                  className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-[var(--color-primary)]"
+                />
+                <span className="text-control text-themed-muted">
+                  Send to an editor
+                </span>
+              </label>
+            )}
             <Input
               value={item.description}
               onChange={(e) => onDescription(item.ref, e.target.value)}
@@ -855,7 +1096,11 @@ function PlanScreen({
             a presentation fact, and the balance can move under it. */}
         <Button
           onClick={onStart}
-          disabled={items.length === 0 || premiumBlockedDetail !== null}
+          disabled={
+            items.length === 0 ||
+            premiumBlockedDetail !== null ||
+            editBlockedDetail !== null
+          }
           data-batch-run=""
         >
           <Layers className="mr-1.5 h-4 w-4" aria-hidden />
@@ -941,6 +1186,26 @@ function ResultsScreen({
                 {outcome?.status === "failed" && (
                   <span className="mt-0.5 block text-control text-[var(--color-danger)]">
                     {outcome.message}
+                  </span>
+                )}
+                {/* The row landed; its editor handoff is its own outcome. Both
+                    are shown on the row they belong to — a creator who marked
+                    six clips needs to know WHICH one did not reach an editor,
+                    and a summary count cannot say that. */}
+                {outcome?.status === "planned" && outcome.editRequestId && (
+                  <span
+                    data-testid={`batch-edit-sent-${item.ref}`}
+                    className="mt-0.5 block text-control text-themed-muted"
+                  >
+                    Sent to the editors.
+                  </span>
+                )}
+                {outcome?.status === "planned" && outcome.editFailure && (
+                  <span
+                    data-testid={`batch-edit-failed-${item.ref}`}
+                    className="mt-0.5 block text-control text-[var(--color-warning)]"
+                  >
+                    Planned, but not sent to the editors — {outcome.editFailure}
                   </span>
                 )}
                 {!outcome && p?.phase === "sourcing" && typeof p.pct === "number" && (

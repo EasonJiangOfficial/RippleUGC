@@ -14,6 +14,10 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { PREMIUM_RAIL_CREDIT_COST } from "@/lib/plan/premium-rail";
 
+/** What ONE edit request costs. The gate carries it; 4 at rate version 1. */
+const EDIT_CREDITS = 4;
+const REF = "https://www.tiktok.com/@ref/video/1";
+
 // ─── Mocks ──────────────────────────────────────────────────────────────────
 
 const mockRequireSession = vi.hoisted(() => vi.fn());
@@ -45,6 +49,25 @@ vi.mock("@/lib/plan/premium-rail-gate", () => ({
 }));
 vi.mock("@/lib/scheduling/create", () => ({
   createScheduledPostRow: (...a: unknown[]) => mockCreateRow(...a),
+}));
+
+// ── The editor handoff (owner, 2026-08: "assigning vids for auto editing") ──
+// `assignBatchEditRequest` is mocked because it copies an S3 object and opens
+// `createEditRequest`'s transaction; what is under test HERE is the route's
+// batch-level gating and its per-item reporting. The wrapper's own contract —
+// that it reuses `createEditRequest` and never writes a second creation path —
+// is a property of that module, not of this one.
+const mockAutoEditGate = vi.hoisted(() => vi.fn());
+const mockEditGate = vi.hoisted(() => vi.fn());
+const mockAssign = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/discord/auto-edit-gate", () => ({
+  assertAutoEditingAllowed: (...a: unknown[]) => mockAutoEditGate(...a),
+}));
+vi.mock("@/lib/editor/creator-requests", () => ({
+  resolveCreatorEditRequestGate: (...a: unknown[]) => mockEditGate(...a),
+}));
+vi.mock("@/lib/editor/batch-edit-assign", () => ({
+  assignBatchEditRequest: (...a: unknown[]) => mockAssign(...a),
 }));
 
 import { POST, GET } from "@/app/api/posts/batch-plan/route";
@@ -101,6 +124,28 @@ beforeEach(() => {
     requiredCredits: PREMIUM_RAIL_CREDIT_COST,
     accountStatus: "ACTIVE",
   });
+  mockAutoEditGate.mockResolvedValue({
+    allowed: true,
+    reason: "member",
+    message: "You're in the Ripple Discord — auto-editing is available.",
+    joinUrl: "https://discord.gg/x",
+    actionLabel: "Open Discord",
+    userActionable: false,
+  });
+  mockEditGate.mockResolvedValue({
+    plan: "PRO",
+    planEligible: true,
+    creditMetered: true,
+    balanceCredits: 1000,
+    requiredCredits: EDIT_CREDITS,
+    accountStatus: "ACTIVE",
+    trialEditsRemaining: null,
+  });
+  let erSeq = 0;
+  mockAssign.mockImplementation(async () => ({
+    ok: true,
+    editRequestId: `er-${(erSeq += 1)}`,
+  }));
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -358,5 +403,262 @@ describe("GET — the pre-commit allowance", () => {
     const body = await (await GET()).json();
     expect(body.remaining).toBeNull();
     expect(body.limit).toBeNull();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE EDITOR HANDOFF (owner, 2026-08: "assigning vids for auto editing")
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("⛳ marking clips for the editors raises one request per clip", () => {
+  it("creates N edit requests for N marked clips, each pointed at its own row", async () => {
+    const res = await POST(
+      req({
+        referenceVideoId: REF,
+        items: [
+          item(1, { autoEdit: true }),
+          item(2, { autoEdit: true }),
+          item(3, { autoEdit: true }),
+        ],
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(mockAssign).toHaveBeenCalledTimes(3);
+
+    // Each request carries THE ROW IT WAS RAISED FROM — that column is what
+    // stops the delivered cut minting a second planner row for the same video.
+    const posts = mockAssign.mock.calls.map((c) => (c[0] as { scheduledPostId: string }).scheduledPostId);
+    expect(new Set(posts).size).toBe(3);
+
+    // …and the ONE reference link the whole batch shares.
+    for (const call of mockAssign.mock.calls) {
+      expect((call[0] as { referenceVideoId: string }).referenceVideoId).toBe(REF);
+    }
+
+    const body = await res.json();
+    expect(body.outcomes.map((o: { editRequestId?: string }) => o.editRequestId)).toEqual([
+      "er-1",
+      "er-2",
+      "er-3",
+    ]);
+  });
+
+  it("⛳ marks SOME, not all — an unmarked row in the same batch stays plain", async () => {
+    const res = await POST(
+      req({
+        referenceVideoId: REF,
+        items: [item(1, { autoEdit: true }), item(2), item(3, { autoEdit: true })],
+      }),
+    );
+    expect(mockAssign).toHaveBeenCalledTimes(2);
+    const body = await res.json();
+    expect(body.outcomes[1].editRequestId).toBeUndefined();
+    // All three rows still landed.
+    expect(body.planned).toBe(3);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("⛳ marking ZERO clips changes nothing about today's batch", () => {
+  it("never asks Discord, never reads the editing gate, never assigns", async () => {
+    // The regression this guards: a plain batch that started paying for a
+    // Discord round trip and a credit read it has no use for.
+    const res = await POST(req({ items: [item(1), item(2)] }));
+    expect(res.status).toBe(200);
+    expect(mockAutoEditGate).not.toHaveBeenCalled();
+    expect(mockEditGate).not.toHaveBeenCalled();
+    expect(mockAssign).not.toHaveBeenCalled();
+    const body = await res.json();
+    expect(body.planned).toBe(2);
+    for (const o of body.outcomes) {
+      expect(o.editRequestId).toBeUndefined();
+      expect(o.editFailure).toBeUndefined();
+    }
+  });
+
+  it("does not require a reference link", async () => {
+    const res = await POST(req({ items: [item(1)] }));
+    expect(res.status).toBe(200);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("⛳ a closed auto-edit gate refuses the WHOLE batch, creating nothing", () => {
+  it("403s on a Discord membership the server could not confirm", async () => {
+    mockAutoEditGate.mockResolvedValue({
+      allowed: false,
+      reason: "not_in_guild",
+      message: "Auto-editing is for members of the Ripple Discord.",
+      joinUrl: "https://discord.gg/x",
+      actionLabel: "Join the Discord",
+      userActionable: true,
+    });
+
+    const res = await POST(
+      req({
+        referenceVideoId: REF,
+        items: [item(1, { autoEdit: true }), item(2), item(3)],
+      }),
+    );
+
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body.code).toBe("AUTO_EDIT_GATE_CLOSED");
+    // The server's own sentence, so the composer can render it verbatim.
+    expect(body.error).toMatch(/Ripple Discord/);
+    // NOTHING was created — not even the two rows that were never marked.
+    // Planning "as much as we can" would split the batch the creator committed.
+    expect(mockCreateRow).not.toHaveBeenCalled();
+    expect(mockAssign).not.toHaveBeenCalled();
+  });
+
+  it("fails CLOSED on an unreachable Discord, and says so honestly", async () => {
+    mockAutoEditGate.mockResolvedValue({
+      allowed: false,
+      reason: "unreachable",
+      message: "We couldn't reach Discord to confirm your membership.",
+      joinUrl: "https://discord.gg/x",
+      actionLabel: "Join the Discord",
+      userActionable: false,
+    });
+    const res = await POST(
+      req({ referenceVideoId: REF, items: [item(1, { autoEdit: true })] }),
+    );
+    expect(res.status).toBe(403);
+    expect(mockCreateRow).not.toHaveBeenCalled();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("⛳ an unaffordable batch is refused up front, with nothing created", () => {
+  it("402s a creator whose balance covers ONE edit but not the batch", async () => {
+    // The exact bug the batch predicate exists for: 4 >= 4 passes the
+    // single-request check, and the batch costs 12. An edit DEBITS AT SUBMIT,
+    // so letting this run would take money for the first and refuse the rest.
+    mockEditGate.mockResolvedValue({
+      plan: "PRO",
+      planEligible: true,
+      creditMetered: true,
+      balanceCredits: EDIT_CREDITS,
+      requiredCredits: EDIT_CREDITS,
+      accountStatus: "ACTIVE",
+      trialEditsRemaining: null,
+    });
+
+    const res = await POST(
+      req({
+        referenceVideoId: REF,
+        items: [
+          item(1, { autoEdit: true }),
+          item(2, { autoEdit: true }),
+          item(3, { autoEdit: true }),
+        ],
+      }),
+    );
+
+    expect(res.status).toBe(402);
+    const body = await res.json();
+    expect(body.code).toBe("INSUFFICIENT_CREDITS");
+    expect(body.requiredCredits).toBe(3 * EDIT_CREDITS);
+    expect(body.shortfallCredits).toBe(3 * EDIT_CREDITS - EDIT_CREDITS);
+    expect(mockCreateRow).not.toHaveBeenCalled();
+    expect(mockAssign).not.toHaveBeenCalled();
+  });
+
+  it("⛳ 403s when the free trial's subsidised edits cannot cover the batch", async () => {
+    // Counted in EDITS, not credits, and enforced one request at a time inside
+    // createEditRequest — so a batch would otherwise beat it by arithmetic.
+    mockEditGate.mockResolvedValue({
+      plan: "MAX",
+      planEligible: true,
+      creditMetered: true,
+      balanceCredits: 1000,
+      requiredCredits: EDIT_CREDITS,
+      accountStatus: "ACTIVE",
+      trialEditsRemaining: 1,
+    });
+    const res = await POST(
+      req({
+        referenceVideoId: REF,
+        items: [item(1, { autoEdit: true }), item(2, { autoEdit: true })],
+      }),
+    );
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe("TRIAL_EDIT_LIMIT");
+    expect(mockCreateRow).not.toHaveBeenCalled();
+  });
+
+  it("400s a marked batch with no reference link — the column is NOT NULL", async () => {
+    const res = await POST(req({ items: [item(1, { autoEdit: true })] }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe("NO_REFERENCE_VIDEO");
+    expect(mockCreateRow).not.toHaveBeenCalled();
+  });
+
+  it("400s a marked item that carries no video — there is nothing to edit", async () => {
+    const res = await POST(
+      req({
+        referenceVideoId: REF,
+        items: [item(1, { autoEdit: true, videoId: undefined })],
+      }),
+    );
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe("AUTO_EDIT_WITHOUT_MATERIAL");
+    expect(mockCreateRow).not.toHaveBeenCalled();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("⛳ one clip failing to reach the editors does not lose the others", () => {
+  it("reports the failure on ITS row and keeps every other row and request", async () => {
+    // The commonest real cause: the trial cap is counted under an advisory lock
+    // INSIDE createEditRequest, so it can still bite between the batch quote
+    // and the individual call.
+    mockAssign
+      .mockResolvedValueOnce({ ok: true, editRequestId: "er-1" })
+      .mockResolvedValueOnce({
+        ok: false,
+        message: "Your free trial includes 5 edited videos and you have used all 5.",
+      })
+      .mockResolvedValueOnce({ ok: true, editRequestId: "er-3" });
+
+    const res = await POST(
+      req({
+        referenceVideoId: REF,
+        items: [
+          item(1, { autoEdit: true }),
+          item(2, { autoEdit: true }),
+          item(3, { autoEdit: true }),
+        ],
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+
+    // ⛳ THE ROW STILL LANDED. It is not a `failed` outcome, because the row is
+    // committed and re-running the item would mint a SECOND one for one video.
+    expect(body.planned).toBe(3);
+    expect(body.outcomes[1].status).toBe("planned");
+    expect(body.outcomes[1].editRequestId).toBeUndefined();
+    expect(body.outcomes[1].editFailure).toMatch(/free trial/i);
+
+    // The others are untouched.
+    expect(body.outcomes[0].editRequestId).toBe("er-1");
+    expect(body.outcomes[2].editRequestId).toBe("er-3");
+  });
+
+  it("a row the day cap deferred never reaches the editors", async () => {
+    // No row ⇒ nothing to attach a request to, and nothing to charge for.
+    mockRemaining.mockResolvedValue({ limit: 40, usedToday: 39, remaining: 1 });
+    const res = await POST(
+      req({
+        referenceVideoId: REF,
+        items: [item(1, { autoEdit: true }), item(2, { autoEdit: true })],
+      }),
+    );
+    const body = await res.json();
+    expect(body.outcomes[1].code).toBe("DAY_CAP_REACHED");
+    expect(mockAssign).toHaveBeenCalledTimes(1);
   });
 });

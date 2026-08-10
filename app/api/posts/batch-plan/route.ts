@@ -53,8 +53,20 @@
  *     rows land and three are reported deferred; refusing all twenty because
  *     the eighteenth did not fit is the failure this whole design is against.
  *
+ *   EDITOR ASSIGNMENT NOT ALLOWED / NOT AFFORDABLE → 403 / 402, NOTHING CREATED.
+ *     Added 2026-08 for the owner's third leg (*"assigning vids for auto
+ *     editing"*). The SAME argument as the premium refusal and then some: an
+ *     `EditRequest` is CHARGED AT SUBMIT, not quoted for later, so a batch
+ *     allowed to run as far as the balance stretches would take real money for
+ *     the first few clips and refuse the rest. The Discord membership gate and
+ *     the whole-batch credit/trial quote are therefore both proven BEFORE the
+ *     first row is inserted. See `evaluateBatchEditAssign`.
+ *
  *   A BAD/FOREIGN videoId → per item, `ROW_FAILED`, the rest still planned.
  *   AN INSERT THAT THREW → per item, `ROW_FAILED`, the rest still planned.
+ *   AN EDIT REQUEST THAT WAS REFUSED AFTER ITS ROW LANDED → the row stays
+ *     `planned` and carries `editFailure`. NOT a failed item: the row is
+ *     committed, so re-running it would mint a second one for the same video.
  *
  * ═══ CREDITS: A PLAIN BATCH CANNOT COST ANYTHING ══════════════════════════
  * Not by a rule, by SHAPE. Rows land targetless and unenqueued, and `BATCH_PLAN`
@@ -67,6 +79,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import type { Plan } from "@prisma/client";
 
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
@@ -82,10 +95,14 @@ import {
   type EffectivePlanUser,
 } from "@/lib/plan";
 import { resolvePremiumRailGate } from "@/lib/plan/premium-rail-gate";
+import { assertAutoEditingAllowed } from "@/lib/discord/auto-edit-gate";
+import { resolveCreatorEditRequestGate } from "@/lib/editor/creator-requests";
+import { assignBatchEditRequest } from "@/lib/editor/batch-edit-assign";
 import {
   MAX_BATCH_ITEMS,
   allocateDayCap,
   dayCapMessage,
+  evaluateBatchEditAssign,
   evaluateBatchPremium,
   type BatchOutcome,
 } from "@/lib/planner/batch-plan";
@@ -116,10 +133,35 @@ const itemSchema = z.object({
    * convention `POST /api/posts` documents.
    */
   premiumRail: z.boolean().optional(),
+  /**
+   * ⛳ SEND THIS CLIP TO THE EDITORS (owner: *"assigning vids for auto
+   * editing"*). Per item, because a creator marks SOME of a batch, not all of
+   * it. Sent only when marked; omitted means a plain planner row, exactly as
+   * before this field existed.
+   *
+   * ⚠️ NOT LIKE `premiumRail`, WHICH IS STORED INTENT. This one SPENDS: it
+   * raises a real `EditRequest` through `createEditRequest`, which debits the
+   * creator inside the transaction that creates it. See the batch quote below.
+   */
+  autoEdit: z.boolean().optional(),
 });
 
 const schema = z.object({
   campaignId: z.string().min(1).optional(),
+  /**
+   * ONE reference link for the WHOLE batch — required as soon as anything is
+   * marked `autoEdit`, and meaningless otherwise.
+   *
+   * `EditRequest.referenceVideoId` is NOT NULL by design (Q12.3), so every
+   * request needs one; asking per clip would be N pastes, which is precisely
+   * the one-at-a-time chore batching exists to remove. The two existing
+   * reference pickers (`InspirationPickerPanel`, `ReferenceFromUrlInput`) both
+   * PATCH an existing post, so neither can run before this request has created
+   * any — hence a plain link, stored verbatim with a null
+   * `referenceVideoType`, which is the shape the editor board already renders
+   * as a hyperlink.
+   */
+  referenceVideoId: z.string().trim().min(1).max(255).optional(),
   items: z.array(itemSchema).min(1).max(MAX_BATCH_ITEMS),
 });
 
@@ -186,6 +228,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     }
 
     const { campaignId, items } = parsed.data;
+    const referenceVideoId = (parsed.data.referenceVideoId ?? "").trim();
 
     // Duplicate refs would make the outcome list unmatchable on the client and
     // are only reachable from a hand-built request. 400 rather than dedupe:
@@ -218,7 +261,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // single post, so re-using it here would let a creator holding 2 credits
     // mark twenty rows premium — see the bug docblock on `evaluateBatchPremium`.
     const premiumCount = items.filter((i) => i.premiumRail === true).length;
-    if (premiumCount > 0) {
+    const editCount = items.filter((i) => i.autoEdit === true).length;
+
+    // Resolved ONCE for both paid marks. It MUST be the EFFECTIVE plan: a
+    // lapsed trial still stores MAX while `effectivePlan` collapses it to FREE.
+    let plan: Plan | null = null;
+    if (premiumCount > 0 || editCount > 0) {
       const planUser = await prisma.user.findUnique({
         where: { id: userId! },
         select: EFFECTIVE_PLAN_SELECT,
@@ -226,10 +274,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       if (!planUser) {
         return NextResponse.json({ error: "User not found" }, { status: 404 });
       }
-      const gate = await resolvePremiumRailGate(
-        userId!,
-        effectivePlan(planUser as EffectivePlanUser),
-      );
+      plan = effectivePlan(planUser as EffectivePlanUser);
+    }
+
+    if (premiumCount > 0) {
+      const gate = await resolvePremiumRailGate(userId!, plan!);
       const offer = evaluateBatchPremium(gate, premiumCount);
 
       if (!offer.offered) {
@@ -260,6 +309,101 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
           { status: 402 },
         );
       }
+    }
+
+    // ── THE EDIT ASSIGNMENT, GATED AND PRICED FOR THE WHOLE BATCH ──────────
+    //
+    // ⚠️ THIS IS THE SECOND REFUSAL THAT LOSES THE WHOLE BATCH, AND IT LOSES IT
+    // HARDER THAN THE PREMIUM ONE. A premium mark is stored intent — nothing is
+    // owed when the batch commits. An edit request is CHARGED AT SUBMIT, inside
+    // `createEditRequest`'s transaction. So a batch that were allowed to run
+    // "as far as the balance stretches" would take the creator's money for the
+    // first two clips and refuse the other eight, having already committed
+    // their planner rows. Refusing up front costs one click (un-mark, or top
+    // up) and no re-upload, because the files are still staged in the browser.
+    //
+    // Nothing here runs for a batch that marked nothing — a plain batch must
+    // never touch the credit engine, the Discord API, or the editor gate.
+    let editBrandId: string | null = null;
+    if (editCount > 0) {
+      // Material is the whole point of an assignment, and the clip IS the
+      // material (see lib/editor/batch-edit-assign.ts). A marked item with no
+      // video is only reachable from a hand-built request.
+      if (items.some((i) => i.autoEdit === true && !i.videoId)) {
+        return NextResponse.json(
+          {
+            error:
+              "A clip can only be sent to the editors once it has finished uploading.",
+            code: "AUTO_EDIT_WITHOUT_MATERIAL",
+          },
+          { status: 400 },
+        );
+      }
+
+      // ⛳ THE DISCORD GATE (owner: *"for autoediting the user must be in the
+      // discord server, add a check to see if theyre in there"*). Batch-level,
+      // because it is a fact about the creator and not about a clip. Fail
+      // closed — `assertAutoEditingAllowed` never throws and never reports
+      // `allowed` on anything short of a confirmed membership.
+      const discordGate = await assertAutoEditingAllowed(userId!);
+      if (!discordGate.allowed) {
+        return NextResponse.json(
+          { error: discordGate.message, code: "AUTO_EDIT_GATE_CLOSED", gate: discordGate },
+          { status: 403 },
+        );
+      }
+
+      const editGate = await resolveCreatorEditRequestGate(userId!, plan!);
+      const offer = evaluateBatchEditAssign(
+        editGate,
+        editCount,
+        referenceVideoId.length > 0,
+      );
+
+      if (!offer.offered) {
+        return NextResponse.json(
+          {
+            error:
+              "Sending videos to the editors is available on the Pro and Max plans. " +
+              "Un-mark these and plan them without an editor.",
+            code: offer.reason,
+          },
+          { status: 403 },
+        );
+      }
+      if (offer.blocked) {
+        // TRIAL_EDIT_LIMIT is an ENTITLEMENT refusal, not a payment one, and it
+        // shares 403 with the plan gate for the reason the submit route states:
+        // a trialing creator who has spent their subsidised edits usually still
+        // HAS credits, so the buy-top-ups upsell would sell them something that
+        // does not unblock them.
+        const status =
+          offer.blocked.reason === "TRIAL_EDIT_LIMIT"
+            ? 403
+            : offer.blocked.reason === "INSUFFICIENT_CREDITS" ||
+                offer.blocked.reason === "ACCOUNT_FROZEN"
+              ? 402
+              : 400;
+        return NextResponse.json(
+          {
+            error: offer.blocked.detail,
+            code: offer.blocked.reason,
+            requiredCredits: offer.totalCredits,
+            balanceCredits: offer.balanceCredits,
+            shortfallCredits: offer.shortfallCredits,
+          },
+          { status },
+        );
+      }
+
+      // Snapshotted at submit, exactly as `POST /api/editing/requests` does —
+      // brand editors read this column; a brand-null request is served by
+      // GLOBAL editors.
+      const creator = await prisma.user.findUnique({
+        where: { id: userId! },
+        select: { brandId: true },
+      });
+      editBrandId = creator?.brandId ?? null;
     }
 
     // ── The videos, verified as THIS creator's ─────────────────────────────
@@ -358,6 +502,48 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
               select: { id: true },
             }),
         );
+
+        // ── The editor handoff, per item, AFTER the row exists ─────────────
+        // The row is the link target (`EditRequest.scheduledPostId`), so it has
+        // to exist first — that column is what makes `addDeliveredEditToPlanner`
+        // return THIS row instead of minting a second one for the same video.
+        //
+        // ⚠️ A FAILED ASSIGNMENT DOES NOT UN-PLAN THE ROW. The row is committed
+        // and re-running the item would mint a duplicate; the failure is
+        // reported ON that row with the server's own sentence, and the recovery
+        // is the per-row "Send this to an editor" the slideout already carries.
+        // The commonest cause is the trial-subsidy cap, which is counted under
+        // an advisory lock inside `createEditRequest` and so can still bite
+        // between the batch quote above and this call.
+        if (item.autoEdit === true) {
+          const assigned = await assignBatchEditRequest({
+            creatorUserId: userId!,
+            plan: plan!,
+            videoId: item.videoId!,
+            referenceVideoId,
+            brandId: editBrandId,
+            campaignId: campaignId ?? null,
+            scheduledPostId: row.id,
+            caption: item.description || null,
+          });
+          outcomes.push(
+            assigned.ok
+              ? {
+                  ref: item.ref,
+                  status: "planned",
+                  postId: row.id,
+                  editRequestId: assigned.editRequestId,
+                }
+              : {
+                  ref: item.ref,
+                  status: "planned",
+                  postId: row.id,
+                  editFailure: assigned.message,
+                },
+          );
+          continue;
+        }
+
         outcomes.push({ ref: item.ref, status: "planned", postId: row.id });
       } catch (err) {
         // ⚠️ ONE ITEM'S THROW MUST NOT UNWIND THE BATCH. Each row is its own

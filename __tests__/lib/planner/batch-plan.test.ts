@@ -336,7 +336,17 @@ describe("the summary tells the truth about a partial batch", () => {
       failed("c", "ROW_FAILED"),
       failed("d", "DAY_CAP_REACHED"),
     ]);
-    expect(s).toEqual({ total: 4, planned: 2, failed: 2, retryable: 1 });
+    // Still an exact-shape assertion, widened for the editor-handoff counters
+    // added in 2026-08 — and asserting they are ZERO for a batch that marked
+    // nothing is the point: the plain batch's summary is unchanged.
+    expect(s).toEqual({
+      total: 4,
+      planned: 2,
+      failed: 2,
+      retryable: 1,
+      editsCreated: 0,
+      editsFailed: 0,
+    });
   });
 
   it("never reads as a success when anything failed", () => {

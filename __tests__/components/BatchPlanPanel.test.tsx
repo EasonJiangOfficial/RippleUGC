@@ -365,3 +365,230 @@ describe("⛳ a partial failure keeps the successes and offers a scoped retry", 
     expect(screen.queryByTestId("batch-retry")).toBeNull();
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE EDITOR HANDOFF (owner, 2026-08: "assigning vids for auto editing")
+// ═══════════════════════════════════════════════════════════════════════════
+
+const EDIT_CREDITS = 4;
+
+function editGate(over: Record<string, unknown> = {}) {
+  return {
+    planEligible: true,
+    creditMetered: true,
+    balanceCredits: 1000,
+    requiredCredits: EDIT_CREDITS,
+    accountStatus: "ACTIVE" as const,
+    trialEditsRemaining: null,
+    ...over,
+  };
+}
+
+const OPEN_DISCORD = {
+  allowed: true,
+  reason: "member",
+  message: "You're in the Ripple Discord — auto-editing is available.",
+  joinUrl: "https://discord.gg/x",
+  actionLabel: "Open Discord",
+  userActionable: false,
+};
+
+describe("⛳ a batch that marks nothing says nothing about editing", () => {
+  it("renders no credit sentence and no editor copy", async () => {
+    const user = userEvent.setup();
+    renderPanel({ editGate: editGate(), autoEditGate: OPEN_DISCORD });
+    await stageAndContinue(user, 3);
+
+    expect(screen.queryByTestId("batch-edit-cost")).toBeNull();
+    expect(screen.queryByTestId("batch-edit-blocked")).toBeNull();
+    // The reference input only appears once something is marked — asking for a
+    // link nobody needs is the chore this flow exists to remove.
+    expect(screen.queryByTestId("batch-edit-reference")).toBeNull();
+    expect(screen.getByRole("button", { name: /Plan 3 videos/i })).toBeEnabled();
+  });
+
+  it("⛳ hides the control entirely while the gate is unknown — fail closed", async () => {
+    const user = userEvent.setup();
+    renderPanel({ editGate: null, autoEditGate: OPEN_DISCORD });
+    await stageAndContinue(user, 2);
+    expect(screen.queryByTestId("batch-edit-block")).toBeNull();
+  });
+
+  it("hides it on a plan that is not eligible (Q8 — no credit words for LITE)", async () => {
+    const user = userEvent.setup();
+    renderPanel({
+      editGate: editGate({ planEligible: false }),
+      autoEditGate: OPEN_DISCORD,
+    });
+    await stageAndContinue(user, 2);
+    expect(screen.queryByTestId("batch-edit-block")).toBeNull();
+  });
+});
+
+describe("⛳ the editor total is quoted BEFORE the commit, as one number", () => {
+  it("prices the MARKED clips, not the batch and not one", async () => {
+    const user = userEvent.setup();
+    renderPanel({ editGate: editGate(), autoEditGate: OPEN_DISCORD });
+    await stageAndContinue(user, 5);
+
+    // Mark two of the five.
+    await user.click(screen.getByLabelText("Send clip-1.mp4 to an editor"));
+    await user.click(screen.getByLabelText("Send clip-3.mp4 to an editor"));
+
+    const note = await screen.findByTestId("batch-edit-cost");
+    expect(note).toHaveTextContent(`${2 * EDIT_CREDITS} credits`);
+    // The money moves on commit, not "when each one goes out" — that is the
+    // premium rail's wording and it would be a lie about an EDIT debit.
+    expect(note).toHaveTextContent(/charged when the batch commits/i);
+  });
+
+  it("⛳ blocks the run when the balance covers ONE edit but not the marked set", async () => {
+    const user = userEvent.setup();
+    renderPanel({
+      editGate: editGate({ balanceCredits: EDIT_CREDITS }),
+      autoEditGate: OPEN_DISCORD,
+    });
+    await stageAndContinue(user, 3);
+    await user.click(screen.getByTestId("batch-edit-all-toggle"));
+
+    const blocked = await screen.findByTestId("batch-edit-blocked");
+    expect(blocked).toHaveTextContent(`${3 * EDIT_CREDITS} credits`);
+    expect(screen.getByRole("button", { name: /Plan 3 videos/i })).toBeDisabled();
+    // The refusal already names the total; two sentences about one number is
+    // the stacking `batchEditCostNote` refuses.
+    expect(screen.queryByTestId("batch-edit-cost")).toBeNull();
+  });
+
+  it("blocks until the one reference link is pasted, then releases", async () => {
+    const user = userEvent.setup();
+    renderPanel({ editGate: editGate(), autoEditGate: OPEN_DISCORD });
+    await stageAndContinue(user, 2);
+    await user.click(screen.getByTestId("batch-edit-all-toggle"));
+
+    expect(await screen.findByTestId("batch-edit-blocked")).toHaveTextContent(
+      /reference link/i,
+    );
+    expect(screen.getByRole("button", { name: /Plan 2 videos/i })).toBeDisabled();
+
+    await user.type(
+      screen.getByTestId("batch-edit-reference"),
+      "https://www.tiktok.com/@ref/video/1",
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Plan 2 videos/i })).toBeEnabled(),
+    );
+  });
+
+  it("un-staging a marked clip stops it being quoted for", async () => {
+    const user = userEvent.setup();
+    renderPanel({ editGate: editGate(), autoEditGate: OPEN_DISCORD });
+
+    const input = screen.getByTestId("batch-file-input") as HTMLInputElement;
+    await user.upload(input, [videoFile("clip-1.mp4"), videoFile("clip-2.mp4")]);
+    await user.click(screen.getByRole("button", { name: /^Continue$/ }));
+    await screen.findByRole("heading", { name: /When should these go out\?/i });
+
+    await user.click(screen.getByTestId("batch-edit-all-toggle"));
+    expect(await screen.findByTestId("batch-edit-cost")).toHaveTextContent(
+      `${2 * EDIT_CREDITS} credits`,
+    );
+
+    // Back to the source screen and drop one.
+    await user.click(screen.getByRole("button", { name: /^Back$/ }));
+    await user.click(screen.getByRole("button", { name: /Remove clip-2\.mp4/i }));
+    await user.click(screen.getByRole("button", { name: /^Continue$/ }));
+
+    expect(await screen.findByTestId("batch-edit-cost")).toHaveTextContent(
+      `${EDIT_CREDITS} credits`,
+    );
+  });
+});
+
+describe("⛳ a closed Discord gate shows the SHARED notice, not a new sentence", () => {
+  it("renders AutoEditGateNotice's body and no editor control at all", async () => {
+    const user = userEvent.setup();
+    renderPanel({
+      editGate: editGate(),
+      autoEditGate: {
+        allowed: false,
+        reason: "not_in_guild",
+        message: "Auto-editing is for members of the Ripple Discord.",
+        joinUrl: "https://discord.gg/x",
+        actionLabel: "Join the Discord",
+        userActionable: true,
+      },
+    });
+    await stageAndContinue(user, 3);
+
+    const notice = await screen.findByTestId("auto-edit-gate-notice");
+    expect(notice).toHaveAttribute("data-reason", "not_in_guild");
+    // The server's own sentence, verbatim.
+    expect(notice).toHaveTextContent(/Ripple Discord/);
+    // Nothing markable — a control that cannot be honoured is worse than none.
+    expect(screen.queryByTestId("batch-edit-block")).toBeNull();
+    // …and the plain batch is NOT blocked by it.
+    expect(screen.getByRole("button", { name: /Plan 3 videos/i })).toBeEnabled();
+  });
+});
+
+describe("⛳ the run carries the marks and the batch's one reference", () => {
+  it("sends autoEdit per item and referenceVideoId once", async () => {
+    const user = userEvent.setup();
+    uploadVideoFile.mockImplementation(async (file: File) => ({
+      videoId: `vid-${file.name}`,
+    }));
+    const posted: Record<string, unknown>[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (String(url).includes("/api/posts/batch-plan") && init?.method === "POST") {
+          const sent = JSON.parse(String(init.body)) as Record<string, unknown>;
+          posted.push(sent);
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              outcomes: (sent.items as { ref: string }[]).map((i, ix) => ({
+                ref: i.ref,
+                status: "planned",
+                postId: `post-${i.ref}`,
+                ...(ix === 0 ? { editRequestId: "er-1" } : {}),
+                ...(ix === 1 ? { editFailure: "Your trial's edits are used up." } : {}),
+              })),
+            }),
+          };
+        }
+        return { ok: false, status: 404, json: async () => ({}) };
+      }),
+    );
+
+    renderPanel({ editGate: editGate(), autoEditGate: OPEN_DISCORD });
+    await stageAndContinue(user, 3);
+    await user.click(screen.getByLabelText("Send clip-1.mp4 to an editor"));
+    await user.click(screen.getByLabelText("Send clip-2.mp4 to an editor"));
+    await user.type(
+      screen.getByTestId("batch-edit-reference"),
+      "https://www.tiktok.com/@ref/video/1",
+    );
+    await user.click(screen.getByRole("button", { name: /Plan 3 videos/i }));
+
+    await waitFor(() => expect(posted).toHaveLength(1));
+    const body = posted[0] as {
+      referenceVideoId: string;
+      items: { autoEdit?: boolean }[];
+    };
+    expect(body.referenceVideoId).toBe("https://www.tiktok.com/@ref/video/1");
+    expect(body.items.map((i) => i.autoEdit === true)).toEqual([true, true, false]);
+
+    // ⛳ THE PER-ROW REPORT. A creator who marked two needs to know WHICH one
+    // did not reach an editor; a summary count cannot say that.
+    await waitFor(() =>
+      expect(screen.getByTestId("batch-summary")).toHaveTextContent(
+        /1 sent to the editors, 1 couldn't be sent/i,
+      ),
+    );
+    expect(screen.getByText(/Your trial's edits are used up/i)).toBeInTheDocument();
+    // The row still landed — it is not offered as a retryable failure.
+    expect(screen.queryByRole("button", { name: /Retry/i })).toBeNull();
+  });
+});

@@ -200,6 +200,9 @@ async function walkToScheduleStep(caption: string) {
   await flush();
 
   fireEvent.click(screen.getByText("Plan"));
+  // Plan asks one-or-batch first (owner, 2026-08). These walks are the
+  // SINGLE plan flow.
+  fireEvent.click(screen.getByText("Just one"));
   await flush();
   // reference (and, on the epic, assets) never block → caption
   await advanceToStep("What does this post say?");
@@ -230,6 +233,9 @@ async function walkToPlatformsStep(caption: string) {
   await flush();
 
   fireEvent.click(screen.getByText("Plan"));
+  // Plan asks one-or-batch first (owner, 2026-08). These walks are the
+  // SINGLE plan flow.
+  fireEvent.click(screen.getByText("Just one"));
   await flush();
   await advanceToStep("What does this post say?");
   if (caption) {

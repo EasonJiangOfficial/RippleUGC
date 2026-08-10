@@ -103,6 +103,9 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.waitForTimeout(150);
+      // The bulk/single fork (owner, 2026-08): Plan asks how many first.
+      await page.getByRole("button", { name: /Just one/ }).click();
       await page.waitForTimeout(250);
       await page.getByRole("radio", { name: /Glow Skincare/ }).click();
       await page.waitForTimeout(250);
@@ -130,6 +133,9 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.waitForTimeout(150);
+      // The bulk/single fork (owner, 2026-08): Plan asks how many first.
+      await page.getByRole("button", { name: /Just one/ }).click();
       await page.waitForTimeout(250);
       await page.getByRole("radio", { name: /Glow Skincare/ }).click();
       for (let i = 0; i < 2; i++) {
@@ -161,6 +167,9 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.waitForTimeout(150);
+      // The bulk/single fork (owner, 2026-08): Plan asks how many first.
+      await page.getByRole("button", { name: /Just one/ }).click();
       await page.waitForTimeout(250);
       for (let i = 0; i < 2; i++) {
         await page.getByRole("button", { name: "Continue" }).click();
@@ -235,6 +244,9 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.waitForTimeout(150);
+      // The bulk/single fork (owner, 2026-08): Plan asks how many first.
+      await page.getByRole("button", { name: /Just one/ }).click();
       await page.waitForTimeout(250);
       await page.getByRole("radio", { name: /Glow Skincare/ }).click();
       await page.getByRole("button", { name: "Continue" }).click();
@@ -249,6 +261,9 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.waitForTimeout(150);
+      // The bulk/single fork (owner, 2026-08): Plan asks how many first.
+      await page.getByRole("button", { name: /Just one/ }).click();
       await page.waitForTimeout(250);
       // Two campaigns in the fixture, so step ① starts unanswered and blocks —
       // the real behaviour, and worth driving rather than fixturing around.

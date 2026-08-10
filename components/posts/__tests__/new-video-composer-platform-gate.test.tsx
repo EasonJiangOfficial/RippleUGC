@@ -294,6 +294,8 @@ async function toPlatforms(
 ) {
   renderComposer(campaign);
   await user.click(screen.getByRole("button", { name: /^Plan/ }));
+    // The bulk/single fork (owner, 2026-08): Plan now asks how many first.
+    await user.click(screen.getByRole("button", { name: /Just one/i }));
   await advanceTo(user, "Where should it post?");
 }
 
@@ -405,6 +407,8 @@ describe("YouTube fails the same way, so it is gated the same way", () => {
     const user = userEvent.setup();
     renderComposer(WITH_YOUTUBE);
     await user.click(screen.getByRole("button", { name: /^Plan/ }));
+    // The bulk/single fork (owner, 2026-08): Plan now asks how many first.
+    await user.click(screen.getByRole("button", { name: /Just one/i }));
     await advanceTo(user, "What does this post say?");
     fireEvent.change(screen.getByLabelText("Caption"), {
       target: { value: "morning routine" },
@@ -429,6 +433,8 @@ describe("the late guard in handleFinish no longer strands anyone", () => {
       />,
     );
     await user.click(screen.getByRole("button", { name: /^Plan/ }));
+    // The bulk/single fork (owner, 2026-08): Plan now asks how many first.
+    await user.click(screen.getByRole("button", { name: /Just one/i }));
     await advanceTo(user, "Where should it post?");
     await user.click(screen.getByRole("button", { name: /@writingwitheason/ }));
     await user.click(screen.getByRole("button", { name: "options loaded" }));

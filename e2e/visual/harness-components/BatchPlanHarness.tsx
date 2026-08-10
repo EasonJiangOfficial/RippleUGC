@@ -23,6 +23,7 @@
 import { useState } from "react";
 
 import { BatchPlanPanel } from "@/components/posts/composer/BatchPlanPanel";
+import type { AutoEditGatePayload } from "@/components/discord/useAutoEditGate";
 import type { BatchRunDeps } from "@/lib/planner/batch-plan-run";
 import { PREMIUM_RAIL_CREDIT_COST } from "@/lib/plan/premium-rail";
 
@@ -38,7 +39,13 @@ export type BatchHarnessWorld =
   /** The plan screen where the day cap will truncate the batch. */
   | "capped"
   /** ③ Results — a MIXED batch: some planned, an upload dead, a cap deferral. */
-  | "results";
+  | "results"
+  /** ② Plan — 5 clips all marked for the editors, total quoted, link still wanted. */
+  | "editAssign"
+  /** ② Plan — 4 clips marked on a one-edit balance (blocked, with the total). */
+  | "editShortfall"
+  /** ② Plan — the Discord gate is closed: the shared notice, and NO control. */
+  | "editGateClosed";
 
 interface World {
   readonly label: string;
@@ -50,6 +57,41 @@ interface World {
   readonly drive: boolean;
   /** Press "Plan N videos" too, so the results screen renders. */
   readonly run?: boolean;
+  /** Editing gate. `undefined` ⇒ the panel fetches; `null` ⇒ unknown (hidden). */
+  readonly editGate?: {
+    planEligible: boolean;
+    creditMetered: boolean;
+    balanceCredits: number;
+    requiredCredits: number;
+    accountStatus: "ACTIVE" | "FROZEN" | null;
+    trialEditsRemaining: number | null;
+  } | null;
+  readonly autoEditGate?: AutoEditGatePayload | null;
+  /** Tick "Send all N to an editor" once the plan screen is up. */
+  readonly markAllForEditing?: boolean;
+}
+
+/** 4 credits an edit, the rate-table figure the real gate carries. */
+const EDIT_CREDITS = 4;
+
+const DISCORD_OPEN: AutoEditGatePayload = {
+  allowed: true,
+  reason: "member",
+  message: "You're in the Ripple Discord — auto-editing is available.",
+  joinUrl: "https://discord.gg/ripple",
+  actionLabel: "Open Discord",
+  userActionable: false,
+};
+
+function editingGate(balanceCredits: number) {
+  return {
+    planEligible: true,
+    creditMetered: true,
+    balanceCredits,
+    requiredCredits: EDIT_CREDITS,
+    accountStatus: "ACTIVE" as const,
+    trialEditsRemaining: null,
+  };
 }
 
 const WORLDS: Record<BatchHarnessWorld, World> = {
@@ -99,6 +141,51 @@ const WORLDS: Record<BatchHarnessWorld, World> = {
     premium: false,
     drive: false,
     run: true,
+  },
+  editAssign: {
+    label:
+      "② Plan — 5 clips marked for the editors (20 credits quoted, reference link still wanted)",
+    balanceCredits: 1000,
+    railAvailable: false,
+    allowance: { limit: 60, remaining: 60 },
+    files: 5,
+    premium: false,
+    drive: false,
+    editGate: editingGate(1000),
+    autoEditGate: DISCORD_OPEN,
+    markAllForEditing: true,
+  },
+  editShortfall: {
+    label:
+      "② Plan — 4 clips marked on a ONE-edit balance (refused, with the real total)",
+    balanceCredits: 1000,
+    railAvailable: false,
+    allowance: { limit: 60, remaining: 60 },
+    files: 4,
+    premium: false,
+    drive: false,
+    editGate: editingGate(EDIT_CREDITS),
+    autoEditGate: DISCORD_OPEN,
+    markAllForEditing: true,
+  },
+  editGateClosed: {
+    label: "② Plan — the Discord gate is closed: the shared notice, no control",
+    balanceCredits: 1000,
+    railAvailable: false,
+    allowance: { limit: 60, remaining: 60 },
+    files: 3,
+    premium: false,
+    drive: false,
+    editGate: editingGate(1000),
+    autoEditGate: {
+      allowed: false,
+      reason: "not_in_guild",
+      message:
+        "Auto-editing is for members of the Ripple Discord. Join the server with the account you connected and it'll unlock.",
+      joinUrl: "https://discord.gg/ripple",
+      actionLabel: "Join the Discord",
+      userActionable: true,
+    },
   },
   capped: {
     label: "② Plan — 8 staged, only 3 of today's allowance left",
@@ -212,8 +299,12 @@ function seed(world: World) {
 
     whenPresent("[data-batch-continue]", (btn) => {
       btn.click();
-      if (!world.premium) return;
-      whenPresent('[data-testid="batch-premium-toggle"]', (t) => t.click());
+      if (world.premium) {
+        whenPresent('[data-testid="batch-premium-toggle"]', (t) => t.click());
+      }
+      if (world.markAllForEditing) {
+        whenPresent('[data-testid="batch-edit-all-toggle"]', (t) => t.click());
+      }
     });
     if (!world.run) return;
     whenPresent("[data-batch-run]", (btn) => btn.click());
@@ -258,6 +349,8 @@ export function BatchPlanHarness({ world }: { readonly world: BatchHarnessWorld 
             { id: "c2", name: "Northbound Coffee" },
           ]}
           allowance={w.allowance}
+          editGate={w.editGate}
+          autoEditGate={w.autoEditGate}
           runDeps={w.run ? HARNESS_RUN_DEPS : undefined}
           onBack={() => {}}
           onPlanned={() => {}}

@@ -57,6 +57,21 @@ export default function HarnessIndex() {
       label: "Batch plan vids — ② the day cap will truncate this batch",
     },
     {
+      href: "/review/harness/batch-plan?world=editAssign",
+      label:
+        "Batch plan vids — ② 5 clips assigned for auto editing (total quoted before commit)",
+    },
+    {
+      href: "/review/harness/batch-plan?world=editShortfall",
+      label:
+        "Batch plan vids — ② 4 clips assigned on a 1-edit balance (refused, real total named)",
+    },
+    {
+      href: "/review/harness/batch-plan?world=editGateClosed",
+      label:
+        "Batch plan vids — ② the Discord auto-edit gate is closed (shared notice, no control)",
+    },
+    {
       href: "/review/harness/account-reconnect-banner",
       label:
         "AccountReconnectBanner — identity checkpoint vs. reconnect classes",

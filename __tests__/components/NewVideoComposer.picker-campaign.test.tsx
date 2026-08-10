@@ -96,6 +96,8 @@ async function openPickerOnPlanPath(campaigns: ReadonlyArray<ComposerCampaign>) 
   );
 
   await user.click(screen.getByRole("button", { name: /Plan.*I need to plan it/i }));
+  // The bulk/single fork (owner, 2026-08): Plan now asks how many first.
+  await user.click(screen.getByRole("button", { name: /Just one/i }));
 
   // The campaign screen is now step ① on BOTH paths (owner: "the first thing
   // before attaching vids is select campaign"), so the reference picker is no

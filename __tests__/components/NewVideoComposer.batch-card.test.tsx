@@ -1,18 +1,26 @@
 // @vitest-environment jsdom
 /**
- * The composer's fork has THREE doors, and adding the third must not have
- * moved the other two.
+ * The composer's fork has TWO doors, and the bulk one lives INSIDE Plan.
  *
- * Owner, 2026-08: *"a new 'Batch plan vids' card on the /posts/create Post/Plan
- * chooser."*
+ * ═══ THIS FILE WAS INVERTED, NOT REWRITTEN FROM SCRATCH ════════════════════
+ * It used to pin a THIRD top-level card (owner, 2026-08: *"a new 'Batch plan
+ * vids' card on the /posts/create Post/Plan chooser"*). The owner superseded
+ * that in the same month, from a screenshot of the three-card screen:
  *
- * ⚠️ THE REGRESSION THIS FILE IS REALLY ABOUT. Every composer walk test selects
- * its path by the card's ACCESSIBLE NAME (`/Post.*I have the video/`,
- * `/Plan.*I need to plan it/`, `/^Post/`, `/^Plan/`). A third card whose name
- * matched one of those regexes would silently reroute eight existing tests into
- * the batch panel, where they would fail for reasons that have nothing to do
- * with what they assert. So the names are pinned here, from the OTHER
- * direction: the batch card must not answer to any selector the other two use.
+ *   *"combine batch plan vids into the plan vids flow just ask the user if
+ *   theyre planning 1 vid or batching in the flow at the beggining"*
+ *
+ * So the third card is GONE and the question moved to the first screen inside
+ * Plan. The old assertions are inverted rather than dropped — a guard that can
+ * no longer fail is worse than no guard, and "no third card" is exactly as
+ * worth pinning as "a third card" was.
+ *
+ * ⚠️ THE REGRESSION THIS FILE IS STILL REALLY ABOUT. Every composer walk test
+ * and every visual capture selects its path by a card's ACCESSIBLE NAME
+ * (`/Post.*I have the video/`, `/Plan.*I need to plan it/`, `/^Post/`,
+ * `/^Plan/`). Those four strings are load-bearing across ~10 call sites, so
+ * both screens' names are pinned here from the OTHER direction: no card on
+ * either screen may answer to a selector another card already uses.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -62,12 +70,12 @@ function renderComposer() {
   );
 }
 
-describe("the fork offers Batch plan vids", () => {
-  it("renders a third card beside Post and Plan", () => {
+describe("the top-level fork is Post or Plan, and nothing else", () => {
+  it("⛳ no longer offers a third 'Batch plan vids' card", () => {
     renderComposer();
     expect(
-      screen.getByRole("button", { name: /Batch plan vids/i }),
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: /Batch plan vids/i }),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: /Post.*I have the video/i }),
     ).toBeInTheDocument();
@@ -76,10 +84,8 @@ describe("the fork offers Batch plan vids", () => {
     ).toBeInTheDocument();
   });
 
-  it("⛳ does NOT answer to any selector the other two cards use", () => {
+  it("⛳ every walk-test selector still matches EXACTLY ONE card", () => {
     renderComposer();
-    // Each of these must match EXACTLY ONE button, or an existing walk test
-    // has been silently rerouted.
     for (const selector of [
       /Post.*I have the video/i,
       /Plan.*I need to plan it/i,
@@ -92,24 +98,78 @@ describe("the fork offers Batch plan vids", () => {
       ).toHaveLength(1);
     }
   });
+});
 
-  it("opens the batch panel, and Back returns to the fork", async () => {
+describe("Plan asks how many BEFORE anything else", () => {
+  it("shows both modes, and neither collides with a root-card selector", async () => {
     const user = userEvent.setup();
     renderComposer();
 
-    await user.click(screen.getByRole("button", { name: /Batch plan vids/i }));
+    await user.click(screen.getByRole("button", { name: /Plan.*I need to plan it/i }));
+    expect(
+      await screen.findByRole("heading", { name: /How many are you planning\?/i }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Just one/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Many at once/i })).toBeInTheDocument();
+
+    // The root cards' selectors must not match anything on THIS screen either,
+    // or a walk test that lands here would click the wrong thing.
+    for (const selector of [/Post.*I have the video/i, /Plan.*I need to plan it/i]) {
+      expect(screen.queryAllByRole("button", { name: selector })).toHaveLength(0);
+    }
+  });
+
+  it("⛳ 'Just one' lands on the single-plan flow's own first screen", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+
+    await user.click(screen.getByRole("button", { name: /Plan.*I need to plan it/i }));
+    await user.click(screen.getByRole("button", { name: /Just one/i }));
+
+    // 0 campaigns ⇒ the campaign step is dropped, so Plan opens on `reference`.
+    expect(
+      await screen.findByText(/You.*ll upload the video later/i),
+    ).toBeInTheDocument();
+  });
+
+  it("⛳ 'Many at once' lands on the batch panel", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+
+    await user.click(screen.getByRole("button", { name: /Plan.*I need to plan it/i }));
+    await user.click(screen.getByRole("button", { name: /Many at once/i }));
+
     expect(
       await screen.findByRole("heading", { name: /Where are the videos\?/i }),
     ).toBeInTheDocument();
+  });
 
-    await user.click(screen.getByRole("button", { name: /^Back$/ }));
+  it("Back from the batch panel returns to the question, not to a dead end", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+
+    await user.click(screen.getByRole("button", { name: /Plan.*I need to plan it/i }));
+    await user.click(screen.getByRole("button", { name: /Many at once/i }));
+    await user.click(await screen.findByRole("button", { name: /^Back$/ }));
+
+    expect(
+      await screen.findByRole("heading", { name: /How many are you planning\?/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("Back from the question returns to the two-card chooser", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+
+    await user.click(screen.getByRole("button", { name: /Plan.*I need to plan it/i }));
+    await user.click(await screen.findByRole("button", { name: /^Back$/ }));
+
     expect(
       await screen.findByRole("heading", { name: /What are you making\?/i }),
     ).toBeInTheDocument();
   });
 
-  it("the single-post paths still reach their own first screen", async () => {
-    // Not a formality: the fork's grid and its cards were both edited.
+  it("the Post path is untouched and never sees the question", async () => {
     const user = userEvent.setup();
     renderComposer();
     await user.click(screen.getByRole("button", { name: /Post.*I have the video/i }));

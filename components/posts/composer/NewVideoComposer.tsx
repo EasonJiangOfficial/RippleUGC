@@ -254,6 +254,18 @@ export function NewVideoComposer({
   const [step, setStep] = useState<ComposerStepId>("campaign");
   /** The "Batch plan vids" door. A sibling of `path` — see the fork below. */
   const [batchOpen, setBatchOpen] = useState(false);
+  /**
+   * ⛳ WHICH SCREEN OF THE FORK IS SHOWING (owner, 2026-08: *"theres a plan
+   * video flow but there should be an option to bulk or single plan videos when
+   * you get onto the flow"*).
+   *
+   * `"root"` is Post-or-Plan; `"plan-count"` is one-or-many, and it is reached
+   * ONLY by picking Plan. It is a screen of the fork, NOT a `ComposerStepId`:
+   * the step machine (`stepsForPath`/`nextStep`/`canAdvance`) is built around
+   * one decision per screen for ONE post, and "how many posts" is the question
+   * that decides whether that machine runs at all.
+   */
+  const [fork, setFork] = useState<"root" | "plan-count">("root");
 
   // ─── Collected values ─────────────────────────────────────────────────────
   const [postId, setPostId] = useState<string | null>(null);
@@ -646,6 +658,9 @@ export function NewVideoComposer({
 
   const resetAll = useCallback(() => {
     setPath(null);
+    // All the way out, to Post-or-Plan. A reset is "start again", and landing
+    // back on one-or-many would strand a creator who wanted the other path.
+    setFork("root");
     setStep("campaign");
     setPostId(null);
     setVideoId(null);
@@ -1146,7 +1161,7 @@ export function NewVideoComposer({
   // ─── The fork (step 0) ────────────────────────────────────────────────────
 
   /**
-   * ⛳ THE THIRD DOOR — "Batch plan vids" (owner, 2026-08).
+   * ⛳ THE BULK DOOR — the batch panel (owner, 2026-08).
    *
    * It is a SIBLING STATE of `path`, not a third `ComposerPath`, and that is
    * deliberate. `ComposerPath` is the input to `stepsForPath` / `canAdvance` /
@@ -1154,8 +1169,11 @@ export function NewVideoComposer({
    * for ONE post. A batch has no `videoId`, no `accountIds` and no single
    * `scheduledAt`, so every one of those functions would need a "not
    * applicable" branch, and `ComposerState` would grow fields that are
-   * meaningless on two of the three paths. Rendering a separate panel keeps the
-   * step machine exactly as narrow as it is, which is why it is testable.
+   * meaningless on the single paths. Rendering a separate panel keeps the step
+   * machine exactly as narrow as it is, which is why it is testable.
+   *
+   * `onBack` returns to the ONE-OR-MANY screen, not to Post-or-Plan: the
+   * creator got here by answering "many", so back is "let me answer again".
    */
   if (batchOpen) {
     return (
@@ -1164,6 +1182,51 @@ export function NewVideoComposer({
         onBack={() => setBatchOpen(false)}
         onPlanned={onCreated}
       />
+    );
+  }
+
+  if (path === null && fork === "plan-count") {
+    return (
+      <div className="mx-auto w-full max-w-3xl py-4 sm:py-8">
+        <div className="mb-5 flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setFork("root")}
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-themed-muted transition-colors hover:bg-black/5 hover:text-themed dark:hover:bg-white/5"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Back
+          </button>
+        </div>
+        <h2 className="text-center text-lg font-semibold text-themed">
+          How many are you planning?
+        </h2>
+        <p className="mt-1 text-center text-sm text-themed-muted">
+          Both land in the same planner — one is a guided walk, the other is a
+          pile of clips.
+        </p>
+        {/* TWO CARDS, NOT THREE-ACROSS. The grid is `sm:grid-cols-2` so neither
+            card is a narrow column at 390px, where the fork's previous
+            three-across layout put "Batch plan vids" on its own line anyway. */}
+        <div className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-2 sm:gap-4">
+          <PathCard
+            icon={<Clapperboard className="h-6 w-6" />}
+            title="Just one"
+            subtitle="Walk me through a single video"
+            onClick={() => startPath("plan")}
+          />
+          {/* The subtitle deliberately avoids the words the root cards own
+              ("the video", "plan it"): the composer walk tests select a path by
+              its accessible NAME, and a card that matched an existing regex
+              would silently reroute them. */}
+          <PathCard
+            icon={<Layers className="h-6 w-6" />}
+            title="Many at once"
+            subtitle="Upload a pile of clips and spread them out"
+            onClick={() => setBatchOpen(true)}
+          />
+        </div>
+      </div>
     );
   }
 
@@ -1176,7 +1239,15 @@ export function NewVideoComposer({
         <p className="mt-1 text-center text-sm text-themed-muted">
           Pick one — you can change everything later.
         </p>
-        <div className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-3 sm:gap-4">
+        {/* ⚠️ THE TITLES AND SUBTITLES HERE ARE LOAD-BEARING STRINGS. Every
+            composer walk test and every visual capture selects a path by the
+            card's ACCESSIBLE NAME (`/Post.*I have the video/`,
+            `/Plan.*I need to plan it/`, `/^Post/`, `/^Plan/`). The bulk door
+            moved BEHIND Plan in 2026-08 (owner: *"there should be an option to
+            bulk or single plan videos when you get onto the flow"*) precisely
+            so this screen did not have to grow a third name that could collide
+            with one of those. */}
+        <div className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-2 sm:gap-4">
           <PathCard
             icon={<UploadCloud className="h-6 w-6" />}
             title="Post"
@@ -1187,17 +1258,7 @@ export function NewVideoComposer({
             icon={<Clapperboard className="h-6 w-6" />}
             title="Plan"
             subtitle="I need to plan it"
-            onClick={() => startPath("plan")}
-          />
-          {/* The subtitle deliberately avoids the words the other two cards
-              own ("the video", "plan it"): the composer walk tests select a
-              path by its accessible NAME, and a third card that matches an
-              existing regex would silently reroute them. */}
-          <PathCard
-            icon={<Layers className="h-6 w-6" />}
-            title="Batch plan vids"
-            subtitle="Many at once"
-            onClick={() => setBatchOpen(true)}
+            onClick={() => setFork("plan-count")}
           />
         </div>
       </div>
