@@ -1,6 +1,6 @@
 /**
- * PERMANENT SENTINEL — a manager's PRIVATE progress-log note must never reach
- * the student it is about.
+ * PERMANENT SENTINEL — a manager's progress-log note must never reach the
+ * student it is about.
  *
  * Owner, 2026-08-09: "it should be private it only pushes to the website,
  * students shouldnt be able to see". Before that ruling the Discord `/note`
@@ -9,6 +9,14 @@
  * authorRole and NO visibility predicate — served straight back to the student
  * with the manager's name on it. This file exists so that regression cannot
  * silently return.
+ *
+ * Owner, 2026-08-10: "notes on brand or community side should not be visible
+ * to the creator". The 08-09 fix scoped the creator read on `visibility`
+ * alone, which left the OTHER leader writer — the web composer on the brand /
+ * community profile — leaking, because it wrote the SHARED column default. So
+ * the scope now pins `authorRole` too and the composer writes PRIVATE. The
+ * authorRole half is deliberately the retroactive one: it hides the leader
+ * notes ALREADY stored as SHARED, which a write-path fix alone cannot do.
  *
  * The load-bearing assertion is the LAST describe block: it PARTITIONS every
  * file that queries ProgressLogEntry into creator-facing and leader-facing, and
@@ -108,8 +116,14 @@ function progressLogWherePredicates(
 }
 
 /**
- * Does this `where` text carry the visibility scope — directly, or through a
- * local helper it delegates to?
+ * Does this `where` text carry the creator-visible scope — directly, or through
+ * a local helper it delegates to?
+ *
+ * ONLY the named constant counts. An inline `visibility: "SHARED"` used to be
+ * accepted as equivalent; since 2026-08-10 the scope is TWO clauses (visibility
+ * AND authorRole), so an inline copy of one of them is a partial filter that
+ * still leaks every leader note. Requiring the constant by name means the next
+ * clause added to it propagates for free.
  *
  * Following one level of indirection is required, not a convenience:
  * lib/community/member-progress-log.ts builds four of its five predicates with
@@ -119,7 +133,7 @@ function progressLogWherePredicates(
  * test passed while ownWhere was unscoped).
  */
 function carriesScope(whereText: string, src: string): boolean {
-  if (/\.\.\.CREATOR_VISIBLE_ENTRY_SCOPE|visibility:\s*"SHARED"/.test(whereText)) {
+  if (/\.\.\.CREATOR_VISIBLE_ENTRY_SCOPE/.test(whereText)) {
     return true;
   }
   // Delegated: `where: someHelper(...)` — inspect that helper's own body.
@@ -129,7 +143,7 @@ function carriesScope(whereText: string, src: string): boolean {
   if (!fn) return false;
   const bodyOpen = src.indexOf("{", fn.index + fn[0].length);
   if (bodyOpen === -1) return false;
-  return /\.\.\.CREATOR_VISIBLE_ENTRY_SCOPE|visibility:\s*"SHARED"/.test(
+  return /\.\.\.CREATOR_VISIBLE_ENTRY_SCOPE/.test(
     balanced(src, bodyOpen),
   );
 }
@@ -177,12 +191,26 @@ describe("the set of files touching ProgressLogEntry is pinned", () => {
   });
 });
 
-describe("*** the creator-facing reads exclude PRIVATE entries ***", () => {
-  it("the scope is an ALLOW-list, so a future third visibility fails closed", () => {
-    // `NOT: { visibility: PRIVATE }` would leak every new value on the day it
-    // was added. This is "SHARED, and only SHARED".
-    expect(CREATOR_VISIBLE_ENTRY_SCOPE).toEqual({ visibility: "SHARED" });
-    expect(Object.keys(CREATOR_VISIBLE_ENTRY_SCOPE)).toEqual(["visibility"]);
+describe("*** the creator-facing reads exclude leader + PRIVATE entries ***", () => {
+  it("the scope is an ALLOW-list on BOTH axes, so a future third value fails closed", () => {
+    // `NOT: { visibility: PRIVATE }` / `NOT: { authorRole: LEADER }` would leak
+    // every new enum value on the day it was added. This is "SHARED and only
+    // SHARED, MEMBER and only MEMBER".
+    expect(CREATOR_VISIBLE_ENTRY_SCOPE).toEqual({
+      visibility: "SHARED",
+      AND: { authorRole: "MEMBER" },
+    });
+    expect(Object.keys(CREATOR_VISIBLE_ENTRY_SCOPE).sort()).toEqual([
+      "AND",
+      "visibility",
+    ]);
+  });
+
+  it("*** the authorRole clause is present — this is the owner's 08-10 ruling ***", () => {
+    // Pinned SEPARATELY from the shape assertion above so that deleting it
+    // reads as what it is: re-exposing every brand/community note to the
+    // student it was written about.
+    expect(CREATOR_VISIBLE_ENTRY_SCOPE.AND.authorRole).toBe("MEMBER");
   });
 
   it.each(CREATOR_FACING)(
@@ -212,21 +240,30 @@ describe("*** the creator-facing reads exclude PRIVATE entries ***", () => {
   });
 });
 
-describe("only the Discord /note command writes PRIVATE", () => {
-  it("exactly one file writes visibility PRIVATE", () => {
+describe("every LEADER writer writes PRIVATE; the member composer never does", () => {
+  it("the PRIVATE writers are exactly the two leader-side composers", () => {
+    // Discord's `/note` AND the brand/community web composer. The web one was
+    // added 2026-08-10: it is the "notes on brand or community side" the owner
+    // was looking at when they said the creator should not see them.
     const writers = touching.filter((f) => /visibility:\s*"PRIVATE"/.test(read(f)));
-    expect(writers).toEqual(["lib/discord/commands/handle.ts"]);
+    expect(writers).toEqual([
+      "app/api/org/members/[creatorId]/progress-log/route.ts",
+      "lib/discord/commands/handle.ts",
+    ]);
   });
 
-  it("neither web composer sets visibility at all, so both keep writing SHARED", () => {
-    // The DEFAULT is what preserves the web product byte-for-byte. A composer
-    // that started setting this column would be a silent product change.
-    for (const web of [
-      "app/api/org/members/[creatorId]/progress-log/route.ts",
-      "lib/community/member-progress-log.ts",
-    ]) {
-      expect(read(web)).not.toMatch(/visibility:\s*"PRIVATE"/);
+  it("every file that writes PRIVATE also writes authorRole LEADER", () => {
+    // assertVisibilityForAuthorRole refuses PRIVATE on a MEMBER row; this is
+    // the static half of that same rule.
+    for (const f of touching.filter((x) => /visibility:\s*"PRIVATE"/.test(read(x)))) {
+      expect(read(f), `${f} writes PRIVATE`).toMatch(/authorRole:\s*"LEADER"/);
     }
+  });
+
+  it("the MEMBER composer never writes PRIVATE — that row would be hidden from its own author", () => {
+    expect(read("lib/community/member-progress-log.ts")).not.toMatch(
+      /visibility:\s*"PRIVATE"/,
+    );
   });
 
   it("the schema DEFAULTS the column to SHARED and the migration adds no backfill", () => {
@@ -283,9 +320,11 @@ describe("the leader UI marks private entries", () => {
     expect(src).toContain("Private");
   });
 
-  it("the composer says which way it writes", () => {
+  it("the composer says which way it writes, and says the TRUE thing", () => {
     const src = read("components/org/ProgressLogTimeline.tsx");
-    expect(src).toMatch(/visible to the creator/i);
+    expect(src).toMatch(/private to your team/i);
+    // The pre-08-10 copy. It described the leak, so it must not survive it.
+    expect(src).not.toMatch(/notes posted here are visible to the creator/i);
   });
 
   it("the wire payload carries visibility, or the badge has nothing to read", () => {

@@ -186,17 +186,26 @@ describe("ProgressLogTimeline · visibility (owner 2026-08-09: notes must be pri
     );
   });
 
-  it("tells the leader that notes typed HERE are visible to the creator", async () => {
-    // The composer writes SHARED; Discord's /note writes PRIVATE. Without this
-    // line the only way to learn the difference is to post something you
-    // believed was private.
+  it("tells the leader that notes typed HERE are private to the team", async () => {
+    // Owner, 2026-08-10: "notes on brand or community side should not be
+    // visible to the creator." The composer now writes PRIVATE, like Discord's
+    // /note, and says so — a manager should not have to test it on a student.
     mockFetch([]);
     render(<ProgressLogTimeline orgKind="community" creatorId="c1" />);
     await waitFor(() =>
       expect(
-        screen.getByText(/notes posted here are visible to the creator/i),
+        screen.getByText(/notes posted here are private to your team/i),
       ).toBeInTheDocument(),
     );
+  });
+
+  it("*** never claims a note is visible to the creator — that copy WAS the bug ***", async () => {
+    mockFetch([]);
+    render(<ProgressLogTimeline orgKind="brand" creatorId="c1" />);
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText("Add a note…")).toBeInTheDocument(),
+    );
+    expect(screen.queryByText(/visible to the creator/i)).not.toBeInTheDocument();
   });
 
   it("read-only View-as shows the badge but no composer hint", async () => {
@@ -204,7 +213,7 @@ describe("ProgressLogTimeline · visibility (owner 2026-08-09: notes must be pri
     render(<ProgressLogTimeline orgKind="community" creatorId="c1" readOnly />);
     await waitFor(() => expect(screen.getByText("Private")).toBeInTheDocument());
     expect(
-      screen.queryByText(/notes posted here are visible to the creator/i),
+      screen.queryByText(/notes posted here are private to your team/i),
     ).not.toBeInTheDocument();
   });
 });

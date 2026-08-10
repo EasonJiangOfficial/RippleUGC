@@ -16,13 +16,15 @@
  *   leader viewer — a delete affordance (moderation, every row, per the DELETE
  *   route's semantics).
  *
- * VISIBILITY. This is a LEADER surface, so it shows EVERY entry — including
- * the PRIVATE ones written by Discord's `/note`, which the creator's own
- * progress view excludes (lib/org/progress-log.ts's CREATOR_VISIBLE_ENTRY_SCOPE).
- * Private rows are badged rather than hidden: a manager needs to know which
- * notes the creator has actually read. The composer here writes SHARED entries,
- * and says so under the character counter — the only other way to discover that
- * is to post something you assumed was private.
+ * VISIBILITY. This is a LEADER surface, so it shows EVERY entry. Owner,
+ * 2026-08-10: "notes on brand or community side should not be visible to the
+ * creator" — so EVERY leader-authored note is staff-only now, whether it came
+ * from this composer or from Discord's `/note`. The composer below writes
+ * PRIVATE, and the creator's own progress view excludes leader entries outright
+ * (lib/org/progress-log.ts's CREATOR_VISIBLE_ENTRY_SCOPE now scopes on
+ * authorRole as well as visibility, which also retires the leader notes already
+ * stored as SHARED). Private rows stay badged rather than hidden here: this is
+ * the surface where a manager reads their own notes back.
  * - Empty state: "No updates yet — nothing posted, and no notes added."
  *
  * There is deliberately NO leader-facing edit: a leader edits their own note
@@ -185,12 +187,12 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
               {note.length}/{BODY_MAX}
             </span>
             {/* Say which way this composer writes. Notes posted HERE are
-                SHARED — the creator reads them on their own dashboard — while
-                Discord's `/note` writes a PRIVATE one. Without this line the
-                only way to learn the difference is to post something you
-                thought nobody would read. */}
+                PRIVATE — org staff only, exactly like Discord's `/note`. The
+                line stays even though every leader note is private now: a
+                manager typing about a student should be able to see, without
+                testing it, that the student can't read it back. */}
             <span className="text-xs text-themed-dim">
-              Notes posted here are visible to the creator
+              Notes posted here are private to your team
             </span>
             <button
               type="button"
