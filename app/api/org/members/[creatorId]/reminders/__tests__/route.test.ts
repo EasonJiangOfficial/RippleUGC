@@ -1,19 +1,24 @@
 /**
- * Tests for GET+POST /api/org/members/[creatorId]/reminders — the manager's
- * private per-creator reminder list.
+ * Tests for GET+POST /api/org/members/[creatorId]/reminders — the TEAM's
+ * per-creator reminder list.
  *
  * Contract:
  *  - reject a missing/invalid/duplicated orgKind BEFORE auth or any query (400);
  *  - guard errors propagate; NO queries run;
  *  - the membership lookup is ALWAYS keyed on (SESSION org, path creatorId) →
  *    404 when the creator isn't on THIS org's roster, before any read/write;
- *  - *** SCOPING IS TWO PREDICATES: every read AND write is keyed on (a) the
- *    membership id resolved from the SESSION org — so a second org sharing the
- *    same creator sees nothing — AND (b) createdByUserId === the signed-in user
- *    — so a COLLEAGUE MANAGER ON THE SAME ORG sees nothing either. Both are
- *    proven below. ***
- *  - POST: 400 on a bad date / empty / over-long body; the live-reminder cap;
- *    createdByUserId is the SESSION user (org.userId), never org.brandId;
+ *  - *** SCOPING IS ONE PREDICATE: the membership id resolved from the SESSION
+ *    org, which IS (org × creator), so a second org sharing the same creator
+ *    still sees nothing. The AUTHOR predicate that used to ride alongside it was
+ *    removed on 2026-08-09 when the owner reversed the privacy ruling ("whoever
+ *    set it doesnt matter ... it should just show the reminder to whoever is
+ *    logged in"). The colleague-isolation assertions below are INVERTED
+ *    accordingly; the CROSS-ORG ones are untouched and now carry the whole
+ *    tenant boundary on their own. ***
+ *  - POST: 400 on a bad date / empty / over-long body; the live-reminder cap,
+ *    now counted ORG-WIDE per creator rather than per author;
+ *    createdByUserId is the SESSION user (org.userId) as ATTRIBUTION, never
+ *    org.brandId;
  *  - the stored dueOn is the verbatim "YYYY-MM-DD" string, never a Date.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -145,12 +150,14 @@ describe("*** org scoping — a second org sees NOTHING ***", () => {
     );
   });
 
-  it("reads ONLY rows hanging off that membership id AND owned by the caller", async () => {
+  it("reads rows hanging off that membership id — the membership IS the tenant", async () => {
     stubOrg({ brandId: "org-A", userId: "manager-1" });
     await GET(getReq(), params());
     const where = mockPrisma.creatorReminder.findMany.mock.calls[0][0].where;
     expect(where.membershipId).toBe("mem-A");
-    expect(where.createdByUserId).toBe("manager-1");
+    // INVERTED 2026-08-09: this line used to assert
+    // `where.createdByUserId === "manager-1"`.
+    expect(where.createdByUserId).toBeUndefined();
   });
 
   it("two orgs sharing ONE creator resolve DIFFERENT memberships and see disjoint rows", async () => {
@@ -200,9 +207,21 @@ describe("*** org scoping — a second org sees NOTHING ***", () => {
   });
 });
 
-describe("*** owner scoping — a COLLEAGUE on the SAME org sees NOTHING ***", () => {
-  it("two managers of ONE org, same creator: each read is filtered to its own author", async () => {
-    // Manager 1 writes a private note about creator-1 at org-A.
+/**
+ * INVERTED WHOLESALE, 2026-08-09. This block was titled "*** owner scoping — a
+ * COLLEAGUE on the SAME org sees NOTHING ***" and asserted exactly that. The
+ * owner reversed the ruling the day after it shipped (PR #1272):
+ *
+ *   "it should just set the reminder on the creator, whoever set it doesnt
+ *    matter because it's a team member on the community dashboard or brand
+ *    dashboard it should just show the reminder to whoever is logged in"
+ *
+ * The assertions are inverted rather than deleted so the reversal is legible
+ * here instead of looking like somebody quietly dropped a privacy guard.
+ */
+describe("*** org visibility — a COLLEAGUE on the SAME org sees EVERYTHING ***", () => {
+  it("two managers of ONE org, same creator: BOTH reads are identical", async () => {
+    // Manager 1 sets a reminder about creator-1 at org-A.
     stubOrg({ brandId: "org-A", userId: "manager-1" });
     mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "mem-A" });
     mockPrisma.creatorReminder.findMany.mockResolvedValue([
@@ -211,44 +230,76 @@ describe("*** owner scoping — a COLLEAGUE on the SAME org sees NOTHING ***", (
     const res1 = await GET(getReq(), params("creator-1"));
     expect((await res1.json()).reminders).toHaveLength(1);
     const where1 = mockPrisma.creatorReminder.findMany.mock.calls[0][0].where;
-    expect(where1.createdByUserId).toBe("manager-1");
 
-    // Manager 2 is on the SAME org, viewing the SAME creator. Same membership
-    // row, same brandId — only the AUTHOR predicate separates them.
+    // Manager 2 is on the SAME org, viewing the SAME creator, and is served the
+    // SAME query — so manager-1's reminder reaches them.
     vi.clearAllMocks();
     stubOrg({ brandId: "org-A", userId: "manager-2" });
     mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "mem-A" });
-    mockPrisma.creatorReminder.findMany.mockResolvedValue([]);
+    mockPrisma.creatorReminder.findMany.mockResolvedValue([
+      row({ id: "rA", body: "they seemed upset — check in gently" }),
+    ]);
     const res2 = await GET(getReq(), params("creator-1"));
 
     const where2 = mockPrisma.creatorReminder.findMany.mock.calls[0][0].where;
-    // Same tenant, same member...
+    expect(where2).toEqual(where1);
     expect(where2.membershipId).toBe("mem-A");
-    // ...but a DIFFERENT author predicate. Without this line manager-2 would be
-    // served manager-1's private remarks about a named student.
-    expect(where2.createdByUserId).toBe("manager-2");
-    expect(where2.createdByUserId).not.toBe("manager-1");
-    expect((await res2.json()).reminders).toEqual([]);
+    expect(where2.createdByUserId).toBeUndefined();
+    const body2 = await res2.json();
+    expect(body2.reminders).toHaveLength(1);
+    expect(body2.reminders[0].body).toBe("they seemed upset — check in gently");
   });
 
-  it("the per-creator cap counts only MY live reminders, not a colleague's", async () => {
+  it("...and the colleague's row is ATTRIBUTED, not anonymous", async () => {
+    stubOrg({ brandId: "org-A", userId: "manager-2" });
+    mockPrisma.creatorReminder.findMany.mockResolvedValue([
+      row({ createdByUserId: "manager-1", createdBy: { name: "Morgan Manager" } }),
+    ]);
+    const body = await (await GET(getReq(), params())).json();
+    expect(body.reminders[0].createdByName).toBe("Morgan Manager");
+    expect(body.reminders[0].createdByYou).toBe(false);
+    // A name, never a teammate's raw id.
+    expect(JSON.stringify(body)).not.toContain("manager-1");
+  });
+
+  it("the GET JOINS the author, or every name would silently be null", async () => {
+    await GET(getReq(), params());
+    const include = mockPrisma.creatorReminder.findMany.mock.calls[0][0].include;
+    expect(include.createdBy.select).toEqual({ name: true, brandName: true });
+  });
+
+  it("*** the per-creator cap now counts the WHOLE ORG's live reminders ***", async () => {
+    // INVERTED: this used to assert the count was filtered to
+    // `createdByUserId: "manager-2"` ("counts only MY live reminders"). A
+    // per-author cap cannot bound a shared card — five managers could stack
+    // 5 × MAX live reminders on one person.
     stubOrg({ brandId: "org-A", userId: "manager-2" });
     await POST(postReq({ dueOn: "2026-08-14", body: "x" }), params());
     expect(mockPrisma.creatorReminder.count).toHaveBeenCalledWith({
       where: {
         membershipId: "mem-A",
-        createdByUserId: "manager-2",
         doneAt: null,
       },
     });
   });
 
-  it("the author predicate is NEVER read from the query string", async () => {
+  it("the org predicate is NEVER read from the query string", async () => {
     stubOrg({ brandId: "org-A", userId: "manager-2" });
-    await GET(getReq("?orgKind=brand&createdByUserId=manager-1"), params());
+    await GET(
+      getReq("?orgKind=brand&createdByUserId=manager-1&brandId=org-B"),
+      params(),
+    );
+    expect(mockPrisma.brandMembership.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          brandId_creatorId: { brandId: "org-A", creatorId: "creator-1" },
+        },
+      }),
+    );
+    // ...and the dropped author predicate did not come back in via the URL.
     expect(
       mockPrisma.creatorReminder.findMany.mock.calls[0][0].where.createdByUserId,
-    ).toBe("manager-2");
+    ).toBeUndefined();
   });
 });
 
@@ -355,10 +406,11 @@ describe("POST validation + stamping", () => {
     const res = await POST(postReq({ dueOn: "2026-08-14", body: "x" }), params());
     expect(res.status).toBe(400);
     expect(mockPrisma.creatorReminder.create).not.toHaveBeenCalled();
+    // `createdByUserId: "manager-1"` was part of this object until 2026-08-09 —
+    // the cap is org-wide per creator now, because the card it bounds is shared.
     expect(mockPrisma.creatorReminder.count).toHaveBeenCalledWith({
       where: {
         membershipId: "mem-A",
-        createdByUserId: "manager-1",
         doneAt: null,
       },
     });

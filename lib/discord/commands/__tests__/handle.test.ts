@@ -2,16 +2,28 @@
  * lib/discord/commands/handle — the slash-command dispatcher.
  *
  * The behaviours the owner asked to be able to rely on:
- *   · an UNLINKED Discord user gets a polite ephemeral reply CARRYING THE LINK
- *     URL — never a silent failure, never a guess at who they are;
+ *   · in a CONNECTED GUILD the ORG comes from `guild_id` and the personal
+ *     Discord link is NOT required (owner, 2026-08-09 — he pushed back hard on
+ *     being made to link an account);
+ *   · *** but guild membership is NOT authority: a caller without a configured
+ *     STAFF ROLE is refused and NOTHING is written, and an UNCONFIGURED
+ *     allowlist FAILS CLOSED. Students are in these servers. ***
+ *   · in a DM (no guild) the link is still the whole identity, and an UNLINKED
+ *     user gets a polite ephemeral reply CARRYING THE LINK URL;
  *   · an unknown or ambiguous creator NEVER writes anything;
- *   · /remind writes CreatorReminder against the sibling lane's model, stamped
- *     with the REAL manager's userId (the audience), never the org id;
+ *   · /remind writes CreatorReminder stamped with a REAL User id — the linked
+ *     manager's when there is one, the ORG ACCOUNT's when there is not (it is an
+ *     FK), and the reply SAYS WHICH;
  *   · /note APPENDS a ProgressLogEntry — an INSERT, so two managers typing at
  *     once cannot lose one another's note — and says so about visibility;
  *   · every reply, success or failure, is EPHEMERAL.
- * Prisma and the roster resolver are mocked; the reply text is asserted because
- * it is the entire user interface of this feature.
+ * Prisma, the roster resolver and the guild resolver are mocked; the reply text
+ * is asserted because it is the entire user interface of this feature.
+ *
+ * NOTE ON THE DEFAULT FIXTURE: `command()` carries a guild_id, and the default
+ * `resolveOrgFromGuild` stub returns null (an unrecognised server), so the bulk
+ * of this file exercises the ORIGINAL personal-link path unchanged. The guild
+ * path has its own describe block.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -48,11 +60,25 @@ vi.mock("../channel-map", () => ({
   resolveCreatorFromChannel: (...a: unknown[]) => resolveCreatorFromChannel(...a),
 }));
 
+const resolveOrgFromGuild = vi.fn();
+vi.mock("../guild-org", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../guild-org")>();
+  return {
+    ...actual,
+    // ONLY the DB read is stubbed. `checkStaffRole` / `staffRoleAllowlist` are
+    // the REAL implementations, driven through the env var below — stubbing the
+    // authorisation decision itself would make every assertion in the guild
+    // block a test of the mock.
+    resolveOrgFromGuild: (...a: unknown[]) => resolveOrgFromGuild(...a),
+  };
+});
+
 import {
   handleDiscordCommand,
   handleDiscordAutocomplete,
   discordLinkUrl,
 } from "../handle";
+import { STAFF_ROLE_ENV } from "../guild-org";
 import { encodeTargetValue } from "../roster";
 import { MAX_LIVE_REMINDERS_PER_CREATOR } from "@/lib/org/creator-reminders";
 import {
@@ -62,6 +88,9 @@ import {
 } from "@/lib/messaging/discord";
 
 const SNOWFLAKE = "123456789012345678";
+/** A configured staff role, and a role a STUDENT in the same server holds. */
+const STAFF_ROLE = "111111111111111111";
+const STUDENT_ROLE = "999999999999999999";
 const BRAND_ORG = { orgId: "org-brand", orgName: "Acme", orgKind: "brand" as const };
 const COMM_ORG = { orgId: "org-comm", orgName: "Skool", orgKind: "community" as const };
 
@@ -78,6 +107,21 @@ const TARGET = {
   creatorName: "Sam Smith",
   org: BRAND_ORG,
 };
+
+/** What resolveOrgFromGuild returns for a server connected to BRAND_ORG. */
+const GUILD_ORG = { org: BRAND_ORG, ownerUserId: "org-brand" };
+
+/** A command typed in a guild by someone holding `roles`. */
+function guildCommand(
+  name: string,
+  options: Record<string, string>,
+  roles: unknown[],
+) {
+  return {
+    ...command(name, options),
+    member: { user: { id: SNOWFLAKE }, roles },
+  };
+}
 
 function command(name: string, options: Record<string, string>) {
   return {
@@ -108,6 +152,10 @@ beforeEach(() => {
   resolveTargetCreator.mockReset().mockResolvedValue({ kind: "ok", target: TARGET });
   searchRosterCreators.mockReset().mockResolvedValue([]);
   resolveCreatorFromChannel.mockReset().mockResolvedValue({ kind: "none" });
+  // Default: an UNRECOGNISED server, so the personal-link path runs exactly as
+  // it did before 2026-08-09 and the pre-existing tests below are unchanged.
+  resolveOrgFromGuild.mockReset().mockResolvedValue(null);
+  delete process.env[STAFF_ROLE_ENV];
   process.env.NEXT_PUBLIC_APP_URL = "https://app.example.com";
 });
 
@@ -185,7 +233,15 @@ describe("/remind", () => {
     );
     expect(content(res)).toContain("2026-08-14");
     expect(content(res)).toContain("Sam Smith");
-    expect(content(res)).toMatch(/only you/i);
+    // INVERTED 2026-08-09: the confirmation used to end "Only you can see it."
+    // Reminders are org-visible now, so promising privacy would be a lie that
+    // gets someone to type something they think no colleague will read.
+    expect(content(res)).not.toMatch(/only you/i);
+    expect(content(res)).toMatch(/everyone on your team can see it/i);
+    // ...and the creator still cannot, which has not changed.
+    expect(content(res)).toMatch(/Sam Smith cannot/i);
+    // The owner's word for the button is echoed so the reply matches the UI.
+    expect(content(res)).toMatch(/complete button/i);
   });
 
   it("resolves a relative phrase and echoes the ABSOLUTE date it became", async () => {
@@ -218,14 +274,17 @@ describe("/remind", () => {
     expect(reminderCreate).not.toHaveBeenCalled();
   });
 
-  it("enforces the live-reminder cap over MY OWN rows for THIS creator", async () => {
+  it("enforces the live-reminder cap over the WHOLE ORG's rows for THIS creator", async () => {
+    // INVERTED 2026-08-09: the `where` used to carry
+    // `createdByUserId: "user-mgr"` ("MY OWN rows"). The cap bounds what the
+    // shared card renders, and the card renders everyone's rows, so a per-author
+    // cap would let five managers stack 5 × MAX on one person.
     reminderCount.mockResolvedValueOnce(MAX_LIVE_REMINDERS_PER_CREATOR);
     const res = await handleDiscordCommand(
       command("remind", { creator: "sam", when: "today", what: "call" }),
     );
     expect(reminderCount.mock.calls[0][0].where).toEqual({
       membershipId: "mem-1",
-      createdByUserId: "user-mgr",
       doneAt: null,
     });
     expect(content(res)).toContain(String(MAX_LIVE_REMINDERS_PER_CREATOR));
@@ -482,6 +541,278 @@ describe("channel-inferred creator (owner: \"depending on the discord channel im
   });
 });
 
+/* ══════════════════════════════════════════════════════════════════════════
+ * THE 2026-08-09 CHANGE: the guild identifies the ORG, roles authorise the
+ * CALLER, and the personal Discord link stops being REQUIRED.
+ *
+ * The owner pushed back on being made to link his account. With reminders now
+ * org-visible he is right — the command needs to know WHICH ORG, not WHICH
+ * PERSON. The risk is entirely in the authorisation: the per-creator channels
+ * exist so STUDENTS can be in these servers, so "anyone who can type here" would
+ * let one student write private notes about another. Every test below is aimed
+ * at that hole.
+ * ══════════════════════════════════════════════════════════════════════════ */
+describe("*** guild-resolved org — no personal link required ***", () => {
+  beforeEach(() => {
+    // Guild-AWARE, not a flat resolved value: a DM passes `undefined` and must
+    // genuinely resolve to no org, or the DM tests below would be tautologies.
+    resolveOrgFromGuild.mockImplementation(async (g: unknown) =>
+      g ? GUILD_ORG : null,
+    );
+    // The caller is a Discord staff member with NO Ripple account linked.
+    resolveDiscordActor.mockResolvedValue(null);
+  });
+
+  describe("fail closed", () => {
+    it("*** an UNCONFIGURED staff allowlist REFUSES and writes NOTHING ***", async () => {
+      // The single most important test in this file. An unfinished deployment
+      // must never degrade to "everyone in the server is staff".
+      const res = await handleDiscordCommand(
+        guildCommand("note", { creator: "sam", text: "hi" }, [STAFF_ROLE]),
+      );
+      expect(progressCreate).not.toHaveBeenCalled();
+      expect(reminderCreate).not.toHaveBeenCalled();
+      expect(res.data?.flags).toBe(DISCORD_FLAG_EPHEMERAL);
+      // ...and it says HOW to configure it, rather than just failing.
+      expect(content(res)).toContain(STAFF_ROLE_ENV);
+      expect(content(res)).toMatch(/haven't saved anything/i);
+    });
+
+    it("*** does NOT silently fall back to the personal-link message ***", async () => {
+      // Falling back would hide the real cause and send the owner round the
+      // exact loop he objected to.
+      const res = await handleDiscordCommand(
+        guildCommand("remind", { creator: "sam", when: "today", what: "x" }, [
+          STAFF_ROLE,
+        ]),
+      );
+      expect(content(res)).not.toContain(discordLinkUrl());
+    });
+
+    it("*** a STUDENT holding no staff role is refused, and NOTHING is written ***", async () => {
+      process.env[STAFF_ROLE_ENV] = STAFF_ROLE;
+      const res = await handleDiscordCommand(
+        guildCommand("note", { creator: "sam", text: "gossip about a peer" }, [
+          STUDENT_ROLE,
+        ]),
+      );
+      expect(progressCreate).not.toHaveBeenCalled();
+      expect(content(res)).toMatch(/don't have a staff role/i);
+      expect(res.data?.flags).toBe(DISCORD_FLAG_EPHEMERAL);
+    });
+
+    it("*** guild MEMBERSHIP alone — no roles at all — is refused ***", async () => {
+      process.env[STAFF_ROLE_ENV] = STAFF_ROLE;
+      const res = await handleDiscordCommand(
+        guildCommand("note", { creator: "sam", text: "x" }, []),
+      );
+      expect(progressCreate).not.toHaveBeenCalled();
+      expect(content(res)).toMatch(/staff role/i);
+    });
+
+    it("a forged non-array `roles` cannot pass", async () => {
+      process.env[STAFF_ROLE_ENV] = STAFF_ROLE;
+      const res = await handleDiscordCommand({
+        ...command("note", { creator: "sam", text: "x" }),
+        member: { user: { id: SNOWFLAKE }, roles: STAFF_ROLE },
+      });
+      expect(progressCreate).not.toHaveBeenCalled();
+      expect(content(res)).toMatch(/staff role/i);
+    });
+
+    it("refuses BEFORE the roster is ever consulted", async () => {
+      process.env[STAFF_ROLE_ENV] = STAFF_ROLE;
+      await handleDiscordCommand(
+        guildCommand("note", { creator: "sam", text: "x" }, [STUDENT_ROLE]),
+      );
+      expect(resolveTargetCreator).not.toHaveBeenCalled();
+      expect(resolveCreatorFromChannel).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("a staff-role holder with NO linked account", () => {
+    beforeEach(() => {
+      process.env[STAFF_ROLE_ENV] = STAFF_ROLE;
+    });
+
+    it("*** /note writes, attributed to the ORG ACCOUNT's real User id ***", async () => {
+      const res = await handleDiscordCommand(
+        guildCommand("note", { creator: "sam", text: "called, all good" }, [
+          STAFF_ROLE,
+        ]),
+      );
+      expect(progressCreate).toHaveBeenCalledTimes(1);
+      const data = progressCreate.mock.calls[0][0].data;
+      // authorUserId is an FK — it MUST be a real User row. Campaign.userId (the
+      // org account) is one; a Discord snowflake is not.
+      expect(data.authorUserId).toBe("org-brand");
+      expect(data.authorUserId).not.toBe(SNOWFLAKE);
+      expect(data.brandId).toBe("org-brand");
+      expect(data.visibility).toBe("PRIVATE");
+      expect(content(res)).toMatch(/private note added/i);
+    });
+
+    it("*** SAYS the note was recorded as the org, not as the human ***", async () => {
+      const res = await handleDiscordCommand(
+        guildCommand("note", { creator: "sam", text: "x" }, [STAFF_ROLE]),
+      );
+      expect(content(res)).toMatch(/recorded as \*\*Acme\*\*/i);
+      // ...and offers the link as the way to get their own name on it.
+      expect(content(res)).toContain(discordLinkUrl());
+    });
+
+    it("*** /remind writes, stamped with the ORG ACCOUNT's real User id ***", async () => {
+      const res = await handleDiscordCommand(
+        guildCommand("remind", { creator: "sam", when: "2026-08-14", what: "call" }, [
+          STAFF_ROLE,
+        ]),
+      );
+      expect(reminderCreate).toHaveBeenCalledTimes(1);
+      expect(reminderCreate.mock.calls[0][0].data.createdByUserId).toBe(
+        "org-brand",
+      );
+      expect(content(res)).toContain("2026-08-14");
+      expect(content(res)).toMatch(/recorded as \*\*Acme\*\*/i);
+    });
+
+    it("never sends the caller to the link page as a REFUSAL", async () => {
+      const res = await handleDiscordCommand(
+        guildCommand("remind", { creator: "sam", when: "today", what: "x" }, [
+          STAFF_ROLE,
+        ]),
+      );
+      expect(content(res)).not.toMatch(/don't know who you are/i);
+      expect(reminderCreate).toHaveBeenCalled();
+    });
+
+    it("*** is bounded to the GUILD's org — never some other org's roster ***", async () => {
+      await handleDiscordCommand(
+        guildCommand("note", { creator: "sam", text: "x" }, [STAFF_ROLE]),
+      );
+      const actor = resolveTargetCreator.mock.calls[0][0];
+      expect(actor.orgs).toEqual([BRAND_ORG]);
+      expect(actor.userId).toBe("org-brand");
+    });
+  });
+
+  describe("a LINKED manager standing in their own org's guild", () => {
+    beforeEach(() => {
+      process.env[STAFF_ROLE_ENV] = STAFF_ROLE;
+      resolveDiscordActor.mockResolvedValue(ACTOR);
+    });
+
+    it("*** is served WITHOUT a Discord staff role — Ripple authority is stronger ***", async () => {
+      // Otherwise a real manager is locked out of their own org by a Discord
+      // config they may not control.
+      const res = await handleDiscordCommand(
+        guildCommand("note", { creator: "sam", text: "x" }, [STUDENT_ROLE]),
+      );
+      expect(progressCreate).toHaveBeenCalledTimes(1);
+      expect(progressCreate.mock.calls[0][0].data.authorUserId).toBe("user-mgr");
+      expect(content(res)).not.toMatch(/recorded as/i);
+    });
+
+    it("...and is served even when the allowlist is UNCONFIGURED", async () => {
+      delete process.env[STAFF_ROLE_ENV];
+      await handleDiscordCommand(
+        guildCommand("remind", { creator: "sam", when: "today", what: "x" }, []),
+      );
+      expect(reminderCreate.mock.calls[0][0].data.createdByUserId).toBe(
+        "user-mgr",
+      );
+    });
+
+    it("*** the write is signed by the HUMAN, not the org ***", async () => {
+      await handleDiscordCommand(
+        guildCommand("note", { creator: "sam", text: "x" }, [STAFF_ROLE]),
+      );
+      expect(progressCreate.mock.calls[0][0].data.authorUserId).toBe("user-mgr");
+      expect(progressCreate.mock.calls[0][0].data.authorUserId).not.toBe(
+        "org-brand",
+      );
+    });
+
+    it("*** a MULTI-ORG manager is narrowed to the guild's org ***", async () => {
+      // The guild is what vouched for them, so it is also what bounds them —
+      // and it removes the "which org did you mean?" ambiguity entirely.
+      resolveDiscordActor.mockResolvedValue(MULTI_ACTOR);
+      await handleDiscordCommand(
+        guildCommand("note", { creator: "sam", text: "x" }, [STAFF_ROLE]),
+      );
+      expect(resolveTargetCreator.mock.calls[0][0].orgs).toEqual([BRAND_ORG]);
+    });
+
+    it("a manager of ANOTHER org falls to the staff-role rule, not their own orgs", async () => {
+      // They hold no seat on THIS guild's org, so their other seats grant them
+      // nothing here — the Discord role is the only credential that applies.
+      resolveDiscordActor.mockResolvedValue({
+        userId: "user-other",
+        userName: "Other",
+        orgs: [COMM_ORG],
+      });
+      const refused = await handleDiscordCommand(
+        guildCommand("note", { creator: "sam", text: "x" }, [STUDENT_ROLE]),
+      );
+      expect(progressCreate).not.toHaveBeenCalled();
+      expect(content(refused)).toMatch(/staff role/i);
+
+      // With the staff role they ARE allowed — but as the ORG, and only on the
+      // GUILD's org. Their own community org is not reachable from here.
+      const allowed = await handleDiscordCommand(
+        guildCommand("note", { creator: "sam", text: "x" }, [STAFF_ROLE]),
+      );
+      expect(progressCreate.mock.calls[0][0].data.brandId).toBe("org-brand");
+      expect(content(allowed)).toMatch(/recorded as \*\*Acme\*\*/i);
+      // The REFUSED attempt never reached the roster, so this is its FIRST call.
+      expect(resolveTargetCreator).toHaveBeenCalledTimes(1);
+      expect(resolveTargetCreator.mock.calls[0][0].orgs).toEqual([BRAND_ORG]);
+    });
+  });
+
+  describe("an UNRECOGNISED guild, and DMs", () => {
+    it("*** an unconnected guild falls back to the personal link, unchanged ***", async () => {
+      resolveOrgFromGuild.mockImplementation(async () => null);
+      resolveDiscordActor.mockResolvedValue(null);
+      const res = await handleDiscordCommand(
+        guildCommand("note", { creator: "sam", text: "x" }, [STAFF_ROLE]),
+      );
+      expect(content(res)).toContain(discordLinkUrl());
+      expect(progressCreate).not.toHaveBeenCalled();
+    });
+
+    it("*** a DM has no guild to authorise against, so the link is REQUIRED ***", async () => {
+      process.env[STAFF_ROLE_ENV] = STAFF_ROLE;
+      resolveDiscordActor.mockResolvedValue(null);
+      const res = await handleDiscordCommand({
+        type: 2,
+        data: {
+          name: "note",
+          options: [
+            { name: "creator", type: 3, value: "sam" },
+            { name: "text", type: 3, value: "x" },
+          ],
+        },
+        user: { id: SNOWFLAKE },
+      });
+      expect(content(res)).toContain(discordLinkUrl());
+      expect(progressCreate).not.toHaveBeenCalled();
+      // A DM carries no guild id, so the resolver is asked for nothing.
+      expect(resolveOrgFromGuild).toHaveBeenCalledWith(undefined);
+    });
+
+    it("a linked manager in a DM still works exactly as before", async () => {
+      resolveDiscordActor.mockResolvedValue(ACTOR);
+      await handleDiscordCommand({
+        ...command("remind", { creator: "sam", when: "today", what: "x" }),
+        guild_id: undefined,
+      });
+      expect(reminderCreate.mock.calls[0][0].data.createdByUserId).toBe(
+        "user-mgr",
+      );
+    });
+  });
+});
+
 describe("unknown commands", () => {
   it("answers rather than ignoring (drift between code and registration)", async () => {
     const res = await handleDiscordCommand(command("publish", { creator: "x" }));
@@ -531,13 +862,53 @@ describe("autocomplete", () => {
   });
 
   it("an UNLINKED user gets an explanatory row, never an empty box", async () => {
+    // The wording became generic on 2026-08-09: the autocomplete now goes
+    // through the SAME requireActor as the command, which has several distinct
+    // refusal reasons (unlinked / not staff / staff roles unconfigured). A
+    // dropdown cannot carry them all, so it points at the command, which can.
     resolveDiscordActor.mockResolvedValueOnce(null);
     const res = await handleDiscordAutocomplete(ac("sa"));
     const choices = res.data?.choices as Array<{ name: string; value: string }>;
     expect(choices).toHaveLength(1);
-    expect(choices[0].name).toMatch(/link your ripple account/i);
-    // Selecting it lands on the command path, which gives the real link URL.
+    expect(choices[0].name).toMatch(/press enter to see why/i);
+    // Selecting it lands on the command path, which gives the real reason.
     expect(choices[0].value).toBe("sa");
+  });
+
+  it("*** never lists a roster to a caller the COMMAND would have refused ***", async () => {
+    // The dropdown leaks member NAMES, so it must be gated exactly like the
+    // write. This is the assertion that stops the two drifting apart.
+    resolveDiscordActor.mockResolvedValueOnce(null);
+    await handleDiscordAutocomplete(ac("sa"));
+    expect(searchRosterCreators).not.toHaveBeenCalled();
+  });
+
+  it("*** a guild student with no staff role gets NO roster names ***", async () => {
+    process.env[STAFF_ROLE_ENV] = STAFF_ROLE;
+    resolveOrgFromGuild.mockResolvedValue(GUILD_ORG);
+    resolveDiscordActor.mockResolvedValue(null);
+    const res = await handleDiscordAutocomplete({
+      ...ac("sa"),
+      member: { user: { id: SNOWFLAKE }, roles: [STUDENT_ROLE] },
+    });
+    expect(searchRosterCreators).not.toHaveBeenCalled();
+    expect(
+      (res.data?.choices as Array<{ name: string }>)[0].name,
+    ).toMatch(/press enter to see why/i);
+  });
+
+  it("a guild STAFF member gets the roster without ever linking an account", async () => {
+    process.env[STAFF_ROLE_ENV] = STAFF_ROLE;
+    resolveOrgFromGuild.mockResolvedValue(GUILD_ORG);
+    resolveDiscordActor.mockResolvedValue(null);
+    searchRosterCreators.mockResolvedValue([TARGET]);
+    const res = await handleDiscordAutocomplete({
+      ...ac("sa"),
+      member: { user: { id: SNOWFLAKE }, roles: [STAFF_ROLE] },
+    });
+    expect((res.data?.choices as Array<{ name: string }>)[0].name).toBe(
+      "Sam Smith",
+    );
   });
 
   it("a no-match query says so instead of returning nothing", async () => {
@@ -548,11 +919,12 @@ describe("autocomplete", () => {
     expect(choices[0].name).toMatch(/no one on your roster/i);
   });
 
-  it("a manager with no orgs is told so", async () => {
+  it("a manager with no orgs gets the same 'press Enter' row, not an empty box", async () => {
     resolveDiscordActor.mockResolvedValueOnce({ ...ACTOR, orgs: [] });
     const choices = (await handleDiscordAutocomplete(ac("s"))).data
       ?.choices as Array<{ name: string }>;
-    expect(choices[0].name).toMatch(/no brand or community roster/i);
+    expect(choices).toHaveLength(1);
+    expect(choices[0].name).toMatch(/press enter to see why/i);
   });
 
   it("returns an empty list for a non-creator option and hits no DB", async () => {

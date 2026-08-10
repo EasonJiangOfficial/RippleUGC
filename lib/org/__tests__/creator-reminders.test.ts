@@ -33,6 +33,8 @@ import {
   localCalendarDate,
   parseCalendarDate,
   parseReminderBody,
+  reminderAuthorLabel,
+  reminderOrgScope,
   toReminderPayload,
 } from "@/lib/org/creator-reminders";
 
@@ -261,50 +263,167 @@ describe("dueLabel", () => {
 
 describe("toReminderPayload", () => {
   it("passes dueOn through untouched and ISO-serializes the instants", () => {
-    const p = toReminderPayload({
-      id: "r1",
-      dueOn: "2026-08-14",
-      body: "check in about the missed call",
-      doneAt: null,
-      createdAt: new Date("2026-08-01T10:00:00.000Z"),
-    });
+    const p = toReminderPayload(
+      {
+        id: "r1",
+        dueOn: "2026-08-14",
+        body: "check in about the missed call",
+        doneAt: null,
+        createdAt: new Date("2026-08-01T10:00:00.000Z"),
+        createdByUserId: "mgr-1",
+        createdBy: { name: "Sam" },
+      },
+      "mgr-1",
+    );
     expect(p).toEqual({
       id: "r1",
       dueOn: "2026-08-14",
       body: "check in about the missed call",
       doneAt: null,
       createdAt: "2026-08-01T10:00:00.000Z",
+      createdByName: "Sam",
+      createdByYou: true,
     });
   });
 
   it("serializes doneAt when acknowledged", () => {
-    const p = toReminderPayload({
-      id: "r2",
-      dueOn: "2026-08-14",
-      body: "x",
-      doneAt: new Date("2026-08-14T12:00:00.000Z"),
-      createdAt: new Date("2026-08-01T10:00:00.000Z"),
-    });
+    const p = toReminderPayload(
+      {
+        id: "r2",
+        dueOn: "2026-08-14",
+        body: "x",
+        doneAt: new Date("2026-08-14T12:00:00.000Z"),
+        createdAt: new Date("2026-08-01T10:00:00.000Z"),
+        createdByUserId: "mgr-1",
+      },
+      "mgr-1",
+    );
     expect(p.doneAt).toBe("2026-08-14T12:00:00.000Z");
   });
 
-  it("*** carries NO author field — the payload never implies these are shared ***", () => {
-    const p = toReminderPayload({
-      id: "r3",
-      dueOn: "2026-08-14",
-      body: "x",
-      doneAt: null,
-      createdAt: new Date("2026-08-01T10:00:00.000Z"),
+  /**
+   * INVERTED 2026-08-09. This block previously asserted the OPPOSITE — that the
+   * payload "carries NO author field ... the payload never implies these are
+   * shared" — because a reminder only ever reached the person who wrote it.
+   *
+   * The owner reversed that ruling the same day ("whoever set it doesnt matter
+   * ... it should just show the reminder to whoever is logged in"), so colleagues
+   * now see each other's rows and an unattributed row is unactionable. The old
+   * assertion is kept as an INVERSION rather than deleted so the reversal is
+   * legible in the history instead of looking like a dropped guard.
+   */
+  describe("*** the author IS emitted now — this was inverted on 2026-08-09 ***", () => {
+    it("emits exactly these keys, author included and NEVER a raw user id", () => {
+      const p = toReminderPayload(
+        {
+          id: "r3",
+          dueOn: "2026-08-14",
+          body: "x",
+          doneAt: null,
+          createdAt: new Date("2026-08-01T10:00:00.000Z"),
+          createdByUserId: "mgr-2",
+          createdBy: { name: "Alex" },
+        },
+        "mgr-1",
+      );
+      expect(Object.keys(p).sort()).toEqual([
+        "body",
+        "createdAt",
+        "createdByName",
+        "createdByYou",
+        "doneAt",
+        "dueOn",
+        "id",
+      ]);
+      // A teammate's NAME crosses the wire; their user id must not.
+      expect(JSON.stringify(p)).not.toContain("mgr-2");
     });
-    // A reminder is only ever returned to its author, so an author name would be
-    // noise — and emitting one would make a future reader think widening the
-    // query to the whole org is safe.
-    expect(Object.keys(p).sort()).toEqual([
-      "body",
-      "createdAt",
-      "doneAt",
-      "dueOn",
-      "id",
-    ]);
+
+    it("marks a colleague's reminder as NOT mine, and mine as mine", () => {
+      const row = {
+        id: "r4",
+        dueOn: "2026-08-14",
+        body: "x",
+        doneAt: null,
+        createdAt: new Date("2026-08-01T10:00:00.000Z"),
+        createdByUserId: "mgr-2",
+        createdBy: { name: "Alex" },
+      };
+      expect(toReminderPayload(row, "mgr-1").createdByYou).toBe(false);
+      expect(toReminderPayload(row, "mgr-2").createdByYou).toBe(true);
+    });
+
+    it("falls back to brandName — an unlinked Discord write is authored by the ORG", () => {
+      const p = toReminderPayload(
+        {
+          id: "r5",
+          dueOn: "2026-08-14",
+          body: "x",
+          doneAt: null,
+          createdAt: new Date("2026-08-01T10:00:00.000Z"),
+          createdByUserId: "org-1",
+          createdBy: { name: null, brandName: "Acme" },
+        },
+        "mgr-1",
+      );
+      expect(p.createdByName).toBe("Acme");
+    });
+
+    it("degrades to null — never throws, never invents — with no author join", () => {
+      const p = toReminderPayload(
+        {
+          id: "r6",
+          dueOn: "2026-08-14",
+          body: "x",
+          doneAt: null,
+          createdAt: new Date("2026-08-01T10:00:00.000Z"),
+          createdByUserId: "mgr-9",
+        },
+        "mgr-1",
+      );
+      expect(p.createdByName).toBeNull();
+      expect(p.createdByYou).toBe(false);
+    });
+  });
+});
+
+describe("reminderAuthorLabel — the one wording of attribution", () => {
+  it("says 'you' for your own row rather than reading your name back at you", () => {
+    expect(
+      reminderAuthorLabel({ createdByName: "Sam", createdByYou: true }),
+    ).toBe("you");
+  });
+
+  it("names a colleague", () => {
+    expect(
+      reminderAuthorLabel({ createdByName: "Alex", createdByYou: false }),
+    ).toBe("Alex");
+  });
+
+  it("never renders a blank or an id when the account has no name", () => {
+    expect(
+      reminderAuthorLabel({ createdByName: null, createdByYou: false }),
+    ).toBe("a teammate");
+  });
+});
+
+describe("reminderOrgScope — the WHOLE tenant boundary now", () => {
+  it("is the org predicate and NOTHING else (the author half was removed)", () => {
+    expect(reminderOrgScope("org-1")).toEqual({
+      membership: { brandId: "org-1" },
+    });
+  });
+
+  it("*** never carries createdByUserId — that would re-privatise the feature ***", () => {
+    // INVERTED 2026-08-09: this used to assert the predicate DID carry
+    // createdByUserId. Reinstating it would hide every colleague's reminders
+    // again, which is the exact behaviour the owner asked to be removed.
+    expect(Object.keys(reminderOrgScope("org-1"))).toEqual(["membership"]);
+  });
+
+  it("rides the RELATION, never a denormalised brandId column on the row", () => {
+    // A `brandId` column on CreatorReminder could go stale; the join cannot.
+    const scope = reminderOrgScope("org-1") as Record<string, unknown>;
+    expect(scope.brandId).toBeUndefined();
   });
 });

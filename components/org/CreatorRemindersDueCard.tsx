@@ -1,16 +1,23 @@
 "use client";
 
 /**
- * CreatorRemindersDueCard — "Check in on…", the dashboard block showing the
- * reminders THIS manager set that have come due. Mounted on BOTH dashboards
- * (brand + community), directly under AlertNotificationStrip, with the same
- * `variant` convention.
+ * CreatorRemindersDueCard — "Check in on…", the dashboard block showing THE
+ * ORG'S reminders that have come due. Mounted on BOTH dashboards (brand +
+ * community), directly under AlertNotificationStrip, with the same `variant`
+ * convention.
  *
- * Every row is one person to check in on, named, with the manager's own words
- * beside them — so a dashboard with five due reminders reads as five actions,
- * not five anonymous notes. The API returns ONLY reminders the signed-in manager
- * wrote (owner: "remind whoever set the reminder to check in on them"), so this
- * is never a colleague's private note about a student.
+ * Every row is one person to check in on, named, with the reminder's own words
+ * and WHO SET IT beside them — so a dashboard with five due reminders reads as
+ * five actions, not five anonymous notes.
+ *
+ * ORG-VISIBLE SINCE 2026-08-09 — a reversal. Owner: "it should just set the
+ * reminder on the creator, whoever set it doesnt matter because it's a team
+ * member on the community dashboard or brand dashboard it should just show the
+ * reminder to whoever is logged in". The API used to return only the signed-in
+ * manager's own rows; it now returns every reminder on this org, each carrying
+ * its author, and any team member can Complete or Snooze any of them. The
+ * attribution ("set by Sam" / "set by you") is not decoration: without it a
+ * dashboard of five reminders from three managers is unactionable.
  *
  * WHY THIS IS NOT PART OF AlertNotificationStrip
  * ──────────────────────────────────────────────
@@ -56,6 +63,7 @@ import {
   addCalendarDays,
   dueLabel,
   localCalendarDate,
+  reminderAuthorLabel,
   type DueCreatorReminderPayload,
 } from "@/lib/org/creator-reminders";
 
@@ -170,18 +178,27 @@ export function CreatorRemindersDueCard({
             <span aria-hidden>·</span>
             <span className="min-w-0 flex-1 break-words">{r.body}</span>
             <span className="shrink-0 text-xs text-themed-dim">
+              set by {reminderAuthorLabel(r)}
+            </span>
+            <span aria-hidden>·</span>
+            <span className="shrink-0 text-xs text-themed-dim">
               {dueLabel(r.dueOn, today)}
             </span>
             <span className="flex shrink-0 items-center gap-1">
+              {/* "Complete", the owner's own word (2026-08-09: "and the
+                  reminder should have a complete button"). The behaviour is
+                  unchanged and was already correct — PATCH { done: true },
+                  which stamps doneAt and takes the row off the dashboard for
+                  good. Only the label moved. */}
               <button
                 type="button"
                 disabled={busyId === r.id}
                 onClick={() =>
-                  void act(r, { done: true }, "Could not mark that done")
+                  void act(r, { done: true }, "Could not complete that")
                 }
                 className="rounded-lg border border-themed px-2 py-0.5 text-xs font-medium text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-40"
               >
-                Done
+                Complete
               </button>
               <button
                 type="button"

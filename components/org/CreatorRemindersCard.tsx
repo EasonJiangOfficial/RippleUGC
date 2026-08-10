@@ -1,20 +1,23 @@
 "use client";
 
 /**
- * CreatorRemindersCard — the manager's PRIVATE reminder list for one roster
- * creator, rendered on BOTH creator-detail pages (brand + community) and
- * parameterized exactly like CreatorTracker / ProgressLogTimeline (`orgKind`,
- * `creatorId`, `readOnly` for View-as). ONE component, two mount sites: the two
- * pages are twins and a per-creator manager reminder is not a side-specific
- * feature (money is brand-only, membership/opportunities is community-only —
- * this is neither).
+ * CreatorRemindersCard — the TEAM's reminder list for one roster creator,
+ * rendered on BOTH creator-detail pages (brand + community) and parameterized
+ * exactly like CreatorTracker / ProgressLogTimeline (`orgKind`, `creatorId`,
+ * `readOnly` for View-as). ONE component, two mount sites: the two pages are
+ * twins and a per-creator reminder is not a side-specific feature (money is
+ * brand-only, membership/opportunities is community-only — this is neither).
  *
- * PRIVACY: everything here is private to the SIGNED-IN MANAGER — not just to the
- * org. The creator never sees this card, nothing on this surface notifies them,
- * and a colleague manager on the same org sees only their OWN reminders (owner:
- * "remind whoever set the reminder to check in on them"). The copy says so out
- * loud, because a manager typing "chase them about the missed call" needs to
- * know where it is and is not going.
+ * PRIVACY, AND ITS 2026-08-09 REVERSAL: everything here is private to the ORG —
+ * the creator never sees this card and nothing on this surface notifies them —
+ * but it is NO LONGER private to the individual manager. Owner, 2026-08-09:
+ * "whoever set it doesnt matter because it's a team member on the community
+ * dashboard or brand dashboard it should just show the reminder to whoever is
+ * logged in". Every teammate with org authority sees every row and can tick,
+ * edit or delete any of them, so each row NAMES WHO SET IT and the copy says
+ * plainly that the team can see it — because a manager typing "chase them about
+ * the missed call" needs to know where it is and is not going, and yesterday
+ * this card promised them the opposite.
  *
  * Self-contained like the other org cards: it owns its fetches, optimistic
  * updates, rollback and error toasts. Under read-only "View as" it renders the
@@ -34,6 +37,7 @@ import {
   CREATOR_REMINDER_BODY_MAX,
   dueLabel,
   localCalendarDate,
+  reminderAuthorLabel,
   type CreatorReminderPayload,
 } from "@/lib/org/creator-reminders";
 
@@ -181,10 +185,10 @@ export function CreatorRemindersCard({
         <h2 className="text-base font-semibold text-themed">Reminders</h2>
       </div>
       <p className="mb-4 text-sm text-themed-muted">
-        Notes-to-self to check in on this person, on a date you choose. They show
-        up on your dashboard on the day.{" "}
+        Notes to check in on this person, on a date you choose. They show up on
+        your team&apos;s dashboard on the day.{" "}
         <span className="font-medium">
-          Only you see these — not your teammates, and never the creator.
+          Everyone on your team sees these — the creator never does.
         </span>
       </p>
 
@@ -252,7 +256,7 @@ export function CreatorRemindersCard({
                     checked={done}
                     disabled={busyId === r.id}
                     onChange={() => void setDone(r.id, !done)}
-                    aria-label={done ? "Mark as not done" : "Mark as done"}
+                    aria-label={done ? "Mark as not complete" : "Mark as complete"}
                     className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--color-primary)]"
                   />
                 )}
@@ -267,11 +271,12 @@ export function CreatorRemindersCard({
                             : "font-medium text-themed"
                       }
                     >
-                      {done ? "Done" : dueLabel(r.dueOn, today)}
+                      {done ? "Complete" : dueLabel(r.dueOn, today)}
                     </span>
                     <span aria-hidden>·</span>
                     <span className="tabular-nums">{r.dueOn}</span>
-
+                    <span aria-hidden>·</span>
+                    <span>set by {reminderAuthorLabel(r)}</span>
                   </div>
                   <p
                     className={`mt-1 whitespace-pre-wrap text-sm ${

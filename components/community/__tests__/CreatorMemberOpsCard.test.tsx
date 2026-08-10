@@ -12,17 +12,17 @@
  * are `requireCommunityLeader`-guarded) — invisible in a community-only test.
  * Children are stubbed (they have their own suites) but ECHO their props.
  *
- * TEMPORARY OWNER HIDE (2026-08-08): the To-dos + Weekly-goals TABS are
- * withheld by the one switch in `lib/community/hidden-tabs.ts`, so this suite
- * exercises the two tabs that remain (Roadmap · Notes) and asserts the hidden
- * two are gone. The threading/read-only coverage for the hidden panes is NOT
- * lost — it moved to
- * `components/community/__tests__/temporarily-hidden-tabs.test.tsx` (same card,
- * switch mocked OFF) and `components/community/__tests__/member-ops-readonly.test.tsx`
- * (the panes rendered directly). Restore the assertions here when the switch
- * flips back.
+ * ORG SETTING (owner, 2026-08-09): the To-dos + Weekly-goals TABS are governed
+ * by `User.todosAndWeeklyGoalsEnabled`, which the card reads for its own lens
+ * from that org's settings endpoint. It DEFAULTS ON, so this suite runs with
+ * the endpoint stubbed enabled and now asserts all FOUR tabs. The OFF
+ * direction, the fail-open path, and the per-lens endpoint choice are pinned in
+ * `components/community/__tests__/todos-weekly-goals-setting.test.tsx` (which
+ * replaced the old temporary-hide reversibility file); the panes' own read-only
+ * behaviour stays in
+ * `components/community/__tests__/member-ops-readonly.test.tsx`.
  */
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
@@ -66,6 +66,23 @@ vi.mock("framer-motion", () => {
 
 import { CreatorMemberOpsCard } from "@/components/community/CreatorMemberOpsCard";
 
+/**
+ * The card reads its lens's org settings on mount for the To-dos/Weekly-goals
+ * master toggle. Stubbed ENABLED here (the requested default) so this suite
+ * keeps exercising the full four-tab card; the disabled direction lives in
+ * todos-weekly-goals-setting.test.tsx.
+ */
+const fetchMock = vi.fn(() =>
+  Promise.resolve({
+    ok: true,
+    json: () => Promise.resolve({ todosAndWeeklyGoalsEnabled: true }),
+  }),
+);
+beforeEach(() => {
+  fetchMock.mockClear();
+  vi.stubGlobal("fetch", fetchMock);
+});
+
 const ORGS = [
   { apiPrefix: "/api/community/creators", orgLabel: "community" },
   { apiPrefix: "/api/brand/creators", orgLabel: "brand" },
@@ -95,7 +112,7 @@ describe.each(ORGS)("CreatorMemberOpsCard [$orgLabel]", ({ apiPrefix, orgLabel }
     expect(screen.queryByTestId("pane-roadmap")).toBeNull();
   });
 
-  it("renders the VISIBLE tab labels — To-dos + Weekly goals are hidden on BOTH lenses", () => {
+  it("renders all four tab labels on BOTH lenses (the setting defaults ON)", () => {
     render(
       <CreatorMemberOpsCard
         memberId="m-1"
@@ -103,15 +120,14 @@ describe.each(ORGS)("CreatorMemberOpsCard [$orgLabel]", ({ apiPrefix, orgLabel }
         orgLabel={orgLabel}
       />,
     );
+    // INVERTED, not deleted: these four assertions previously pinned the
+    // temporary 2026-08-08 hide (`toBeNull`). The owner's 2026-08-09 directive
+    // is that the tabs come BACK by default on the coaching AND brand side —
+    // this suite runs describe.each over both apiPrefixes.
     expect(screen.getByRole("tab", { name: /roadmap/i })).toBeTruthy();
     expect(screen.getByRole("tab", { name: /^notes$/i })).toBeTruthy();
-    // Temporary owner hide — applied to the community AND brand lens (this
-    // suite runs describe.each over both apiPrefixes), and the panes are never
-    // mounted either.
-    expect(screen.queryByRole("tab", { name: /to-dos/i })).toBeNull();
-    expect(screen.queryByRole("tab", { name: /weekly goals/i })).toBeNull();
-    expect(screen.queryByTestId("pane-todos")).toBeNull();
-    expect(screen.queryByTestId("pane-weekly-goals")).toBeNull();
+    expect(screen.getByRole("tab", { name: /to-dos/i })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /weekly goals/i })).toBeTruthy();
   });
 
   it("threads this org's apiPrefix (and `embedded`) into EVERY pane", async () => {
@@ -124,10 +140,11 @@ describe.each(ORGS)("CreatorMemberOpsCard [$orgLabel]", ({ apiPrefix, orgLabel }
       />,
     );
 
-    // Only the VISIBLE tabs (the hidden two are covered with the switch mocked
-    // off in temporarily-hidden-tabs.test.tsx).
+    // All four panes — the setting defaults ON, so every tab is reachable here.
     const panes: [RegExp, string][] = [
       [/roadmap/i, "pane-roadmap"],
+      [/to-dos/i, "pane-todos"],
+      [/weekly goals/i, "pane-weekly-goals"],
       [/^notes$/i, "pane-notes"],
     ];
     for (const [tabName, testid] of panes) {
@@ -143,10 +160,9 @@ describe.each(ORGS)("CreatorMemberOpsCard [$orgLabel]", ({ apiPrefix, orgLabel }
 
   // Read-only "View as": the impersonation middleware 403s every non-GET, so
   // the mutating panes must be told. The roadmap pane is deliberately excluded
-  // — it has no write path at all. While the temporary owner hide is on, Notes
-  // is the only REACHABLE mutating pane here; the to-dos/weekly-goals threading
-  // is pinned with the switch mocked off in temporarily-hidden-tabs.test.tsx
-  // (and those panes' own read-only behavior in member-ops-readonly.test.tsx).
+  // — it has no write path at all. All three mutating panes are reachable again
+  // now that the tabs default ON (their own read-only behaviour stays pinned in
+  // member-ops-readonly.test.tsx).
   it("threads readOnly into the reachable MUTATING pane(s)", async () => {
     const user = userEvent.setup();
     render(
@@ -158,7 +174,11 @@ describe.each(ORGS)("CreatorMemberOpsCard [$orgLabel]", ({ apiPrefix, orgLabel }
       />,
     );
 
-    const mutatingPanes: [RegExp, string][] = [[/^notes$/i, "pane-notes"]];
+    const mutatingPanes: [RegExp, string][] = [
+      [/to-dos/i, "pane-todos"],
+      [/weekly goals/i, "pane-weekly-goals"],
+      [/^notes$/i, "pane-notes"],
+    ];
     for (const [tabName, testid] of mutatingPanes) {
       await user.click(screen.getByRole("tab", { name: tabName }));
       expect(screen.getByTestId(testid).getAttribute("data-read-only")).toBe("true");
@@ -175,7 +195,11 @@ describe.each(ORGS)("CreatorMemberOpsCard [$orgLabel]", ({ apiPrefix, orgLabel }
       />,
     );
 
-    const mutatingPanes: [RegExp, string][] = [[/^notes$/i, "pane-notes"]];
+    const mutatingPanes: [RegExp, string][] = [
+      [/to-dos/i, "pane-todos"],
+      [/weekly goals/i, "pane-weekly-goals"],
+      [/^notes$/i, "pane-notes"],
+    ];
     for (const [tabName, testid] of mutatingPanes) {
       await user.click(screen.getByRole("tab", { name: tabName }));
       expect(screen.getByTestId(testid).getAttribute("data-read-only")).toBe("false");

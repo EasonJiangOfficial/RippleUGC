@@ -147,6 +147,10 @@ import {
   isPlaceholderRow,
   placeholderScheduledAt,
 } from "@/lib/planner/placeholder-rows";
+import {
+  nextAddRowSlot,
+  seedCampaignIdForAddRow,
+} from "@/lib/planner/add-row-slot";
 import { deleteActionFor } from "@/lib/planner/delete-decision";
 import { canRescheduleInline } from "@/lib/planner/inline-reschedule";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
@@ -2069,27 +2073,70 @@ export function PostPlannerTable({
   );
 
   /**
-   * "Add a post" from a per-phase EmptyStatusRow (empty placeholder OR
-   * footer). Same flow as handleNewInBrand: real DB draft + slideout
-   * in EDIT mode. The phase the user clicked is carried into the draft
-   * so the row lands directly in that section instead of bouncing
-   * through NOT_STARTED first.
+   * Which campaign an "Add row" click attaches to. Unambiguous-only (see
+   * `seedCampaignIdForAddRow`) — with one campaign there is nothing to
+   * choose, and attaching it is what makes the new row COUNT toward that
+   * campaign's day so `ensureDailyRows` doesn't top the day back up to
+   * `dailyVideos` and turn one click into two rows.
+   */
+  const addRowCampaignId = useMemo(
+    () => seedCampaignIdForAddRow(campaigns),
+    [campaigns],
+  );
+
+  /**
+   * True while an Add-row draft POST is in flight. `createDraftPost` keys its
+   * in-flight guard by `${campaignId}:${slotIndex}`, so this mirrors the key
+   * every Add-row button uses — the button disables instead of looking inert
+   * on the debounced second click of a double-click.
+   */
+  const addRowPending = pendingAdds.has(
+    `${addRowCampaignId}:${QUICK_ADD_SLOT}`,
+  );
+
+  /**
+   * "Add row" — the explicit, on-demand planner row. Same flow as
+   * handleNewInBrand: real DB draft (POST /api/posts/draft) + slideout in
+   * EDIT mode. The phase the user clicked is carried into the draft so the
+   * row lands directly in that section instead of bouncing through
+   * NOT_STARTED first.
+   *
+   * NOT bounded by `Campaign.dailyVideos`. That target drives
+   * `lib/posts/ensure-daily-rows.ts`, which is a DEFICIT fill and stops at N
+   * — there is no way to ask it for one more. This button is that ask, so a
+   * creator on a 3/day campaign who wants a fourth row today gets one. The
+   * target is a floor the system guarantees, not a ceiling the user is held
+   * to.
+   *
+   * The slot comes from `nextAddRowSlot`, which skips any local hour a row
+   * already occupies. That is what stops this doubling up with the daily
+   * rows: on a 3/day campaign whose 09:00/13:00/17:00 rows already exist the
+   * new row lands at 10:00, visibly, instead of stacking a second row on
+   * 09:00 where it reads as nothing having happened.
+   *
+   * Every row it can create is REAL and persisted — main has no synthetic
+   * client-side placeholder rows any more (they were replaced in #441) — so
+   * a click can never produce an invisible row.
    */
   const handleAddToPhase = useCallback(
     (phase: CreativePhase) => {
       const args = deriveAddPostArgs(today);
-      // MEDIUM fix — 09:00 LOCAL, not 09:00 UTC. See handleRowClick note:
-      // a UTC literal places the draft on the prior local day for
-      // far-western timezones, leaving the placeholder slot unconsumed.
-      const scheduledAtIso = placeholderScheduledAt(args.date, 0, 1);
+      // `nextAddRowSlot` builds the timestamp through `placeholderScheduledAt`,
+      // i.e. 09:00 LOCAL and not 09:00 UTC. See the handleRowClick note: a UTC
+      // literal places the draft on the prior local day for far-western
+      // timezones, so it would not count toward today at all.
+      const slot = nextAddRowSlot({
+        today: args.date,
+        scheduledAtIsos: posts.map((p) => p.scheduledAt),
+      });
       void createDraftRef.current(
-        args.campaignId,
-        scheduledAtIso,
+        addRowCampaignId,
+        slot.scheduledAt,
         args.slotIndex,
         phase,
       );
     },
-    [today],
+    [today, posts, addRowCampaignId],
   );
 
 
@@ -2237,25 +2284,32 @@ export function PostPlannerTable({
                 />
               ))}
 
-              {/* ── QUICK-ADD, RESTORED IN THE FLAT VIEW ──────────────────
-                  This affordance already existed and was already wired to
-                  POST /api/posts/draft — but it was rendered ONLY in the
-                  phase-grouped branch below, and "none" (flat) is the
-                  DEFAULT group mode. So the planner shipped with no way to
-                  add a row at all unless you first switched grouping, which
-                  is what the owner hit: "allow the user to add rows and make
-                  videos too, like the old implementation."
+              {/* ── "ADD ROW", RESTORED IN THE FLAT VIEW ──────────────────
+                  Owner, 2026-08-09: "on the planner page what happened to
+                  add row button ... it was there in previous versions of
+                  ripple". He was right, and nothing was missing from the
+                  wiring: handleAddToPhase → optimistic row → POST
+                  /api/posts/draft has always been here, and so has
+                  EmptyStatusRow. Both were rendered ONLY inside the
+                  `groupMode === "phase"` branch below, and "none" (flat,
+                  date-grouped) is the DEFAULT group mode — so a creator who
+                  never opened the grouping menu had no way to add a planner
+                  row at all.
+
+                  It sits under the rows it adds to, not in the toolbar: the
+                  section IS the answer to "where will this land?".
 
                   Not on `posted`: that section is the published archive.
-                  Offering "add a post" under it would imply you can schedule
-                  something into the past, and the row would immediately jump
-                  to another section anyway (sections are derived from
-                  scheduledAt, and a new draft is scheduled ahead). */}
+                  Offering "add row" under it would imply you can schedule
+                  into the past, and the row would jump to another section
+                  immediately anyway (sections derive from scheduledAt, and a
+                  new row is dated today or later). */}
               {section.key !== "posted" && (
                 <EmptyStatusRow
                   phase="NOT_STARTED"
                   variant="footer"
                   section={{ key: section.key, label: section.label }}
+                  isPending={addRowPending}
                   onAdd={() => handleAddToPhase("NOT_STARTED")}
                 />
               )}
@@ -2349,6 +2403,7 @@ export function PostPlannerTable({
               phase="NOT_STARTED"
               variant="empty"
               section={{ key: "empty", label: PLANNER_DATE_SECTION_LABELS.upNext }}
+              isPending={addRowPending}
               onAdd={() => handleAddToPhase("NOT_STARTED")}
             />
           </div>
@@ -2376,6 +2431,7 @@ export function PostPlannerTable({
               <EmptyStatusRow
                 phase={phaseGroup.phase}
                 variant="empty"
+                isPending={addRowPending}
                 onAdd={() => handleAddToPhase(phaseGroup.phase)}
               />
             ) : (
@@ -2409,6 +2465,7 @@ export function PostPlannerTable({
                 <EmptyStatusRow
                   phase={phaseGroup.phase}
                   variant="footer"
+                  isPending={addRowPending}
                   onAdd={() => handleAddToPhase(phaseGroup.phase)}
                 />
               </>

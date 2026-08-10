@@ -50,9 +50,22 @@ export async function runCreatorTodoReminders(
   let memberEmails = 0;
   let managerEmails = 0;
 
-  // Incomplete to-dos due today or earlier.
+  // Incomplete to-dos due today or earlier, from orgs that still have the
+  // To-Dos + Weekly Goals feature switched ON (owner, 2026-08-09 — the org-wide
+  // MASTER toggle `User.todosAndWeeklyGoalsEnabled`). "Out of effect" has to
+  // include SENDING, the same way `alertsEnabled` stops the trend crons and
+  // `roadmapEnabled` stops the roadmap sweep: a member of a disabled org must
+  // not keep getting nudges for a list they can no longer open, and their
+  // manager must not keep getting overdue alerts about it. `{ not: false }` so
+  // a NULL/absent column still sends (fail open, matching every other read of
+  // this flag). No row is mutated for a skipped org, so re-enabling resumes the
+  // sweep exactly where it left off.
   const todos = await prisma.creatorTodo.findMany({
-    where: { completedAt: null, dueDate: { lt: startOfTomorrow } },
+    where: {
+      completedAt: null,
+      dueDate: { lt: startOfTomorrow },
+      brand: { todosAndWeeklyGoalsEnabled: { not: false } },
+    },
     select: {
       id: true,
       brandId: true,

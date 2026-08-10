@@ -12,6 +12,11 @@ const { prismaMock, viewStatsMock, leaderTodosMock, selfTodosMock, weeklyGoalsMo
       creatorTrendAlert: { findMany: vi.fn().mockResolvedValue([]) },
       campaignMessaging: { findFirst: vi.fn() },
       creatorApprovalChannel: { findUnique: vi.fn(), findMany: vi.fn() },
+      // The digest resolves the org's To-Dos + Weekly Goals master toggle
+      // (owner, 2026-08-09) before it gathers sections. Default ENABLED here,
+      // which is the org default, so every pre-existing case is unchanged; the
+      // disabled direction gets its own case at the bottom of this file.
+      user: { findUnique: vi.fn() },
     },
     viewStatsMock: vi.fn(),
     leaderTodosMock: vi.fn(),
@@ -92,6 +97,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   setViews(0, 0);
   prismaMock.creatorViewSnapshot.findMany.mockResolvedValue([]);
+  // Org's To-Dos + Weekly Goals master toggle — ON, the org default.
+  prismaMock.user.findUnique.mockResolvedValue({
+    todosAndWeeklyGoalsEnabled: true,
+  });
   leaderTodosMock.mockResolvedValue([]);
   selfTodosMock.mockResolvedValue([]);
   weeklyGoalsMock.mockResolvedValue([]);
@@ -246,6 +255,37 @@ describe("buildCreatorDigest", () => {
     expect(d.weeklyGoalsOverdue).toBe(1);
     expect(d.openWeeklyGoals).toBe(2);
     expect(d.hasContent).toBe(true);
+  });
+
+  // ORG-WIDE To-Dos + Weekly Goals master toggle (owner, 2026-08-09): switching
+  // it off has to stop the SENDING side too, the same way alertsEnabled stops
+  // the trend crons — a manager must not keep receiving a digest about a list
+  // their org took out of effect.
+  it("org toggle OFF: the org's ASSIGNED to-dos are never even fetched", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      todosAndWeeklyGoalsEnabled: false,
+    });
+    leaderTodosMock.mockResolvedValue([todo("due", "Film a reel")]);
+    selfTodosMock.mockResolvedValue([]);
+
+    const d = await buildCreatorDigest({ brandId: BID, creatorId: CID, now: NOW });
+
+    expect(leaderTodosMock).not.toHaveBeenCalled();
+    expect(d.dueToday).toEqual([]);
+    expect(d.openTodos).toBe(0);
+  });
+
+  it("org toggle OFF: the creator's OWN self-to-dos still count (not the org's to remove)", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      todosAndWeeklyGoalsEnabled: false,
+    });
+    leaderTodosMock.mockResolvedValue([todo("due", "Assigned, withheld")]);
+    selfTodosMock.mockResolvedValue([todo("due", "My own task")]);
+
+    const d = await buildCreatorDigest({ brandId: BID, creatorId: CID, now: NOW });
+
+    expect(d.dueToday).toEqual(["My own task"]);
+    expect(d.openTodos).toBe(1);
   });
 
   it("rolls up roadmap items-left, overdue, next step AND the 1-based position", async () => {

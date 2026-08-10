@@ -340,6 +340,72 @@ describe.each(ORGS)("member-ops handlers [$orgKind]", ({ orgKind, orgId, noun })
       expect((await handleDeleteMemberTodo(todoScope)).status).toBe(404);
     });
   });
+
+  /**
+   * ORG-WIDE To-Dos + Weekly Goals MASTER toggle (owner, 2026-08-09: "you
+   * should be able to disable it for everyone in settings"). Parameterised over
+   * BOTH lenses like everything else here — the whole point of this module is
+   * that the brand and community sides cannot drift, and the owner named both.
+   *
+   * The flag is read through `prisma.user.findUnique`, the same mock the info
+   * handlers use for the member's email, so the default fixture (no such field)
+   * exercises the FAIL-OPEN path and every case above is unchanged.
+   */
+  describe("org-wide to-dos/weekly-goals master toggle", () => {
+    const disable = () =>
+      mockUserFindUnique.mockResolvedValue({ todosAndWeeklyGoalsEnabled: false });
+
+    it("OFF: all four to-do handlers 404 with the shared token, and nothing is written", async () => {
+      disable();
+      for (const res of [
+        await handleListMemberTodos(scope),
+        await handleCreateMemberTodo(
+          jsonReq({ title: "x", dueDate: "2026-01-01" }, "POST"),
+          scope,
+        ),
+        await handleUpdateMemberTodo(jsonReq({ title: "x" }), todoScope),
+        await handleDeleteMemberTodo(todoScope),
+      ]) {
+        expect(res.status).toBe(404);
+        expect(await res.json()).toEqual({
+          error: "todos_and_weekly_goals_disabled",
+        });
+      }
+      expect(mockGetTodos).not.toHaveBeenCalled();
+      expect(mockTodoCreate).not.toHaveBeenCalled();
+      expect(mockTodoUpdate).not.toHaveBeenCalled();
+      expect(mockTodoDeleteMany).not.toHaveBeenCalled();
+    });
+
+    it("OFF: the INFO handlers are untouched (the gate is scoped to to-dos)", async () => {
+      disable();
+      expect((await handleGetMemberInfo(scope)).status).toBe(200);
+      expect((await handlePatchMemberInfo(jsonReq({ phone: "1" }), scope)).status).toBe(200);
+    });
+
+    it("ON (explicitly true): the to-do handlers work exactly as before", async () => {
+      mockUserFindUnique.mockResolvedValue({ todosAndWeeklyGoalsEnabled: true });
+      expect((await handleListMemberTodos(scope)).status).toBe(200);
+      expect(mockGetTodos).toHaveBeenCalledWith(orgId, "u1");
+    });
+
+    it("reads the flag for THIS org, never for the member", async () => {
+      disable();
+      await handleListMemberTodos(scope);
+      expect(mockUserFindUnique).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: orgId } }),
+      );
+    });
+
+    it("a non-member is refused BEFORE the flag is ever read (no flag-state leak)", async () => {
+      mockMembershipFindUnique.mockResolvedValue(null);
+      disable();
+      const res = await handleListMemberTodos(scope);
+      expect(res.status).toBe(404);
+      // The membership noun, NOT the feature-flag token.
+      expect(await res.json()).toEqual({ error: `Not a member of this ${noun}` });
+    });
+  });
 });
 
 /**

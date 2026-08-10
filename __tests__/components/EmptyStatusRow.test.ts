@@ -1,6 +1,12 @@
 /**
- * Tests for components/posts/EmptyStatusRow.tsx — phase-keyed empty
- * placeholder + footer affordance.
+ * Tests for components/posts/EmptyStatusRow.tsx — the planner's "Add row"
+ * affordance (empty-section variant + section-footer variant).
+ *
+ * The copy assertions used to pin "Add your first post" / "Add a new post".
+ * They are INVERTED here rather than dropped: the owner asked for this
+ * control by name ("what happened to add row button"), the label changed to
+ * match, and the old strings must now be absent — otherwise a revert of the
+ * rename would slip through green.
  */
 import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
@@ -10,47 +16,73 @@ import {
 } from "@/components/posts/EmptyStatusRow";
 
 describe("emptyStatusRowLabel", () => {
-  it("empty variant says 'Add your first post'", () => {
-    expect(emptyStatusRowLabel("FILMING", "empty")).toBe("Add your first post");
-    expect(emptyStatusRowLabel("POSTED", "empty")).toBe("Add your first post");
+  it("empty variant says 'Add your first row'", () => {
+    expect(emptyStatusRowLabel("FILMING", "empty")).toBe("Add your first row");
+    expect(emptyStatusRowLabel("POSTED", "empty")).toBe("Add your first row");
   });
-  it("footer variant says 'Add a new post'", () => {
-    expect(emptyStatusRowLabel("NOT_STARTED", "footer")).toBe("Add a new post");
-    expect(emptyStatusRowLabel("EDITING", "footer")).toBe("Add a new post");
+  it("footer variant says 'Add row'", () => {
+    expect(emptyStatusRowLabel("NOT_STARTED", "footer")).toBe("Add row");
+    expect(emptyStatusRowLabel("EDITING", "footer")).toBe("Add row");
+  });
+  it("no longer uses the old post-flavoured copy the owner could not find", () => {
+    expect(emptyStatusRowLabel("NOT_STARTED", "footer")).not.toBe(
+      "Add a new post",
+    );
+    expect(emptyStatusRowLabel("NOT_STARTED", "empty")).not.toBe(
+      "Add your first post",
+    );
   });
 });
 
 describe("emptyStatusRowAriaLabel", () => {
   it("names the phase section for screen readers", () => {
     expect(emptyStatusRowAriaLabel("FILMING")).toBe(
-      "Add new post in Filming section",
+      "Add row in Filming section",
     );
     expect(emptyStatusRowAriaLabel("POSTED")).toBe(
-      "Add new post in Posted section",
+      "Add row in Posted section",
+    );
+  });
+
+  it("a supplied section label wins — the FLAT view never shows phases", () => {
+    // The flat (default) planner groups by date, so naming the button after
+    // a creative phase would name something that is not on screen.
+    expect(emptyStatusRowAriaLabel("NOT_STARTED", "Up next")).toBe(
+      "Add row in Up next section",
+    );
+    expect(emptyStatusRowAriaLabel("NOT_STARTED", "This week")).toBe(
+      "Add row in This week section",
     );
   });
 });
 
 describe("date-section naming (FLAT planner)", () => {
+  // RE-POINTED (V2 epic catch-up, 2026-08-10): these cases pinned "Add new
+  // post in …", the copy this control carried in the epic. Production #1278
+  // renamed it to "Add row" on the owner's own words ("what happened to add
+  // row button … it was there in previous versions of ripple"), and that
+  // rename is what merged in. The copy moved; the RULE these cases exist for —
+  // the flat view names the DATE section, the phase view falls back to the
+  // phase — is unchanged and still asserted in both directions.
   it("names the DATE section when one is supplied, not the phase", () => {
     // The flat planner groups by date and never shows a creative phase, so
-    // "Add new post in Not started section" would name something the user
-    // cannot see. The row still lands in NOT_STARTED — only the label changes.
+    // "Add row in Not started section" would name something the user cannot
+    // see. The row still lands in NOT_STARTED — only the label changes.
     expect(emptyStatusRowAriaLabel("NOT_STARTED", "Up next")).toBe(
-      "Add new post in Up next section",
+      "Add row in Up next section",
     );
     expect(emptyStatusRowAriaLabel("NOT_STARTED", "This week")).toBe(
-      "Add new post in This week section",
+      "Add row in This week section",
     );
   });
 
   it("falls back to the phase label when no section is supplied", () => {
     // The phase-grouped view passes no section and must be unchanged.
     expect(emptyStatusRowAriaLabel("FILMING")).toBe(
-      "Add new post in Filming section",
+      "Add row in Filming section",
     );
     expect(emptyStatusRowAriaLabel("FILMING", undefined)).toBe(
-      "Add new post in Filming section",
+      "Add row in Filming section",
     );
   });
 });

@@ -1,16 +1,22 @@
 "use client";
 
 /**
- * EmptyStatusRow — Notion-style placeholder/quick-add affordance shown
- * inside a creative-phase section. (Component name retained for legacy
- * import sites; it used to live inside PostStatus sections.)
+ * EmptyStatusRow — the planner's "Add row" affordance, rendered inside the
+ * section whose rows it adds to. (Component name retained for legacy import
+ * sites; it used to live inside PostStatus sections.)
  *
  * Two variants:
- *   1. `variant="empty"` — section is empty. Reads "Add your first post".
- *   2. `variant="footer"` — section has posts. Reads "Add a new post".
+ *   1. `variant="empty"` — section is empty. Reads "Add your first row".
+ *   2. `variant="footer"` — section has rows. Reads "Add row".
+ *
+ * WHY "row" AND NOT "post" (2026-08-09). The owner asked for this control by
+ * name — "on the planner page what happened to add row button" — and a
+ * planner row is not yet a post: it has no video and no targets, and it is
+ * only a post once it is filled in. Naming the button after the thing it
+ * actually creates is also what makes it findable.
  *
  * Click invokes onAdd(); copy is generic because the slideout doesn't
- * accept a phase prefill (new posts always land in NOT_STARTED).
+ * accept a phase prefill (new rows always land in NOT_STARTED).
  */
 
 import { Plus } from "lucide-react";
@@ -35,21 +41,28 @@ export interface EmptyStatusRowProps {
    * NAMED, never what it does.
    */
   readonly section?: { readonly key: string; readonly label: string };
+  /**
+   * True while this button's draft POST is in flight. The click is debounced
+   * upstream (PostPlannerTable keys in-flight adds by campaign+slot), so
+   * without this the button looks inert on the second click of a
+   * double-click. Disabling says "working", not "broken".
+   */
+  readonly isPending?: boolean;
 }
 
 export function emptyStatusRowLabel(
   _phase: CreativePhase,
   variant: EmptyStatusRowVariant,
 ): string {
-  if (variant === "empty") return "Add your first post";
-  return "Add a new post";
+  if (variant === "empty") return "Add your first row";
+  return "Add row";
 }
 
 export function emptyStatusRowAriaLabel(
   phase: CreativePhase,
   sectionLabel?: string,
 ): string {
-  return `Add new post in ${sectionLabel ?? PHASE_PILL_STYLES[phase].label} section`;
+  return `Add row in ${sectionLabel ?? PHASE_PILL_STYLES[phase].label} section`;
 }
 
 export function EmptyStatusRow({
@@ -57,26 +70,31 @@ export function EmptyStatusRow({
   variant,
   onAdd,
   section,
+  isPending = false,
 }: EmptyStatusRowProps) {
   const label = emptyStatusRowLabel(phase, variant);
   const ariaLabel = emptyStatusRowAriaLabel(phase, section?.label);
+  // Test id and accessible name key on the SECTION in the flat view; the
+  // phase-grouped call sites pass no section and keep their old ids.
   const testKey = section?.key ?? phase;
 
   return (
     <button
       type="button"
       onClick={onAdd}
+      disabled={isPending}
       aria-label={ariaLabel}
+      aria-busy={isPending || undefined}
       data-testid={
         variant === "empty"
           ? `empty-phase-row-${testKey}`
           : `add-post-footer-${testKey}`
       }
-      className={
+      className={`${
         variant === "empty"
           ? "w-full flex items-center gap-2 px-3 py-3 text-xs text-themed-dim hover:text-[var(--color-primary)] hover:bg-[var(--sel)] transition-colors border border-dashed border-themed rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]"
           : "w-full flex items-center gap-2 px-3 py-2 text-xs text-themed-dim hover:text-[var(--color-primary)] hover:bg-[var(--sel)] transition-colors rounded-md border border-dashed border-themed/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]"
-      }
+      }${isPending ? " opacity-60 cursor-wait" : ""}`}
     >
       <Plus className="w-3.5 h-3.5" />
       <span>{label}</span>

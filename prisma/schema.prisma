@@ -345,6 +345,51 @@ model User {
   /// lock-order step 1 (FOR SHARE) in lib/community/opportunities/lock-order.ts.
   opportunitiesEnabled Boolean @default(true)
 
+  /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) MASTER feature toggle for
+  /// the combined To-Dos + Weekly Goals system (owner, 2026-08-09: *"it should
+  /// be an option in settings to hide it for students on their auto poster not
+  /// get rid of it from coaching side ... or brand side ... you can remove it
+  /// from community and brand side too but by default it should be on, you
+  /// should be able to disable it for everyone in settings"*).
+  ///
+  /// ONE flag for BOTH features, deliberately — the owner named them together
+  /// every time, the temporary 2026-08-08 hide this REPLACES covered both with
+  /// a single constant, and `showMemberDashboardTodos` above is already the
+  /// same combined pair per the 2026-07-17 directive ("To-dos and Weekly goals
+  /// are never split from each other").
+  ///
+  /// UNLIKE `showMemberDashboardTodos` (a MEMBER-DASHBOARD visibility
+  /// preference that takes nothing out of effect) and unlike
+  /// `hiddenMemberBlocks` (MEMBER-facing only), this is the MASTER shape of
+  /// roadmapEnabled/alertsEnabled/opportunitiesEnabled and it covers BOTH
+  /// lenses, because the owner asked for it off "for everyone":
+  ///   LEADER  the To-dos + Weekly goals tabs leave the creator-detail
+  ///           member-ops card on the community AND brand sides, and every
+  ///           leader `/api/{brand,community}/creators/[id]/{todos,weekly-goals}`
+  ///           route 404s `todos_and_weekly_goals_disabled`.
+  ///   MEMBER  the To-Dos + Weekly Goals tabs leave /community-view and the
+  ///           sidebar's per-program deep links, and the org's assigned rows
+  ///           are dropped from the member summary payloads entirely (the
+  ///           bytes are gone, not CSS-hidden) — so a `?tab=todos` deep link
+  ///           resets to Members and a direct API call returns nothing.
+  ///   SENDING the daily to-do + weekly-goal reminder sweeps skip the org, and
+  ///           the manager Discord digest omits its to-dos/goals.
+  ///
+  /// A creator's OWN personal to-dos/goals (`SelfTodo`, `WeeklyGoal` with
+  /// `brandId = null`) are NEVER gated by this: they are cross-org, they belong
+  /// to the creator and not to any org, and one org must not be able to delete
+  /// another org's members' private lists. Only ORG-ASSIGNED rows are affected.
+  ///
+  /// Nothing is ever deleted — CreatorTodo/WeeklyGoal rows are untouched, so
+  /// re-enabling instantly restores everything. Defaults ON: on deploy every
+  /// existing org gets these tabs BACK, which is exactly what the owner asked
+  /// for after the temporary 2026-08-08 hide.
+  ///
+  /// MIGRATION prisma/migrations/20260810120000_user_todos_weekly_goals_enabled
+  /// IS WRITTEN BUT NOT APPLIED — additive (ADD COLUMN ... DEFAULT true), but
+  /// still a schema change on a LIVE database, to be run deliberately.
+  todosAndWeeklyGoalsEnabled Boolean @default(true)
+
   /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) VISIBILITY-ONLY preference
   /// (leader-UX item 3): stable nav-item keys (see
   /// lib/org/hideable-nav-items.ts) the org has opted to hide from its own +
@@ -3410,6 +3455,18 @@ model CampaignMessaging {
   creatorChannels CreatorApprovalChannel[]
 
   @@unique([campaignId, platform])
+  // REVERSE lookup: guildId -> org. The Discord slash commands read this
+  // backwards — "this command came from guild X, whose roster am I writing
+  // to?" (lib/discord/commands/guild-org.ts) — which the (campaignId,
+  // platform) unique key above cannot serve. Without it, every /remind and
+  // /note is a sequential scan of every messaging connection in the system,
+  // inside Discord's 3-second interaction budget.
+  //
+  // NOT unique, deliberately: nothing in the schema stops two campaigns naming
+  // the same guild, and the resolver treats a multi-ORG answer as ambiguous and
+  // refuses rather than picking a row. Adding a unique constraint here would
+  // instead turn that into a failed WRITE on an unrelated settings save.
+  @@index([guildId])
 }
 
 // NEW (R1) — per-creator channel mapping. The brand maps each creator (by
@@ -3917,14 +3974,25 @@ model CreatorReminder {
   /// the row is kept for audit and stays visible on the creator's own card, but
   /// leaves the dashboard permanently, so a fired reminder cannot re-fire.
   doneAt DateTime?
-  /// The real signed-in manager who set it, and therefore the ONLY person it is
-  /// ever shown to (NOT the org id — a MANAGER seat's userId differs from the org
-  /// owner's). REQUIRED and Cascade, not optional and SetNull: this column IS the
-  /// audience, so a null would make the row permanently invisible to everyone,
-  /// and a deleted User must not leave a reminder aimed at an account that can no
-  /// longer sign in. (Losing the org's SEAT rather than the account is handled in
-  /// application code — lib/team/manage.ts's removeTeamMember/changeRole delete
-  /// that user's reminders for that org, mirroring detachEditorFromOrg.)
+  /// WHO SET IT — ATTRIBUTION ONLY, since 2026-08-09. It used to be the AUDIENCE
+  /// (a reminder was shown to its author and nobody else); the owner reversed
+  /// that — "whoever set it doesnt matter … it should just show the reminder to
+  /// whoever is logged in" — so the reminder is now visible to every team member
+  /// on the org and NOTHING FILTERS ON THIS COLUMN. It is kept because the
+  /// dashboard says "set by Sam", which is unreadable to drop.
+  ///
+  /// Usually the real signed-in manager; it is the ORG ACCOUNT's own id when an
+  /// unlinked Discord staff member ran /remind in the org's guild (see
+  /// lib/discord/commands/guild-org.ts) — both are real User rows, which is all
+  /// the FK requires.
+  ///
+  /// STILL REQUIRED + Cascade rather than optional + SetNull. Under org
+  /// visibility a null author would be survivable (the row stays visible, it just
+  /// loses its "set by"), so the cascade now means a deleted account takes
+  /// reminders the org still wanted. That is a known wart, NOT a design: fixing
+  /// it is a nullable-column migration on a live table and is left as an explicit
+  /// decision rather than smuggled in. Losing the SEAT (not the account) deletes
+  /// nothing at all any more — see lib/team/manage.ts.
   createdByUserId String
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt

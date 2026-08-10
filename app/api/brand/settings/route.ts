@@ -17,6 +17,13 @@ const brandFields = {
   showNotificationBell: true,
   roadmapEnabled: true,
   alertsEnabled: true,
+  // To-Dos + Weekly Goals MASTER toggle (Settings → Features, owner
+  // 2026-08-09: "you can remove it from community and brand side too"). Unlike
+  // opportunitiesEnabled — which is deliberately COMMUNITY-only — this one is
+  // mirrored here on purpose: the brand leader's creator-detail page mounts the
+  // SAME member-ops card, so the toggle has to exist on both sides. See
+  // prisma/schema.prisma User.todosAndWeeklyGoalsEnabled.
+  todosAndWeeklyGoalsEnabled: true,
   // Member-dashboard visibility toggles (Settings → Features) — see
   // prisma/schema.prisma User.showMemberDashboardRoadmap/showMemberDashboardTodos.
   showMemberDashboardRoadmap: true,
@@ -49,6 +56,10 @@ const patchSchema = z.object({
   // See prisma/schema.prisma User.roadmapEnabled/alertsEnabled.
   roadmapEnabled: z.boolean().optional(),
   alertsEnabled: z.boolean().optional(),
+  // To-Dos + Weekly Goals MASTER toggle — puts the combined feature out of
+  // effect (both leader tabs, both member tabs, every org-scoped route 404s).
+  // The whole route is already OWNER-only (requireBrandOwner below).
+  todosAndWeeklyGoalsEnabled: z.boolean().optional(),
   // Member-dashboard visibility toggles (Settings → Features) — see
   // prisma/schema.prisma User.showMemberDashboardRoadmap/showMemberDashboardTodos.
   // The whole route is already OWNER-only (requireBrandOwner below), so no

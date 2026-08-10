@@ -65,17 +65,25 @@ describe("getCreatorTodoSummariesForMember", () => {
 });
 
 describe("setCreatorTodoCompletion", () => {
+  // The expected `where` gained the ORG-WIDE To-Dos + Weekly Goals master-toggle
+  // filter (owner, 2026-08-09). STRENGTHENED, not relaxed: the ownership pin is
+  // unchanged and the new conjunct is asserted alongside it, so this stays the
+  // place a lost ownership scope OR a lost feature gate is caught. `{ not: false }`
+  // (rather than `true`) is the fail-open convention — a NULL/absent column still
+  // lets the member check their to-do off.
+  const ORG_ENABLED = { brand: { todosAndWeeklyGoalsEnabled: { not: false } } };
+
   it("ownership-guards the toggle (updateMany scoped to creatorId) and reports success", async () => {
     prismaMock.creatorTodo.updateMany.mockResolvedValue({ count: 1 });
     const ok = await setCreatorTodoCompletion("t1", "m1", true, NOW);
     expect(ok).toBe(true);
     expect(prismaMock.creatorTodo.updateMany).toHaveBeenCalledWith({
-      where: { id: "t1", creatorId: "m1" },
+      where: { id: "t1", creatorId: "m1", ...ORG_ENABLED },
       data: { completedAt: NOW },
     });
   });
 
-  it("returns false when no row matched (not found / not owned)", async () => {
+  it("returns false when no row matched (not found / not owned / org disabled)", async () => {
     prismaMock.creatorTodo.updateMany.mockResolvedValue({ count: 0 });
     expect(await setCreatorTodoCompletion("t1", "stranger", true, NOW)).toBe(false);
   });
@@ -84,8 +92,15 @@ describe("setCreatorTodoCompletion", () => {
     prismaMock.creatorTodo.updateMany.mockResolvedValue({ count: 1 });
     await setCreatorTodoCompletion("t1", "m1", false, NOW);
     expect(prismaMock.creatorTodo.updateMany).toHaveBeenCalledWith({
-      where: { id: "t1", creatorId: "m1" },
+      where: { id: "t1", creatorId: "m1", ...ORG_ENABLED },
       data: { completedAt: null },
     });
+  });
+
+  it("the org gate is a REAL conjunct, not an empty object (the guard can fail)", () => {
+    // A refactor that dropped the filter but kept the spread would silently
+    // turn every assertion above into `where: { id, creatorId }` again.
+    expect(Object.keys(ORG_ENABLED)).toEqual(["brand"]);
+    expect(ORG_ENABLED.brand.todosAndWeeklyGoalsEnabled).toEqual({ not: false });
   });
 });

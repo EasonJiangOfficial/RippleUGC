@@ -21,6 +21,7 @@ import {
   blockedReason,
   canAdvance,
   nextStep,
+  platformGapMessage,
   previousStep,
   showsAutoEditScheduleNotice,
   stepIndex,
@@ -40,7 +41,11 @@ const EMPTY: ComposerState = {
   // still advances from here, exactly as it always did.
   autoEdit: false,
   assetCount: 0,
+  settingsGaps: [],
 };
+
+/** One account picked and nothing missing — the platforms step's happy path. */
+const PICKED: ComposerState = { ...EMPTY, accountIds: ["acc-1"] };
 
 /** A creator with a real choice to make — the full flow. */
 const MANY: ComposerFlowOptions = { campaignCount: 3 };
@@ -309,6 +314,86 @@ describe("canAdvance", () => {
   });
 });
 
+describe("the platforms step also owns its per-platform settings", () => {
+  // Owner, 2026-08-09, with a screenshot of two stacked identical toasts:
+  // "for planning flow im getting this bug ... on the slideout this isnt a
+  // problem" — "TikTok @writingwitheason: pick who can view this post under
+  // Advanced settings." The picker that sentence names renders inside the
+  // platforms step's Advanced-settings disclosure; the check that produced it
+  // ran in `handleFinish`, on the SCHEDULE step. The instruction pointed at a
+  // control the reader had already walked past. The slide-out is one screen,
+  // which is why the identical check is fine there.
+  //
+  // The gate therefore has to be HERE — on the step that owns the control.
+  const gap = (reason: ComposerState["settingsGaps"][number]["reason"]) => ({
+    ...PICKED,
+    settingsGaps: [{ reason, username: "writingwitheason" }],
+  });
+
+  it("does NOT let the user leave platforms while a TikTok privacy level is unpicked", () => {
+    expect(canAdvance("platforms", PICKED)).toBe(true);
+    expect(canAdvance("platforms", gap("tiktok-privacy"))).toBe(false);
+  });
+
+  it("blocks on capabilities that have not arrived, too", () => {
+    // creator_info in flight or failed: "pick a privacy level" is an
+    // unfollowable instruction when the list does not exist yet.
+    expect(canAdvance("platforms", gap("tiktok-capabilities"))).toBe(false);
+  });
+
+  it("blocks the YouTube gaps the server would 400 on", () => {
+    // PATCH /api/posts/[id] requires youtubeSettings.title min(1); an empty
+    // caption on a YouTube target used to reach the server and come back as a
+    // generic "Couldn't schedule the post." on the schedule step.
+    expect(canAdvance("platforms", gap("youtube-title"))).toBe(false);
+    expect(canAdvance("platforms", gap("youtube-kids"))).toBe(false);
+  });
+
+  it("still puts 'pick an account' FIRST — a gap cannot exist without one", () => {
+    expect(blockedReason("platforms", EMPTY)).toBe("Pick at least one account.");
+  });
+
+  it("names the account and the control, on the step that has it", () => {
+    expect(blockedReason("platforms", gap("tiktok-privacy"))).toBe(
+      "TikTok @writingwitheason: pick who can view this post under Advanced settings.",
+    );
+    expect(blockedReason("platforms", gap("youtube-kids"))).toContain(
+      "Made for kids?",
+    );
+  });
+
+  it("every reason produces copy that names a control on THIS step", () => {
+    // Derived from the union, so a new reason added without copy fails here
+    // rather than shipping an empty hint. `satisfies` keeps the list honest:
+    // dropping a member is a type error, not a silently smaller loop.
+    const reasons = [
+      "tiktok-privacy",
+      "tiktok-capabilities",
+      "youtube-title",
+      "youtube-kids",
+    ] as const satisfies ReadonlyArray<
+      ComposerState["settingsGaps"][number]["reason"]
+    >;
+    for (const reason of reasons) {
+      const message = platformGapMessage({ reason, username: "someone" });
+      expect(message).toContain("@someone");
+      expect(message).toContain("Advanced settings");
+    }
+  });
+
+  it("the schedule step does NOT re-block on them — that would strand the user again", () => {
+    // The late guard in the composer still checks, but it navigates BACK to
+    // platforms. The step machine must not make `schedule` un-leavable: there
+    // is nothing on that screen that could fix a platform setting.
+    expect(
+      canAdvance("schedule", {
+        ...gap("tiktok-privacy"),
+        scheduledAt: "2026-09-01T10:00",
+      }),
+    ).toBe(true);
+  });
+});
+
 describe("blockedReason", () => {
   it("explains every block in the user's terms", () => {
     expect(blockedReason("campaign", EMPTY)).toBe("Pick a campaign to continue.");
@@ -324,6 +409,7 @@ describe("blockedReason", () => {
     expect(
       blockedReason("campaign", { ...EMPTY, campaignId: "camp-1" }),
     ).toBeNull();
+    expect(blockedReason("platforms", PICKED)).toBeNull();
   });
 });
 
@@ -547,6 +633,10 @@ describe("⛳ LITE'S EDITING STEP IS OMITTED, NOT REFUSED (owner, 2026-08-08)", 
       scheduledAt: "2026-09-01T10:00",
       autoEdit: false,
       assetCount: 0,
+      // No selected account carries an incomplete platform setting, so the
+      // `platforms` step does not block either (#1276's gate, merged in from
+      // production — it is the second thing that step now checks).
+      settingsGaps: [],
     };
     for (const step of stepsForPath("plan", LITE)) {
       expect(canAdvance(step, ready), `${step} must not block`).toBe(true);

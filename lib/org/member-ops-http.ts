@@ -27,6 +27,7 @@ import { prisma } from "@/lib/prisma";
 import { resolveMemberPortfolioUrl } from "@/lib/community/creator-info";
 import { getCreatorTodosForLeader } from "@/lib/community/creator-todos";
 import { httpUrlSchema } from "@/lib/portfolio/schema";
+import { requireTodosAndWeeklyGoalsEnabled } from "@/lib/org/todos-weekly-goals-guard";
 
 /** Which leader lens is calling. Selects the 404 noun and NOTHING else. */
 export type MemberOpsOrgKind = "brand" | "community";
@@ -183,12 +184,38 @@ export async function handlePatchMemberInfo(
 
 // ─── Personal to-dos ─────────────────────────────────────────────────────────
 
+/**
+ * ORG-WIDE To-Dos + Weekly Goals MASTER toggle gate (owner, 2026-08-09:
+ * "you should be able to disable it for everyone in settings"). Every to-do
+ * handler below runs it, so BOTH leader lenses are covered by ONE call site
+ * each and the brand/community routes cannot drift.
+ *
+ * Ordered AFTER the membership gate wherever both apply, exactly like
+ * lib/community/opportunities/guard.ts orders its flag check: a caller who is
+ * not entitled to the member must never learn the org's feature-flag state.
+ * The two handlers that carry no membership gate (`handleUpdateMemberTodo` /
+ * `handleDeleteMemberTodo`) are already row-scoped by `orgId + memberId`, and
+ * the org id they check is the caller's OWN resolved org — never a
+ * client-supplied one — so reading the flag there reveals only the caller's own
+ * settings.
+ *
+ * Weekly goals are gated identically in the four leader weekly-goal ROUTE files
+ * (they have no shared handler module of their own); this is the same guard.
+ */
+async function denyIfTodosAndWeeklyGoalsDisabled(
+  scope: MemberOpsScope,
+): Promise<NextResponse | null> {
+  return requireTodosAndWeeklyGoalsEnabled(scope.orgId);
+}
+
 /** GET — that member's to-dos in THIS org. */
 export async function handleListMemberTodos(
   scope: MemberOpsScope,
 ): Promise<NextResponse> {
   const denied = await requireOrgMember(scope);
   if (denied) return denied;
+  const disabled = await denyIfTodosAndWeeklyGoalsDisabled(scope);
+  if (disabled) return disabled;
   const todos = await getCreatorTodosForLeader(scope.orgId, scope.memberId);
   return NextResponse.json({ todos });
 }
@@ -221,6 +248,8 @@ export async function handleCreateMemberTodo(
 ): Promise<NextResponse> {
   const denied = await requireOrgMember(scope);
   if (denied) return denied;
+  const disabled = await denyIfTodosAndWeeklyGoalsDisabled(scope);
+  if (disabled) return disabled;
 
   const parsed = todoCreateSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
@@ -275,6 +304,9 @@ export async function handleUpdateMemberTodo(
   req: NextRequest,
   scope: MemberTodoScope,
 ): Promise<NextResponse> {
+  const disabled = await denyIfTodosAndWeeklyGoalsDisabled(scope);
+  if (disabled) return disabled;
+
   const parsed = todoPatchSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json(
@@ -330,6 +362,9 @@ export async function handleUpdateMemberTodo(
 export async function handleDeleteMemberTodo(
   scope: MemberTodoScope,
 ): Promise<NextResponse> {
+  const disabled = await denyIfTodosAndWeeklyGoalsDisabled(scope);
+  if (disabled) return disabled;
+
   const res = await prisma.creatorTodo.deleteMany({
     where: { id: scope.todoId, brandId: scope.orgId, creatorId: scope.memberId },
   });

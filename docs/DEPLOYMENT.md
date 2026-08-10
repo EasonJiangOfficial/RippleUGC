@@ -146,6 +146,7 @@ Set every variable below in **Vercel > Project > Settings > Environment Variable
 | `DISCORD_CLIENT_SECRET` | Discord application Client Secret. | `eJlP51_dvpTSq...` |
 | `DISCORD_PUBLIC_KEY` | Discord application Public Key (for interaction signature verification). | `4371d57b9a913d5d...` |
 | `DISCORD_BOT_TOKEN` | Discord bot token for sending approval messages. | `MTQ4NzkxMzAy...` |
+| `DISCORD_STAFF_ROLE_IDS` | **Authorisation control.** Comma-separated Discord role ids that count as STAFF for the `/remind` and `/note` slash commands. **Fails closed:** unset ⇒ those commands are refused for anyone without a linked Ripple owner/manager account. Never falls back to "anyone in the guild" (students are in these servers). See `docs/DISCORD_SLASH_COMMANDS.md`. | `1122334455667788990,1122334455667788991` |
 
 #### Slack Integration
 

@@ -43,6 +43,23 @@
  * deal". The echo back into Discord sets allowed_mentions.parse=[] so a name or
  * body containing "@everyone" cannot ping a server.
  *
+ * ═══ WHO MAY RUN A COMMAND: THE GUILD IS THE TENANT, ROLES ARE THE CREDENTIAL ═
+ * Owner, 2026-08-09, on being asked to link his personal Discord account:
+ * he pushed back, and with reminders now ORG-VISIBLE he is right — the commands
+ * need to know WHICH ORG, not WHICH PERSON. So `requireActor` below resolves the
+ * org from `interaction.guild_id` and NO LONGER REQUIRES `User.discordUserId`.
+ *
+ * The authorisation hole that opens up is the whole risk of that change, and it
+ * is closed in lib/discord/commands/guild-org.ts: guild membership is NOT staff
+ * authority (the per-creator channels exist so STUDENTS can be in the server),
+ * so a caller in a connected guild must hold a role from the configured
+ * DISCORD_STAFF_ROLE_IDS allowlist. Unconfigured ⇒ REFUSED, never "anyone in the
+ * guild". Read that file before touching requireActor.
+ *
+ * The personal link is KEPT and still matters twice over: it is how a write is
+ * ATTRIBUTED to a real human, and it is the whole path in a DM (where there is
+ * no guild to resolve). What changed is only that it stopped being REQUIRED.
+ *
  * ═══ WHO THE COMMAND IS ABOUT: EXPLICIT WINS, CHANNEL INFERS ═══════════════
  * `creator:` is OPTIONAL (owner, 2026-08-09: "depending on the discord channel
  * im in it should know which student to push the notes and reminders to"):
@@ -74,6 +91,11 @@ import {
 } from "@/lib/org/creator-reminders";
 import { parseLogBody, parseEntryDate } from "@/lib/org/progress-log";
 import { resolveCreatorFromChannel } from "./channel-map";
+import {
+  STAFF_ROLE_ENV,
+  checkStaffRole,
+  resolveOrgFromGuild,
+} from "./guild-org";
 import {
   CREATOR_OPTION,
   NOTE_COMMAND_NAME,
@@ -135,6 +157,34 @@ function unlinkedReply(): InteractionResponse {
 function noOrgsReply(): InteractionResponse {
   return ephemeralReply(
     "Your Ripple account is linked, but it isn't an owner or manager of any brand or community, so there's no roster for me to write to. Ask an owner to add you to the team.",
+  );
+}
+
+/**
+ * THE FAIL-CLOSED REPLY: this server IS connected to a Ripple org, but no staff
+ * role has been configured, so the bot cannot tell staff from students.
+ *
+ * It refuses and says exactly how to fix it. It deliberately does NOT fall back
+ * to "anyone in this guild" (that would let a student write private notes about
+ * another student) and does NOT silently fall back to the personal-link flow
+ * (which reads as "the feature is broken" and hides the real cause).
+ */
+function staffRoleUnconfiguredReply(): InteractionResponse {
+  return ephemeralReply(
+    [
+      "I can see which org this server belongs to, but I don't know who counts as staff here — so I haven't saved anything.",
+      "",
+      `Set \`${STAFF_ROLE_ENV}\` to your staff Discord role id(s) (comma-separated) in the Ripple deployment, then run this again.`,
+      "",
+      "I won't guess: students are in this server too, and their notes are not for each other to write.",
+    ].join("\n"),
+  );
+}
+
+/** The reply when the caller holds none of the configured staff roles. */
+function notStaffReply(): InteractionResponse {
+  return ephemeralReply(
+    "You don't have a staff role in this server, so I haven't saved anything. If that's wrong, ask an admin to give you the staff role — or link your Ripple account if you're already an owner or manager there.",
   );
 }
 
@@ -261,31 +311,130 @@ function sourceNote(source: TargetSource): string {
 }
 
 /**
- * Resolve identity + authority for a command. Returns either an actor with at
- * least one org, or the ready-made reply explaining why not.
+ * How the write will be attributed, so the confirmation can say so out loud.
+ *   · "self"      — a linked Ripple account with real authority on this org.
+ *   · "org-owner" — the caller has no linked account (or no Ripple authority
+ *                   here), so the ORG ACCOUNT is recorded as the author.
+ */
+type Attribution = "self" | "org-owner";
+
+/** An authorised caller: who to write as, and which org they may write to. */
+interface ResolvedActor {
+  actor: DiscordActor;
+  attribution: Attribution;
+}
+
+/**
+ * "— recorded as Acme (link your Discord account to sign these as you)".
+ * Appended to every confirmation written under org-owner attribution, because a
+ * note whose author is silently the brand account, when a human typed it, is a
+ * timeline that lies about who said what.
+ */
+function attributionNote(
+  resolved: ResolvedActor,
+  org: ActingOrg,
+): string {
+  if (resolved.attribution === "self") return "";
+  return `\n_Recorded as **${org.orgName}** — your Discord account isn't linked to a Ripple login, so I can't sign it as you. Link it here if you'd like your name on these: ${discordLinkUrl()}_`;
+}
+
+/**
+ * Resolve identity + authority for a command. Returns either an authorised
+ * actor, or the ready-made reply explaining why not.
+ *
+ * ═══ THE ORDER OF THE CHECKS IS THE SECURITY MODEL — DO NOT REORDER ════════
+ * TWO independent ways to be authorised. They are tried in this order because
+ * the second one is the one that can be wrong:
+ *
+ *  A) IN A CONNECTED GUILD (interaction.guild_id resolves to an org):
+ *       A1. A LINKED account with real OWNER/MANAGER authority on THAT org is
+ *           allowed immediately, with NO Discord-role check. Proven Ripple
+ *           authority is strictly stronger evidence than a server role, and
+ *           making a genuine manager also hold a Discord role would lock real
+ *           people out of their own org for a config they may not control.
+ *       A2. Otherwise the caller's DISCORD ROLES are the only credential, and
+ *           they must intersect DISCORD_STAFF_ROLE_IDS. Unconfigured ⇒ refuse
+ *           (fail closed). No intersection ⇒ refuse. Guild membership alone is
+ *           NEVER enough: students are in these servers.
+ *           The write is then attributed to the ORG ACCOUNT.
+ *     Either way the actor's org list is EXACTLY [that guild's org] — the guild
+ *     is what vouched for the caller, so it is also what bounds them. A manager
+ *     of two orgs standing in org A's server acts for org A.
+ *
+ *  B) NO GUILD (a DM), or a guild connected to no org: the ORIGINAL path,
+ *     unchanged — the personal `User.discordUserId` link plus a fresh
+ *     BrandTeamMember read. Nothing here got weaker; there is simply no guild
+ *     to derive an org from, so the link is still required.
  */
 async function requireActor(
   interaction: CommandInteraction,
 ): Promise<
-  { actor: DiscordActor; reply: null } | { actor: null; reply: InteractionResponse }
+  { resolved: ResolvedActor; reply: null }
+  | { resolved: null; reply: InteractionResponse }
 > {
   const snowflake = commandActorId(interaction);
+  // The linked account, when there is one. Looked up FIRST because branch A1
+  // needs it, but it is no longer a precondition for acting.
+  const linked = snowflake ? await resolveDiscordActor(snowflake) : null;
+
+  const guildOrg = await resolveOrgFromGuild(interaction.guild_id);
+  if (guildOrg) {
+    // A1 — proven Ripple authority on this exact org.
+    const own = linked?.orgs.find((o) => o.orgId === guildOrg.org.orgId);
+    if (linked && own) {
+      return {
+        resolved: {
+          actor: { userId: linked.userId, userName: linked.userName, orgs: [own] },
+          attribution: "self",
+        },
+        reply: null,
+      };
+    }
+
+    // A2 — the Discord staff role is the only credential left.
+    const staff = checkStaffRole(interaction);
+    if (staff.kind === "unconfigured") {
+      return { resolved: null, reply: staffRoleUnconfiguredReply() };
+    }
+    if (staff.kind === "not-staff") {
+      return { resolved: null, reply: notStaffReply() };
+    }
+
+    return {
+      resolved: {
+        actor: {
+          // THE ORG ACCOUNT'S OWN User id. Both write targets take a real User
+          // FK (CreatorReminder.createdByUserId, ProgressLogEntry.authorUserId)
+          // and `Campaign.userId` — which is what guild-org.ts resolved — IS
+          // that row. Never a Discord snowflake, and never a placeholder.
+          userId: guildOrg.ownerUserId,
+          userName: guildOrg.org.orgName,
+          orgs: [guildOrg.org],
+        },
+        attribution: "org-owner",
+      },
+      reply: null,
+    };
+  }
+
+  // B — DM, or a server we don't recognise. The personal link is still the way.
   if (!snowflake) {
     // No plausible user id on the payload at all. Refuse rather than invent a
-    // placeholder identity — this id IS the identity.
-    return { actor: null, reply: unlinkedReply() };
+    // placeholder identity — with no guild to fall back on, this id IS the
+    // identity.
+    return { resolved: null, reply: unlinkedReply() };
   }
-  const actor = await resolveDiscordActor(snowflake);
-  if (!actor) return { actor: null, reply: unlinkedReply() };
-  if (actor.orgs.length === 0) return { actor: null, reply: noOrgsReply() };
-  return { actor, reply: null };
+  if (!linked) return { resolved: null, reply: unlinkedReply() };
+  if (linked.orgs.length === 0) return { resolved: null, reply: noOrgsReply() };
+  return { resolved: { actor: linked, attribution: "self" }, reply: null };
 }
 
 /** `/remind creator: when: what:` */
 async function handleRemind(
   interaction: CommandInteraction,
-  actor: DiscordActor,
+  resolved: ResolvedActor,
 ): Promise<InteractionResponse> {
+  const { actor } = resolved;
   const creatorRaw = stringOption(interaction, CREATOR_OPTION);
   const whenRaw = stringOption(interaction, WHEN_OPTION);
   const whatRaw = stringOption(interaction, WHAT_OPTION);
@@ -303,19 +452,19 @@ async function handleRemind(
   if (subject.reply) return subject.reply;
   const { target, source } = subject;
 
-  // The same cap the web POST enforces, counted over the SAME scope (my own
-  // live reminders for this creator) so the two surfaces cannot disagree about
-  // whether the limit is reached.
+  // The same cap the web POST enforces, counted over the SAME scope — now
+  // ORG-WIDE for this creator, not per author, because reminders are org-visible
+  // and both surfaces render every manager's rows. A per-author cap would let
+  // five managers stack 500 live reminders on one person and defeat the bound.
   const live = await prisma.creatorReminder.count({
     where: {
       membershipId: target.membershipId,
-      createdByUserId: actor.userId,
       doneAt: null,
     },
   });
   if (live >= MAX_LIVE_REMINDERS_PER_CREATOR) {
     return ephemeralReply(
-      `You already have ${MAX_LIVE_REMINDERS_PER_CREATOR} open reminders for ${creatorLabel(target)} — clear some on the site first.`,
+      `${creatorLabel(target)} already has ${MAX_LIVE_REMINDERS_PER_CREATOR} open reminders — clear some on the site first.`,
     );
   }
 
@@ -324,9 +473,12 @@ async function handleRemind(
       membershipId: target.membershipId,
       dueOn: when.date,
       body: body.body,
-      // The REAL signed-in person behind the Discord account, never the org id:
-      // this column is the AUDIENCE (a reminder fires at whoever set it), so a
-      // manager seat's own userId is the only correct value.
+      // ATTRIBUTION, not audience — the column stopped being the audience on
+      // 2026-08-09 (lib/org/creator-reminders.ts). It is the real signed-in
+      // person behind a LINKED Discord account, and the ORG ACCOUNT's own User
+      // id when the caller was authorised by their Discord staff role instead.
+      // Both are real User rows, which is all the FK requires; the confirmation
+      // says which one was used.
       createdByUserId: actor.userId,
     },
   });
@@ -336,15 +488,16 @@ async function handleRemind(
   // creator is a guess about intent; naming both is what makes either one
   // correctable in the same second rather than three days later.
   return ephemeralReply(
-    `Reminder set for **${creatorLabel(target)}**${orgSuffix(actor, target.org)}${sourceNote(source)} on **${when.date}** — “${body.body}”.\nIt'll show on your dashboard that morning. Only you can see it.`,
+    `Reminder set for **${creatorLabel(target)}**${orgSuffix(actor, target.org)}${sourceNote(source)} on **${when.date}** — “${body.body}”.\nIt'll show on your team's dashboard that morning, with a Complete button. **Everyone on your team can see it; ${creatorLabel(target)} cannot.**${attributionNote(resolved, target.org)}`,
   );
 }
 
 /** `/note creator: text:` */
 async function handleNote(
   interaction: CommandInteraction,
-  actor: DiscordActor,
+  resolved: ResolvedActor,
 ): Promise<InteractionResponse> {
+  const { actor } = resolved;
   const creatorRaw = stringOption(interaction, CREATOR_OPTION);
   const textRaw = stringOption(interaction, TEXT_OPTION);
 
@@ -377,8 +530,13 @@ async function handleNote(
       creatorId: target.creatorId,
       authorRole: "LEADER",
       visibility: "PRIVATE",
-      // The REAL person, never org.brandId — a MANAGER seat's userId differs
-      // from the org owner's, and the timeline shows the author's name.
+      // A REAL User id, always — this is an FK. It is the linked human's own
+      // userId when their Discord account is linked and holds authority here,
+      // and the ORG ACCOUNT's User id (Campaign.userId, resolved from the
+      // guild) when the caller was authorised by a Discord staff role instead.
+      // The confirmation NAMES which of the two happened, because a timeline
+      // entry silently signed by the brand account when a human typed it is a
+      // timeline that lies about who said what.
       authorUserId: actor.userId,
       entryDate: entryDate.entryDate,
       body: body.body,
@@ -391,7 +549,7 @@ async function handleNote(
   // "only you". Wording it exactly is what stops someone writing something here
   // they believed no colleague would read.
   return ephemeralReply(
-    `Private note added to **${creatorLabel(target)}**'s timeline${orgSuffix(actor, target.org)}${sourceNote(source)} — “${body.body}”.\nYou and your team can see it on the website. **${creatorLabel(target)} cannot.**`,
+    `Private note added to **${creatorLabel(target)}**'s timeline${orgSuffix(actor, target.org)}${sourceNote(source)} — “${body.body}”.\nYou and your team can see it on the website. **${creatorLabel(target)} cannot.**${attributionNote(resolved, target.org)}`,
   );
 }
 
@@ -412,8 +570,8 @@ export async function handleDiscordCommand(
   if (gate.reply) return gate.reply;
 
   return name === REMIND_COMMAND_NAME
-    ? handleRemind(interaction, gate.actor)
-    : handleNote(interaction, gate.actor);
+    ? handleRemind(interaction, gate.resolved)
+    : handleNote(interaction, gate.resolved);
 }
 
 /** A dropdown row: "Sam Smith — Acme" (the org half only when it matters). */
@@ -429,13 +587,22 @@ function choiceFor(actor: DiscordActor, target: RosterTarget): AutocompleteChoic
  * Handle an APPLICATION_COMMAND_AUTOCOMPLETE (type 4) on the `creator:` option.
  *
  * Autocomplete CANNOT be deferred and fires on every keystroke, so this stays
- * at two indexed reads and a bounded `take`.
+ * at a small number of indexed reads and a bounded `take`.
  *
- * An unlinked user gets ONE explanatory row rather than an empty box: there is
+ * IT GOES THROUGH THE SAME `requireActor` AS THE COMMAND, on purpose. If it
+ * kept its own looser rule the two would drift, and the drift would be visible
+ * as either (a) a staff member being told to "link your Ripple account" in the
+ * dropdown and then being served fine by the command — the exact friction the
+ * owner objected to — or, far worse, (b) the dropdown listing a roster the
+ * command would have refused, which leaks member NAMES to anyone who can type
+ * in the server. The roster is private data; the picker must be gated exactly
+ * like the write.
+ *
+ * A refused caller gets ONE explanatory row rather than an empty box: there is
  * no way to send an ephemeral message from an autocomplete, and an empty
  * dropdown is indistinguishable from "the bot is broken". Its value is the text
  * they typed, so selecting it lands on the command path, which answers with the
- * real link URL.
+ * full ephemeral reason (link URL, staff-role instructions, whatever applies).
  */
 export async function handleDiscordAutocomplete(
   interaction: CommandInteraction,
@@ -445,25 +612,16 @@ export async function handleDiscordAutocomplete(
   // is the correct "no suggestions" answer for a plain text field.
   if (!focused || focused.name !== CREATOR_OPTION) return autocompleteReply([]);
 
-  const snowflake = commandActorId(interaction);
-  const actor = snowflake ? await resolveDiscordActor(snowflake) : null;
-
-  if (!actor) {
+  const gate = await requireActor(interaction);
+  if (gate.reply) {
     return autocompleteReply([
       {
-        name: "Link your Ripple account first — press Enter to see how",
+        name: "I can't reach a roster for you here — press Enter to see why",
         value: focused.query || "?",
       },
     ]);
   }
-  if (actor.orgs.length === 0) {
-    return autocompleteReply([
-      {
-        name: "You have no brand or community roster on Ripple",
-        value: focused.query || "?",
-      },
-    ]);
-  }
+  const { actor } = gate.resolved;
 
   const matches = await searchRosterCreators(
     actor,
