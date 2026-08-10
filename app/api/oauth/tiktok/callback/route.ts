@@ -14,6 +14,7 @@ import { matchQueue } from "@/lib/queue";
 import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
 import { requireDefined } from "@/lib/guards";
 import { verifyOAuthNonce, consumePkceVerifier } from "@/lib/oauth-state";
+import { creatorBindableCampaignId } from "@/lib/connected-account/admin-connect";
 import { popupCloseOrRedirect, sessionExpiredResponse } from "@/lib/oauth-callback";
 import { logOAuthFailure, branchForReason } from "@/lib/oauth-telemetry";
 import {
@@ -213,14 +214,13 @@ async function tiktokCallbackHandler(req: NextRequest) {
     // IDOR guard: `campaignId` rides in the OAuth `state` (user-influenced).
     // Only honor it if the campaign belongs to THIS user, else drop it — an
     // account must never be attachable to someone else's campaign.
-    const ownedCampaignId =
-      campaignId &&
-      (await prisma.campaign.findFirst({
-        where: { id: campaignId, userId: userId! },
-        select: { id: true },
-      }))
-        ? campaignId
-        : null;
+    //
+    // The same helper ALSO drops the binding when the campaign is BOOSTED: a
+    // boosted campaign's posting account is bound by an admin, not by the
+    // creator (lib/connected-account/admin-connect-policy.ts). On a NORMAL
+    // campaign — which is every campaign in production — it issues the same
+    // single ownership query this replaced and returns the same answer.
+    const ownedCampaignId = await creatorBindableCampaignId(campaignId, userId!);
 
     // One-account-per-user: block if this TikTok account is already connected
     // (live) to a DIFFERENT RippleUGC user — they must disconnect it there

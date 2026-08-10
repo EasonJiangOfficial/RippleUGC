@@ -15,6 +15,10 @@ import {
   syncGroupInspirationForCreator,
 } from "@/lib/brand-inspiration";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import {
+  ADMIN_CONTROLLED_CONNECT_MESSAGE,
+  isAdminControlledConnect,
+} from "@/lib/connected-account/admin-connect-policy";
 
 const schema = z.object({
   accountId: z.string().min(1),
@@ -34,6 +38,31 @@ async function postHandler(req: NextRequest, { params }: Params) {
   });
   if (!campaign) {
     return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+  }
+
+  // ─── BOOSTED campaigns are ADMIN-CONNECTED ────────────────────────────────
+  // A boosted campaign runs on the partner's phone farm and an ADMIN chooses
+  // which account it posts from, so the creator does not re-point it from here
+  // (owner, 2026-08 — lib/connected-account/admin-connect-policy.ts). This is
+  // the ONLY behavioural change on this route, and `campaignConnectMode` reads
+  // the row already fetched above: no extra query, and on a NORMAL campaign —
+  // every campaign in production — the predicate is false and the request
+  // proceeds exactly as it always has. 403, not 402/409: no amount of money or
+  // retrying changes it.
+  //
+  // ⚠️ FAILS CLOSED TO NORMAL. `campaign` here is a full row, so `fulfilment`
+  // is present when the migration is deployed and `undefined` when it is not —
+  // and `undefined` reads as CREATOR_CONNECTED. An undeployed migration
+  // therefore leaves this route byte-identical to its pre-feature behaviour
+  // rather than locking every creator out of their own campaigns.
+  if (isAdminControlledConnect(campaign)) {
+    return NextResponse.json(
+      {
+        error: ADMIN_CONTROLLED_CONNECT_MESSAGE,
+        reason: "ADMIN_CONTROLLED",
+      },
+      { status: 403 },
+    );
   }
 
   const body = await parseJsonBody(req);

@@ -1375,6 +1375,67 @@ model ConnectedAccount {
   @@index([campaignId])
 }
 
+/// ⛳ WHO CONNECTED A BOOSTED CAMPAIGN'S POSTING ACCOUNT — the attribution row
+/// for admin-controlled account connection (owner, 2026-08).
+///
+/// A BOOSTED campaign runs on the partner's phone farm, so the account it posts
+/// from is chosen and bound by the ADMIN rather than by the creator
+/// (lib/connected-account/admin-connect-policy.ts). Acting on someone else's
+/// campaign is a power that must never be anonymous: one row per
+/// (account, campaign) pair recording WHO bound WHAT, for WHICH creator, WHEN.
+///
+/// ⚠️ A SEPARATE TABLE, WITH NO RELATION FIELD ON ConnectedAccount / Campaign /
+/// User — DELIBERATELY, AND IT IS THE SCOPE LIMIT IN SCHEMA FORM. Migrations in
+/// this repo are written here and applied by the owner later, so there is always
+/// a window where the code is deployed and the columns are not. Two columns on
+/// `ConnectedAccount` would put that window inside EVERY connected-account query
+/// in the product — Prisma's default select enumerates all scalar columns, so
+/// `connectedAccount.findMany()` would throw P2022 everywhere the day this
+/// merged. A new table confines the failure to the new code path, which falls
+/// back to creator-connected by design.
+///
+/// ⚠️ BARE IDS, NO FOREIGN KEYS — same rule as
+/// `SocialAccountFingerprint.firstUserId`: an audit record must outlive the
+/// thing it audits. Deleting the admin, the creator, the campaign or the
+/// connected account must not erase the evidence of who bound it.
+///
+/// ⚠️ NOT A SOURCE OF TRUTH FOR "IS THIS ACCOUNT ADMIN-CONTROLLED". The campaign
+/// is (`Campaign.fulfilment`). A row here whose campaign has since gone back to
+/// NORMAL is a HISTORICAL fact, not a live claim — see
+/// docs/plans/admin-controlled-connect.md for what happens on un-boost.
+model AdminAccountConnection {
+  id String @id @default(cuid())
+
+  /// The ConnectedAccount that was bound. Bare id — no FK, no cascade.
+  connectedAccountId String
+  /// The BOOSTED campaign it was bound to. Bare id.
+  campaignId         String
+  /// The campaign's owner at bind time (== ConnectedAccount.userId; an admin
+  /// may only ever bind an account that already belongs to the creator).
+  creatorUserId      String
+  /// ⚠️ The REAL admin who performed it — `requireAdmin().userId`, never a
+  /// value that has been through `requireSession()`/`resolveEffectiveSession`,
+  /// which return the IMPERSONATED creator while an admin is acting as them.
+  connectedByAdminId String
+
+  connectedAt       DateTime  @default(now())
+  /// Set when an admin explicitly unbinds. Never set automatically — an
+  /// un-boosted campaign does NOT retroactively rewrite who connected what.
+  detachedAt        DateTime?
+  detachedByAdminId String?
+  /// Free-form operator note (e.g. which partner device holds the session).
+  note              String?   @db.Text
+
+  /// One row per (account, campaign): re-binding the same pair is idempotent
+  /// and re-stamps the actor, while moving an account to a DIFFERENT boosted
+  /// campaign keeps the earlier campaign's row. History is never overwritten
+  /// across campaigns.
+  @@unique([connectedAccountId, campaignId])
+  @@index([campaignId])
+  @@index([creatorUserId])
+  @@index([connectedByAdminId])
+}
+
 /// Anti-trial-recycle fingerprint. The FIRST time any RippleUGC user connects a
 /// given social account (platform + platformUserId), we record it here. If that
 /// social account later shows up on a DIFFERENT user whose original account is
