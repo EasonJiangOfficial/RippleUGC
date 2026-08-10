@@ -2342,7 +2342,24 @@ export function PostPlannerTable({
         </div>
       )}
 
-      {!loadFailed && groupMode === "none" && dateSections.length === 0 && !query.trim() && (
+      {/* ⚠️ The opening of this branch — the negated load flag, the group-mode
+          check and the brace — is matched as a LITERAL, on ONE LINE, by
+          components/posts/__tests__/planner-load-failure-not-empty.test.ts,
+          which also uses it as the end marker when it slices the failed-load
+          branch above. Do not reflow those terms across lines: the guard stops
+          finding the branch it guards, and it fails pointing at itself rather
+          than at whatever broke. (The literal is deliberately not repeated in
+          this comment — two copies would make that slice end here instead.) */}
+      {!loadFailed && groupMode === "none" &&
+        /* The condition is "no UPCOMING section", NOT "no sections at all"
+           (#1281). buildDateSections drops empty buckets, and `posted` is
+           deliberately denied a footer — you cannot schedule into the past. So
+           a creator whose posts have ALL been published rendered exactly one
+           section, `posted`, with no footer on it and no empty-state below it:
+           no way to add a row anywhere on the page. Reported 2026-08-09 with
+           126 posted and nothing upcoming. */
+        !dateSections.some((s) => s.key !== "posted") &&
+        !query.trim() && (
         /* ── AN EMPTY PLANNER IS STILL A PLANNER ────────────────────────────
            Owner 2026-08, verbatim: "for nothing scheduled yet i dont want a
            placeholder i just want the people to see the post planner empty and
