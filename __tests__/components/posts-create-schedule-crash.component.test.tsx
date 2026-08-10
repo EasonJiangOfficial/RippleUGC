@@ -188,11 +188,54 @@ async function walkToScheduleStep(caption: string) {
   await flush();
 }
 
-describe("/posts/create · scheduling to YouTube with no caption", () => {
-  it("blocks IN the composer instead of sending a title the server must reject", async () => {
-    await walkToScheduleStep("");
+/**
+ * Walk only as far as the PLATFORMS step, leaving the account unselected.
+ * Split out of `walkToScheduleStep` when PR #1276 moved the YouTube/TikTok gate
+ * onto `canAdvance("platforms")`: with an untitled YouTube account selected the
+ * schedule step is now UNREACHABLE, so a helper that insists on getting there
+ * cannot express the blocked case at all.
+ */
+async function walkToPlatformsStep(caption: string) {
+  render(
+    <ToastProvider>
+      <ToastContainer />
+      <AutoPosterPage />
+    </ToastProvider>,
+  );
+  await flush();
 
-    fireEvent.click(screen.getByRole("button", { name: /Schedule it/i }));
+  fireEvent.click(screen.getByText("Plan"));
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await flush();
+  if (caption) {
+    fireEvent.change(screen.getByLabelText("Caption"), { target: { value: caption } });
+    await flush();
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await flush();
+}
+
+describe("/posts/create · scheduling to YouTube with no caption", () => {
+  // ⚠️ INVERTED 2026-08-09, NOT WEAKENED. This case originally walked all the way
+  // to the SCHEDULE step and asserted that pressing "Schedule it" blocked at
+  // submit time. PR #1276 then moved the gate to `canAdvance("platforms")` — the
+  // step that actually OWNS the Advanced-settings control — so the composer now
+  // refuses EARLIER and the schedule step is unreachable with an untitled
+  // YouTube account. That is strictly better: the old block pointed a creator at
+  // a control two steps behind them, which is the bug #1276 fixed.
+  //
+  // The invariant this case exists to protect is UNCHANGED and still asserted:
+  // nothing reaches the server, the creator is told WHICH account and WHAT to do,
+  // and the composer is still standing rather than replaced by an error card.
+  it("blocks IN the composer instead of sending a title the server must reject", async () => {
+    await walkToPlatformsStep("");
+    fireEvent.click(screen.getByText("@acmetube"));
+    await flush();
+
+    // The gate is on the step that owns the control: Continue will not advance.
+    const advance = screen.getByRole("button", { name: "Continue" });
+    fireEvent.click(advance);
     await flush();
 
     // Nothing went to the server — the round-trip that used to 400 is gone.
@@ -203,7 +246,9 @@ describe("/posts/create · scheduling to YouTube with no caption", () => {
     ).toBeInTheDocument();
     // The composer is still standing. This is the assertion that would have
     // caught the incident: the page used to be replaced entirely.
-    expect(screen.getByRole("button", { name: /Schedule it/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeInTheDocument();
+    // And it never reached the step whose button says "Schedule it".
+    expect(screen.queryByRole("button", { name: /Schedule it/i })).toBeNull();
   });
 
   it("sends a title the route's OWN schema accepts once there is a caption", async () => {
