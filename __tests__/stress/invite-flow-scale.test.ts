@@ -250,6 +250,31 @@ vi.mock("@/lib/refresh/targets", () => ({
 vi.mock("@/lib/plan", () => ({
   canCreateCampaign: vi.fn(async () => ({ allowed: true })),
 }));
+
+// ⛔ INSPIRATION FAN-OUT IS STUBBED — as it already is in EVERY other test of
+// this route (accept/__tests__/cap-gating, payment-copy, community-redirect).
+// This file was the only one letting the REAL module run, and the prisma fake
+// above does not model the delegates it needs (`postTarget`, and then
+// `publicCreator.findMany`, `campaignRefreshLink`, `refreshTarget`).
+//
+// `syncBrandInspirationForCreator` catches and logs its own errors on purpose —
+// the fan-out must never fail an accept — so the shortfall did not fail
+// anything. It printed 100 identical
+// "TypeError: Cannot read properties of undefined (reading 'findMany')" stack
+// traces to stderr, once per concurrent creator, on a suite that exited 0.
+// That is worse than a red test: it reads exactly like a real failure to any
+// gate that greps output instead of trusting the exit code, and a GENUINE error
+// arising in this path would be indistinguishable from the standing noise.
+//
+// Nothing is weakened by stubbing it. This file asserts memberships, campaign
+// copies, invite status and elapsed time; it has no assertion on
+// publicCreators/inspirationSources, and its own note below says so — the
+// fan-out is fire-and-forget and covered directly by inspiration-fanout.test.ts.
+// Stubbing also keeps 100 unawaited prisma-fake round-trips out of a test whose
+// last assertion is a 15-second wall-clock budget.
+vi.mock("@/lib/brand-inspiration", () => ({
+  autoAddBrandCreatorsAsInspirationSources: vi.fn(async () => undefined),
+}));
 vi.mock("@/lib/storage", () => ({
   createSignedDownloadUrl: vi.fn(async () => "https://signed.example/x"),
   getPublicUrl: vi.fn(() => "https://public.example/x"),
