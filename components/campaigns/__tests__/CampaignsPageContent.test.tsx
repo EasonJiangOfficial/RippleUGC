@@ -130,9 +130,10 @@ describe("CampaignsPageContent · brands-only (Communities removed)", () => {
     render(<CampaignsPageContent />);
 
     await screen.findByText("My Own Campaign");
-    // "Campaigns" appears twice by design (the page <h1> title + the "Your
-    // Campaigns" section heading) — both must survive the Communities removal.
-    expect(screen.getAllByText("Campaigns").length).toBeGreaterThanOrEqual(2);
+    // "UGC Deals" appears twice by design (the page <h1> title + the "Your
+    // Campaigns" section heading, both renamed together) — both must survive
+    // the Communities removal.
+    expect(screen.getAllByText("UGC Deals").length).toBeGreaterThanOrEqual(2);
   });
 });
 

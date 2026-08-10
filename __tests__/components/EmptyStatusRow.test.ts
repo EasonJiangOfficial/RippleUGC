@@ -16,9 +16,9 @@ import {
 } from "@/components/posts/EmptyStatusRow";
 
 describe("emptyStatusRowLabel", () => {
-  it("empty variant says 'Add your first row'", () => {
-    expect(emptyStatusRowLabel("FILMING", "empty")).toBe("Add your first row");
-    expect(emptyStatusRowLabel("POSTED", "empty")).toBe("Add your first row");
+  it("empty variant says 'Add your first video'", () => {
+    expect(emptyStatusRowLabel("FILMING", "empty")).toBe("Add your first video");
+    expect(emptyStatusRowLabel("POSTED", "empty")).toBe("Add your first video");
   });
   it("footer variant says 'Add row'", () => {
     expect(emptyStatusRowLabel("NOT_STARTED", "footer")).toBe("Add row");
