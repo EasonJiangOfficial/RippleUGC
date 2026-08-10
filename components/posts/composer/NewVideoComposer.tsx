@@ -77,6 +77,7 @@ import {
 import {
   YouTubePostSettings,
   DEFAULT_YOUTUBE_SETTINGS,
+  isYouTubeSettingsValid,
   type YouTubeSettings,
 } from "@/components/posts/YouTubePostSettings";
 import {
@@ -93,6 +94,8 @@ import {
 import { useToast } from "@/lib/toast-context";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { safeJson } from "@/lib/safe-json";
+import { apiErrorMessage } from "@/lib/api/error-message";
+import { resolveYouTubeTitle } from "@/lib/planner/youtube-title";
 import {
   COMPOSER_STEP_HINTS,
   COMPOSER_STEP_TITLES,
@@ -239,6 +242,27 @@ export function NewVideoComposer({
   );
 
   /**
+   * The YouTube payload for one account — ONE definition, used by the
+   * Advanced-settings panel, the pre-submit gate and the PATCH body.
+   *
+   * It used to be spelled out twice as
+   * `youtubeByAccount[a.id] ?? { ...DEFAULT_YOUTUBE_SETTINGS, title: caption.slice(0, 95) }`,
+   * and `DEFAULT_YOUTUBE_SETTINGS.title` is `""`. With a blank caption — which
+   * this composer deliberately allows — that shipped `title: ""` to a route
+   * whose schema is `z.string().trim().min(1)`, so EVERY save with a YouTube
+   * destination and no caption was rejected. See lib/planner/youtube-title.ts.
+   */
+  const youtubeTitleSeed = resolveYouTubeTitle({ caption, videoName });
+  const youtubeSettingsFor = useCallback(
+    (accountId: string): YouTubeSettings =>
+      youtubeByAccount[accountId] ?? {
+        ...DEFAULT_YOUTUBE_SETTINGS,
+        title: youtubeTitleSeed,
+      },
+    [youtubeByAccount, youtubeTitleSeed],
+  );
+
+  /**
    * The flow's SHAPE is data-dependent: the campaign step exists only when
    * choosing one is a real decision. Memoised so the "current step fell out of
    * the flow" guard below has stable deps.
@@ -324,8 +348,11 @@ export function NewVideoComposer({
         } else if (res.status === 429) {
           toast.error("Too many requests — wait a moment and try again.");
         } else {
-          const body = await safeJson<{ error?: string }>(res);
-          toast.error(body?.error ?? "Couldn't start a new post.");
+          // `error` is NOT reliably a string — a Zod failure on this route
+          // answers with `{ error: { field: [...] } }`. Never forward the raw
+          // value to a toast; see lib/api/error-message.ts.
+          const body = await safeJson<unknown>(res);
+          toast.error(apiErrorMessage(body, "Couldn't start a new post."));
         }
         return null;
       }
@@ -439,6 +466,32 @@ export function NewVideoComposer({
         return;
       }
     }
+    // …and the YouTube one, which this composer NEVER MIRRORED. That omission
+    // is the production bug behind "it won't allow me to schedule/post it":
+    // `POST /api/posts` and `PATCH /api/posts/[id]` both require
+    // `title: z.string().trim().min(1).max(100)` (YouTube refuses a title-less
+    // upload), the seed title was `caption.slice(0, 95)`, and an empty caption
+    // is explicitly allowed here — so the save 400'd every time with no
+    // in-composer explanation. `PlannerSlideout` has always run this exact
+    // check; the SAME shared predicate runs here now, so the two composers
+    // cannot disagree about what a publishable YouTube target is.
+    //
+    // `youtubeTitleSeed` means this is now only reachable when there is
+    // genuinely nothing to title the video with (no caption AND no uploaded
+    // filename — a Plan-path row with an empty caption), and then it is a
+    // sentence that names the account and the fix.
+    for (const a of youtubeSelected) {
+      const s = youtubeSettingsFor(a.id);
+      if (!isYouTubeSettingsValid(s)) {
+        setAdvancedOpen(true);
+        toast.error(
+          s.madeForKids === null
+            ? `YouTube @${a.username}: pick "Made for kids?" under Advanced settings.`
+            : `YouTube @${a.username}: add a title under Advanced settings.`,
+        );
+        return;
+      }
+    }
 
     submittingRef.current = true;
     setSubmitting(true);
@@ -461,13 +514,7 @@ export function NewVideoComposer({
       }
       if (youtubeSelected.length > 0) {
         body.youtubeSettings = Object.fromEntries(
-          youtubeSelected.map((a) => [
-            a.id,
-            youtubeByAccount[a.id] ?? {
-              ...DEFAULT_YOUTUBE_SETTINGS,
-              title: caption.slice(0, 95),
-            },
-          ]),
+          youtubeSelected.map((a) => [a.id, youtubeSettingsFor(a.id)]),
         );
       }
       if (instagramSelected.length > 0) {
@@ -485,8 +532,11 @@ export function NewVideoComposer({
         body: JSON.stringify(body),
       });
       if (!res.ok) {
-        const err = await safeJson<{ error?: string }>(res);
-        toast.error(err?.error ?? "Couldn't schedule the post.");
+        // A Zod rejection here is `{ error: { field: [...] } }`, NOT a string.
+        // Passing that object to `toast.error` is what used to render an
+        // object as a React child and white-screen the whole app.
+        const err = await safeJson<unknown>(res);
+        toast.error(apiErrorMessage(err, "Couldn't schedule the post."));
         return;
       }
       toast.success(
@@ -517,8 +567,8 @@ export function NewVideoComposer({
     tiktokSelected,
     toast,
     videoId,
-    youtubeByAccount,
     youtubeSelected,
+    youtubeSettingsFor,
   ]);
 
   const goNext = useCallback(() => {
@@ -740,9 +790,8 @@ export function NewVideoComposer({
               youtubeSelected={youtubeSelected}
               instagramSelected={instagramSelected}
               tiktokByAccount={tiktokByAccount}
-              youtubeByAccount={youtubeByAccount}
+              youtubeSettingsFor={youtubeSettingsFor}
               instagramByAccount={instagramByAccount}
-              caption={caption}
               setTiktokByAccount={setTiktokByAccount}
               setYoutubeByAccount={setYoutubeByAccount}
               setInstagramByAccount={setInstagramByAccount}
@@ -1109,9 +1158,8 @@ function PlatformsStep({
   youtubeSelected,
   instagramSelected,
   tiktokByAccount,
-  youtubeByAccount,
+  youtubeSettingsFor,
   instagramByAccount,
-  caption,
   setTiktokByAccount,
   setYoutubeByAccount,
   setInstagramByAccount,
@@ -1127,9 +1175,14 @@ function PlatformsStep({
   readonly youtubeSelected: ReadonlyArray<ComposerAccount>;
   readonly instagramSelected: ReadonlyArray<ComposerAccount>;
   readonly tiktokByAccount: Record<string, TikTokSettings>;
-  readonly youtubeByAccount: Record<string, YouTubeSettings>;
+  /**
+   * The SAME resolver `handleFinish` submits with, not the raw state map.
+   * Passing the map plus a `caption` prop let this panel display one default
+   * title while the PATCH body computed another — the panel is now literally
+   * showing the value that will be sent.
+   */
+  readonly youtubeSettingsFor: (accountId: string) => YouTubeSettings;
   readonly instagramByAccount: Record<string, InstagramSettings>;
-  readonly caption: string;
   readonly setTiktokByAccount: React.Dispatch<
     React.SetStateAction<Record<string, TikTokSettings>>
   >;
@@ -1243,12 +1296,7 @@ function PlatformsStep({
                   key={a.id}
                   accountId={a.id}
                   username={a.username}
-                  settings={
-                    youtubeByAccount[a.id] ?? {
-                      ...DEFAULT_YOUTUBE_SETTINGS,
-                      title: caption.slice(0, 95),
-                    }
-                  }
+                  settings={youtubeSettingsFor(a.id)}
                   onChange={(next) =>
                     setYoutubeByAccount((prev) => ({ ...prev, [a.id]: next }))
                   }
