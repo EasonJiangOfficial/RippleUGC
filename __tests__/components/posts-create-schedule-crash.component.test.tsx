@@ -289,10 +289,13 @@ describe("/posts/create · scheduling to YouTube with no caption", () => {
     expect(patchedBodies).toHaveLength(1);
     const sent = patchedBodies[0].youtubeSettings;
     expect(routeYoutubeSettingsSchema.safeParse(sent).success).toBe(true);
-    // First LINE of the caption — a YouTube title is single-line, and slicing
-    // the raw caption used to push the second paragraph into it.
+    // The ENTIRE caption, with newlines flattened to single spaces — owner
+    // directive 2026-08-10, reversing the first-line rule this test used to
+    // pin. A YouTube title is still single-line, so the flattening is what
+    // keeps the second paragraph from arriving as a literal newline; it is
+    // NOT a reversion to the old first-95-characters slice.
     expect((sent as Record<string, { title: string }>).yt1.title).toBe(
-      "GRWM before the gym",
+      "GRWM before the gym second paragraph #fyp",
     );
   });
 });
