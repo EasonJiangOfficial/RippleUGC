@@ -51,6 +51,7 @@ import { useInView } from "framer-motion";
 import { Toggle } from "@/components/ui/Toggle";
 import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, vidsForPrice, formatPrice, ANNUAL_MONTHS_FREE, PLAN_LANDING_INCLUDED, PLAN_CARD_TAGLINES, PLAN_RAILS_SUMMARY } from "@/lib/pricing-display";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
+import { EarningsCalculator } from "@/components/pricing/EarningsCalculator";
 
 /* ─── Animation helpers ─────────────────────────────────────────── */
 const fadeUp = {
@@ -2481,24 +2482,61 @@ export default function LandingPage() {
               7-day free trial included
             </span>
           </motion.div>
+          {/* ⚠️ THIS SECTION LEADS WITH EARNINGS, NOT WITH THE PRICE — owner,
+              verbatim: an earnings calculator here, and it "must NOT show
+              prices straight up". Read as an ORDERING instruction, not a
+              concealment one: the plan cards, the billing toggle and every
+              dollar figure are still on this page and still driven by PRICING.
+              What changed is what the eye lands on first.
+
+              The heading therefore states the earning frame, the calculator
+              renders immediately below it, and the "what it costs" band + cards
+              come after. app/__tests__/landing-earnings-calculator-leads-pricing.test.ts
+              pins that order by SOURCE POSITION, so a later edit that moves the
+              calculator below the cards goes red rather than silently undoing
+              the instruction. */}
           <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-themed tracking-tight mb-4">
-            Pricing, <span className="font-display italic font-normal text-shimmer">made simple</span>
+            See what you&apos;d <span className="font-display italic font-normal text-shimmer">earn</span> first
           </motion.h2>
           <motion.p variants={fadeUp} className="text-base md:text-lg text-themed-muted mb-3">
-            Start with a 7-day free trial. Cancel anytime.
+            Campaigns pay per 1,000 views. Move the sliders — then decide whether the plan pays for itself.
           </motion.p>
+        </motion.div>
+
+        {/* ── THE CALCULATOR — the framing device, and the first thing in
+            this section a visitor reads. Everything about the plan price is
+            BELOW it. See components/pricing/EarningsCalculator.tsx. ────── */}
+        <EarningsCalculator />
+
+        {/* ── …and only now, what it costs ─────────────────────────────── */}
+        <div className="text-center">
+          <p className="font-mono text-micro uppercase text-themed-dim">
+            And what it costs
+          </p>
+          <p className="mx-auto mt-2 max-w-xl text-sm md:text-base text-themed-muted">
+            Start with a 7-day free trial. Cancel anytime.
+          </p>
           {/* THE TWO RAILS — the same sentence /pricing and /pricing/decide
               show, sourced from lib/plan-features.ts. The cards below now list
               credit allotments, and a credit number with no explanation reads
               as a posting budget. It is not one: API posting is free on every
-              plan and has no credit price at all. */}
-          <motion.p variants={fadeUp} className="mx-auto max-w-2xl text-sm md:text-base text-themed-dim mb-6">
+              plan and has no credit price at all.
+
+              ⬅️ MOVED DOWN HERE from directly under the section heading, where
+              it used to be the third thing on the page. It describes what a
+              PLAN includes — the cost side — so under "earnings first" it
+              belongs with the cards it explains, not between the heading and
+              the calculator. The sentence itself is untouched and still
+              rendered from the same constant; only its position changed. Its
+              docblock requires it to stay on every pricing surface, and it
+              does. */}
+          <p className="mx-auto mt-3 max-w-2xl text-sm md:text-base text-themed-dim">
             {PLAN_RAILS_SUMMARY}
-          </motion.p>
-        </motion.div>
+          </p>
+        </div>
 
         {/* Billing toggle */}
-        <div className="flex items-center justify-center gap-3 mb-14">
+        <div className="flex items-center justify-center gap-3 mt-6 mb-14">
           <span className={`text-sm font-medium ${!yearly ? "text-themed" : "text-themed-muted"}`}>
             Monthly
           </span>
