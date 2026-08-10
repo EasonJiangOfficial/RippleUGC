@@ -2,7 +2,9 @@
 
 /**
  * CreatorRemindersDueCard — "Check in on…", the dashboard block showing THE
- * ORG'S reminders that have come due. Mounted on BOTH dashboards (brand +
+ * ORG'S live reminders — due, overdue, AND upcoming (widened 2026-08-10; see
+ * app/api/org/reminders/due/route.ts for why a reminder set for tomorrow used
+ * to be invisible here until tomorrow). Mounted on BOTH dashboards (brand +
  * community), directly under AlertNotificationStrip, with the same `variant`
  * convention.
  *
@@ -43,8 +45,8 @@
  *
  * The usual objection to a second surface — "now two things compete for
  * attention every day" — does not apply here: this block renders NOTHING unless
- * a manager at this org personally scheduled something for today or earlier. It
- * is empty by default and it is the manager's own list, not a feed.
+ * a manager at this org has an unacknowledged reminder at all (due, overdue, or
+ * upcoming). It is empty by default and it is the manager's own list, not a feed.
  *
  * It is also deliberately not the Notification inbox (createNotification): that
  * writes a per-USER row and enqueues an EMAIL. This reminder belongs to the ORG
@@ -119,9 +121,24 @@ export function CreatorRemindersDueCard({
       if (busyId) return;
       setBusyId(r.id);
       const prev = reminders;
-      // Both actions remove the row from THIS block: `done` permanently,
-      // `dueOn` because it is no longer due today.
-      setReminders((cur) => cur.filter((x) => x.id !== r.id));
+      // `done` removes the row from THIS block permanently — Complete is a
+      // real acknowledgement. `dueOn` (Snooze) does NOT remove it: since the
+      // 2026-08-10 widening this list has no upper date bound (see
+      // app/api/org/reminders/due/route.ts), so a snoozed reminder is still
+      // exactly as visible here as before — only its date moved. Removing it
+      // used to be correct back when this block only showed rows due TODAY;
+      // now it would make Snooze silently drop an upcoming reminder from the
+      // list it still belongs on. Re-sort so it settles into its new place
+      // in the soonest-first order the server itself returns.
+      if ("done" in patch) {
+        setReminders((cur) => cur.filter((x) => x.id !== r.id));
+      } else {
+        setReminders((cur) =>
+          cur
+            .map((x) => (x.id === r.id ? { ...x, dueOn: patch.dueOn } : x))
+            .sort((a, b) => a.dueOn.localeCompare(b.dueOn)),
+        );
+      }
       try {
         const res = await fetch(
           `/api/org/members/${r.creatorId}/reminders/${r.id}?orgKind=${variant}`,
@@ -153,7 +170,7 @@ export function CreatorRemindersDueCard({
         <BellRing className="h-4 w-4 text-[var(--color-primary)]" aria-hidden="true" />
         <span className="text-sm font-semibold text-themed">Check in on</span>
         <span
-          aria-label={`${reminders.length} reminders due`}
+          aria-label={`${reminders.length} reminders`}
           className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[var(--color-primary)] px-1 text-[10px] font-bold text-[var(--color-primary-foreground)]"
         >
           {reminders.length > 99 ? "99+" : reminders.length}
