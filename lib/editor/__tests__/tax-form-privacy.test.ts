@@ -103,11 +103,23 @@ describe("the scan is real", () => {
 
   it("stripping DOES remove the prose that would otherwise trip the scans", () => {
     // The headers in this lane deliberately name `formStoragePath`,
-    // `getPublicUrl` and the public bucket. Prove the stripper eats them, or
-    // the guards below would be permanently red for documentation.
+    // `getPublicUrl` and the bucket's access posture. Prove the stripper eats
+    // them, or the guards below would be permanently red for documentation.
+    //
+    // RE-POINTED 2026-08-10, and deliberately onto a STRONGER sentinel. This
+    // case used to key on the phrase "PUBLICLY-ADDRESSABLE" from that header.
+    // That phrase was a factual CLAIM about the bucket, and when the claim was
+    // corrected (the grant is gone; an unauthenticated GET now 403s) the
+    // sentinel vanished and this meta-test failed for a documentation edit —
+    // pointing at itself rather than at anything real.
+    //
+    // `formStoragePath` is a better sentinel because it is not prose at all:
+    // it is the exact identifier the `⛔ exactly ONE place selects…` scans
+    // below hunt for, so this case now proves the precise thing it exists to
+    // prove — a comment naming that column does not register as a selector.
     const raw = readFileSync(join(ROOT, "lib/editor/tax-form-catalog.ts"), "utf8");
-    expect(raw).toContain("PUBLICLY-ADDRESSABLE");
-    expect(stripComments(raw)).not.toContain("PUBLICLY-ADDRESSABLE");
+    expect(raw).toContain("formStoragePath");
+    expect(stripComments(raw)).not.toContain("formStoragePath");
   });
 });
 

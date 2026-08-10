@@ -19,17 +19,19 @@
  * `EditorTaxForm` row id) and the signed URL, and the confirm step takes the
  * `uploadId` — so the key never leaves the server in either direction.
  *
- * That is not belt-and-braces. `lib/storage-url.ts` records that the media
- * bucket still carries an UNCONDITIONAL public-read grant to `Principal: "*"`
- * (verified 2026-07-25; the lockdown is PLANNED, NOT DONE), so an object's key
- * is enough to fetch it anonymously. For a marketing clip that is a shrug; for
- * a signed W-8BEN carrying a legal name, a home address, a date of birth and a
- * foreign TIN it is the worst disclosure in this product. THE EXISTING PRESIGN
- * PATH GRANTS A PUBLICLY-ADDRESSABLE OBJECT AND THAT IS WRONG FOR THIS FILE —
- * said out loud rather than shipped quietly. The mitigations here are
- * unguessability and non-disclosure; the FIX is infrastructure (finish the
- * bucket lockdown, or give this prefix its own never-public bucket) and it is
- * an OWNER action in the unit report.
+ * That is not belt-and-braces, and the reason is dated — see the corrected
+ * measurement in `lib/editor/tax-form-catalog.ts`. Short version: the media
+ * bucket DID carry an unconditional public-read grant to `Principal: "*"`
+ * (2026-07-25), and it no longer does — an unauthenticated GET on a real key
+ * returns 403 (verified live 2026-08-10). But all four PublicAccessBlock
+ * settings are still off, so one policy edit re-opens every object the presign
+ * path has ever written. For a marketing clip that risk is a shrug; for a
+ * signed W-8BEN carrying a legal name, a home address, a date of birth and a
+ * foreign TIN it is the worst disclosure in this product, so this route is
+ * built for the day the grant comes back. The mitigations here are
+ * unguessability and non-disclosure; the FIX is infrastructure (turn the block
+ * settings on, or give this prefix its own never-public bucket) and it is an
+ * OWNER action in the unit report.
  *
  * ═══ ⛔ THE CLIENT'S FILENAME IS DISCARDED ═════════════════════════════════
  * `juan-dela-cruz-w8ben-signed.pdf` names the person in the key itself, and the

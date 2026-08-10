@@ -191,20 +191,32 @@ export function isAllowedTaxFormContentType(raw: string): boolean {
 /**
  * ═══ ⚠️ THE STORAGE KEY IS THE SECRET, AND THAT IS NOT A CHOICE ════════════
  *
- * `lib/storage-url.ts` records, as of 2026-07-25 and still true: the media
- * bucket's policy carries an UNCONDITIONAL public-read grant to
- * `Principal: "*"`, and 60/60 sampled objects answer 200 on the bare-bucket
- * host WITH NO CREDENTIALS. Removing that grant is PLANNED, NOT DONE.
+ * ── THE MEASUREMENT, CORRECTED 2026-08-10 — READ BOTH DATES ────────────────
+ * 2026-07-25 (`lib/storage-url.ts`): the media bucket's policy carried an
+ *   UNCONDITIONAL public-read grant to `Principal: "*"`, and 60/60 sampled
+ *   objects answered 200 on the bare-bucket host WITH NO CREDENTIALS.
+ * 2026-08-10 (session 019fde51, live against production, read-only): an
+ *   UNAUTHENTICATED GET on a real object key now returns HTTP 403. The
+ *   grant is gone. This lane was written against the July reading and its
+ *   prose said "still true"; that sentence was stale by the time it merged
+ *   and is corrected here rather than left to mislead.
  *
- * So every object the existing presign path writes — an edit delivery, a
- * portfolio clip, and now a signed W-8BEN — is readable by anyone who knows or
- * can guess its key. For a marketing clip that is a shrug. For a document
- * carrying an editor's full legal name, home address, date of birth and foreign
- * TIN it is the single worst disclosure in this product.
+ * WHAT DID NOT CHANGE, AND IS WHY EVERY DEFENCE BELOW STAYS: all four
+ * PublicAccessBlock settings on that bucket are still FALSE. Nothing
+ * PREVENTS the grant coming back — one policy edit re-opens every object
+ * written by the existing presign path. Turning those on is an owner
+ * infrastructure action, not a code change, and until it happens the
+ * secrecy of the key is the only thing standing between a policy mistake
+ * and a document carrying an editor's full legal name, home address, date
+ * of birth and foreign TIN. That is the single worst disclosure in this
+ * product, so this path is built for the bad day, not for today's 403.
  *
- * The parent brief asked this question directly and the honest answer is: THE
- * EXISTING PRESIGN PATH GRANTS A PUBLICLY-ADDRESSABLE OBJECT, WHICH IS WRONG
- * FOR THIS FILE. What this lane does about it, in order of strength:
+ * ⚠️ DO NOT "simplify" this into either claim. It is NOT "the bucket is
+ * public" (it is not, today) and it is NOT "the lockdown is done" (it is
+ * not — the block settings are off). Both readings delete the reason the
+ * code below looks paranoid.
+ *
+ * What this lane does, in order of strength:
  *
  *   1. THE KEY IS NEVER DISCLOSED. It is minted server-side, stored only in a
  *      column no browser-facing response selects, and never returned to ANY
@@ -224,13 +236,14 @@ export function isAllowedTaxFormContentType(raw: string): boolean {
  *      the editor's own filename is never stored, logged, or echoed back.
  *
  * ⚠️ ITEM 1 IS OBSCURITY, NOT AUTHORISATION, AND IT IS NOT SUFFICIENT ON ITS
- * OWN. It is the strongest thing code in this repo can do TODAY. The real fix
- * is infrastructure and belongs to the owner — it is listed in the unit report:
- * either finish the planned bucket lockdown (drop the `Principal: "*"` grant
- * and reach the bucket only through the CloudFront OAC) or put this prefix in a
- * separate, never-public bucket. Until one of those happens, a leaked key is a
- * leaked tax document. DO NOT write code that assumes the lockdown has already
- * happened, and do not "simplify" this comment into claiming it has.
+ * OWN — the 403 above does not change that, because a bucket that can be
+ * re-opened by one policy edit is not an access control. It is the strongest
+ * thing code in this repo can do. The real fix is infrastructure and belongs
+ * to the owner: turn on all four PublicAccessBlock settings (so the grant
+ * cannot come back), reach the bucket only through the CloudFront OAC, or put
+ * this prefix in a separate, never-public bucket. Until one of those happens,
+ * a leaked key is a leaked tax document. DO NOT write code that assumes the
+ * lockdown has already happened.
  */
 export const EDITOR_TAX_FORM_PREFIX = "editor-tax-forms";
 
