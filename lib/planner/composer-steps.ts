@@ -123,6 +123,52 @@ export const COMPOSER_STEP_HINTS: Record<ComposerStepId, string> = {
   schedule: "Pick a time in the future. Ripple posts it for you.",
 };
 
+/**
+ * Why a selected account's per-platform settings are not submittable yet.
+ *
+ * These live on the PLATFORMS step (inside "Advanced settings", next to the
+ * account that is selected), so the step machine has to know about them: a
+ * gate that fires later has nothing on screen to point at. See the block
+ * comment on `canAdvance`.
+ *
+ * The reason implies the platform — one field, so the two can never disagree.
+ */
+export type PlatformGapReason =
+  /** creator_info answered and this account offers no chosen privacy level. */
+  | "tiktok-privacy"
+  /** creator_info has not answered yet, or failed — capabilities unknown. */
+  | "tiktok-capabilities"
+  | "youtube-title"
+  | "youtube-kids";
+
+export interface PlatformSettingsGap {
+  readonly reason: PlatformGapReason;
+  /** The account's handle, WITHOUT the leading "@". */
+  readonly username: string;
+}
+
+/**
+ * The one place the copy for an incomplete platform setting is written.
+ *
+ * Shared deliberately: the inline "why Continue is disabled" line on the
+ * platforms step and the late guard's toast in `handleFinish` must say the
+ * same sentence, because they describe the same missing control. Every string
+ * names a control that is ON THE PLATFORMS STEP — never one the reader has to
+ * navigate to and guess at.
+ */
+export function platformGapMessage(gap: PlatformSettingsGap): string {
+  switch (gap.reason) {
+    case "tiktok-privacy":
+      return `TikTok @${gap.username}: pick who can view this post under Advanced settings.`;
+    case "tiktok-capabilities":
+      return `TikTok @${gap.username}: still loading this account's TikTok options — open Advanced settings, or deselect the account.`;
+    case "youtube-title":
+      return `YouTube @${gap.username}: add a title under Advanced settings.`;
+    case "youtube-kids":
+      return `YouTube @${gap.username}: pick "Made for kids?" under Advanced settings. Required by COPPA.`;
+  }
+}
+
 /** The fields the step machine reads to decide whether a step is satisfied. */
 export interface ComposerState {
   readonly campaignId: string;
@@ -130,6 +176,15 @@ export interface ComposerState {
   readonly caption: string;
   readonly accountIds: ReadonlyArray<string>;
   readonly scheduledAt: string;
+  /**
+   * Selected accounts whose per-platform settings are still incomplete.
+   *
+   * Computed by the composer, not here: the rules belong to the settings
+   * components that own them (`isTikTokSettingsValid`,
+   * `isYouTubeSettingsValid`), and duplicating them in this module would be a
+   * second copy to drift. What this module owns is WHERE the block happens.
+   */
+  readonly settingsGaps: ReadonlyArray<PlatformSettingsGap>;
 }
 
 /**
@@ -143,8 +198,27 @@ export interface ComposerState {
  *   - `video`     — nothing to post without a file.
  *   - `platforms` — a post with no target can never publish (this is exactly
  *                   the "targetless draft presenting as SCHEDULED" class the
- *                   planner already has to warn about).
+ *                   planner already has to warn about) — AND every target it
+ *                   does have must carry the settings its platform demands.
  *   - `schedule`  — a time is required to schedule.
+ *
+ * ── Why the platform settings are gated HERE and not at submit ─────────────
+ * They used to be checked only in the composer's `handleFinish`, which runs on
+ * the LAST step. The controls they check (TikTok privacy, the YouTube title)
+ * render inside "Advanced settings" on the PLATFORMS step. So a creator who
+ * left TikTok's privacy unpicked walked all the way to `schedule`, pressed
+ * "Schedule it", and was told to fix something "under Advanced settings" —
+ * a disclosure on a screen they had already left. The instruction was
+ * unfollowable and pressing again just repeated it (owner, 2026-08-09, with a
+ * screenshot of two stacked identical toasts).
+ *
+ * That was correct code invalidated by a later refactor: the check and the
+ * control were on ONE screen when this composer was a single form, and the
+ * step machine moved them apart. `PlannerSlideout` still is one screen, which
+ * is exactly why the same check is fine there and broken here.
+ *
+ * A blocking condition must live on the step that owns the control. Anything
+ * else strands the user.
  *
  * `reference` and `caption` NEVER block. The reference is optional by
  * decision; an empty caption is recoverable (the row still gets a real title —
@@ -160,7 +234,7 @@ export function canAdvance(step: ComposerStepId, state: ComposerState): boolean 
     case "video":
       return Boolean(state.videoId);
     case "platforms":
-      return state.accountIds.length > 0;
+      return state.accountIds.length > 0 && state.settingsGaps.length === 0;
     case "schedule":
       return state.scheduledAt.trim().length > 0;
     case "reference":
@@ -181,7 +255,12 @@ export function blockedReason(
     case "video":
       return "Upload a video to continue.";
     case "platforms":
-      return "Pick at least one account.";
+      // Order matters: with nothing selected there are no gaps to report, and
+      // "pick an account" is the first thing to do anyway.
+      if (state.accountIds.length === 0) return "Pick at least one account.";
+      return state.settingsGaps[0]
+        ? platformGapMessage(state.settingsGaps[0])
+        : null;
     case "schedule":
       return "Pick a date and time.";
     default:
