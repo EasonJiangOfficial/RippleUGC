@@ -243,6 +243,11 @@ describe("POST /api/org/members/[creatorId]/progress-log · writes", () => {
       body: "Great check-in today",
     });
     expect(create.data.authorUserId).not.toBe("org-A");
+    // Owner, 2026-08-10: "notes on brand or community side should not be
+    // visible to the creator." This composer IS the brand/community side, so
+    // it must set the column explicitly — relying on the SHARED default is
+    // exactly how the note ended up on the student's own dashboard.
+    expect(create.data.visibility).toBe("PRIVATE");
 
     const body = await res.json();
     expect(body.entry.authorRole).toBe("LEADER");
