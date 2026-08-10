@@ -163,6 +163,14 @@ const continueButton = () =>
 
 async function choosePath(user: ReturnType<typeof userEvent.setup>, path: "Post" | "Plan") {
   await user.click(screen.getByRole("button", { name: new RegExp(`^${path}`) }));
+  // ⚠️ PLAN NOW ASKS HOW MANY FIRST (owner, 2026-08: *"combine batch plan vids
+  // into the plan vids flow just ask the user if theyre planning 1 vid or
+  // batching in the flow at the beggining"*). Every walk in this file is about
+  // the SINGLE plan flow, so they answer "Just one" and carry on unchanged.
+  // Post is untouched and never sees the question.
+  if (path === "Plan") {
+    await user.click(screen.getByRole("button", { name: /Just one/i }));
+  }
 }
 
 /**

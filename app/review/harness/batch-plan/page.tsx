@@ -15,7 +15,8 @@ import {
  * deploy always run with NODE_ENV=production): this route only renders under
  * `next dev`.
  *
- * `?world=source|drive|plan|premiumShortfall|capped|results` — the states are
+ * `?world=source|drive|plan|premiumShortfall|capped|editAssign|editShortfall|
+ * editGateClosed|results` — the states are
  * SITUATIONAL, and the two that matter most are the ones that talk about money
  * and about the day cap, so one screenshot proves nothing about the others.
  */
@@ -25,6 +26,9 @@ const WORLDS: readonly BatchHarnessWorld[] = [
   "plan",
   "premiumShortfall",
   "capped",
+  "editAssign",
+  "editShortfall",
+  "editGateClosed",
   "results",
 ];
 

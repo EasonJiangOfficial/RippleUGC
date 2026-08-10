@@ -1,0 +1,168 @@
+/**
+ * lib/editor/batch-edit-assign.ts — SEND ONE BATCH-PLANNED CLIP TO THE EDITORS.
+ *
+ * Owner, 2026-08: *"is batch planning and uploading clips and assigning vids
+ * for auto editing built"* — one flow, three legs. Legs 1 and 2 (batch plan +
+ * batch clip upload) shipped in 984121e5; this is the seam that joins leg 3.
+ *
+ * ═══ IT IS A THIN WRAPPER, AND THAT IS THE WHOLE DESIGN ════════════════════
+ * `createEditRequest` is described in its own docblock as "the only authority"
+ * — it owns the plan gate, the reference-video precondition, the material
+ * precondition, the trial-subsidy cap under an advisory lock, and the 4-credit
+ * debit INSIDE the transaction that creates the row. None of that is
+ * re-implemented, re-ordered, or bypassed here. This module exists to solve the
+ * ONE thing a batch-planned clip cannot satisfy on its own, and then it calls
+ * that function unchanged:
+ *
+ *   ⛳ THE MATERIAL PROBLEM. `createEditRequest` refuses `autoEdit: true` with
+ *      an empty ingredient bundle (owner, 2026-08-08: *"for autoediting
+ *      material is required not optional"*), and an ingredient must live under
+ *      `edit-requests/<creatorUserId>/…` — the namespace
+ *      `isOwnedEditRequestAssetPath` guards. A batch clip is NOT there: it went
+ *      through the shared video uploader (or the Drive importer) and is a
+ *      `Video` row at `<userId>/<videoId>.<ext>`.
+ *
+ *      The browser cannot close that gap. Staging the clip a SECOND time as an
+ *      ingredient doubles the transfer for an upload, and is flatly impossible
+ *      for a Drive-sourced clip — those bytes never touch the browser at all.
+ *
+ *      So the copy happens server-side, with `copyStorageObject`, which is a
+ *      CopyObject inside one bucket: no egress, no download, and it works
+ *      identically for both of the batch's two sources. The copied key is then
+ *      handed to the EXISTING `verifyIngredientObjects`, so the MIME allowlist,
+ *      the size cap, the HeadObject re-derivation of every stored field and the
+ *      delete-on-rejection all apply exactly as they do to a hand-uploaded
+ *      ingredient — and because the copy lands under `edit-requests/`, the
+ *      existing `sweepOrphanEditRequestIngredients` reclaims it if the request
+ *      is never created.
+ *
+ * ⚠️ THE ORIGINAL VIDEO OBJECT IS NEVER TOUCHED. Every delete path below is
+ * fed ONLY the copy's key, which lives under this creator's ingredient prefix
+ * and is re-checked by `discardIngredientObjects` before anything is removed.
+ * A failed assignment must never cost a creator the clip their planner row
+ * points at.
+ */
+import { createId } from "@paralleldrive/cuid2";
+import type { Plan } from "@prisma/client";
+
+import { prisma } from "@/lib/prisma";
+import { copyStorageObject } from "@/lib/storage";
+import { createEditRequest, editRequestAssetPrefix } from "@/lib/editor/requests";
+import { sanitizeIngredientFilename } from "@/lib/editor/ingredients";
+import {
+  discardIngredientObjects,
+  verifyIngredientObjects,
+} from "@/lib/editor/ingredient-storage";
+
+export interface BatchEditAssignInput {
+  readonly creatorUserId: string;
+  /** The creator's **EFFECTIVE** plan, resolved by the caller. */
+  readonly plan: Plan;
+  /** The `Video` row this batch item planned. Ownership is re-proven here. */
+  readonly videoId: string;
+  /** The batch's ONE reference link (Q12.3 — required, NOT NULL in the DB). */
+  readonly referenceVideoId: string;
+  readonly brandId: string | null;
+  readonly campaignId: string | null;
+  /** The planner row just minted, so the delivered cut comes back onto it. */
+  readonly scheduledPostId: string;
+  /** The row's caption, carried into the brief so the editor has the context. */
+  readonly caption: string | null;
+}
+
+export type BatchEditAssignResult =
+  | { readonly ok: true; readonly editRequestId: string }
+  | { readonly ok: false; readonly message: string };
+
+/**
+ * Copy one batch clip into the creator's ingredient namespace and raise its
+ * edit request.
+ *
+ * NEVER THROWS. A throw here would unwind the surrounding batch loop and take
+ * the other nineteen rows with it — the failure mode `POST /api/posts/batch-plan`
+ * is built entirely around avoiding. Every path returns a sentence the creator
+ * can read on that row.
+ */
+export async function assignBatchEditRequest(
+  input: BatchEditAssignInput,
+): Promise<BatchEditAssignResult> {
+  // ── The clip, re-proven as THIS creator's. ─────────────────────────────
+  // The caller already filtered on ownership; this is the read that gets the
+  // storage key, and keeping the `userId` term in it means a future caller that
+  // forgets to filter still cannot copy someone else's object.
+  let video: { storagePath: string | null } | null = null;
+  try {
+    video = await prisma.video.findFirst({
+      where: { id: input.videoId, userId: input.creatorUserId },
+      select: { storagePath: true },
+    });
+  } catch (err) {
+    console.error("[batch-edit-assign] video read failed:", input.videoId, err);
+    return { ok: false, message: "Couldn't read this clip. Send it from the planner row instead." };
+  }
+
+  const source = video?.storagePath?.trim();
+  if (!source) {
+    // A Video row with no stored object — a Drive import that failed after the
+    // row was minted, or a presigned upload that never completed.
+    return {
+      ok: false,
+      message:
+        "This clip isn't in storage yet, so there was nothing to hand the editor. Send it from the planner row once it finishes.",
+    };
+  }
+
+  // ── The copy. Server-side, inside the bucket, into the guarded namespace. ──
+  const filename = sanitizeIngredientFilename(source.split("/").pop() ?? "clip.mp4");
+  const destination = `${editRequestAssetPrefix(input.creatorUserId)}${createId()}/${filename}`;
+  try {
+    await copyStorageObject(source, destination);
+  } catch (err) {
+    console.error("[batch-edit-assign] copy failed:", input.videoId, err);
+    return {
+      ok: false,
+      message: "Couldn't hand this clip to the editors. Send it from the planner row.",
+    };
+  }
+
+  // ── The EXISTING verification. Every recorded field comes from HeadObject. ──
+  const verified = await verifyIngredientObjects(input.creatorUserId, [destination]);
+  if (!verified.ok) {
+    // `verifyIngredientObjects` already deleted the copy for the MIME and size
+    // refusals; this covers the ones it leaves behind (a HeadObject that came
+    // back empty). Deleting twice is a no-op, leaking is not.
+    await discardIngredientObjects([destination], `batch edit assign refused (${verified.reason})`, input.creatorUserId);
+    return { ok: false, message: verified.message };
+  }
+
+  const result = await createEditRequest({
+    creatorUserId: input.creatorUserId,
+    plan: input.plan,
+    referenceVideoId: input.referenceVideoId,
+    // NULL, and deliberately: the batch's reference is a link the creator
+    // pasted, not a row in `TrendVideo` / `PublicCreatorVideo`. The editor
+    // board renders a bare `referenceVideoId` as a hyperlink when it is a URL
+    // (components/editor/EditorMarketplaceBoard.tsx), which is exactly this
+    // shape.
+    referenceVideoType: null,
+    referenceVideoSnapshot: null,
+    brandId: input.brandId,
+    campaignId: input.campaignId,
+    caption: input.caption,
+    assets: verified.assets,
+    scheduledPostId: input.scheduledPostId,
+    // The owner's "auto editing" — the HUMAN editing service. TRUE is what puts
+    // the row under the publish gates (lib/posts/edit-gates.ts), which is the
+    // whole point of assigning a clip rather than merely planning it.
+    autoEdit: true,
+  });
+
+  if (!result.ok) {
+    // Refused AFTER the copy, so its bytes now reference nothing. Same
+    // discard-on-refusal the submit route performs, for the same reason.
+    await discardIngredientObjects([destination], `batch edit assign refused (${result.reason})`, input.creatorUserId);
+    return { ok: false, message: result.message };
+  }
+
+  return { ok: true, editRequestId: result.editRequestId };
+}

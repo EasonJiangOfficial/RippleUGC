@@ -63,6 +63,12 @@ export interface BatchRunItem {
   readonly scheduledAt: string;
   readonly premiumRail: boolean;
   /**
+   * ⛳ SEND THIS CLIP TO THE EDITORS. Per item — a creator marks SOME of a
+   * batch, not all of it. Unlike `premiumRail` this one SPENDS on commit, and
+   * the whole batch's cost is refused up front by the route.
+   */
+  readonly autoEdit?: boolean;
+  /**
    * Already resolved by an EARLIER attempt.
    *
    * ⚠️ THE WHOLE POINT OF CARRYING IT. A retry after "row 13 failed to insert"
@@ -96,6 +102,12 @@ export interface BatchRunDeps {
 export interface BatchRunArgs {
   readonly items: readonly BatchRunItem[];
   readonly campaignId?: string;
+  /**
+   * The ONE reference link the whole batch's edit requests carry. Sent only
+   * when at least one item is marked; the route requires it then and ignores
+   * it otherwise (`EditRequest.referenceVideoId` is NOT NULL — Q12.3).
+   */
+  readonly referenceVideoId?: string;
   readonly deps: BatchRunDeps;
   readonly onProgress?: (p: BatchRunProgress) => void;
   /** Reports each item's final outcome as it is known, not only at the end. */
@@ -255,7 +267,8 @@ async function resolveSource(
  * looks like success.
  */
 export async function runBatchPlan(args: BatchRunArgs): Promise<BatchRunResult> {
-  const { items, campaignId, deps, onProgress, onOutcome, signal } = args;
+  const { items, campaignId, referenceVideoId, deps, onProgress, onOutcome, signal } =
+    args;
 
   const outcomes: BatchOutcome[] = [];
   const emit = (o: BatchOutcome) => {
@@ -313,12 +326,18 @@ export async function runBatchPlan(args: BatchRunArgs): Promise<BatchRunResult> 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...(campaignId ? { campaignId } : {}),
+          // Sent only when something is actually marked, so a plain batch's
+          // payload is byte-for-byte what it was before this field existed.
+          ...(referenceVideoId && toPlan.some((i) => i.autoEdit)
+            ? { referenceVideoId }
+            : {}),
           items: toPlan.map((i) => ({
             ref: i.ref,
             ...(i.videoId ? { videoId: i.videoId } : {}),
             description: i.description,
             scheduledAt: i.scheduledAt,
             ...(i.premiumRail ? { premiumRail: true } : {}),
+            ...(i.autoEdit ? { autoEdit: true } : {}),
           })),
         }),
         signal,

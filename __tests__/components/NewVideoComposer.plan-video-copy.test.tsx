@@ -66,6 +66,8 @@ describe("NewVideoComposer — Plan flow explains the missing video-upload step"
     );
 
     await user.click(screen.getByRole("button", { name: /Plan.*I need to plan it/i }));
+    // The bulk/single fork (owner, 2026-08): Plan now asks how many first.
+    await user.click(screen.getByRole("button", { name: /Just one/i }));
 
     expect(await screen.findByText(COPY)).toBeInTheDocument();
   });
