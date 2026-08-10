@@ -93,6 +93,9 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Post I have the video/ }).click();
+      // Post asks one-or-many first (owner, 2026-08). "Just one" is the
+      // single-post composer every capture below expects.
+      await page.getByRole("button", { name: /Just one/ }).click();
       await page.waitForTimeout(300);
     },
   },
@@ -118,6 +121,7 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.getByRole("button", { name: /Just one/ }).click();
       await page.waitForTimeout(250);
       await page.getByRole("radio", { name: /Glow Skincare/ }).click();
       await page.getByRole("button", { name: "Continue" }).click();
@@ -156,6 +160,7 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.getByRole("button", { name: /Just one/ }).click();
       await page.waitForTimeout(300);
     },
   },
@@ -186,6 +191,7 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.getByRole("button", { name: /Just one/ }).click();
       await page.waitForTimeout(250);
       // The campaign is step ① now, so the ACCOUNT LIST on this screen is
       // already scoped by the time it renders — there is no picker left here.
@@ -215,6 +221,7 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.getByRole("button", { name: /Just one/ }).click();
       await page.waitForTimeout(250);
       await page.getByRole("radio", { name: /Glow Skincare/ }).click();
       await page.getByRole("button", { name: "Continue" }).click();

@@ -222,6 +222,9 @@ function fileInput(view: RenderResult): HTMLInputElement {
 async function walkToSchedule(user: ReturnType<typeof userEvent.setup>) {
   const view = renderComposer();
   await user.click(screen.getByRole("button", { name: /^Post/ }));
+  // Post asks one-or-many first now (owner, 2026-08) — "Just one" is the
+  // single-post walk this file has always exercised.
+  await user.click(screen.getByRole("button", { name: /Just one/i }));
   await user.upload(fileInput(view), new File(["x"], "clip.mp4", { type: "video/mp4" }));
   await advanceTo(user, "Where should it post?");
   await user.click(screen.getByRole("button", { name: /glow\.skin/ }));
@@ -237,6 +240,7 @@ describe("the control lives on the SCHEDULE step", () => {
     const user = userEvent.setup();
     const view = renderComposer();
     await user.click(screen.getByRole("button", { name: /^Post/ }));
+    await user.click(screen.getByRole("button", { name: /Just one/i }));
     expect(screen.queryByTestId(TOGGLE)).toBeNull();
 
     await user.upload(fileInput(view), new File(["x"], "clip.mp4", { type: "video/mp4" }));

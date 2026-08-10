@@ -52,22 +52,24 @@
  * here would rebuild `BatchDriveModal`, and with it the reason nobody used it.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  AlertCircle,
-  ArrowLeft,
-  Check,
-  Clock,
-  FolderSearch,
-  Layers,
-  Trash2,
-  UploadCloud,
-} from "lucide-react";
+import { ArrowLeft, Clock, Layers } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/shadcn/card";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { Input } from "@/components/ui/Input";
-import { RippleLoader } from "@/components/shadcn/ripple-loader";
+// ⚠️ THE SOURCE AND RESULTS SCREENS NOW LIVE OUTSIDE THIS FILE (2026-08). They
+// were local functions here until the batch POST flow needed the identical
+// staging question and the identical partial-failure list; see the docblocks on
+// those two modules for why a copy was refused. Nothing about them changed —
+// same markup, same testids, same copy (the one screen-specific sentence is now
+// a prop).
+import {
+  BatchSourceScreen,
+  nextStagedRef,
+  type StagedItem,
+} from "@/components/posts/composer/BatchSourceScreen";
+import { BatchResultsScreen } from "@/components/posts/composer/BatchResultsScreen";
 import { useToast } from "@/lib/toast-context";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { PREMIUM_RAIL_DESCRIPTION } from "@/lib/plan/premium-rail";
@@ -158,19 +160,9 @@ interface DayAllowance {
 
 // ─── Local item model ───────────────────────────────────────────────────────
 
-interface StagedItem {
-  readonly ref: string;
-  readonly source: BatchSource;
-  readonly filename: string;
-  readonly file?: File;
-  readonly driveFileId?: string;
-  readonly description: string;
-}
-
 type Screen = "source" | "plan" | "results";
 
-let refSeq = 0;
-const nextRef = () => `batch-${Date.now().toString(36)}-${(refSeq += 1)}`;
+const nextRef = nextStagedRef;
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
@@ -567,7 +559,8 @@ export function BatchPlanPanel({
 
       <Card className="p-5 sm:p-6">
         {screen === "source" && (
-          <SourceScreen
+          <BatchSourceScreen
+            subtitle="Pick as many as you like — each one becomes its own planner row."
             source={source}
             onSource={setSource}
             items={items}
@@ -616,11 +609,13 @@ export function BatchPlanPanel({
         )}
 
         {screen === "results" && (
-          <ResultsScreen
+          <BatchResultsScreen
             items={items}
             outcomes={outcomes}
             progress={progress}
             running={running}
+            runningTitle="Planning your batch…"
+            doneTitle="Batch finished"
             summaryLine={batchSummaryLine(summary)}
             retryable={summary.retryable}
             onRetry={retry}
@@ -629,174 +624,6 @@ export function BatchPlanPanel({
           />
         )}
       </Card>
-    </div>
-  );
-}
-
-// ─── ① Source ───────────────────────────────────────────────────────────────
-
-function SourceScreen({
-  source,
-  onSource,
-  items,
-  onAddFiles,
-  onRemove,
-  folderUrl,
-  onFolderUrl,
-  scanning,
-  scanError,
-  onScan,
-  onNext,
-}: {
-  readonly source: BatchSource;
-  readonly onSource: (s: BatchSource) => void;
-  readonly items: readonly StagedItem[];
-  readonly onAddFiles: (f: FileList | null) => void;
-  readonly onRemove: (ref: string) => void;
-  readonly folderUrl: string;
-  readonly onFolderUrl: (v: string) => void;
-  readonly scanning: boolean;
-  readonly scanError: string;
-  readonly onScan: () => void;
-  readonly onNext: () => void;
-}) {
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  return (
-    <div className="space-y-5">
-      <div>
-        <h2 className="text-base font-semibold text-themed">
-          Where are the videos?
-        </h2>
-        <p className="mt-1 text-sm text-themed-muted">
-          Pick as many as you like — each one becomes its own planner row.
-        </p>
-      </div>
-
-      {/* ⚠️ TWO PEERS, NOT A FLOW. Upload is first and is selected by default:
-          the epic removed Drive as a REQUIREMENT, and a creator with files on
-          their laptop must never have to touch Google to batch. */}
-      <div
-        role="tablist"
-        aria-label="Where the videos come from"
-        className="inline-flex rounded-xl border border-themed p-0.5"
-      >
-        {(
-          [
-            ["upload", "Upload files", UploadCloud],
-            ["drive", "Google Drive folder", FolderSearch],
-          ] as const
-        ).map(([value, label, Icon]) => (
-          <button
-            key={value}
-            type="button"
-            role="tab"
-            aria-selected={source === value}
-            onClick={() => onSource(value)}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-control transition-colors ${
-              source === value
-                ? "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]"
-                : "text-themed-muted hover:text-themed"
-            }`}
-          >
-            <Icon className="h-3.5 w-3.5" aria-hidden />
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {source === "upload" ? (
-        <div>
-          <input
-            ref={inputRef}
-            type="file"
-            accept="video/*"
-            multiple
-            data-testid="batch-file-input"
-            className="hidden"
-            onChange={(e) => {
-              onAddFiles(e.target.files);
-              e.target.value = "";
-            }}
-          />
-          <button
-            type="button"
-            onClick={() => inputRef.current?.click()}
-            className="flex w-full flex-col items-center gap-2 rounded-xl border border-dashed border-themed px-4 py-8 text-center transition-colors hover:border-[var(--color-primary)]"
-          >
-            <UploadCloud className="h-6 w-6 text-themed-muted" aria-hidden />
-            <span className="text-sm font-medium text-themed">
-              Choose videos
-            </span>
-            <span className="text-control text-themed-dim">
-              Up to {MAX_BATCH_ITEMS} at a time. No Google account needed.
-            </span>
-          </button>
-        </div>
-      ) : (
-        <div className="space-y-2">
-          <div className="flex gap-2">
-            <Input
-              value={folderUrl}
-              onChange={(e) => onFolderUrl(e.target.value)}
-              placeholder="https://drive.google.com/drive/folders/..."
-              aria-label="Google Drive folder link"
-            />
-            <Button
-              variant="secondary"
-              onClick={onScan}
-              disabled={scanning || !folderUrl.trim()}
-              isLoading={scanning}
-            >
-              Scan
-            </Button>
-          </div>
-          {scanError && (
-            <p className="flex items-start gap-1.5 text-control text-[var(--color-danger)]">
-              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-              {scanError}
-            </p>
-          )}
-          <p className="text-control text-themed-dim">
-            The folder has to be shared with &quot;Anyone with the link&quot;.
-          </p>
-        </div>
-      )}
-
-      {items.length > 0 && (
-        <ul className="max-h-64 divide-y divide-[var(--hairline)] overflow-y-auto rounded-xl border border-themed">
-          {items.map((item) => (
-            <li key={item.ref} className="flex items-center gap-2 px-3 py-2">
-              <span className="min-w-0 flex-1 truncate text-control text-themed">
-                {item.filename}
-              </span>
-              <button
-                type="button"
-                onClick={() => onRemove(item.ref)}
-                aria-label={`Remove ${item.filename}`}
-                className="rounded-md p-1 text-themed-dim transition-colors hover:text-[var(--color-danger)]"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-control text-themed-dim">
-          {items.length === 0
-            ? "Nothing staged yet."
-            : `${items.length} video${items.length === 1 ? "" : "s"} staged.`}
-        </span>
-        <Button
-          onClick={onNext}
-          disabled={items.length === 0}
-          data-batch-continue=""
-        >
-          Continue
-        </Button>
-      </div>
     </div>
   );
 }
@@ -1106,141 +933,6 @@ function PlanScreen({
           <Layers className="mr-1.5 h-4 w-4" aria-hidden />
           Plan {items.length} video{items.length === 1 ? "" : "s"}
         </Button>
-      </div>
-    </div>
-  );
-}
-
-// ─── ③ Results ──────────────────────────────────────────────────────────────
-
-function ResultsScreen({
-  items,
-  outcomes,
-  progress,
-  running,
-  summaryLine,
-  retryable,
-  onRetry,
-  onStop,
-  onDone,
-}: {
-  readonly items: readonly StagedItem[];
-  readonly outcomes: readonly BatchOutcome[];
-  readonly progress: Record<string, BatchRunProgress>;
-  readonly running: boolean;
-  readonly summaryLine: string;
-  readonly retryable: number;
-  readonly onRetry: () => void;
-  readonly onStop: () => void;
-  readonly onDone: () => void;
-}) {
-  const byRef = new Map(outcomes.map((o) => [o.ref, o]));
-
-  return (
-    <div className="space-y-4">
-      <div>
-        <h2 className="text-base font-semibold text-themed">
-          {running ? "Planning your batch…" : "Batch finished"}
-        </h2>
-        <p
-          data-testid="batch-summary"
-          className="mt-1 text-sm text-themed-muted"
-        >
-          {running ? `${outcomes.length} of ${items.length} done.` : summaryLine}
-        </p>
-      </div>
-
-      <ul className="max-h-80 divide-y divide-[var(--hairline)] overflow-y-auto rounded-xl border border-themed">
-        {items.map((item) => {
-          const outcome = byRef.get(item.ref);
-          const p = progress[item.ref];
-          return (
-            <li
-              key={item.ref}
-              data-testid={`batch-row-${item.ref}`}
-              className="flex items-start gap-2 px-3 py-2"
-            >
-              <span className="mt-0.5 shrink-0">
-                {outcome?.status === "planned" ? (
-                  <Check className="h-3.5 w-3.5 text-[var(--color-success)]" aria-hidden />
-                ) : outcome?.status === "failed" ? (
-                  <AlertCircle className="h-3.5 w-3.5 text-[var(--color-danger)]" aria-hidden />
-                ) : (
-                  // The ripple mark is the repo's ONLY loading motif
-                  // (__tests__/design/no-animate-spin.test.ts); `hideLabel`
-                  // because the filename beside it already says what is
-                  // loading.
-                  <RippleLoader
-                    variant="inline"
-                    hideLabel
-                    color="current"
-                    size={14}
-                    label={`Working on ${item.filename}`}
-                  />
-                )}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-control text-themed">
-                  {item.filename}
-                </span>
-                {outcome?.status === "failed" && (
-                  <span className="mt-0.5 block text-control text-[var(--color-danger)]">
-                    {outcome.message}
-                  </span>
-                )}
-                {/* The row landed; its editor handoff is its own outcome. Both
-                    are shown on the row they belong to — a creator who marked
-                    six clips needs to know WHICH one did not reach an editor,
-                    and a summary count cannot say that. */}
-                {outcome?.status === "planned" && outcome.editRequestId && (
-                  <span
-                    data-testid={`batch-edit-sent-${item.ref}`}
-                    className="mt-0.5 block text-control text-themed-muted"
-                  >
-                    Sent to the editors.
-                  </span>
-                )}
-                {outcome?.status === "planned" && outcome.editFailure && (
-                  <span
-                    data-testid={`batch-edit-failed-${item.ref}`}
-                    className="mt-0.5 block text-control text-[var(--color-warning)]"
-                  >
-                    Planned, but not sent to the editors — {outcome.editFailure}
-                  </span>
-                )}
-                {!outcome && p?.phase === "sourcing" && typeof p.pct === "number" && (
-                  <span className="mt-0.5 block text-mono-data text-themed-dim">
-                    {Math.round(p.pct)}%
-                  </span>
-                )}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-
-      <div className="flex items-center justify-end gap-2">
-        {running ? (
-          <Button variant="secondary" onClick={onStop}>
-            Stop
-          </Button>
-        ) : (
-          <>
-            {/* Offered ONLY for failures a retry could actually fix — a day-cap
-                deferral re-fails until midnight, and a button guaranteed to do
-                nothing is worse than no button (RETRYABLE_FAILURE_CODES). */}
-            {retryable > 0 && (
-              <Button
-                variant="secondary"
-                onClick={onRetry}
-                data-testid="batch-retry"
-              >
-                Retry {retryable} failure{retryable === 1 ? "" : "s"}
-              </Button>
-            )}
-            <Button onClick={onDone}>Done</Button>
-          </>
-        )}
       </div>
     </div>
   );

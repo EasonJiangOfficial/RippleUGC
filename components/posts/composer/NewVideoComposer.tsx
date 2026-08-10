@@ -108,6 +108,7 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { InspirationPickerPanel } from "@/components/posts/InspirationPickerPanel";
 import { BatchPlanPanel } from "@/components/posts/composer/BatchPlanPanel";
+import { BatchPostPanel } from "@/components/posts/composer/BatchPostPanel";
 import {
   TikTokPostSettings,
   DEFAULT_TIKTOK_SETTINGS,
@@ -125,12 +126,13 @@ import {
   DEFAULT_INSTAGRAM_SETTINGS,
   type InstagramSettings,
 } from "@/components/posts/InstagramPostSettings";
-import {
-  FacebookIcon,
-  InstagramIcon,
-  TikTokIcon,
-  YouTubeIcon,
-} from "@/components/ui/PlatformIcon";
+// ⚠️ `PlatformsStep` MOVED OUT OF THIS FILE (2026-08). The batch POST flow
+// needs the identical accounts roster and the identical TikTok/YouTube/
+// Instagram compliance controls — a batch that publishes has to clear exactly
+// the gates `POST /api/posts` enforces for one post — and a second copy would
+// be a second place for the TikTok privacy mirror to rot. It is a verbatim
+// move; see ./ComposerPlatformsStep.tsx.
+import { PlatformsStep } from "@/components/posts/composer/ComposerPlatformsStep";
 import { useToast } from "@/lib/toast-context";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { safeJson } from "@/lib/safe-json";
@@ -215,22 +217,6 @@ export interface NewVideoComposerProps {
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
-function PlatformGlyph({ platform }: { readonly platform: string }) {
-  const cls = "w-4 h-4";
-  switch (platform.toUpperCase()) {
-    case "INSTAGRAM":
-      return <InstagramIcon className={`${cls} text-[var(--color-instagram)]`} />;
-    case "TIKTOK":
-      return <TikTokIcon className={`${cls} text-themed`} />;
-    case "YOUTUBE":
-      return <YouTubeIcon className={cls} />;
-    case "FACEBOOK":
-      return <FacebookIcon className={`${cls} text-[#1877F2]`} />;
-    default:
-      return <Film className={`${cls} text-themed-dim`} />;
-  }
-}
-
 /** `YYYY-MM-DDTHH:MM` for `<DateTimePicker />`, `minutes` from now. */
 function localDatetimeIn(minutes: number): string {
   const d = new Date(Date.now() + minutes * 60_000);
@@ -255,17 +241,34 @@ export function NewVideoComposer({
   /** The "Batch plan vids" door. A sibling of `path` — see the fork below. */
   const [batchOpen, setBatchOpen] = useState(false);
   /**
+   * The batch POST door — many FINISHED videos, scheduled for real (owner,
+   * 2026-08: *"creators should be able to upload multiple finished videos and
+   * schedule them"*). A second sibling of `path`, for the same reason
+   * `batchOpen` is one.
+   */
+  const [batchPostOpen, setBatchPostOpen] = useState(false);
+  /**
    * ⛳ WHICH SCREEN OF THE FORK IS SHOWING (owner, 2026-08: *"theres a plan
    * video flow but there should be an option to bulk or single plan videos when
-   * you get onto the flow"*).
+   * you get onto the flow"*, then *"in the posting flow it should also ask
+   * batch or one"*).
    *
-   * `"root"` is Post-or-Plan; `"plan-count"` is one-or-many, and it is reached
-   * ONLY by picking Plan. It is a screen of the fork, NOT a `ComposerStepId`:
-   * the step machine (`stepsForPath`/`nextStep`/`canAdvance`) is built around
-   * one decision per screen for ONE post, and "how many posts" is the question
-   * that decides whether that machine runs at all.
+   * `"root"` is Post-or-Plan; `"plan-count"` and `"post-count"` are the
+   * one-or-many question, reached ONLY by picking Plan or Post respectively.
+   * They are screens of the fork, NOT `ComposerStepId`s: the step machine
+   * (`stepsForPath`/`nextStep`/`canAdvance`) is built around one decision per
+   * screen for ONE post, and "how many posts" is the question that decides
+   * whether that machine runs at all.
+   *
+   * ⚠️ TWO SCREENS, NOT ONE PARAMETERISED SCREEN. They look alike and they are
+   * not the same question: Plan's "many" plans targetless rows for FREE, Post's
+   * "many" schedules real posts that WILL publish and WILL charge. Copy, the
+   * panel behind it and the consequences all differ, and folding them into one
+   * component keyed by `path` would put that distinction behind a ternary.
    */
-  const [fork, setFork] = useState<"root" | "plan-count">("root");
+  const [fork, setFork] = useState<"root" | "plan-count" | "post-count">(
+    "root",
+  );
 
   // ─── Collected values ─────────────────────────────────────────────────────
   const [postId, setPostId] = useState<string | null>(null);
@@ -1185,6 +1188,75 @@ export function NewVideoComposer({
     );
   }
 
+  /**
+   * ⛳ THE OTHER BULK DOOR — many FINISHED videos, scheduled for real.
+   *
+   * The same sibling-of-`path` argument as the batch PLAN panel above, and the
+   * same `onBack` rule: back is the ONE-OR-MANY question, because that is the
+   * answer the creator gave to get here.
+   *
+   * ⚠️ IT TAKES THE FULL `campaigns`, NOT `{id,name}`. This panel picks
+   * ACCOUNTS, so it needs each campaign's roster and each account's token
+   * expiry — the batch PLAN panel never picks accounts and so never needed
+   * them. That difference is the whole distinction between the two flows.
+   */
+  if (batchPostOpen) {
+    return (
+      <BatchPostPanel
+        campaigns={campaigns}
+        onBack={() => setBatchPostOpen(false)}
+        onScheduled={onCreated}
+        onConnectAccounts={onConnectAccounts}
+      />
+    );
+  }
+
+  if (path === null && fork === "post-count") {
+    return (
+      <div className="mx-auto w-full max-w-3xl py-4 sm:py-8">
+        <div className="mb-5 flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setFork("root")}
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-themed-muted transition-colors hover:bg-black/5 hover:text-themed dark:hover:bg-white/5"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Back
+          </button>
+        </div>
+        <h2 className="text-center text-lg font-semibold text-themed">
+          How many are you posting?
+        </h2>
+        <p className="mt-1 text-center text-sm text-themed-muted">
+          {/* ⚠️ IT SAYS "GO OUT", AND THAT IS NOT DECORATION. The Plan fork's
+              equivalent line says both options "land in the same planner",
+              because neither of them publishes. Both options HERE publish and
+              both cost what a single post costs, so the sentence that sets
+              expectations has to say so before the creator commits twenty. */}
+          Both go out for real on the schedule you set.
+        </p>
+        {/* The card NAMES are shared with the Plan fork's screen on purpose:
+            these are the same two answers to the same question, and a creator
+            who has seen one screen should not have to re-read the other. They
+            live on different screens, so no selector is ambiguous. */}
+        <div className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-2 sm:gap-4">
+          <PathCard
+            icon={<UploadCloud className="h-6 w-6" />}
+            title="Just one"
+            subtitle="Walk me through a single video"
+            onClick={() => startPath("post")}
+          />
+          <PathCard
+            icon={<Layers className="h-6 w-6" />}
+            title="Many at once"
+            subtitle="Upload finished videos and space them out"
+            onClick={() => setBatchPostOpen(true)}
+          />
+        </div>
+      </div>
+    );
+  }
+
   if (path === null && fork === "plan-count") {
     return (
       <div className="mx-auto w-full max-w-3xl py-4 sm:py-8">
@@ -1252,7 +1324,7 @@ export function NewVideoComposer({
             icon={<UploadCloud className="h-6 w-6" />}
             title="Post"
             subtitle="I have the video"
-            onClick={() => startPath("post")}
+            onClick={() => setFork("post-count")}
           />
           <PathCard
             icon={<Clapperboard className="h-6 w-6" />}
@@ -1860,203 +1932,6 @@ function CampaignStep({
           </button>
         );
       })}
-    </div>
-  );
-}
-
-// ─── Step ④ — platforms ─────────────────────────────────────────────────────
-
-function PlatformsStep({
-  hasCampaigns,
-  accounts,
-  accountIds,
-  onToggleAccount,
-  onConnectAccounts,
-  advancedOpen,
-  onToggleAdvanced,
-  tiktokSelected,
-  youtubeSelected,
-  instagramSelected,
-  tiktokByAccount,
-  resolveYouTube,
-  instagramByAccount,
-  setTiktokByAccount,
-  setYoutubeByAccount,
-  setInstagramByAccount,
-}: {
-  readonly hasCampaigns: boolean;
-  readonly accounts: ReadonlyArray<ComposerAccount>;
-  readonly accountIds: ReadonlyArray<string>;
-  readonly onToggleAccount: (id: string) => void;
-  readonly onConnectAccounts: () => void;
-  readonly advancedOpen: boolean;
-  readonly onToggleAdvanced: () => void;
-  readonly tiktokSelected: ReadonlyArray<ComposerAccount>;
-  readonly youtubeSelected: ReadonlyArray<ComposerAccount>;
-  readonly instagramSelected: ReadonlyArray<ComposerAccount>;
-  readonly tiktokByAccount: Record<string, TikTokSettings>;
-  /** The SAME resolver the gate and the submit body use — see its definition. */
-  readonly resolveYouTube: (accountId: string) => YouTubeSettings;
-  readonly instagramByAccount: Record<string, InstagramSettings>;
-  readonly setTiktokByAccount: React.Dispatch<
-    React.SetStateAction<Record<string, TikTokSettings>>
-  >;
-  readonly setYoutubeByAccount: React.Dispatch<
-    React.SetStateAction<Record<string, YouTubeSettings>>
-  >;
-  readonly setInstagramByAccount: React.Dispatch<
-    React.SetStateAction<Record<string, InstagramSettings>>
-  >;
-}) {
-  const hasAdvanced =
-    tiktokSelected.length + youtubeSelected.length + instagramSelected.length >
-    0;
-
-  return (
-    <div className="space-y-4">
-      {/* The campaign picker used to live here. It is step ① now (owner,
-          2026-08-02) — by the time this screen renders the flow is already
-          scoped, so this step is purely "which accounts". */}
-      {accounts.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-themed px-4 py-8 text-center">
-          <p className="text-sm text-themed-muted">
-            {hasCampaigns
-              ? "No live accounts on this campaign yet."
-              : "Create a campaign first, then connect an account to it."}
-          </p>
-          {/* Connecting an account IS the fix in both branches now: the
-              campaign is chosen before this screen exists, so the old
-              "pick a campaign above" case — where offering a connect would
-              have been a false affordance (§2.1) — can no longer occur. */}
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            className="mt-3"
-            onClick={onConnectAccounts}
-          >
-            Connect an account
-          </Button>
-        </div>
-      ) : (
-        <div className="space-y-2">
-          {accounts.map((a) => {
-            const selected = accountIds.includes(a.id);
-            return (
-              <button
-                key={a.id}
-                type="button"
-                onClick={() => onToggleAccount(a.id)}
-                aria-pressed={selected}
-                className={`flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left transition-all ${
-                  selected
-                    ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]"
-                    : "border-themed bg-black/5 hover:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10"
-                }`}
-              >
-                <PlatformGlyph platform={a.platform} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium text-themed">
-                    @{a.username}
-                  </span>
-                  <span className="block text-xs capitalize text-themed-dim">
-                    {a.platform.toLowerCase()}
-                  </span>
-                </span>
-                {selected && (
-                  <Check className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
-                )}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* ── Advanced settings (§9 Q32) ──────────────────────────────────
-          Per-platform controls are moved BEHIND the fold, not cut. TikTok's
-          are load-bearing (the server refuses a TikTok target without them),
-          so the expander opens itself whenever a selected account's settings
-          are incomplete — the `settingsGapKey` effect in the parent. That
-          effect, not `handleFinish`, is what makes this comment true: the
-          finish handler runs on the SCHEDULE step, where opening a disclosure
-          that lives here reveals nothing. */}
-      {hasAdvanced && (
-        <div className="rounded-xl border border-themed">
-          <button
-            type="button"
-            onClick={onToggleAdvanced}
-            aria-expanded={advancedOpen}
-            className="flex w-full items-center gap-2 rounded-xl px-4 py-3 text-left text-sm font-medium text-themed transition-colors hover:bg-black/[0.03] dark:hover:bg-white/[0.04]"
-          >
-            <span className="flex-1">Advanced settings</span>
-            <ChevronDown
-              className={`h-4 w-4 text-themed-dim transition-transform ${
-                advancedOpen ? "rotate-180" : ""
-              }`}
-              aria-hidden
-            />
-          </button>
-          {/* ⚠️ MOUNTED ALWAYS, HIDDEN WHEN COLLAPSED — not `{advancedOpen && …}`.
-              This panel is collapsed by default, and TikTokPostSettings owns
-              the effect that mirrors the account's creator_info
-              privacyLevelOptions onto `settings`. The submit gate
-              (isTikTokSettingsValid) requires that mirror. While the panel was
-              conditionally rendered, collapsed meant UNMOUNTED, the effect
-              never ran, the mirror stayed [] — and Schedule was refused with
-              "pick who can view this post" for a post whose privacy was
-              already Public. Opening the panel then showed Public, because the
-              <select> reads the live creator_info, so the message pointed at a
-              control that was visibly already set. Verified against the live
-              endpoint: it answers privacyLevelOptions
-              ["PUBLIC_TO_EVERYONE","SELF_ONLY"] for a Post-for-Me account, so
-              the data was never the problem — the mount was.
-              `hidden` keeps the children mounted (unlike a conditional), so
-              every per-platform effect runs from first render. */}
-          {(tiktokSelected.length > 0 ||
-            youtubeSelected.length > 0 ||
-            instagramSelected.length > 0) && (
-            <div
-              hidden={!advancedOpen}
-              className="space-y-5 border-t border-themed px-4 py-4">
-              {tiktokSelected.map((a) => (
-                <TikTokPostSettings
-                  key={a.id}
-                  accountId={a.id}
-                  username={a.username}
-                  settings={tiktokByAccount[a.id] ?? DEFAULT_TIKTOK_SETTINGS}
-                  onChange={(next) =>
-                    setTiktokByAccount((prev) => ({ ...prev, [a.id]: next }))
-                  }
-                />
-              ))}
-              {youtubeSelected.map((a) => (
-                <YouTubePostSettings
-                  key={a.id}
-                  accountId={a.id}
-                  username={a.username}
-                  settings={resolveYouTube(a.id)}
-                  onChange={(next) =>
-                    setYoutubeByAccount((prev) => ({ ...prev, [a.id]: next }))
-                  }
-                />
-              ))}
-              {instagramSelected.map((a) => (
-                <InstagramPostSettings
-                  key={a.id}
-                  accountId={a.id}
-                  username={a.username}
-                  settings={
-                    instagramByAccount[a.id] ?? DEFAULT_INSTAGRAM_SETTINGS
-                  }
-                  onChange={(next) =>
-                    setInstagramByAccount((prev) => ({ ...prev, [a.id]: next }))
-                  }
-                />
-              ))}
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 }

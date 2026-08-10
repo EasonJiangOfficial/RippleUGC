@@ -1,0 +1,311 @@
+/**
+ * BATCH POSTING — the client-side RUN.
+ *
+ * The sibling of `lib/planner/batch-plan-run.ts`, and it shares that module's
+ * phase 1 verbatim (`resolveItemSource`). What differs is phase 2, and the
+ * difference is the whole feature:
+ *
+ *   PLAN  → ONE request to `POST /api/posts/batch-plan`, which mints N
+ *           targetless planner rows. Nothing publishes, nothing is charged.
+ *   POST  → N requests to `POST /api/posts`, the REAL single-post route, one
+ *           per finished video. Each one gets the batch's accounts, its
+ *           per-platform compliance settings and its own instant on the
+ *           spread schedule, so each one publishes — and each one costs
+ *           exactly what a single post costs, because it IS a single post.
+ *
+ * ═══ WHY N REQUESTS AND NOT ONE ═══════════════════════════════════════════
+ * A `POST /api/posts/batch-post` route would have to re-apply twelve gates
+ * (`canCreatePost`, account still-connected, the org-root campaign guard, the
+ * approval gate, the minimum-future buffer, TikTok privacy + branded-content,
+ * YouTube title/category/COPPA, the VA-grid snap, the paused-campaign refusal)
+ * and re-post the `PREMIUM_POST` debit atomically with each insert. That is a
+ * second charging path and a second copy of every rule, which is precisely the
+ * drift the shared scheduling layer was built to end. Calling the real route N
+ * times makes "a batch charges what N single posts charge" true by
+ * construction rather than by maintenance.
+ *
+ * The cost of that choice is honest and bounded: the route's rate limit is 30
+ * posts/minute, so a 50-video batch can be told to wait. That surfaces as
+ * `RATE_LIMITED` on the affected rows with a working retry — the same treatment
+ * batch planning already gives Drive's 10/min importer.
+ *
+ * ⚠️ SEQUENTIAL, for the reason `batch-plan-run.ts` gives: the uploader already
+ * parallelises PARTS of one file against a document-wide budget, so racing
+ * whole files fights it, and "file 13 of 20" is only a true statement in order.
+ */
+import {
+  RETRYABLE_FAILURE_CODES,
+  type BatchOutcome,
+  type BatchSource,
+} from "@/lib/planner/batch-plan";
+import {
+  errorMessage,
+  resolveItemSource,
+  type BatchRunDeps,
+  type BatchRunProgress,
+} from "@/lib/planner/batch-plan-run";
+import { classifyPostRefusal, isCreditRefusal } from "@/lib/planner/batch-post";
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SHAPES
+// ═══════════════════════════════════════════════════════════════════════════
+
+export interface BatchPostRunItem {
+  /** Stable per-item key. Survives retries. */
+  readonly ref: string;
+  readonly source: BatchSource;
+  /** Display name — the filename, shown on the item's row. */
+  readonly filename: string;
+  /** Present when `source === "upload"`. */
+  readonly file?: File;
+  /** Present when `source === "drive"`. */
+  readonly driveFileId?: string;
+  /** This video's caption. Per item — captions are not shared across a batch. */
+  readonly description: string;
+  /** This video's own instant on the spread schedule. */
+  readonly scheduledAt: string;
+  /**
+   * Already resolved by an EARLIER attempt. A retry after "row 13 was refused"
+   * must not re-upload 13's 400 MB file — it is already a `Video` row.
+   */
+  readonly videoId?: string;
+}
+
+/**
+ * Everything the batch shares — one target set for every video in it.
+ *
+ * ⚠️ SHARED, AND THAT IS THE PRODUCT DECISION. Per-video accounts would be N
+ * platform screens, i.e. the one-at-a-time chore batching exists to remove. The
+ * creator picks accounts and per-platform settings ONCE and they apply to every
+ * item, which is also what makes the compliance gate answerable before the run
+ * rather than N times during it.
+ *
+ * The field names are `POST /api/posts`'s own — this object is spread into that
+ * route's body unchanged, so a schema change there is a type error here rather
+ * than a silent 400 at item 1 of 20.
+ */
+export interface BatchPostTargets {
+  readonly accountIds: readonly string[];
+  readonly campaignId?: string;
+  readonly hashtags?: string;
+  readonly premiumRail: boolean;
+  readonly tiktokSettings?: Record<string, unknown>;
+  readonly youtubeSettings?: Record<string, unknown>;
+  readonly instagramSettings?: Record<string, unknown>;
+}
+
+export interface BatchPostRunArgs {
+  readonly items: readonly BatchPostRunItem[];
+  readonly targets: BatchPostTargets;
+  readonly deps: BatchRunDeps;
+  readonly onProgress?: (p: BatchRunProgress) => void;
+  readonly onOutcome?: (outcome: BatchOutcome) => void;
+  readonly signal?: AbortSignal;
+}
+
+export interface BatchPostRunResult {
+  readonly outcomes: readonly BatchOutcome[];
+  /** The subset a "Retry the failures" press should re-run, `videoId` carried. */
+  readonly retryItems: readonly BatchPostRunItem[];
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE RUN
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Upload every item, then schedule the ones that made it — one real post each.
+ *
+ * Resolves with EVERY submitted item accounted for. There is no path on which
+ * an item is absent from `outcomes`; "the batch reported 17 outcomes for 20
+ * files" is the shape of a bug that looks like success.
+ */
+export async function runBatchPost(
+  args: BatchPostRunArgs,
+): Promise<BatchPostRunResult> {
+  const { items, targets, deps, onProgress, onOutcome, signal } = args;
+
+  const outcomes: BatchOutcome[] = [];
+  const emit = (o: BatchOutcome) => {
+    outcomes.push(o);
+    onOutcome?.(o);
+  };
+
+  /** ref → the item with its resolved videoId, for the retry set. */
+  const sourced = new Map<string, BatchPostRunItem>();
+
+  // ── Phase 1 — every file becomes a Video row, or fails alone ────────────
+  for (const item of items) {
+    if (signal?.aborted) {
+      emit({
+        ref: item.ref,
+        status: "failed",
+        phase: "source",
+        code: "CANCELLED",
+        message: "Stopped.",
+      });
+      continue;
+    }
+    onProgress?.({ ref: item.ref, phase: "sourcing", pct: 0 });
+    const result = await resolveItemSource(
+      item,
+      deps,
+      (pct) => onProgress?.({ ref: item.ref, phase: "sourcing", pct }),
+      signal,
+    );
+    if (result.ok) {
+      sourced.set(item.ref, { ...item, videoId: result.videoId });
+    } else {
+      emit({
+        ref: item.ref,
+        status: "failed",
+        phase: "source",
+        code: result.code,
+        message: result.message,
+      });
+    }
+  }
+
+  // ── Phase 2 — one real scheduled post per sourced item ──────────────────
+  //
+  // ⚠️ AN ITEM THAT FAILED PHASE 1 IS NEVER SENT. It has no video, and
+  // `POST /api/posts` requires one by schema — but more importantly, scheduling
+  // a blank in place of the video the creator chose is worse than reporting the
+  // failure.
+  //
+  // ⛳ THE CREDIT SHORT-CIRCUIT. A balance does not go UP mid-batch, so the
+  // first 402 tells us every remaining premium item would also be refused.
+  // Firing those requests anyway would burn the route's 30/min budget on
+  // guaranteed failures and bury the one sentence that says what to do. The
+  // creator is quoted the WHOLE batch's total before the button precisely so
+  // this branch is unreachable in the normal case; it exists for the balance
+  // that moved under them (another tab, an editor request) between the quote
+  // and the run.
+  let creditRefusal: string | null = null;
+
+  for (const item of sourced.values()) {
+    if (signal?.aborted) {
+      emit({
+        ref: item.ref,
+        status: "failed",
+        phase: "plan",
+        code: "CANCELLED",
+        message: "Stopped.",
+      });
+      continue;
+    }
+
+    if (creditRefusal !== null) {
+      emit({
+        ref: item.ref,
+        status: "failed",
+        phase: "plan",
+        code: "REFUSED",
+        message: creditRefusal,
+      });
+      continue;
+    }
+
+    onProgress?.({ ref: item.ref, phase: "planning" });
+
+    try {
+      const res = await deps.fetch("/api/posts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          videoId: item.videoId,
+          description: item.description,
+          scheduledAt: item.scheduledAt,
+          accountIds: targets.accountIds,
+          premiumRail: targets.premiumRail,
+          ...(targets.campaignId ? { campaignId: targets.campaignId } : {}),
+          ...(targets.hashtags ? { hashtags: targets.hashtags } : {}),
+          ...(targets.tiktokSettings
+            ? { tiktokSettings: targets.tiktokSettings }
+            : {}),
+          ...(targets.youtubeSettings
+            ? { youtubeSettings: targets.youtubeSettings }
+            : {}),
+          ...(targets.instagramSettings
+            ? { instagramSettings: targets.instagramSettings }
+            : {}),
+        }),
+        signal,
+      });
+
+      if (!res.ok) {
+        // The SERVER'S OWN sentence, always. It is the only text on the row
+        // that says which account is missing settings or how many credits
+        // short the creator is.
+        const message = await errorMessage(res, "Couldn't schedule this one.");
+        if (isCreditRefusal(res.status)) creditRefusal = message;
+        emit({
+          ref: item.ref,
+          status: "failed",
+          phase: "plan",
+          code: classifyPostRefusal(res.status),
+          message,
+        });
+        continue;
+      }
+
+      const body = (await res.json().catch(() => null)) as {
+        id?: string;
+      } | null;
+      if (!body?.id) {
+        // ⚠️ NOT RETRYABLE, AND THIS IS THE DANGEROUS ONE. A 2xx means the post
+        // WAS created and charged; retrying would schedule and charge a second
+        // copy of the same video. Report it and let the creator check the
+        // planner — the same reasoning that keeps a `planned` row out of
+        // `retryableRefs` in the batch-plan flow.
+        emit({
+          ref: item.ref,
+          status: "failed",
+          phase: "plan",
+          code: "REFUSED",
+          message:
+            "Scheduled, but the server didn't confirm it. Check your planner before re-adding this one.",
+        });
+        continue;
+      }
+
+      emit({ ref: item.ref, status: "planned", postId: body.id });
+    } catch (err) {
+      if (deps.isCancelled(err) || (err as { name?: string })?.name === "AbortError") {
+        emit({
+          ref: item.ref,
+          status: "failed",
+          phase: "plan",
+          code: "CANCELLED",
+          message: "Stopped.",
+        });
+        continue;
+      }
+      // A network throw means we do NOT know whether the post was created.
+      // `ROW_FAILED` is retryable, which is the right trade at this scale — the
+      // alternative is stranding a creator with no way to finish the batch —
+      // but it is the one place a double charge is reachable, so the retry is
+      // the creator's explicit press, never automatic.
+      emit({
+        ref: item.ref,
+        status: "failed",
+        phase: "plan",
+        code: "ROW_FAILED",
+        message: "Network error scheduling this one. Retry it.",
+      });
+    }
+  }
+
+  for (const item of items) onProgress?.({ ref: item.ref, phase: "done" });
+
+  // ── What a retry re-runs ───────────────────────────────────────────────
+  // Carries the resolved `videoId` forward, so an item whose POST failed is
+  // retried without re-uploading its file.
+  const byRefItem = new Map(items.map((i) => [i.ref, i]));
+  const retryItems = outcomes
+    .filter((o) => o.status === "failed" && RETRYABLE_FAILURE_CODES.has(o.code))
+    .map((o) => sourced.get(o.ref) ?? byRefItem.get(o.ref))
+    .filter((i): i is BatchPostRunItem => i !== undefined);
+
+  return { outcomes, retryItems };
+}
