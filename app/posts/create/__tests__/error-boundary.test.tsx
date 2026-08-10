@@ -42,6 +42,32 @@ afterEach(() => {
 });
 
 describe("PostsCreateError", () => {
+  it("does NOT tell a blocked creator there is nothing to do", () => {
+    // 2026-08-09: this card reached `.rac` mid-schedule ("it won't allow me to
+    // schedule/post it"). The old copy — "there's nothing you need to do" —
+    // was false: they were stuck, and the page had to be retried or reloaded.
+    render(<PostsCreateError error={new Error("boom")} reset={vi.fn()} />);
+
+    expect(screen.queryByText(/nothing you need to do/i)).not.toBeInTheDocument();
+    // The two things that ARE true and useful.
+    expect(
+      screen.getByText(/Your scheduled posts and campaigns are safe/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/please try again/i)).toBeInTheDocument();
+  });
+
+  it("keeps the chunk-load copy actionable and unchanged", () => {
+    // The stale-deploy branch was already honest — it must not drift with the
+    // generic copy above.
+    const error = Object.assign(new Error("Loading chunk 3 failed"), {
+      name: "ChunkLoadError",
+    });
+    render(<PostsCreateError error={error} reset={vi.fn()} />);
+    expect(
+      screen.getByText(/Reload to get the latest version/i),
+    ).toBeInTheDocument();
+  });
+
   it("renders a recoverable message, never the raw error text", () => {
     const error = Object.assign(new Error("scheduledAt.toISOString is not a function"), {
       digest: "post-err-1",

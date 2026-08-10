@@ -7,6 +7,7 @@ import React, {
   useMemo,
   useState,
 } from "react";
+import { errorValueToMessage } from "@/lib/api/error-message";
 
 export type ToastType = "success" | "error" | "warning" | "info";
 
@@ -42,11 +43,47 @@ const ToastListContext = createContext<readonly ToastItem[] | null>(null);
 
 let nextId = 0;
 
+/**
+ * Last line of defence: guarantee `ToastItem.message` is a STRING.
+ *
+ * `ToastActions` types every message as `string`, and TypeScript therefore
+ * checks nothing at the call sites that matter — the ones that forward a
+ * value parsed off the wire:
+ *
+ *     const err = await safeJson<{ error?: string }>(res);
+ *     toast.error(err?.error ?? "Couldn't schedule the post.");
+ *
+ * `safeJson<T>` is an unchecked cast, and ~40 routes in this repo answer a
+ * validation failure with a ZOD FLATTEN — `{ error: { field: ["…"] } }`, an
+ * OBJECT. When one of those reached `components/ui/Toast.tsx`, which renders
+ * `{toast.message}` as a React child, React threw *"Objects are not valid as a
+ * React child"* DURING RENDER. `ToastWrapper` is mounted by `AppLayout` inside
+ * the ROOT layout — a sibling of the routed `children`, so OUTSIDE every
+ * `error.tsx` segment boundary — so that throw escaped to `global-error.tsx`
+ * and replaced the entire application with "Something went wrong". A rejected
+ * form field white-screened the app (report: `.rac`, 2026-08-09, /posts/create
+ * "it won't allow me to schedule/post it").
+ *
+ * Fixing only the call site would fix ONE of them. This is the choke point
+ * every toast in the app passes through, so it is where the class of bug dies:
+ * a non-string is rendered as the best sentence we can make of it (a Zod
+ * flatten becomes its messages) and, failing that, a generic apology — never a
+ * crash, and never the literal "[object Object]".
+ *
+ * Call sites should still use `apiErrorMessage()` — this produces a SAFE
+ * message, that one produces a GOOD one.
+ */
+function coerceToastMessage(message: unknown): string {
+  if (typeof message === "string") return message;
+  return errorValueToMessage(message) ?? "Something went wrong.";
+}
+
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<readonly ToastItem[]>([]);
 
-  const addToast = useCallback((type: ToastType, message: string) => {
+  const addToast = useCallback((type: ToastType, rawMessage: string) => {
     const id = `toast-${Date.now()}-${nextId++}`;
+    const message = coerceToastMessage(rawMessage);
     const toast: ToastItem = { id, type, message, createdAt: Date.now() };
     setToasts((prev) => [...prev, toast]);
 
