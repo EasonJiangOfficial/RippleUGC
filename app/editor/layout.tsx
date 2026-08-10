@@ -30,6 +30,7 @@ import {
   ListChecks,
   Store,
   UserCog,
+  Wallet,
 } from "lucide-react";
 import {
   AccessCheckFailedCard,
@@ -57,6 +58,10 @@ const EDITOR_NAV = [
   { name: "Marketplace", href: "/editor/marketplace", icon: Store },
   { name: "Queue", href: "/editor/queue", icon: ListChecks },
   { name: "Overall", href: "/editor/overall", icon: LayoutGrid },
+  // Owner 2026-08-09 ("have them input their paypal email though"): the
+  // editor's own balance + payout destination + withdrawal ask. A SEPARATE
+  // entry from the job board on purpose — see app/editor/earnings/page.tsx.
+  { name: "Earnings", href: "/editor/earnings", icon: Wallet },
 ] as const;
 
 export default function EditorLayout({ children }: { children: React.ReactNode }) {

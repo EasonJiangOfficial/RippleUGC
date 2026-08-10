@@ -1,0 +1,131 @@
+/**
+ * ADMIN-ONLY: the editor-withdrawal queue — WHERE THE OWNER ACTS.
+ *
+ * Owner, 2026-08-09: *"dont make it automatically then just have it send a
+ * notification to my email"*. The email links HERE (`/admin?tab=editors`), and
+ * this route is what makes that link honest.
+ *
+ *   GET  — every request, OPEN ones first (oldest first).
+ *   POST — mark one SETTLED ("I PayPal'd this") or CANCELLED.
+ *
+ * ═══ ⛔ "MARK PAID" DOES NOT PAY ═══════════════════════════════════════════
+ * It records that a HUMAN sent the money out of band. No provider is contacted,
+ * no payout rail is imported, `sendEditorPayout` gains no caller, and
+ * `EDITOR_PAYOUT_ENABLED` is neither read nor changed. The button is a note, not
+ * a transfer — the copy on the admin surface says so, because an admin who
+ * believes it sends money will not open PayPal.
+ *
+ * ═══ ⛔ AND IT DOES NOT FLIP THE EARNINGS TO `PAID` ════════════════════════
+ * `EditorEarning.status = 'PAID'` means "a provider accepted a send and the row
+ * carries its reference" — `EditorEarning_paid_requires_provenance` requires a
+ * non-null `payoutProviderId`, and that column is UNIQUE, so ONE hand-made
+ * PayPal reference cannot stamp the N earnings a withdrawal covers. What stops
+ * the money being requested twice is the SETTLED request staying subtracted
+ * from the derived balance forever. See lib/editor/withdrawal.ts's header.
+ *
+ * ═══ MASKED ADDRESSES ONLY ═════════════════════════════════════════════════
+ * The admin table shows `ed****@example.com`. The full address went to the
+ * owner's email, which is the surface he actually pays from; putting it in a
+ * dashboard as well would widen the disclosure for no added ability.
+ */
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { requireAdmin } from "@/lib/admin-auth";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import {
+  cancelEditorWithdrawalRequest,
+  listEditorWithdrawalRequests,
+  settleEditorWithdrawalRequest,
+  type AdminEditorWithdrawalRow,
+} from "@/lib/editor/withdrawal";
+
+export interface AdminEditorWithdrawalDto {
+  id: string;
+  editorUserId: string;
+  amountCents: number;
+  amountCredits: string;
+  status: string;
+  /** MASKED. Never the real address — that only ever went to the owner's email. */
+  paypalEmailMasked: string;
+  requestedAt: string;
+  settledAt: string | null;
+  cancelledAt: string | null;
+  editor: { name: string | null; email: string };
+}
+
+function toDto(row: AdminEditorWithdrawalRow): AdminEditorWithdrawalDto {
+  return {
+    id: row.id,
+    editorUserId: row.editorUserId,
+    amountCents: row.amountCents,
+    amountCredits: row.amountCredits,
+    status: row.status,
+    paypalEmailMasked: row.paypalEmailMasked,
+    requestedAt: row.requestedAt.toISOString(),
+    settledAt: row.settledAt?.toISOString() ?? null,
+    cancelledAt: row.cancelledAt?.toISOString() ?? null,
+    editor: row.editor,
+  };
+}
+
+async function getHandler() {
+  const { error } = await requireAdmin();
+  if (error) return error;
+
+  const rows = await listEditorWithdrawalRequests();
+  return NextResponse.json({ requests: rows.map(toDto) });
+}
+
+const decisionSchema = z.object({
+  requestId: z.string().min(1).max(255),
+  action: z.enum(["SETTLE", "CANCEL"]),
+  /**
+   * The owner's own note — a PayPal transaction id, a date, a sentence. Free
+   * text BY DESIGN: it is a human's record of a human's action, and pretending
+   * it is a structured provider reference would make it look like provenance
+   * the row does not have.
+   */
+  note: z.string().trim().max(500).optional(),
+});
+
+async function postHandler(req: Request) {
+  const { userId, error } = await requireAdmin();
+  if (error) return error;
+
+  const parsed = decisionSchema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "requestId and action (SETTLE|CANCEL) are required" },
+      { status: 400 },
+    );
+  }
+
+  const { requestId, action, note } = parsed.data;
+  const result =
+    action === "SETTLE"
+      ? await settleEditorWithdrawalRequest(requestId, userId!, note ?? null)
+      : await cancelEditorWithdrawalRequest(requestId, note ?? null);
+
+  if (!result.ok) {
+    return NextResponse.json(
+      { error: result.error, refusal: result.refusal },
+      { status: result.refusal === "NOT_FOUND" ? 404 : 409 },
+    );
+  }
+
+  return NextResponse.json({
+    request: {
+      id: result.request.id,
+      amountCents: result.request.amountCents,
+      amountCredits: result.request.amountCredits,
+      status: result.request.status,
+      paypalEmailMasked: result.request.paypalEmailMasked,
+      requestedAt: result.request.requestedAt.toISOString(),
+      settledAt: result.request.settledAt?.toISOString() ?? null,
+      cancelledAt: result.request.cancelledAt?.toISOString() ?? null,
+    },
+  });
+}
+
+export const GET = withJsonErrorBoundary("admin/editor-withdrawals GET", getHandler);
+export const POST = withJsonErrorBoundary("admin/editor-withdrawals POST", postHandler);

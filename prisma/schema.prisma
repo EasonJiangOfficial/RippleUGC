@@ -836,6 +836,19 @@ model User {
   editRequestsAsBrand   EditRequest[]   @relation("EditRequestBrand")
   // Per-job editor earnings — RECORDED ONLY, money OFF (Q13). NEVER escrow.
   editorEarnings        EditorEarning[] @relation("EditorEarningEditor")
+  // Owner 2026-08-09 ("have them input their paypal email though"): the
+  // editor's OWN payout destination, and the withdrawal ASKS they raise
+  // against it. Neither moves money — the owner is emailed and pays by hand.
+  // `editorWithdrawalRequestsSettled` are rows this ADMIN marked settled.
+  editorPayoutAccount   EditorPayoutAccount? @relation("EditorPayoutAccount")
+  editorWithdrawalRequests        EditorWithdrawalRequest[] @relation("EditorWithdrawalRequests")
+  editorWithdrawalRequestsSettled EditorWithdrawalRequest[] @relation("EditorWithdrawalRequestsSettled")
+  // Owner 2026-08-09 ("can I just send them a form through ripple and they
+  // have to fill it out and reupload it"): the editor's signed W-8BEN / W-9.
+  // NO back-relation for EditorTaxFormAccess.viewedByUserId — that column is
+  // deliberately FK-free so deleting an admin cannot erase who read a tax
+  // document. See the EditorTaxFormAccess docblock.
+  editorTaxForms        EditorTaxForm[] @relation("EditorTaxForms")
 
   // TOMBSTONE (2026-08-08): `warmupEntitlement` (WarmupEntitlement?) — the paid
   // VA-warmup add-on, one row per org, webhook-written. Dropped with the in-app
@@ -7249,6 +7262,323 @@ model EditorEarning {
 
   @@index([editorUserId, status])
   @@index([status, recordedAt])
+}
+
+/// EDITOR PAYOUT DESTINATION — where an editor asks to be paid.
+///
+/// Owner, 2026-08-09, verbatim: *"dont make it automatically then just have it
+/// send a notification to my email, have them input their paypal email though"*.
+/// That sentence is the whole model: ONE field, a PayPal email, supplied by the
+/// editor, and NOTHING here moves money.
+///
+/// ═══ ⛔ THIS IS NOT `CreatorPayoutInfo`, AND THE SEPARATION IS THE POINT ════
+/// `CreatorPayoutInfo` is keyed `(creatorId, brandId)` — it models a BRAND
+/// paying a CREATOR and is read by the escrow / pay-cycle disbursement path.
+/// Paying an EDITOR is an ordinary contractor payment out of RIPPLE'S OWN
+/// revenue (spec Q13, "An important legal distinction"), and reusing that table
+/// with a synthetic brandId would put contractor payment details inside the
+/// brand-funded payout domain — the exact audit-mixing `lib/editor/payout.ts`
+/// refuses. Hence a separate table with no brand dimension at all.
+///
+/// ═══ ⛔ IT IS ALSO NOT ON `EditorProfile` ══════════════════════════════════
+/// `EditorProfile` declares itself MONEY-FREE ("scope + provenance only. Editor
+/// pay lives in EditorEarning"). A money destination on that row would silently
+/// retire that invariant, and the profile is read by the pool fan-out
+/// (`editorsInScopeForRequest`) — a hot path that must never carry PII it does
+/// not need.
+///
+/// ═══ PII + A MONEY DESTINATION. TREATED AS BOTH. ═══════════════════════════
+/// The address is stored ENCRYPTED (AES-256-GCM via `lib/encrypt.ts`, the same
+/// one-crypto-path rule `CreatorPayoutInfo.details` follows and the `.semgrep`
+/// `token-crypto-bypass` rule enforces). `paypalEmailMasked` is the ONLY form
+/// any browser-facing response may carry — see
+/// `EDITOR_PAYOUT_FORBIDDEN_RESPONSE_FIELDS` in
+/// `lib/editor/payout-destination.ts`, which the route sentinels iterate.
+///
+/// ⚠️ NOTHING READS THIS TO PAY ANYBODY. `lib/editor/payout.ts` still takes its
+/// destination as an ARGUMENT and still has exactly one (admin) caller; this
+/// table feeds the OWNER'S NOTIFICATION EMAIL so he can pay by hand. Wiring it
+/// into an automatic payer is a separate, owner-authorised change.
+model EditorPayoutAccount {
+  id String @id @default(cuid())
+  /// One destination per editor USER. The editor owns it; no org dimension.
+  userId String @unique
+
+  /// AES-256-GCM ciphertext of the editor's PayPal email (`lib/encrypt.ts`).
+  /// NEVER selected into a browser-facing response — mask instead.
+  paypalEmailEncrypted String @db.Text
+  /// Display-only mask, e.g. `ed****@example.com`. Written in the SAME statement
+  /// as the ciphertext by the single writer (`lib/editor/payout-account.ts`) so
+  /// the two can never describe different addresses.
+  paypalEmailMasked String
+
+  /// Monotonic — bumped on every change, so "did the destination move between
+  /// the request and the payment?" is answerable without decrypting anything.
+  version Int @default(1)
+
+  /// THE ONE TAX QUESTION (owner 2026-08-09: *"can I just send them a form
+  /// through ripple and they have to fill it out and reupload it into ripple
+  /// and we're good"* — his editors are in the PHILIPPINES).
+  ///
+  /// The editor's own answer to "are you a US person?". A NON-US contractor
+  /// certifies on a W-8BEN (or W-8BEN-E as an entity), which the PAYER keeps on
+  /// file and never sends to the IRS; a US person files a W-9 instead. Which
+  /// blank form Ripple serves follows from this and nothing else
+  /// (`lib/editor/tax-form-catalog.ts`).
+  ///
+  /// ⚠️ NULLABLE, AND `null` IS A REAL THIRD STATE: not asked yet. A defaulted
+  /// `false` would mean the payer's file says "we assumed they were foreign",
+  /// which is precisely the assumption the form exists to replace with a signed
+  /// declaration. A withdrawal is refused while this is null.
+  ///
+  /// ⚠️ NOT SENSITIVE, unlike everything else on this row — a yes/no
+  /// self-declaration. It is returned to the editor and shown to an admin
+  /// whole. The SIGNED CERTIFICATE is the sensitive artefact and lives in
+  /// `EditorTaxForm`.
+  ///
+  /// ⛔ RIPPLE TAKES NO TAX POSITION FROM IT. No YTD accumulator, no 1099, no
+  /// withholding decision — see `EditorTaxForm` and the unit report.
+  usPerson Boolean?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation("EditorPayoutAccount", fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// EDITOR WITHDRAWAL REQUEST — an ASK, never a payment.
+///
+/// Owner, 2026-08-09: *"dont make it automatically then just have it send a
+/// notification to my email"*, and earlier the same day: *"minimum threshold is
+/// 10 credits"* (= 1000 cents, since 1 credit = $1.00 = 100 cents,
+/// `lib/credits/cash-value.ts`).
+///
+/// ═══ WHAT THIS ROW IS ══════════════════════════════════════════════════════
+/// The editor says "please pay me $X to this PayPal address". The owner is
+/// emailed. The owner pays OUT OF BAND (PayPal, by hand) and marks the row
+/// SETTLED. There is NO provider call anywhere in this lifecycle and no code
+/// path from this table to `lib/editor/payout.ts`.
+///
+/// ═══ THE STATUS VOCABULARY IS DELIBERATELY *NOT* `PAID` ════════════════════
+/// `EditorEarning.status` has its own DB-CHECK-bounded RECORDED|PAID|FAILED
+/// vocabulary, and `PAID` there means "a provider accepted a send and the row
+/// carries the provider's reference" (enforced by
+/// `EditorEarning_paid_requires_provenance`). A hand-made PayPal payment is a
+/// different claim with different evidence, so this table says SETTLED. Using
+/// the same word would invite a future reader to join the two and conclude the
+/// earnings had provider provenance they do not have.
+///
+/// ═══ ONE OPEN REQUEST PER EDITOR — ENFORCED BY THE DATABASE ════════════════
+/// A PARTIAL UNIQUE INDEX on `editorUserId WHERE status = 'REQUESTED'`
+/// (`EditorWithdrawalRequest_one_open_per_editor_idx`, added by the migration —
+/// Prisma cannot express a partial unique index, so it is raw SQL exactly as
+/// `ReferralWithdrawal_one_in_flight_per_user_idx` already is). A handler check
+/// would not do: two clicks land in two request threads, both read "no open
+/// request", both insert, and the owner is emailed twice for the same money —
+/// the double-pay simply moves out of code and into a human, where nothing
+/// catches it.
+///
+/// ═══ THE AMOUNT IS COMMITTED, NOT THE ROWS ═════════════════════════════════
+/// This table deliberately does NOT claim `EditorEarning` rows. The withdrawable
+/// balance is DERIVED: Σ(RECORDED earnings) − Σ(REQUESTED|SETTLED request
+/// amounts). Keeping the commitment as an AMOUNT means this lane writes nothing
+/// to `EditorEarning` at all, so `lib/editor/__tests__/payout-write-ownership.
+/// test.ts` (only the accrual path and the payout rail may write that table)
+/// stays true, unmodified.
+model EditorWithdrawalRequest {
+  id           String @id @default(cuid())
+  editorUserId String
+
+  /// Whole cents. Integer — never a float for money. Equals the editor's whole
+  /// available balance at request time (there is no partial-withdrawal UI).
+  amountCents Int
+  currency    String @default("USD")
+
+  /// "REQUESTED" | "SETTLED" | "CANCELLED". Bounded by a DB CHECK
+  /// (`EditorWithdrawalRequest_status_allowed`) so an unreviewed fourth value
+  /// cannot be written even by raw SQL.
+  status String @default("REQUESTED")
+
+  /// SNAPSHOT of the destination as it stood when the request was made, so
+  /// "which address did the owner actually see?" survives the editor later
+  /// changing it. Ciphertext + mask, same rules as `EditorPayoutAccount`.
+  paypalEmailEncrypted String @db.Text
+  paypalEmailMasked    String
+  /// `EditorPayoutAccount.version` at request time.
+  destinationVersion   Int
+
+  /// ⚠️ THE TAX CERTIFICATE THAT WAS ON FILE WHEN THIS PAYMENT WAS AUTHORISED.
+  ///
+  /// NOT NULL, and that is the whole protective value of the feature expressed
+  /// as a constraint: a W-8BEN documents that a payment was correctly treated
+  /// AT THE TIME IT WAS MADE, so a withdrawal request that could exist without
+  /// one would document nothing. `lib/editor/withdrawal.ts` refuses in the same
+  /// shape as the 10-credit floor, and this FK is the database saying the same
+  /// thing — a handler bug, a script, or a future second writer cannot raise a
+  /// request for an editor with no form on file.
+  ///
+  /// A SNAPSHOT, exactly like `paypalEmailEncrypted` above: it names the
+  /// SPECIFIC form row, so re-uploading a form later (which SUPERSEDES the old
+  /// one rather than deleting it) cannot rewrite which certificate this payment
+  /// was made under. `onDelete: Restrict` because deleting that row would erase
+  /// the evidence for a payment that already happened.
+  ///
+  /// ⚠️ THE FK PROVES A FORM ROW EXISTS; the "it is FILED, not PENDING" half is
+  /// a cross-table predicate no CHECK can express, and is enforced by
+  /// `requestEditorWithdrawal` (the one writer) plus the partial unique index
+  /// that allows at most one FILED row per editor. Stated here rather than
+  /// implied, so nobody reads the FK as a stronger guarantee than it is.
+  taxFormId String
+
+  requestedAt DateTime @default(now())
+
+  /// Set when the OWNER says he paid this by hand. Free text (a PayPal
+  /// transaction id, a date, "sent from the ops account") — it is a human's
+  /// note, NOT provider-verified provenance, and it is never copied onto an
+  /// EditorEarning row.
+  settledAt        DateTime?
+  settledByUserId  String?
+  settlementNote   String?
+
+  cancelledAt  DateTime?
+  cancelReason String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  editor   User  @relation("EditorWithdrawalRequests", fields: [editorUserId], references: [id], onDelete: Cascade)
+  settledBy User? @relation("EditorWithdrawalRequestsSettled", fields: [settledByUserId], references: [id], onDelete: SetNull)
+  taxForm   EditorTaxForm @relation("EditorWithdrawalTaxForm", fields: [taxFormId], references: [id], onDelete: Restrict)
+
+  @@index([editorUserId, status])
+  @@index([status, requestedAt])
+  @@index([taxFormId])
+}
+
+/// EDITOR TAX CERTIFICATE — THE MOST SENSITIVE ARTEFACT IN THIS PRODUCT.
+///
+/// Owner, 2026-08-09, verbatim: *"can I just send them a form through ripple and
+/// they have to fill it out and reupload it into ripple and we're good"*. His
+/// editors are in the PHILIPPINES, so the usual answer is a W-8BEN.
+///
+/// ═══ WHAT ONE ROW IS ═══════════════════════════════════════════════════════
+/// One SIGNED certificate an editor sent back: a W-8BEN, a W-8BEN-E, or a W-9.
+/// Ripple hosts no blank form — the "download" action opens the IRS's own PDF
+/// (`lib/editor/tax-form-catalog.ts`), because a fabricated tax form would be
+/// the worst possible outcome of this feature.
+///
+/// ═══ ⚠️ WHAT IT CONTAINS, STATED SO NOBODY TREATS IT AS A FILE UPLOAD ══════
+/// A signed W-8BEN carries FULL LEGAL NAME, RESIDENTIAL ADDRESS, DATE OF BIRTH
+/// and often a FOREIGN TAX ID. It is strictly more sensitive than the PayPal
+/// address on `EditorPayoutAccount`, which is itself encrypted at rest. Hence:
+///   · `formStoragePath` is NEVER selected into a browser-facing response — not
+///     an admin's, not the editor's own. It is in
+///     `EDITOR_PAYOUT_FORBIDDEN_RESPONSE_FIELDS` and in `.semgrep`'s
+///     credential-field-select, so a projection that adds it is caught twice.
+///   · a LIST response carries PRESENCE ONLY (`listEditorTaxFormSummaries`).
+///   · retrieval is one-at-a-time, ADMIN-ONLY, through a SHORT-LIVED signed GET
+///     minted server-side, and every retrieval writes an `EditorTaxFormAccess`
+///     row naming who did it.
+///
+/// ⚠️ THE BUCKET IS STILL PUBLIC-READ (`lib/storage-url.ts`: an unconditional
+/// `Principal: "*"` grant, verified 2026-07-25, lockdown PLANNED NOT DONE). So
+/// the key is the only thing standing between an anonymous fetch and this
+/// document, and the key is therefore two cuid2 tokens with no user id, no
+/// email, no timestamp and no client filename in it. THAT IS OBSCURITY, NOT
+/// AUTHORISATION. The real fix is the bucket lockdown and it is an OWNER
+/// action, recorded in the unit report — do not read this row as if it had
+/// already happened.
+///
+/// ═══ ⛔ ROWS ARE NEVER DELETED, AND NEITHER ARE THEIR OBJECTS ══════════════
+/// Re-uploading SUPERSEDES the previous certificate. Deleting it would destroy
+/// the evidence for payments already authorised against it — every
+/// `EditorWithdrawalRequest` points at the exact form that was on file when it
+/// was raised, which is what "the payment was correctly treated at the time it
+/// was made" actually means in an audit.
+///
+/// ⛔ NO 1099 REPORTING AND NO YTD ACCUMULATOR EXISTS. That only bites on the
+/// US-person branch and needs a definition of "paid" this product does not have
+/// (the owner PayPals by hand; `EditorEarning` stays RECORDED). It is FLAGGED
+/// for the owner's accountant, not half-built.
+model EditorTaxForm {
+  id     String @id @default(cuid())
+  userId String
+
+  /// "W8BEN" | "W8BENE" | "W9". Bounded by a DB CHECK
+  /// (`EditorTaxForm_formType_allowed`) so an unreviewed fourth value cannot be
+  /// written even by raw SQL.
+  formType String
+
+  /// "PENDING" | "FILED" | "SUPERSEDED", bounded by
+  /// `EditorTaxForm_status_allowed`.
+  ///   PENDING    a presigned upload was minted; the bytes are not confirmed.
+  ///   FILED      the signed copy is on file. THIS is what unblocks a payout.
+  ///   SUPERSEDED replaced by a newer FILED form, or an abandoned PENDING slot.
+  /// At most ONE FILED row per editor, enforced by the partial unique index
+  /// `EditorTaxForm_one_filed_per_editor_idx` — Prisma cannot express a partial
+  /// unique index, so it is raw SQL exactly as
+  /// `EditorWithdrawalRequest_one_open_per_editor_idx` already is.
+  status String @default("PENDING")
+
+  /// ⛔ THE S3 KEY. THE SECRET. Never selected by any read except
+  /// `revealEditorTaxFormForAdmin`. Minted server-side from two cuid2 tokens;
+  /// the editor's own filename is DISCARDED (it would name the person in the
+  /// key itself) and the final segment is a fixed `form.<ext>`.
+  formStoragePath String
+
+  /// The object's REAL type and size, re-read from storage with `headObject` at
+  /// confirm time. Before confirmation these hold the CLIENT'S CLAIM, which
+  /// secures nothing on its own and is overwritten.
+  contentType String
+  sizeBytes   Int
+
+  /// Set exactly when the row becomes FILED
+  /// (`EditorTaxForm_filed_requires_upload`).
+  uploadedAt DateTime?
+  /// Set exactly when the row becomes SUPERSEDED.
+  supersededAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user       User                      @relation("EditorTaxForms", fields: [userId], references: [id], onDelete: Cascade)
+  accesses   EditorTaxFormAccess[]     @relation("EditorTaxFormAccesses")
+  withdrawalRequests EditorWithdrawalRequest[] @relation("EditorWithdrawalTaxForm")
+
+  @@index([userId, status])
+}
+
+/// WHO LOOKED AT WHOSE TAX DOCUMENT. Append-only.
+///
+/// One row per admin retrieval of an `EditorTaxForm`. This is the counterweight
+/// to the retrieval existing at all: a document this sensitive should be
+/// readable by the person who has to keep it on file, and every read of it
+/// should be visible afterwards.
+///
+/// ⚠️ `viewedByUserId` HAS NO FOREIGN KEY AND `viewedByEmail` IS A SNAPSHOT.
+/// An access log whose subject can be erased by deleting a user row is not an
+/// access log. `onDelete: SetNull` — which `EditorWithdrawalRequest.settledBy`
+/// uses, correctly, because there the record is about the MONEY — would turn
+/// "the owner opened Juan's W-8BEN" into "somebody did".
+///
+/// The row deliberately carries NO copy of the document, no key, and no
+/// extract from it. It records that an access happened, not what was seen.
+model EditorTaxFormAccess {
+  id        String @id @default(cuid())
+  taxFormId String
+  /// Denormalised so "who read MY forms?" is one indexed query, and so the log
+  /// line stays meaningful if the form row is ever archived away.
+  editorUserId String
+
+  viewedByUserId String
+  /// Snapshotted at write time — see the note above about deletability.
+  viewedByEmail String
+  viewedAt      DateTime @default(now())
+
+  taxForm EditorTaxForm @relation("EditorTaxFormAccesses", fields: [taxFormId], references: [id], onDelete: Cascade)
+
+  @@index([editorUserId, viewedAt])
+  @@index([taxFormId, viewedAt])
 }
 
 /// Durable revision-iteration ledger (owner directive 2026-07-10: "iterations

@@ -1,0 +1,690 @@
+/**
+ * lib/editor/__tests__/withdrawal.test.ts
+ *
+ * THE WITHDRAWAL *ASK* — the whole lifecycle, and every refusal.
+ *
+ * Owner, 2026-08-09, verbatim: "dont make it automatically then just have it
+ * send a notification to my email, have them input their paypal email though".
+ * Earlier the same day: "minimum threshold is 10 credits" — 1 credit = $1.00 =
+ * 100 cents (lib/credits/cash-value.ts), so the floor is 1000 cents.
+ *
+ * ⚠️ NO PROVIDER IS EVER CONTACTED IN THIS FILE, AND THERE IS NOTHING TO MOCK
+ * AWAY: `lib/editor/withdrawal.ts` imports no payout rail. That is asserted
+ * structurally in `./withdrawal-moves-no-money.test.ts`, which is the guard
+ * that would go red if someone wired this lane into `sendEditorPayout`.
+ *
+ * The three properties that matter most, in order:
+ *   1. the FLOOR is enforced and the refusal NAMES THE SHORTFALL;
+ *   2. ONE OPEN REQUEST AT A TIME survives a concurrent double-click, because
+ *      the DATABASE refuses the second insert — not because a handler checked;
+ *   3. the same money can never be asked for twice: a committed amount is
+ *      subtracted from the balance until (and unless) the request is cancelled.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const db = vi.hoisted(() => ({
+  editorEarning: { aggregate: vi.fn() },
+  editorWithdrawalRequest: {
+    aggregate: vi.fn(),
+    findFirst: vi.fn(),
+    findUnique: vi.fn(),
+    findMany: vi.fn(),
+    create: vi.fn(),
+    updateMany: vi.fn(),
+  },
+  editorPayoutAccount: { findUnique: vi.fn() },
+  // The TAX GATE (owner 2026-08-09). `getEditorTaxFormStatus` and
+  // `getFiledEditorTaxFormId` both read this table.
+  editorTaxForm: { findFirst: vi.fn() },
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: db }));
+
+import {
+  EDITOR_WITHDRAWAL_MINIMUM_CENTS,
+  EDITOR_WITHDRAWAL_COMMITTED_STATUSES,
+  cancelEditorWithdrawalRequest,
+  getEditorWithdrawalSummary,
+  listEditorWithdrawalRequests,
+  requestEditorWithdrawal,
+  settleEditorWithdrawalRequest,
+} from "../withdrawal";
+
+const DESTINATION = {
+  paypalEmailEncrypted: "gcm:cipher",
+  paypalEmailMasked: "ed****@example.com",
+  version: 1,
+};
+
+/** A stored EditorPayoutAccount, as `getEditorPayoutAccountView` selects it. */
+const ACCOUNT_VIEW_ROW = {
+  paypalEmailMasked: "ed****@example.com",
+  version: 1,
+  updatedAt: new Date("2026-08-09T10:00:00Z"),
+  // The ONE tax question, answered: an editor in the Philippines.
+  usPerson: false,
+};
+
+/** A FILED W-8BEN, as `getEditorTaxFormStatus` selects it. */
+const FILED_TAX_FORM = {
+  id: "tf_1",
+  formType: "W8BEN",
+  status: "FILED",
+  contentType: "application/pdf",
+  sizeBytes: 51200,
+  uploadedAt: new Date("2026-08-09T09:00:00Z"),
+  supersededAt: null,
+  createdAt: new Date("2026-08-09T08:00:00Z"),
+};
+
+function seed({
+  recordedCents = 0,
+  committedCents = 0,
+  openRequest = null as null | Record<string, unknown>,
+  hasDestination = true,
+  // ⚠️ THE TAX GATE DEFAULTS TO SATISFIED. It is a NEW blocker (owner
+  // 2026-08-09) sitting in front of every pre-existing assertion in this file;
+  // defaulting it to "missing" would silently convert all of them into tests of
+  // the blocked state. The gate has its own describe block below.
+  usPerson = false as boolean | null,
+  hasTaxForm = true,
+}) {
+  db.editorEarning.aggregate.mockResolvedValue({
+    _sum: { amountCents: recordedCents },
+  });
+  db.editorWithdrawalRequest.aggregate.mockResolvedValue({
+    _sum: { amountCents: committedCents },
+  });
+  db.editorWithdrawalRequest.findFirst.mockResolvedValue(openRequest);
+  db.editorPayoutAccount.findUnique.mockImplementation(
+    async ({ select }: { select: Record<string, boolean> }) => {
+      if (!hasDestination) return null;
+      // `getEditorPayoutAccountView` and `requestEditorWithdrawal` select
+      // different shapes off the same row; serve whichever was asked for.
+      return select.paypalEmailEncrypted
+        ? DESTINATION
+        : { ...ACCOUNT_VIEW_ROW, usPerson };
+    },
+  );
+  db.editorTaxForm.findFirst.mockImplementation(async () =>
+    hasTaxForm ? FILED_TAX_FORM : null,
+  );
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  seed({});
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("the derived balance", () => {
+  it("is RECORDED earnings minus what is already asked for or paid", async () => {
+    seed({ recordedCents: 3500, committedCents: 1050 });
+    const summary = await getEditorWithdrawalSummary("ed_1");
+    expect(summary.recordedCents).toBe(3500);
+    expect(summary.committedCents).toBe(1050);
+    expect(summary.availableCents).toBe(2450);
+    expect(summary.availableCredits).toBe("24.50");
+  });
+
+  it("counts BOTH open and settled requests as committed — settled money is gone", async () => {
+    // A SETTLED request stays subtracted FOREVER. If it were released, the
+    // editor could ask for money the owner has already PayPal'd them.
+    expect([...EDITOR_WITHDRAWAL_COMMITTED_STATUSES]).toEqual([
+      "REQUESTED",
+      "SETTLED",
+    ]);
+    await getEditorWithdrawalSummary("ed_1");
+    expect(db.editorWithdrawalRequest.aggregate).toHaveBeenCalledWith({
+      where: {
+        editorUserId: "ed_1",
+        status: { in: ["REQUESTED", "SETTLED"] },
+      },
+      _sum: { amountCents: true },
+    });
+  });
+
+  it("EXCLUDES a cancelled request — cancelling releases the money", async () => {
+    await getEditorWithdrawalSummary("ed_1");
+    const statuses = db.editorWithdrawalRequest.aggregate.mock.calls[0][0].where
+      .status.in as string[];
+    // Non-vacuity: the filter must actually exist and name something.
+    expect(statuses.length).toBeGreaterThan(0);
+    expect(statuses).not.toContain("CANCELLED");
+  });
+
+  it("only counts RECORDED earnings — a PAID or FAILED row is not withdrawable", async () => {
+    await getEditorWithdrawalSummary("ed_1");
+    expect(db.editorEarning.aggregate).toHaveBeenCalledWith({
+      where: { editorUserId: "ed_1", status: "RECORDED" },
+      _sum: { amountCents: true },
+    });
+  });
+
+  it("is scoped to the editor's OWN rows and nobody else's", async () => {
+    await getEditorWithdrawalSummary("ed_1");
+    expect(db.editorEarning.aggregate.mock.calls[0][0].where.editorUserId).toBe("ed_1");
+    expect(
+      db.editorWithdrawalRequest.aggregate.mock.calls[0][0].where.editorUserId,
+    ).toBe("ed_1");
+    expect(
+      db.editorWithdrawalRequest.findFirst.mock.calls[0][0].where.editorUserId,
+    ).toBe("ed_1");
+  });
+
+  it("FLOORS at zero rather than reporting a negative balance", async () => {
+    // Reachable when an earning leaves the RECORDED pool underneath a SETTLED
+    // request (the separate, flag-gated admin payout path). A negative number
+    // must read as "nothing available", never as a credit.
+    seed({ recordedCents: 350, committedCents: 1050 });
+    const summary = await getEditorWithdrawalSummary("ed_1");
+    expect(summary.availableCents).toBe(0);
+    expect(summary.canRequest).toBe(false);
+  });
+
+  it("never selects the ciphertext into the summary", async () => {
+    seed({ recordedCents: 5000 });
+    const summary = await getEditorWithdrawalSummary("ed_1");
+    expect(JSON.stringify(summary)).not.toContain("gcm:cipher");
+    expect(summary.paypalEmailMasked).toBe("ed****@example.com");
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("THE OWNER'S FLOOR — 10 credits", () => {
+  it("is 1000 cents, derived from 10 credits and not hard-coded", () => {
+    expect(EDITOR_WITHDRAWAL_MINIMUM_CENTS).toBe(1000);
+  });
+
+  it("refuses below the floor and NAMES THE SHORTFALL in both units", async () => {
+    // Three delivered edits at 350 cents = 1050. Two is 700 — 300 short.
+    seed({ recordedCents: 700 });
+    const result = await requestEditorWithdrawal("ed_1");
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.refusal).toBe("BELOW_MINIMUM");
+    // The NUMBER is the whole content of the message — "below the minimum"
+    // makes the editor go and work out how much more they need.
+    expect(result.error).toContain("3.00");
+    expect(result.error).toContain("7.00");
+    expect(result.error).toContain("10.00");
+    expect(result.summary.shortfallCents).toBe(300);
+
+    // ⛔ AND NOTHING WAS WRITTEN.
+    expect(db.editorWithdrawalRequest.create).not.toHaveBeenCalled();
+  });
+
+  it("accepts EXACTLY the floor — 1000 cents is not 'below'", async () => {
+    seed({ recordedCents: 1000 });
+    db.editorWithdrawalRequest.create.mockResolvedValue({
+      id: "wr_1",
+      amountCents: 1000,
+      status: "REQUESTED",
+      paypalEmailMasked: "ed****@example.com",
+      requestedAt: new Date("2026-08-09T12:00:00Z"),
+      settledAt: null,
+      cancelledAt: null,
+    });
+    const result = await requestEditorWithdrawal("ed_1");
+    expect(result.ok).toBe(true);
+  });
+
+  it("accepts three delivered edits (1050 cents) — the real first payout", async () => {
+    seed({ recordedCents: 1050 });
+    db.editorWithdrawalRequest.create.mockResolvedValue({
+      id: "wr_1",
+      amountCents: 1050,
+      status: "REQUESTED",
+      paypalEmailMasked: "ed****@example.com",
+      requestedAt: new Date("2026-08-09T12:00:00Z"),
+      settledAt: null,
+      cancelledAt: null,
+    });
+    const result = await requestEditorWithdrawal("ed_1");
+    if (!result.ok) throw new Error("unreachable");
+    expect(result.request.amountCents).toBe(1050);
+    expect(result.request.amountCredits).toBe("10.50");
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("a destination is required before anything can be asked for", () => {
+  it("refuses with NO_DESTINATION when no PayPal email is on file", async () => {
+    seed({ recordedCents: 5000, hasDestination: false });
+    const result = await requestEditorWithdrawal("ed_1");
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.refusal).toBe("NO_DESTINATION");
+    expect(result.error).toMatch(/PayPal email/i);
+    expect(db.editorWithdrawalRequest.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses if the destination disappears between the check and the write", async () => {
+    // The summary said "configured", then the row was deleted. Refuse cleanly
+    // rather than inserting a request with no address (the CHECK would reject
+    // it anyway, but a constraint error is a worse message).
+    seed({ recordedCents: 5000 });
+    db.editorPayoutAccount.findUnique.mockImplementation(
+      async ({ select }: { select: Record<string, boolean> }) =>
+        select.paypalEmailEncrypted ? null : ACCOUNT_VIEW_ROW,
+    );
+    const result = await requestEditorWithdrawal("ed_1");
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.refusal).toBe("NO_DESTINATION");
+    expect(db.editorWithdrawalRequest.create).not.toHaveBeenCalled();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("ONE OPEN REQUEST AT A TIME", () => {
+  it("refuses a second ask while one is open, and says how much is waiting", async () => {
+    seed({
+      recordedCents: 5000,
+      committedCents: 1050,
+      openRequest: {
+        id: "wr_open",
+        amountCents: 1050,
+        status: "REQUESTED",
+        paypalEmailMasked: "ed****@example.com",
+        requestedAt: new Date("2026-08-09T10:00:00Z"),
+        settledAt: null,
+        cancelledAt: null,
+      },
+    });
+    const result = await requestEditorWithdrawal("ed_1");
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.refusal).toBe("ALREADY_OPEN");
+    expect(result.error).toContain("10.50");
+    expect(db.editorWithdrawalRequest.create).not.toHaveBeenCalled();
+  });
+
+  it("⚠️ THE DOUBLE-CLICK: two concurrent asks produce EXACTLY ONE request", async () => {
+    // ═══ THE FAILURE THIS PREVENTS ═══════════════════════════════════════
+    // Both calls read "no open request" (they interleave BEFORE either
+    // insert), so the handler-level pre-check passes for both. Only the
+    // PARTIAL UNIQUE INDEX
+    // (`EditorWithdrawalRequest_one_open_per_editor_idx` — editorUserId WHERE
+    // status='REQUESTED') stops the second insert. Without it the OWNER IS
+    // EMAILED TWICE FOR THE SAME MONEY and pays it twice BY HAND — a double
+    // payment with no reconciler and no provider idempotency key watching,
+    // because the duplicate has moved out of the code and into a person.
+    seed({ recordedCents: 1050 });
+
+    let inserted = 0;
+    db.editorWithdrawalRequest.create.mockImplementation(async () => {
+      inserted += 1;
+      if (inserted > 1) {
+        // What Postgres actually raises on the partial unique index.
+        throw Object.assign(new Error("Unique constraint failed"), {
+          code: "P2002",
+        });
+      }
+      return {
+        id: "wr_1",
+        amountCents: 1050,
+        status: "REQUESTED",
+        paypalEmailMasked: "ed****@example.com",
+        requestedAt: new Date("2026-08-09T12:00:00Z"),
+        settledAt: null,
+        cancelledAt: null,
+      };
+    });
+
+    const [a, b] = await Promise.all([
+      requestEditorWithdrawal("ed_1"),
+      requestEditorWithdrawal("ed_1"),
+    ]);
+
+    // ⚠️ NON-VACUITY FIRST. Both calls must have REACHED the insert — if the
+    // pre-check had rejected one of them this test would "pass" while proving
+    // nothing about the index, which is the only thing that actually holds
+    // under real concurrency.
+    expect(db.editorWithdrawalRequest.create).toHaveBeenCalledTimes(2);
+
+    const results = [a, b];
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    const loser = results.find((r) => !r.ok);
+    expect(loser).toBeDefined();
+    if (loser && !loser.ok) expect(loser.refusal).toBe("ALREADY_OPEN");
+  });
+
+  it("the loser of the race does NOT get a notification ciphertext", async () => {
+    // The route only notifies the owner on `ok: true`, so the losing caller
+    // carries nothing that could produce a second email.
+    seed({ recordedCents: 1050 });
+    db.editorWithdrawalRequest.create.mockRejectedValue(
+      Object.assign(new Error("Unique constraint failed"), { code: "P2002" }),
+    );
+    const result = await requestEditorWithdrawal("ed_1");
+    expect(result.ok).toBe(false);
+    expect(JSON.stringify(result)).not.toContain("gcm:cipher");
+  });
+
+  it("rethrows a NON-unique database error rather than reporting ALREADY_OPEN", async () => {
+    // Swallowing a connection failure as "you already have a request" would
+    // tell an editor a comforting lie about a row that does not exist.
+    seed({ recordedCents: 1050 });
+    db.editorWithdrawalRequest.create.mockRejectedValue(new Error("connection lost"));
+    await expect(requestEditorWithdrawal("ed_1")).rejects.toThrow("connection lost");
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("what the created request records", () => {
+  beforeEach(() => {
+    seed({ recordedCents: 1400 });
+    db.editorWithdrawalRequest.create.mockResolvedValue({
+      id: "wr_1",
+      amountCents: 1400,
+      status: "REQUESTED",
+      paypalEmailMasked: "ed****@example.com",
+      requestedAt: new Date("2026-08-09T12:00:00Z"),
+      settledAt: null,
+      cancelledAt: null,
+    });
+  });
+
+  it("SNAPSHOTS the destination, so a later edit cannot rewrite history", async () => {
+    await requestEditorWithdrawal("ed_1");
+    const data = db.editorWithdrawalRequest.create.mock.calls[0][0].data;
+    expect(data.paypalEmailEncrypted).toBe("gcm:cipher");
+    expect(data.paypalEmailMasked).toBe("ed****@example.com");
+    expect(data.destinationVersion).toBe(1);
+  });
+
+  it("commits the WHOLE available balance — the amount is never a client input", async () => {
+    await requestEditorWithdrawal("ed_1");
+    expect(db.editorWithdrawalRequest.create.mock.calls[0][0].data.amountCents).toBe(
+      1400,
+    );
+  });
+
+  it("opens as REQUESTED, with no settled/cancelled timestamps", async () => {
+    await requestEditorWithdrawal("ed_1");
+    expect(db.editorWithdrawalRequest.create.mock.calls[0][0].data.status).toBe(
+      "REQUESTED",
+    );
+  });
+
+  it("hands the ciphertext to the CALLER for the owner email, not to a browser", async () => {
+    const result = await requestEditorWithdrawal("ed_1");
+    if (!result.ok) throw new Error("unreachable");
+    // It is on the result (the route passes it to the notifier)…
+    expect(result.ownerNotificationCiphertext).toBe("gcm:cipher");
+    // …and NOT on the `request` view the route actually serialises.
+    expect(JSON.stringify(result.request)).not.toContain("gcm:cipher");
+    expect(result.request.paypalEmailMasked).toBe("ed****@example.com");
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("the admin transitions", () => {
+  const SETTLED_ROW = {
+    id: "wr_1",
+    amountCents: 1050,
+    status: "SETTLED",
+    paypalEmailMasked: "ed****@example.com",
+    requestedAt: new Date("2026-08-09T12:00:00Z"),
+    settledAt: new Date("2026-08-10T09:00:00Z"),
+    cancelledAt: null,
+  };
+
+  it("SETTLE is a CAS on REQUESTED — two admins produce ONE settlement", async () => {
+    db.editorWithdrawalRequest.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 });
+    db.editorWithdrawalRequest.findUnique.mockResolvedValue(SETTLED_ROW);
+
+    const first = await settleEditorWithdrawalRequest("wr_1", "admin_1", "PP-123");
+    const second = await settleEditorWithdrawalRequest("wr_1", "admin_2", "PP-456");
+
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(false);
+    if (!second.ok) expect(second.refusal).toBe("NOT_OPEN");
+
+    expect(db.editorWithdrawalRequest.updateMany.mock.calls[0][0].where).toEqual({
+      id: "wr_1",
+      status: "REQUESTED",
+    });
+  });
+
+  it("records WHO settled it and their free-text note", async () => {
+    db.editorWithdrawalRequest.updateMany.mockResolvedValue({ count: 1 });
+    db.editorWithdrawalRequest.findUnique.mockResolvedValue(SETTLED_ROW);
+    await settleEditorWithdrawalRequest("wr_1", "admin_1", "  PayPal 8XY  ");
+    const data = db.editorWithdrawalRequest.updateMany.mock.calls[0][0].data;
+    expect(data.settledByUserId).toBe("admin_1");
+    expect(data.settlementNote).toBe("PayPal 8XY");
+    expect(data.status).toBe("SETTLED");
+  });
+
+  it("⛔ SETTLE NEVER TOUCHES AN EditorEarning ROW", async () => {
+    // `EditorEarning.status = 'PAID'` means a PROVIDER accepted a send and the
+    // row carries its reference (`EditorEarning_paid_requires_provenance`, plus
+    // a UNIQUE payoutProviderId). One hand-made PayPal reference cannot legally
+    // stamp the N earnings a withdrawal covers, so this lane does not try —
+    // what stops the money being asked for twice is the SETTLED request
+    // staying subtracted from the derived balance.
+    db.editorWithdrawalRequest.updateMany.mockResolvedValue({ count: 1 });
+    db.editorWithdrawalRequest.findUnique.mockResolvedValue(SETTLED_ROW);
+    await settleEditorWithdrawalRequest("wr_1", "admin_1", null);
+    expect(db.editorEarning).not.toHaveProperty("updateMany");
+    expect(db.editorEarning.aggregate).not.toHaveBeenCalled();
+  });
+
+  it("CANCEL releases the commitment", async () => {
+    db.editorWithdrawalRequest.updateMany.mockResolvedValue({ count: 1 });
+    db.editorWithdrawalRequest.findUnique.mockResolvedValue({
+      ...SETTLED_ROW,
+      status: "CANCELLED",
+      settledAt: null,
+      cancelledAt: new Date("2026-08-10T09:00:00Z"),
+    });
+    const result = await cancelEditorWithdrawalRequest("wr_1", "editor asked");
+    expect(result.ok).toBe(true);
+    const data = db.editorWithdrawalRequest.updateMany.mock.calls[0][0].data;
+    expect(data.status).toBe("CANCELLED");
+    expect(data.cancelReason).toBe("editor asked");
+    // A CANCELLED row is not in the committed set, so the amount stops being
+    // subtracted and the money becomes withdrawable again.
+    expect([...EDITOR_WITHDRAWAL_COMMITTED_STATUSES]).not.toContain("CANCELLED");
+  });
+
+  it("distinguishes NOT_FOUND from ALREADY-terminal", async () => {
+    db.editorWithdrawalRequest.updateMany.mockResolvedValue({ count: 0 });
+    db.editorWithdrawalRequest.findUnique.mockResolvedValueOnce(null);
+    const missing = await settleEditorWithdrawalRequest("nope", "admin_1", null);
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) expect(missing.refusal).toBe("NOT_FOUND");
+
+    db.editorWithdrawalRequest.findUnique.mockResolvedValueOnce(SETTLED_ROW);
+    const terminal = await settleEditorWithdrawalRequest("wr_1", "admin_1", null);
+    expect(terminal.ok).toBe(false);
+    if (!terminal.ok) expect(terminal.refusal).toBe("NOT_OPEN");
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("the admin queue read", () => {
+  it("puts OPEN requests first (oldest first), then resolved ones", async () => {
+    // Sorting by the status STRING would order CANCELLED, REQUESTED, SETTLED
+    // alphabetically and bury the only rows that need action.
+    db.editorWithdrawalRequest.findMany
+      .mockResolvedValueOnce([
+        {
+          id: "open_1",
+          editorUserId: "ed_1",
+          amountCents: 1050,
+          status: "REQUESTED",
+          paypalEmailMasked: "ed****@example.com",
+          requestedAt: new Date("2026-08-01T00:00:00Z"),
+          settledAt: null,
+          cancelledAt: null,
+          editor: { name: "Ed", email: "ed@example.com" },
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          id: "settled_1",
+          editorUserId: "ed_2",
+          amountCents: 2000,
+          status: "SETTLED",
+          paypalEmailMasked: "zz****@example.com",
+          requestedAt: new Date("2026-08-05T00:00:00Z"),
+          settledAt: new Date("2026-08-06T00:00:00Z"),
+          cancelledAt: null,
+          editor: { name: null, email: "zz@example.com" },
+        },
+      ]);
+
+    const rows = await listEditorWithdrawalRequests();
+    expect(rows.map((r) => r.id)).toEqual(["open_1", "settled_1"]);
+    expect(rows[0].amountCredits).toBe("10.50");
+    // MASKED ONLY — the admin table never carries a real address.
+    expect(JSON.stringify(rows)).not.toContain("gcm:cipher");
+    expect(
+      db.editorWithdrawalRequest.findMany.mock.calls[0][0].select,
+    ).not.toHaveProperty("paypalEmailEncrypted");
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * ⛔ THE TAX CERTIFICATE GATE — owner, 2026-08-09: *"can I just send them a
+ * form through ripple and they have to fill it out and reupload it into ripple
+ * and we're good"*.
+ *
+ * A W-8BEN documents that a payment was correctly treated AT THE TIME IT WAS
+ * MADE. Collected after the fact it documents nothing about the payments that
+ * already happened — so the refusal has to sit on the REQUEST, in the same
+ * shape as the owner's 10-credit floor, and not in a banner.
+ */
+describe("a signed tax form is required before anything can be asked for", () => {
+  it("refuses when the US-person question has never been answered", async () => {
+    seed({ recordedCents: 5000, usPerson: null, hasTaxForm: false });
+    const result = await requestEditorWithdrawal("ed_1");
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.refusal).toBe("NO_TAX_FORM");
+    // ⚠️ The message must name the QUESTION, not a form they have not been
+    // told about — "tax form missing" to someone who was never asked anything
+    // reads as a bug.
+    expect(result.error).toMatch(/US person/i);
+    expect(result.error).toMatch(/BEFORE you are paid/i);
+    expect(db.editorWithdrawalRequest.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the question is answered but no form came back, and NAMES the form", async () => {
+    seed({ recordedCents: 5000, usPerson: false, hasTaxForm: false });
+    const result = await requestEditorWithdrawal("ed_1");
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.refusal).toBe("NO_TAX_FORM");
+    // "A tax form is required" makes a Filipino editor go and work out WHICH
+    // of the IRS's forms a foreign contractor files.
+    expect(result.error).toContain("W-8BEN");
+    expect(db.editorWithdrawalRequest.create).not.toHaveBeenCalled();
+  });
+
+  it("names the W-9 instead for an editor who says they ARE a US person", async () => {
+    seed({ recordedCents: 5000, usPerson: true, hasTaxForm: false });
+    const result = await requestEditorWithdrawal("ed_1");
+    if (result.ok) throw new Error("unreachable");
+    expect(result.error).toContain("W-9");
+    expect(result.error).not.toContain("W-8BEN");
+  });
+
+  it("blocks BEFORE the money checks — the form is asked for on the first look", async () => {
+    // An editor with 70 cents and no form should be told about the FORM, not
+    // sent away to earn more and then told about the form.
+    seed({ recordedCents: 70, usPerson: null, hasTaxForm: false });
+    const result = await requestEditorWithdrawal("ed_1");
+    if (result.ok) throw new Error("unreachable");
+    expect(result.refusal).toBe("NO_TAX_FORM");
+  });
+
+  it("still refuses NO_DESTINATION first — there is nothing to gate a payment to", async () => {
+    seed({ recordedCents: 5000, hasDestination: false, hasTaxForm: false });
+    const result = await requestEditorWithdrawal("ed_1");
+    if (result.ok) throw new Error("unreachable");
+    expect(result.refusal).toBe("NO_DESTINATION");
+  });
+
+  it("`canRequest` is FALSE without a form — the button must not enable and then refuse", async () => {
+    seed({ recordedCents: 5000, hasTaxForm: false });
+    const summary = await getEditorWithdrawalSummary("ed_1");
+    expect(summary.hasTaxForm).toBe(false);
+    expect(summary.canRequest).toBe(false);
+    // …and TRUE once it is on file, so the assertion is not vacuous.
+    seed({ recordedCents: 5000, hasTaxForm: true });
+    expect((await getEditorWithdrawalSummary("ed_1")).canRequest).toBe(true);
+  });
+
+  it("the summary carries PRESENCE ONLY — no key, no path, no document", async () => {
+    seed({ recordedCents: 5000 });
+    const summary = await getEditorWithdrawalSummary("ed_1");
+    expect(summary.hasTaxForm).toBe(true);
+    expect(summary.taxFormLabel).toBe("W-8BEN");
+    expect(summary.usPerson).toBe(false);
+    const raw = JSON.stringify(summary);
+    expect(raw).not.toContain("editor-tax-forms");
+    expect(raw).not.toContain("formStoragePath");
+    expect(Object.keys(summary)).not.toContain("taxFormId");
+  });
+
+  it("SNAPSHOTS the certificate id onto the request", async () => {
+    // ⚠️ THE AUDIT PROPERTY. Years later, "which W-8BEN was on file when this
+    // was paid?" has exactly one answer, and re-uploading a form (which
+    // SUPERSEDES rather than replaces) cannot rewrite it.
+    seed({ recordedCents: 1400 });
+    db.editorWithdrawalRequest.create.mockResolvedValue({
+      id: "wr_1",
+      amountCents: 1400,
+      status: "REQUESTED",
+      paypalEmailMasked: "ed****@example.com",
+      requestedAt: new Date("2026-08-09T12:00:00Z"),
+      settledAt: null,
+      cancelledAt: null,
+    });
+    await requestEditorWithdrawal("ed_1");
+    expect(
+      db.editorWithdrawalRequest.create.mock.calls[0][0].data.taxFormId,
+    ).toBe("tf_1");
+  });
+
+  it("refuses if the form is superseded between the summary read and the write", async () => {
+    // The same race the destination read already guards. `taxFormId` is NOT
+    // NULL at the database, so the alternative is a constraint error.
+    seed({ recordedCents: 1400 });
+    let call = 0;
+    db.editorTaxForm.findFirst.mockImplementation(async () => {
+      call += 1;
+      // First read (the summary) sees it; the re-read before the insert does
+      // not.
+      return call === 1 ? FILED_TAX_FORM : null;
+    });
+    const result = await requestEditorWithdrawal("ed_1");
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.refusal).toBe("NO_TAX_FORM");
+    expect(db.editorWithdrawalRequest.create).not.toHaveBeenCalled();
+  });
+
+  it("only a FILED form counts — a PENDING upload is not a certificate", async () => {
+    seed({ recordedCents: 5000 });
+    await getEditorWithdrawalSummary("ed_1");
+    const where = db.editorTaxForm.findFirst.mock.calls[0][0].where;
+    expect(where.status).toBe("FILED");
+    expect(where.userId).toBe("ed_1");
+  });
+
+  it("the tax read is scoped to the editor's OWN rows", async () => {
+    seed({ recordedCents: 5000 });
+    await getEditorWithdrawalSummary("ed_2");
+    for (const call of db.editorTaxForm.findFirst.mock.calls) {
+      expect(call[0].where.userId).toBe("ed_2");
+    }
+  });
+});
