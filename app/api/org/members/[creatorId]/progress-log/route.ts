@@ -114,6 +114,14 @@ export async function POST(
 
   // ALWAYS creates — never an upsert-by-day (§1 of the spec). The real
   // signed-in person's id, NOT org.brandId, is the author.
+  //
+  // PRIVATE, explicitly — NOT the column's SHARED default. Owner, 2026-08-10:
+  // "notes on brand or community side should not be visible to the creator."
+  // This composer is that brand/community side, so it now writes the same
+  // staff-only visibility Discord's `/note` does, and the timeline badges the
+  // result "Private" like any other leader note. The creator-facing read
+  // (CREATOR_VISIBLE_ENTRY_SCOPE) excludes leader entries on authorRole too,
+  // so this is the intent-declaring half of the fix, not the only guard.
   const created = await prisma.progressLogEntry.create({
     data: {
       brandId: org.brandId,
@@ -122,6 +130,7 @@ export async function POST(
       authorUserId: org.userId,
       entryDate: dateResult.entryDate,
       body: bodyResult.body,
+      visibility: "PRIVATE",
     },
     include: { author: { select: { name: true } } },
   });
