@@ -24,6 +24,7 @@ interface FeaturesShape {
   roadmapEnabled?: boolean;
   alertsEnabled?: boolean;
   opportunitiesEnabled?: boolean;
+  todosAndWeeklyGoalsEnabled?: boolean;
 }
 
 /**
@@ -54,6 +55,9 @@ export function FeaturesSettingsCard({
   const [roadmapEnabled, setRoadmapEnabled] = useState(true);
   const [alertsEnabled, setAlertsEnabled] = useState(true);
   const [opportunitiesEnabled, setOpportunitiesEnabled] = useState(true);
+  // Defaults TRUE — the owner's directive is "by default it should be on".
+  const [todosAndWeeklyGoalsEnabled, setTodosAndWeeklyGoalsEnabled] =
+    useState(true);
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
@@ -65,6 +69,7 @@ export function FeaturesSettingsCard({
         setRoadmapEnabled(raw.roadmapEnabled ?? true);
         setAlertsEnabled(raw.alertsEnabled ?? true);
         setOpportunitiesEnabled(raw.opportunitiesEnabled ?? true);
+        setTodosAndWeeklyGoalsEnabled(raw.todosAndWeeklyGoalsEnabled ?? true);
       })
       .catch(() => {
         /* leave defaults; the parent surfaces load errors for its own fields */
@@ -81,7 +86,14 @@ export function FeaturesSettingsCard({
       // opportunitiesEnabled is sent ONLY on the community surface — the brand
       // endpoint neither accepts nor persists it (codex round-2 finding 17). A
       // brand mount (showOpportunities=false) must never put it on the wire.
-      const body: FeaturesShape = { roadmapEnabled, alertsEnabled };
+      // todosAndWeeklyGoalsEnabled goes on the wire for BOTH lenses — unlike
+      // opportunitiesEnabled, both settings routes accept and persist it (the
+      // owner asked for the toggle on the brand side too).
+      const body: FeaturesShape = {
+        roadmapEnabled,
+        alertsEnabled,
+        todosAndWeeklyGoalsEnabled,
+      };
       if (showOpportunities) {
         body.opportunitiesEnabled = opportunitiesEnabled;
       }
@@ -99,6 +111,9 @@ export function FeaturesSettingsCard({
       const raw = (await res.json()) as FeaturesShape;
       setRoadmapEnabled(raw.roadmapEnabled ?? roadmapEnabled);
       setAlertsEnabled(raw.alertsEnabled ?? alertsEnabled);
+      setTodosAndWeeklyGoalsEnabled(
+        raw.todosAndWeeklyGoalsEnabled ?? todosAndWeeklyGoalsEnabled,
+      );
       if (showOpportunities) {
         setOpportunitiesEnabled(raw.opportunitiesEnabled ?? opportunitiesEnabled);
       }
@@ -138,6 +153,21 @@ export function FeaturesSettingsCard({
           testId="alerts-enabled-toggle"
           label="Alerts"
           description="Turning this off removes Alerts from the nav bar and takes it out of effect — the nightly trend evaluation stops generating alerts for your org, digest emails and Discord pings stop, and the Alerts page shows as disabled. Existing alerts are preserved; re-enabling restores the feed."
+        />
+        {/* ORG-WIDE To-Dos + Weekly Goals master toggle (owner, 2026-08-09:
+            "by default it should be on, you should be able to disable it for
+            everyone in settings"). Rendered on BOTH lenses — the brand and
+            community creator-detail pages mount the same member-ops card, so
+            the toggle has to exist on both. ONE toggle for the two features on
+            purpose: see lib/org/todos-weekly-goals.ts. */}
+        <Toggle
+          checked={todosAndWeeklyGoalsEnabled}
+          onChange={setTodosAndWeeklyGoalsEnabled}
+          disabled={disabled}
+          tone="blue"
+          testId="todos-weekly-goals-enabled-toggle"
+          label="To-dos & Weekly goals"
+          description="On by default. Turning this off removes the To-dos and Weekly goals tabs for EVERYONE — your own creator-detail pages as well as your members' community view and sidebar — and takes them out of effect: assigned to-dos and goals stop reaching members, the daily reminder emails stop, and every to-do/weekly-goal route for this org stops answering. Members keep their OWN personal to-dos and goals, which are not yours to remove. Nothing is deleted; re-enabling instantly restores everything."
         />
         {/* COMMUNITY-only — the brand mount passes showOpportunities=false so
             this toggle (and its opportunitiesEnabled field) never appear on the

@@ -5,9 +5,9 @@
  * personal to-dos, weekly goals, and personal notes/info — one GlassCard
  * instead of four stacked cards. Tab chrome matches CommunityMemberTabs.
  *
- * The To-dos + Weekly-goals TABS are currently hidden by the temporary
- * owner-requested switch in `lib/community/hidden-tabs.ts` (2026-08-08) — see
- * `TABS` below. The panes are untouched and come back with that one line.
+ * The To-dos + Weekly-goals TABS are governed by the ORG-WIDE master toggle
+ * `User.todosAndWeeklyGoalsEnabled` (Settings → Features), which defaults ON —
+ * see `useTodosAndWeeklyGoalsEnabled` and `visibleTabs` below.
  *
  * Callers: app/community/creators/[id]/page.tsx AND app/brand/creators/[id]/page.tsx
  * — the two leader creator-detail pages are twins, and leader member-ops is not
@@ -24,7 +24,7 @@
  * MUTATE — to-dos, weekly goals, notes. The roadmap pane takes no such prop
  * because it has no write path at all (it only renders the member's progress).
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Map as MapIcon,
   ListChecks,
@@ -37,7 +37,8 @@ import { CreatorTodoEditor } from "@/components/community/CreatorTodoEditor";
 import { CreatorWeeklyGoalEditor } from "@/components/community/CreatorWeeklyGoalEditor";
 import { CreatorInfoCard } from "@/components/community/CreatorInfoCard";
 import type { MemberOpsApiPrefix } from "@/components/community/member-ops-api";
-import { isTemporarilyHiddenTab } from "@/lib/community/hidden-tabs";
+import { MEMBER_OPS_SETTINGS_ENDPOINT } from "@/components/community/member-ops-api";
+import { isTodosAndWeeklyGoalsTabHidden } from "@/lib/org/todos-weekly-goals";
 
 type Tab = "roadmap" | "todos" | "weekly-goals" | "notes";
 
@@ -49,17 +50,60 @@ const ALL_TABS: { id: Tab; label: string; Icon: typeof MapIcon }[] = [
 ];
 
 /**
- * The tabs actually rendered. To-dos + Weekly goals are withheld by the
- * TEMPORARY owner-requested hide (2026-08-08) in `lib/community/hidden-tabs.ts`
- * — the SAME single switch the member tab bar and the member sidebar read, so
- * the member and leader lenses can never disagree about whether those surfaces
- * exist. This card is mounted by BOTH creator-detail pages (community + brand),
- * so filtering here hides them on BOTH lenses at once (owner's standing overlap
- * rule). The panes themselves (CreatorTodoEditor / CreatorWeeklyGoalEditor),
- * their APIs and their tests are untouched — flipping the constant restores the
- * tabs.
+ * The tabs actually rendered. To-dos + Weekly goals are withheld when the org
+ * switched off its `todosAndWeeklyGoalsEnabled` MASTER toggle — through the
+ * SAME single predicate the member tab bar and the member sidebar read
+ * (lib/org/todos-weekly-goals.ts), so the member and leader lenses can never
+ * disagree about whether those surfaces exist. This card is mounted by BOTH
+ * creator-detail pages (community + brand), so filtering here hides them on
+ * BOTH lenses at once (owner's standing overlap rule, and his explicit "you can
+ * remove it from community and brand side too"). Dropping the tabs is only the
+ * visible half — every leader `${apiPrefix}/[id]/{todos,weekly-goals}` route
+ * 404s for a disabled org as well. Nothing is deleted: the panes
+ * (CreatorTodoEditor / CreatorWeeklyGoalEditor) and their APIs are untouched,
+ * so switching the setting back on restores the tabs.
  */
-const TABS = ALL_TABS.filter((t) => !isTemporarilyHiddenTab(t.id));
+function visibleTabs(todosAndWeeklyGoalsEnabled: boolean) {
+  return ALL_TABS.filter(
+    (t) => !isTodosAndWeeklyGoalsTabHidden(t.id, todosAndWeeklyGoalsEnabled),
+  );
+}
+
+/**
+ * Resolve the org's To-Dos + Weekly Goals master toggle for THIS lens.
+ *
+ * Read from the org's own settings endpoint — the SAME pair
+ * components/layout/Sidebar.tsx already reads `roadmapEnabled`/`alertsEnabled`/
+ * `opportunitiesEnabled` from — rather than plumbed as a prop through two
+ * client creator-detail pages, so the brand and community lenses cannot drift
+ * and neither page needs to learn about the flag.
+ *
+ * Defaults ENABLED until the fetch resolves and on any failure (403 under a
+ * read-only "View as", offline, malformed body). That is the Sidebar's stated
+ * convention — "never flash-hide a nav item" — and it is safe here because the
+ * server-side gate is authoritative: an enabled-looking tab on a disabled org
+ * opens a pane whose every request 404s, whereas a flash-hide would blink the
+ * tabs away from every leader on every page load.
+ */
+function useTodosAndWeeklyGoalsEnabled(apiPrefix: MemberOpsApiPrefix): boolean {
+  const [enabled, setEnabled] = useState(true);
+  useEffect(() => {
+    let cancelled = false;
+    fetch(MEMBER_OPS_SETTINGS_ENDPOINT[apiPrefix])
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (cancelled || !d) return;
+        setEnabled(d.todosAndWeeklyGoalsEnabled !== false);
+      })
+      .catch(() => {
+        /* leave the default (showing) on failure */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiPrefix]);
+  return enabled;
+}
 
 export function CreatorMemberOpsCard({
   memberId,
@@ -82,6 +126,8 @@ export function CreatorMemberOpsCard({
   readOnly?: boolean;
 }) {
   const [tab, setTab] = useState<Tab>("roadmap");
+  const todosAndWeeklyGoalsEnabled = useTodosAndWeeklyGoalsEnabled(apiPrefix);
+  const tabs = visibleTabs(todosAndWeeklyGoalsEnabled);
 
   return (
     <GlassCard data-testid="creator-member-ops-card">
@@ -90,7 +136,7 @@ export function CreatorMemberOpsCard({
         role="tablist"
         aria-label="Member ops"
       >
-        {TABS.map(({ id, label, Icon }) => (
+        {tabs.map(({ id, label, Icon }) => (
           <button
             key={id}
             type="button"
@@ -117,7 +163,11 @@ export function CreatorMemberOpsCard({
             embedded
           />
         )}
-        {tab === "todos" && (
+        {/* `tab` can never BE "todos"/"weekly-goals" while the org's master
+            toggle is off (they are not in `tabs`, and the card always opens on
+            Roadmap) — these conjuncts are defense in depth against a future
+            caller that sets the tab directly. */}
+        {tab === "todos" && todosAndWeeklyGoalsEnabled && (
           <CreatorTodoEditor
             memberId={memberId}
             apiPrefix={apiPrefix}
@@ -125,7 +175,7 @@ export function CreatorMemberOpsCard({
             embedded
           />
         )}
-        {tab === "weekly-goals" && (
+        {tab === "weekly-goals" && todosAndWeeklyGoalsEnabled && (
           <CreatorWeeklyGoalEditor
             memberId={memberId}
             apiPrefix={apiPrefix}

@@ -6,8 +6,9 @@
  * checklist). Course/Roadmap render their own empty states when the community
  * hasn't published them.
  *
- * To-Dos and Weekly Goals are currently HIDDEN by the temporary owner switch in
- * `lib/community/hidden-tabs.ts` (2026-08-08) — see `visibleTabs` below.
+ * To-Dos and Weekly Goals are governed by the ORG-WIDE master toggle
+ * `User.todosAndWeeklyGoalsEnabled` (Settings → Features), which defaults ON —
+ * see `visibleTabs` below.
  */
 import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -18,14 +19,15 @@ import { MemberRoadmapView } from "./MemberRoadmapView";
 import { MemberOpportunitiesView } from "./MemberOpportunitiesView";
 import { MemberTodoView } from "./MemberTodoView";
 import { MemberWeeklyGoalsView } from "./MemberWeeklyGoalsView";
-import { isTemporarilyHiddenTab } from "@/lib/community/hidden-tabs";
+import { isTodosAndWeeklyGoalsTabHidden } from "@/lib/org/todos-weekly-goals";
 
 // The Opportunities tab is only present when the community's opportunitiesEnabled
 // flag is on (SSR-validated in the parent page). It is inserted between Roadmap
 // and To-Dos when enabled. The Roadmap tab is only present when the org-level
 // Roadmap MASTER toggle (User.roadmapEnabled) is on. To-Dos + Weekly Goals are
-// currently withheld by the temporary owner hide (see visibleTabs below); every
-// other tab is always present.
+// present unless the org switched off their own MASTER toggle
+// (User.todosAndWeeklyGoalsEnabled, see visibleTabs below); every other tab is
+// always present.
 type Tab = "members" | "course" | "roadmap" | "opportunities" | "todos" | "weekly-goals";
 const ALL_TABS: { id: Tab; label: string; Icon: typeof Users }[] = [
   { id: "members", label: "Members", Icon: Users },
@@ -52,20 +54,28 @@ const ALL_TABS: { id: Tab; label: string; Icon: typeof Users }[] = [
  *    lib/org/member-blocks.ts. Roadmap and Opportunities are deliberately NOT
  *    in that list — they already have a dedicated MASTER toggle and must not be
  *    double-gated, the same call hideable-nav-items.ts makes for the same keys.
- *  - To-Dos / Weekly Goals → TEMPORARY owner-requested hide (2026-08-08), the
- *    ONE switch in lib/community/hidden-tabs.ts shared with the member sidebar
- *    (CreatorProgramNav) and the leader member-ops card. Nothing is deleted:
- *    MemberTodoView / MemberWeeklyGoalsView and their APIs still exist and are
- *    still mounted below, so flipping that constant brings the tabs straight
- *    back.
+ *  - To-Dos / Weekly Goals → the org's OWN master toggle
+ *    (User.todosAndWeeklyGoalsEnabled, Settings → Features), resolved SSR by
+ *    the parent page and shared — through the ONE predicate in
+ *    lib/org/todos-weekly-goals.ts — with the member sidebar
+ *    (CreatorProgramNav) and the leader member-ops card, so the two lenses can
+ *    never disagree about whether those surfaces exist. Defaults ON. Dropping
+ *    the tab is only the visible half: every ORG-ASSIGNED to-do/weekly-goal is
+ *    also withheld from the member payloads and every leader route 404s, so
+ *    this is not a CSS hide. (This REPLACES the temporary hardcoded hide of
+ *    2026-08-08; nothing was ever deleted, which is why switching the setting
+ *    back on restores the panes still mounted below.)
  */
 function visibleTabs(
   opportunitiesEnabled: boolean,
   roadmapEnabled: boolean,
   courseEnabled: boolean,
+  todosAndWeeklyGoalsEnabled: boolean,
 ) {
   return ALL_TABS.filter((t) => {
-    if (isTemporarilyHiddenTab(t.id)) return false;
+    if (isTodosAndWeeklyGoalsTabHidden(t.id, todosAndWeeklyGoalsEnabled)) {
+      return false;
+    }
     if (t.id === "opportunities") return opportunitiesEnabled;
     if (t.id === "roadmap") return roadmapEnabled;
     if (t.id === "course") return courseEnabled;
@@ -96,6 +106,15 @@ interface CommunityMemberTabsProps {
    *  route also 404s, so nothing here is a CSS hide. Defaults true (fail open,
    *  matching roadmapEnabled) so existing callers/tests keep today's behavior. */
   courseEnabled?: boolean;
+  /** Org-level To-Dos + Weekly Goals MASTER toggle (Settings → Features,
+   *  User.todosAndWeeklyGoalsEnabled). When false BOTH tabs are dropped
+   *  entirely and `?tab=todos` / `?tab=weekly-goals` fall back to Members
+   *  through the same path a disabled Opportunities deep-link takes. ONE flag
+   *  for both features on purpose — see lib/org/todos-weekly-goals.ts. Defaults
+   *  true (fail open, matching roadmapEnabled): never flash-hide, and existing
+   *  callers/tests that don't pass it keep the enabled behaviour the owner
+   *  asked to be the default. */
+  todosAndWeeklyGoalsEnabled?: boolean;
 }
 
 export function CommunityMemberTabs({
@@ -103,20 +122,27 @@ export function CommunityMemberTabs({
   opportunitiesEnabled = false,
   roadmapEnabled = true,
   courseEnabled = true,
+  todosAndWeeklyGoalsEnabled = true,
 }: CommunityMemberTabsProps) {
   // Every gate lives in `visibleTabs` (opportunities flag · roadmap master
-  // toggle · the temporary To-Dos/Weekly-Goals owner hide) and each one DROPS
-  // the entry rather than disabling it. That also makes the deep-link fallback
-  // below "just work": an unavailable tab id no longer matches any entry in
-  // `tabs`, so it falls back to Members like any other unrecognized tab id —
-  // no separate disabled-tab special case needed.
-  const tabs = visibleTabs(opportunitiesEnabled, roadmapEnabled, courseEnabled);
+  // toggle · course block · the To-Dos/Weekly-Goals master toggle) and each one
+  // DROPS the entry rather than disabling it. That also makes the deep-link
+  // fallback below "just work": an unavailable tab id no longer matches any
+  // entry in `tabs`, so it falls back to Members like any other unrecognized
+  // tab id — no separate disabled-tab special case needed.
+  const tabs = visibleTabs(
+    opportunitiesEnabled,
+    roadmapEnabled,
+    courseEnabled,
+    todosAndWeeklyGoalsEnabled,
+  );
 
   // Deep-linkable: `?tab=roadmap` opens that tab (e.g. the dashboard "View full
   // roadmap" link). Falls back to Members for anything unrecognized — including
   // `?tab=opportunities` when the feature is OFF, `?tab=roadmap` when the org's
-  // Roadmap MASTER toggle is off, and `?tab=todos` / `?tab=weekly-goals` while
-  // the temporary owner hide is on (none of them are in `tabs`).
+  // Roadmap MASTER toggle is off, and `?tab=todos` / `?tab=weekly-goals` when
+  // the org's To-Dos + Weekly Goals MASTER toggle is off (none of them are in
+  // `tabs`).
   const requested = useSearchParams().get("tab");
   const isVisibleTab = (id: string | null): id is Tab =>
     tabs.some((t) => t.id === id);
@@ -129,14 +155,23 @@ export function CommunityMemberTabs({
   useEffect(() => {
     const visible =
       !!requested &&
-      visibleTabs(opportunitiesEnabled, roadmapEnabled, courseEnabled).some(
-        (t) => t.id === requested,
-      );
+      visibleTabs(
+        opportunitiesEnabled,
+        roadmapEnabled,
+        courseEnabled,
+        todosAndWeeklyGoalsEnabled,
+      ).some((t) => t.id === requested);
     if (visible) {
       setTab(requested as Tab);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requested, opportunitiesEnabled, roadmapEnabled, courseEnabled]);
+  }, [
+    requested,
+    opportunitiesEnabled,
+    roadmapEnabled,
+    courseEnabled,
+    todosAndWeeklyGoalsEnabled,
+  ]);
 
   return (
     <div>
@@ -168,13 +203,18 @@ export function CommunityMemberTabs({
       {tab === "opportunities" && opportunitiesEnabled && (
         <MemberOpportunitiesView communityId={communityId} />
       )}
-      {/* Still mounted, deliberately: while the temporary owner hide is on
-          `tab` can never BE "todos"/"weekly-goals" (they are not in
-          `visibleTabs`, and a deep-link to them resets to Members), so these
-          panes simply never render — and flipping the one constant in
-          lib/community/hidden-tabs.ts brings them straight back. */}
-      {tab === "todos" && <MemberTodoView communityId={communityId} />}
-      {tab === "weekly-goals" && <MemberWeeklyGoalsView communityId={communityId} />}
+      {/* `tab` can never BE "todos"/"weekly-goals" while the org's master
+          toggle is off (they are not in `visibleTabs`, and a deep-link to them
+          resets to Members) — the `todosAndWeeklyGoalsEnabled` conjunct is
+          defense in depth, matching the Course and Opportunities panes. The
+          member payload behind these panes is withheld server-side for a
+          disabled org as well, so neither one can render another org's rows. */}
+      {tab === "todos" && todosAndWeeklyGoalsEnabled && (
+        <MemberTodoView communityId={communityId} />
+      )}
+      {tab === "weekly-goals" && todosAndWeeklyGoalsEnabled && (
+        <MemberWeeklyGoalsView communityId={communityId} />
+      )}
     </div>
   );
 }

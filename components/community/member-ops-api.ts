@@ -17,3 +17,18 @@
 export type MemberOpsApiPrefix =
   | "/api/community/creators"
   | "/api/brand/creators";
+
+/**
+ * The org SETTINGS endpoint that belongs to a given member-ops lens.
+ *
+ * Derived from the prefix rather than passed as a second prop so the two can
+ * never disagree: a card mounted with the brand routes always reads the BRAND
+ * org's settings. Used by CreatorMemberOpsCard to resolve the org-wide To-Dos +
+ * Weekly Goals master toggle (`User.todosAndWeeklyGoalsEnabled`) — the SAME two
+ * endpoints components/layout/Sidebar.tsx already reads its org feature flags
+ * from, and both are readable by any leader/team member of the org.
+ */
+export const MEMBER_OPS_SETTINGS_ENDPOINT: Record<MemberOpsApiPrefix, string> = {
+  "/api/community/creators": "/api/community/settings",
+  "/api/brand/creators": "/api/brand/settings",
+};

@@ -46,11 +46,13 @@ interface PageProps {
  *   1. session identity (impersonation-aware) — no session → notFound().
  *   2. the target is a real role=BRAND, orgType=COMMUNITY org — else notFound().
  *   3. a live BrandMembership for the acting user — else notFound().
- *   4. ONLY THEN read brandColors + opportunitiesEnabled + roadmapEnabled and
- *      hand the validated flags to CommunityMemberTabs (which omits the
- *      Opportunities tab and resets a disabled `?tab=opportunities` deep-link
- *      when that flag is false, and drops the Roadmap tab entirely when its
- *      org-level MASTER toggle is off).
+ *   4. ONLY THEN read brandColors + opportunitiesEnabled + roadmapEnabled +
+ *      todosAndWeeklyGoalsEnabled and hand the validated flags to
+ *      CommunityMemberTabs (which omits the Opportunities tab and resets a
+ *      disabled `?tab=opportunities` deep-link when that flag is false, drops
+ *      the Roadmap tab entirely when its org-level MASTER toggle is off, and
+ *      drops BOTH the To-Dos and Weekly Goals tabs when the org switched their
+ *      shared MASTER toggle off).
  *
  * `notFound()` (not a 403) is used throughout so a non-member learns nothing
  * about the community — including whether Opportunities or Roadmap is enabled.
@@ -129,6 +131,10 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
       // which blocks this community hides.
       hiddenMemberBlocks: true,
       showMemberCommunityAnalytics: true,
+      // To-Dos + Weekly Goals MASTER toggle (owner, 2026-08-09). Same query,
+      // same post-membership ordering as the flags above, for the same reason:
+      // a non-member never learns which features this community switched off.
+      todosAndWeeklyGoalsEnabled: true,
     },
   });
   const theme = parseBrandThemeColors(communityFields?.brandColors ?? null);
@@ -144,6 +150,13 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
     communityFields ?? {},
     "course",
   );
+  // To-Dos + Weekly Goals MASTER toggle. Fail OPEN (`?? true`), matching
+  // roadmapEnabled: the owner's directive is that these default ON, so a read
+  // that returns nothing must never invent a hide. Dropping the two tabs here
+  // is the visible half only — the member to-do/weekly-goal payloads withhold
+  // this org's assigned rows too, so a deep link cannot reach them.
+  const todosAndWeeklyGoalsEnabled =
+    communityFields?.todosAndWeeklyGoalsEnabled ?? true;
 
   return (
     <div className="container mx-auto px-4 py-8">
@@ -156,6 +169,7 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
           opportunitiesEnabled={opportunitiesEnabled}
           roadmapEnabled={roadmapEnabled}
           courseEnabled={courseEnabled}
+          todosAndWeeklyGoalsEnabled={todosAndWeeklyGoalsEnabled}
         />
       </Suspense>
     </div>
