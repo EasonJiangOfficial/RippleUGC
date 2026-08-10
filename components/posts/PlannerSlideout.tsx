@@ -15,6 +15,13 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { StatCard } from "@/components/ui/StatCard";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from "@/components/shadcn/select";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
@@ -3779,41 +3786,51 @@ export function PlannerSlideout({
           {needsCampaignPicker && postableCampaigns && postableCampaigns.length > 0 ? (
             <div>
               <label className="block text-sm font-medium text-themed-muted mb-2">
-                Campaign
+                UGC Deal
               </label>
-              <div className="grid gap-2">
-                {postableCampaigns.map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedCampaignId(c.id);
-                      setHashtags(c.defaultHashtags ?? "");
-                      setSelectedAccounts(
-                        new Set(
-                          c.connectedAccounts
-                            .filter((a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date())
-                            .map((a) => a.id)
-                        )
-                      );
-                    }}
-                    className={`flex items-center gap-3 p-3 rounded-xl border transition-all text-left ${
-                      selectedCampaignId === c.id
-                        ? "bg-[var(--sel)] border-[var(--color-primary)]"
-                        : "surface-secondary border-themed hover:bg-[var(--surface-hover)]"
-                    }`}
-                  >
-                    <span
-                      className="w-3 h-3 rounded-full shrink-0"
-                      style={{ backgroundColor: c.color ?? "#3b82f6" }}
-                    />
-                    <span className="text-sm font-medium text-themed">{c.name}</span>
-                    {selectedCampaignId === c.id && (
-                      <CheckCircle2 className="w-4 h-4 text-[var(--link)] ml-auto" />
+              <Select
+                value={selectedCampaignId || undefined}
+                onValueChange={(id) => {
+                  const c = postableCampaigns.find((option) => option.id === id);
+                  if (!c) return;
+                  setSelectedCampaignId(c.id);
+                  setHashtags(c.defaultHashtags ?? "");
+                  setSelectedAccounts(
+                    new Set(
+                      c.connectedAccounts
+                        .filter((a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date())
+                        .map((a) => a.id)
+                    )
+                  );
+                }}
+              >
+                <SelectTrigger className="w-full max-w-full">
+                  <SelectValue placeholder="Select a UGC deal">
+                    {selectedCampaignId && (
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-3 h-3 rounded-full shrink-0"
+                          style={{ backgroundColor: activeCampaign?.color ?? "#3b82f6" }}
+                        />
+                        <span className="truncate">{campaignName}</span>
+                      </span>
                     )}
-                  </button>
-                ))}
-              </div>
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {postableCampaigns.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-3 h-3 rounded-full shrink-0"
+                          style={{ backgroundColor: c.color ?? "#3b82f6" }}
+                        />
+                        <span className="truncate">{c.name}</span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               {!selectedCampaignId && (
                 <p className="text-body-sm text-[var(--color-warning)] mt-2">Select a campaign to continue</p>
               )}
