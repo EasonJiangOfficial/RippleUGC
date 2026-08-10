@@ -360,9 +360,19 @@ async function runAskLlm(
     // "For Luna maybe don't use max. Use high or something." Applies to every
     // tier, not just generative. Effort bills its reasoning tokens as OUTPUT
     // tokens (see ASK_MODEL docstring), so stepping down from `max` is a real
-    // cost reduction, not a free quality dial in reverse — and `high` is the
-    // documented default for this model family, not a degraded setting.
-    reasoning: { effort: "high" },
+    // cost reduction, not a free quality dial in reverse.
+    //
+    // 2026-08-10, owner: "turn it to low on gpt 5.6 luna". Second step-down,
+    // max -> high -> low. This is BELOW the model family's documented default,
+    // so unlike the last step it IS a quality trade, not just a cost one — the
+    // reasoning budget is what the Tier-2 analysis work (adapting a format,
+    // writing hooks, explaining why something works) spends. Raise it back
+    // here if answers get thin; the constant is the only thing to change.
+    //
+    // The latency budgets above are NOT re-tuned for this. They were set at
+    // `max`, deliberately left alone at `high`, and are left alone again: they
+    // are ceilings, and a cheaper tier finishing sooner never trips them.
+    reasoning: { effort: "low" },
   };
   if (tier === "generative") {
     // Web access for the generative tier only — freshness/current-events/

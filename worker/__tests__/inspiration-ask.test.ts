@@ -474,12 +474,16 @@ describe("worker/inspiration-ask — OpenAI Responses path", () => {
     // effort is as much the instruction as the model id, and without a pin a
     // future edit could drop the reasoning block entirely and silently fall
     // back to the API default. Only the pinned VALUE changed.
-    it("sends reasoning: { effort: 'high' } on every tier", async () => {
+    // Reversed a SECOND time, 2026-08-10, owner: "turn it to low on gpt 5.6
+    // luna". max -> high -> low. Same reasoning as the note above: the pin
+    // survives, only the pinned VALUE moves, because a dropped reasoning block
+    // would silently fall back to the API default and nobody would notice.
+    it("sends reasoning: { effort: 'low' } on every tier", async () => {
       for (const tier of ["generative", "creative", "lookup"] as const) {
         vi.clearAllMocks();
         mockOpenAiSuccess("Answer.");
         const body = await runOnce(tier, `ask-effort-${tier}`);
-        expect(body.reasoning).toEqual({ effort: "high" });
+        expect(body.reasoning).toEqual({ effort: "low" });
       }
     });
 
