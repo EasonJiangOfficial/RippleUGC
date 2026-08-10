@@ -72,6 +72,13 @@ import {
 import { launchOAuthWithPopupFallback } from "@/lib/oauth-popup";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import {
+  readApiFailure,
+  networkApiFailure,
+  apiFailureToast,
+  describeApiFailure,
+  type ApiFailure,
+} from "@/lib/api/failure-reason";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -219,7 +226,60 @@ function instagramSettingsFromWatch(data: DriveWatchConfig): InstagramSettings {
 }
 
 
-// ─── Searchable folder picker ────────────────────────────────────────────────
+// ─── Failure reporting ───────────────────────────────────────────────────────
+
+/**
+ * The ONE way this component reports a failed Drive request.
+ *
+ * PRODUCTION BUG (2026-08): the pause/resume toggle did
+ * `catch { toast.error("Failed to update status."); }`. That single line threw
+ * away the HTTP status, the response body and the error object, so a plan-gate
+ * 403, a 400 refusing to activate a folder-less row, a 404 on a campaign that
+ * is no longer yours and a dropped connection were the SAME six words — to the
+ * user, to the owner, and to us. There was nothing to diagnose from.
+ *
+ * Every failure now produces BOTH:
+ *   - a toast carrying the server's own reason plus the HTTP status, so a
+ *     support screenshot is self-diagnosing, and
+ *   - a structured `console.error` carrying the raw body, so the browser
+ *     console names the refusal path even when the message is generic.
+ */
+function reportDriveFailure(
+  notifyError: (message: string) => void,
+  scope: string,
+  action: string,
+  failure: ApiFailure,
+): void {
+  console.error(describeApiFailure(scope, failure));
+  notifyError(apiFailureToast(action, failure));
+}
+
+/**
+ * Mirror of the PATCH handler's BOUNDARY guard
+ * (app/api/campaigns/[id]/drive-watch/route.ts): activation is rejected 400
+ * when the SAVED row has no usable import target at all — no RAW, no READY,
+ * and a blank/whitespace-only legacy `folderId`.
+ *
+ * This reads the SAVED config, never the local picker state, because that is
+ * what the server merges against. Picking a folder in the dropdown and NOT
+ * pressing "Save Settings" leaves the row folder-less while the panel happily
+ * shows the folder's name — which is exactly how a user ends up pressing a
+ * Resume button that cannot succeed.
+ */
+export function driveWatchHasNoUsableFolder(
+  watch: {
+    folderId: string;
+    rawFolderId: string | null;
+    readyFolderId: string | null;
+  } | null,
+): boolean {
+  if (!watch) return false;
+  return (
+    watch.rawFolderId === null &&
+    watch.readyFolderId === null &&
+    watch.folderId.trim().length === 0
+  );
+}
 
 // ─── Searchable folder picker ────────────────────────────────────────────────
 
@@ -382,6 +442,11 @@ export function DriveAutoPostSettings({
     DEFAULT_INSTAGRAM_SETTINGS,
   );
   const [driveSaving, setDriveSaving] = useState(false);
+  // In-flight guard for the pause/resume toggle. Without one, a double-click
+  // fires two PATCHes that flip isActive in opposite directions and the row
+  // lands wherever the race does — and the loser's failure toast then blames
+  // the user's own second click.
+  const [driveToggling, setDriveToggling] = useState(false);
   // In-flight guard for the non-Ultra "Clear READY subfolder" escape hatch.
   const [clearingReady, setClearingReady] = useState(false);
   const [showInstructions, setShowInstructions] = useState(false);
@@ -427,6 +492,19 @@ export function DriveAutoPostSettings({
   // Fallback mirrors the Campaign.dailyVideos column default (1), so an
   // unloaded/absent campaign displays the real default rather than a stale 3.
   const dailyTarget = driveCampaign?.dailyVideos ?? 1;
+
+  // ── Resume is only offered when it can succeed (2026-08 production bug) ────
+  // The server 400s any activation of a watch row with no usable folder. The
+  // panel renders off `driveWatch.driveConnected`, which is true the moment
+  // Google Drive OAuth completes — BEFORE a folder is picked — so the OAuth
+  // stub row (folderId "") rendered the full schedule UI and a Resume button
+  // whose only possible outcome was that 400. PAUSE is never blocked:
+  // deactivating a broken row is always allowed and is the one thing that
+  // fixes the corrupt `folderId:"" / isActive:true` shape.
+  const resumeBlocked =
+    !!driveWatch &&
+    !driveWatch.isActive &&
+    driveWatchHasNoUsableFolder(driveWatch);
 
 
   // ─── Fetch drive watch config when campaign changes ────────────────────────
@@ -673,15 +751,32 @@ export function DriveAutoPostSettings({
       const res = await fetch(`/api/campaigns/${driveCampaignId}/drive-watch`, {
         method: "DELETE",
       });
-      if (!res.ok) throw new Error("Failed to disconnect");
+      if (!res.ok) {
+        // Same swallow as the pause/resume toggle had, on the button sitting
+        // right next to it — DELETE is session-only (not Pro-gated) but it can
+        // still 401/404/500, and "Failed to disconnect Google Drive." said
+        // which of those exactly as often as never.
+        reportDriveFailure(
+          toast.error,
+          "DriveAutoPost disconnect",
+          "Couldn't disconnect Google Drive",
+          await readApiFailure(res),
+        );
+        return;
+      }
       setDriveWatch(null);
       setSelectedFolderId("");
       setSelectedFolderName("");
       setReadyFolderInput("");
       setDriveFolders([]);
       toast.success("Google Drive disconnected.");
-    } catch {
-      toast.error("Failed to disconnect Google Drive.");
+    } catch (err) {
+      reportDriveFailure(
+        toast.error,
+        "DriveAutoPost disconnect",
+        "Couldn't disconnect Google Drive",
+        networkApiFailure(err),
+      );
     }
   };
 
@@ -825,34 +920,82 @@ export function DriveAutoPostSettings({
       });
 
       if (!res.ok) {
-        const d = await res.json();
-        throw new Error(d.error || "Failed to save settings");
+        // Was a bare `await res.json()`, which itself THROWS on a bodyless or
+        // HTML error response (Next returns one for an uncaught route throw) —
+        // turning a 500 into an unrelated SyntaxError in the catch below.
+        reportDriveFailure(
+          toast.error,
+          "DriveAutoPost save",
+          "Couldn't save Drive auto-post settings",
+          await readApiFailure(res),
+        );
+        return;
       }
 
       const updated = (await res.json()) as DriveWatchConfig;
       setDriveWatch(updated);
       toast.success("Drive auto-post settings saved!");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to save settings");
+      reportDriveFailure(
+        toast.error,
+        "DriveAutoPost save",
+        "Couldn't save Drive auto-post settings",
+        networkApiFailure(err),
+      );
     } finally {
       setDriveSaving(false);
     }
   };
 
   const handleTogglePause = async () => {
-    if (!driveCampaignId || !driveWatch) return;
+    if (!driveCampaignId || !driveWatch || driveToggling) return;
+    const resuming = !driveWatch.isActive;
+    // Say what the user was trying to do, in the toast, always. "Failed to
+    // update status." never even said which direction it was going.
+    const action = resuming ? "Couldn't resume auto-post" : "Couldn't pause auto-post";
+
+    // The one refusal we can answer BEFORE spending a request: the server will
+    // 400 any activation of a row with no usable folder. The Resume button is
+    // disabled in this state, so reaching here means the config changed under
+    // us (another tab cleared the folder) — tell the user what to do instead of
+    // round-tripping to a message about `folderId`.
+    if (resuming && driveWatchHasNoUsableFolder(driveWatch)) {
+      toast.error(
+        `${action}: no Drive folder is saved for this campaign yet. Pick a folder, then press Save Settings.`,
+      );
+      return;
+    }
+
+    setDriveToggling(true);
     try {
       const res = await fetch(`/api/campaigns/${driveCampaignId}/drive-watch`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isActive: !driveWatch.isActive }),
+        body: JSON.stringify({ isActive: resuming }),
       });
-      if (!res.ok) throw new Error("Failed to update");
+      if (!res.ok) {
+        reportDriveFailure(
+          toast.error,
+          "DriveAutoPost toggle",
+          action,
+          await readApiFailure(res),
+        );
+        return;
+      }
       const updated = (await res.json()) as DriveWatchConfig;
       setDriveWatch(updated);
       toast.success(updated.isActive ? "Auto-post resumed." : "Auto-post paused.");
-    } catch {
-      toast.error("Failed to update status.");
+    } catch (err) {
+      // Only a transport-level failure (or an unreadable 200 body) lands here
+      // now — every HTTP refusal returned above with the server's own reason.
+      reportDriveFailure(
+        toast.error,
+        "DriveAutoPost toggle",
+        action,
+        networkApiFailure(err),
+      );
+    } finally {
+      setDriveToggling(false);
     }
   };
 
@@ -871,13 +1014,27 @@ export function DriveAutoPostSettings({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ readyFolderId: null }),
       });
-      if (!res.ok) throw new Error("Failed to clear");
+      if (!res.ok) {
+        reportDriveFailure(
+          toast.error,
+          "DriveAutoPost clear-READY",
+          "Couldn't clear the READY subfolder",
+          await readApiFailure(res),
+        );
+        return;
+      }
       const updated = (await res.json()) as DriveWatchConfig;
       setDriveWatch(updated);
       setReadyFolderInput("");
       toast.success("READY subfolder cleared. Importing from the linked folder.");
-    } catch {
-      toast.error("Failed to clear the READY subfolder.");
+    } catch (err) {
+      // Same swallow as the pause/resume toggle had — same fix.
+      reportDriveFailure(
+        toast.error,
+        "DriveAutoPost clear-READY",
+        "Couldn't clear the READY subfolder",
+        networkApiFailure(err),
+      );
     } finally {
       setClearingReady(false);
     }
@@ -1391,6 +1548,13 @@ export function DriveAutoPostSettings({
                           variant="secondary"
                           size="sm"
                           onClick={handleTogglePause}
+                          isLoading={driveToggling}
+                          disabled={resumeBlocked}
+                          title={
+                            resumeBlocked
+                              ? "Save a Drive folder before resuming auto-post."
+                              : undefined
+                          }
                         >
                           {driveWatch.isActive ? (
                             <>
@@ -1406,6 +1570,18 @@ export function DriveAutoPostSettings({
                         </Button>
                       )}
                     </div>
+
+                    {/* An always-failing button is worse than an absent one, but
+                        a disabled button with no explanation is worse still —
+                        the whole reason this bug was unreportable is that
+                        nothing on screen said why. */}
+                    {resumeBlocked && (
+                      <p className="text-xs text-amber-500 dark:text-amber-400">
+                        Auto-post can&apos;t resume yet: no Drive folder is saved
+                        for this campaign. Pick a folder above, then press Save
+                        Settings.
+                      </p>
+                    )}
                   </>
                 )}
               </div>
