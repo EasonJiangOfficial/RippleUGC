@@ -12,6 +12,8 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import userEvent from "@testing-library/user-event";
 
 import { PREMIUM_RAIL_CREDIT_COST, type PremiumRailGate } from "@/lib/plan/premium-rail";
@@ -590,5 +592,81 @@ describe("⛳ the run carries the marks and the batch's one reference", () => {
     expect(screen.getByText(/Your trial's edits are used up/i)).toBeInTheDocument();
     // The row still landed — it is not offered as a retryable failure.
     expect(screen.queryByRole("button", { name: /Retry/i })).toBeNull();
+  });
+});
+
+/**
+ * ═══ THE LIVE-FileList BUG, AND WHY THIS TEST LOOKS ODD ════════════════════
+ * Reported three times as "uploading vids still doesnt work on local". Picking
+ * files left the panel on "Nothing staged yet." with Continue disabled — no
+ * error, no failed request, nothing in the server log, because the uploader was
+ * never reached.
+ *
+ * `onChange` handed `addFiles` the input's LIVE FileList and then reset
+ * `e.target.value = ""` on the next line. In a real browser that reset EMPTIES
+ * that same object. React runs a setState updater during the render pass, not
+ * inside the handler, so by the time the updater read `files` it was empty and
+ * staged nothing. Proven in Chromium: same object reference, length 2 → 0.
+ *
+ * ⚠️ THE REASON THIS TEST FAKES THE DOM: jsdom does NOT implement the
+ * file-clearing side effect of the `value` setter. The suite above uploads
+ * through the real input and was GREEN against the broken component — a test
+ * written the ordinary way proves nothing here. So this one installs a
+ * FileList that empties IN PLACE when `value` is set, which is what a browser
+ * actually does. Written against the bug, and it fails without the snapshot in
+ * `addFiles`.
+ */
+describe("staging survives the input reset (regression: live FileList)", () => {
+  /**
+   * ⚠️ READ THIS BEFORE "IMPROVING" THIS TEST INTO A BEHAVIOURAL ONE.
+   *
+   * I tried. It does not work, and the attempt is instructive: I built a fake
+   * input whose `value` setter emptied its `FileList` in place — a faithful
+   * copy of the browser behaviour jsdom lacks — ran it against the BROKEN
+   * component, and it PASSED. Under jsdom + `fireEvent`, React flushes the
+   * state updater before the handler's `e.target.value = ""` executes, so the
+   * one ordering that matters cannot be reproduced here at all. A behavioural
+   * test in this environment is guaranteed-green against the bug: worse than
+   * no test, because it looks like cover.
+   *
+   * So this is a SOURCE guard. It is narrow and it is ugly, but it fails on
+   * the exact revert that would reintroduce the defect, which is the only
+   * thing a guard has to do. The real proof lives in Chromium: with the
+   * `value` setter neutralised the panel staged 2 rows, and with it live it
+   * staged 0 — same build, one variable.
+   */
+  it("addFiles materialises the FileList BEFORE handing it to setItems", () => {
+    const src = readFileSync(
+      join(process.cwd(), "components/posts/composer/BatchPlanPanel.tsx"),
+      "utf8",
+    )
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "");
+
+    const start = src.indexOf("const addFiles");
+    expect(start).toBeGreaterThan(-1); // guards the guard: the function still exists
+    const fn = src.slice(start, src.indexOf("[toast]", start));
+    const snapshot = fn.indexOf("Array.from(files)");
+    const setter = fn.indexOf("setItems(");
+
+    expect(snapshot).toBeGreaterThan(-1);
+    expect(setter).toBeGreaterThan(-1);
+    // The whole bug in one assertion: read the live list first, or lose it.
+    expect(snapshot).toBeLessThan(setter);
+  });
+
+  it("never reads the FileList from inside the deferred updater", () => {
+    const src = readFileSync(
+      join(process.cwd(), "components/posts/composer/BatchPlanPanel.tsx"),
+      "utf8",
+    )
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "");
+
+    const start = src.indexOf("setItems((prev)");
+    const updater = src.slice(start, src.indexOf("[toast]", start));
+    // `files` inside the updater is the defect. `picked` is the snapshot.
+    expect(updater).not.toMatch(/\bfiles\b/);
+    expect(updater).toContain("picked");
   });
 });

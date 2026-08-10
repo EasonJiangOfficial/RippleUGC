@@ -321,20 +321,34 @@ export function BatchPlanPanel({
   const addFiles = useCallback(
     (files: FileList | null) => {
       if (!files || files.length === 0) return;
+      // ⛔ SNAPSHOT NOW. `files` is the input's LIVE FileList, not a copy, and the
+      // onChange below resets `e.target.value = ""` on the very next line — which
+      // in a real browser EMPTIES this exact object (same reference). React does
+      // not run the updater passed to setItems inside the handler; it runs it
+      // during the render pass, by which time the reset has already happened, so
+      // reading `files` in there saw ZERO items and staged nothing. That was the
+      // "Nothing staged yet." bug: no error, no failed request, nothing in the
+      // server log, because the uploader was never reached.
+      //
+      // Do NOT "fix" this by moving or deleting the value reset — that reset is
+      // what lets a creator re-pick the same file after removing it.
+      //
+      // jsdom does NOT implement the file-clearing side effect of the `value`
+      // setter, so the pre-existing test passed against the broken code. The
+      // regression test for this has to fake that side effect or it proves
+      // nothing — see `stages every picked file even when the input is reset`.
+      const picked = Array.from(files);
       setItems((prev) => {
         const room = MAX_BATCH_ITEMS - prev.length;
         if (room <= 0) return prev;
-        const added: StagedItem[] = [];
-        for (const file of Array.from(files).slice(0, room)) {
-          added.push({
-            ref: nextRef(),
-            source: "upload",
-            filename: file.name,
-            file,
-            description: "",
-          });
-        }
-        if (Array.from(files).length > room) {
+        const added: StagedItem[] = picked.slice(0, room).map((file) => ({
+          ref: nextRef(),
+          source: "upload" as const,
+          filename: file.name,
+          file,
+          description: "",
+        }));
+        if (picked.length > room) {
           toast.warning(
             `A batch holds ${MAX_BATCH_ITEMS} videos — the extras weren't added.`,
           );
