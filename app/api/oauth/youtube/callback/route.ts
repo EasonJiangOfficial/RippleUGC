@@ -16,6 +16,7 @@ import { matchQueue } from "@/lib/queue";
 import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
 import { requireDefined } from "@/lib/guards";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
+import { resolveCreatorCampaignBinding } from "@/lib/connected-account/admin-connect";
 import { popupCloseOrRedirect, sessionExpiredResponse } from "@/lib/oauth-callback";
 import { logOAuthFailure, branchForReason } from "@/lib/oauth-telemetry";
 import {
@@ -129,17 +130,31 @@ async function youtubeCallbackHandler(req: NextRequest) {
 
   // Verify the authenticated user actually owns the requested campaign — prevents
   // an attacker from binding their freshly-connected YT channel to a victim's campaign.
+  //
+  // Unlike the IG/TikTok callbacks (which silently drop an unowned campaign),
+  // this one HARD-FAILS on NOT_OWNED, and that stays exactly as it was.
+  // ADMIN_CONTROLLED is deliberately NOT routed into that failure: a boosted
+  // campaign IS the creator's, they simply do not choose its posting account
+  // (lib/connected-account/admin-connect-policy.ts). So the channel connects
+  // ACCOUNT-LEVEL — the same outcome as a no-campaign connect, and the same
+  // outcome the other two callbacks produce — instead of dead-ending the user
+  // on an `invalid_campaign` screen that would send them to support with the
+  // wrong question.
   let campaignId: string | null = null;
   if (rawCampaignId) {
-    const owned = await prisma.campaign.findFirst({
-      where: { id: rawCampaignId, userId: userId! },
-      select: { id: true },
-    });
-    if (!owned) {
+    const binding = await resolveCreatorCampaignBinding(rawCampaignId, userId!);
+    if (binding.reason === "NOT_OWNED") {
       console.warn("[youtube/callback] Rejected campaignId not owned by user:", { userId, rawCampaignId });
       return youtubeFail(req, "invalid_campaign");
     }
-    campaignId = owned.id;
+    if (binding.reason === "ADMIN_CONTROLLED") {
+      console.warn(
+        "[youtube/callback] campaign is BOOSTED — its posting account is admin-bound; " +
+          "connecting account-level instead:",
+        { userId, rawCampaignId },
+      );
+    }
+    campaignId = binding.bind;
   }
 
   if (errorParam || !code) {
