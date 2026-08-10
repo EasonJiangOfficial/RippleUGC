@@ -6,7 +6,7 @@
  * sites; it used to live inside PostStatus sections.)
  *
  * Two variants:
- *   1. `variant="empty"` — section is empty. Reads "Add your first row".
+ *   1. `variant="empty"` — section is empty. Reads "Add your first video".
  *   2. `variant="footer"` — section has rows. Reads "Add row".
  *
  * WHY "row" AND NOT "post" (2026-08-09). The owner asked for this control by
@@ -54,7 +54,7 @@ export function emptyStatusRowLabel(
   _phase: CreativePhase,
   variant: EmptyStatusRowVariant,
 ): string {
-  if (variant === "empty") return "Add your first row";
+  if (variant === "empty") return "Add your first video";
   return "Add row";
 }
 

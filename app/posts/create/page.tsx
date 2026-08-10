@@ -481,7 +481,7 @@ function AutoPosterPageInner() {
           {([
             { key: "new" as const, label: "New video", icon: Plus },
             { key: "planner" as const, label: "Planner", icon: ListVideo },
-            { key: "campaigns" as const, label: "Campaigns", icon: Folders },
+            { key: "campaigns" as const, label: "UGC Deals", icon: Folders },
           ]).map(({ key, label, icon: Icon }) => {
             const isActive = activeTab === key;
             return (

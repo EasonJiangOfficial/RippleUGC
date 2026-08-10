@@ -348,7 +348,7 @@ export function CampaignsPageContent({
         </div>
       ) : (
         <PageHeader
-          title="Campaigns"
+          title="UGC Deals"
           description="Track your posts and manage your campaigns."
           actions={headerActions}
         />
@@ -394,7 +394,7 @@ export function CampaignsPageContent({
               has no OWN campaigns (only communities / partnered brands). */}
           {own.length > 0 && (
             <CampaignSection
-              title="Campaigns"
+              title="UGC Deals"
               campaigns={own}
               onDeleteRequest={setCampaignToDelete}
             />

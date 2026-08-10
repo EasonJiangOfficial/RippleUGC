@@ -181,7 +181,7 @@ describe("PostPlannerTable — Add row is reachable in the DEFAULT (flat) view",
     render(<PostPlannerTable onRowClick={() => {}} />);
 
     const button = await screen.findByTestId("empty-phase-row-empty");
-    expect(button.textContent).toContain("Add your first row");
+    expect(button.textContent).toContain("Add your first video");
   });
 
   /**
