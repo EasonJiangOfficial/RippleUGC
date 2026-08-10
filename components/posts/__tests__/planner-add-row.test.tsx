@@ -183,6 +183,37 @@ describe("PostPlannerTable — Add row is reachable in the DEFAULT (flat) view",
     const button = await screen.findByTestId("empty-phase-row-empty");
     expect(button.textContent).toContain("Add your first row");
   });
+
+  /**
+   * OWNER, 2026-08-09, with a screenshot of 126 POSTED and nothing else:
+   * "add row should still be there even though theres no rows".
+   *
+   * Two behaviours combined into a dead end. `buildDateSections` DROPS empty
+   * buckets, and the `posted` section is deliberately denied a footer (you
+   * cannot schedule into the past). So a creator whose posts have all been
+   * published rendered exactly ONE section — `posted`, footerless — while the
+   * empty-planner fallback was keyed on `dateSections.length === 0` and
+   * therefore did not fire. Result: no Add row anywhere on the page.
+   *
+   * The fallback is now keyed on "no UPCOMING section", not "no sections".
+   */
+  it("offers Add row when every post is already POSTED and nothing is upcoming", async () => {
+    stubFetch({
+      campaigns: [campaign("camp-1", 0)],
+      posts: [
+        { ...post("p-1", todayAt(9), "camp-1"), creativePhase: "POSTED", status: "PUBLISHED" },
+        { ...post("p-2", todayAt(11), "camp-1"), creativePhase: "POSTED", status: "PUBLISHED" },
+      ],
+    });
+    render(<PostPlannerTable onRowClick={() => {}} />);
+
+    // …but the creator is not stranded. The posted archive still renders and
+    // still has no footer of its own (you cannot schedule into the past).
+    expect(screen.queryByTestId("add-post-footer-posted")).toBeNull();
+    // …but the creator is not stranded: the fallback carries the control.
+    const button = await screen.findByTestId("empty-phase-row-empty");
+    expect(button.textContent).toContain("Add");
+  });
 });
 
 describe("PostPlannerTable — what Add row actually does", () => {
