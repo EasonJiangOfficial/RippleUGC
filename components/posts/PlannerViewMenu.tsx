@@ -48,9 +48,9 @@ import {
 import {
   PLANNER_VIEW_LABELS,
   PLANNER_VIEWS,
+  PLANNER_ORGANIZE_LABEL,
   plannerControlLabel,
   plannerViewOnlyLabel,
-  summarizePlannerControl,
   type PlannerView,
 } from "@/lib/planner/view-control";
 
@@ -81,9 +81,7 @@ export function PlannerViewMenu({
     sortMode !== undefined &&
     onSortModeChange !== undefined;
 
-  const label = hasGroupSort
-    ? summarizePlannerControl(groupMode, sortMode, view)
-    : PLANNER_VIEW_LABELS[view];
+  const label = hasGroupSort ? PLANNER_ORGANIZE_LABEL : PLANNER_VIEW_LABELS[view];
   const ariaLabel = hasGroupSort
     ? plannerControlLabel(groupMode, sortMode, view)
     : plannerViewOnlyLabel(view);

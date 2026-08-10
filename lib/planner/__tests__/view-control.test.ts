@@ -9,13 +9,13 @@
 import { describe, it, expect } from "vitest";
 import {
   PLANNER_GROUP_SHORT_LABELS,
+  PLANNER_ORGANIZE_LABEL,
   PLANNER_SORT_SHORT_LABELS,
   PLANNER_VIEW_LABELS,
   PLANNER_VIEWS,
   plannerControlLabel,
   plannerViewControlLabel,
   plannerViewOnlyLabel,
-  summarizePlannerControl,
   summarizePlannerView,
 } from "@/lib/planner/view-control";
 import { PLANNER_GROUP_MODES } from "@/lib/planner/group-mode";
@@ -94,26 +94,34 @@ describe("PLANNER_VIEW_LABELS", () => {
   });
 });
 
-describe("summarizePlannerControl", () => {
-  it("names all THREE axes, not just Group/Sort", () => {
-    expect(summarizePlannerControl("none", "recent", "list")).toBe(
-      "Flat · Newest · List",
-    );
-    expect(summarizePlannerControl("phase", "custom", "calendar")).toBe(
-      "By phase · Custom · Calendar",
-    );
+describe("PLANNER_ORGANIZE_LABEL", () => {
+  // REPLACES the old `summarizePlannerControl` suite (owner instruction,
+  // 2026-08-10: "dont show the options just lable the button Organize").
+  // That function rendered the live three-axis state as the button's visible
+  // label and had exactly one caller, so it was deleted rather than left dead.
+  it("is the static word the trigger shows", () => {
+    expect(PLANNER_ORGANIZE_LABEL).toBe("Organize");
   });
 
-  it("is summarizePlannerView plus the view, not a re-derivation", () => {
+  it("does not vary with state — that is the whole point", () => {
+    // A constant cannot vary, so what is actually worth pinning is that no
+    // axis value leaked into it. If someone reintroduces a summary here, this
+    // fails.
     for (const g of PLANNER_GROUP_MODES) {
       for (const s of PLANNER_SORT_MODES) {
-        for (const v of PLANNER_VIEWS) {
-          expect(summarizePlannerControl(g, s, v)).toBe(
-            `${summarizePlannerView(g, s)} · ${PLANNER_VIEW_LABELS[v]}`,
-          );
-        }
+        expect(PLANNER_ORGANIZE_LABEL).not.toContain(summarizePlannerView(g, s));
       }
     }
+    for (const v of PLANNER_VIEWS) {
+      expect(PLANNER_ORGANIZE_LABEL).not.toContain(PLANNER_VIEW_LABELS[v]);
+    }
+  });
+
+  it("the three-axis state still reaches assistive tech through plannerControlLabel", () => {
+    // The state did not disappear, it moved. This is the guard that keeps the
+    // label change from silently costing a11y.
+    expect(plannerControlLabel("none", "recent", "list")).toContain("List");
+    expect(plannerControlLabel("phase", "custom", "calendar")).toContain("Calendar");
   });
 });
 
