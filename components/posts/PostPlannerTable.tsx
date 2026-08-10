@@ -2279,13 +2279,23 @@ export function PostPlannerTable({
           );
         })}
 
-      {groupMode === "none" && dateSections.length === 0 && !query.trim() && (
+      {groupMode === "none" &&
+        !dateSections.some((s) => s.key !== "posted") &&
+        !query.trim() && (
         <Card className="p-12 text-center">
           <Inbox className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
-          <p className="text-lg text-themed-muted mb-5">Nothing planned yet.</p>
-          {/* A dead end otherwise: with no sections there is no section footer
-              to hang the Add-row control on, so the empty planner offered no
-              way out of itself. */}
+          <p className="text-lg text-themed-muted mb-5">
+            {dateSections.length === 0
+              ? "Nothing planned yet."
+              : "Nothing coming up."}
+          </p>
+          {/* A dead end otherwise. The condition is "no UPCOMING section",
+              NOT "no sections at all": buildDateSections drops empty buckets,
+              and `posted` is deliberately denied a footer (you cannot schedule
+              into the past). So a creator whose posts have ALL been published
+              rendered exactly one section, `posted`, with no footer on it and
+              no empty-card fallback — no way to add a row anywhere on the
+              page. Reported 2026-08-09 with 126 posted and nothing upcoming. */}
           <div className="max-w-xs mx-auto">
             <EmptyStatusRow
               phase="NOT_STARTED"
