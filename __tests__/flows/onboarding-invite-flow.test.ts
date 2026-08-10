@@ -26,6 +26,31 @@ const store = vi.hoisted(() => ({
   seq: 0,
 }));
 
+/**
+ * The accept route fires `autoAddBrandCreatorsAsInspirationSources` as a
+ * fire-and-forget side effect (`void ...`, app/api/invites/[token]/accept/
+ * route.ts:139 and :183). This suite does not test inspiration sync, and its
+ * prisma mock deliberately models only the accept flow — so the real function
+ * threw `TypeError: Cannot read properties of undefined (reading 'findMany')`
+ * on its first delegate call and lib/brand-inspiration.ts's deliberate catch
+ * ("Never block the caller's lifecycle event on inspiration-sync failures")
+ * swallowed it, printing a stack per accept. The tests passed throughout; the
+ * output was pure noise, and it drowned real signal in CI logs.
+ *
+ * Stubbing the boundary is this repo's EXISTING convention for this exact
+ * route — app/api/invites/[token]/accept/__tests__/{payment-copy,cap-gating,
+ * community-redirect}.test.ts and app/api/invites/[token]/__tests__/route.test.ts
+ * all already do it. These two suites were simply the ones that missed it.
+ *
+ * Nothing measurable changes: the fan-out already terminated at its first
+ * statement, so a no-op stub does exactly what the real call was doing, minus
+ * the stack trace. Inspiration fan-out itself is covered directly by
+ * inspiration-fanout.test.ts.
+ */
+vi.mock("@/lib/brand-inspiration", () => ({
+  autoAddBrandCreatorsAsInspirationSources: vi.fn(async () => {}),
+}));
+
 vi.mock("@/lib/prisma", () => {
   const genId = () => `id-${++store.seq}`;
   const prisma = {

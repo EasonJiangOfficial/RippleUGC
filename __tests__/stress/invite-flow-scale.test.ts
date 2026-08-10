@@ -6,6 +6,10 @@
  * and fires `autoAddBrandCreatorsAsInspirationSources` to sync inspiration
  * both directions. Many creators can accept against the same brand
  * concurrently; each must land in a clean state without dupes or deadlocks.
+ *
+ * ⚠️ THE INSPIRATION FAN-OUT IS STUBBED HERE and is NOT what this suite
+ * measures — see the vi.mock below and the note beside the elapsed-time
+ * assertion. It is covered by inspiration-fanout.test.ts.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -54,6 +58,31 @@ function serialize<T>(fn: () => Promise<T>): Promise<T> {
   );
   return run;
 }
+
+/**
+ * The accept route fires `autoAddBrandCreatorsAsInspirationSources` as a
+ * fire-and-forget side effect (`void ...`, app/api/invites/[token]/accept/
+ * route.ts:139 and :183). This suite does not test inspiration sync, and its
+ * prisma mock deliberately models only the accept flow — so the real function
+ * threw `TypeError: Cannot read properties of undefined (reading 'findMany')`
+ * on its first delegate call and lib/brand-inspiration.ts's deliberate catch
+ * ("Never block the caller's lifecycle event on inspiration-sync failures")
+ * swallowed it, printing a stack per accept. The tests passed throughout; the
+ * output was pure noise, and it drowned real signal in CI logs.
+ *
+ * Stubbing the boundary is this repo's EXISTING convention for this exact
+ * route — app/api/invites/[token]/accept/__tests__/{payment-copy,cap-gating,
+ * community-redirect}.test.ts and app/api/invites/[token]/__tests__/route.test.ts
+ * all already do it. These two suites were simply the ones that missed it.
+ *
+ * Nothing measurable changes: the fan-out already terminated at its first
+ * statement, so a no-op stub does exactly what the real call was doing, minus
+ * the stack trace. Inspiration fan-out itself is covered directly by
+ * inspiration-fanout.test.ts.
+ */
+vi.mock("@/lib/brand-inspiration", () => ({
+  autoAddBrandCreatorsAsInspirationSources: vi.fn(async () => {}),
+}));
 
 vi.mock("@/lib/prisma", () => {
   const genId = () => `id-${++store.seq}`;
@@ -422,17 +451,32 @@ describe("Stress: invite accept at scale", () => {
       expect((inv as Record<string, unknown>).status).toBe("ACCEPTED");
     }
 
-    // No runaway elapsed — 100 concurrent accepts shouldn't take >10s even
-    // with serializable inspiration-sync fan-out.
+    // No runaway elapsed — 100 concurrent accepts shouldn't take >10s.
     expect(elapsed).toBeLessThan(15000);
 
-    // NOTE: Inspiration fan-out (`autoAddBrandCreatorsAsInspirationSources`)
-    // is called via `void ...` inside the accept route — fire-and-forget. The
-    // returned Promise is not awaited, so the scheduled upserts may not have
-    // flushed by the time this assertion runs. Inspiration-fanout.test.ts
-    // covers that mechanism directly. Here we only assert the core sync: the
-    // accept transitions (membership + campaign copy + invite status) all
-    // completed deterministically before the HTTP response.
+    // ⚠️ THIS BOUND DOES NOT COVER INSPIRATION-SYNC COST, AND THE COMMENT THAT
+    // SAID IT DID WAS WRONG. It previously read "…even with serializable
+    // inspiration-sync fan-out", which was never true here: this suite's
+    // prisma mock models only the accept flow, so the real fan-out threw on
+    // its FIRST delegate call (`prisma.postTarget.findMany`, undefined) and
+    // lib/brand-inspiration.ts's deliberate catch swallowed it. The fan-out
+    // has therefore always been a no-op in this test, and the elapsed bound
+    // has always measured the accept path alone. The module is now stubbed at
+    // the boundary (see the vi.mock at the top), which changes no timing —
+    // it only stops printing 100 stack traces per run.
+    //
+    // If someone wants this to genuinely bound fan-out cost, that is a real
+    // piece of work: the mock needs ~12 more delegates (campaignRefreshLink,
+    // refreshTarget, refreshTag, refreshTagOnTarget, publicCreator — pulled in
+    // transitively via lib/refresh/targets.ts). Do that deliberately, and
+    // delete the stub above when you do; do not assume the bound covers it.
+    //
+    // Inspiration fan-out is called via `void ...` inside the accept route
+    // (fire-and-forget), so its Promise is not awaited and its writes may not
+    // have flushed when this assertion runs. inspiration-fanout.test.ts covers
+    // that mechanism directly. Here we only assert the core sync: the accept
+    // transitions (membership + campaign copy + invite status) all completed
+    // deterministically before the HTTP response.
     //
     // BUG SURFACED (low-severity): fire-and-forget inspiration sync can
     // silently lose its work if the Node process exits (or the Next.js
