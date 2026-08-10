@@ -8,7 +8,7 @@
  *
  * Covered:
  *  1. YOUTUBE publish dispatch — happy path (correct args, platformPostId persisted)
- *  2. Title derivation — multi-line caption → first line ≤100 chars as title
+ *  2. Title derivation — multi-line caption → whole caption, flattened, ≤100 chars
  *  3. Token refresh on 401 → retry via refreshAccountToken
  *  4. Auto-refresh views — syncYouTubePosts called and counts accumulated
  *  5. Warmup filter — YOUTUBE accounts excluded from warmup queue
@@ -69,6 +69,7 @@ import { syncYouTubePosts } from "@/lib/sync/youtube-sync";
 import { decrypt } from "@/lib/encrypt";
 import { refreshAccountToken } from "@/lib/token-refresh";
 import { prisma } from "@/lib/prisma";
+import { buildYouTubePublishTitle } from "@/lib/posts/final-caption";
 
 // ─── Types (mirrors worker internals) ────────────────────────────────────────
 
@@ -92,10 +93,12 @@ interface MockTarget {
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 /**
- * Mirrors worker logic: derive YouTube title from caption first line (≤100 chars).
+ * The worker calls the real thing (worker/index.ts → buildYouTubePublishTitle),
+ * so this seam calls it too rather than re-deriving a title that can drift.
+ * Title = the WHOLE caption, flattened to one line and capped at 100.
  */
 function deriveYouTubeTitle(caption: string): string {
-  return caption.split("\n")[0]?.trim() || "Untitled";
+  return buildYouTubePublishTitle(null, caption, null, null);
 }
 
 /**
@@ -231,7 +234,7 @@ describe("Worker dispatch — YouTube publish", () => {
     expect(vi.mocked(publishToYouTube)).toHaveBeenCalledWith(
       "decrypted:raw-encrypted-token",
       videoUrl,
-      "My first Short",
+      "My first Short This is a great video #youtube",
       caption,
     );
   });
@@ -256,32 +259,32 @@ describe("Worker dispatch — YouTube publish", () => {
 });
 
 describe("Worker dispatch — title derivation", () => {
-  it("uses the first line of a multi-line caption as the title", () => {
+  it("uses the WHOLE multi-line caption as the title, flattened to one line", () => {
     const caption = "First line is my title\nSecond line\nThird line";
-    expect(deriveYouTubeTitle(caption)).toBe("First line is my title");
+    expect(deriveYouTubeTitle(caption)).toBe(
+      "First line is my title Second line Third line",
+    );
   });
 
-  it("trims leading/trailing whitespace from the first line", () => {
-    expect(deriveYouTubeTitle("  Trimmed Title  \nLine 2")).toBe("Trimmed Title");
+  it("trims and collapses the caption's whitespace", () => {
+    expect(deriveYouTubeTitle("  Trimmed Title  \nLine 2")).toBe(
+      "Trimmed Title Line 2",
+    );
   });
 
   it("falls back to Untitled when caption is empty", () => {
     expect(deriveYouTubeTitle("")).toBe("Untitled");
   });
 
-  it("falls back to Untitled when first line is only whitespace", () => {
-    expect(deriveYouTubeTitle("   \nSome content")).toBe("Untitled");
+  it("uses the later lines when the first line is only whitespace", () => {
+    expect(deriveYouTubeTitle("   \nSome content")).toBe("Some content");
   });
 
   it("title is at most 100 chars", () => {
-    const longLine = "A".repeat(120);
-    const caption = `${longLine}\nSecond line`;
-    // deriveYouTubeTitle itself doesn't slice (the slice happens in publishToYouTube's safeTitle).
-    // The worker passes the raw first line; publishing lib handles the slice.
-    // We verify the title is derived from the first line (length check on lib behavior separately).
-    const title = deriveYouTubeTitle(caption);
-    // At the worker seam the first line is passed as-is; we assert it equals the first line.
-    expect(title).toBe(longLine);
+    const caption = `${"A".repeat(120)}\nSecond line`;
+    // The cap is enforced here now (buildYouTubePublishTitle), not only in
+    // publishToYouTube's safeTitle — the Data API refuses a >100 title.
+    expect(deriveYouTubeTitle(caption)).toBe("A".repeat(100));
   });
 
   it("single-line caption uses the entire caption as title", () => {
