@@ -58,11 +58,20 @@
  *                            Double-gating them is exactly what
  *                            hideable-nav-items refused to do for the same
  *                            three keys.
- *   todos / weekly-goals     withheld from EVERY surface right now by the one
- *                            temporary owner switch in
- *                            lib/community/hidden-tabs.ts. A manager toggle for
- *                            a tab nobody can see would be a control that
- *                            controls nothing.
+ *   todos / weekly-goals     have their own dedicated org-level MASTER toggle
+ *                            (Settings → Features: `todosAndWeeklyGoalsEnabled`,
+ *                            lib/org/todos-weekly-goals.ts), for the same reason
+ *                            roadmap/opportunities are absent — double-gating is
+ *                            the call hideable-nav-items.ts already makes.
+ *                            (This entry previously read "a manager toggle for a
+ *                            tab nobody can see would be a control that controls
+ *                            nothing", because the tabs were hidden outright by
+ *                            the temporary 2026-08-08 switch. That switch is
+ *                            gone: the owner asked on 2026-08-09 for the tabs
+ *                            back ON by default with a setting that turns them
+ *                            off "for everyone", and MASTER — not a member block
+ *                            — is the shape that reaches the LEADER surfaces he
+ *                            named too.)
  *   members tab itself       load-bearing navigation — the member view's only
  *                            always-present tab, the same way
  *                            dashboard/creators/settings are never hideable

@@ -34,6 +34,14 @@ const communityFields = {
   // is a community concept, so the brand route must never read or persist it
   // (codex round-2 finding 17). See prisma/schema.prisma User.opportunitiesEnabled.
   opportunitiesEnabled: true,
+  // To-Dos + Weekly Goals MASTER toggle (Settings → Features, owner
+  // 2026-08-09) — org-wide, covers the LEADER creator-detail tabs as well as
+  // the member surfaces, and 404s every org-scoped to-do/weekly-goal route when
+  // off. Defaults ON. Present on BOTH settings routes (unlike
+  // opportunitiesEnabled): the owner asked for it on the brand side too. See
+  // prisma/schema.prisma User.todosAndWeeklyGoalsEnabled,
+  // lib/org/todos-weekly-goals.ts.
+  todosAndWeeklyGoalsEnabled: true,
   // Member-dashboard visibility toggles (Settings → Features) — see
   // prisma/schema.prisma User.showMemberDashboardRoadmap/showMemberDashboardTodos.
   showMemberDashboardRoadmap: true,
@@ -75,6 +83,12 @@ const patchSchema = z.object({
   // like roadmapEnabled/alertsEnabled (gate below). The brand settings route
   // intentionally omits this field (codex round-2 finding 17).
   opportunitiesEnabled: z.boolean().optional(),
+  // To-Dos + Weekly Goals MASTER toggle. Like roadmapEnabled/alertsEnabled and
+  // UNLIKE showMemberDashboardTodos (a dashboard-declutter preference that
+  // takes nothing out of effect), switching this off puts the whole combined
+  // feature out of effect: both leader tabs go, both member tabs go, and every
+  // org-scoped to-do/weekly-goal route 404s. Owner-only (gate below).
+  todosAndWeeklyGoalsEnabled: z.boolean().optional(),
   // Member-dashboard visibility toggles (Settings → Features): hide the
   // Roadmap tab and/or the combined To-dos + Weekly-goals tabs on MEMBER
   // dashboards. UNLIKE roadmapEnabled/alertsEnabled/opportunitiesEnabled,
@@ -169,6 +183,7 @@ export async function PATCH(req: NextRequest) {
     (parsed.data.roadmapEnabled !== undefined ||
       parsed.data.alertsEnabled !== undefined ||
       parsed.data.opportunitiesEnabled !== undefined ||
+      parsed.data.todosAndWeeklyGoalsEnabled !== undefined ||
       parsed.data.showMemberDashboardRoadmap !== undefined ||
       parsed.data.showMemberDashboardTodos !== undefined ||
       parsed.data.hiddenNavItems !== undefined ||

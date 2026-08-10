@@ -62,9 +62,75 @@ describe("FeaturesSettingsCard · owner (default / disabled=false)", () => {
     expect(screen.getByTestId("alerts-enabled-toggle")).not.toHaveAttribute(
       "disabled",
     );
+    expect(
+      screen.getByTestId("todos-weekly-goals-enabled-toggle"),
+    ).not.toHaveAttribute("disabled");
     expect(screen.getByRole("button", { name: /save features/i })).not
       .toBeDisabled();
     expect(screen.queryByText(/owner only/i)).toBeNull();
+  });
+});
+
+/**
+ * ORG-WIDE To-Dos + Weekly Goals master toggle (owner, 2026-08-09: *"by default
+ * it should be on, you should be able to disable it for everyone in
+ * settings"*). Unlike the Opportunities toggle — deliberately COMMUNITY-only —
+ * this one is on BOTH lenses, because both mount the same leader member-ops card.
+ */
+describe("FeaturesSettingsCard · To-dos & Weekly goals master toggle", () => {
+  it.each(["/api/brand/settings", "/api/community/settings"])(
+    "%s: renders the toggle, ON by default when the payload omits the field",
+    async (endpoint) => {
+      stubFetch({ roadmapEnabled: true, alertsEnabled: true });
+      render(<FeaturesSettingsCard endpoint={endpoint} />);
+      await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      const toggle = screen.getByTestId("todos-weekly-goals-enabled-toggle");
+      expect(toggle).toBeTruthy();
+      expect(toggle).toBeChecked();
+    },
+  );
+
+  it("reflects a stored OFF value", async () => {
+    stubFetch({
+      roadmapEnabled: true,
+      alertsEnabled: true,
+      todosAndWeeklyGoalsEnabled: false,
+    });
+    render(<FeaturesSettingsCard endpoint="/api/brand/settings" />);
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("todos-weekly-goals-enabled-toggle"),
+      ).not.toBeChecked(),
+    );
+  });
+
+  it("PATCHes the field from BOTH lenses (unlike opportunitiesEnabled)", async () => {
+    stubFetch({ roadmapEnabled: true, alertsEnabled: true });
+    render(<FeaturesSettingsCard endpoint="/api/brand/settings" />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByTestId("todos-weekly-goals-enabled-toggle"));
+    fireEvent.click(screen.getByRole("button", { name: /save features/i }));
+
+    await waitFor(() => {
+      const patch = fetchMock.mock.calls.find(
+        (c: unknown[]) => (c[1] as RequestInit | undefined)?.method === "PATCH",
+      );
+      expect(patch).toBeTruthy();
+      const body = JSON.parse(String((patch![1] as RequestInit).body));
+      expect(body.todosAndWeeklyGoalsEnabled).toBe(false);
+      // The brand mount must still never put opportunitiesEnabled on the wire.
+      expect(body).not.toHaveProperty("opportunitiesEnabled");
+    });
+  });
+
+  it("is disabled for a non-owner, like every other field on this card", async () => {
+    stubFetch({ roadmapEnabled: true, alertsEnabled: true });
+    render(<FeaturesSettingsCard endpoint="/api/brand/settings" disabled />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(
+      screen.getByTestId("todos-weekly-goals-enabled-toggle"),
+    ).toBeDisabled();
   });
 });
 

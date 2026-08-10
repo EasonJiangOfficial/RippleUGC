@@ -156,6 +156,11 @@ describe("GET /api/creator/programs — memberships (relation: MEMBER)", () => {
         // deep link can disappear with the tab. Neither seeded org hides
         // anything, so it is true — today's behaviour, preserved by default.
         courseEnabled: true,
+        // Org-wide To-Dos + Weekly Goals master toggle (owner, 2026-08-09).
+        // Neither seeded org sets the column, and the route FAILS OPEN on an
+        // absent value, so both rows report true — which is also the requested
+        // default ("by default it should be on").
+        todosAndWeeklyGoalsEnabled: true,
         relation: "MEMBER",
       },
       {
@@ -165,9 +170,35 @@ describe("GET /api/creator/programs — memberships (relation: MEMBER)", () => {
         roadmapEnabled: false,
         opportunitiesEnabled: true,
         courseEnabled: true,
+        todosAndWeeklyGoalsEnabled: true,
         relation: "MEMBER",
       },
     ]);
+  });
+
+  // ── Org-wide To-Dos + Weekly Goals master toggle (owner, 2026-08-09) ─────
+  it("reports todosAndWeeklyGoalsEnabled=false when the org switched the feature off", async () => {
+    seedActing();
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      {
+        brand: {
+          id: "community-1",
+          name: "Leader Name",
+          brandName: "Creator Catalyst",
+          orgType: "COMMUNITY",
+          roadmapEnabled: true,
+          opportunitiesEnabled: false,
+          todosAndWeeklyGoalsEnabled: false,
+        },
+      },
+    ]);
+    const res = await GET();
+    const { programs } = await res.json();
+    expect(programs).toHaveLength(1);
+    expect(programs[0].todosAndWeeklyGoalsEnabled).toBe(false);
+    // Scoped: the other gates this row carries are untouched.
+    expect(programs[0].roadmapEnabled).toBe(true);
+    expect(programs[0].courseEnabled).toBe(true);
   });
 
   // ── Per-block member visibility (owner, 2026-08-08) ──────────────────────

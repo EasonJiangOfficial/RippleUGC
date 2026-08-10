@@ -162,6 +162,85 @@ beforeEach(() => {
 });
 
 describe("ensureDailyRows", () => {
+  /**
+   * THE OWNER'S QUESTION, 2026-08-09: "I want to make sure template rows still
+   * load in when I set the daily posting target on the campaigns right?"
+   *
+   * This is that question asked directly of the engine, with nothing already
+   * on the day: set dailyVideos = 3, get exactly three real, empty, fillable
+   * rows for TODAY at 09:00 / 13:00 / 17:00 local. Every other test in this
+   * block probes an edge (deficit, cap, idempotency); this one pins the plain
+   * happy path so a regression there cannot hide behind them.
+   */
+  it("dailyVideos = 3 on an empty day → exactly THREE rows for today at 09/13/17 local", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      {
+        id: "camp-frase",
+        dailyVideos: 3,
+        createdAt: new Date("2026-06-01T00:00:00Z"),
+      },
+    ]);
+    mocks.prisma.scheduledPost.count
+      .mockResolvedValueOnce(0) // nothing scheduled today yet
+      .mockResolvedValueOnce(0); // no accumulated unfilled drafts
+
+    const res = await ensureDailyRows({
+      userId: "u-owner",
+      today: "2026-08-09",
+      tzOffsetMinutes: 0, // UTC, so local hour === UTC hour in the assertion
+    });
+
+    expect(res.created).toBe(3);
+    const arg = mocks.prisma.scheduledPost.createMany.mock.calls[0][0];
+    expect(arg.data).toHaveLength(3);
+    expect(
+      arg.data.map((r: { scheduledAt: Date }) => r.scheduledAt.toISOString()),
+    ).toEqual([
+      "2026-08-09T09:00:00.000Z",
+      "2026-08-09T13:00:00.000Z",
+      "2026-08-09T17:00:00.000Z",
+    ]);
+    // They are fillable planner rows, not publishable posts: no video, no
+    // targets, empty description, NOT_STARTED.
+    for (const row of arg.data) {
+      expect(row.campaignId).toBe("camp-frase");
+      expect(row.description).toBe("");
+      expect(row.creativePhase).toBe("NOT_STARTED");
+      expect(row.status).toBe("SCHEDULED");
+      expect("videoId" in row).toBe(false);
+    }
+  });
+
+  it("raising the daily target mid-day tops the day up to the NEW number", async () => {
+    // dailyVideos 3 → 5 with three rows already down: two more, and numbered
+    // from the unfilled remainder (slots 3 and 4) so they don't clone 09:00.
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      {
+        id: "camp-frase",
+        dailyVideos: 5,
+        createdAt: new Date("2026-06-01T00:00:00Z"),
+      },
+    ]);
+    mocks.prisma.scheduledPost.count
+      .mockResolvedValueOnce(3) // today's three existing rows
+      .mockResolvedValueOnce(3); // under the anti-runaway cap
+
+    const res = await ensureDailyRows({
+      userId: "u-owner",
+      today: "2026-08-09",
+      tzOffsetMinutes: 0,
+    });
+
+    expect(res.created).toBe(2);
+    const arg = mocks.prisma.scheduledPost.createMany.mock.calls[0][0];
+    const hours = arg.data.map((r: { scheduledAt: Date }) =>
+      r.scheduledAt.getUTCHours(),
+    );
+    // perDay 5 → step 2.4h; slots 3 and 4 → 09 + 7 = 16 and 09 + 10 = 19.
+    expect(hours).toEqual([16, 19]);
+    expect(new Set(hours).size).toBe(2);
+  });
+
   it("skips ULTRA creators — script-drop cron owns their daily rows", async () => {
     mocks.prisma.user.findUnique.mockResolvedValue({ plan: "ULTRA" });
 
