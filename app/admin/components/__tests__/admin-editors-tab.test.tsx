@@ -100,9 +100,46 @@ function makeWithdrawal(overrides: Partial<WithdrawalRow> = {}): WithdrawalRow {
   };
 }
 
+/**
+ * One row of `GET /api/admin/editor-tax-forms` — owner 2026-08-09, "can I just
+ * send them a form through ripple and they have to fill it out and reupload it
+ * into ripple and we're good".
+ *
+ * ⚠️ NOTE WHAT IS NOT ON THIS TYPE: no storage key, no download URL, no
+ * filename. A list is the surface that gets screenshotted and pasted into a
+ * support thread, and a signed W-8BEN carries a legal name, a home address and
+ * a date of birth.
+ */
+interface TaxFormRow {
+  editorUserId: string;
+  editor: { name: string | null; email: string };
+  usPerson: boolean | null;
+  onFile: boolean;
+  formType: string | null;
+  label: string | null;
+  uploadedAt: string | null;
+}
+
+function makeTaxForm(overrides: Partial<TaxFormRow> = {}): TaxFormRow {
+  return {
+    editorUserId: "user_1",
+    editor: { name: "Jamie Editor", email: "jamie@example.com" },
+    usPerson: false,
+    onFile: true,
+    formType: "W8BEN",
+    label: "W-8BEN",
+    uploadedAt: "2026-08-10T09:00:00.000Z",
+    ...overrides,
+  };
+}
+
 function stubFetch(opts: {
   listEditors: () => EditorRow[];
   listEarnings?: () => EarningRow[];
+  /** Omitted = the route answers with NO `editors` key — an older/partial
+   *  response the tab must survive rather than crash on. */
+  listTaxForms?: () => TaxFormRow[];
+  taxRetrieveResponse?: { status: number; body: Record<string, unknown> };
   /** Omitted = the route answers with NO `requests` key — an older/partial
    *  response the tab must survive rather than crash on. */
   listWithdrawals?: () => WithdrawalRow[];
@@ -122,6 +159,42 @@ function stubFetch(opts: {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ method, url: String(url), body });
 
+    if (method === "GET" && String(url).includes("/api/admin/editor-tax-forms")) {
+      return Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve(
+            opts.listTaxForms ? { editors: opts.listTaxForms() } : {},
+          ),
+      });
+    }
+    if (method === "POST" && String(url).includes("/api/admin/editor-tax-forms")) {
+      const r =
+        opts.taxRetrieveResponse ?? {
+          status: 200,
+          body: {
+            formId: "tf_1",
+            formType: "W8BEN",
+            label: "W-8BEN",
+            contentType: "application/pdf",
+            downloadUrl: "https://bucket.example/signed?X-Amz-Signature=z",
+            expiresInSeconds: 120,
+            logged: true,
+            accesses: [
+              {
+                id: "acc_1",
+                viewedByEmail: "owner@rippleugc.com",
+                viewedAt: "2026-08-12T10:00:00.000Z",
+              },
+            ],
+          },
+        };
+      return Promise.resolve({
+        ok: r.status < 300,
+        status: r.status,
+        json: () => Promise.resolve(r.body),
+      });
+    }
     if (method === "GET" && String(url).includes("/api/admin/editor-withdrawals")) {
       return Promise.resolve({
         ok: true,
@@ -608,5 +681,186 @@ describe("AdminEditorsTab — editor withdrawal requests", () => {
     render(<AdminEditorsTab />);
     fireEvent.click(await screen.findByRole("button", { name: /i paid this/i }));
     expect(await screen.findByText(/already SETTLED/i)).toBeTruthy();
+  });
+});
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * THE TAX-FORM SECTION. Owner, 2026-08-09: "can I just send them a form through
+ * ripple and they have to fill it out and reupload it into ripple and we're
+ * good".
+ *
+ * The two properties worth a test each:
+ *   1. ⛔ THE LIST SHOWS PRESENCE, NEVER THE DOCUMENT — no key, no URL until
+ *      somebody deliberately asks for one.
+ *   2. ⛔ ASKING IS RECORDED, and the admin who asks is TOLD it was recorded.
+ *      A silent audit log changes nobody's behaviour.
+ */
+describe("AdminEditorsTab — editor tax forms", () => {
+  const openSpy = () => vi.spyOn(window, "open").mockImplementation(() => null);
+
+  it("lists who has a certificate on file and who does not", async () => {
+    stubFetch({
+      listEditors: () => [makeRow()],
+      listTaxForms: () => [
+        makeTaxForm(),
+        makeTaxForm({
+          editorUserId: "user_2",
+          editor: { name: null, email: "nothing@example.com" },
+          usPerson: null,
+          onFile: false,
+          formType: null,
+          label: null,
+          uploadedAt: null,
+        }),
+      ],
+    });
+    render(<AdminEditorsTab />);
+
+    // ⚠️ AWAIT A ROW, NOT THE HEADING COPY. The section's own blurb names
+    // "W-8BEN", so awaiting that would resolve before the fetch had landed and
+    // every assertion after it would race an empty table.
+    expect(await screen.findByText(/Missing — cannot be paid/i)).toBeTruthy();
+    // ⚠️ NAMES THE CONSEQUENCE, not just the absence — an admin scanning this
+    // table needs to know a missing form is a BLOCKER, not a to-do.
+    expect(screen.getByText(/W-8BEN · /)).toBeTruthy();
+    expect(screen.getByText(/1 missing/)).toBeTruthy();
+  });
+
+  it("says a withdrawal cannot be requested without one", async () => {
+    stubFetch({ listEditors: () => [makeRow()], listTaxForms: () => [makeTaxForm()] });
+    render(<AdminEditorsTab />);
+    const emphasised = await screen.findByText(
+      /A withdrawal cannot be requested without one/i,
+    );
+    // The <strong> above only carries the clause; the WHY is its parent.
+    const blurb = emphasised.parentElement;
+    expect(blurb?.textContent).toMatch(/before the first payment/i);
+    expect(blurb?.textContent).toMatch(/recorded against your account/i);
+    expect(blurb?.textContent).toMatch(/never\s*sends them to the IRS/i);
+  });
+
+  it("⛔ THE LIST CARRIES NO KEY AND NO URL", async () => {
+    stubFetch({ listEditors: () => [makeRow()], listTaxForms: () => [makeTaxForm()] });
+    render(<AdminEditorsTab />);
+    // Await the ROW (the button only exists once a form is on file), so the
+    // scan below runs against a fully-rendered table rather than a spinner.
+    await screen.findByRole("button", { name: /open form \(logged\)/i });
+    expect(document.body.innerHTML).not.toContain("editor-tax-forms/");
+    expect(document.body.innerHTML).not.toContain("X-Amz-Signature");
+    expect(document.body.innerHTML).not.toContain("bucket.example");
+  });
+
+  it("opening a form POSTs for it, and TELLS the admin it was recorded", async () => {
+    const open = openSpy();
+    const { calls } = stubFetch({
+      listEditors: () => [makeRow()],
+      listTaxForms: () => [makeTaxForm()],
+    });
+    render(<AdminEditorsTab />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /open form \(logged\)/i }),
+    );
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "POST" && c.url.includes("/api/admin/editor-tax-forms"),
+        ),
+      ).toBe(true),
+    );
+    const post = calls.find(
+      (c) => c.method === "POST" && c.url.includes("/api/admin/editor-tax-forms"),
+    );
+    expect(post?.body).toEqual({ editorUserId: "user_1" });
+
+    const banner = await screen.findByRole("alert");
+    expect(banner.textContent).toMatch(/recorded against your account/i);
+    // The document itself opens in a new tab — the signed URL expires in two
+    // minutes and the admin must not lose this page to it.
+    expect(open).toHaveBeenCalledWith(
+      "https://bucket.example/signed?X-Amz-Signature=z",
+      "_blank",
+      "noopener,noreferrer",
+    );
+  });
+
+  it("shows WHO has opened that editor's documents, including the read just made", async () => {
+    openSpy();
+    stubFetch({ listEditors: () => [makeRow()], listTaxForms: () => [makeTaxForm()] });
+    render(<AdminEditorsTab />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /open form \(logged\)/i }),
+    );
+    expect(await screen.findByText(/owner@rippleugc\.com/)).toBeTruthy();
+    expect(
+      screen.getByText(/Who has opened jamie@example\.com/i),
+    ).toBeTruthy();
+  });
+
+  it("⚠️ SHOUTS when the access log could not be written", async () => {
+    // An unrecorded read of a tax document has to be visible, not silent.
+    openSpy();
+    stubFetch({
+      listEditors: () => [makeRow()],
+      listTaxForms: () => [makeTaxForm()],
+      taxRetrieveResponse: {
+        status: 200,
+        body: {
+          formId: "tf_1",
+          label: "W-8BEN",
+          downloadUrl: "https://bucket.example/signed?X-Amz-Signature=z",
+          expiresInSeconds: 120,
+          logged: false,
+          accesses: [],
+        },
+      },
+    });
+    render(<AdminEditorsTab />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /open form \(logged\)/i }),
+    );
+    const banner = await screen.findByRole("alert");
+    expect(banner.textContent).toMatch(/could NOT be written/i);
+  });
+
+  it("offers NO open button for an editor with no form", async () => {
+    stubFetch({
+      listEditors: () => [makeRow()],
+      listTaxForms: () => [makeTaxForm({ onFile: false, label: null, uploadedAt: null })],
+    });
+    render(<AdminEditorsTab />);
+    await screen.findByText(/Missing — cannot be paid/i);
+    expect(screen.queryByRole("button", { name: /open form/i })).toBeNull();
+  });
+
+  it("surfaces a refused retrieval instead of opening nothing silently", async () => {
+    const open = openSpy();
+    stubFetch({
+      listEditors: () => [makeRow()],
+      listTaxForms: () => [makeTaxForm()],
+      taxRetrieveResponse: {
+        status: 404,
+        body: { error: "No tax form is on file for that editor." },
+      },
+    });
+    render(<AdminEditorsTab />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /open form \(logged\)/i }),
+    );
+    expect(await screen.findByText(/No tax form is on file/i)).toBeTruthy();
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("survives a route that answers without an `editors` key", async () => {
+    // Same defensiveness the withdrawals and earnings sections already apply.
+    stubFetch({ listEditors: () => [makeRow()] });
+    render(<AdminEditorsTab />);
+    expect(
+      await screen.findByText(/No editors have set up a payout account yet/i),
+    ).toBeTruthy();
   });
 });

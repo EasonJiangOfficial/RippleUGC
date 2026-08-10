@@ -33,6 +33,9 @@ const db = vi.hoisted(() => ({
     updateMany: vi.fn(),
   },
   editorPayoutAccount: { findUnique: vi.fn() },
+  // The TAX GATE (owner 2026-08-09). `getEditorTaxFormStatus` and
+  // `getFiledEditorTaxFormId` both read this table.
+  editorTaxForm: { findFirst: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 
@@ -57,6 +60,20 @@ const ACCOUNT_VIEW_ROW = {
   paypalEmailMasked: "ed****@example.com",
   version: 1,
   updatedAt: new Date("2026-08-09T10:00:00Z"),
+  // The ONE tax question, answered: an editor in the Philippines.
+  usPerson: false,
+};
+
+/** A FILED W-8BEN, as `getEditorTaxFormStatus` selects it. */
+const FILED_TAX_FORM = {
+  id: "tf_1",
+  formType: "W8BEN",
+  status: "FILED",
+  contentType: "application/pdf",
+  sizeBytes: 51200,
+  uploadedAt: new Date("2026-08-09T09:00:00Z"),
+  supersededAt: null,
+  createdAt: new Date("2026-08-09T08:00:00Z"),
 };
 
 function seed({
@@ -64,6 +81,12 @@ function seed({
   committedCents = 0,
   openRequest = null as null | Record<string, unknown>,
   hasDestination = true,
+  // ⚠️ THE TAX GATE DEFAULTS TO SATISFIED. It is a NEW blocker (owner
+  // 2026-08-09) sitting in front of every pre-existing assertion in this file;
+  // defaulting it to "missing" would silently convert all of them into tests of
+  // the blocked state. The gate has its own describe block below.
+  usPerson = false as boolean | null,
+  hasTaxForm = true,
 }) {
   db.editorEarning.aggregate.mockResolvedValue({
     _sum: { amountCents: recordedCents },
@@ -77,8 +100,13 @@ function seed({
       if (!hasDestination) return null;
       // `getEditorPayoutAccountView` and `requestEditorWithdrawal` select
       // different shapes off the same row; serve whichever was asked for.
-      return select.paypalEmailEncrypted ? DESTINATION : ACCOUNT_VIEW_ROW;
+      return select.paypalEmailEncrypted
+        ? DESTINATION
+        : { ...ACCOUNT_VIEW_ROW, usPerson };
     },
+  );
+  db.editorTaxForm.findFirst.mockImplementation(async () =>
+    hasTaxForm ? FILED_TAX_FORM : null,
   );
 }
 
@@ -519,5 +547,144 @@ describe("the admin queue read", () => {
     expect(
       db.editorWithdrawalRequest.findMany.mock.calls[0][0].select,
     ).not.toHaveProperty("paypalEmailEncrypted");
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * ⛔ THE TAX CERTIFICATE GATE — owner, 2026-08-09: *"can I just send them a
+ * form through ripple and they have to fill it out and reupload it into ripple
+ * and we're good"*.
+ *
+ * A W-8BEN documents that a payment was correctly treated AT THE TIME IT WAS
+ * MADE. Collected after the fact it documents nothing about the payments that
+ * already happened — so the refusal has to sit on the REQUEST, in the same
+ * shape as the owner's 10-credit floor, and not in a banner.
+ */
+describe("a signed tax form is required before anything can be asked for", () => {
+  it("refuses when the US-person question has never been answered", async () => {
+    seed({ recordedCents: 5000, usPerson: null, hasTaxForm: false });
+    const result = await requestEditorWithdrawal("ed_1");
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.refusal).toBe("NO_TAX_FORM");
+    // ⚠️ The message must name the QUESTION, not a form they have not been
+    // told about — "tax form missing" to someone who was never asked anything
+    // reads as a bug.
+    expect(result.error).toMatch(/US person/i);
+    expect(result.error).toMatch(/BEFORE you are paid/i);
+    expect(db.editorWithdrawalRequest.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the question is answered but no form came back, and NAMES the form", async () => {
+    seed({ recordedCents: 5000, usPerson: false, hasTaxForm: false });
+    const result = await requestEditorWithdrawal("ed_1");
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.refusal).toBe("NO_TAX_FORM");
+    // "A tax form is required" makes a Filipino editor go and work out WHICH
+    // of the IRS's forms a foreign contractor files.
+    expect(result.error).toContain("W-8BEN");
+    expect(db.editorWithdrawalRequest.create).not.toHaveBeenCalled();
+  });
+
+  it("names the W-9 instead for an editor who says they ARE a US person", async () => {
+    seed({ recordedCents: 5000, usPerson: true, hasTaxForm: false });
+    const result = await requestEditorWithdrawal("ed_1");
+    if (result.ok) throw new Error("unreachable");
+    expect(result.error).toContain("W-9");
+    expect(result.error).not.toContain("W-8BEN");
+  });
+
+  it("blocks BEFORE the money checks — the form is asked for on the first look", async () => {
+    // An editor with 70 cents and no form should be told about the FORM, not
+    // sent away to earn more and then told about the form.
+    seed({ recordedCents: 70, usPerson: null, hasTaxForm: false });
+    const result = await requestEditorWithdrawal("ed_1");
+    if (result.ok) throw new Error("unreachable");
+    expect(result.refusal).toBe("NO_TAX_FORM");
+  });
+
+  it("still refuses NO_DESTINATION first — there is nothing to gate a payment to", async () => {
+    seed({ recordedCents: 5000, hasDestination: false, hasTaxForm: false });
+    const result = await requestEditorWithdrawal("ed_1");
+    if (result.ok) throw new Error("unreachable");
+    expect(result.refusal).toBe("NO_DESTINATION");
+  });
+
+  it("`canRequest` is FALSE without a form — the button must not enable and then refuse", async () => {
+    seed({ recordedCents: 5000, hasTaxForm: false });
+    const summary = await getEditorWithdrawalSummary("ed_1");
+    expect(summary.hasTaxForm).toBe(false);
+    expect(summary.canRequest).toBe(false);
+    // …and TRUE once it is on file, so the assertion is not vacuous.
+    seed({ recordedCents: 5000, hasTaxForm: true });
+    expect((await getEditorWithdrawalSummary("ed_1")).canRequest).toBe(true);
+  });
+
+  it("the summary carries PRESENCE ONLY — no key, no path, no document", async () => {
+    seed({ recordedCents: 5000 });
+    const summary = await getEditorWithdrawalSummary("ed_1");
+    expect(summary.hasTaxForm).toBe(true);
+    expect(summary.taxFormLabel).toBe("W-8BEN");
+    expect(summary.usPerson).toBe(false);
+    const raw = JSON.stringify(summary);
+    expect(raw).not.toContain("editor-tax-forms");
+    expect(raw).not.toContain("formStoragePath");
+    expect(Object.keys(summary)).not.toContain("taxFormId");
+  });
+
+  it("SNAPSHOTS the certificate id onto the request", async () => {
+    // ⚠️ THE AUDIT PROPERTY. Years later, "which W-8BEN was on file when this
+    // was paid?" has exactly one answer, and re-uploading a form (which
+    // SUPERSEDES rather than replaces) cannot rewrite it.
+    seed({ recordedCents: 1400 });
+    db.editorWithdrawalRequest.create.mockResolvedValue({
+      id: "wr_1",
+      amountCents: 1400,
+      status: "REQUESTED",
+      paypalEmailMasked: "ed****@example.com",
+      requestedAt: new Date("2026-08-09T12:00:00Z"),
+      settledAt: null,
+      cancelledAt: null,
+    });
+    await requestEditorWithdrawal("ed_1");
+    expect(
+      db.editorWithdrawalRequest.create.mock.calls[0][0].data.taxFormId,
+    ).toBe("tf_1");
+  });
+
+  it("refuses if the form is superseded between the summary read and the write", async () => {
+    // The same race the destination read already guards. `taxFormId` is NOT
+    // NULL at the database, so the alternative is a constraint error.
+    seed({ recordedCents: 1400 });
+    let call = 0;
+    db.editorTaxForm.findFirst.mockImplementation(async () => {
+      call += 1;
+      // First read (the summary) sees it; the re-read before the insert does
+      // not.
+      return call === 1 ? FILED_TAX_FORM : null;
+    });
+    const result = await requestEditorWithdrawal("ed_1");
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.refusal).toBe("NO_TAX_FORM");
+    expect(db.editorWithdrawalRequest.create).not.toHaveBeenCalled();
+  });
+
+  it("only a FILED form counts — a PENDING upload is not a certificate", async () => {
+    seed({ recordedCents: 5000 });
+    await getEditorWithdrawalSummary("ed_1");
+    const where = db.editorTaxForm.findFirst.mock.calls[0][0].where;
+    expect(where.status).toBe("FILED");
+    expect(where.userId).toBe("ed_1");
+  });
+
+  it("the tax read is scoped to the editor's OWN rows", async () => {
+    seed({ recordedCents: 5000 });
+    await getEditorWithdrawalSummary("ed_2");
+    for (const call of db.editorTaxForm.findFirst.mock.calls) {
+      expect(call[0].where.userId).toBe("ed_2");
+    }
   });
 });

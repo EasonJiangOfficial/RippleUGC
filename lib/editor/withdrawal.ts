@@ -61,6 +61,22 @@
  * payment. Until then the earnings stay RECORDED and the withdrawal row is the
  * record that the editor was paid.
  *
+ * ═══ THE TAX CERTIFICATE IS A SECOND, EQUALLY HARD GATE ════════════════════
+ * Owner, 2026-08-09: *"can I just send them a form through ripple and they have
+ * to fill it out and reupload it into ripple and we're good"*.
+ *
+ * A W-8BEN documents that a payment was correctly treated AT THE TIME IT WAS
+ * MADE, so it is worth almost nothing collected afterwards. The refusal
+ * therefore sits HERE, in the same shape as the owner's 10-credit floor —
+ * `NO_TAX_FORM`, naming exactly what is missing — and not in a banner an editor
+ * can scroll past. The created row SNAPSHOTS the certificate's id, so years
+ * later "which form was on file when this was paid?" has one answer, and
+ * `EditorWithdrawalRequest.taxFormId` is NOT NULL so the database says the same
+ * thing the handler does.
+ *
+ * ⛔ NO TAX POSITION IS TAKEN ANYWHERE IN THIS FILE. No withholding, no
+ * year-to-date accumulator, no 1099 — see lib/editor/tax-form.ts.
+ *
  * lib-only + WORKER-SAFE: Prisma only (plus two pure helpers). No Next imports.
  */
 import type { Prisma } from "@prisma/client";
@@ -69,6 +85,7 @@ import { prisma } from "@/lib/prisma";
 // 2026-08-08, "One credit is $1 USD".
 import { CREDIT_CENTS, formatCredits } from "@/lib/credits/cash-value";
 import { getEditorPayoutAccountView } from "./payout-account";
+import { getEditorTaxFormStatus, getFiledEditorTaxFormId } from "./tax-form";
 
 type PrismaOrTx = typeof prisma | Prisma.TransactionClient;
 
@@ -132,11 +149,31 @@ export interface EditorWithdrawalSummary {
   readonly hasDestination: boolean;
   readonly paypalEmailMasked: string | null;
   readonly openRequest: EditorWithdrawalRequestView | null;
+  /**
+   * ⚠️ TAX — the second hard gate. `null` for `usPerson` means the ONE
+   * question has not been answered yet, which is a different missing thing
+   * from "answered but no signed form uploaded", and the surface has to be able
+   * to say which. NONE of these fields carries any part of the DOCUMENT: the
+   * storage key is never selected by this module at all.
+   */
+  readonly usPerson: boolean | null;
+  readonly hasTaxForm: boolean;
+  /** "W-8BEN" / "W-9" — the human spelling, or null when nothing is on file. */
+  readonly taxFormLabel: string | null;
+  readonly taxFormFiledAt: Date | null;
 }
 
 export type EditorWithdrawalRefusal =
   /** No PayPal address on file. The owner has nowhere to send it. */
   | "NO_DESTINATION"
+  /**
+   * The US-person question is unanswered, or the signed certificate is not on
+   * file. Deliberately ONE refusal rather than two: the surface distinguishes
+   * the two cases from `usPerson` / `hasTaxForm` on the summary, and a refusal
+   * union that grows a code per missing field stops being a shape callers can
+   * exhaustively handle.
+   */
+  | "NO_TAX_FORM"
   /** Under 10 credits. The refusal names the shortfall. */
   | "BELOW_MINIMUM"
   /** A request is already open. One at a time — see the partial unique index. */
@@ -204,7 +241,7 @@ export async function getEditorWithdrawalSummary(
   editorUserId: string,
   client: PrismaOrTx = prisma,
 ): Promise<EditorWithdrawalSummary> {
-  const [recorded, committed, openRow, destination] = await Promise.all([
+  const [recorded, committed, openRow, destination, tax] = await Promise.all([
     client.editorEarning.aggregate({
       where: { editorUserId, status: "RECORDED" },
       _sum: { amountCents: true },
@@ -221,6 +258,7 @@ export async function getEditorWithdrawalSummary(
       select: REQUEST_VIEW_SELECT,
     }),
     getEditorPayoutAccountView(editorUserId, client),
+    getEditorTaxFormStatus(editorUserId, client),
   ]);
 
   const recordedCents = recorded._sum.amountCents ?? 0;
@@ -241,11 +279,49 @@ export async function getEditorWithdrawalSummary(
     minimumCents: EDITOR_WITHDRAWAL_MINIMUM_CENTS,
     shortfallCents,
     canRequest:
-      destination.configured && shortfallCents === 0 && openRow === null,
+      destination.configured &&
+      // ⚠️ THE TAX GATE IS PART OF `canRequest`, NOT ONLY OF THE REFUSAL. A
+      // button that is enabled and then refuses is a button that teaches an
+      // editor the product is broken.
+      tax.satisfied &&
+      shortfallCents === 0 &&
+      openRow === null,
     hasDestination: destination.configured,
     paypalEmailMasked: destination.paypalEmailMasked,
     openRequest: openRow ? toView(openRow) : null,
+    usPerson: tax.usPerson,
+    hasTaxForm: tax.filed !== null,
+    taxFormLabel: tax.filed?.label ?? null,
+    taxFormFiledAt: tax.filed?.uploadedAt ?? null,
   };
+}
+
+/**
+ * The refusal text for the tax gate. TWO messages behind ONE refusal code,
+ * because "you have not answered the question" and "you answered it but never
+ * sent the form back" need different next actions from the editor — and a
+ * refusal that says "tax form missing" to someone who has not yet been asked
+ * anything reads as a bug.
+ *
+ * ⚠️ IT NAMES THE FORM. Owner 2026-08-09: *"can I just send them a form through
+ * ripple"*. "A tax form is required" makes a Filipino editor go and find out
+ * which of the IRS's forms a foreign contractor files; "send us your W-8BEN"
+ * does not.
+ */
+function taxRefusalMessage(summary: EditorWithdrawalSummary): string {
+  if (summary.usPerson === null) {
+    return (
+      "Answer the tax question on your payout details first — whether you are " +
+      "a US person decides which form we need from you. We have to have it on " +
+      "file BEFORE you are paid, not after."
+    );
+  }
+  const label = summary.usPerson ? "W-9" : "W-8BEN";
+  return (
+    `Send back your signed ${label} before requesting a withdrawal. Download ` +
+    `the blank form from your payout details, sign it, and upload it there. ` +
+    `We have to have it on file BEFORE you are paid, not after.`
+  );
 }
 
 /** A Prisma unique-constraint violation. */
@@ -288,6 +364,18 @@ export async function requestEditorWithdrawal(
       error:
         "Add your PayPal email before requesting a withdrawal — there is " +
         "nowhere to send the money without it.",
+      summary,
+    };
+  }
+  // ⚠️ BEFORE the money checks, and before ALREADY_OPEN: this is the one the
+  // whole lane exists for, and the ordering means an editor is told to send the
+  // form the FIRST time they look at the screen rather than after they have
+  // cleared the balance hurdle.
+  if (summary.usPerson === null || !summary.hasTaxForm) {
+    return {
+      ok: false,
+      refusal: "NO_TAX_FORM",
+      error: taxRefusalMessage(summary),
       summary,
     };
   }
@@ -341,6 +429,24 @@ export async function requestEditorWithdrawal(
     };
   }
 
+  // Re-read the FILED certificate id here, immediately before the insert, for
+  // the same reason the ciphertext is re-read above: the summary is a snapshot
+  // taken earlier, and the row this request pins itself to must be the one that
+  // is on file NOW. A re-upload between the two reads supersedes the old form,
+  // and the payment must name the certificate it was actually made under.
+  const taxFormId = await getFiledEditorTaxFormId(editorUserId, client);
+  if (!taxFormId) {
+    // The form was superseded (and not yet replaced) between the summary read
+    // and here. Refuse rather than inserting — `taxFormId` is NOT NULL, so the
+    // alternative is a constraint error, and this is a better message.
+    return {
+      ok: false,
+      refusal: "NO_TAX_FORM",
+      error: taxRefusalMessage(summary),
+      summary,
+    };
+  }
+
   try {
     const row = await client.editorWithdrawalRequest.create({
       data: {
@@ -352,6 +458,9 @@ export async function requestEditorWithdrawal(
         paypalEmailEncrypted: account.paypalEmailEncrypted,
         paypalEmailMasked: account.paypalEmailMasked,
         destinationVersion: account.version,
+        // SNAPSHOT, same discipline: which W-8BEN / W-9 was on file when this
+        // payment was authorised. NOT NULL at the database.
+        taxFormId,
       },
       select: REQUEST_VIEW_SELECT,
     });

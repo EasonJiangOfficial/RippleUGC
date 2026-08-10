@@ -23,7 +23,13 @@ const authMock = vi.hoisted(() => ({ requireEditor: vi.fn() }));
 vi.mock("@/lib/editor/auth", () => authMock);
 
 const db = vi.hoisted(() => ({
-  editorPayoutAccount: { findUnique: vi.fn(), upsert: vi.fn() },
+  editorPayoutAccount: {
+    findUnique: vi.fn(),
+    upsert: vi.fn(),
+    // The ONE tax question (owner 2026-08-09) is written with updateMany, not
+    // update: a missing row is a refusal an editor can act on, not a throw.
+    updateMany: vi.fn(),
+  },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 
@@ -249,6 +255,85 @@ describe("⛔ RESPONSE-BODY SENTINEL — the address never comes back whole", ()
       paypalEmailMasked: null,
       version: null,
       updatedAt: null,
+      // THE ONE TAX QUESTION (owner 2026-08-09), unanswered. `null` is a real
+      // third state, not "absent" — a withdrawal is refused while it is null,
+      // so the surface has to be able to tell "not asked" from "answered no".
+      usPerson: null,
     });
+  });
+});
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * THE ONE TAX QUESTION, asked AT PAYOUT-ACCOUNT SETUP (owner, 2026-08-09: "can
+ * I just send them a form through ripple and they have to fill it out and
+ * reupload it into ripple and we're good").
+ *
+ * It rides on THIS verb because the owner asks it as part of setting up where
+ * an editor gets paid — and because the answer is stored ON the payout-account
+ * row, so it cannot exist before that row does.
+ */
+describe("the tax residency answer rides with the address", () => {
+  it("PUT saves BOTH when both are sent", async () => {
+    db.editorPayoutAccount.updateMany.mockResolvedValue({ count: 1 });
+    const res = await PUT(
+      putRequest({ paypalEmail: "editor@example.com", usPerson: false }),
+    );
+    expect(res.status).toBe(200);
+    expect(db.editorPayoutAccount.upsert).toHaveBeenCalled();
+    expect(db.editorPayoutAccount.updateMany.mock.calls[0][0]).toEqual({
+      where: { userId: "ed_session" },
+      data: { usPerson: false },
+    });
+  });
+
+  it("is OPTIONAL — a body with only the address is untouched behaviour", async () => {
+    db.editorPayoutAccount.updateMany.mockResolvedValue({ count: 1 });
+    const res = await PUT(putRequest({ paypalEmail: "editor@example.com" }));
+    expect(res.status).toBe(200);
+    expect(db.editorPayoutAccount.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("⛔ a bad residency value does NOT throw away the address that was saved", async () => {
+    // Two separate facts. Losing a valid PayPal address because the second
+    // field was malformed is the worse outcome, so the rejection is REPORTED.
+    db.editorPayoutAccount.updateMany.mockResolvedValue({ count: 1 });
+    const res = await PUT(
+      putRequest({ paypalEmail: "editor@example.com", usPerson: "yes" }),
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.paypalEmailMasked).toBe("ed****@example.com");
+    expect(body.residencyError).toMatch(/US person/i);
+    // "yes" is not a boolean, so nothing was written for it.
+    expect(db.editorPayoutAccount.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("⛔ IGNORES a userId in the body for the residency write too", async () => {
+    db.editorPayoutAccount.updateMany.mockResolvedValue({ count: 1 });
+    await PUT(
+      putRequest({
+        userId: "victim_editor",
+        paypalEmail: "editor@example.com",
+        usPerson: true,
+      }),
+    );
+    const call = db.editorPayoutAccount.updateMany.mock.calls[0][0];
+    expect(call.where).toEqual({ userId: "ed_session" });
+    expect(JSON.stringify(call)).not.toContain("victim_editor");
+  });
+
+  it("GET reports the answer, and `null` when it has never been asked", async () => {
+    db.editorPayoutAccount.findUnique.mockResolvedValueOnce({
+      paypalEmailMasked: "ed****@example.com",
+      version: 1,
+      updatedAt: new Date("2026-08-09T12:00:00Z"),
+      usPerson: null,
+    });
+    const body = await (await GET()).json();
+    // A real third state, not a defaulted false: "we assumed they were
+    // foreign" is not a thing a payer's file may say.
+    expect(body.usPerson).toBeNull();
   });
 });

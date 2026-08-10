@@ -33,8 +33,8 @@ rules:
     message: >
       This `select` under app/api/** pulls a credential-shaped field
       (accessToken / refreshToken / pageAccessToken / browserCookies /
-      pfmApiKey / paypalEmailEncrypted) out of the database inside a
-      browser-facing route. Confirm the value never flows into a
+      pfmApiKey / paypalEmailEncrypted / formStoragePath) out of the database
+      inside a browser-facing route. Confirm the value never flows into a
       NextResponse.json(...)/Response body —
       it should only ever be used server-side (e.g. to call a provider API
       or decrypt-and-discard) and never returned to the client. Past
@@ -50,6 +50,18 @@ rules:
       Routes must select `paypalEmailMasked` instead; the only legitimate
       plaintext exit is the owner's notification email
       (lib/editor/withdrawal-notify.ts), which is not under app/api/**.
+      `formStoragePath` (EditorTaxForm, owner 2026-08-09 "can I just send them
+      a form through ripple and they have to fill it out and reupload it") is
+      the S3 key of an editor's SIGNED W-8BEN / W-9 — full legal name,
+      residential address, date of birth, often a foreign TIN. It is a SECRET,
+      not a path: lib/storage-url.ts records that the media bucket still
+      carries an unconditional public-read grant to Principal "*" (verified
+      2026-07-25, lockdown planned not done), so anyone holding this string can
+      fetch the document with no credentials. The ONLY legitimate reader is
+      `revealEditorTaxFormForAdmin` (lib/editor/tax-form.ts), whose one caller
+      is behind requireAdmin(), mints a short-lived signed GET server-side, and
+      writes an EditorTaxFormAccess row naming who retrieved it. A list
+      response must carry PRESENCE ONLY.
     paths:
       include:
         - "**/app/api/**"
@@ -61,6 +73,7 @@ rules:
           - pattern: '{ browserCookies: true, ... }'
           - pattern: '{ pfmApiKey: true, ... }'
           - pattern: '{ paypalEmailEncrypted: true, ... }'
+          - pattern: '{ formStoragePath: true, ... }'
       - pattern-inside: 'select: $SEL'
 
   - id: query-raw-unsafe

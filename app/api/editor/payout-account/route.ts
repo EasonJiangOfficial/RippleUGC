@@ -32,6 +32,7 @@ import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 import {
   getEditorPayoutAccountView,
   setEditorPayPalEmail,
+  setEditorTaxResidency,
 } from "@/lib/editor/payout-account";
 
 async function getHandler() {
@@ -44,6 +45,11 @@ async function getHandler() {
     paypalEmailMasked: view.paypalEmailMasked,
     version: view.version,
     updatedAt: view.updatedAt?.toISOString() ?? null,
+    // THE ONE TAX QUESTION (owner 2026-08-09). A yes/no self-declaration, not
+    // PII — `null` means it has not been asked yet, which is a real third
+    // state. Which blank form to serve, and the certificate itself, live at
+    // /api/editor/tax-form.
+    usPerson: view.usPerson,
   });
 }
 
@@ -52,7 +58,7 @@ async function putHandler(req: Request) {
   if (error) return error;
 
   const body = (await req.json().catch(() => null)) as
-    | { paypalEmail?: unknown }
+    | { paypalEmail?: unknown; usPerson?: unknown }
     | null;
 
   // ⚠️ `userId` is READ FROM THE SESSION, never from `body`. The body is
@@ -65,12 +71,32 @@ async function putHandler(req: Request) {
     );
   }
 
+  // ⚠️ THE TAX QUESTION MAY RIDE ALONG, AND IS OPTIONAL. The owner asks it "at
+  // payout-account setup", so the natural surface is this same card and this
+  // same submit. It is optional rather than required because the residency
+  // answer lives ON this row and therefore cannot be stored before it exists —
+  // a caller that omits it simply answers later through
+  // PUT /api/editor/tax-form, and the existing single-field callers are
+  // unaffected.
+  //
+  // A refusal here does NOT undo the address that was just saved: the two are
+  // separate facts and losing a valid address because the second field was
+  // malformed would be the worse outcome. The rejection is REPORTED instead.
+  let residencyError: string | null = null;
+  if (body !== null && "usPerson" in body && body.usPerson !== undefined) {
+    const residency = await setEditorTaxResidency(userId, body.usPerson);
+    if (!residency.ok) residencyError = residency.error;
+  }
+
+  const view = await getEditorPayoutAccountView(userId);
   return NextResponse.json({
     configured: true,
     created: result.created,
     paypalEmailMasked: result.view.paypalEmailMasked,
     version: result.view.version,
     updatedAt: result.view.updatedAt?.toISOString() ?? null,
+    usPerson: view.usPerson,
+    residencyError,
   });
 }
 

@@ -30,6 +30,13 @@
  *   · the EDITOR who owns it, in the app        → MASKED  (`...View`)
  *   · an ADMIN, in the admin queue              → MASKED  (`...View`)
  *   · the OWNER, in the notification email      → FULL    (`revealFor...`)
+ *
+ * ═══ IT ALSO CARRIES THE ONE TAX QUESTION ══════════════════════════════════
+ * `usPerson` (owner 2026-08-09, *"can I just send them a form through ripple"*)
+ * is a yes/no SELF-DECLARATION and is NOT sensitive — it is returned whole to
+ * the editor and to an admin. The signed certificate that follows from it is
+ * the sensitive artefact, and it lives in its own table with its own rules
+ * (`lib/editor/tax-form.ts`). See `setEditorTaxResidency` below.
  * The last one is the only plaintext exit, it is named so it is greppable, and
  * it exists because the owner is the human who has to type the address into
  * PayPal. It is never reachable from a route response.
@@ -58,6 +65,19 @@ export interface EditorPayoutAccountView {
   /** Bumped on every change — lets a UI notice a destination moved. */
   readonly version: number | null;
   readonly updatedAt: Date | null;
+  /**
+   * THE ONE TAX QUESTION, as the editor answered it about THEMSELVES: "are you
+   * a US person?". `null` means it has not been asked yet — deliberately a
+   * third state and not a defaulted `false`, because "we assumed they were
+   * foreign" is not a thing a payer's file may say. Which certificate they owe
+   * follows from this (`lib/editor/tax-form-catalog.ts`), and a withdrawal is
+   * refused until BOTH this and the signed form are on file.
+   *
+   * ⚠️ NOT PII AND NOT SENSITIVE — it is a yes/no self-declaration, so unlike
+   * the address it is returned to the editor and shown to an admin whole. The
+   * SIGNED DOCUMENT is the sensitive artefact and it lives in its own table.
+   */
+  readonly usPerson: boolean | null;
 }
 
 export type SetEditorPayPalEmailResult =
@@ -99,7 +119,7 @@ export async function setEditorPayPalEmail(
 
   const existing = await client.editorPayoutAccount.findUnique({
     where: { userId: editorUserId },
-    select: { id: true, version: true },
+    select: { id: true, version: true, usPerson: true },
   });
 
   // Ciphertext and mask are written TOGETHER, in one statement, by this one
@@ -122,7 +142,12 @@ export async function setEditorPayPalEmail(
       // answerable without decrypting anything.
       version: (existing?.version ?? 0) + 1,
     },
-    select: { paypalEmailMasked: true, version: true, updatedAt: true },
+    select: {
+      paypalEmailMasked: true,
+      version: true,
+      updatedAt: true,
+      usPerson: true,
+    },
   });
 
   return {
@@ -133,8 +158,75 @@ export async function setEditorPayPalEmail(
       paypalEmailMasked: row.paypalEmailMasked,
       version: row.version,
       updatedAt: row.updatedAt,
+      usPerson: row.usPerson,
     },
   };
+}
+
+export type SetEditorTaxResidencyResult =
+  | { readonly ok: true; readonly view: EditorPayoutAccountView }
+  | {
+      readonly ok: false;
+      readonly refusal: "NO_ACCOUNT" | "NOT_A_BOOLEAN";
+      readonly error: string;
+    };
+
+/**
+ * Record THE ONE TAX QUESTION: is this editor a US person?
+ *
+ * Owner, 2026-08-09: *"can I just send them a form through ripple and they have
+ * to fill it out and reupload it into ripple"*. Which form to send is the whole
+ * reason this answer exists — a non-US contractor certifies on a W-8BEN, a US
+ * person on a W-9 (`lib/editor/tax-form-catalog.ts`).
+ *
+ * ⚠️ IT IS A SELF-DECLARATION, AND IT IS SUPPOSED TO BE. The real IRS forms are
+ * self-declarations too: the person certifies their own status and signs it.
+ * Ripple stores the certificate; it does not evaluate one, and this function
+ * takes no view on whether the answer is correct.
+ *
+ * ⚠️ IT LIVES ON THE PAYOUT ACCOUNT, SO THE PAYPAL ADDRESS MUST EXIST FIRST.
+ * That ordering is deliberate rather than incidental: the question is asked AT
+ * PAYOUT-ACCOUNT SETUP, in the same card, and an answer stored for someone with
+ * nowhere to be paid would be an answer about a payment that cannot happen.
+ * `NO_ACCOUNT` is a clean refusal rather than a silent create, because creating
+ * the row here would need a destination this function does not have.
+ *
+ * ⚠️ CHANGING THE ANSWER DOES **NOT** INVALIDATE AN ALREADY-FILED FORM, and
+ * that is on purpose: the filed certificate records what was true when the
+ * payment was made, which is the entire protective value of collecting it. A
+ * residency flip means the NEXT form should be a different one; it cannot
+ * rewrite the last one. `lib/editor/tax-form.ts` surfaces the mismatch.
+ */
+export async function setEditorTaxResidency(
+  editorUserId: string,
+  usPerson: unknown,
+  client: PrismaOrTx = prisma,
+): Promise<SetEditorTaxResidencyResult> {
+  if (typeof usPerson !== "boolean") {
+    return {
+      ok: false,
+      refusal: "NOT_A_BOOLEAN",
+      error: "Answer yes or no: are you a US person?",
+    };
+  }
+
+  // updateMany, not update: `update` THROWS on a missing row, and "you have not
+  // added a PayPal address yet" is a refusal an editor can act on, not a 500.
+  const updated = await client.editorPayoutAccount.updateMany({
+    where: { userId: editorUserId },
+    data: { usPerson },
+  });
+  if (updated.count === 0) {
+    return {
+      ok: false,
+      refusal: "NO_ACCOUNT",
+      error:
+        "Add your PayPal email first — the tax question is part of setting up " +
+        "where you get paid.",
+    };
+  }
+
+  return { ok: true, view: await getEditorPayoutAccountView(editorUserId, client) };
 }
 
 /**
@@ -150,8 +242,15 @@ export async function getEditorPayoutAccountView(
     where: { userId: editorUserId },
     // ⚠️ `paypalEmailEncrypted` is ABSENT ON PURPOSE. Not selecting it is a
     // stronger guarantee than selecting-and-deleting: there is no variable
-    // holding it for a later `...spread` to pick up.
-    select: { paypalEmailMasked: true, version: true, updatedAt: true },
+    // holding it for a later `...spread` to pick up. `usPerson` IS selected:
+    // it is a yes/no self-declaration, not PII, and every surface that decides
+    // which tax form to serve needs it.
+    select: {
+      paypalEmailMasked: true,
+      version: true,
+      updatedAt: true,
+      usPerson: true,
+    },
   });
   if (!row) {
     return {
@@ -159,6 +258,7 @@ export async function getEditorPayoutAccountView(
       paypalEmailMasked: null,
       version: null,
       updatedAt: null,
+      usPerson: null,
     };
   }
   return {
@@ -166,6 +266,7 @@ export async function getEditorPayoutAccountView(
     paypalEmailMasked: row.paypalEmailMasked,
     version: row.version,
     updatedAt: row.updatedAt,
+    usPerson: row.usPerson,
   };
 }
 

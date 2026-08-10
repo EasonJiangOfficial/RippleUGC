@@ -49,6 +49,14 @@ const SUMMARY = {
   canRequest: true,
   hasDestination: true,
   paypalEmailMasked: "ed****@example.com",
+  // ⚠️ THE TAX GATE, SATISFIED BY DEFAULT (owner 2026-08-09). It is a NEW
+  // blocker sitting in front of every pre-existing assertion in this file;
+  // defaulting it to "missing" would silently turn all of them into tests of
+  // the blocked state. It gets its own describe block below.
+  usPerson: false,
+  hasTaxForm: true,
+  taxFormLabel: "W-8BEN",
+  taxFormFiledAt: new Date("2026-08-10T09:00:00Z"),
   openRequest: null,
 };
 
@@ -336,5 +344,81 @@ describe("⛔ RESPONSE-BODY SENTINEL — no address, no ciphertext, ever", () =>
     expect(JSON.parse(raw).request.paypalEmailMasked).toBe("ed****@example.com");
     // Non-vacuity: the walker really did see the body's keys.
     expect([...keys]).toContain("paypalEmailMasked");
+  });
+});
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * ⛔ THE TAX GATE ON THE WIRE. Owner, 2026-08-09: "can I just send them a form
+ * through ripple and they have to fill it out and reupload it into ripple and
+ * we're good".
+ *
+ * The refusal reuses the EXISTING shape — `{ error, refusal, ...summary }` with
+ * a 400 — rather than inventing a second one, because a surface that has to
+ * branch on two different refusal encodings will get one of them wrong.
+ */
+describe("the tax certificate gate", () => {
+  it("GET reports PRESENCE ONLY — which form, when, and never the document", async () => {
+    const body = await (await GET()).json();
+    expect(body.hasTaxForm).toBe(true);
+    expect(body.taxFormLabel).toBe("W-8BEN");
+    expect(body.usPerson).toBe(false);
+    expect(body.taxFormFiledAt).toBe("2026-08-10T09:00:00.000Z");
+    // No key, no URL, no bytes — the editor already has the file they sent.
+    const raw = JSON.stringify(body);
+    expect(raw).not.toContain("editor-tax-forms");
+    expect(raw).not.toContain("downloadUrl");
+    for (const field of EDITOR_PAYOUT_FORBIDDEN_RESPONSE_FIELDS) {
+      expect(Object.keys(body), field).not.toContain(field);
+    }
+  });
+
+  it("distinguishes 'not asked yet' from 'answered but no form'", async () => {
+    // The surface has to render two different next actions, and it gets that
+    // from these two fields — NOT from a second refusal code.
+    withdrawalMock.getEditorWithdrawalSummary.mockResolvedValueOnce({
+      ...SUMMARY,
+      usPerson: null,
+      hasTaxForm: false,
+      taxFormLabel: null,
+      taxFormFiledAt: null,
+      canRequest: false,
+    });
+    const body = await (await GET()).json();
+    expect(body.usPerson).toBeNull();
+    expect(body.hasTaxForm).toBe(false);
+  });
+
+  it("POST refuses with 400 + NO_TAX_FORM, in the SAME shape as the floor", async () => {
+    withdrawalMock.requestEditorWithdrawal.mockResolvedValue({
+      ok: false,
+      refusal: "NO_TAX_FORM",
+      error: "Send back your signed W-8BEN before requesting a withdrawal.",
+      summary: { ...SUMMARY, hasTaxForm: false, canRequest: false },
+    });
+    const res = await POST(postRequest());
+    // 400, like NO_DESTINATION and BELOW_MINIMUM: something the editor can fix.
+    // NOT 409 — that is reserved for "you already asked", a state conflict.
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.refusal).toBe("NO_TAX_FORM");
+    expect(body.error).toContain("W-8BEN");
+    // The summary rides along, exactly as the other refusals do.
+    expect(body.hasTaxForm).toBe(false);
+    expect(body.availableCents).toBe(1400);
+  });
+
+  it("⛔ a refused request emails NOBODY and returns no ciphertext", async () => {
+    withdrawalMock.requestEditorWithdrawal.mockResolvedValue({
+      ok: false,
+      refusal: "NO_TAX_FORM",
+      error: "Send back your signed W-8BEN.",
+      summary: { ...SUMMARY, hasTaxForm: false, canRequest: false },
+    });
+    const res = await POST(postRequest());
+    const raw = await res.text();
+    expect(notifyMock.notifyOwnerOfWithdrawalRequest).not.toHaveBeenCalled();
+    expect(raw).not.toContain("gcm:cipher");
   });
 });

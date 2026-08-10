@@ -58,6 +58,14 @@ function summaryBody(
     // MASKED. The real address never leaves the server except in the owner's
     // notification email.
     paypalEmailMasked: summary.paypalEmailMasked,
+    // ⚠️ THE TAX GATE, as PRESENCE ONLY. `usPerson` is a yes/no
+    // self-declaration (not PII); `hasTaxForm` says a signed certificate is on
+    // file. NO key, NO download, NO byte of the document — see
+    // /api/editor/tax-form.
+    usPerson: summary.usPerson,
+    hasTaxForm: summary.hasTaxForm,
+    taxFormLabel: summary.taxFormLabel,
+    taxFormFiledAt: summary.taxFormFiledAt?.toISOString() ?? null,
     openRequest: summary.openRequest
       ? {
           id: summary.openRequest.id,
@@ -102,8 +110,8 @@ async function postHandler(req: Request) {
 
   const result = await requestEditorWithdrawal(userId);
   if (!result.ok) {
-    // 409 for "you already asked" (a state conflict); 400 for the two the
-    // editor can fix themselves (no destination, not enough yet).
+    // 409 for "you already asked" (a state conflict); 400 for the three the
+    // editor can fix themselves — no destination, no tax form, not enough yet.
     const status = result.refusal === "ALREADY_OPEN" ? 409 : 400;
     return NextResponse.json(
       {

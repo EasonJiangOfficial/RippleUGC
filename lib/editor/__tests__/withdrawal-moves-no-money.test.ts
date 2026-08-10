@@ -46,14 +46,24 @@ const LANE_FILES: readonly string[] = [
     .filter(
       (name) =>
         (name.startsWith("withdrawal") || name.startsWith("payout-account") ||
-          name.startsWith("payout-destination")) &&
+          name.startsWith("payout-destination") ||
+          // The TAX CERTIFICATE lane (owner 2026-08-09, "can I just send them a
+          // form through ripple"). It gates the withdrawal request, so it is
+          // part of this lane and must be held to the same "no money moves
+          // here" standard — `tax-form.ts` knows the editor, the amount is one
+          // join away, and "just pay them now that the form is in" is exactly
+          // the tempting two-line edit this file exists to fail.
+          name.startsWith("tax-form")) &&
         name.endsWith(".ts"),
     )
     .map((name) => `lib/editor/${name}`),
   "lib/email/editor-withdrawal.ts",
   "app/api/editor/withdrawals/route.ts",
   "app/api/editor/payout-account/route.ts",
+  "app/api/editor/tax-form/route.ts",
+  "app/api/editor/tax-form/upload-url/route.ts",
   "app/api/admin/editor-withdrawals/route.ts",
+  "app/api/admin/editor-tax-forms/route.ts",
 ];
 
 function stripComments(src: string): string {
@@ -69,14 +79,19 @@ describe("the withdrawal lane is a lane of ROWS, not of payments", () => {
     // ⚠️ NON-VACUITY. If the glob above ever stopped matching (a rename, a
     // move), every assertion below would iterate an EMPTY list and this guard
     // would silently stop enforcing anything.
-    expect(LANE_FILES.length).toBeGreaterThanOrEqual(7);
+    expect(LANE_FILES.length).toBeGreaterThanOrEqual(11);
     for (const rel of [
       "lib/editor/withdrawal.ts",
       "lib/editor/withdrawal-notify.ts",
       "lib/editor/payout-account.ts",
       "lib/editor/payout-destination.ts",
+      "lib/editor/tax-form.ts",
+      "lib/editor/tax-form-catalog.ts",
       "app/api/editor/withdrawals/route.ts",
+      "app/api/editor/tax-form/route.ts",
+      "app/api/editor/tax-form/upload-url/route.ts",
       "app/api/admin/editor-withdrawals/route.ts",
+      "app/api/admin/editor-tax-forms/route.ts",
     ]) {
       expect(LANE_FILES, `${rel} must be scanned`).toContain(rel);
     }

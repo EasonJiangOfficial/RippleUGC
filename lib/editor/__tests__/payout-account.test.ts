@@ -15,7 +15,13 @@ import fs from "node:fs";
 import path from "node:path";
 
 const db = vi.hoisted(() => ({
-  editorPayoutAccount: { findUnique: vi.fn(), upsert: vi.fn() },
+  editorPayoutAccount: {
+    findUnique: vi.fn(),
+    upsert: vi.fn(),
+    // The ONE tax question (owner 2026-08-09) is written with updateMany, not
+    // update: a missing row is a refusal an editor can act on, not a throw.
+    updateMany: vi.fn(),
+  },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 
@@ -32,6 +38,7 @@ import {
   getEditorPayoutAccountView,
   revealPayPalEmailForOwnerNotification,
   setEditorPayPalEmail,
+  setEditorTaxResidency,
 } from "../payout-account";
 
 beforeEach(() => {
@@ -131,6 +138,10 @@ describe("getEditorPayoutAccountView", () => {
       paypalEmailMasked: null,
       version: null,
       updatedAt: null,
+      // The ONE tax question (owner 2026-08-09), unanswered. `null` is a real
+      // third state — see the `usPerson` docblock — so it must be PRESENT and
+      // null here, not absent.
+      usPerson: null,
     });
   });
 
@@ -185,5 +196,75 @@ describe("the store has no money capability", () => {
     // Non-vacuity: the stripper still sees the real imports.
     expect(code).toMatch(/from "@\/lib\/encrypt"/);
     expect(code).toMatch(/from "@\/lib\/prisma"/);
+  });
+});
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * THE ONE TAX QUESTION (owner, 2026-08-09: "can I just send them a form through
+ * ripple and they have to fill it out and reupload it into ripple and we're
+ * good"). It lives on this row because the owner asks it at PAYOUT-ACCOUNT
+ * SETUP, and because the certificate that follows from it is a fact about how
+ * this person gets paid.
+ */
+describe("setEditorTaxResidency", () => {
+  beforeEach(() => {
+    db.editorPayoutAccount.updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    db.editorPayoutAccount.findUnique.mockResolvedValue({
+      paypalEmailMasked: "ed****@example.com",
+      version: 1,
+      updatedAt: new Date("2026-08-09T12:00:00Z"),
+      usPerson: false,
+    });
+  });
+
+  it("records the answer against the id it is given and no other", async () => {
+    const result = await setEditorTaxResidency("ed_session", false);
+    expect(result.ok).toBe(true);
+    expect(db.editorPayoutAccount.updateMany.mock.calls[0][0]).toEqual({
+      where: { userId: "ed_session" },
+      data: { usPerson: false },
+    });
+  });
+
+  it("⛔ REFUSES ANYTHING THAT IS NOT A REAL BOOLEAN — no coercion", async () => {
+    // "false", 0 and "" are all things a form might send, and every one of them
+    // coerced would record the WRONG declaration about somebody's tax status —
+    // silently, on the document that certifies it.
+    for (const bad of ["true", "false", "", 0, 1, null, undefined, {}, []]) {
+      const result = await setEditorTaxResidency("ed_1", bad);
+      expect(result.ok, JSON.stringify(bad)).toBe(false);
+      if (result.ok) throw new Error("unreachable");
+      expect(result.refusal).toBe("NOT_A_BOOLEAN");
+    }
+    expect(db.editorPayoutAccount.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("refuses cleanly when there is no payout account yet", async () => {
+    // `update` would THROW here, and "you have not added a PayPal address yet"
+    // is a refusal an editor can act on, not a 500.
+    db.editorPayoutAccount.updateMany.mockResolvedValue({ count: 0 });
+    const result = await setEditorTaxResidency("ed_1", true);
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.refusal).toBe("NO_ACCOUNT");
+    expect(result.error).toMatch(/PayPal email first/i);
+  });
+
+  it("does NOT touch the address, the mask or the version", async () => {
+    // Answering a tax question must never be able to move where money goes.
+    await setEditorTaxResidency("ed_1", true);
+    const data = db.editorPayoutAccount.updateMany.mock.calls[0][0].data;
+    expect(Object.keys(data)).toEqual(["usPerson"]);
+    expect(db.editorPayoutAccount.upsert).not.toHaveBeenCalled();
+    expect(crypto.encrypt).not.toHaveBeenCalled();
+  });
+
+  it("the returned view still carries only the MASK", async () => {
+    const result = await setEditorTaxResidency("ed_1", false);
+    if (!result.ok) throw new Error("unreachable");
+    expect(result.view.paypalEmailMasked).toBe("ed****@example.com");
+    expect(JSON.stringify(result)).not.toContain("enc(");
   });
 });

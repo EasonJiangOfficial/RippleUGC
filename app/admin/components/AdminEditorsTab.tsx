@@ -34,6 +34,8 @@ import {
   Send,
   HandCoins,
   Check,
+  FileText,
+  Eye,
 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -340,10 +342,260 @@ export default function AdminEditorsTab() {
         )}
       </Card>
 
+      <EditorTaxFormsSection />
+
       <EditorWithdrawalsSection />
 
       <EditorEarningsSection />
     </motion.div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// EDITOR TAX CERTIFICATES — WHO HAS A W-8BEN / W-9 ON FILE
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * As `GET /api/admin/editor-tax-forms` serialises it (`AdminEditorTaxFormDto`).
+ *
+ * ⚠️ THERE IS NO KEY, NO URL AND NO FILENAME ON THIS TYPE, AND THAT IS THE
+ * WHOLE DESIGN. A list is the surface that gets screenshotted, cached and
+ * pasted into a support thread; a signed W-8BEN carries a legal name, a home
+ * address, a date of birth and often a foreign TIN. So the list carries
+ * PRESENCE, and opening a document is a separate, one-at-a-time, LOGGED action.
+ */
+interface TaxFormRow {
+  editorUserId: string;
+  editor: { name: string | null; email: string };
+  usPerson: boolean | null;
+  onFile: boolean;
+  formType: string | null;
+  label: string | null;
+  uploadedAt: string | null;
+}
+
+interface TaxAccessRow {
+  id: string;
+  viewedByEmail: string;
+  viewedAt: string;
+}
+
+/**
+ * ⛔ THE TAX FILE. Owner, 2026-08-09: *"can I just send them a form through
+ * ripple and they have to fill it out and reupload it into ripple and we're
+ * good"*.
+ *
+ * This section is placed ABOVE the withdrawal queue on purpose: a withdrawal
+ * cannot be raised without a form (the request is refused, and
+ * `EditorWithdrawalRequest.taxFormId` is NOT NULL), so "who is missing one" is
+ * the question that comes first in time.
+ *
+ * ⚠️ "OPEN THE FORM" IS RECORDED. Every retrieval writes an
+ * `EditorTaxFormAccess` row naming the admin, and the log is shown back
+ * immediately underneath — so the person who just opened a document sees that
+ * the act was recorded. That visibility is the point; a silent audit log
+ * changes nobody's behaviour.
+ */
+function EditorTaxFormsSection() {
+  const [rows, setRows] = useState<TaxFormRow[] | null>(null);
+  const [banner, setBanner] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [accessesFor, setAccessesFor] = useState<string | null>(null);
+  const [accesses, setAccesses] = useState<TaxAccessRow[]>([]);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/editor-tax-forms");
+      if (res.ok) {
+        const data = await res.json();
+        setRows((data.editors as TaxFormRow[] | undefined) ?? []);
+      }
+    } catch {
+      // leave whatever was there (or the loading state) in place
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  function showBanner(message: string) {
+    setBanner(message);
+    setTimeout(() => setBanner(null), 8000);
+  }
+
+  async function openForm(row: TaxFormRow) {
+    if (busyId) return;
+    setBusyId(row.editorUserId);
+    try {
+      const res = await fetch("/api/admin/editor-tax-forms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ editorUserId: row.editorUserId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showBanner(`Error: ${data.error ?? "Could not open that form"}`);
+        return;
+      }
+      setAccessesFor(row.editorUserId);
+      setAccesses((data.accesses as TaxAccessRow[] | undefined) ?? []);
+      showBanner(
+        data.logged
+          ? `Opened ${row.editor.email}'s ${data.label}. This was recorded against your account.`
+          : `Opened ${row.editor.email}'s ${data.label}. ⚠️ The access log could NOT be written — tell someone.`,
+      );
+      // A new tab, not a navigation: the link expires in two minutes and the
+      // admin should not lose this page to it.
+      window.open(data.downloadUrl as string, "_blank", "noopener,noreferrer");
+    } catch {
+      showBanner("Network error");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  const missing = (rows ?? []).filter((r) => !r.onFile);
+
+  return (
+    <Card className="p-5 space-y-4">
+      <h2 className="text-lg font-semibold text-themed flex items-center gap-2">
+        <FileText className="w-5 h-5 text-[var(--color-primary)]" />
+        Editor tax forms
+        {missing.length > 0 && (
+          <span className="rounded-full bg-[color-mix(in_srgb,var(--color-warning)_18%,transparent)] px-2 py-0.5 text-xs font-semibold text-[var(--color-warning)]">
+            {missing.length} missing
+          </span>
+        )}
+      </h2>
+      <p className="text-sm text-themed-muted -mt-2">
+        Editors outside the US send back a signed <strong>W-8BEN</strong>; US
+        ones send a <strong>W-9</strong>. Ripple keeps them on file and never
+        sends them to the IRS.{" "}
+        <strong>A withdrawal cannot be requested without one</strong> — that is
+        the point of collecting it before the first payment rather than after.
+        Opening a form here is <strong>recorded against your account</strong>.
+      </p>
+
+      {banner && (
+        <div
+          role="alert"
+          className={`px-4 py-3 rounded-xl text-sm font-medium ${
+            banner.startsWith("Error")
+              ? "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)]"
+              : "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]"
+          }`}
+        >
+          {banner}
+        </div>
+      )}
+
+      {rows === null ? (
+        <div className="flex justify-center py-10">
+          <RippleLoader variant="inline" label="Loading tax forms" size={20} />
+        </div>
+      ) : rows.length === 0 ? (
+        <p className="py-6 text-center text-sm text-themed-muted">
+          No editors have set up a payout account yet.
+        </p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-themed text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
+                <th className="py-2 pr-4">Editor</th>
+                <th className="py-2 pr-4">US person?</th>
+                <th className="py-2 pr-4">Form on file</th>
+                <th className="py-2 pr-4 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => {
+                const rowBusy = busyId === row.editorUserId;
+                return (
+                  <Fragment key={row.editorUserId}>
+                    <tr className="border-b border-themed last:border-0">
+                      <td className="py-2.5 pr-4">
+                        <div className="font-medium text-themed">
+                          {row.editor.name || row.editor.email}
+                        </div>
+                        <div className="text-xs text-themed-dim">
+                          {row.editor.email}
+                        </div>
+                      </td>
+                      <td className="py-2.5 pr-4 text-themed-muted">
+                        {row.usPerson === null
+                          ? "Not answered"
+                          : row.usPerson
+                            ? "Yes"
+                            : "No"}
+                      </td>
+                      <td className="py-2.5 pr-4">
+                        {row.onFile ? (
+                          <span className="rounded-full bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] px-2 py-0.5 text-xs font-medium text-[var(--color-success)]">
+                            {row.label}
+                            {row.uploadedAt
+                              ? ` · ${new Date(row.uploadedAt).toLocaleDateString()}`
+                              : ""}
+                          </span>
+                        ) : (
+                          <span className="rounded-full bg-[color-mix(in_srgb,var(--color-warning)_18%,transparent)] px-2 py-0.5 text-xs font-medium text-[var(--color-warning)]">
+                            Missing — cannot be paid
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2.5 pr-4 text-right">
+                        {row.onFile ? (
+                          <button
+                            type="button"
+                            onClick={() => void openForm(row)}
+                            disabled={rowBusy}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1 text-xs font-medium text-themed-muted transition-colors hover:text-themed disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            {rowBusy ? (
+                              <RippleLoader
+                                variant="inline"
+                                hideLabel
+                                color="current"
+                                label="Opening"
+                                size={12}
+                              />
+                            ) : (
+                              <Eye className="h-3 w-3" aria-hidden />
+                            )}
+                            Open form (logged)
+                          </button>
+                        ) : (
+                          <span className="text-xs text-themed-dim">—</span>
+                        )}
+                      </td>
+                    </tr>
+                    {accessesFor === row.editorUserId && (
+                      <tr className="border-b border-themed last:border-0">
+                        <td colSpan={4} className="py-2.5 pr-4">
+                          <p className="mb-1 text-xs font-medium text-themed-muted">
+                            Who has opened {row.editor.email}&apos;s tax
+                            documents
+                          </p>
+                          <ul className="space-y-0.5 text-xs text-themed-dim">
+                            {accesses.map((a) => (
+                              <li key={a.id}>
+                                {new Date(a.viewedAt).toLocaleString()} —{" "}
+                                {a.viewedByEmail}
+                              </li>
+                            ))}
+                          </ul>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
   );
 }
 

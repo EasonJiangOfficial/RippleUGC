@@ -19,7 +19,9 @@
  *     error message is a real-world identity leak (it is usually their personal
  *     email). `maskPayPalEmail` is the only form a browser may see, and
  *     `EDITOR_PAYOUT_FORBIDDEN_RESPONSE_FIELDS` is the list the route sentinels
- *     iterate to prove the ciphertext never rides along.
+ *     iterate to prove the ciphertext never rides along. THAT LIST NOW ALSO
+ *     COVERS THE TAX CERTIFICATE'S STORAGE KEY (`formStoragePath`), which is a
+ *     strictly worse disclosure than the address — see the list itself.
  *
  *   · SUBSTITUTION — if an attacker can set someone else's destination, they
  *     have redirected that person's pay. That is an AUTHORISATION property and
@@ -52,6 +54,24 @@ export const EDITOR_PAYOUT_FORBIDDEN_RESPONSE_FIELDS = [
   // that iterates this list catches the "I'll just add the plaintext for the
   // admin table" change, which is the realistic regression.
   "paypalEmail",
+  // ═══ THE TAX CERTIFICATE'S STORAGE KEY (owner 2026-08-09, "can I just send
+  // them a form through ripple and they have to fill it out and reupload it") ═
+  //
+  // `EditorTaxForm.formStoragePath` points at a SIGNED W-8BEN / W-9 — full
+  // legal name, residential address, date of birth, often a foreign TIN. It is
+  // added to THIS list rather than a second one, because a second list is how
+  // the drift this list exists to prevent starts.
+  //
+  // ⚠️ IT IS NOT "JUST A PATH". `lib/storage-url.ts` records that the media
+  // bucket still carries an unconditional public-read grant to
+  // `Principal: "*"` (verified 2026-07-25; the lockdown is PLANNED, NOT DONE),
+  // so anybody holding this string can fetch the document with no credentials
+  // and no session. The key IS the document until that changes.
+  "formStoragePath",
+  // The names a future handler would plausibly give it while "just adding the
+  // form to the admin table". Present so the sentinels catch that edit.
+  "taxFormStoragePath",
+  "storagePath",
 ] as const;
 
 export type EditorPayoutForbiddenResponseField =
