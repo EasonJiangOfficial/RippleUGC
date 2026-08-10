@@ -125,6 +125,23 @@ export type BatchFailureCode =
   | "DAY_CAP_REACHED"
   /** The server refused or failed to create the row. */
   | "ROW_FAILED"
+  /**
+   * The server applied a RULE to this item and said no — insufficient credits,
+   * the plan's posting cap, a disconnected account, incomplete TikTok/YouTube
+   * compliance settings, a schedule time inside the minimum buffer.
+   *
+   * ⚠️ ITS OWN CODE BECAUSE IT IS NOT RETRYABLE AND `ROW_FAILED` IS. Retrying
+   * an item the server refused on a rule re-fails identically until the creator
+   * changes something (tops up, un-picks an account, fills in the settings) —
+   * the same argument that keeps `DAY_CAP_REACHED` out of
+   * {@link RETRYABLE_FAILURE_CODES}. The refusal carries the SERVER'S OWN
+   * sentence, which is the only thing on screen that says what to change.
+   *
+   * Emitted only by the batch POST flow (`lib/planner/batch-post-run.ts`) —
+   * batch PLANNING has no per-item server rules, because a targetless planner
+   * row cannot violate one.
+   */
+  | "REFUSED"
   /** The creator pressed Stop. Not a failure; never auto-retried. */
   | "CANCELLED";
 
@@ -135,7 +152,8 @@ export type BatchFailureCode =
  * resets at midnight, so retrying now re-fails every one of them, and a button
  * that is guaranteed to do nothing is worse than no button. `CANCELLED` is
  * excluded because the creator chose it — re-running it is not a retry, it is
- * ignoring them.
+ * ignoring them. `REFUSED` is excluded for the `DAY_CAP_REACHED` reason: a rule
+ * the server applied stays applied until the creator changes the input.
  */
 export const RETRYABLE_FAILURE_CODES: ReadonlySet<BatchFailureCode> =
   new Set<BatchFailureCode>([

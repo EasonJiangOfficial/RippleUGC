@@ -49,6 +49,23 @@ import {
 // SHAPES
 // ═══════════════════════════════════════════════════════════════════════════
 
+/**
+ * The ONLY fields phase 1 reads — where the bytes are, and whether an earlier
+ * attempt already turned them into a `Video`.
+ *
+ * Declared separately from {@link BatchRunItem} so `resolveItemSource` can be
+ * shared with the batch POST run, whose item carries a per-video schedule and
+ * no `premiumRail` (the rail is a property of that batch, not of one clip).
+ * Widening the parameter to the plan flow's full item would have forced the
+ * post flow to invent fields it has no meaning for.
+ */
+export interface BatchSourceItem {
+  readonly source: BatchSource;
+  readonly file?: File;
+  readonly driveFileId?: string;
+  readonly videoId?: string;
+}
+
 export interface BatchRunItem {
   /** Stable per-item key. Survives retries; the server echoes it back. */
   readonly ref: string;
@@ -129,8 +146,15 @@ export interface BatchRunResult {
 // PHASE 1 — SOURCE
 // ═══════════════════════════════════════════════════════════════════════════
 
-/** Read `{ error }` off a response without letting a non-JSON body throw. */
-async function errorMessage(res: Response, fallback: string): Promise<string> {
+/**
+ * Read `{ error }` off a response without letting a non-JSON body throw.
+ *
+ * Exported for `batch-post-run.ts`: showing the SERVER'S OWN sentence on the
+ * failing row is the whole reporting contract, and a second reader that gets
+ * the `.error` unwrapping subtly wrong would show "Couldn't schedule it" in
+ * place of "@handle requires privacy + interaction settings".
+ */
+export async function errorMessage(res: Response, fallback: string): Promise<string> {
   try {
     const body = (await res.json()) as { error?: unknown };
     if (typeof body?.error === "string" && body.error.trim()) return body.error;
@@ -159,9 +183,15 @@ export function driveShareLink(fileId: string): string {
  * Returns the id, or a failure code + message. Never throws: a throw here would
  * take the remaining items with it, which is the failure mode this module
  * exists to prevent.
+ *
+ * ⚠️ EXPORTED FOR `lib/planner/batch-post-run.ts` (2026-08). Phase 1 is
+ * IDENTICAL for both bulk flows — a finished video and a to-be-planned clip are
+ * the same bytes, resolved through the same uploader and the same single-file
+ * Drive importer. Only phase 2 differs (planner rows vs real scheduled posts),
+ * so only phase 2 is written twice.
  */
-async function resolveSource(
-  item: BatchRunItem,
+export async function resolveItemSource(
+  item: BatchSourceItem,
   deps: BatchRunDeps,
   onPct: (pct: number) => void,
   signal: AbortSignal | undefined,
@@ -292,7 +322,7 @@ export async function runBatchPlan(args: BatchRunArgs): Promise<BatchRunResult> 
       continue;
     }
     onProgress?.({ ref: item.ref, phase: "sourcing", pct: 0 });
-    const result = await resolveSource(
+    const result = await resolveItemSource(
       item,
       deps,
       (pct) => onProgress?.({ ref: item.ref, phase: "sourcing", pct }),

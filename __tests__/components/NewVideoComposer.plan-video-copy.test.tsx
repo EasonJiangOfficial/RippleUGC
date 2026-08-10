@@ -85,6 +85,9 @@ describe("NewVideoComposer — Plan flow explains the missing video-upload step"
     );
 
     await user.click(screen.getByRole("button", { name: /Post.*I have the video/i }));
+    // Post asks one-or-many first now (owner, 2026-08). One extra click; the
+    // single-post walk below is otherwise unchanged.
+    await user.click(screen.getByRole("button", { name: /Just one/i }));
 
     expect(await screen.findByText(/Upload the file you want Ripple to post/i)).toBeInTheDocument();
     expect(screen.queryByText(COPY)).toBeNull();

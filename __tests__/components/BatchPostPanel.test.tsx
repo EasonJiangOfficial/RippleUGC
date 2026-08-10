@@ -1,0 +1,350 @@
+// @vitest-environment jsdom
+/**
+ * BatchPostPanel — the surface, and the one thing only the component can get
+ * wrong: **whether an unaffordable batch can start at all.**
+ *
+ * The run's rules are pinned without a DOM
+ * (`__tests__/lib/planner/batch-post-run.test.ts`). What is asserted here is
+ * the gate BEFORE the run: a batch the creator cannot afford must be refused up
+ * front, with the real total on screen and — the part that actually matters —
+ * **nothing created**. Not "created and rolled back", not "created as far as
+ * the balance stretched". Nothing: no upload started, no `POST /api/posts`
+ * sent.
+ *
+ * That is a stronger requirement here than in `BatchPlanPanel`, and the reason
+ * is the whole distinction between the two flows. A batch-PLANNED row is
+ * targetless and free — its premium mark is stored INTENT, charged later. These
+ * posts are scheduled with targets through `CREATOR_API`, which IS in
+ * `CHARGEABLE_SCHEDULE_ORIGINS`: the money moves inside each insert's
+ * transaction. A batch allowed to run "as far as the balance stretches" would
+ * take a creator's money for the first two videos and refuse the other
+ * eighteen, having already published two.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+import { PREMIUM_RAIL_CREDIT_COST, type PremiumRailGate } from "@/lib/plan/premium-rail";
+
+// ─── Mocks ──────────────────────────────────────────────────────────────────
+
+const uploadVideoFile = vi.hoisted(() =>
+  vi.fn(async (_file: File) => ({ videoId: "vid-1" })),
+);
+vi.mock("@/lib/upload/video-upload", () => ({
+  uploadVideoFile: (file: File) => uploadVideoFile(file),
+  isUploadCancelled: () => false,
+}));
+
+const gateRef = vi.hoisted(() => ({ current: null as PremiumRailGate | null }));
+vi.mock("@/components/posts/composer/use-premium-rail-gate", () => ({
+  usePremiumRailGate: () => ({
+    gate: gateRef.current,
+    loading: false,
+    failed: false,
+    reload: async () => {},
+  }),
+}));
+
+vi.mock("@/components/ui/DateTimePicker", () => ({
+  DateTimePicker: ({ value }: { value: string }) => (
+    <div data-testid="datetime-picker">{value}</div>
+  ),
+}));
+
+// TikTok's control fetches `creator_info` and owns the privacy mirror the
+// submit gate reads. Stubbed to a VALID set so these tests are about money and
+// not about TikTok — the compliance gate has its own test below.
+vi.mock("@/components/posts/TikTokPostSettings", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/components/posts/TikTokPostSettings")
+  >("@/components/posts/TikTokPostSettings");
+  return { ...actual, TikTokPostSettings: () => null };
+});
+
+const toastCalls = vi.hoisted(() => ({
+  error: [] as string[],
+  warning: [] as string[],
+}));
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => ({
+    success: vi.fn(),
+    error: (m: string) => toastCalls.error.push(m),
+    warning: (m: string) => toastCalls.warning.push(m),
+    info: vi.fn(),
+    dismiss: vi.fn(),
+  }),
+}));
+
+import { BatchPostPanel } from "@/components/posts/composer/BatchPostPanel";
+
+// ─── Fixtures ───────────────────────────────────────────────────────────────
+
+function gate(over: Partial<PremiumRailGate> = {}): PremiumRailGate {
+  return {
+    plan: "PRO",
+    planEligible: true,
+    railAvailable: true,
+    creditMetered: true,
+    balanceCredits: 1000,
+    requiredCredits: PREMIUM_RAIL_CREDIT_COST,
+    accountStatus: "ACTIVE",
+    ...over,
+  };
+}
+
+/** One campaign, one Instagram account — no per-platform settings to complete. */
+const CAMPAIGNS = [
+  {
+    id: "c1",
+    name: "Glow",
+    connectedAccounts: [
+      {
+        id: "acc-1",
+        platform: "INSTAGRAM",
+        username: "glow.skin",
+        tokenExpiresAt: null,
+      },
+    ],
+  },
+];
+
+function videoFile(name: string): File {
+  return new File([new Uint8Array([1, 2, 3])], name, { type: "video/mp4" });
+}
+
+/** Every `fetch` the panel made, by URL. */
+let fetchMock: ReturnType<typeof vi.fn>;
+
+beforeEach(() => {
+  gateRef.current = null;
+  toastCalls.error.length = 0;
+  toastCalls.warning.length = 0;
+  uploadVideoFile.mockClear();
+  fetchMock = vi.fn(async () => ({
+    ok: true,
+    status: 201,
+    json: async () => ({ id: "post-1" }),
+  }));
+  vi.stubGlobal("fetch", fetchMock);
+});
+
+function renderPanel(
+  over: Partial<React.ComponentProps<typeof BatchPostPanel>> = {},
+) {
+  return render(
+    <BatchPostPanel
+      campaigns={CAMPAIGNS}
+      onBack={vi.fn()}
+      onScheduled={vi.fn()}
+      onConnectAccounts={vi.fn()}
+      allowance={null}
+      {...over}
+    />,
+  );
+}
+
+/** Stage `n` files, continue to the schedule screen, and pick the account. */
+async function stageAndArm(
+  user: ReturnType<typeof userEvent.setup>,
+  view: ReturnType<typeof render>,
+  n: number,
+) {
+  const input = view.container.querySelector(
+    '[data-testid="batch-file-input"]',
+  ) as HTMLInputElement;
+  await user.upload(
+    input,
+    Array.from({ length: n }, (_, i) => videoFile(`clip-${i + 1}.mp4`)),
+  );
+  await user.click(screen.getByRole("button", { name: /Continue/ }));
+  await user.click(screen.getByRole("button", { name: /glow\.skin/ }));
+}
+
+const runButton = () =>
+  screen.getByRole("button", { name: /Schedule \d+ videos?/ });
+
+/** Requests that would have CREATED something. */
+const createCalls = () =>
+  fetchMock.mock.calls.filter((c) => String(c[0]) === "/api/posts");
+
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("⛳ an unaffordable batch is refused up front, with NOTHING created", () => {
+  it("quotes the WHOLE batch, not one post, and disables the button", async () => {
+    // 5 videos × 2 credits = 10, against a balance of 4. A ONE-post
+    // affordability check passes this — that is the bug `evaluateBatchPremium`
+    // exists to make impossible, and this is its wiring.
+    gateRef.current = gate({ balanceCredits: 4 });
+    const user = userEvent.setup();
+    const view = renderPanel();
+    await stageAndArm(user, view, 5);
+
+    await user.click(screen.getByTestId("batch-post-premium-toggle"));
+
+    const blocked = await screen.findByTestId("batch-post-premium-blocked");
+    expect(blocked.textContent).toMatch(
+      new RegExp(`${5 * PREMIUM_RAIL_CREDIT_COST} credits`),
+    );
+    expect(runButton()).toBeDisabled();
+  });
+
+  it("⛳ pressing it starts NO upload and sends NO post", async () => {
+    // ⚠️ THE POSITIVE CONTROL BELOW IS WHAT MAKES THIS ASSERTION MEAN
+    // ANYTHING. "Zero requests" is also what a broken harness produces, so the
+    // next test runs the IDENTICAL steps against a balance that can afford the
+    // batch and asserts the requests DO go out. Only the pair proves it was the
+    // refusal that stopped this one.
+    gateRef.current = gate({ balanceCredits: 4 });
+    const user = userEvent.setup();
+    const view = renderPanel();
+    await stageAndArm(user, view, 5);
+    await user.click(screen.getByTestId("batch-post-premium-toggle"));
+    await screen.findByTestId("batch-post-premium-blocked");
+
+    await user.click(runButton());
+
+    expect(uploadVideoFile).not.toHaveBeenCalled();
+    expect(createCalls()).toHaveLength(0);
+    // Still on the schedule screen — the results screen would imply a run.
+    expect(screen.queryByTestId("batch-summary")).toBeNull();
+  });
+
+  it("⛳ POSITIVE CONTROL — the same steps with a sufficient balance DO post", async () => {
+    gateRef.current = gate({ balanceCredits: 1000 });
+    const user = userEvent.setup();
+    const view = renderPanel();
+    await stageAndArm(user, view, 5);
+    await user.click(screen.getByTestId("batch-post-premium-toggle"));
+
+    await user.click(runButton());
+
+    await waitFor(() => expect(createCalls()).toHaveLength(5));
+    expect(uploadVideoFile).toHaveBeenCalledTimes(5);
+    // And every one of them carries the paid rail — the quote was for all five.
+    for (const call of createCalls()) {
+      expect(JSON.parse(String((call[1] as RequestInit).body)).premiumRail).toBe(
+        true,
+      );
+    }
+  });
+
+  it("an affordable batch of the same size is NOT blocked, and quotes the total", async () => {
+    // The inverse, so the test above cannot pass by blocking everything.
+    gateRef.current = gate({ balanceCredits: 1000 });
+    const user = userEvent.setup();
+    const view = renderPanel();
+    await stageAndArm(user, view, 5);
+    await user.click(screen.getByTestId("batch-post-premium-toggle"));
+
+    expect(screen.queryByTestId("batch-post-premium-blocked")).toBeNull();
+    const note = await screen.findByTestId("batch-post-premium-cost");
+    expect(note.textContent).toMatch(
+      new RegExp(`${5 * PREMIUM_RAIL_CREDIT_COST} credits`),
+    );
+    // ⛳ AND IT SAYS THE MONEY MOVES NOW. The batch-PLAN note ends "charged when
+    // each one goes out", which is true of a targetless row and false here.
+    expect(note.textContent).toMatch(/as each one is scheduled/i);
+    expect(note.textContent).not.toMatch(/when each one goes out/i);
+    expect(runButton()).toBeEnabled();
+  });
+
+  it("a plain (unmarked) batch never renders a credit figure", async () => {
+    gateRef.current = gate();
+    const user = userEvent.setup();
+    const view = renderPanel();
+    await stageAndArm(user, view, 3);
+    expect(screen.queryByTestId("batch-post-premium-cost")).toBeNull();
+    expect(runButton()).toBeEnabled();
+  });
+});
+
+describe("the gates the single-post path enforces are enforced here too", () => {
+  it("⛳ no accounts ⇒ no run, because POST /api/posts requires at least one", async () => {
+    gateRef.current = gate();
+    const user = userEvent.setup();
+    const view = renderPanel();
+    const input = view.container.querySelector(
+      '[data-testid="batch-file-input"]',
+    ) as HTMLInputElement;
+    await user.upload(input, [videoFile("clip-1.mp4")]);
+    await user.click(screen.getByRole("button", { name: /Continue/ }));
+
+    expect(runButton()).toBeDisabled();
+    await user.click(runButton());
+    expect(createCalls()).toHaveLength(0);
+    // The account roster is on screen and pickable — the batch is one click
+    // from being runnable, so the zero above is the gate and not an empty flow.
+    expect(
+      screen.getByRole("button", { name: /glow\.skin/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("⛳ the plan's daily cap is shown BEFORE the button, not explained after it", async () => {
+    gateRef.current = gate();
+    const user = userEvent.setup();
+    const view = renderPanel({ allowance: { limit: 40, remaining: 2 } });
+    await stageAndArm(user, view, 5);
+
+    const warning = await screen.findByTestId("batch-post-cap-warning");
+    expect(warning.textContent).toMatch(/40 posts a day and 2 are left/);
+    // Truncation is the SERVER's job (`canCreatePost` refuses per post) — the
+    // warning never blocks, it just stops the refusals being a surprise.
+    expect(runButton()).toBeEnabled();
+  });
+});
+
+describe("the happy path really schedules", () => {
+  it("⛳ N staged videos become N calls to the REAL single-post route", async () => {
+    gateRef.current = gate();
+    const onScheduled = vi.fn();
+    const user = userEvent.setup();
+    const view = renderPanel({ onScheduled });
+    await stageAndArm(user, view, 3);
+
+    await user.click(runButton());
+
+    await waitFor(() => expect(createCalls()).toHaveLength(3));
+    for (const call of createCalls()) {
+      const body = JSON.parse(String((call[1] as RequestInit).body));
+      expect(body.accountIds).toEqual(["acc-1"]);
+      expect(body.campaignId).toBe("c1");
+    }
+    await waitFor(() => expect(onScheduled).toHaveBeenCalled());
+    expect(
+      (await screen.findByTestId("batch-summary")).textContent,
+    ).toMatch(/All 3 scheduled/);
+  });
+
+  it("⛳ one item failing does not stop the others, and lands in the failure list", async () => {
+    gateRef.current = gate();
+    let n = 0;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (String(url) !== "/api/posts") {
+        return { ok: true, status: 200, json: async () => ({}) };
+      }
+      n += 1;
+      if (n === 2) {
+        return {
+          ok: false,
+          status: 500,
+          json: async () => ({ error: "Internal server error" }),
+        };
+      }
+      return { ok: true, status: 201, json: async () => ({ id: `post-${n}` }) };
+    });
+
+    const user = userEvent.setup();
+    const view = renderPanel();
+    await stageAndArm(user, view, 3);
+    await user.click(runButton());
+
+    expect(
+      (await screen.findByTestId("batch-summary")).textContent,
+    ).toMatch(/2 of 3 scheduled, 1 failed/);
+    // A 5xx is transient, so a retry is offered — for exactly one item.
+    expect(
+      await screen.findByRole("button", { name: /Retry 1 failure/ }),
+    ).toBeInTheDocument();
+  });
+});

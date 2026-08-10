@@ -169,12 +169,117 @@ describe("Plan asks how many BEFORE anything else", () => {
     ).toBeInTheDocument();
   });
 
-  it("the Post path is untouched and never sees the question", async () => {
+  /**
+   * ⛳ INVERTED, NOT DELETED (owner, 2026-08: *"in the posting flow it should
+   * also ask batch or one and creators should be able to upload multiple
+   * finished videos and schedule them"*).
+   *
+   * This assertion used to read "the Post path is untouched and never sees the
+   * question", and it was true right up until the owner asked for the same fork
+   * on the Post side. What it was really guarding is that picking Post still
+   * REACHES the single-post flow — so that is what it guards now, one click
+   * later. Deleting it would have retired the only pin on the Post walk.
+   */
+  it("⛳ the Post path now asks too, and 'Just one' still reaches Add your video", async () => {
     const user = userEvent.setup();
     renderComposer();
     await user.click(screen.getByRole("button", { name: /Post.*I have the video/i }));
     expect(
+      await screen.findByRole("heading", { name: /How many are you posting\?/i }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Just one/i }));
+    expect(
       await screen.findByRole("heading", { name: /Add your video/i }),
+    ).toBeInTheDocument();
+  });
+});
+
+/**
+ * ⛳ THE POST SIDE'S FORK (owner, 2026-08: *"in the posting flow it should also
+ * ask batch or one and creators should be able to upload multiple finished
+ * videos and schedule them"*).
+ *
+ * It mirrors Plan's, and the ONE thing these tests exist to stop is the two
+ * being folded into each other. They are opposite ends of the product: Plan's
+ * "many" mints targetless planner rows that publish nothing and cost nothing;
+ * Post's "many" schedules real posts that WILL publish and WILL charge what N
+ * single posts charge. Same shape, opposite consequences.
+ */
+describe("Post asks how many too", () => {
+  it("shows both modes, and neither collides with a root-card selector", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+
+    await user.click(screen.getByRole("button", { name: /Post.*I have the video/i }));
+    expect(
+      await screen.findByRole("heading", { name: /How many are you posting\?/i }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Just one/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Many at once/i })).toBeInTheDocument();
+
+    for (const selector of [/Post.*I have the video/i, /Plan.*I need to plan it/i]) {
+      expect(screen.queryAllByRole("button", { name: selector })).toHaveLength(0);
+    }
+  });
+
+  it("⛳ 'Many at once' lands on the batch POST panel, not the batch PLAN panel", async () => {
+    // Both panels open on "Where are the videos?" — the SUBTITLE is what says
+    // which one you are in, and it is the sentence that tells the creator
+    // whether these are going to publish.
+    const user = userEvent.setup();
+    renderComposer();
+
+    await user.click(screen.getByRole("button", { name: /Post.*I have the video/i }));
+    await user.click(screen.getByRole("button", { name: /Many at once/i }));
+
+    expect(
+      await screen.findByRole("heading", { name: /Where are the videos\?/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/each one becomes its own scheduled post/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/each one becomes its own planner row/i),
+    ).toBeNull();
+  });
+
+  it("⛳ the two forks are distinguishable — Plan's 'many' still reaches the PLANNER panel", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+
+    await user.click(screen.getByRole("button", { name: /Plan.*I need to plan it/i }));
+    await user.click(screen.getByRole("button", { name: /Many at once/i }));
+
+    expect(
+      await screen.findByText(/each one becomes its own planner row/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/each one becomes its own scheduled post/i),
+    ).toBeNull();
+  });
+
+  it("Back from the batch post panel returns to the question", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+
+    await user.click(screen.getByRole("button", { name: /Post.*I have the video/i }));
+    await user.click(screen.getByRole("button", { name: /Many at once/i }));
+    await user.click(await screen.findByRole("button", { name: /^Back$/ }));
+
+    expect(
+      await screen.findByRole("heading", { name: /How many are you posting\?/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("Back from the question returns to the two-card chooser", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+
+    await user.click(screen.getByRole("button", { name: /Post.*I have the video/i }));
+    await user.click(await screen.findByRole("button", { name: /^Back$/ }));
+
+    expect(
+      await screen.findByRole("heading", { name: /What are you making\?/i }),
     ).toBeInTheDocument();
   });
 });
