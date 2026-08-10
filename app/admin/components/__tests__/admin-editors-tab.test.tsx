@@ -66,9 +66,47 @@ function makeEarning(overrides: Partial<EarningRow> = {}): EarningRow {
   };
 }
 
+/**
+ * One row of `GET /api/admin/editor-withdrawals` — owner 2026-08-09, "dont make
+ * it automatically then just have it send a notification to my email".
+ * MASKED PayPal address only; the real one lives in the owner's email.
+ */
+interface WithdrawalRow {
+  id: string;
+  editorUserId: string;
+  amountCents: number;
+  amountCredits: string;
+  status: string;
+  paypalEmailMasked: string;
+  requestedAt: string;
+  settledAt: string | null;
+  cancelledAt: string | null;
+  editor: { name: string | null; email: string };
+}
+
+function makeWithdrawal(overrides: Partial<WithdrawalRow> = {}): WithdrawalRow {
+  return {
+    id: "wr_1",
+    editorUserId: "user_1",
+    amountCents: 1050,
+    amountCredits: "10.50",
+    status: "REQUESTED",
+    paypalEmailMasked: "ja****@example.com",
+    requestedAt: "2026-08-09T12:00:00.000Z",
+    settledAt: null,
+    cancelledAt: null,
+    editor: { name: "Jamie Editor", email: "jamie@example.com" },
+    ...overrides,
+  };
+}
+
 function stubFetch(opts: {
   listEditors: () => EditorRow[];
   listEarnings?: () => EarningRow[];
+  /** Omitted = the route answers with NO `requests` key — an older/partial
+   *  response the tab must survive rather than crash on. */
+  listWithdrawals?: () => WithdrawalRow[];
+  withdrawalResponse?: { status: number; body: Record<string, unknown> };
   payoutsEnabled?: boolean;
   /** The free-trial auto-edit subsidy block. Omitted = an older/partial
    *  response, which the card must survive rather than crash on. */
@@ -84,6 +122,27 @@ function stubFetch(opts: {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ method, url: String(url), body });
 
+    if (method === "GET" && String(url).includes("/api/admin/editor-withdrawals")) {
+      return Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve(
+            opts.listWithdrawals ? { requests: opts.listWithdrawals() } : {},
+          ),
+      });
+    }
+    if (method === "POST" && String(url).includes("/api/admin/editor-withdrawals")) {
+      const r =
+        opts.withdrawalResponse ?? {
+          status: 200,
+          body: { request: { id: "wr_1", status: "SETTLED" } },
+        };
+      return Promise.resolve({
+        ok: r.status < 300,
+        status: r.status,
+        json: () => Promise.resolve(r.body),
+      });
+    }
     if (method === "GET" && String(url).includes("/api/admin/editor-earnings")) {
       return Promise.resolve({
         ok: true,
@@ -380,5 +439,174 @@ describe("AdminEditorsTab — the free trial's auto-edit subsidy", () => {
     const panel = await screen.findByTestId("trial-subsidy");
     expect(panel).toHaveTextContent("$0.00");
     expect(panel).toHaveTextContent("0 edits");
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * THE WITHDRAWAL QUEUE — the surface the owner's notification email links to.
+ *
+ * Owner, 2026-08-09: "dont make it automatically then just have it send a
+ * notification to my email, have them input their paypal email though".
+ *
+ * ⛔ The property the copy carries is a SAFETY property, not decoration: an
+ * admin who believes "I paid this" sends money will never open PayPal, and the
+ * editor is then marked paid and never actually paid.
+ */
+describe("AdminEditorsTab — editor withdrawal requests", () => {
+  it("lists an open request with the amount in BOTH units and a MASKED address", async () => {
+    stubFetch({
+      listEditors: () => [],
+      listWithdrawals: () => [makeWithdrawal()],
+    });
+    render(<AdminEditorsTab />);
+
+    expect(await screen.findByText("$10.50")).toBeTruthy();
+    // 1 credit = $1.00, but an editor earns CREDITS and is paid DOLLARS — a
+    // bare figure is read in whichever unit the reader already had in mind.
+    expect(screen.getByText("10.50 credits")).toBeTruthy();
+    // MASKED. The real address only ever went to the owner's email.
+    expect(screen.getByText("ja****@example.com")).toBeTruthy();
+    expect(screen.getByText("Waiting")).toBeTruthy();
+  });
+
+  it("says plainly that Ripple sends nothing automatically", async () => {
+    stubFetch({ listEditors: () => [], listWithdrawals: () => [] });
+    render(<AdminEditorsTab />);
+    await screen.findByText("No withdrawal requests yet.");
+    expect(screen.getByText(/Ripple sends nothing automatically/i)).toBeTruthy();
+    expect(screen.getByText(/does not contact PayPal/i)).toBeTruthy();
+  });
+
+  it("'I paid this' POSTs SETTLE and refreshes", async () => {
+    const { calls } = stubFetch({
+      listEditors: () => [],
+      listWithdrawals: () => [makeWithdrawal()],
+    });
+    render(<AdminEditorsTab />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /i paid this/i }));
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "POST" && c.url.includes("/api/admin/editor-withdrawals"),
+        ),
+      ).toBe(true),
+    );
+    const post = calls.find(
+      (c) => c.method === "POST" && c.url.includes("/api/admin/editor-withdrawals"),
+    );
+    expect(post?.body).toMatchObject({ requestId: "wr_1", action: "SETTLE" });
+  });
+
+  it("the confirmation says the ADMIN paid it, not that Ripple sent it", async () => {
+    stubFetch({
+      listEditors: () => [],
+      listWithdrawals: () => [makeWithdrawal()],
+    });
+    render(<AdminEditorsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /i paid this/i }));
+    expect(
+      await screen.findByText(/recorded YOUR payment — Ripple sent nothing/i),
+    ).toBeTruthy();
+  });
+
+  it("Cancel POSTs CANCEL and says the balance is released", async () => {
+    const { calls } = stubFetch({
+      listEditors: () => [],
+      listWithdrawals: () => [makeWithdrawal()],
+      withdrawalResponse: {
+        status: 200,
+        body: { request: { id: "wr_1", status: "CANCELLED" } },
+      },
+    });
+    render(<AdminEditorsTab />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /^cancel$/i }));
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "POST" && c.url.includes("/api/admin/editor-withdrawals"),
+        ),
+      ).toBe(true),
+    );
+    const post = calls.find(
+      (c) => c.method === "POST" && c.url.includes("/api/admin/editor-withdrawals"),
+    );
+    expect(post?.body).toMatchObject({ requestId: "wr_1", action: "CANCEL" });
+    expect(await screen.findByText(/can request that balance again/i)).toBeTruthy();
+  });
+
+  it("a settled request shows no action buttons — terminal is never re-decided", async () => {
+    stubFetch({
+      listEditors: () => [],
+      listWithdrawals: () => [
+        makeWithdrawal({ status: "SETTLED", settledAt: "2026-08-10T09:00:00.000Z" }),
+      ],
+    });
+    render(<AdminEditorsTab />);
+
+    expect(await screen.findByText("Paid by hand")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /i paid this/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^cancel$/i })).toBeNull();
+  });
+
+  it("the optional note rides along on SETTLE", async () => {
+    const { calls } = stubFetch({
+      listEditors: () => [],
+      listWithdrawals: () => [makeWithdrawal()],
+    });
+    render(<AdminEditorsTab />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /^note$/i }));
+    fireEvent.change(await screen.findByLabelText(/Your note/i), {
+      target: { value: "PayPal 8XY123" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /i paid this/i }));
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "POST" && c.url.includes("/api/admin/editor-withdrawals"),
+        ),
+      ).toBe(true),
+    );
+    const post = calls.find(
+      (c) => c.method === "POST" && c.url.includes("/api/admin/editor-withdrawals"),
+    );
+    expect(post?.body).toMatchObject({
+      requestId: "wr_1",
+      action: "SETTLE",
+      note: "PayPal 8XY123",
+    });
+  });
+
+  it("survives a response with NO `requests` key rather than crashing the tab", async () => {
+    // `listWithdrawals` omitted ⇒ the stub answers `{}`. The whole tab (editors
+    // list, earnings card and all) must still render — a partial response from
+    // one section must never take the others down.
+    stubFetch({ listEditors: () => [makeRow()] });
+    render(<AdminEditorsTab />);
+    expect(await screen.findByText("Jamie Editor")).toBeTruthy();
+    expect(await screen.findByText("No withdrawal requests yet.")).toBeTruthy();
+  });
+
+  it("a failed decision surfaces the server's error banner", async () => {
+    stubFetch({
+      listEditors: () => [],
+      listWithdrawals: () => [makeWithdrawal()],
+      withdrawalResponse: {
+        status: 409,
+        body: { error: "Withdrawal request wr_1 is already SETTLED." },
+      },
+    });
+    render(<AdminEditorsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /i paid this/i }));
+    expect(await screen.findByText(/already SETTLED/i)).toBeTruthy();
   });
 });

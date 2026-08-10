@@ -33,13 +33,23 @@ rules:
     message: >
       This `select` under app/api/** pulls a credential-shaped field
       (accessToken / refreshToken / pageAccessToken / browserCookies /
-      pfmApiKey) out of the database inside a browser-facing route. Confirm
-      the value never flows into a NextResponse.json(...)/Response body —
+      pfmApiKey / paypalEmailEncrypted) out of the database inside a
+      browser-facing route. Confirm the value never flows into a
+      NextResponse.json(...)/Response body —
       it should only ever be used server-side (e.g. to call a provider API
       or decrypt-and-discard) and never returned to the client. Past
       incident: the credential-extraction sweep ensured no browser-facing
       route serializes credential material — this rule guards against a
       regression.
+      `paypalEmailEncrypted` (EditorPayoutAccount / EditorWithdrawalRequest,
+      owner 2026-08-09 "have them input their paypal email though") is the
+      AES-256-GCM ciphertext of an editor's PayPal address — PII *and* a money
+      destination. Returning it is not "safe because it is encrypted":
+      ENCRYPTION_KEY is one platform-wide key, so shipping ciphertext to a
+      browser turns any future key disclosure into a retroactive bulk leak.
+      Routes must select `paypalEmailMasked` instead; the only legitimate
+      plaintext exit is the owner's notification email
+      (lib/editor/withdrawal-notify.ts), which is not under app/api/**.
     paths:
       include:
         - "**/app/api/**"
@@ -50,6 +60,7 @@ rules:
           - pattern: '{ pageAccessToken: true, ... }'
           - pattern: '{ browserCookies: true, ... }'
           - pattern: '{ pfmApiKey: true, ... }'
+          - pattern: '{ paypalEmailEncrypted: true, ... }'
       - pattern-inside: 'select: $SEL'
 
   - id: query-raw-unsafe

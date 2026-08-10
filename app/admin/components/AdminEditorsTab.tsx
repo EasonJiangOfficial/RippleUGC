@@ -32,6 +32,8 @@ import {
   RotateCcw,
   Wallet,
   Send,
+  HandCoins,
+  Check,
 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -338,8 +340,281 @@ export default function AdminEditorsTab() {
         )}
       </Card>
 
+      <EditorWithdrawalsSection />
+
       <EditorEarningsSection />
     </motion.div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// EDITOR WITHDRAWAL REQUESTS — WHERE THE OWNER ACTS
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * As `GET /api/admin/editor-withdrawals` serialises it
+ * (`AdminEditorWithdrawalDto`). Re-declared here rather than imported because a
+ * Next route module may only export handlers, and the lib module that owns the
+ * type imports Prisma — the same reason `EarningRow` above is a local shape.
+ */
+interface WithdrawalRow {
+  id: string;
+  editorUserId: string;
+  amountCents: number;
+  amountCredits: string;
+  status: string;
+  /** MASKED. The real address only ever went to the owner's notification email. */
+  paypalEmailMasked: string;
+  requestedAt: string;
+  settledAt: string | null;
+  cancelledAt: string | null;
+  editor: { name: string | null; email: string };
+}
+
+/**
+ * The queue the withdrawal notification email links to
+ * (`/admin?tab=editors`) — owner, 2026-08-09: "dont make it automatically then
+ * just have it send a notification to my email".
+ *
+ * ⛔ "MARK PAID" DOES NOT PAY. It records that the owner sent the money from
+ * PayPal BY HAND. The copy below says so in as many words, because an admin who
+ * believes the button sends money will never open PayPal — and the editor is
+ * then marked paid and never actually paid.
+ */
+function EditorWithdrawalsSection() {
+  const [requests, setRequests] = useState<WithdrawalRow[] | null>(null);
+  const [banner, setBanner] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [noteFor, setNoteFor] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/editor-withdrawals");
+      if (res.ok) {
+        const data = await res.json();
+        // `?? []` so an older/partial response renders the empty state rather
+        // than crashing the whole tab — the same defensiveness the earnings
+        // section applies to `trialSubsidy`.
+        setRequests((data.requests as WithdrawalRow[] | undefined) ?? []);
+      }
+    } catch {
+      // leave whatever was there (or the loading state) in place
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  function showBanner(message: string) {
+    setBanner(message);
+    setTimeout(() => setBanner(null), 6000);
+  }
+
+  async function decide(row: WithdrawalRow, action: "SETTLE" | "CANCEL") {
+    if (busyId) return;
+    setBusyId(row.id);
+    try {
+      const res = await fetch("/api/admin/editor-withdrawals", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          requestId: row.id,
+          action,
+          note: noteFor === row.id ? note.trim() || undefined : undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showBanner(`Error: ${data.error ?? "Could not update the request"}`);
+        return;
+      }
+      showBanner(
+        action === "SETTLE"
+          ? `Marked paid: ${row.editor.name || row.editor.email}, $${row.amountCredits}. This recorded YOUR payment — Ripple sent nothing.`
+          : `Cancelled — ${row.editor.name || row.editor.email} can request that balance again.`,
+      );
+      setNoteFor(null);
+      setNote("");
+      await load();
+    } catch {
+      showBanner("Network error");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  const open = (requests ?? []).filter((r) => r.status === "REQUESTED");
+
+  return (
+    <Card className="p-5 space-y-4">
+      <h2 className="text-lg font-semibold text-themed flex items-center gap-2">
+        <HandCoins className="w-5 h-5 text-[var(--color-primary)]" />
+        Editor withdrawal requests
+        {open.length > 0 && (
+          <span className="rounded-full bg-[color-mix(in_srgb,var(--color-warning)_18%,transparent)] px-2 py-0.5 text-xs font-semibold text-[var(--color-warning)]">
+            {open.length} waiting
+          </span>
+        )}
+      </h2>
+      <p className="text-sm text-themed-muted -mt-2">
+        Editors ask to be paid once they have earned at least 10 credits
+        ($10.00). <strong>Ripple sends nothing automatically.</strong> Pay the
+        PayPal address from the notification email by hand, then mark the request
+        paid here — that records YOUR payment and stops the amount counting
+        against their balance. It does not contact PayPal. Cancelling releases
+        the amount so the editor can request it again.
+      </p>
+
+      {banner && (
+        <div
+          role="alert"
+          className={`px-4 py-3 rounded-xl text-sm font-medium ${
+            banner.startsWith("Error")
+              ? "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)]"
+              : "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]"
+          }`}
+        >
+          {banner}
+        </div>
+      )}
+
+      {requests === null ? (
+        <div className="flex justify-center py-10">
+          <RippleLoader variant="inline" label="Loading withdrawal requests" size={20} />
+        </div>
+      ) : requests.length === 0 ? (
+        <p className="py-6 text-center text-sm text-themed-muted">
+          No withdrawal requests yet.
+        </p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-themed text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
+                <th className="py-2 pr-4">Editor</th>
+                <th className="py-2 pr-4">Amount</th>
+                <th className="py-2 pr-4">PayPal</th>
+                <th className="py-2 pr-4">Status</th>
+                <th className="py-2 pr-4 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {requests.map((row) => {
+                const rowBusy = busyId === row.id;
+                const isOpen = row.status === "REQUESTED";
+                return (
+                  <Fragment key={row.id}>
+                    <tr className="border-b border-themed last:border-0">
+                      <td className="py-2.5 pr-4">
+                        <div className="font-medium text-themed">
+                          {row.editor.name || row.editor.email}
+                        </div>
+                        <div className="text-xs text-themed-dim">{row.editor.email}</div>
+                      </td>
+                      <td className="py-2.5 pr-4">
+                        {/* BOTH units, always — the credits/dollars confusion is
+                            a live hazard on this feature. */}
+                        <div className="font-medium text-themed">${row.amountCredits}</div>
+                        <div className="text-xs text-themed-dim">
+                          {row.amountCredits} credits
+                        </div>
+                      </td>
+                      <td className="py-2.5 pr-4 text-xs text-themed-dim">
+                        {/* MASKED. The full address is in the notification
+                            email, which is the surface the owner pays from. */}
+                        {row.paypalEmailMasked}
+                      </td>
+                      <td className="py-2.5 pr-4">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                            isOpen
+                              ? "bg-[color-mix(in_srgb,var(--color-warning)_18%,transparent)] text-[var(--color-warning)]"
+                              : row.status === "SETTLED"
+                                ? "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]"
+                                : "bg-[var(--surface-secondary)] text-themed-dim"
+                          }`}
+                        >
+                          {isOpen ? "Waiting" : row.status === "SETTLED" ? "Paid by hand" : "Cancelled"}
+                        </span>
+                      </td>
+                      <td className="py-2.5 pr-4 text-right">
+                        {isOpen ? (
+                          <div className="inline-flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNoteFor(noteFor === row.id ? null : row.id);
+                                setNote("");
+                              }}
+                              className="rounded-lg border border-themed px-2.5 py-1 text-xs font-medium text-themed-muted transition-colors hover:text-themed"
+                            >
+                              Note
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void decide(row, "SETTLE")}
+                              disabled={rowBusy}
+                              className="inline-flex items-center gap-1.5 rounded-lg glass-button-primary px-3 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {rowBusy ? (
+                                <RippleLoader variant="inline" hideLabel color="current" label="Saving" size={12} />
+                              ) : (
+                                <Check className="h-3.5 w-3.5" aria-hidden />
+                              )}
+                              I paid this
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void decide(row, "CANCEL")}
+                              disabled={rowBusy}
+                              className="rounded-lg border border-themed px-2.5 py-1 text-xs font-medium text-[var(--color-danger)] transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-themed-dim">
+                            {row.settledAt
+                              ? new Date(row.settledAt).toLocaleDateString()
+                              : row.cancelledAt
+                                ? new Date(row.cancelledAt).toLocaleDateString()
+                                : "—"}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                    {noteFor === row.id && isOpen && (
+                      <tr className="border-b border-themed last:border-0">
+                        <td colSpan={5} className="py-2.5 pr-4">
+                          <label
+                            htmlFor={`withdrawal-note-${row.id}`}
+                            className="mb-1 block text-xs font-medium text-themed-muted"
+                          >
+                            Your note — a PayPal transaction id, a date, anything.
+                            It is a record of what YOU did, not provider evidence.
+                          </label>
+                          <input
+                            id={`withdrawal-note-${row.id}`}
+                            type="text"
+                            value={note}
+                            onChange={(e) => setNote(e.target.value)}
+                            maxLength={500}
+                            placeholder="PayPal 8XY123..."
+                            className="h-9 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed"
+                          />
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
   );
 }
 
