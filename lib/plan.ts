@@ -237,6 +237,54 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   return { allowed: true };
 }
 
+/** How much of today's posting allowance is left. */
+export interface DailyPostAllowance {
+  /** `PLAN_LIMITS[effectivePlan].postsPerDay`. `Infinity` for ADMIN. */
+  readonly limit: number;
+  /** Rows created today WITH a video — the meter `canCreatePost` reads. */
+  readonly usedToday: number;
+  /** `limit - usedToday`, floored at 0. `Infinity` when uncapped. */
+  readonly remaining: number;
+}
+
+/**
+ * ⛳ HOW MANY MORE POSTS FIT IN TODAY — the QUANTITY behind `canCreatePost`.
+ *
+ * `canCreatePost` answers a yes/no, which is all a single-post create needs.
+ * A BATCH needs the number: `POST /api/posts/batch-plan` submits up to 50 rows
+ * at once and must plan the ones that fit rather than refusing all of them
+ * because the last one did not (lib/planner/batch-plan.ts `allocateDayCap`).
+ *
+ * ⚠️ IT IS THE **SAME METER**, DELIBERATELY, AND NOT A SECOND ONE. Both the
+ * limit (`PLAN_LIMITS[plan].postsPerDay` on the EFFECTIVE plan) and the usage
+ * (`countPostsCreatedToday`, i.e. rows created today whose `videoId` is not
+ * null) are the identical reads `canCreatePost` performs. A parallel counter
+ * here — "batch rows used today" — would be a cap that disagrees with the one
+ * every other create path enforces, and the disagreement would surface as a
+ * creator being refused by one path and allowed by the other on the same day.
+ *
+ * A missing user is `remaining: 0`, matching `canCreatePost`'s fail-CLOSED
+ * `{ allowed: false }` for the same input.
+ */
+export async function remainingPostsToday(
+  userId: string,
+): Promise<DailyPostAllowance> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: EFFECTIVE_PLAN_SELECT,
+  });
+  if (!user) return { limit: 0, usedToday: 0, remaining: 0 };
+
+  const plan = effectivePlan(user as EffectivePlanUser);
+  const limit = PLAN_LIMITS[plan].postsPerDay;
+  if (limit === Infinity) {
+    return { limit: Infinity, usedToday: 0, remaining: Infinity };
+  }
+
+  const usedToday = await countPostsCreatedToday(userId);
+  return { limit, usedToday, remaining: Math.max(0, limit - usedToday) };
+}
+
 /**
  * The minimal Prisma surface `canCreateCampaign` reads. Defaults to the shared
  * singleton; the open-campaign finish-commit passes the interactive-transaction

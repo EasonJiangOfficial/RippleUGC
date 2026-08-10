@@ -181,6 +181,23 @@ export function scheduledPostChargeKey(postId: string): string {
  *                       5 credits for one edit. ./types.ts:70 states the rule
  *                       verbatim: "this origin must never itself trigger a
  *                       debit."
+ *   BATCH_PLAN          `POST /api/posts/batch-plan` — the "Batch plan vids"
+ *                       card. Same shape and the same reasoning as
+ *                       EDIT_REQUEST_DELIVERY: a video may be attached, but
+ *                       there are no targets and no publish job, so nothing can
+ *                       go out and nothing is owed yet. The `PREMIUM_POST`
+ *                       charge falls due at the SCHEDULE moment, through
+ *                       `recordScheduledPostPublishable` (see PROMOTION_SEAM) —
+ *                       which is why the batch UI quotes the premium total as
+ *                       what the marked rows WILL cost rather than as a charge
+ *                       it is taking now.
+ *                       ⚠️ THE TEMPTING MISTAKE IS TO ADD IT TO THE CHARGEABLE
+ *                       SET BECAUSE ITS ROWS CAN CARRY A VIDEO. That would bill
+ *                       a creator 40 credits for pressing "plan 20 videos" and
+ *                       then bill them again when each one is actually
+ *                       scheduled — `scheduledPostChargeKey` dedupes a REPEAT of
+ *                       the same charge, not two charges for two different
+ *                       events, and the second one is the real one.
  *
  * The `hasVideo` conjunct below is a second, independent guard: even a
  * chargeable origin does not pay for a row with nothing to publish.

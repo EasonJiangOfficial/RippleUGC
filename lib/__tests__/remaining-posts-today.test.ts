@@ -1,0 +1,115 @@
+/**
+ * `remainingPostsToday` is the SAME meter as `canCreatePost`, not a second one.
+ *
+ * WHY THIS MATTERS. `POST /api/posts/batch-plan` needs a QUANTITY ("how many of
+ * these twenty fit today?"), which the yes/no gate cannot give. The obvious and
+ * wrong move is to count something slightly different — "batch rows today",
+ * "rows with a video in the last 24h", a per-campaign figure — and the
+ * disagreement only shows up in production, as a creator refused by one create
+ * path and allowed by another on the same day.
+ *
+ * So the two are pinned AGAINST EACH OTHER here: same limit, same query, and
+ * `allowed ⇔ remaining > 0` at the boundary.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { prismaMock } = vi.hoisted(() => ({
+  prismaMock: {
+    user: { findUnique: vi.fn() },
+    scheduledPost: { count: vi.fn() },
+  },
+}));
+
+vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
+vi.mock("@/lib/stripe", () => ({
+  planForPriceId: vi.fn(),
+  stripe: { subscriptions: { cancel: vi.fn(), list: vi.fn() } },
+}));
+vi.mock("@/lib/session", () => ({ requireSession: vi.fn() }));
+
+import { canCreatePost, remainingPostsToday } from "@/lib/plan";
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-09-01T15:30:00.000Z"));
+});
+afterEach(() => vi.useRealTimers());
+
+describe("remainingPostsToday", () => {
+  it("reports the plan's cap and today's headroom", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ plan: "PRO", trialEndsAt: null });
+    prismaMock.scheduledPost.count.mockResolvedValue(43);
+
+    await expect(remainingPostsToday("u1")).resolves.toEqual({
+      limit: 60,
+      usedToday: 43,
+      remaining: 17,
+    });
+  });
+
+  it("⛳ counts the IDENTICAL rows canCreatePost counts", async () => {
+    // Rows created today WITH a video. A videoless planner shell has never
+    // metered against postsPerDay on any path, and must not start here.
+    prismaMock.user.findUnique.mockResolvedValue({ plan: "LITE", trialEndsAt: null });
+    prismaMock.scheduledPost.count.mockResolvedValue(0);
+
+    await remainingPostsToday("u1");
+    const batchWhere = prismaMock.scheduledPost.count.mock.calls[0][0];
+
+    prismaMock.scheduledPost.count.mockClear();
+    await canCreatePost("u1");
+    const gateWhere = prismaMock.scheduledPost.count.mock.calls[0][0];
+
+    expect(batchWhere).toEqual(gateWhere);
+  });
+
+  it("⛳ agrees with canCreatePost at the boundary, in both directions", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ plan: "LITE", trialEndsAt: null });
+
+    // One short of the cap: allowed, and exactly one slot left.
+    prismaMock.scheduledPost.count.mockResolvedValue(39);
+    expect((await canCreatePost("u1")).allowed).toBe(true);
+    expect((await remainingPostsToday("u1")).remaining).toBe(1);
+
+    // At the cap: refused, and zero left.
+    prismaMock.scheduledPost.count.mockResolvedValue(40);
+    expect((await canCreatePost("u1")).allowed).toBe(false);
+    expect((await remainingPostsToday("u1")).remaining).toBe(0);
+  });
+
+  it("floors at 0 when another path already pushed the day over the cap", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ plan: "LITE", trialEndsAt: null });
+    prismaMock.scheduledPost.count.mockResolvedValue(45);
+    await expect(remainingPostsToday("u1")).resolves.toMatchObject({ remaining: 0 });
+  });
+
+  it("an uncapped plan short-circuits without querying at all", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ plan: "ADMIN", trialEndsAt: null });
+    const res = await remainingPostsToday("u1");
+    expect(res.remaining).toBe(Infinity);
+    expect(prismaMock.scheduledPost.count).not.toHaveBeenCalled();
+  });
+
+  it("⛳ fails CLOSED for a missing user, exactly as canCreatePost does", async () => {
+    prismaMock.user.findUnique.mockResolvedValue(null);
+    await expect(remainingPostsToday("ghost")).resolves.toEqual({
+      limit: 0,
+      usedToday: 0,
+      remaining: 0,
+    });
+    expect((await canCreatePost("ghost")).allowed).toBe(false);
+  });
+
+  it("resolves the EFFECTIVE plan — a lapsed trial gets FREE's cap, not MAX's", async () => {
+    // 135 of production's MAX rows are trial-created; reading the raw column
+    // would hand a lapsed trial a 100/day batch allowance.
+    prismaMock.user.findUnique.mockResolvedValue({
+      plan: "MAX",
+      trialEndsAt: new Date("2026-08-01T00:00:00.000Z"),
+      stripeSubscriptionId: null,
+    });
+    prismaMock.scheduledPost.count.mockResolvedValue(0);
+    await expect(remainingPostsToday("u1")).resolves.toMatchObject({ limit: 3 });
+  });
+});

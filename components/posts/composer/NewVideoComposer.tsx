@@ -95,6 +95,7 @@ import {
   Clapperboard,
   Film,
   Hash,
+  Layers,
   Loader2,
   Sparkles,
   Type as TypeIcon,
@@ -106,6 +107,7 @@ import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { InspirationPickerPanel } from "@/components/posts/InspirationPickerPanel";
+import { BatchPlanPanel } from "@/components/posts/composer/BatchPlanPanel";
 import {
   TikTokPostSettings,
   DEFAULT_TIKTOK_SETTINGS,
@@ -250,6 +252,8 @@ export function NewVideoComposer({
 
   const [path, setPath] = useState<ComposerPath | null>(null);
   const [step, setStep] = useState<ComposerStepId>("campaign");
+  /** The "Batch plan vids" door. A sibling of `path` — see the fork below. */
+  const [batchOpen, setBatchOpen] = useState(false);
 
   // ─── Collected values ─────────────────────────────────────────────────────
   const [postId, setPostId] = useState<string | null>(null);
@@ -1141,16 +1145,38 @@ export function NewVideoComposer({
 
   // ─── The fork (step 0) ────────────────────────────────────────────────────
 
+  /**
+   * ⛳ THE THIRD DOOR — "Batch plan vids" (owner, 2026-08).
+   *
+   * It is a SIBLING STATE of `path`, not a third `ComposerPath`, and that is
+   * deliberate. `ComposerPath` is the input to `stepsForPath` / `canAdvance` /
+   * `nextStep` — a step machine whose entire premise is ONE decision per screen
+   * for ONE post. A batch has no `videoId`, no `accountIds` and no single
+   * `scheduledAt`, so every one of those functions would need a "not
+   * applicable" branch, and `ComposerState` would grow fields that are
+   * meaningless on two of the three paths. Rendering a separate panel keeps the
+   * step machine exactly as narrow as it is, which is why it is testable.
+   */
+  if (batchOpen) {
+    return (
+      <BatchPlanPanel
+        campaigns={campaigns.map((c) => ({ id: c.id, name: c.name }))}
+        onBack={() => setBatchOpen(false)}
+        onPlanned={onCreated}
+      />
+    );
+  }
+
   if (path === null) {
     return (
-      <div className="mx-auto w-full max-w-2xl py-4 sm:py-8">
+      <div className="mx-auto w-full max-w-3xl py-4 sm:py-8">
         <h2 className="text-center text-lg font-semibold text-themed">
           What are you making?
         </h2>
         <p className="mt-1 text-center text-sm text-themed-muted">
           Pick one — you can change everything later.
         </p>
-        <div className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-2 sm:gap-4">
+        <div className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-3 sm:gap-4">
           <PathCard
             icon={<UploadCloud className="h-6 w-6" />}
             title="Post"
@@ -1162,6 +1188,16 @@ export function NewVideoComposer({
             title="Plan"
             subtitle="I need to plan it"
             onClick={() => startPath("plan")}
+          />
+          {/* The subtitle deliberately avoids the words the other two cards
+              own ("the video", "plan it"): the composer walk tests select a
+              path by its accessible NAME, and a third card that matches an
+              existing regex would silently reroute them. */}
+          <PathCard
+            icon={<Layers className="h-6 w-6" />}
+            title="Batch plan vids"
+            subtitle="Many at once"
+            onClick={() => setBatchOpen(true)}
           />
         </div>
       </div>

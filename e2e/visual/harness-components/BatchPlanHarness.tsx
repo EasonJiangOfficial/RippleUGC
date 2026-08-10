@@ -1,0 +1,268 @@
+"use client";
+
+/**
+ * Visual harness for the REAL `components/posts/composer/BatchPlanPanel.tsx`
+ * — imported, not copied, so this can never drift from the shipped component.
+ *
+ * The panel drives itself off THREE transports: `GET /api/posts/batch-plan`
+ * (the day-cap allowance), `GET /api/posts/premium-rail` (via
+ * `usePremiumRailGate`), and the run itself (`uploadVideoFile` +
+ * `POST /api/posts/batch-plan`). Only the last two need stubbing — the
+ * allowance is a PROP on purpose, precisely so a screenshot can pin the cap
+ * warning without a session.
+ *
+ * The stub is installed DURING RENDER (not in an effect), for the same reason
+ * `InlineVideoPlayerStates` does it: React runs a parent's render body before
+ * any child's effect, and the premium gate fires on mount of the plan screen.
+ *
+ * ⚠️ NOTHING HERE UPLOADS. The `results` world replaces the panel's uploader
+ * through its `runDeps` seam (the real one talks XHR to a presigned S3 URL,
+ * which an in-page `fetch` stub cannot reach); the earlier worlds never press
+ * the button at all.
+ */
+import { useState } from "react";
+
+import { BatchPlanPanel } from "@/components/posts/composer/BatchPlanPanel";
+import type { BatchRunDeps } from "@/lib/planner/batch-plan-run";
+import { PREMIUM_RAIL_CREDIT_COST } from "@/lib/plan/premium-rail";
+
+export type BatchHarnessWorld =
+  /** Nothing staged — the source screen, upload selected. */
+  | "source"
+  /** The Drive tab, so the peer source is visible too. */
+  | "drive"
+  /** The plan screen with a comfortable balance: premium mark affordable. */
+  | "plan"
+  /** The plan screen with a 1-post balance and a 20-row premium batch. */
+  | "premiumShortfall"
+  /** The plan screen where the day cap will truncate the batch. */
+  | "capped"
+  /** ③ Results — a MIXED batch: some planned, an upload dead, a cap deferral. */
+  | "results";
+
+interface World {
+  readonly label: string;
+  readonly balanceCredits: number;
+  readonly railAvailable: boolean;
+  readonly allowance: { limit: number | null; remaining: number | null } | null;
+  readonly files: number;
+  readonly premium: boolean;
+  readonly drive: boolean;
+  /** Press "Plan N videos" too, so the results screen renders. */
+  readonly run?: boolean;
+}
+
+const WORLDS: Record<BatchHarnessWorld, World> = {
+  source: {
+    label: "① Source — upload is the default door, Drive is a peer",
+    balanceCredits: 1000,
+    railAvailable: true,
+    allowance: { limit: 60, remaining: 60 },
+    files: 0,
+    premium: false,
+    drive: false,
+  },
+  drive: {
+    label: "① Source — the Drive folder tab",
+    balanceCredits: 1000,
+    railAvailable: true,
+    allowance: { limit: 60, remaining: 60 },
+    files: 0,
+    premium: false,
+    drive: true,
+  },
+  plan: {
+    label: "② Plan — 6 staged, premium affordable",
+    balanceCredits: 1000,
+    railAvailable: true,
+    allowance: { limit: 60, remaining: 60 },
+    files: 6,
+    premium: true,
+    drive: false,
+  },
+  premiumShortfall: {
+    label: "② Plan — 20 premium rows on a 1-post balance (blocked, with the total)",
+    balanceCredits: PREMIUM_RAIL_CREDIT_COST,
+    railAvailable: true,
+    allowance: { limit: 60, remaining: 60 },
+    files: 20,
+    premium: true,
+    drive: false,
+  },
+  results: {
+    label:
+      "③ Results — 6 sent, one upload dead, one deferred by the day cap, four planned",
+    balanceCredits: 1000,
+    railAvailable: false,
+    allowance: { limit: 40, remaining: 40 },
+    files: 6,
+    premium: false,
+    drive: false,
+    run: true,
+  },
+  capped: {
+    label: "② Plan — 8 staged, only 3 of today's allowance left",
+    balanceCredits: 1000,
+    railAvailable: false,
+    allowance: { limit: 40, remaining: 3 },
+    files: 8,
+    premium: false,
+    drive: false,
+  },
+};
+
+function installStubFetch(world: World) {
+  const real = window.fetch;
+  window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(typeof input === "string" ? input : (input as Request).url ?? input);
+    if (url.includes("/api/posts/premium-rail")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          plan: "PRO",
+          planEligible: true,
+          railAvailable: world.railAvailable,
+          creditMetered: true,
+          balanceCredits: world.balanceCredits,
+          requiredCredits: PREMIUM_RAIL_CREDIT_COST,
+          accountStatus: "ACTIVE",
+        }),
+      } as unknown as Response;
+    }
+    if (url.includes("/api/posts/batch-plan") && init?.method === "POST") {
+      // A MIXED answer: the batch's normal case, and the only screen where the
+      // per-item report and the scoped retry can be judged at all.
+      const sent = JSON.parse(String(init.body)) as { items: { ref: string }[] };
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          outcomes: sent.items.map((i, ix) =>
+            ix === 1
+              ? {
+                  ref: i.ref,
+                  status: "failed",
+                  phase: "plan",
+                  code: "DAY_CAP_REACHED",
+                  message:
+                    "Daily post limit reached (40/day). This one wasn't planned — try again tomorrow.",
+                }
+              : { ref: i.ref, status: "planned", postId: `post-${ix}` },
+          ),
+        }),
+      } as unknown as Response;
+    }
+    if (url.includes("/api/videos/from-drive-folder")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          files: Array.from({ length: 4 }, (_, i) => ({
+            id: `driveid${i}00000000`,
+            name: `ready-cut-${i + 1}.mp4`,
+          })),
+        }),
+      } as unknown as Response;
+    }
+    return real(input, init);
+  }) as typeof fetch;
+}
+
+/**
+ * Drive the panel to the state under review by acting on it, not by reaching
+ * into it: files go through the real `<input type="file">`, the tab through
+ * the real tab button. Anything else would be screenshotting a state the panel
+ * cannot actually be in.
+ */
+/** Poll for a node rather than guessing a frame count — React's commit is not
+ *  on a fixed schedule and a missed step silently screenshots the wrong world. */
+function whenPresent(selector: string, then: (el: HTMLElement) => void): void {
+  let tries = 0;
+  const tick = () => {
+    const el = document.querySelector<HTMLElement>(selector);
+    if (el) {
+      then(el);
+      return;
+    }
+    if ((tries += 1) < 120) setTimeout(tick, 25);
+  };
+  setTimeout(tick, 25);
+}
+
+function seed(world: World) {
+  if (world.drive) {
+    whenPresent('[role="tab"] + [role="tab"]', (el) => el.click());
+    return;
+  }
+  if (world.files === 0) return;
+
+  whenPresent('[data-testid="batch-file-input"]', (el) => {
+    const input = el as HTMLInputElement;
+    const dt = new DataTransfer();
+    for (let i = 0; i < world.files; i += 1) {
+      dt.items.add(
+        new File([new Uint8Array([0])], `raw-clip-${i + 1}.mp4`, {
+          type: "video/mp4",
+        }),
+      );
+    }
+    input.files = dt.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+
+    whenPresent("[data-batch-continue]", (btn) => {
+      btn.click();
+      if (!world.premium) return;
+      whenPresent('[data-testid="batch-premium-toggle"]', (t) => t.click());
+    });
+    if (!world.run) return;
+    whenPresent("[data-batch-run]", (btn) => btn.click());
+  });
+}
+
+/**
+ * A fake uploader: the SECOND file's transfer dies, everything else mints a
+ * videoId. That is the batch's normal case at N>1 and the only reason the
+ * results screen exists.
+ */
+const HARNESS_RUN_DEPS: Partial<BatchRunDeps> = {
+  uploadVideo: async (file) => {
+    if (file.name === "raw-clip-2.mp4") {
+      throw new Error("Upload failed: connection reset");
+    }
+    return { videoId: `vid-${file.name}` };
+  },
+};
+
+export function BatchPlanHarness({ world }: { readonly world: BatchHarnessWorld }) {
+  const w = WORLDS[world];
+
+  useState(() => {
+    if (typeof window !== "undefined") {
+      installStubFetch(w);
+      seed(w);
+    }
+    return null;
+  });
+
+  return (
+    <div className="min-h-screen bg-[var(--background)] px-4 py-6 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-4xl">
+        <h1 className="text-lg font-semibold text-themed">
+          Harness: Batch plan vids
+        </h1>
+        <p className="mt-1 text-control text-themed-dim">{w.label}</p>
+        <BatchPlanPanel
+          campaigns={[
+            { id: "c1", name: "Glow Skincare" },
+            { id: "c2", name: "Northbound Coffee" },
+          ]}
+          allowance={w.allowance}
+          runDeps={w.run ? HARNESS_RUN_DEPS : undefined}
+          onBack={() => {}}
+          onPlanned={() => {}}
+        />
+      </div>
+    </div>
+  );
+}

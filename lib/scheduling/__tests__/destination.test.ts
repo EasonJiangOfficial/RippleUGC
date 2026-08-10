@@ -79,6 +79,7 @@ const ORIGINS: ScheduleOrigin[] = [
   "ULTRA_SCRIPT_DROP",
   "PLANNER_DAILY_ROWS",
   "EDIT_REQUEST_DELIVERY",
+  "BATCH_PLAN",
 ];
 
 /**

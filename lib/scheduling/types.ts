@@ -37,7 +37,7 @@ import type { PrismaTx } from "@/lib/credits/tx";
 /**
  * Which code path is creating/scheduling the row.
  *
- * These are the SEVEN production `ScheduledPost` creators. The set is
+ * These are the EIGHT production `ScheduledPost` creators. The set is
  * deliberately closed and exhaustive — a new creator must add a member here,
  * which is what makes "did we forget to route a new path through the layer?"
  * a compile-time question instead of a production incident.
@@ -73,7 +73,31 @@ export type ScheduleOrigin =
    * The 4 EDIT credits were already taken at request submission, so this
    * origin must never itself trigger a debit.
    */
-  | "EDIT_REQUEST_DELIVERY";
+  | "EDIT_REQUEST_DELIVERY"
+  /**
+   * `POST /api/posts/batch-plan` — the "Batch plan vids" card on the composer's
+   * fork (owner, 2026-08: a creator posting 3x/day adds rows one at a time).
+   *
+   * The EIGHTH creator. It mints N planner rows in one request, each of which
+   * MAY carry a video (the creator's uploads, or a Drive-folder import) and
+   * NEVER carries a `PostTarget` or a `publishJobId`.
+   *
+   * ⚠️ FREE, AND `EDIT_REQUEST_DELIVERY` IS THE PRECEDENT, NOT `CREATOR_API`.
+   * The shape is identical to a delivered edit's row: a video is attached but
+   * nothing is scheduled to anywhere, so the worker's `!post.publishJobId`
+   * refusal keeps it unpublishable and the posting credit is owed at the moment
+   * the creator SCHEDULES it — which `recordScheduledPostPublishable` already
+   * collects (see `PROMOTION_SEAM` in ./hooks.ts). Charging here would bill 2
+   * credits per row for twenty rows that may never be posted at all, which is
+   * the opposite of "planning a row is free".
+   *
+   * ⚠️ IT IS STILL METERED, JUST NOT IN CREDITS. Every item that carries a video
+   * consumes one unit of `PLAN_LIMITS[plan].postsPerDay` — the SAME meter
+   * `countPostsCreatedToday` reads — and the route truncates the batch against
+   * today's remaining allowance rather than refusing it. See
+   * `allocateDayCap` in lib/planner/batch-plan.ts.
+   */
+  | "BATCH_PLAN";
 
 /**
  * Everything the extension points need in order to decide, without any of

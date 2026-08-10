@@ -74,6 +74,7 @@ const ALL_ORIGINS: readonly ScheduleOrigin[] = [
   "ULTRA_SCRIPT_DROP",
   "PLANNER_DAILY_ROWS",
   "EDIT_REQUEST_DELIVERY",
+  "BATCH_PLAN",
 ];
 
 const USER = "u_creator";
@@ -133,7 +134,11 @@ describe("which rows cost credits (2026-08-08: only PREMIUM-rail posts do)", () 
         `${origin} has no charge/free verdict`,
       ).toBe("boolean");
     }
-    expect(ALL_ORIGINS).toHaveLength(7);
+    // ⬅️ 8 since 2026-08, when `BATCH_PLAN` joined the union ("Batch plan
+    // vids"). It is deliberately FREE — its rows land targetless and
+    // unenqueued, so the PREMIUM_POST charge is owed at the SCHEDULE moment
+    // through `recordScheduledPostPublishable`, not here.
+    expect(ALL_ORIGINS).toHaveLength(8);
   });
 
   it("a chargeable ORIGIN with no video is still free (the second, independent guard)", () => {
