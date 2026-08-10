@@ -40,6 +40,23 @@ export default function HarnessIndex() {
       label: "InlineVideoPlayer — preparing / failed / unsupported shells",
     },
     {
+      href: "/review/harness/batch-plan?world=source",
+      label: "Batch plan vids — ① source (upload default, Drive a peer)",
+    },
+    {
+      href: "/review/harness/batch-plan?world=plan",
+      label: "Batch plan vids — ② plan, premium mark affordable (total quoted)",
+    },
+    {
+      href: "/review/harness/batch-plan?world=premiumShortfall",
+      label:
+        "Batch plan vids — ② 20 premium rows on a 1-post balance (blocked, total named)",
+    },
+    {
+      href: "/review/harness/batch-plan?world=capped",
+      label: "Batch plan vids — ② the day cap will truncate this batch",
+    },
+    {
       href: "/review/harness/account-reconnect-banner",
       label:
         "AccountReconnectBanner — identity checkpoint vs. reconnect classes",

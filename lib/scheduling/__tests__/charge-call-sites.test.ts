@@ -44,6 +44,7 @@ const ALL_ORIGINS: readonly ScheduleOrigin[] = [
   "ULTRA_SCRIPT_DROP",
   "PLANNER_DAILY_ROWS",
   "EDIT_REQUEST_DELIVERY",
+  "BATCH_PLAN",
 ];
 
 function sourceFiles(): string[] {
@@ -115,9 +116,9 @@ function callSites(): CallSite[] {
 const SITES = callSites();
 
 describe("every ScheduledPost creation site is a known, classified origin", () => {
-  it("finds all SEVEN production creators (a zero-site sweep would prove nothing)", () => {
+  it("finds all EIGHT production creators (a zero-site sweep would prove nothing)", () => {
     // If the extractor broke, or the shared layer were bypassed, this is what
-    // catches it. Seven creators, one call each.
+    // catches it. Eight creators, one call each.
     expect(
       SITES.length,
       `found: ${SITES.map((s) => `${s.file}:${s.line} ${s.origin}`).join(", ")}`,

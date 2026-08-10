@@ -1,0 +1,482 @@
+/**
+ * BATCH PLANNING — the pure rules behind the "Batch plan vids" card.
+ *
+ * Owner's ask, 2026-08: a creator posting 3x/day adds planner rows ONE AT A
+ * TIME, which is brutal. This module is the arithmetic and the verdicts behind
+ * doing twenty at once. It is PURE — no Prisma, no fetch, no React — because
+ * every interesting thing about a batch is a rule that must hold in both the
+ * browser (what the creator is told BEFORE they commit) and the route (what is
+ * actually done), and two copies of a rule is two rules.
+ *
+ * ═══ THE FOUR PROPERTIES A BATCH MUST HAVE ════════════════════════════════
+ *
+ * 1. PLANNING IS FREE, STRUCTURALLY. A batch of twenty plain rows costs zero
+ *    credits and must not be able to cost anything else. That is not enforced
+ *    by a rule in this file — it is enforced by the row SHAPE: batch rows land
+ *    with no `PostTarget` and no `publishJobId`, and `BATCH_PLAN` is absent
+ *    from `CHARGEABLE_SCHEDULE_ORIGINS` (lib/scheduling/hooks.ts). What lives
+ *    here is the number the creator is SHOWN, and the only way that number can
+ *    lie is by disagreeing with the charge that eventually happens.
+ *
+ * 2. THE PREMIUM TOTAL IS ONE NUMBER, QUOTED BEFORE THE COMMIT. Marking a
+ *    batch premium is the one thing in this flow that will cost money, and the
+ *    cost of twenty premium posts is not the cost of one. See
+ *    {@link evaluateBatchPremium} for the mistake that function exists to make
+ *    impossible.
+ *
+ * 3. PARTIAL FAILURE IS THE NORMAL CASE. At N=20 something WILL fail — a
+ *    500 MB upload drops, Drive rate-limits the eleventh import, the day cap
+ *    runs out at seventeen. The batch must never be all-or-nothing, every item
+ *    must carry its OWN outcome, and the creator must be able to retry exactly
+ *    the failures. {@link summarizeBatch} and {@link retryableRefs}.
+ *
+ * 4. THE DAY CAP IS THE EXISTING ONE, NOT A NEW ONE. `PLAN_LIMITS[plan]
+ *    .postsPerDay` (40 / 60 / 100) is metered by `countPostsCreatedToday`,
+ *    which counts rows created today WITH A VIDEO. A batch item that carries a
+ *    video therefore consumes exactly one unit of that same meter, and
+ *    {@link allocateDayCap} decides which items fit — deterministically, in
+ *    order, so the creator can predict it.
+ *
+ * ⚠️ NO TAILWIND CLASS NAMES LIVE HERE. `tailwind.config.ts`'s `content` globs
+ * cover ./app and ./components only; a class literal in lib/ is silently
+ * purged. Copy and numbers here, pixels in the component.
+ */
+import {
+  evaluatePremiumRailOffer,
+  premiumRailCredits,
+  type PremiumRailGate,
+  type PremiumRailBlockedReason,
+  type PremiumRailHiddenReason,
+} from "@/lib/plan/premium-rail";
+
+// ═══════════════════════════════════════════════════════════════════════════
+// BOUNDS
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * The most items ONE batch may carry.
+ *
+ * 50, matching `POST /api/videos/from-drive-batch`'s existing `.max(50)` — the
+ * only other bulk path in the product — so a creator who can select 50 files
+ * for a Drive import is not told a different number here for no reason. It is
+ * an ANTI-RUNAWAY bound, not a product limit: the real ceiling on how many
+ * videos a creator can put into a day is the plan's `postsPerDay`, applied by
+ * {@link allocateDayCap}.
+ */
+export const MAX_BATCH_ITEMS = 50;
+
+/** Default hours between consecutive rows when the creator auto-spreads. */
+export const DEFAULT_BATCH_INTERVAL_HOURS = 4;
+
+/** Bounds on the spread interval. 0 would stack every row on one instant. */
+export const MIN_BATCH_INTERVAL_HOURS = 0.25;
+export const MAX_BATCH_INTERVAL_HOURS = 168; // one week
+
+// ═══════════════════════════════════════════════════════════════════════════
+// WHERE THE VIDEOS COME FROM
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * The two sources a batch can draw from.
+ *
+ * ⚠️ `upload` MUST WORK WITH NO DRIVE INVOLVEMENT WHATSOEVER, and that is a
+ * product decision, not an implementation detail. The V2 epic deliberately
+ * stopped requiring a Google Drive folder — the deleted `BatchDriveModal` made
+ * the folder scan step ONE of a linear flow, so a creator with twenty files on
+ * their laptop could not use the batch importer at all. Drive stays because it
+ * is a legitimate source for creators whose editor delivers there; it is never
+ * again the only door.
+ */
+export type BatchSource = "upload" | "drive";
+
+/**
+ * Where an item's outcome was decided.
+ *
+ * Deliberately two phases and not one, because they fail for different reasons
+ * and recover differently. `source` is the browser resolving a file into a
+ * `Video` row (an upload, or `POST /api/videos/from-drive`); `plan` is the
+ * server minting the planner row. An item that dies in `source` never reaches
+ * the server at all, so a results model with only server outcomes would report
+ * a batch of 20 as "7 planned" and say nothing about the 13 that never made it.
+ */
+export type BatchPhase = "source" | "plan";
+
+/**
+ * Why an item did not become a planner row.
+ *
+ * A CODE, never a prose string, because two consumers read it: the retry
+ * button (is this worth trying again?) and the copy (what do I tell them?).
+ * Matching on a message is how "Rate limited" becomes un-retryable the day
+ * someone rewords it.
+ */
+export type BatchFailureCode =
+  /** The browser could not upload the file (network, size, refusal). */
+  | "UPLOAD_FAILED"
+  /** `POST /api/videos/from-drive` refused or failed for this file. */
+  | "DRIVE_IMPORT_FAILED"
+  /**
+   * A 429 from an upstream. Its OWN code because it is the one failure that is
+   * guaranteed to succeed on retry, and at N=20 it is the LIKELY one: the
+   * single-file Drive importer is capped at 10/min, so importing a folder of
+   * twenty rate-limits halfway through by construction.
+   */
+  | "RATE_LIMITED"
+  /** The creator's plan has no room left today. Retry TOMORROW, not now. */
+  | "DAY_CAP_REACHED"
+  /** The server refused or failed to create the row. */
+  | "ROW_FAILED"
+  /** The creator pressed Stop. Not a failure; never auto-retried. */
+  | "CANCELLED";
+
+/**
+ * Failure codes worth offering a "Retry the failures" button for.
+ *
+ * `DAY_CAP_REACHED` is EXCLUDED and that is the whole point of the set: the cap
+ * resets at midnight, so retrying now re-fails every one of them, and a button
+ * that is guaranteed to do nothing is worse than no button. `CANCELLED` is
+ * excluded because the creator chose it — re-running it is not a retry, it is
+ * ignoring them.
+ */
+export const RETRYABLE_FAILURE_CODES: ReadonlySet<BatchFailureCode> =
+  new Set<BatchFailureCode>([
+    "UPLOAD_FAILED",
+    "DRIVE_IMPORT_FAILED",
+    "RATE_LIMITED",
+    "ROW_FAILED",
+  ]);
+
+/** One item's final outcome. `ref` is the client's stable per-item key. */
+export type BatchOutcome =
+  | { readonly ref: string; readonly status: "planned"; readonly postId: string }
+  | {
+      readonly ref: string;
+      readonly status: "failed";
+      readonly phase: BatchPhase;
+      readonly code: BatchFailureCode;
+      /** Human sentence for THIS item's row. Never parsed. */
+      readonly message: string;
+    };
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SCHEDULING — SPREADING N ROWS OVER TIME
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * `count` UTC instants starting at `startISO`, `intervalHours` apart.
+ *
+ * The whole reason batch planning is worth building: twenty rows all landing on
+ * the same instant is twenty rows the creator now has to re-time one at a time,
+ * i.e. the exact chore the batch was meant to remove.
+ *
+ * Returns `[]` for a malformed start or a non-positive count rather than
+ * throwing — the caller renders "pick a start time", and a throw in a render
+ * path is a blank screen.
+ */
+export function spreadSchedule(args: {
+  readonly startISO: string;
+  readonly intervalHours: number;
+  readonly count: number;
+}): readonly string[] {
+  const { startISO, intervalHours, count } = args;
+  if (!Number.isInteger(count) || count <= 0) return [];
+  const start = new Date(startISO);
+  if (Number.isNaN(start.getTime())) return [];
+
+  // A zero or negative interval would stack every row on one instant, which is
+  // indistinguishable from the bug this function exists to prevent. Clamp
+  // rather than reject: the creator typed a number in a box, and refusing the
+  // whole batch over it is disproportionate.
+  const step = Math.min(
+    MAX_BATCH_INTERVAL_HOURS,
+    Math.max(MIN_BATCH_INTERVAL_HOURS, Number.isFinite(intervalHours) ? intervalHours : DEFAULT_BATCH_INTERVAL_HOURS),
+  );
+
+  const out: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    out.push(new Date(start.getTime() + i * step * 3_600_000).toISOString());
+  }
+  return out;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE DAY CAP
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** What {@link allocateDayCap} decided for one item, by index. */
+export interface DayCapAllocation {
+  /** Indices (into the submitted array) that fit inside today's remaining cap. */
+  readonly allowed: readonly number[];
+  /** Indices that do NOT fit. Reported per item, never silently dropped. */
+  readonly denied: readonly number[];
+}
+
+/**
+ * Split `count` items into the ones that fit under today's remaining cap and
+ * the ones that do not.
+ *
+ * ⚠️ IT TRUNCATES; IT NEVER REFUSES THE BATCH. The tempting alternative — 429
+ * the whole request when `count > remaining` — throws away nineteen good rows
+ * because the twentieth did not fit, which is the "never lose the whole batch"
+ * rule inverted. The overflow comes back as `DAY_CAP_REACHED` outcomes so the
+ * creator can see exactly which files to re-run tomorrow.
+ *
+ * ⚠️ IN ORDER, ALWAYS. Allocating the first `remaining` items rather than an
+ * arbitrary subset is what makes the result predictable: the creator sees the
+ * first seventeen planned and the last three deferred, which reads as a queue
+ * rather than as a lottery.
+ *
+ * `remaining` is `Infinity` for an uncapped plan and is floored at 0, so a
+ * negative (over-cap already, e.g. rows created by another path) denies
+ * everything rather than wrapping into a huge allowance.
+ */
+export function allocateDayCap(args: {
+  readonly count: number;
+  readonly remaining: number;
+}): DayCapAllocation {
+  const count = Math.max(0, Math.trunc(args.count));
+  const room = Number.isFinite(args.remaining)
+    ? Math.max(0, Math.trunc(args.remaining))
+    : count;
+  const allowedCount = Math.min(count, room);
+  const allowed: number[] = [];
+  const denied: number[] = [];
+  for (let i = 0; i < count; i += 1) {
+    (i < allowedCount ? allowed : denied).push(i);
+  }
+  return { allowed, denied };
+}
+
+/** The sentence shown on a row the day cap deferred. */
+export function dayCapMessage(limit: number): string {
+  return `Daily post limit reached (${limit}/day). This one wasn't planned — try again tomorrow.`;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE PREMIUM TOTAL
+// ═══════════════════════════════════════════════════════════════════════════
+
+export type BatchPremiumOffer =
+  | { readonly offered: false; readonly reason: PremiumRailHiddenReason }
+  | {
+      readonly offered: true;
+      readonly blocked: {
+        readonly reason: PremiumRailBlockedReason;
+        readonly detail: string;
+      } | null;
+      readonly creditMetered: boolean;
+      /** What ONE premium post costs. */
+      readonly perPostCredits: number;
+      /** How many items in this batch are marked premium. */
+      readonly premiumCount: number;
+      /** ⛳ THE NUMBER THE CREATOR IS SHOWN. `perPostCredits × premiumCount`. */
+      readonly totalCredits: number;
+      readonly balanceCredits: number;
+      /** `totalCredits - balanceCredits`, floored at 0. */
+      readonly shortfallCredits: number;
+    };
+
+/**
+ * ⛳ MAY THIS CREATOR MARK **THIS WHOLE BATCH** PREMIUM, AND WHAT IS THE TOTAL?
+ *
+ * ═══ THE BUG THIS FUNCTION EXISTS TO MAKE IMPOSSIBLE ══════════════════════
+ * `evaluatePremiumRailOffer` answers the affordability question for **ONE**
+ * post: `shortfall = requiredCredits - balance`. Reusing it for a batch is the
+ * obvious move and it is wrong in the direction that costs the creator: a
+ * creator holding 2 credits who marks twenty rows premium passes a one-post
+ * affordability check, is shown a green control, and then discovers — nineteen
+ * refusals later — that they could afford exactly one. The batch multiplies the
+ * price; the single-post gate does not know that.
+ *
+ * So the two HIDE conditions and the freeze are delegated (they are the same
+ * questions at any N, and duplicating them here is how the silent-downgrade
+ * rule drifts), and ONLY the arithmetic is re-done against the total.
+ *
+ * ═══ WHAT IT DOES *NOT* CLAIM ═════════════════════════════════════════════
+ * Nothing is charged when the batch commits. A batch row lands videoless-or-
+ * videoed but ALWAYS targetless and never enqueued, so `BATCH_PLAN` is a FREE
+ * origin and the `PREMIUM_POST` debit falls due later, when the creator
+ * actually schedules the row (`recordScheduledPostPublishable`). The total here
+ * is therefore a QUOTE for what the marked rows will cost when they go out —
+ * which is the honest thing to show before someone commits twenty of them, and
+ * exactly what the owner asked for ("the cost must be shown BEFORE they commit,
+ * as one total").
+ *
+ * @param gate `null` while the gate fetch is in flight → hidden, per the
+ *             fail-closed rule in `usePremiumRailGate`.
+ * @param premiumCount how many items carry the premium mark. **0 is a real
+ *             answer**: an unmarked batch is free and quotes 0, so a plain
+ *             batch of twenty can never render a credit figure.
+ */
+export function evaluateBatchPremium(
+  gate: PremiumRailGate | null,
+  premiumCount: number,
+): BatchPremiumOffer {
+  const single = evaluatePremiumRailOffer(gate);
+  if (!single.offered) return { offered: false, reason: single.reason };
+
+  const count = Math.max(0, Math.trunc(premiumCount));
+  const perPostCredits = single.requiredCredits;
+  const totalCredits = perPostCredits * count;
+
+  // Spec Q8 — a plan outside the credit system is shown NO number at all.
+  if (!single.creditMetered) {
+    return {
+      offered: true,
+      blocked: null,
+      creditMetered: false,
+      perPostCredits,
+      premiumCount: count,
+      totalCredits: 0,
+      balanceCredits: 0,
+      shortfallCredits: 0,
+    };
+  }
+
+  const balanceCredits = single.balanceCredits;
+  const shortfallCredits = Math.max(0, totalCredits - balanceCredits);
+
+  // The operator freeze outranks the balance, exactly as it does for one post:
+  // a frozen account cannot spend a credit it holds, so "top up" is the wrong
+  // instruction. Delegated verbatim rather than re-derived.
+  if (single.blocked?.reason === "ACCOUNT_FROZEN") {
+    return {
+      offered: true,
+      blocked: single.blocked,
+      creditMetered: true,
+      perPostCredits,
+      premiumCount: count,
+      totalCredits,
+      balanceCredits,
+      shortfallCredits,
+    };
+  }
+
+  if (shortfallCredits > 0) {
+    return {
+      offered: true,
+      blocked: {
+        reason: "INSUFFICIENT_CREDITS",
+        detail:
+          `${count} premium ${count === 1 ? "post costs" : "posts cost"} ` +
+          `${premiumRailCredits(totalCredits)}. You have ` +
+          `${premiumRailCredits(balanceCredits)} — top up, or unmark some.`,
+      },
+      creditMetered: true,
+      perPostCredits,
+      premiumCount: count,
+      totalCredits,
+      balanceCredits,
+      shortfallCredits,
+    };
+  }
+
+  return {
+    offered: true,
+    blocked: null,
+    creditMetered: true,
+    perPostCredits,
+    premiumCount: count,
+    totalCredits,
+    balanceCredits,
+    shortfallCredits: 0,
+  };
+}
+
+/**
+ * The premium mark's label, for N rows.
+ *
+ * ⚠️ NOT `PREMIUM_RAIL_LABEL`. That string is "Post **this one** from a real
+ * device" — correct on the single-post composer, and a small lie on a control
+ * that marks twenty rows at once. Reusing it read "Post this one from a real
+ * device — all 6", which is two different quantities in one sentence. The
+ * DESCRIPTION is still shared verbatim, because what the rail IS does not
+ * change with the count.
+ */
+export function batchPremiumLabel(count: number): string {
+  return count === 1
+    ? "Post it from a real device"
+    : `Post all ${count} from a real device`;
+}
+
+/**
+ * The single sentence quoting a batch's total, or `null` when there is no
+ * number to quote.
+ *
+ * Returns `null` for BOTH "nothing is marked premium" and "this plan is not
+ * credit-metered", which are different reasons for the same correct output: no
+ * credit words. Composing the sentence here rather than inline in the panel is
+ * what makes "a plain batch never shows a price" a property a unit test can
+ * assert without rendering anything.
+ */
+export function batchPremiumCostNote(offer: BatchPremiumOffer): string | null {
+  if (!offer.offered) return null;
+  if (!offer.creditMetered) return null;
+  if (offer.premiumCount === 0) return null;
+  // ⚠️ AND NOT WHEN THE BATCH IS BLOCKED. The refusal sentence already names
+  // the same total ("20 premium posts cost 40 credits. You have 2…"), so
+  // rendering both stacked two different sentences about one number on top of
+  // each other — measured in the dark-mode harness shot, and the reason this
+  // branch exists rather than an `&&` in the panel.
+  if (offer.blocked !== null) return null;
+  return (
+    `${offer.premiumCount} of these will post from a real device — ` +
+    `${premiumRailCredits(offer.totalCredits)} in total, charged when each one goes out.`
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// RESULTS
+// ═══════════════════════════════════════════════════════════════════════════
+
+export interface BatchSummary {
+  readonly total: number;
+  readonly planned: number;
+  readonly failed: number;
+  /** How many of the failures a "Retry the failures" button would re-run. */
+  readonly retryable: number;
+}
+
+export function summarizeBatch(
+  outcomes: readonly BatchOutcome[],
+): BatchSummary {
+  let planned = 0;
+  let failed = 0;
+  let retryable = 0;
+  for (const o of outcomes) {
+    if (o.status === "planned") {
+      planned += 1;
+      continue;
+    }
+    failed += 1;
+    if (RETRYABLE_FAILURE_CODES.has(o.code)) retryable += 1;
+  }
+  return { total: outcomes.length, planned, failed, retryable };
+}
+
+/**
+ * The refs a retry should re-run — the failures, and ONLY the retryable ones.
+ *
+ * ⚠️ NEVER INCLUDES A `planned` ITEM. Re-running a success would mint a SECOND
+ * planner row for the same video, which is the failure mode a retry button
+ * exists in the first place to avoid ("do not lose the batch because file 13
+ * failed" must not become "get file 12 twice").
+ */
+export function retryableRefs(
+  outcomes: readonly BatchOutcome[],
+): readonly string[] {
+  return outcomes
+    .filter((o) => o.status === "failed" && RETRYABLE_FAILURE_CODES.has(o.code))
+    .map((o) => o.ref);
+}
+
+/** `3 of 20 planned` — the one-line summary above the results list. */
+export function batchSummaryLine(summary: BatchSummary): string {
+  if (summary.total === 0) return "Nothing to plan.";
+  if (summary.failed === 0) {
+    return `All ${summary.total} planned.`;
+  }
+  if (summary.planned === 0) {
+    return `None planned — all ${summary.total} failed.`;
+  }
+  return `${summary.planned} of ${summary.total} planned, ${summary.failed} failed.`;
+}
