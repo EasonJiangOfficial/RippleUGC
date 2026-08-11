@@ -752,6 +752,35 @@ describe("⛳ the plan flow's UGC Deal is adjustable per video", () => {
     expect(body.items[1].campaignId).toBe("c2");
   });
 
+  it('⛳ an explicit "No UGC Deal" row is sent as null, NOT as an absence', async () => {
+    // Absence means "follow the batch". A row the creator deliberately moved
+    // off every deal has to be distinguishable from that on the wire, or the
+    // route's `item.campaignId ?? campaignId` hands it the batch's deal back.
+    // `null` is the sentinel because it is the only one JSON carries that is
+    // neither a valid id nor the same thing as a missing key.
+    gateRef.current = gate();
+    stubPlanOk();
+    const user = userEvent.setup();
+    renderPanel({ campaigns: TWO_DEALS });
+    await stageAndContinue(user, 2);
+
+    await user.selectOptions(screen.getByLabelText("UGC Deal"), "c1");
+    await user.selectOptions(
+      screen.getByLabelText("UGC Deal for clip-1.mp4"),
+      "",
+    );
+
+    await user.click(screen.getByRole("button", { name: /Plan 2 videos/i }));
+    await waitFor(() => expect(screen.getByTestId("batch-summary")).toBeTruthy());
+
+    const body = plannedBody();
+    expect(body.campaignId).toBe("c1");
+    expect(body.items[0].campaignId).toBeNull();
+    // Absent still means absent — the two are not collapsed into one shape.
+    expect(body.items[1].campaignId).toBeUndefined();
+    expect("campaignId" in body.items[1]).toBe(false);
+  });
+
   it("the concept is called a UGC Deal here too", async () => {
     gateRef.current = gate();
     const user = userEvent.setup();

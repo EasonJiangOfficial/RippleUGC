@@ -35,6 +35,7 @@
  */
 import {
   RETRYABLE_FAILURE_CODES,
+  resolveRowDeal,
   type BatchOutcome,
   type BatchSource,
 } from "@/lib/planner/batch-plan";
@@ -68,8 +69,13 @@ export interface BatchPostRunItem {
    * ⛳ THIS VIDEO'S OWN UGC DEAL, overriding the batch's. Absent means "follow
    * the batch" — the absence IS the default, so changing the batch's deal moves
    * every row that never chose and cannot clobber one that did.
+   *
+   * `null` is the creator's explicit "No UGC Deal": a CHOICE, and NOT the same
+   * as absent. See {@link resolveRowDeal}, which is the only place the two are
+   * told apart, and which explains why getting it wrong defeats the approval
+   * hold rather than merely mislabelling a row.
    */
-  readonly campaignId?: string;
+  readonly campaignId?: string | null;
   /**
    * The hashtags THIS video posts with.
    *
@@ -248,6 +254,8 @@ export async function runBatchPost(
 
     onProgress?.({ ref: item.ref, phase: "planning" });
 
+    const rowDeal = resolveRowDeal(item.campaignId, targets.campaignId);
+
     try {
       const res = await deps.fetch("/api/posts", {
         method: "POST",
@@ -267,9 +275,11 @@ export async function runBatchPost(
             ? { creatorRequireApproval: targets.creatorRequireApproval }
             : {}),
           // The row's own deal wins over the batch's; same for its hashtags.
-          ...(item.campaignId ?? targets.campaignId
-            ? { campaignId: item.campaignId ?? targets.campaignId }
-            : {}),
+          // ⚠️ RESOLVED, NOT `??`-ed: a row that explicitly chose "No UGC Deal"
+          // (`campaignId: null`) must send NO campaignId, which is how this
+          // route stores `campaignId: null` and how `postNeedsApproval` is made
+          // to take its CREATOR branch instead of the brand one.
+          ...(rowDeal ? { campaignId: rowDeal } : {}),
           ...(item.hashtags ?? targets.hashtags
             ? { hashtags: item.hashtags ?? targets.hashtags }
             : {}),

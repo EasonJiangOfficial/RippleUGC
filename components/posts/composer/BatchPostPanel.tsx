@@ -185,12 +185,21 @@ export function BatchPostPanel({
    * ref → the deal that row chose. A row ABSENT from this map follows the
    * batch-level pick above, and that absence is the whole mechanism: changing
    * the batch deal moves every row that never chose, and structurally cannot
-   * touch one that did. An empty-string value is an explicit "No UGC Deal",
-   * which is a choice and is therefore NOT the same as being absent.
+   * touch one that did.
+   *
+   * ⚠️ `null` IS THE EXPLICIT "No UGC Deal" — a choice, and NOT the same as
+   * being absent. It used to be `""`, which is falsy, and every serialization
+   * site guarded itself with `dealByRef[ref] ? … : {}` — so the choice was
+   * dropped on the wire and the row inherited the batch's deal. With a
+   * brand-owned batch deal that flips `postNeedsApproval` (lib/approval/gate.ts)
+   * onto its BRAND branch, which never reads `creatorRequireApproval`, so a
+   * creator's own approval hold silently stopped applying. `null` is not
+   * immune to a truthiness guard either — {@link resolveRowDeal} and the
+   * `in`/`!== undefined` checks below are what actually keep the two apart.
    */
-  const [dealByRef, setDealByRef] = useState<Readonly<Record<string, string>>>(
-    {},
-  );
+  const [dealByRef, setDealByRef] = useState<
+    Readonly<Record<string, string | null>>
+  >({});
   const [hashtags, setHashtags] = useState("");
   const [premium, setPremium] = useState(PREMIUM_RAIL_OPT_IN_DEFAULT);
   /**
@@ -280,9 +289,14 @@ export function BatchPostPanel({
     () => campaigns.find((c) => c.id === campaignId) ?? null,
     [campaigns, campaignId],
   );
-  /** The deal THIS row posts under: its own choice, else the batch's. */
+  /**
+   * The deal THIS row posts under: its own choice, else the batch's. `""` is
+   * "no deal" in this return type because that is what the rest of the panel
+   * already means by an empty campaign id (`campaignId` starts `""`).
+   */
   const dealFor = useCallback(
-    (ref: string): string => dealByRef[ref] ?? campaignId,
+    (ref: string): string =>
+      ref in dealByRef ? (dealByRef[ref] ?? "") : campaignId,
     [dealByRef, campaignId],
   );
   const isBrandOwned = useCallback(
@@ -736,8 +750,12 @@ export function BatchPostPanel({
         driveFileId: item.driveFileId,
         description: item.description,
         scheduledAt: times[i] ?? when.toISOString(),
-        // The row's own deal, sent only when it overrode the batch's.
-        ...(dealByRef[item.ref] ? { campaignId: dealByRef[item.ref] } : {}),
+        // The row's own deal, sent only when it overrode the batch's — and
+        // `null` ("No UGC Deal") IS an override, so the test is presence, not
+        // truthiness. See the `dealByRef` docblock.
+        ...(item.ref in dealByRef
+          ? { campaignId: dealByRef[item.ref] }
+          : {}),
         ...(hashtagsFor(item.ref) ? { hashtags: hashtagsFor(item.ref) } : {}),
       })),
     );
@@ -773,7 +791,9 @@ export function BatchPostPanel({
         driveFileId: item.driveFileId,
         description: item.description,
         scheduledAt: times[i] ?? new Date(startAt).toISOString(),
-        ...(dealByRef[item.ref] ? { campaignId: dealByRef[item.ref] } : {}),
+        ...(item.ref in dealByRef
+          ? { campaignId: dealByRef[item.ref] }
+          : {}),
         ...(hashtagsFor(item.ref) ? { hashtags: hashtagsFor(item.ref) } : {}),
         // ⛳ REUSE WHAT THE LAST ATTEMPT RESOLVED. Straight off the run's
         // `retryItems`, which this panel used to discard: the clip is already a
@@ -1055,13 +1075,20 @@ export function BatchPostPanel({
                       the row tracking the batch select afterwards. */}
                   {campaigns.length > 1 && (
                     <select
-                      value={dealByRef[item.ref] ?? FOLLOW_BATCH}
+                      value={
+                        item.ref in dealByRef
+                          ? (dealByRef[item.ref] ?? "")
+                          : FOLLOW_BATCH
+                      }
                       onChange={(e) => {
                         const v = e.target.value;
                         setDealByRef((prev) => {
                           const next = { ...prev };
+                          // `""` is the "No UGC Deal" option; it is STORED, as
+                          // null, because choosing it is an override. Only
+                          // FOLLOW_BATCH removes the row from the map.
                           if (v === FOLLOW_BATCH) delete next[item.ref];
-                          else next[item.ref] = v;
+                          else next[item.ref] = v === "" ? null : v;
                           return next;
                         });
                       }}

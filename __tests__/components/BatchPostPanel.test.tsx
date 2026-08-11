@@ -663,6 +663,36 @@ describe("⛳ the UGC Deal is adjustable per video", () => {
     expect(second.campaignId).toBe("c2");
   });
 
+  it('⛳ an explicit "No UGC Deal" row does NOT inherit the batch deal', async () => {
+    // ═══ THE APPROVAL HOLD RIDES ON THIS ═════════════════════════════════
+    // `postNeedsApproval` (lib/approval/gate.ts) has two branches and the
+    // BRAND one wins outright: a post that carries a brand-owned campaign is
+    // gated by `campaign.requireApproval`, and the creator's own
+    // `creatorRequireApproval` is never read. So a row the creator moved OFF
+    // the deal that silently keeps the batch's id is not a cosmetic slip —
+    // it is read through the wrong branch of the gate, against a flag the
+    // creator does not control.
+    //
+    // "No UGC Deal" is a CHOICE, and it is not the same as never having
+    // chosen: an absent row follows the batch, this one must not.
+    gateRef.current = gate();
+    const user = userEvent.setup();
+    const view = renderPanel({ campaigns: TWO_DEALS });
+    await stageWithDeals(user, view, 2, "c1");
+
+    await user.selectOptions(rowDeal("clip-1.mp4"), "");
+    expect(rowDeal("clip-1.mp4").value).toBe("");
+
+    await user.click(runButton());
+    await waitFor(() => expect(createCalls()).toHaveLength(2));
+    const [first, second] = createBodies();
+    // No deal at all → the route stores `campaignId: null` → the gate takes
+    // its CREATOR branch and reads `creatorRequireApproval`.
+    expect(first.campaignId).toBeUndefined();
+    // …and the row that never chose still follows the batch.
+    expect(second.campaignId).toBe("c1");
+  });
+
   it("⛳ hashtags follow the ROW's deal, so deal A's tags never post under deal B", async () => {
     // The hashtag box is empty, so each row falls back to ITS OWN deal's
     // defaults. With one shared string, clip-2 would have carried Glow's.

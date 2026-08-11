@@ -50,9 +50,11 @@ import {
 } from "@/lib/posts/status-transitions";
 import {
   canCreatePost,
+  effectivePlan,
   EFFECTIVE_PLAN_SELECT,
   type EffectivePlanUser,
 } from "@/lib/plan";
+import type { PlanTier } from "@/lib/plan-tiers";
 import {
   isScheduleCreditsRefusedError,
   recordScheduledPostPublishable,
@@ -1387,6 +1389,53 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   });
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
+  /**
+   * ⛳ THE ROUTING DECISION FOR THIS REQUEST — RESOLVED AT MOST ONCE, THEN REUSED.
+   *
+   * ═══ THE RACE THIS CLOSES, AND WHY IT LIVES IN *THIS* HANDLER ═════════════
+   * `patchHandler` is where a BATCH-PLANNED row's DEFERRED charge falls due.
+   * `POST /api/posts/batch-plan` mints targetless, unenqueued, FREE rows; the
+   * 2-credit `PREMIUM_POST` debit happens later, here, when the creator
+   * actually schedules one — and it rides the same promotion seam every other
+   * path does. So this handler contains all three reads of the same mutable
+   * state, ~1,400 lines apart in ONE request:
+   *
+   *   · `recordScheduledPostPublishable` (the promotion charge) — reloaded it;
+   *   · `resolvePublishDestination` at the RESCHEDULE mint — reloaded it;
+   *   · `resolvePublishDestination` at the RELEASE-FROM-HOLD mint — again.
+   *
+   * With stable inputs all three agree, which is why this was never a visible
+   * downgrade. A plan or trial transition landing inside that window is what
+   * splits them, and every split is a money bug: a debit with no partner
+   * delivery and no refund, or a partner delivery with no debit.
+   *
+   * ═══ LAZY ON PURPOSE — IT MUST NOT TAX EVERY PATCH ════════════════════════
+   * Most PATCHes are a caption edit or a sort-order drag and reach NONE of the
+   * three consumers. Resolving eagerly would add a `User` read to every one of
+   * them. Memoised, this is strictly cheaper than what it replaces: zero
+   * queries when nothing needs a plan, one when anything does — where the old
+   * code did one read PER CONSUMER and let them disagree.
+   *
+   * `null` means "no User row" and is the SAME sentinel both consumers already
+   * use (`intent.plan ?? loadEffectivePlan(…)`), so it falls back to their own
+   * fail-CLOSED database read rather than silently skipping a charge.
+   *
+   * ⚠️ `post.userId`, NOT the session user: the credit belongs to whoever owns
+   * the row. They are the same here (the `findFirst` above matches on
+   * `userId`), and naming the row owner keeps it true if that ever changes.
+   */
+  let memoisedEffectivePlan: PlanTier | null | undefined;
+  const requestEffectivePlan = async (): Promise<PlanTier | null> => {
+    if (memoisedEffectivePlan === undefined) {
+      const owner = await prisma.user.findUnique({
+        where: { id: post.userId },
+        select: EFFECTIVE_PLAN_SELECT,
+      });
+      memoisedEffectivePlan = owner ? effectivePlan(owner) : null;
+    }
+    return memoisedEffectivePlan;
+  };
+
   // Tutorial posts (description starts with "[Tutorial] ") are demo-only and
   // must never be converted into real schedulable posts. Only allow phase and
   // sort-order changes (planner cosmetic tweaks) on them; block any mutation
@@ -1932,6 +1981,11 @@ async function patchHandler(req: NextRequest, { params }: Params) {
           // the invariant that stops a creator paying for a rail they did not
           // get.
           premiumRail: effectivePremiumRail,
+          // ⛳ THE ONE DECISION. Supplying it stops this charge and the two
+          // `resolvePublishDestination` calls further down this same handler
+          // from each reading the plan independently — see
+          // `requestEffectivePlan` at the top of `patchHandler`.
+          plan: await requestEffectivePlan(),
         },
         id,
       );
@@ -3329,6 +3383,10 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         // would downgrade an opted-in post to the free API rail AFTER the
         // creator was charged 2 credits for the partner one.
         premiumRail: updated.premiumRail,
+        // ⛳ THE SAME DECISION the promotion charge above was posted against,
+        // rather than a third independent read of a plan that may have moved
+        // since. See `requestEffectivePlan` at the top of `patchHandler`.
+        plan: await requestEffectivePlan(),
       })) === "EXTERNAL_SHEET";
     // Flip status → SCHEDULED, promote the held targets, and (when eligible) mint
     // the fresh publish job — ALL under the parent row lock. Re-read the tuple the
@@ -3689,6 +3747,9 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         // ⛳ From the ROW — see RELEASE_FROM_HOLD above. Moving a post an hour
         // later must not move it onto a different rail.
         premiumRail: updated.premiumRail,
+        // ⛳ THE SAME DECISION — see RELEASE_FROM_HOLD above. Moving a post an
+        // hour later must not re-read a plan that changed in the meantime.
+        plan: await requestEffectivePlan(),
       })) === "EXTERNAL_SHEET";
     // CAS the fresh publishJobId onto the row BEFORE touching BullMQ (requirement:
     // no queue side effect precedes a successful compare-and-set). The predicate

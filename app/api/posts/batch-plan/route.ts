@@ -109,6 +109,7 @@ import {
   dayCapMessage,
   evaluateBatchEditAssign,
   evaluateBatchPremium,
+  resolveRowDeal,
   type BatchOutcome,
 } from "@/lib/planner/batch-plan";
 
@@ -141,8 +142,17 @@ const itemSchema = z.object({
    * chose and a row that did not. Every distinct id here is ownership-checked
    * with exactly the same query the batch-level one gets: a per-row id is
    * client input and must not be a way around that check.
+   *
+   * ⚠️ `null` IS A THIRD, DISTINCT ANSWER: the creator explicitly picked "No
+   * UGC Deal" for this row. `.nullish()` rather than `.optional()` is what lets
+   * the wire carry that choice at all — while it was merely optional, the only
+   * shapes were "an id" and "absent", so an explicit no-deal was indistinguish-
+   * able from never having chosen and `resolveRowDeal`'s fallback handed the
+   * row the batch's deal. With a brand-owned batch deal that silently moves the
+   * row onto `postNeedsApproval`'s BRAND branch, which never reads the
+   * creator's own `creatorRequireApproval`.
    */
-  campaignId: z.string().min(1).optional(),
+  campaignId: z.string().min(1).nullish(),
   /**
    * ⛳ THE RAIL, PER ITEM. Sent only when the creator marked it; the column
    * defaults to false, so an omitted field keeps the free API rail — the same
@@ -531,7 +541,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       // This row's deal: its own if it overrode, else the batch's. Resolved
       // ONCE so the scheduling intent, the row and the editor handoff below
       // cannot disagree about which deal this video belongs to.
-      const rowCampaignId = item.campaignId ?? campaignId ?? null;
+      //
+      // ⚠️ `resolveRowDeal`, NOT `??`: an explicit `null` from the client means
+      // "No UGC Deal" and must NOT fall through to the batch's. `??` treated
+      // that choice as an absence.
+      const rowCampaignId = resolveRowDeal(item.campaignId, campaignId);
 
       try {
         const row = await createScheduledPostRow(

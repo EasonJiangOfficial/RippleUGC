@@ -188,6 +188,20 @@ export async function POST(req: NextRequest) {
     select: { ...EFFECTIVE_PLAN_SELECT, ...MANAGED_CREATOR_SELECT } as const,
   });
 
+  /**
+   * ⛳ THE ROUTING DECISION, RESOLVED ONCE FOR THIS REQUEST — see the identical
+   * `requestEffectivePlan` in `POST /api/posts` for the three-way split this
+   * closes. Threaded into BOTH the creation charge and the enqueue intent so
+   * the debit, the destination and the compensating refund cannot disagree
+   * about which plan this import was billed on.
+   *
+   * A batch import runs the loop below many times; resolving here rather than
+   * per file also means every row in one request is routed on ONE answer,
+   * instead of file 1 and file 20 landing on different rails because a trial
+   * lapsed between them.
+   */
+  const requestEffectivePlan = planUser ? effectivePlan(planUser) : null;
+
   // `fileIndex` only exists to give each imported row a DISTINCT sortOrder
   // (see buildData below) — one batch should not stack every row on one value.
   for (const [fileIndex, file] of files.entries()) {
@@ -538,7 +552,7 @@ export async function POST(req: NextRequest) {
             hasTargets: accounts.length > 0,
             willPublish: !needsApproval,
             tx: db,
-            plan: planUser ? effectivePlan(planUser) : null,
+            plan: requestEffectivePlan,
           },
           () => db.scheduledPost.create({ data: buildData(scheduledAt) }),
         );
@@ -664,6 +678,10 @@ export async function POST(req: NextRequest) {
             hasVideo: true,
             hasTargets: accounts.length > 0,
             willPublish: true,
+            // ⛳ THE SAME DECISION THE CREATION CHARGE WAS POSTED AGAINST —
+            // previously omitted, which let the promotion seam and the
+            // destination each reload it. See `requestEffectivePlan`.
+            plan: requestEffectivePlan,
           },
           // TOMBSTONE (2026-08-08): the Next.js-coupled `afterEnqueue` tail
           // used to schedule the VA warmup reminders and mint the PRE/POST

@@ -49,9 +49,29 @@ const planMocks = vi.hoisted(() => ({
   canCreatePost: vi.fn(),
   incrementPostUsage: vi.fn(),
   EFFECTIVE_PLAN_SELECT: {},
-  // LITE keeps this suite out of the credit engine (spec Q8) while the
-  // destination resolver — which is NOT mocked — reads the real user row below.
-  effectivePlan: vi.fn(() => "LITE"),
+  /**
+   * ⬅️ WAS `() => "LITE"` WHILE THE ROW BELOW SAID `MAX`, AND THAT FIXTURE WAS
+   * THE BUG IT WAS STANDING ON.
+   *
+   * The old harness relied on the credit seam and the destination seam reading
+   * the plan INDEPENDENTLY and DISAGREEING: `effectivePlan` said LITE so the
+   * charge skipped, while `resolvePublishDestination` reloaded the real row,
+   * saw MAX and handed the post to the paid staff Sheet. That is precisely the
+   * "post rides the partner rail UNBILLED" failure — reproduced here as a
+   * fixture, which is why nothing ever went red for it.
+   *
+   * The route now resolves the plan ONCE and threads it on the intent, so the
+   * two seams cannot disagree, and this mock must agree with `PAID_MAX_ROW` or
+   * the post no longer routes to the Sheet at all.
+   *
+   * ⚠️ IT WAS ALSO REDUNDANT AS A CREDIT GUARD: the credit seam is already
+   * neutralised outright by the `@/lib/scheduling/hooks` mock below, which
+   * stubs `recordScheduledPostPublishable` and `refundUnplaceableScheduledPost`
+   * to no-ops. Spec Q8 is unaffected either way, and it is pinned properly in
+   * lib/credits/__tests__/lite-not-metered.test.ts rather than as a side effect
+   * of a mismatched fixture here.
+   */
+  effectivePlan: vi.fn(() => "MAX"),
 }));
 vi.mock("@/lib/plan", () => planMocks);
 
@@ -111,8 +131,23 @@ vi.mock("@/lib/sheets/handoff-writer", () => ({
  * it against the REAL credit engine. This file is about what the API BOUNDARY
  * does with the error afterwards.
  */
+// ⚠️ ALL THREE CREDIT SEAMS ARE NO-OPS HERE, and the third one is new.
+//
+// `recordScheduledPostsCreated` (the CREATION charge) used to be held off the
+// credit engine only INDIRECTLY, by the `effectivePlan` mock returning LITE —
+// which was the same mismatched fixture that made this suite depend on the
+// charge and the destination disagreeing. With the fixture made consistent at
+// MAX, the creation charge is genuinely metered and would reach for
+// `prisma.creditAccount`, which this file's `db` double does not carry.
+//
+// Stubbing it is the honest fix: this suite is about the RESPONSE to a failed
+// staff-Sheet handoff, not about billing. The charge's own behaviour is pinned
+// in lib/scheduling/__tests__/credit-charge.test.ts and publish-charge.test.ts,
+// and spec Q8's "no credit check for LITE" in
+// lib/credits/__tests__/lite-not-metered.test.ts.
 vi.mock("@/lib/scheduling/hooks", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/scheduling/hooks")>()),
+  recordScheduledPostsCreated: vi.fn(async () => {}),
   recordScheduledPostPublishable: vi.fn(async () => {}),
   refundUnplaceableScheduledPost: vi.fn(async () => {}),
 }));
@@ -127,10 +162,15 @@ const SCHEDULED_ISO = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
 const ORIGINAL_ENV = { ...process.env };
 
 /**
- * Unambiguously entitled MAX. `effectivePlan` is mocked to LITE for the CREDIT
- * seam only; `resolvePublishDestination` reads these four columns directly from
- * Prisma (it may not import lib/plan — see its docblock), so THIS is what routes
- * the post to the Sheet.
+ * Unambiguously entitled MAX, and the `effectivePlan` mock above now AGREES
+ * with it.
+ *
+ * ⚠️ THIS ROW NO LONGER DECIDES THE RAIL BY ITSELF. `resolvePublishDestination`
+ * still reads these four columns when nobody hands it a plan, but `POST
+ * /api/posts` now threads its ONE resolved decision on the intent — so the
+ * routing input for this suite is the `effectivePlan` mock, and this row is
+ * what that mock has to be consistent with. Changing only one of the two makes
+ * the fixture describe a state the route can no longer produce.
  */
 const PAID_MAX_ROW = {
   id: USER_ID,
@@ -287,7 +327,13 @@ describe("POST /api/posts — the ordinary responses are untouched", () => {
     // `recoverOverdueScheduledPosts` once the slot passes, so it warrants no
     // creator-facing warning — and widening the new branch to cover it would
     // make the warning meaningless.
-    db.user.findUnique.mockResolvedValue({ ...PAID_MAX_ROW, plan: "LITE" });
+    //
+    // ⬅️ The downgrade that puts this post on the PUBLISH rail is now applied
+    // to the plan the route RESOLVES, not to the row the destination used to
+    // reload. Overriding the row alone no longer changes the rail — that is the
+    // point of threading one decision — so it would have left this case
+    // silently testing the Sheet path instead of the queue path.
+    planMocks.effectivePlan.mockReturnValue("LITE");
     queueMocks.postQueueAdd.mockRejectedValue(new Error("redis unavailable"));
 
     const res = await POST(req());

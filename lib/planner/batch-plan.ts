@@ -78,6 +78,42 @@ export const MAX_BATCH_ITEMS = 50;
  */
 export const FOLLOW_BATCH_DEAL = "__follow_batch__";
 
+/**
+ * ⛳ WHICH UGC DEAL DOES THIS ROW POST UNDER? The one rule, used by both batch
+ * flows and by `POST /api/posts/batch-plan`, so the client's intent and the
+ * server's reading of it cannot drift.
+ *
+ * ═══ THE TWO ANSWERS THAT LOOK ALIKE AND ARE NOT ══════════════════════════
+ *   `undefined` / key absent → the creator never chose. FOLLOW THE BATCH, so a
+ *                              later change to the batch select moves this row.
+ *   `null`                   → the creator chose "No UGC Deal". A CHOICE. The
+ *                              batch's deal must never leak back in.
+ *
+ * ⚠️ `??` ALONE CANNOT EXPRESS THIS, and three separate copies of
+ * `item.campaignId ?? batchCampaignId` got it wrong the same way: each was
+ * guarded by an `x ? { campaignId: x } : {}` spread that dropped the falsy
+ * sentinel before `??` ever ran, so an explicit "No UGC Deal" arrived as an
+ * absence and inherited the batch's deal.
+ *
+ * That is an APPROVAL bug, not a cosmetic one. `postNeedsApproval`
+ * (lib/approval/gate.ts) branches on the attached campaign and the BRAND branch
+ * wins outright: with a brand-owned deal on the post it reads
+ * `campaign.requireApproval` and never the creator's own
+ * `creatorRequireApproval`. A row wrongly carrying the batch's brand deal is
+ * therefore gated by a flag its creator does not control — the owner asked for
+ * the creator hold to default ON, and this was a path where it silently did not.
+ *
+ * Returns `null`, never `undefined`, so callers writing `campaignId` to the
+ * database or to a request body have exactly one "no deal" shape to handle.
+ */
+export function resolveRowDeal(
+  rowCampaignId: string | null | undefined,
+  batchCampaignId: string | null | undefined,
+): string | null {
+  if (rowCampaignId !== undefined) return rowCampaignId;
+  return batchCampaignId ?? null;
+}
+
 /** Default hours between consecutive rows when the creator auto-spreads. */
 export const DEFAULT_BATCH_INTERVAL_HOURS = 4;
 
