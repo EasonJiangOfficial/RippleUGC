@@ -140,7 +140,7 @@ describe("Plan asks how many BEFORE anything else", () => {
     await user.click(screen.getByRole("button", { name: /Many at once/i }));
 
     expect(
-      await screen.findByRole("heading", { name: /Where are the videos\?/i }),
+      await screen.findByRole("heading", { name: /Upload your clips/i }),
     ).toBeInTheDocument();
   });
 
@@ -223,9 +223,13 @@ describe("Post asks how many too", () => {
   });
 
   it("⛳ 'Many at once' lands on the batch POST panel, not the batch PLAN panel", async () => {
-    // Both panels open on "Where are the videos?" — the SUBTITLE is what says
-    // which one you are in, and it is the sentence that tells the creator
-    // whether these are going to publish.
+    // UPDATED 2026-08-10. The two panels used to share the heading "Where are
+    // the videos?", so only the SUBTITLE distinguished them. The owner rejected
+    // the shared question ("It should not be a question") and asked for copy
+    // that names the material: clips on the plan side, finished videos on the
+    // post side. So the HEADING now carries the distinction and the subtitle
+    // reinforces it — both are asserted, because a future edit that re-merges
+    // the headings would otherwise silently pass on the subtitle alone.
     const user = userEvent.setup();
     renderComposer();
 
@@ -233,8 +237,10 @@ describe("Post asks how many too", () => {
     await user.click(screen.getByRole("button", { name: /Many at once/i }));
 
     expect(
-      await screen.findByRole("heading", { name: /Where are the videos\?/i }),
+      await screen.findByRole("heading", { name: /Upload your finished videos/i }),
     ).toBeInTheDocument();
+    // …and NOT the plan side's heading, which is the actual fork being pinned.
+    expect(screen.queryByRole("heading", { name: /Upload your clips/i })).toBeNull();
     expect(
       screen.getByText(/each one becomes its own scheduled post/i),
     ).toBeInTheDocument();
