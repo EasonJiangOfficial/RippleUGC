@@ -662,6 +662,12 @@ const SURFACES: Surface[] = [
     path: "/review/harness/planner-campaign-tag",
     settleMs: 700,
   },
+  // Planner phase pills — the six-state style map, on both bases, both themes.
+  // Real import of PHASE_PILL_STYLES, so it cannot drift from what ships.
+  {
+    slug: "phase-pills",
+    path: "/review/harness/phase-pills",
+  },
   // Task #129 — targetless-row planner display (real PostPlannerTable).
   {
     slug: "planner-targetless-status",
