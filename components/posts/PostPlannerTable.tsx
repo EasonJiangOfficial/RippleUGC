@@ -445,6 +445,12 @@ export function PostPlannerTable({
    * while its draft is being created — prevents double-clicks from
    * minting two draft rows when the user impatiently re-clicks.
    */
+  /**
+   * Monotonic per-press counter, used ONLY to salt the in-flight key on the
+   * slot-exhaustion path (see `dedupeSalt` on `createDraftPost`). A ref, not
+   * state: it must not trigger a render, and it must survive one.
+   */
+  const addPressSeqRef = useRef(0);
   const [pendingAdds, setPendingAdds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -1701,6 +1707,8 @@ export function PostPlannerTable({
       slotIndex: number,
       creativePhase?: CreativePhase,
       openAfterCreate?: boolean,
+      /** See `dedupeSalt` on `createDraftPost` — the slot-exhaustion path. */
+      dedupeSalt?: string,
     ) => Promise<void>
   >(async () => {});
 
@@ -1936,6 +1944,22 @@ export function PostPlannerTable({
        * the Add-row path opts out.
        */
       openAfterCreate = true,
+      /**
+       * Extra discriminator for the in-flight key, for the ONE case where the
+       * resolved timestamp is not unique per press.
+       *
+       * `nextAddRowSlot` searches 09:00-23:00 across a 14-day lookahead and,
+       * when every slot is taken, deliberately falls back to today 23:00 —
+       * its docblock accepts a duplicate timestamp because it wants
+       * "press the button, get a row" to be UNCONDITIONALLY true. But the key
+       * below is built from that timestamp, so on exactly that path two
+       * presses compute the same key and the second is swallowed as a
+       * double-click. That silently breaks the guarantee the module states.
+       * Found by a Codex review; low severity (it needs all 210 searched slots
+       * occupied) but it is a real contradiction, so the caller passes a
+       * per-press value there and only there.
+       */
+      dedupeSalt?: string,
     ): Promise<void> => {
       // In-flight guard: a single + Add button is keyed by its
       // (campaignId, slotIndex) so the user can click into different
@@ -1955,7 +1979,7 @@ export function PostPlannerTable({
       // press, so consecutive adds get distinct keys and both land. A genuine
       // double-fire within one render still computes the same time, so it is
       // still de-duped — which is what this guard was actually for.
-      const addKey = `${campaignId}:${slotIndex}:${scheduledAtIso}`;
+      const addKey = `${campaignId}:${slotIndex}:${scheduledAtIso}${dedupeSalt ? `:${dedupeSalt}` : ""}`;
       if (pendingAdds.has(addKey)) {
         return;
       }
@@ -2119,16 +2143,6 @@ export function PostPlannerTable({
   );
 
   /**
-   * True while an Add-row draft POST is in flight. `createDraftPost` keys its
-   * in-flight guard by `${campaignId}:${slotIndex}`, so this mirrors the key
-   * every Add-row button uses — the button disables instead of looking inert
-   * on the debounced second click of a double-click.
-   */
-  const addRowPending = pendingAdds.has(
-    `${addRowCampaignId}:${QUICK_ADD_SLOT}`,
-  );
-
-  /**
    * "Add row" — the explicit, on-demand planner row. Same flow as
    * handleNewInBrand: real DB draft (POST /api/posts/draft) + slideout in
    * EDIT mode. The phase the user clicked is carried into the draft so the
@@ -2174,6 +2188,9 @@ export function PostPlannerTable({
         // closed is what makes a run of clicks lay out a week instead of a
         // click-close-click-close chore.
         false,
+        // Only when the slot search was exhausted does the timestamp repeat,
+        // and only then does the key need a per-press discriminator.
+        slot.exhausted ? String(++addPressSeqRef.current) : undefined,
       );
     },
     [today, posts, addRowCampaignId],
@@ -2349,7 +2366,6 @@ export function PostPlannerTable({
                   phase="NOT_STARTED"
                   variant="footer"
                   section={{ key: section.key, label: section.label }}
-                  isPending={addRowPending}
                   onAdd={() => handleAddToPhase("NOT_STARTED")}
                 />
               )}
@@ -2460,7 +2476,6 @@ export function PostPlannerTable({
               phase="NOT_STARTED"
               variant="empty"
               section={{ key: "empty", label: PLANNER_DATE_SECTION_LABELS.upNext }}
-              isPending={addRowPending}
               onAdd={() => handleAddToPhase("NOT_STARTED")}
             />
           </div>
@@ -2488,7 +2503,6 @@ export function PostPlannerTable({
               <EmptyStatusRow
                 phase={phaseGroup.phase}
                 variant="empty"
-                isPending={addRowPending}
                 onAdd={() => handleAddToPhase(phaseGroup.phase)}
               />
             ) : (
@@ -2522,7 +2536,6 @@ export function PostPlannerTable({
                 <EmptyStatusRow
                   phase={phaseGroup.phase}
                   variant="footer"
-                  isPending={addRowPending}
                   onAdd={() => handleAddToPhase(phaseGroup.phase)}
                 />
               </>

@@ -47,7 +47,6 @@ export interface EmptyStatusRowProps {
    * without this the button looks inert on the second click of a
    * double-click. Disabling says "working", not "broken".
    */
-  readonly isPending?: boolean;
 }
 
 export function emptyStatusRowLabel(
@@ -65,12 +64,35 @@ export function emptyStatusRowAriaLabel(
   return `Add row in ${sectionLabel ?? PHASE_PILL_STYLES[phase].label} section`;
 }
 
+/**
+ * ⚠️ THIS BUTTON HAS NO `isPending`/`disabled` STATE, DELIBERATELY.
+ *
+ * It used to take `isPending` and set `disabled={isPending}` while an Add-row
+ * POST was in flight. That is incompatible with what the owner actually asked
+ * for (2026-08-10, verbatim): *"when u add a new ropw it shpuldnt trigger the
+ * slideout the user should be able to add new roles back to back"* — a button
+ * that disables itself for the duration of each request cannot be pressed
+ * back to back.
+ *
+ * A Codex review found the prop had ALREADY been dead for a while: the
+ * in-flight key gained a third part (the resolved timestamp, so consecutive
+ * presses get distinct keys and both land) while the reader still probed the
+ * old two-part key, so `addRowPending` was permanently false. Repairing the
+ * key match would have "fixed" the guard into re-breaking the requirement.
+ *
+ * So the contract is deleted rather than restored. Double-fire protection now
+ * lives entirely in that three-part key, which still de-dupes a genuine
+ * double-fire (two events in one render resolve the SAME timestamp, hence the
+ * same key). Feedback is the optimistic row, which appears immediately.
+ *
+ * Do not re-add a disabled state here without re-reading that requirement.
+ * Guarded by `components/posts/__tests__/add-row-back-to-back.test.tsx`.
+ */
 export function EmptyStatusRow({
   phase,
   variant,
   onAdd,
   section,
-  isPending = false,
 }: EmptyStatusRowProps) {
   const label = emptyStatusRowLabel(phase, variant);
   const ariaLabel = emptyStatusRowAriaLabel(phase, section?.label);
@@ -82,9 +104,7 @@ export function EmptyStatusRow({
     <button
       type="button"
       onClick={onAdd}
-      disabled={isPending}
       aria-label={ariaLabel}
-      aria-busy={isPending || undefined}
       data-testid={
         variant === "empty"
           ? `empty-phase-row-${testKey}`
@@ -94,7 +114,7 @@ export function EmptyStatusRow({
         variant === "empty"
           ? "w-full flex items-center gap-2 px-3 py-3 text-xs text-themed-dim hover:text-[var(--color-primary)] hover:bg-[var(--sel)] transition-colors border border-dashed border-themed rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]"
           : "w-full flex items-center gap-2 px-3 py-2 text-xs text-themed-dim hover:text-[var(--color-primary)] hover:bg-[var(--sel)] transition-colors rounded-md border border-dashed border-themed/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]"
-      }${isPending ? " opacity-60 cursor-wait" : ""}`}
+      }`}
     >
       <Plus className="w-3.5 h-3.5" />
       <span>{label}</span>
