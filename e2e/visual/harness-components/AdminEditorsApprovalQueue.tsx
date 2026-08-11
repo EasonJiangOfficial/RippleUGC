@@ -1,0 +1,113 @@
+"use client";
+
+/**
+ * Visual harness for the REAL `app/admin/components/AdminEditorsTab.tsx` — the
+ * owner's manual approval queue (2026-08-11: *"they can sign up and then I
+ * manually approve them"*).
+ *
+ * The component is IMPORTED, never copied.
+ *
+ * ⚠️ WHAT TO LOOK AT: the THREE row states in one table. "Waiting for approval"
+ * (amber, Approve + Decline), "Active" (green, Revoke) and "Revoked" (dim,
+ * Reactivate) have to be distinguishable at a glance, and the pending rows must
+ * be at the TOP — a queue that sorts its decisions in among everything else is a
+ * queue that stops being worked. The header count is the other half of that.
+ *
+ * `window.fetch` is stubbed here, ONCE, for every endpoint this tab calls. Four
+ * sections load in parallel; leaving any of them to hit the real route would put
+ * an error state on screen and make the screenshot evidence of nothing. Nothing
+ * reaches the (production) database.
+ */
+import { useEffect, useState } from "react";
+import AdminEditorsTab from "@/app/admin/components/AdminEditorsTab";
+
+const EDITORS = [
+  {
+    id: "ep_pending_1",
+    userId: "u_pending_1",
+    globalScope: true,
+    active: true,
+    approvedAt: null,
+    grantedAt: "2026-08-11T09:15:00.000Z",
+    user: { name: "Noa Ferreira", email: "noa@example.com" },
+  },
+  {
+    id: "ep_pending_2",
+    userId: "u_pending_2",
+    globalScope: true,
+    active: true,
+    approvedAt: null,
+    grantedAt: "2026-08-10T18:02:00.000Z",
+    user: { name: null, email: "kai.editor@example.com" },
+  },
+  {
+    id: "ep_active_1",
+    userId: "u_active_1",
+    globalScope: true,
+    active: true,
+    approvedAt: "2026-07-06T00:43:00.000Z",
+    grantedAt: "2026-07-06T00:43:00.000Z",
+    user: { name: "Jamie Editor", email: "jamie@example.com" },
+  },
+  {
+    id: "ep_active_2",
+    userId: "u_active_2",
+    globalScope: false,
+    active: true,
+    approvedAt: "2026-07-03T18:36:00.000Z",
+    grantedAt: "2026-07-03T18:36:00.000Z",
+    user: { name: "Community Lead", email: "lead@ugmotion.example" },
+  },
+  {
+    id: "ep_revoked_1",
+    userId: "u_revoked_1",
+    globalScope: true,
+    active: false,
+    approvedAt: "2026-05-01T10:00:00.000Z",
+    grantedAt: "2026-06-20T10:00:00.000Z",
+    user: { name: "Former Editor", email: "former@example.com" },
+  },
+];
+
+const STUBS: Record<string, unknown> = {
+  "/api/admin/editors": { editors: EDITORS },
+  "/api/admin/editor-tax-forms": { editors: [] },
+  "/api/admin/editor-withdrawals": { requests: [] },
+  "/api/admin/editor-earnings": {
+    earnings: [],
+    payoutsEnabled: false,
+    trialSubsidy: null,
+  },
+};
+
+export function AdminEditorsApprovalQueue() {
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    const real = window.fetch.bind(window);
+    window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      for (const [prefix, body] of Object.entries(STUBS)) {
+        if (url.startsWith(prefix)) {
+          return new Response(JSON.stringify(body), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+      }
+      // Everything else (Next's dev-time HMR traffic) goes to the real fetch.
+      return real(input, init);
+    }) as typeof window.fetch;
+    setReady(true);
+    return () => {
+      window.fetch = real;
+    };
+  }, []);
+
+  if (!ready) return null;
+  return (
+    <div className="min-h-screen bg-[var(--surface-primary)] p-6">
+      <AdminEditorsTab />
+    </div>
+  );
+}

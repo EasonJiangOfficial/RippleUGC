@@ -80,13 +80,42 @@ export async function requireEditor(): Promise<EditorSessionResult> {
     return editorError(401, "Unauthorized");
   }
 
+  // ⚠️ A REAL ORG SEAT BEATS THE RIPPLE PLATFORM SEAT, REGARDLESS OF AGE.
+  //
+  // Owner, 2026-08-11: every editor is in the general Ripple pool and may ALSO
+  // *"join a brand or community if they want"* — additive, never a replacement.
+  // A general-pool editor is seated in the platform org, so an editor who joins
+  // a brand LATER holds two seats and the plain oldest-seat rule would resolve
+  // the PLATFORM one forever: their new org's assigned students would be
+  // invisible and the seat silently burned. That is precisely the failure
+  // lib/team/seat-conflict.ts refuses to create, and this is the other half of
+  // making the platform-org carve-out there safe.
+  //
+  // Two queries, not one, and deliberately: the first IS the pre-existing query
+  // plus one predicate, so a brand/community editor still resolves in a single
+  // round trip and the fallback only runs for a pool-only editor.
   const editorMembership = await prisma.brandTeamMember
     .findFirst({
-      where: { userId, role: { in: [...EDITOR_STAFF_ROLES] } },
+      where: {
+        userId,
+        role: { in: [...EDITOR_STAFF_ROLES] },
+        brand: { isPlatformOrg: false },
+      },
       orderBy: [{ invitedAt: "asc" }, { id: "asc" }],
       select: { brandId: true, role: true },
     })
-    .catch(() => null);
+    .catch(() => null)
+    .then(
+      async (seat) =>
+        seat ??
+        (await prisma.brandTeamMember
+          .findFirst({
+            where: { userId, role: { in: [...EDITOR_STAFF_ROLES] } },
+            orderBy: [{ invitedAt: "asc" }, { id: "asc" }],
+            select: { brandId: true, role: true },
+          })
+          .catch(() => null)),
+    );
 
   if (!editorMembership) {
     return editorError(403, "Editor access required");

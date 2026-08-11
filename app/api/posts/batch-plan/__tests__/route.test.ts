@@ -25,16 +25,40 @@ const mockCheckRateLimit = vi.hoisted(() => vi.fn());
 const mockRemaining = vi.hoisted(() => vi.fn());
 const mockResolveGate = vi.hoisted(() => vi.fn());
 const mockCreateRow = vi.hoisted(() => vi.fn());
-const mockPrisma = vi.hoisted(() => ({
-  campaign: { findFirst: vi.fn() },
-  video: { findMany: vi.fn() },
-  user: { findUnique: vi.fn() },
-  scheduledPost: { create: vi.fn() },
-}));
+const mockPrisma = vi.hoisted(() => {
+  const stub = {
+    campaign: { findFirst: vi.fn() },
+    video: { findMany: vi.fn() },
+    user: { findUnique: vi.fn() },
+    scheduledPost: { create: vi.fn() },
+    // The DURABLE batch-item identity (BatchOperation). Never throws here — the
+    // constraint's own behaviour is pinned in
+    // __tests__/api/batch-plan-route-idempotency.test.ts against a fake with a
+    // real P2002; this suite is about the route's batch gating and per-item
+    // reporting, so the delegate only has to exist and stay quiet.
+    batchOperation: {
+      create: vi.fn(async () => ({ id: "bop-1" })),
+      findUnique: vi.fn(async () => null),
+      update: vi.fn(async () => ({ id: "bop-1" })),
+    },
+  };
+  // Each item is its OWN transaction, so item 13 failing leaves 1-12 committed.
+  return Object.assign(stub, {
+    $transaction: async (fn: (tx: unknown) => unknown) => fn(stub),
+  });
+});
 
 vi.mock("@/lib/session", () => ({ requireSession: () => mockRequireSession() }));
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: (...a: unknown[]) => mockCheckRateLimit(...a),
+  // `readBatchOperation` reaches for this. Stubbed to a NEVER-HELD key rather
+  // than left off the mock: a missing export throws inside the route's replay
+  // read and turns every item in this suite into an unrelated failure.
+  sharedRedis: () => ({
+    get: async () => null,
+    set: async () => "OK",
+    eval: async () => 1,
+  }),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/plan", async (importOriginal) => {

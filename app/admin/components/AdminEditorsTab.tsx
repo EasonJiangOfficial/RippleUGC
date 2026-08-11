@@ -1,19 +1,27 @@
 "use client";
 
 /**
- * AdminEditorsTab — the admin UI for the marketplace-editor provisioning
- * route (`/api/admin/editors`, owner spec Q15: "Editors should only be added
- * in admin"). Before this tab existed, provisioning an editor required
- * hand-crafting a POST to that route — the route was fully built and tested,
- * nothing in the app called it.
+ * AdminEditorsTab — the admin UI for `/api/admin/editors`, and since 2026-08-11
+ * THE OWNER'S MANUAL APPROVAL QUEUE.
  *
- * An admin adds an editor by the EMAIL on an account that already exists
- * (creator signup, brand-team invite, etc.) — nobody has a raw User.id
- * memorized, so the route now resolves email → userId server-side (see
- * ../../../api/admin/editors/route.ts). Scope (brand-only vs global — "an
- * option for them" per Q15) is togglable per row after the grant, matching
- * `setMarketplaceEditorScope`. Revoke is soft (active=false); re-adding the
- * same email reactivates the same profile rather than creating a second row.
+ * Owner, verbatim: *"they can sign up and then I manually approve them."* So the
+ * list now carries three states, not two:
+ *
+ *   Waiting for approval — applied at /become-editor. Can claim NOTHING. Sorted
+ *                          to the TOP, because it is the only row that needs a
+ *                          decision. Approve, or Decline (a soft revoke).
+ *   Active               — approved. In the general Ripple pool.
+ *   Revoked              — was let in, then switched off.
+ *
+ * ⚠️ "Waiting" AND "Revoked" ARE NOT THE SAME ROW WEARING DIFFERENT COPY. They
+ * come from different columns (`approvedAt` vs `active`) precisely so a declined
+ * applicant never reappears in the queue as a new application.
+ *
+ * An admin can still add an editor directly by the EMAIL on an account that
+ * already exists — nobody has a raw User.id memorized, so the route resolves
+ * email → userId server-side. Scope (brand-only vs global) is togglable per row
+ * AFTER approval; global is the default now ("Don't limit them"), so unticking
+ * it is the deliberate act.
  *
  * Also renders the Earnings section (owner decision 2026-08-03 — "build the
  * payout wiring"): the admin-triggered caller for `sendEditorPayout`
@@ -49,15 +57,39 @@ interface EditorRow {
   userId: string;
   globalScope: boolean;
   active: boolean;
+  /** NULL ⇒ a self-serve applicant waiting on the owner's manual approval. */
+  approvedAt: string | null;
   grantedAt: string;
   user: { name: string | null; email: string };
+}
+
+/**
+ * THE THREE STATES, DERIVED IN ONE PLACE.
+ *
+ * ⚠️ `revoked` IS CHECKED BEFORE `pending`. A revoked editor also has no
+ * approval to show if they were never approved, and showing a withdrawn account
+ * as "Waiting for approval" would put it back in the owner's decision queue as
+ * though it were a new applicant.
+ */
+type EditorRowState = "pending" | "revoked" | "active";
+
+export function editorRowState(row: {
+  active: boolean;
+  approvedAt: string | null;
+}): EditorRowState {
+  if (!row.active) return "revoked";
+  if (!row.approvedAt) return "pending";
+  return "active";
 }
 
 export default function AdminEditorsTab() {
   const [editors, setEditors] = useState<EditorRow[] | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
   const [email, setEmail] = useState("");
-  const [globalScope, setGlobalScope] = useState(false);
+  // Defaults ON — owner, 2026-08-11: *"All the editors on the platform should be
+  // already included in general for Ripple… Don't limit them."* Unticking it is
+  // now the deliberate act, not ticking it.
+  const [globalScope, setGlobalScope] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -100,7 +132,7 @@ export default function AdminEditorsTab() {
       }
       showBanner(`${trimmed} is now an editor${globalScope ? " (global)" : ""}`);
       setEmail("");
-      setGlobalScope(false);
+      setGlobalScope(true);
       await load();
     } catch {
       showBanner("Network error");
@@ -135,7 +167,15 @@ export default function AdminEditorsTab() {
   }
 
   async function handleRevoke(row: EditorRow) {
-    if (!confirm(`Revoke editor status for ${row.user.email}?`)) return;
+    const declining = editorRowState(row) === "pending";
+    if (
+      !confirm(
+        declining
+          ? `Decline ${row.user.email}'s editor application?`
+          : `Revoke editor status for ${row.user.email}?`,
+      )
+    )
+      return;
     setBusyId(row.id);
     try {
       const res = await fetch("/api/admin/editors", {
@@ -181,6 +221,45 @@ export default function AdminEditorsTab() {
     }
   }
 
+  /**
+   * APPROVE A SELF-SERVE APPLICANT. The same POST as adding an editor, because
+   * it is the same write: `provisionMarketplaceEditor` stamps `approvedAt` and
+   * mints the workspace seat.
+   *
+   * `source: "EDITOR_SIGNUP_APPROVAL"` is passed for the record it leaves, not
+   * for behaviour — both sources default to the general Ripple pool now.
+   */
+  async function handleApprove(row: EditorRow) {
+    setBusyId(row.id);
+    try {
+      const res = await fetch("/api/admin/editors", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId: row.userId,
+          source: "EDITOR_SIGNUP_APPROVAL",
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showBanner(`Error: ${data.error ?? "Failed to approve"}`);
+        return;
+      }
+      showBanner(`${row.user.email} is approved and can claim jobs now.`);
+      // Reload rather than patching locally: approval also flips scope and the
+      // row moves out of the pending block at the top of the list.
+      await load();
+    } catch {
+      showBanner("Network error");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  const pendingCount = (editors ?? []).filter(
+    (r) => editorRowState(r) === "pending",
+  ).length;
+
   return (
     <motion.div
       key="editors"
@@ -207,8 +286,9 @@ export default function AdminEditorsTab() {
         </h2>
         <p className="text-sm text-themed-muted -mt-2">
           Grants marketplace-editor status to an EXISTING account by email.
-          Editors are never self-served (owner spec Q15) — this is the only
-          way in.
+          Editors can also apply themselves at <code>/become-editor</code> —
+          those arrive below as <strong>Waiting for approval</strong> and can
+          claim nothing until you approve them. Either way, approval is yours.
         </p>
         <form onSubmit={handleAdd} className="flex flex-wrap items-end gap-3">
           <div className="flex-1 min-w-[220px]">
@@ -247,7 +327,17 @@ export default function AdminEditorsTab() {
       </Card>
 
       <Card className="p-5">
-        <h2 className="mb-4 text-lg font-semibold text-themed">Editors</h2>
+        <h2 className="mb-4 text-lg font-semibold text-themed flex items-center gap-2">
+          Editors
+          {pendingCount > 0 && (
+            <span
+              data-testid="editors-pending-count"
+              className="rounded-full bg-[color-mix(in_srgb,var(--color-warning)_18%,transparent)] px-2 py-0.5 text-xs font-semibold text-[var(--color-warning)]"
+            >
+              {pendingCount} waiting for approval
+            </span>
+          )}
+        </h2>
         {editors === null ? (
           <div className="flex justify-center py-10">
             <RippleLoader variant="inline" label="Loading editors" size={20} />
@@ -269,6 +359,7 @@ export default function AdminEditorsTab() {
               <tbody>
                 {editors.map((row) => {
                   const rowBusy = busyId === row.id;
+                  const state = editorRowState(row);
                   return (
                     <tr key={row.id} className="border-b border-themed last:border-0">
                       <td className="py-2.5 pr-4">
@@ -279,7 +370,10 @@ export default function AdminEditorsTab() {
                         <button
                           type="button"
                           onClick={() => handleSetScope(row, !row.globalScope)}
-                          disabled={rowBusy || !row.active}
+                          // A pending applicant's scope is not editable: flipping
+                          // it goes through the same POST that APPROVES them, so
+                          // the toggle would silently let someone in.
+                          disabled={rowBusy || !row.active || state === "pending"}
                           title="Click to flip scope"
                           className="inline-flex items-center gap-1.5 rounded-full border border-themed px-2.5 py-1 text-xs font-medium text-themed-muted transition-colors hover:text-themed disabled:cursor-not-allowed disabled:opacity-50"
                         >
@@ -298,20 +392,67 @@ export default function AdminEditorsTab() {
                       </td>
                       <td className="py-2.5 pr-4">
                         <span
+                          data-testid={`editor-status-${row.id}`}
                           className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                            row.active
+                            state === "active"
                               ? "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]"
-                              : "bg-[var(--surface-secondary)] text-themed-dim"
+                              : state === "pending"
+                                ? "bg-[color-mix(in_srgb,var(--color-warning)_18%,transparent)] text-[var(--color-warning)]"
+                                : "bg-[var(--surface-secondary)] text-themed-dim"
                           }`}
                         >
-                          {row.active ? "Active" : "Revoked"}
+                          {state === "active"
+                            ? "Active"
+                            : state === "pending"
+                              ? "Waiting for approval"
+                              : "Revoked"}
                         </span>
                       </td>
                       <td className="py-2.5 pr-4 text-themed-muted">
-                        {new Date(row.grantedAt).toLocaleDateString()}
+                        {/* A pending row has no grant date to show — `grantedAt`
+                            defaults to the row's creation and would read as
+                            though an admin had already acted. */}
+                        {state === "pending"
+                          ? `Applied ${new Date(row.grantedAt).toLocaleDateString()}`
+                          : new Date(row.grantedAt).toLocaleDateString()}
                       </td>
                       <td className="py-2.5 pr-4 text-right">
-                        {row.active ? (
+                        {state === "pending" ? (
+                          <div className="inline-flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleApprove(row)}
+                              disabled={rowBusy}
+                              data-testid={`editor-approve-${row.id}`}
+                              className="inline-flex items-center gap-1.5 rounded-lg glass-button-primary px-3 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {rowBusy ? (
+                                <RippleLoader
+                                  variant="inline"
+                                  hideLabel
+                                  color="current"
+                                  label="Approving"
+                                  size={12}
+                                />
+                              ) : (
+                                <Check className="h-3.5 w-3.5" aria-hidden />
+                              )}
+                              Approve
+                            </button>
+                            {/* Turning an applicant down is the SAME soft
+                                revoke: active=false. They stay on the list, and
+                                `approvedAt` stays null, so "declined" and
+                                "revoked after working" remain readable apart. */}
+                            <button
+                              type="button"
+                              onClick={() => handleRevoke(row)}
+                              disabled={rowBusy}
+                              className="rounded-lg border border-themed px-2.5 py-1 text-xs font-medium text-[var(--color-danger)] transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              Decline
+                            </button>
+                          </div>
+                        ) : row.active ? (
                           <button
                             type="button"
                             onClick={() => handleRevoke(row)}

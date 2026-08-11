@@ -162,6 +162,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/auth/resend-verification/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/auth/reset-password/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/auth/verify-email/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/become-editor/route.ts": "exempt: session-user self-scope (not the view-as acting-user lane)", // owner 2026-08-11 ("they can sign up and then I manually approve them") — the self-serve editor application. GET does not call resolveActingUserId -> reads ONLY the session user's own EditorProfile state (pending/approved/revoked), never an impersonated creator's. POST creates a PENDING profile keyed to the session user and is middleware-blocked under a view-as cookie anyway; it grants nothing on its own.
   "app/api/brand/alerts/[id]/dismiss/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/brand/alerts/[id]/ping-discord/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/brand/alerts/[id]/read/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie

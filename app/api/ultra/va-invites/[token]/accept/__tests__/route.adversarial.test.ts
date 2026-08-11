@@ -335,6 +335,17 @@ describe("accept — atomic org-attach + seat provisioning (the lockout fix)", (
         userId: "va-1",
         role: { in: ["VA", "EDITOR", "HEAD_EDITOR"] },
         brandId: { not: "brand-1" },
+        // The 2026-08-11 platform-org carve-out (lib/team/seat-conflict.ts).
+        // ⛔ "VA" IS ABSENT FROM THE EXEMPT ROLES, WHICH IS WHY THIS ROUTE'S
+        // GUARD STILL BITES: an Ultra VA seated in the Ripple platform org is
+        // still a cross-org conflict, because /va resolves the oldest seat with
+        // no platform preference. Only EDITOR pool seats are exempt.
+        NOT: {
+          AND: [
+            { brand: { isPlatformOrg: true } },
+            { role: { in: ["EDITOR", "HEAD_EDITOR"] } },
+          ],
+        },
       },
       select: { role: true },
     });

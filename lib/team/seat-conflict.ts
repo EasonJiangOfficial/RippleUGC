@@ -33,6 +33,15 @@ export const CONFINED_STAFF_ROLES = ["VA", "EDITOR", "HEAD_EDITOR"] as const;
 
 export type ConfinedStaffRole = (typeof CONFINED_STAFF_ROLES)[number];
 
+/**
+ * The confined roles whose PLATFORM-ORG seat is the general Ripple pool rather
+ * than a rival team, and is therefore exempt from the cross-org refusal.
+ *
+ * ⚠️ EDITORS ONLY, and VA's absence is load-bearing — see the NOT block in
+ * `queryCrossOrgConfinedSeat`.
+ */
+const PLATFORM_POOL_EXEMPT_ROLES = ["EDITOR", "HEAD_EDITOR"] as const;
+
 /** True when `role` confines an account to one workspace (VA/EDITOR/HEAD_EDITOR). */
 export function isConfinedStaffRole(role: string): role is ConfinedStaffRole {
   return (CONFINED_STAFF_ROLES as readonly string[]).includes(role);
@@ -71,6 +80,35 @@ async function queryCrossOrgConfinedSeat(
       userId,
       role: { in: [...CONFINED_STAFF_ROLES] },
       brandId: { not: orgId },
+      // ⚠️ A PLATFORM-ORG **EDITOR** SEAT IS NOT "ANOTHER RIPPLE TEAM" (owner,
+      // 2026-08-11: editors are all in the general Ripple pool and *"can, on
+      // the editor side, join a brand or community if they want"*).
+      //
+      // A general-pool editor's seat lives in the platform org — that is how
+      // lib/editor/provisioning.ts gives them one acting org without violating
+      // the one-org rule. Without this carve-out, every approved editor would
+      // hold a platform seat and the guard would refuse EVERY subsequent brand
+      // or community invite, making "join an org" unreachable for exactly the
+      // population the owner wants joining orgs.
+      //
+      // It does not weaken the rule the guard exists to enforce. The trap being
+      // prevented is a workspace resolving to the WRONG org; `requireEditor`
+      // (lib/editor/auth.ts) deliberately PREFERS a real org seat over the
+      // platform one, so the brand that issues this invite is the org the editor
+      // actually lands in. A second BRAND seat is still refused, as before.
+      //
+      // ⛔ AND IT IS NARROWED TO EDITOR ROLES ON PURPOSE. `lib/va/auth.ts`
+      // resolves the VA workspace by OLDEST seat and has NO equivalent
+      // preference, so exempting a platform **VA** seat would let an Ultra VA
+      // take a brand VA seat whose work they could then never see — the precise
+      // silent failure this module exists to refuse. A platform VA seat still
+      // blocks.
+      NOT: {
+        AND: [
+          { brand: { isPlatformOrg: true } },
+          { role: { in: [...PLATFORM_POOL_EXEMPT_ROLES] } },
+        ],
+      },
     },
     select: { role: true },
   });

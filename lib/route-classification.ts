@@ -131,6 +131,14 @@ export function classifyRoute(pathname: string): RouteClassification {
   //      redirected to /login BY THE PAGE ITSELF (with a callbackUrl back here),
   //      so skipping AppLayout's bare-/login redirect loses nothing.
   const isEnableCreatorBridge = pathname === "/enable-creator";
+  // The self-serve EDITOR APPLICATION step (owner, 2026-08-11: "they should be
+  // able to just sign up to Ripple and then start editing… then I manually
+  // approve them"). Public + shell-less for the SAME two reasons as the
+  // enable-creator bridge above: a clean single-purpose card rather than the app
+  // sidebar, and no onboarding bounce yanking a brand-new signup off the step.
+  // The page redirects an unauthenticated visitor to /login itself, with a
+  // callbackUrl back here.
+  const isBecomeEditorBridge = pathname === "/become-editor";
   // The /fable design showcase (parallel landing rebuild by Claude Fable 5)
   // and its /fable/guide making-of page: public marketing surfaces, always
   // shell-less (they carry their own nav + footer).
@@ -171,7 +179,8 @@ export function classifyRoute(pathname: string): RouteClassification {
     isRetryResult ||
     isFableShowcase ||
     isPublicReview ||
-    isEnableCreatorBridge;
+    isEnableCreatorBridge ||
+    isBecomeEditorBridge;
 
   return {
     isPublicPage,

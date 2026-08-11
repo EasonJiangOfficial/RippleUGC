@@ -22,6 +22,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+import type { FakeBatchOperationDelegate } from "@/lib/idempotency/__tests__/fake-batch-operation";
 
 const store = vi.hoisted(() => ({
   videos: new Map<string, any>(),
@@ -35,6 +36,15 @@ const store = vi.hoisted(() => ({
 
 /** The idempotency store, in memory. The REAL key-building module runs on top. */
 const kv = vi.hoisted(() => new Map<string, string>());
+/**
+ * The DURABLE half — a `batchOperation` delegate with a real unique constraint.
+ * The Redis lease above and this table cover different failures: the lease
+ * catches two CONCURRENT submits, this catches a SEQUENTIAL retry at any
+ * distance in time, including after the 15-minute lease has expired.
+ */
+const batchOps = vi.hoisted(
+  () => ({ current: null as unknown as FakeBatchOperationDelegate }),
+);
 const rateLimited = vi.hoisted(() => ({ current: false }));
 
 vi.mock("@/lib/session", () => ({
@@ -76,7 +86,11 @@ vi.mock("@/lib/queue", () => ({
 }));
 vi.mock("@/lib/messaging", () => ({ notifyApprovalRequest: vi.fn(async () => {}) }));
 
-vi.mock("@/lib/prisma", () => {
+vi.mock("@/lib/prisma", async () => {
+  const { createFakeBatchOperationDelegate } = await import(
+    "@/lib/idempotency/__tests__/fake-batch-operation"
+  );
+  batchOps.current = createFakeBatchOperationDelegate();
   const genId = () => `post-${++store.seq}`;
   const prismaStub: Record<string, unknown> = {
     user: {
@@ -126,8 +140,22 @@ vi.mock("@/lib/prisma", () => {
       // quietly instead of logging a TypeError over every test's output.
       findUnique: vi.fn(async () => null),
     },
+    batchOperation: batchOps.current,
   };
-  prismaStub.$transaction = async (fn: (tx: unknown) => unknown) => fn(prismaStub);
+  // ⚠️ THIS FAKE TRANSACTION ROLLS BACK, AND IT HAS TO. The durable identity is
+  // written in the SAME transaction as the post, so the P2002 that refuses a
+  // duplicate must take the post insert down with it. A fake that committed the
+  // post anyway would let a test see two rows where Postgres produces one, and
+  // would have made the whole constraint look broken.
+  prismaStub.$transaction = async (fn: (tx: unknown) => unknown) => {
+    const mark = store.posts.length;
+    try {
+      return await fn(prismaStub);
+    } catch (err) {
+      store.posts.length = mark;
+      throw err;
+    }
+  };
   return { prisma: prismaStub };
 });
 
@@ -162,6 +190,7 @@ beforeEach(() => {
   store.seq = 0;
   store.gate = null;
   kv.clear();
+  batchOps.current.clear();
   rateLimited.current = false;
   store.videos.set("vid-1", { id: "vid-1", userId: "creator-1", storagePath: "p" });
   store.videos.set("vid-2", { id: "vid-2", userId: "creator-1", storagePath: "p2" });
@@ -204,6 +233,87 @@ describe("⛳ a replayed (batchRunId, ref) creates ONE post and ONE debit", () =
     await route.POST(batchItemReq());
 
     expect(before.scheduledPost.create).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * ═══ THE WINDOW REDIS COULD NOT CLOSE (owner-approved, 2026-08-11) ════════
+ *
+ * lib/idempotency/batch-operations.ts states its own residual risk exactly: the
+ * claim is a LEASE, not a record. A process that dies BETWEEN the Postgres
+ * commit and the lease upgrade leaves only a sentinel, and the sentinel EXPIRES
+ * after 15 minutes. Every test above is inside that window. These are outside
+ * it — the whole Redis store is wiped, which is strictly worse than an expiry —
+ * and they are what the `@@unique([userId, flow, batchRunId, ref])` table exists
+ * for.
+ */
+describe("⛳ the DURABLE identity survives the lease", () => {
+  it("a retry AFTER the lease is gone still returns the original post, and creates none", async () => {
+    const first = await route.POST(batchItemReq());
+    expect(first.status).toBe(201);
+    const originalId = (await first.json()).id as string;
+    expect(store.posts).toHaveLength(1);
+
+    // The process died, or 15 minutes passed, or Redis was flushed. Under the
+    // Redis-only design this retry created a SECOND post and a SECOND debit.
+    kv.clear();
+
+    const retry = await route.POST(batchItemReq());
+
+    expect(retry.status).toBe(200);
+    const body = await retry.json();
+    expect(body.id).toBe(originalId);
+    expect(body.idempotentReplay).toBe(true);
+    expect(store.posts).toHaveLength(1);
+  });
+
+  it("the CONSTRAINT is load-bearing: even a lost DB read cannot mint a second row", async () => {
+    const first = await route.POST(batchItemReq());
+    const originalId = (await first.json()).id as string;
+    kv.clear();
+
+    // Force the pre-flight replay read to miss, so the request runs all the way
+    // to the insert. Only the unique index can stop it now — which is the point:
+    // the protection must not depend on a read succeeding.
+    const findUnique = batchOps.current.findUnique;
+    const spy = vi
+      .spyOn(batchOps.current, "findUnique")
+      .mockImplementationOnce(async () => null);
+
+    const retry = await route.POST(batchItemReq());
+    spy.mockRestore();
+    void findUnique;
+
+    // P2002 fired inside the transaction and took the post and its debit with
+    // it, and the route answered with the row that already existed.
+    expect(retry.status).toBe(200);
+    expect((await retry.json()).id).toBe(originalId);
+    expect(store.posts).toHaveLength(1);
+    expect(batchOps.current.rows).toHaveLength(1);
+  });
+
+  it("writes the durable row with the SAME identity the Redis key uses", async () => {
+    await route.POST(batchItemReq({ batchRunId: "run-9", batchItemRef: "r7" }));
+
+    expect(batchOps.current.rows).toHaveLength(1);
+    const row = batchOps.current.rows[0];
+    expect(row.userId).toBe("creator-1");
+    // ⚠️ `flow` IS PART OF THE KEY. It is in the Redis key (`bop:${flow}:…`) and
+    // must be in the durable one, or a batch-PLAN item with the same ref would
+    // answer a batch-POST item as a replay and silently drop a post.
+    expect(row.flow).toBe("batch-post");
+    expect(row.batchRunId).toBe("run-9");
+    expect(row.ref).toBe("r7");
+    expect(row.postId).toBe(store.posts[0].id);
+  });
+
+  it("a DIFFERENT ref writes a DIFFERENT durable row — no false replay", async () => {
+    await route.POST(batchItemReq({ batchItemRef: "r1" }));
+    kv.clear();
+    await route.POST(batchItemReq({ batchItemRef: "r2", videoId: "vid-2" }));
+
+    expect(store.posts).toHaveLength(2);
+    expect(batchOps.current.rows.map((r) => r.ref)).toEqual(["r1", "r2"]);
   });
 });
 

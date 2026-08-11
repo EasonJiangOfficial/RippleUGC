@@ -52,16 +52,25 @@ interface EditorRow {
   userId: string;
   globalScope: boolean;
   active: boolean;
+  /** NULL ⇒ a self-serve applicant waiting on the owner (owner, 2026-08-11). */
+  approvedAt: string | null;
   grantedAt: string;
   user: { name: string | null; email: string };
 }
 
+/**
+ * An APPROVED editor by default. `approvedAt` is set because every assertion
+ * written before the approval gate existed means "an editor who can work" — a
+ * fixture that defaulted to null would silently reclassify all of them as
+ * pending applicants and assert the wrong product.
+ */
 function makeRow(overrides: Partial<EditorRow> = {}): EditorRow {
   return {
     id: "ep_1",
     userId: "user_1",
     globalScope: false,
     active: true,
+    approvedAt: "2026-01-02T00:00:00.000Z",
     grantedAt: "2026-01-01T00:00:00.000Z",
     user: { name: "Jamie Editor", email: "jamie@example.com" },
     ...overrides,
@@ -316,7 +325,11 @@ describe("AdminEditorsTab", () => {
     expect(await screen.findAllByText("new@example.com")).toHaveLength(2);
 
     const post = calls.find((c) => c.method === "POST");
-    expect(post?.body).toEqual({ email: "new@example.com", globalScope: false });
+    // ⚠️ `globalScope: true` — the owner's 2026-08-11 default ("All the editors
+    // on the platform should be already included in general for Ripple… Don't
+    // limit them"). The toggle now starts ON, so unticking it is the deliberate
+    // act. This assertion used to read `false`.
+    expect(post?.body).toEqual({ email: "new@example.com", globalScope: true });
   });
 
   it("clicking the scope badge PATCHes the flipped globalScope for that userId", async () => {

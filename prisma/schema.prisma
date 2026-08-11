@@ -860,6 +860,9 @@ model User {
   // is cleared, matching UsageMonthly's own onDelete: SetNull declaration.
   usageMonthlyRows UsageMonthly[]
 
+  /// DURABLE batch-item idempotency records — see the BatchOperation model.
+  batchOperations BatchOperation[]
+
   @@index([brandId])
 }
 
@@ -6915,7 +6918,8 @@ model EditBreak {
 ///
 ///   brand-scoped only → holds an EDITOR/HEAD_EDITOR BrandTeamMember seat,
 ///                       `globalScope = false`. Sees only that org's work.
-///                       (Exactly today's behaviour — unchanged.)
+///                       ⚠️ NO LONGER A DEFAULT ANYTHING PRODUCES — since
+///                       2026-08-11 this is an explicit ADMIN DOWNGRADE.
 ///   global            → `globalScope = true`. May claim an EditRequest from ANY
 ///                       Ripple creator, regardless of org. Seated in the RIPPLE
 ///                       PLATFORM ORG (lib/platform-org.ts `isPlatformOrgId`,
@@ -6932,20 +6936,28 @@ model EditBreak {
 /// Nothing about this row grants org membership, and nothing about org
 /// membership grants global scope. That separation is the whole point.
 ///
-/// ─── ADMIN IS THE ONLY GRANT PATH (Q15, verbatim: "Editors should only be
-/// added in admin") ────────────────────────────────────────────────────────
-/// `grantedByUserId` records WHICH ADMIN granted marketplace editor status. Every
-/// write to this table goes through `lib/editor/provisioning.ts`, which requires
-/// an admin actor. There is deliberately NO self-serve creation path: an editor
-/// signup is a REQUEST, never an entitlement. Asserted by
-/// lib/editor/__tests__/admin-only-provisioning.test.ts, which greps the whole
-/// app/worker tree for any non-admin `editorProfile.create` / `.upsert`.
+/// ─── SELF-SERVE SIGNUP + MANUAL APPROVAL (owner, 2026-08-11) ──────────────
+/// ⚠️ SUPERSEDES Q15's "Editors should only be added in admin". Owner, verbatim:
+/// *"they should be able to just sign up to Ripple and then start editing…
+/// Right now just make them the editor accounts so they can sign up and then I
+/// manually approve them."*
 ///
-/// Q15 also says an editor arriving via the editor-signup path DEFAULTS to
-/// global. That default lives in the provisioning helper
-/// (`EDITOR_SIGNUP_DEFAULT_GLOBAL_SCOPE`), not in a column default, because the
-/// column default must stay the CONSERVATIVE one: an admin adding a plain brand
-/// editor must not accidentally hand them the whole platform.
+/// So a row here can now be CREATED by the person themselves — but it is inert
+/// until an admin approves it (`approvedAt`). The ADMIN GATE MOVED from creation
+/// to approval; it was not removed. Concretely:
+///   · self-signup writes (approvedAt: null, active: true, globalScope: true)
+///     and grants NOTHING — no /editor seat, no pool visibility, no digest;
+///   · admin approval stamps `approvedAt` + `grantedByUserId` and mints the
+///     editor's workspace seat.
+///
+/// Every write to this table STILL goes through `lib/editor/provisioning.ts`,
+/// which is what keeps the audit surface one file wide — and
+/// lib/editor/__tests__/admin-only-provisioning.test.ts still greps the whole
+/// tree to prove no one else writes `editorProfile`.
+///
+/// ⛔ OUT OF SCOPE, deferred by the owner in the same ruling: the example-video
+/// portfolio submission and its review flow ("I'll build that out later").
+/// Approval today is a single admin click against the person's account.
 ///
 /// MONEY-FREE: scope + provenance only. Editor pay lives in EditorEarning.
 model EditorProfile {
@@ -6956,12 +6968,62 @@ model EditorProfile {
 
   /// TRUE ⇒ may claim an EditRequest from ANY Ripple creator (Q15 "global").
   /// FALSE ⇒ brand-scoped: only requests from creators in the editor's org.
-  /// Defaults FALSE (conservative — see the docblock on the signup default).
-  globalScope Boolean @default(false)
+  ///
+  /// ⚠️ DEFAULTS **TRUE** SINCE 2026-08-11, AND THE OLD PROSE HERE ARGUED THE
+  /// OPPOSITE. It used to default FALSE and this docblock called that
+  /// "conservative". The owner overruled it, verbatim: *"All the editors on the
+  /// platform should be already included in general for Ripple"* and *"All the
+  /// editors currently should still be assigned to their brand or community but
+  /// they should also be general editors for Ripple as well. Don't limit them."*
+  ///
+  /// So global is now the FLOOR, not the upgrade. Brand/community membership is
+  /// ADDITIVE on top of it (a `BrandTeamMember` seat), never a replacement — the
+  /// "both" configuration described below is now the ordinary case for an editor
+  /// who joins an org, and pure brand-scoped (`globalScope = false`) is a
+  /// deliberate ADMIN DOWNGRADE rather than a default anybody lands in.
+  ///
+  /// The column is kept (rather than deleted) because the admin surface still
+  /// exposes the downgrade; nothing in the product produces a FALSE row on its
+  /// own any more.
+  globalScope Boolean @default(true)
 
   /// Soft off-switch. An inactive profile can claim nothing; kept rather than
   /// deleted so `grantedByUserId` provenance survives a revocation.
+  ///
+  /// ⚠️ `active = false` MEANS REVOKED, NEVER "AWAITING REVIEW". The two are
+  /// different states and are deliberately carried on different columns — see
+  /// `approvedAt`. Overloading this one would make a revoked editor and a
+  /// never-yet-approved applicant indistinguishable, which is exactly the
+  /// distinction the manual-approval flow is built on.
   active Boolean @default(true)
+
+  /// ─── THE MANUAL APPROVAL GATE (owner, 2026-08-11) ───────────────────────
+  /// Owner, verbatim: *"Right now just make them the editor accounts so they can
+  /// sign up and then I manually approve them."*
+  ///
+  /// NULL  ⇒ APPLIED, NOT YET APPROVED. The row exists (the person is visible to
+  ///         the owner in the admin editors tab) but they can claim NOTHING:
+  ///         `editRequestScopeWhere` returns null and `editorsInScopeForRequest`
+  ///         skips them, so they are neither offered work nor emailed about it.
+  /// SET   ⇒ approved; may claim, subject to `active`.
+  ///
+  /// ─── WHY ONE NULLABLE TIMESTAMP AND NOT A STATUS ENUM ───────────────────
+  /// Three states are needed — PENDING / APPROVED / REVOKED — and `active`
+  /// already carries the third. `(approvedAt, active)` expresses all three with
+  /// one new column and leaves every existing reader of `active` correct:
+  ///   (null, true)  = pending      (set,  true)  = approved
+  ///   (null, false) = rejected     (set,  false) = revoked
+  /// A `status` enum would have had to re-derive `active` and would have forced
+  /// every existing `active` reader to be revisited for a state it never had.
+  ///
+  /// ─── WHY NO SEPARATE `approvedByUserId` ─────────────────────────────────
+  /// `grantedByUserId` below IS that column. Approval goes through the same
+  /// `provisionMarketplaceEditor` write as an admin grant, which stamps the
+  /// acting admin — a second provenance column written by the same statement
+  /// would be duplication that can only drift. The one thing it costs: a LATER
+  /// revoke also stamps `grantedByUserId`, so it reads as "the last admin to act
+  /// on this profile", not strictly "the admin who approved".
+  approvedAt DateTime?
 
   /// ─── THE EDITOR'S OPT-OUT FOR THE "NEW JOBS WAITING" DIGEST ─────────────
   /// Owner, 2026-08-08: "also make sure editors get email notifications too."
@@ -8881,6 +8943,64 @@ model CreditAccount {
   cycleEvents CreditCycleEvent[]
 
   @@index([status])
+}
+
+/// THE DURABLE IDENTITY OF ONE STAGED BATCH ITEM — the follow-up
+/// lib/idempotency/batch-operations.ts names in its own header as the fix its
+/// Redis lease could not be, approved by the owner 2026-08-11.
+///
+/// ─── THE WINDOW THIS CLOSES ───────────────────────────────────────────────
+/// The lease is a 15-minute Redis `SET NX` (`PENDING_TTL_SECONDS`). A process
+/// that dies BETWEEN the Postgres commit and the lease upgrade leaves only the
+/// sentinel, and the sentinel EXPIRES. A retry after that window creates a
+/// SECOND ScheduledPost and a SECOND debit. That window is unclosable in Redis
+/// because the thing that has to be durable is the association between the
+/// client's key and a COMMITTED Postgres row — so it is stored as a Postgres
+/// row, written INSIDE the same transaction as the post it identifies.
+///
+/// The Redis lease is KEPT and still runs first. It is what makes two
+/// CONCURRENT submits resolve without both reaching the insert; this table is
+/// what makes a SEQUENTIAL retry, at any distance in time, resolve to the
+/// original row. Different failure modes, both covered.
+///
+/// ─── WHY `flow` IS IN THE UNIQUE KEY ──────────────────────────────────────
+/// ⚠️ DELIBERATE DEVIATION from the literal `@@unique([userId, batchRunId, ref])`
+/// quoted in the batch-operations header. `batchRunId` is OPTIONAL — BatchPlanPanel
+/// does not mint one — and the key degrades to `(userId, ref)` when it is absent
+/// (stored as "-"). `ref` comes from `nextStagedRef`, which starts over per panel,
+/// so creator U staging a batch-POST item "1" and later a batch-PLAN item "1"
+/// would collide on a 3-column key. The collision does not double-charge; it does
+/// something worse than the bug being fixed — it answers the second, LEGITIMATE
+/// item as a replay and silently drops a post the creator asked for. `flow` is
+/// already part of the Redis key (`bop:${flow}:…`) for exactly this reason, and
+/// the two namespaces must not disagree. Strictly more protective, never less.
+///
+/// Rows are retained (no TTL): they are tiny, and the whole point is that the
+/// identity outlives any lease. Cascade on user delete.
+model BatchOperation {
+  id String @id @default(cuid())
+
+  userId String
+  /// "batch-post" | "batch-plan" — matches BatchFlow in lib/idempotency.
+  flow   String
+  /// The client's per-batch run id, or "-" when the panel minted none.
+  batchRunId String
+  /// The item's stable staged ref, which survives a Retry unchanged.
+  ref        String
+
+  /// The ScheduledPost this item committed. The anti-duplication payload.
+  postId        String
+  /// The EditRequest, when the item was also handed to the editors. Written
+  /// after the row on the batch-plan path (the handoff is a separate call), so
+  /// it is best-effort — `postId` is the part that must be atomic.
+  editRequestId String?
+
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, flow, batchRunId, ref])
+  @@index([userId])
 }
 
 /// Immutable, append-only credit ledger line. NEVER updated or deleted after

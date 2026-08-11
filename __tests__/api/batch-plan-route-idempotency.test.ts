@@ -22,6 +22,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+import type { FakeBatchOperationDelegate } from "@/lib/idempotency/__tests__/fake-batch-operation";
 
 const store = vi.hoisted(() => ({
   rows: [] as any[],
@@ -31,6 +32,15 @@ const store = vi.hoisted(() => ({
   gate: null as Promise<void> | null,
 }));
 const kv = vi.hoisted(() => new Map<string, string>());
+/**
+ * The DURABLE half — a `batchOperation` delegate with a real unique constraint.
+ * The Redis lease catches two CONCURRENT submits; this table catches a
+ * SEQUENTIAL retry at any distance in time, including after the 15-minute lease
+ * has expired. Both are exercised here.
+ */
+const batchOps = vi.hoisted(
+  () => ({ current: null as unknown as FakeBatchOperationDelegate }),
+);
 const rateLimited = vi.hoisted(() => ({ current: false }));
 const assignMock = vi.hoisted(() =>
   vi.fn(async () => ({ ok: true as const, editRequestId: "er-1" })),
@@ -97,8 +107,12 @@ vi.mock("@/lib/scheduling/create", () => ({
     thunk(),
 }));
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", async () => {
+  const { createFakeBatchOperationDelegate } = await import(
+    "@/lib/idempotency/__tests__/fake-batch-operation"
+  );
+  batchOps.current = createFakeBatchOperationDelegate();
+  const prismaStub: Record<string, unknown> = {
     campaign: { findFirst: vi.fn(async () => null) },
     user: { findUnique: vi.fn(async () => ({ plan: "PRO", brandId: null })) },
     video: {
@@ -114,8 +128,23 @@ vi.mock("@/lib/prisma", () => ({
         return row;
       }),
     },
-  },
-}));
+    batchOperation: batchOps.current,
+  };
+  // ⚠️ THIS FAKE TRANSACTION ROLLS BACK, AND IT HAS TO. The durable identity is
+  // written in the SAME per-item transaction as the planner row, so the P2002
+  // that refuses a duplicate must take the insert down with it. A fake that
+  // committed the row anyway would show two rows where Postgres produces one.
+  prismaStub.$transaction = async (fn: (tx: unknown) => unknown) => {
+    const mark = store.rows.length;
+    try {
+      return await fn(prismaStub);
+    } catch (err) {
+      store.rows.length = mark;
+      throw err;
+    }
+  };
+  return { prisma: prismaStub };
+});
 
 const route = await import("@/app/api/posts/batch-plan/route");
 
@@ -149,6 +178,7 @@ beforeEach(() => {
   store.seq = 0;
   store.gate = null;
   kv.clear();
+  batchOps.current.clear();
   rateLimited.current = false;
   assignMock.mockClear();
   assignMock.mockResolvedValue({ ok: true as const, editRequestId: "er-1" });
@@ -328,6 +358,75 @@ describe("pre-commit refusals still retry freely", () => {
     const tomorrow = await route.POST(planReq(payload()));
     expect((await tomorrow.json()).outcomes[0].status).toBe("planned");
     expect(store.rows).toHaveLength(1);
+  });
+});
+
+/**
+ * ═══ THE WINDOW REDIS COULD NOT CLOSE (owner-approved, 2026-08-11) ════════
+ *
+ * The Redis claim is a LEASE, not a record: a process that dies between the
+ * commit and the lease upgrade leaves a sentinel that EXPIRES in 15 minutes.
+ * Every test above lives inside that window. These wipe the store entirely,
+ * which is strictly worse than an expiry, and are what the
+ * `@@unique([userId, flow, batchRunId, ref])` table exists for.
+ *
+ * The stakes are higher on THIS route than on /api/posts: a duplicated
+ * batch-plan item is a duplicated 4-credit EDIT.
+ */
+describe("⛳ the DURABLE identity survives the lease", () => {
+  it("a retry AFTER the lease is gone mints no second row and no second edit", async () => {
+    const first = await route.POST(planReq(payload()));
+    expect((await first.json()).outcomes[0].postId).toBe("row-1");
+    expect(store.rows).toHaveLength(1);
+    expect(assignMock).toHaveBeenCalledTimes(1);
+
+    // The process died, or 15 minutes passed, or Redis was flushed.
+    kv.clear();
+
+    const retry = await route.POST(planReq(payload()));
+    const body = await retry.json();
+
+    expect(body.outcomes[0]).toMatchObject({
+      ref: "r1",
+      status: "planned",
+      postId: "row-1",
+      editRequestId: "er-1",
+    });
+    // ⛳ NO SECOND ROW…
+    expect(store.rows).toHaveLength(1);
+    // ⛳ …AND NO SECOND 4-CREDIT EDIT DEBIT, with the lease long gone.
+    expect(assignMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("the CONSTRAINT is load-bearing: a lost DB read still cannot mint a second row", async () => {
+    await route.POST(planReq(payload()));
+    kv.clear();
+
+    // Force the pre-flight replay read to miss so the item runs all the way to
+    // the insert. Only the unique index can stop it now.
+    const spy = vi
+      .spyOn(batchOps.current, "findUnique")
+      .mockImplementationOnce(async () => null);
+
+    const retry = await route.POST(planReq(payload()));
+    spy.mockRestore();
+    const body = await retry.json();
+
+    expect(body.outcomes[0]).toMatchObject({ ref: "r1", status: "planned", postId: "row-1" });
+    expect(store.rows).toHaveLength(1);
+    expect(assignMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("records the durable row under the batch-plan flow, with the item's ref", async () => {
+    await route.POST(planReq(payload()));
+
+    const row = batchOps.current.rows.find((r) => r.ref === "r1");
+    expect(row).toBeTruthy();
+    expect(row!.flow).toBe("batch-plan");
+    expect(row!.postId).toBe("row-1");
+    // The edit request is attached AFTER the row commits (the handoff is a
+    // separate call), so a durable replay still names it.
+    expect(row!.editRequestId).toBe("er-1");
   });
 });
 

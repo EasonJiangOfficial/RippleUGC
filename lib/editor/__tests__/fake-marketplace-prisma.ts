@@ -96,6 +96,9 @@ export interface FakeEditorProfileRow {
    *  Mirrors the column default (true) so a test that omits it exercises the
    *  same opted-IN state a real insert would produce. */
   emailOnNewJobs: boolean;
+  /** NULL ⇒ a self-serve applicant awaiting manual approval; may claim nothing.
+   *  Distinct from `active: false`, which is a REVOCATION. */
+  approvedAt: Date | null;
   grantedByUserId: string | null;
   grantedAt: Date;
   createdAt: Date;
@@ -455,8 +458,13 @@ export function createFakeMarketplacePrisma() {
       const row: FakeEditorProfileRow = {
         id: nextId("ep"),
         userId,
-        globalScope: (data.globalScope as boolean) ?? false,
+        // Mirrors the COLUMN default, which flipped to TRUE on 2026-08-11
+        // ("all the editors on the platform should be already included in
+        // general for Ripple"). A fake that kept the old false would let a test
+        // pass while production put the editor in a different pool.
+        globalScope: (data.globalScope as boolean) ?? true,
         active: (data.active as boolean) ?? true,
+        approvedAt: (data.approvedAt as Date | null | undefined) ?? null,
         emailOnNewJobs: (data.emailOnNewJobs as boolean | undefined) ?? true,
         grantedByUserId: (data.grantedByUserId as string | null) ?? null,
         grantedAt: now,
@@ -628,7 +636,9 @@ export function createFakeMarketplacePrisma() {
       // notify fan-out depends on it and a silently-ignored relation filter would
       // make the "unprovisioned editors are not spammed" assertion vacuous.
       const { user: userFilter, ...flat } = where as {
-        user?: { editorProfile?: { active?: boolean } };
+        user?: {
+          editorProfile?: { active?: boolean; approvedAt?: unknown };
+        };
       } & Record<string, unknown>;
       const out: FakeBrandTeamMemberRow[] = [];
       for (const row of teamMembers.values()) {
@@ -639,6 +649,19 @@ export function createFakeMarketplacePrisma() {
           const wantActive = userFilter.editorProfile.active;
           if (!prof) continue;
           if (typeof wantActive === "boolean" && prof.active !== wantActive) continue;
+          // The APPROVAL gate, resolved for real. Without this the "a pending
+          // applicant is never notified about jobs they cannot claim" assertion
+          // would be vacuous — exactly the failure mode this whole block exists
+          // to avoid.
+          if (
+            userFilter.editorProfile.approvedAt !== undefined &&
+            !matches(
+              prof as unknown as Record<string, unknown>,
+              { approvedAt: userFilter.editorProfile.approvedAt },
+            )
+          ) {
+            continue;
+          }
         }
         out.push({ ...row });
       }
@@ -822,6 +845,13 @@ export function createFakeMarketplacePrisma() {
         brandId?: string | null;
         /** The digest opt-out. Defaults to the column default (true). */
         emailOnNewJobs?: boolean;
+        /**
+         * Pass `false` to seed a self-serve applicant still WAITING on the
+         * owner's manual approval. Defaults TRUE: an editor a test seeds without
+         * saying otherwise is one who can work, which is what every pre-existing
+         * assertion in this suite means by "an editor".
+         */
+        approved?: boolean;
       } = {},
     ) {
       const id = nextId("ep");
@@ -831,6 +861,7 @@ export function createFakeMarketplacePrisma() {
         userId,
         globalScope: opts.globalScope ?? false,
         active: opts.active ?? true,
+        approvedAt: opts.approved === false ? null : now,
         emailOnNewJobs: opts.emailOnNewJobs ?? true,
         grantedByUserId: "admin_1",
         grantedAt: now,

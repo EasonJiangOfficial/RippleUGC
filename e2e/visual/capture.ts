@@ -1724,6 +1724,25 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(400);
     },
   },
+
+  // ═══ SELF-SERVE EDITOR SIGNUP + THE OWNER'S APPROVAL QUEUE (2026-08-11) ═══
+  // Owner: *"they should be able to just sign up to Ripple and then start
+  // editing… then I manually approve them."*
+  {
+    // ⚠️ THE PAIR TO LOOK AT IS "PENDING" AND "REVOKED". They come from
+    // different columns (`approvedAt` vs `active`) and the worst available bug
+    // is showing one of them the other's message — so they must not be
+    // mistakable on screen.
+    slug: "become-editor-states",
+    path: "/review/harness/become-editor",
+  },
+  {
+    // Three row states in ONE table, pending sorted to the TOP. A queue that
+    // sorts its decisions in among everything else stops being worked.
+    slug: "admin-editors-approval",
+    path: "/review/harness/admin-editors-approval",
+    settleMs: 400,
+  },
 ];
 
 /**

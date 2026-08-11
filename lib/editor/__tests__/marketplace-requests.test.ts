@@ -820,7 +820,14 @@ describe("Q15 — editors are ONLY added in admin", () => {
     expect(fake.editorProfiles.size).toBe(0);
   });
 
-  it("an ADMIN can grant, and an editor-signup arrival defaults to GLOBAL", async () => {
+  /**
+   * ⚠️ THIS TEST USED TO ASSERT THE OPPOSITE FOR `ADMIN_DIRECT`, and the change
+   * is the owner's, not a convenience. 2026-08-11, verbatim: *"All the editors
+   * on the platform should be already included in general for Ripple"* and
+   * *"Don't limit them."* The old "conservative" brand-only default for an admin
+   * grant is exactly the limit he removed.
+   */
+  it("EVERY admin grant lands in the general Ripple pool, whatever the source", async () => {
     fake.seedUser({ id: "u_admin", plan: "ADMIN", adminRole: "ADMIN" });
     fake.seedUser({ id: "u_target", plan: "FREE" });
 
@@ -831,11 +838,9 @@ describe("Q15 — editors are ONLY added in admin", () => {
     });
     expect(direct.ok).toBe(true);
     if (!direct.ok) throw new Error("unreachable");
-    // The CONSERVATIVE default for a plain admin grant.
-    expect(direct.globalScope).toBe(false);
+    expect(direct.globalScope).toBe(true);
     expect(direct.created).toBe(true);
 
-    // Q15: an editor-signup arrival defaults to GLOBAL.
     const signup = await provisionMarketplaceEditor({
       actorUserId: "u_admin",
       targetUserId: "u_target",
@@ -846,6 +851,18 @@ describe("Q15 — editors are ONLY added in admin", () => {
     expect(signup.globalScope).toBe(true);
     // Upsert, not a duplicate.
     expect(fake.editorProfiles.size).toBe(1);
+
+    // Brand-only is still REACHABLE — it is now a deliberate admin downgrade
+    // rather than a default anybody lands in by omission.
+    const downgraded = await provisionMarketplaceEditor({
+      actorUserId: "u_admin",
+      targetUserId: "u_target",
+      source: "ADMIN_DIRECT",
+      globalScope: false,
+    });
+    expect(downgraded.ok).toBe(true);
+    if (!downgraded.ok) throw new Error("unreachable");
+    expect(downgraded.globalScope).toBe(false);
   });
 
   it("a global editor gets exactly ONE seat, in the PLATFORM org", async () => {

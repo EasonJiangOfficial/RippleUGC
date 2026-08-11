@@ -1,53 +1,63 @@
 /**
- * lib/editor/provisioning.ts — ADMIN-ONLY EDITOR PROVISIONING (owner spec Q15).
+ * lib/editor/provisioning.ts — EDITOR PROVISIONING: SELF-SERVE SIGNUP, MANUAL
+ * APPROVAL.
  *
- * ═══ THE RULE ══════════════════════════════════════════════════════════════
- * Q15, verbatim: **"Editors should only be added in admin"**.
+ * ═══ THE RULE, AS THE OWNER RESTATED IT (2026-08-11) ═══════════════════════
+ * Verbatim: *"they should be able to just sign up to Ripple and then start
+ * editing… Right now just make them the editor accounts so they can sign up and
+ * then I manually approve them."*
  *
- * This module is the ONLY place that writes `EditorProfile`, and every entrypoint
- * re-verifies the actor is an admin AGAINST THE DATABASE — not against a session
- * claim the caller passed in. Defence in depth: the route already calls
- * `requireAdmin()`, and this refuses again from `User.adminRole` so a future
- * caller that forgets the route guard (a script, a worker job, a new route) still
- * cannot grant editor status.
+ * ⚠️ THIS SUPERSEDES Q15's "Editors should only be added in admin", and the
+ * inference this file used to carry ("if the owner meant a fully self-serve
+ * editor signup that auto-grants editor status, this is wrong and must be
+ * revisited") is now RESOLVED: he did mean self-serve signup, and he did NOT
+ * mean auto-grant.
  *
- * `lib/editor/__tests__/admin-only-provisioning.test.ts` closes the loop by
- * statically asserting that NO file outside this module writes `editorProfile`,
- * so the invariant cannot be defeated by simply not importing this module.
+ * THE ADMIN GATE MOVED FROM CREATION TO APPROVAL. It was not removed:
  *
- * ═══ REGISTRATION IS A REQUEST, NOT AN ENTITLEMENT ═════════════════════════
- * Q15 also says an editor who signs up through the editor signup "should just be
- * the default... able to edit for everyone on Ripple". Reconciling the two
- * statements: a person may REGISTER (an org registration link for EDITOR/VA/
- * MANAGER already exists), but the GRANT happens in admin.
- * `EDITOR_SIGNUP_DEFAULT_GLOBAL_SCOPE` therefore controls what an admin
- * approving a signup arrival gets BY DEFAULT (global), and there is no
- * auto-grant path.
+ *   {@link registerSelfServeEditor}  — anyone signed in. Writes a PENDING row
+ *       (`approvedAt: null`). Grants NOTHING: no /editor seat, no pool
+ *       visibility, no job digest. It is a REQUEST that is now durable and
+ *       visible instead of an email to the owner.
+ *   {@link provisionMarketplaceEditor} — admin only, DB-re-verified. Stamps
+ *       `approvedAt` and mints the workspace seat. This is both "admin adds an
+ *       editor directly" and "admin approves an applicant"; they were always the
+ *       same write, and keeping them one function is what stops the two paths
+ *       from drifting into two different notions of "approved".
  *
- * ⚠️ FLAGGED AS AN INFERENCE in the unit report: if the owner meant a fully
- * self-serve editor signup that auto-grants editor status, this is wrong and must
- * be revisited. No auto-grant was built, because building one is irreversible in
- * a way that adding one later is not.
+ * This module is STILL the ONLY place that writes `EditorProfile`, which is what
+ * keeps the whole audit surface one file wide. Every ADMIN entrypoint
+ * re-verifies the actor against `User.adminRole` IN THE DATABASE — not against a
+ * session claim — so a future caller that forgets a route guard still cannot
+ * approve anybody. `lib/editor/__tests__/admin-only-provisioning.test.ts` closes
+ * the loop by statically asserting no other file writes `editorProfile`.
+ *
+ * ⛔ OUT OF SCOPE, deferred by the owner in the same ruling: the example-video
+ * portfolio submission and its review flow ("I'll build that out later").
+ * Approval today is one admin click; nothing here models a portfolio.
  *
  * ═══ THE ONE-ORG SEAT RULE IS RESPECTED, NOT BYPASSED ══════════════════════
  * A GLOBAL editor is seated in the RIPPLE PLATFORM ORG, so they hold exactly ONE
  * confined staff seat and `lib/team/provision.ts`'s cross-org guard is satisfied.
  * This module never creates a second confined seat for anybody, and never
- * modifies an existing one.
+ * modifies an existing one. Joining a brand or community LATER is additive and
+ * handled by the ordinary staff-invite door — see the platform-org carve-out in
+ * lib/team/seat-conflict.ts and the seat preference in lib/editor/auth.ts.
  */
 import { prisma } from "@/lib/prisma";
 import { getOrCreatePlatformOrg } from "@/lib/platform-org";
 import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
 
 /**
- * Q15: an editor arriving via the editor-signup path defaults to GLOBAL ("they
- * can edit for everyone on Ripple"). This is the DEFAULT AN ADMIN GETS when
- * approving such an arrival — not an auto-grant.
+ * EVERY editor reaches the whole Ripple pool. Owner, verbatim: *"All the editors
+ * on the platform should be already included in general for Ripple"* and *"Don't
+ * limit them."*
  *
- * NOTE the deliberate asymmetry with the COLUMN default, which is `false`. The
- * column must stay conservative so an admin adding a plain brand editor cannot
- * accidentally hand them the whole platform; the signup-arrival default is
- * global because that is what the owner asked for.
+ * ⚠️ THE ASYMMETRY WITH THE COLUMN DEFAULT IS GONE. This constant used to be
+ * true while `EditorProfile.globalScope` defaulted false, and the schema prose
+ * argued at length for that gap. The column now defaults TRUE as well, so the
+ * two agree — the constant survives only as the named, greppable expression of
+ * the ruling for the code paths that pass the value explicitly.
  */
 export const EDITOR_SIGNUP_DEFAULT_GLOBAL_SCOPE = true;
 
@@ -74,12 +84,119 @@ export type ProvisionEditorResult =
       message: string;
     };
 
+/** What {@link registerSelfServeEditor} did. */
+export type SelfServeEditorResult =
+  | {
+      ok: true;
+      editorProfileId: string;
+      /** "pending" ⇒ awaiting the owner. "approved" ⇒ already an editor. */
+      state: "pending" | "approved" | "revoked";
+      /** True when this call created the application (vs found an existing one). */
+      created: boolean;
+    }
+  | {
+      ok: false;
+      status: 404;
+      reason: "USER_NOT_FOUND";
+      message: string;
+    };
+
 /**
- * Grant (or update) marketplace editor status.
+ * SELF-SERVE EDITOR SIGNUP — the owner's *"just make them the editor accounts so
+ * they can sign up and then I manually approve them"*.
+ *
+ * Writes a PENDING profile: `approvedAt` null, `active` true, `globalScope`
+ * true. Deliberately grants nothing on its own —
+ *
+ *   · NO workspace seat is minted here. That is what keeps a pending applicant
+ *     OUT of the /editor confinement in middleware.ts (which triggers on holding
+ *     an EDITOR `BrandTeamMember` seat, not on this row) — so applying does not
+ *     cost them their creator surface while they wait. The seat is minted at
+ *     APPROVAL, by `provisionMarketplaceEditor`.
+ *   · `editRequestScopeWhere` returns null and `editorsInScopeForRequest` skips
+ *     them, so a pending applicant can claim nothing and is not emailed about
+ *     jobs they cannot take.
+ *
+ * IDEMPOTENT. A second submit returns the existing row and its state rather than
+ * resetting anything: re-applying must never un-approve an approved editor, and
+ * must never silently resurrect a REVOKED one (`active: false` is preserved and
+ * reported, so the UI can say "contact us" instead of "we got your
+ * application"). That is the whole reason revoked and pending are different
+ * columns.
+ *
+ * `isCreatorEnabled` is set at the same time, and this is the moment to do it:
+ * once approval mints the editor seat, middleware.ts confines the account to
+ * /editor unless this flag is set — so without it, an ordinary Ripple creator who
+ * applies to edit would be locked out of their own dashboard the instant they
+ * were approved. The flag only ADDS surfaces; it removes nothing.
+ */
+export async function registerSelfServeEditor(input: {
+  userId: string;
+}): Promise<SelfServeEditorResult> {
+  const user = await prisma.user.findUnique({
+    where: { id: input.userId },
+    select: { id: true, isCreatorEnabled: true },
+  });
+  if (!user) {
+    return {
+      ok: false,
+      status: 404,
+      reason: "USER_NOT_FOUND",
+      message: "No such user.",
+    };
+  }
+
+  const existing = await prisma.editorProfile.findUnique({
+    where: { userId: input.userId },
+    select: { id: true, approvedAt: true, active: true },
+  });
+
+  const profile =
+    existing ??
+    (await prisma.editorProfile.create({
+      data: {
+        userId: input.userId,
+        globalScope: EDITOR_SIGNUP_DEFAULT_GLOBAL_SCOPE,
+        active: true,
+        // approvedAt intentionally omitted → NULL → pending.
+      },
+      select: { id: true, approvedAt: true, active: true },
+    }));
+
+  if (!user.isCreatorEnabled) {
+    await prisma.user.update({
+      where: { id: input.userId },
+      data: { isCreatorEnabled: true },
+    });
+  }
+
+  return {
+    ok: true,
+    editorProfileId: profile.id,
+    state: !profile.active
+      ? "revoked"
+      : profile.approvedAt
+        ? "approved"
+        : "pending",
+    created: !existing,
+  };
+}
+
+/**
+ * Grant, or APPROVE, marketplace editor status. Admin only.
+ *
+ * This is the approval action for a self-serve applicant AND the direct grant
+ * for a user an admin picks — one write, because they produce the same state and
+ * two implementations would eventually disagree about what "approved" means.
+ * `approvedAt` is stamped on both paths and is what actually unlocks claiming.
+ *
+ * ⚠️ RE-APPROVING AN ALREADY-APPROVED EDITOR DOES NOT MOVE `approvedAt`. The
+ * original approval instant is the audit fact; an admin flipping someone's scope
+ * months later must not rewrite when they were let in.
  *
  * @param actorUserId  the ADMIN performing this. Re-verified against the DB.
  * @param targetUserId the user becoming a marketplace editor.
- * @param globalScope  omit to use the default for `source`.
+ * @param globalScope  omit for the general Ripple pool (the owner's default).
  */
 export async function provisionMarketplaceEditor(input: {
   actorUserId: string;
@@ -112,11 +229,13 @@ export async function provisionMarketplaceEditor(input: {
     };
   }
 
-  const globalScope =
-    input.globalScope ??
-    (input.source === "EDITOR_SIGNUP_APPROVAL"
-      ? EDITOR_SIGNUP_DEFAULT_GLOBAL_SCOPE
-      : false);
+  // Owner, 2026-08-11: *"All the editors on the platform should be already
+  // included in general for Ripple… Don't limit them."* So BOTH sources default
+  // to the general pool now — the old `ADMIN_DIRECT ? false` branch encoded the
+  // superseded "conservative" default and would have kept minting brand-only
+  // editors from the admin panel. An admin can still pass `false` explicitly;
+  // that is now a deliberate downgrade rather than a default.
+  const globalScope = input.globalScope ?? EDITOR_SIGNUP_DEFAULT_GLOBAL_SCOPE;
 
   // A GLOBAL editor needs a seat so `requireEditor()` can resolve an acting org
   // — and it must be the PLATFORM org, so they still hold exactly ONE confined
@@ -129,23 +248,30 @@ export async function provisionMarketplaceEditor(input: {
 
   const existing = await prisma.editorProfile.findUnique({
     where: { userId: input.targetUserId },
-    select: { id: true },
+    select: { id: true, approvedAt: true },
   });
 
+  const now = new Date();
   const profile = await prisma.editorProfile.upsert({
     where: { userId: input.targetUserId },
     create: {
       userId: input.targetUserId,
       globalScope,
       active: true,
+      approvedAt: now,
       grantedByUserId: input.actorUserId,
     },
     update: {
       globalScope,
       active: true,
+      // The FIRST approval is the audit fact and is never overwritten; a
+      // re-grant of someone already approved leaves it where it is. A REVOKED
+      // editor being re-admitted keeps their original date too — `active` is
+      // what changed, not when they were let in.
+      approvedAt: existing?.approvedAt ?? now,
       // Provenance is refreshed on a re-grant: the LAST admin to act owns it.
       grantedByUserId: input.actorUserId,
-      grantedAt: new Date(),
+      grantedAt: now,
     },
     select: { id: true, globalScope: true },
   });

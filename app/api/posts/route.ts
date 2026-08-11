@@ -50,6 +50,11 @@ import {
   readBatchOperation,
   releaseBatchOperation,
 } from "@/lib/idempotency/batch-operations";
+import {
+  findBatchOperation,
+  isDuplicateBatchOperation,
+  recordBatchOperation,
+} from "@/lib/idempotency/batch-operation-record";
 
 const createSchema = z.object({
   /**
@@ -238,8 +243,22 @@ export async function POST(req: NextRequest) {
     batchRunId && batchItemRef
       ? batchOperationKey("batch-post", userId!, batchRunId, batchItemRef)
       : null;
-  if (batchOpKey) {
-    const prior = await readBatchOperation(batchOpKey);
+  /** The SAME identity, for the durable Postgres record. */
+  const batchOpId = batchOpKey
+    ? ({
+        flow: "batch-post" as const,
+        userId: userId!,
+        batchRunId,
+        ref: batchItemRef!,
+      })
+    : null;
+  if (batchOpKey && batchOpId) {
+    // Redis first (cheap, and the common case), then Postgres. The DB read is
+    // what answers a retry whose 15-minute lease already expired — the residual
+    // window lib/idempotency/batch-operations.ts documents and could not close.
+    const prior =
+      (await readBatchOperation(batchOpKey)) ??
+      (await findBatchOperation(batchOpId));
     if (prior) {
       // 200, not 201: nothing was created by THIS request. The body carries the
       // original id, which is all `runBatchPost` reads — so the item reports as
@@ -638,11 +657,22 @@ export async function POST(req: NextRequest) {
         tx: db,
         plan: requestEffectivePlan,
       },
-      () =>
-        db.scheduledPost.create({
+      async () => {
+        const created = await db.scheduledPost.create({
           data: buildCreateData(scheduledAt),
           include: createInclude,
-        }),
+        });
+        // ⛳ THE DURABLE IDENTITY, IN THE SAME TRANSACTION AS THE ROW AND ITS
+        // DEBIT. A duplicate raises P2002 here and unwinds BOTH — Postgres
+        // refuses the second post, rather than a code path remembering to. This
+        // is what closes the window the Redis lease could not: a process that
+        // died after committing and before claiming leaves this row behind, so
+        // the retry finds it however long it takes.
+        if (batchOpId) {
+          await recordBatchOperation(db, batchOpId, { postId: created.id });
+        }
+        return created;
+      },
     );
 
   // ⛳ TAKE THE OPERATION KEY, IMMEDIATELY BEFORE THE FIRST WRITE.
@@ -736,6 +766,33 @@ export async function POST(req: NextRequest) {
     );
   }
   } catch (err) {
+    // ── THE DURABLE CONSTRAINT FIRED: THIS ITEM ALREADY COMMITTED ─────────
+    // Checked FIRST, because it is the one throw that proves the opposite of a
+    // failure. The unique index on (userId, flow, batchRunId, ref) rejected the
+    // insert, so the whole transaction — post AND debit — rolled back and the
+    // ORIGINAL post is still there. Answer with it, exactly as the Redis replay
+    // above would have if the lease had survived.
+    //
+    // ⛔ AND DO NOT RELEASE THE KEY HERE. A row exists; handing the lease back
+    // would invite a retry that races this same constraint again.
+    if (batchOpId && isDuplicateBatchOperation(err)) {
+      const prior = await findBatchOperation(batchOpId);
+      if (prior) {
+        return NextResponse.json(
+          { id: prior.postId, idempotentReplay: true },
+          { status: 200 },
+        );
+      }
+      // The index fired but the row is unreadable — do not fabricate a success.
+      // 409 keeps it retryable, and the retry resolves to the replay above.
+      return NextResponse.json(
+        {
+          error: "This post was already created. Refresh, then retry if it is missing.",
+          reason: "in-flight",
+        },
+        { status: 409 },
+      );
+    }
     // ── OWNER SPEC Q6: BLOCK, WITH AN UPSELL TO BUY TOP-UPS ───────────────
     // A refusal is an ORDINARY, EXPECTED outcome, not a server fault, so it
     // gets 402 and the exact numbers the upsell needs — never a generic

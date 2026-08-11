@@ -37,11 +37,20 @@
  *   BOTH   — a BRAND seat plus `globalScope = true`: their acting org stays
  *            their brand AND they additionally see every global request.
  *
+ * ⚠️ SINCE 2026-08-11, GLOBAL IS THE FLOOR AND NOT THE UPGRADE. Owner: *"All the
+ * editors on the platform should be already included in general for Ripple…
+ * Don't limit them."* `globalScope` now defaults TRUE, so BRAND-only is a
+ * deliberate admin downgrade and BOTH is the ordinary shape of an editor who
+ * joins an org. The three configurations above are unchanged; only which one you
+ * land in by default has.
+ *
  * ═══ WHAT THIS MODULE DELIBERATELY DOES NOT DO ═════════════════════════════
- * It does not GRANT editor status. Q15: "Editors should only be added in admin."
- * Granting lives in lib/editor/provisioning.ts behind an admin actor, and
- * `lib/editor/__tests__/admin-only-provisioning.test.ts` asserts that no
- * non-admin path in app/ or worker/ writes EditorProfile.
+ * It does not GRANT editor status, and it does not APPROVE anybody. Both live in
+ * lib/editor/provisioning.ts (approval behind an admin actor), and
+ * `lib/editor/__tests__/admin-only-provisioning.test.ts` asserts that no other
+ * path in app/ or worker/ writes EditorProfile. What this module does is REFUSE
+ * un-approved editors: `scope.approved` is checked alongside `active`, so a
+ * self-serve applicant waiting on the owner reaches nothing.
  *
  * lib-only + WORKER-SAFE: Prisma only. No next/*, no next-auth. The abandon
  * sweep runs in the Railway worker and needs the same scope predicates.
@@ -66,19 +75,30 @@ export interface EditorScope {
   readonly globalScope: boolean;
   /** FALSE ⇒ provisioned but switched off; may claim nothing. */
   readonly active: boolean;
+  /**
+   * FALSE ⇒ applied via self-serve signup, still waiting on the owner's manual
+   * approval. May claim nothing.
+   *
+   * ⚠️ NOT THE SAME AS `!active`, and the difference is the point (owner,
+   * 2026-08-11: *"they can sign up and then I manually approve them"*).
+   * `active: false` is a REVOCATION of someone who was let in;
+   * `approved: false` is someone who never was. Both refuse work, but the
+   * product must never show one the other's message.
+   */
+  readonly approved: boolean;
 }
 
 /**
  * An editor with NO `EditorProfile` row at all.
  *
  * FAIL-CLOSED and deliberately NOT "brand-scoped by default": marketplace
- * participation is an admin grant (Q15), so an editor who has a team seat but
- * was never provisioned into the marketplace can claim NOTHING here. Their
- * pre-existing per-creator EditorAssignment workflow is untouched — this module
- * only governs the new EditRequest marketplace.
+ * participation requires a profile, so an editor who has a team seat but never
+ * applied (or was never provisioned) can claim NOTHING here. Their pre-existing
+ * per-creator EditorAssignment workflow is untouched — this module only governs
+ * the new EditRequest marketplace.
  */
 export const UNPROVISIONED_EDITOR_SCOPE: Omit<EditorScope, "userId" | "actingBrandId"> =
-  Object.freeze({ globalScope: false, active: false });
+  Object.freeze({ globalScope: false, active: false, approved: false });
 
 /**
  * Resolve one editor's marketplace scope.
@@ -94,7 +114,7 @@ export async function resolveEditorScope(
 ): Promise<EditorScope> {
   const profile = await client.editorProfile.findUnique({
     where: { userId },
-    select: { globalScope: true, active: true },
+    select: { globalScope: true, active: true, approvedAt: true },
   });
   if (!profile) {
     return { userId, actingBrandId, ...UNPROVISIONED_EDITOR_SCOPE };
@@ -104,6 +124,7 @@ export async function resolveEditorScope(
     actingBrandId,
     globalScope: profile.globalScope,
     active: profile.active,
+    approved: profile.approvedAt !== null,
   };
 }
 
@@ -129,6 +150,10 @@ export function editRequestScopeWhere(
   scope: EditorScope,
 ): Prisma.EditRequestWhereInput | null {
   if (!scope.active) return null;
+  // Applied but not yet approved by the owner. Same null as an inactive editor
+  // — a pending applicant reaches NOTHING — but it is checked separately so the
+  // two states can never be collapsed by a later edit to `active`.
+  if (!scope.approved) return null;
 
   // GLOBAL: every request is in reach, regardless of the creator's org. This is
   // the whole point of the dimension — no brandId term at all.
@@ -186,7 +211,10 @@ export async function editorsInScopeForRequest(
 ): Promise<string[]> {
   const [globals, brandSeats] = await Promise.all([
     client.editorProfile.findMany({
-      where: { globalScope: true, active: true },
+      // `approvedAt: { not: null }` is what keeps a pending applicant out of the
+      // digest. Emailing them "3 new jobs waiting" while `editRequestScopeWhere`
+      // refuses every one of them would be the cruellest possible bug.
+      where: { globalScope: true, active: true, approvedAt: { not: null } },
       select: { userId: true },
       take: EDITOR_SCOPE_FANOUT_READ_LIMIT,
     }),
@@ -195,7 +223,9 @@ export async function editorsInScopeForRequest(
           where: {
             brandId,
             role: { in: [...EDITOR_STAFF_ROLES] },
-            user: { editorProfile: { active: true } },
+            user: {
+              editorProfile: { active: true, approvedAt: { not: null } },
+            },
           },
           select: { userId: true },
           take: EDITOR_SCOPE_FANOUT_READ_LIMIT,

@@ -1,11 +1,16 @@
 /**
- * ADMIN-ONLY marketplace editor provisioning (owner spec Q15, verbatim:
- * "Editors should only be added in admin").
+ * ADMIN-ONLY marketplace editor provisioning + THE MANUAL APPROVAL QUEUE.
  *
- *   GET    /api/admin/editors — list marketplace editors + their scope.
- *   POST   /api/admin/editors — grant editor status (optionally global).
+ *   GET    /api/admin/editors — list editors AND pending applicants.
+ *   POST   /api/admin/editors — grant OR approve (same write; see below).
  *   PATCH  /api/admin/editors — flip an existing editor's scope.
  *   DELETE /api/admin/editors — revoke (soft: active=false).
+ *
+ * ⚠️ APPROVAL IS `POST`, NOT A NEW VERB. Owner, 2026-08-11: *"they can sign up
+ * and then I manually approve them."* Approving an applicant and granting a
+ * fresh editor produce the same state — `approvedAt` stamped, seat minted — so
+ * they are one call to `provisionMarketplaceEditor`. Two endpoints would have
+ * been two definitions of "approved", free to drift.
  *
  * ═══ TWO INDEPENDENT ADMIN CHECKS, ON PURPOSE ══════════════════════════════
  * `requireAdmin()` here (session `adminRole`), AND a second re-verification
@@ -15,10 +20,9 @@
  * forgets this guard. `lib/editor/__tests__/admin-only-provisioning.test.ts`
  * closes the loop by statically asserting no other file writes `EditorProfile`.
  *
- * There is deliberately NO self-serve counterpart to this route. An editor signup
- * is a REQUEST; the grant happens here. (`source: "EDITOR_SIGNUP_APPROVAL"` only
- * changes the DEFAULT SCOPE an admin gets — Q15's "if they sign up through the
- * editor signup... they can edit for everyone" — it does not bypass the admin.)
+ * The self-serve counterpart (`/api/become-editor`) creates a PENDING profile and
+ * nothing else. It cannot approve, cannot mint a seat, and cannot reach the pool
+ * — this route is still the only door to any of that.
  */
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -72,11 +76,23 @@ async function getHandler() {
       userId: true,
       globalScope: true,
       active: true,
+      // NULL ⇒ a self-serve applicant waiting on the owner. The tab renders
+      // this as its own status, never as "Active".
+      approvedAt: true,
       grantedByUserId: true,
       grantedAt: true,
       user: { select: { name: true, email: true } },
     },
-    orderBy: [{ active: "desc" }, { grantedAt: "desc" }],
+    // ⚠️ APPLICANTS FIRST, AND `nulls: "first"` IS NOT OPTIONAL HERE. Postgres
+    // sorts NULLS LAST on ASC by default, which would bury every pending
+    // application under the approved editors — the exact opposite of what a
+    // manual-approval queue needs. A pending row is the only row in this table
+    // that requires a decision.
+    orderBy: [
+      { approvedAt: { sort: "asc", nulls: "first" } },
+      { active: "desc" },
+      { grantedAt: "desc" },
+    ],
     take: 500,
   });
   return NextResponse.json({ editors });

@@ -106,6 +106,12 @@ import {
   releaseBatchOperation,
 } from "@/lib/idempotency/batch-operations";
 import {
+  attachEditRequestToBatchOperation,
+  findBatchOperation,
+  isDuplicateBatchOperation,
+  recordBatchOperation,
+} from "@/lib/idempotency/batch-operation-record";
+import {
   MAX_BATCH_ITEMS,
   allocateDayCap,
   dayCapMessage,
@@ -507,7 +513,18 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       // Reported as `planned`, carrying the ORIGINAL ids, because that is what
       // is true: the row exists and the editors already have the clip.
       const opKey = batchOperationKey("batch-plan", userId!, batchRunId, item.ref);
-      const prior = await readBatchOperation(opKey);
+      /** The SAME identity, for the durable Postgres record. */
+      const opId = {
+        flow: "batch-plan" as const,
+        userId: userId!,
+        batchRunId,
+        ref: item.ref,
+      };
+      // Redis first (cheap, the common case), then Postgres. The DB read is what
+      // answers a retry whose 15-minute lease already expired — the residual
+      // window lib/idempotency/batch-operations.ts documents.
+      const prior =
+        (await readBatchOperation(opKey)) ?? (await findBatchOperation(opId));
       if (prior) {
         outcomes.push({
           ref: item.ref,
@@ -587,7 +604,17 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
       let row: { id: string };
       try {
-        row = await createScheduledPostRow(
+        // ⚠️ WRAPPED IN A TRANSACTION *ONLY* SO THE DURABLE IDENTITY COMMITS
+        // WITH THE ROW. BATCH_PLAN is the free rail (no targets, no publish
+        // job, no debit — see the intent below), so there is no charge to join;
+        // what the transaction buys is that a committed planner row and the
+        // record saying "this item is done" can never exist apart. Without it,
+        // a crash between the two re-opens the exact window this table closes.
+        //
+        // Still one transaction PER ITEM, never one for the batch: item 13
+        // failing must leave items 1-12 committed.
+        row = await prisma.$transaction(async (tx) => {
+          const created = await createScheduledPostRow(
           {
             // The EIGHTH origin (lib/scheduling/types.ts). FREE: no targets, no
             // publish job, so nothing can go out and nothing is owed until the
@@ -602,7 +629,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
             willPublish: false,
           },
           () =>
-            prisma.scheduledPost.create({
+            tx.scheduledPost.create({
               data: {
                 userId: userId!,
                 description: item.description ?? "",
@@ -625,11 +652,45 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
               },
               select: { id: true },
             }),
-        );
+          );
+          await recordBatchOperation(tx, opId, { postId: created.id });
+          return created;
+        });
       } catch (err) {
+        // ── THE DURABLE CONSTRAINT FIRED: THIS ITEM ALREADY COMMITTED ──────
+        // Checked FIRST, because it is the one throw that proves a row EXISTS.
+        // The transaction rolled back, so nothing was duplicated; report the
+        // ORIGINAL ids as `planned`, exactly as the replay at the top of the
+        // loop would have if the lease had survived.
+        if (isDuplicateBatchOperation(err)) {
+          const committed = await findBatchOperation(opId);
+          outcomes.push(
+            committed
+              ? {
+                  ref: item.ref,
+                  status: "planned",
+                  postId: committed.postId,
+                  ...(committed.editRequestId
+                    ? { editRequestId: committed.editRequestId }
+                    : {}),
+                }
+              : {
+                  // The index fired but the row is unreadable. `UNKNOWN_COMMIT`,
+                  // never `ROW_FAILED` — the latter's docblock ASSERTS no row
+                  // exists, and one demonstrably does.
+                  ref: item.ref,
+                  status: "failed",
+                  phase: "plan",
+                  code: "UNKNOWN_COMMIT",
+                  message:
+                    "This one was already created. Refresh the planner, then retry it if it is missing.",
+                },
+          );
+          continue;
+        }
         // ⚠️ ONE ITEM'S THROW MUST NOT UNWIND THE BATCH. Each row is its own
-        // insert with no surrounding transaction precisely so that item 13
-        // failing leaves items 1-12 committed and lets 14-20 continue.
+        // transaction precisely so that item 13 failing leaves items 1-12
+        // committed and lets 14-20 continue.
         //
         // ⛳ THIS CATCH IS NOW ROW-CREATION ONLY, AND THAT IS THE FIX. It used
         // to wrap the editor handoff as well, so a throw from `createEditRequest`
@@ -703,6 +764,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
             postId: row.id,
             ...(assigned.ok ? { editRequestId: assigned.editRequestId } : {}),
           });
+          // Enrich the DURABLE record too, so a replay answered from Postgres
+          // (after the lease expires) still names the edit request rather than
+          // inviting the creator to send the same clip a second time.
+          if (assigned.ok) {
+            await attachEditRequestToBatchOperation(opId, assigned.editRequestId);
+          }
           outcomes.push(
             assigned.ok
               ? {
