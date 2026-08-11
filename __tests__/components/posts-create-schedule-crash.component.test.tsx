@@ -211,17 +211,22 @@ async function walkToScheduleStep(caption: string) {
     await flush();
   }
   await advanceToStep("Where should it post?");
-  fireEvent.click(screen.getByText("@acmetube"));
+  // The one account is pre-selected on arrival (opt-out default,
+  // 2026-08-10) — no click needed to pick it.
   await flush();
   await advanceToStep("When should it go out?");
 }
 
 /**
- * Walk only as far as the PLATFORMS step, leaving the account unselected.
- * Split out of `walkToScheduleStep` when PR #1276 moved the YouTube/TikTok gate
- * onto `canAdvance("platforms")`: with an untitled YouTube account selected the
- * schedule step is now UNREACHABLE, so a helper that insists on getting there
- * cannot express the blocked case at all.
+ * Walk only as far as the PLATFORMS step. Split out of `walkToScheduleStep`
+ * when PR #1276 moved the YouTube/TikTok gate onto `canAdvance("platforms")`:
+ * with an untitled YouTube account selected the schedule step is now
+ * UNREACHABLE, so a helper that insists on getting there cannot express the
+ * blocked case at all.
+ *
+ * ⚠️ The account is now pre-selected on arrival too (opt-out default,
+ * 2026-08-10) — this helper no longer "leaves it unselected"; the caller that
+ * wants the blocked-YouTube case gets it for free, with no click required.
  */
 async function walkToPlatformsStep(caption: string) {
   render(
@@ -259,8 +264,7 @@ describe("/posts/create · scheduling to YouTube with no caption", () => {
   // and the composer is still standing rather than replaced by an error card.
   it("blocks IN the composer instead of sending a title the server must reject", async () => {
     await walkToPlatformsStep("");
-    fireEvent.click(screen.getByText("@acmetube"));
-    await flush();
+    // Already selected on arrival — no click needed to trigger the gate.
 
     // The gate is on the step that owns the control: Continue will not advance.
     const advance = screen.getByRole("button", { name: "Continue" });

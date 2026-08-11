@@ -227,7 +227,8 @@ async function walkToSchedule(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: /Just one/i }));
   await user.upload(fileInput(view), new File(["x"], "clip.mp4", { type: "video/mp4" }));
   await advanceTo(user, "Where should it post?");
-  await user.click(screen.getByRole("button", { name: /glow\.skin/ }));
+  // The one account is pre-selected on arrival (opt-out default,
+  // 2026-08-10) — no click needed to pick it.
   await advanceTo(user, "When should it go out?");
   return view;
 }
@@ -247,7 +248,7 @@ describe("the control lives on the SCHEDULE step", () => {
     await advanceTo(user, "Where should it post?");
     expect(screen.queryByTestId(TOGGLE)).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: /glow\.skin/ }));
+    // Already selected on arrival — no click needed.
     await advanceTo(user, "When should it go out?");
     expect(await screen.findByTestId(TOGGLE)).toBeTruthy();
   });

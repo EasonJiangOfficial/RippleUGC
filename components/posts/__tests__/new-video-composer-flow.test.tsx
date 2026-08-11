@@ -374,10 +374,8 @@ describe("caption and hashtags are ONE step", () => {
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
     for (let i = 0; i < 5; i++) {
       seen.push(stepHeading()!);
-      if (i === 4) {
-        // platforms blocks until an account is picked
-        await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
-      }
+      // The platforms step's one account is pre-selected on arrival
+      // (opt-out default, 2026-08-10) — Continue is enabled without a click.
       await user.click(continueButton());
     }
     seen.push(stepHeading()!);
@@ -487,7 +485,7 @@ describe("campaign default hashtags still seed, and still never overwrite typing
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
     await advanceTo(user, "Where should it post?");
-    await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
+    // Already selected on arrival — no click needed.
     await advanceTo(user, "When should it go out?");
     await user.click(screen.getByRole("button", { name: "Schedule it" }));
 
