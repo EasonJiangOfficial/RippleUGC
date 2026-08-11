@@ -1,7 +1,9 @@
 "use client";
 
 /**
- * "Where are the videos?" — the staging screen shared by BOTH bulk flows.
+ * The staging screen shared by BOTH bulk flows. Its heading is a PROP, because
+ * the two flows take different material: raw clips on the plan side, finished
+ * cuts on the post side.
  *
  * ═══ WHY IT LEFT `BatchPlanPanel` (2026-08) ═══════════════════════════════
  * Owner: *"creators should be able to upload multiple finished videos and
@@ -53,6 +55,7 @@ export const nextStagedRef = () =>
   `batch-${Date.now().toString(36)}-${(refSeq += 1)}`;
 
 export function BatchSourceScreen({
+  heading,
   subtitle,
   source,
   onSource,
@@ -67,6 +70,14 @@ export function BatchSourceScreen({
   onNext,
 }: {
   /** What each staged file becomes. The one sentence the two flows disagree on. */
+  /**
+   * The two bulk flows stage the same way but are doing different things, and
+   * the owner wants the copy to say so (2026-08-10): the PLAN flow takes raw
+   * clips ("Upload your clips"), the POST flow takes finished cuts ("Upload
+   * your finished videos"). Both are statements, not questions — the previous
+   * shared "Where are the videos?" was rejected for asking rather than telling.
+   */
+  readonly heading: string;
   readonly subtitle: string;
   readonly source: BatchSource;
   readonly onSource: (s: BatchSource) => void;
@@ -85,9 +96,7 @@ export function BatchSourceScreen({
   return (
     <div className="space-y-5">
       <div>
-        <h2 className="text-base font-semibold text-themed">
-          Where are the videos?
-        </h2>
+        <h2 className="text-base font-semibold text-themed">{heading}</h2>
         <p className="mt-1 text-sm text-themed-muted">{subtitle}</p>
       </div>
 

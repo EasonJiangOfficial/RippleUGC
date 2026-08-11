@@ -610,7 +610,8 @@ export function BatchPlanPanel({
       <Card className="p-5 sm:p-6">
         {screen === "source" && (
           <BatchSourceScreen
-            subtitle="Pick as many as you like — each one becomes its own planner row."
+            heading="Upload your clips"
+            subtitle="Drop in everything you shot. It does not matter how unorganised it is, or whether a clip is finished — each one becomes its own planner row."
             source={source}
             onSource={setSource}
             items={items}
