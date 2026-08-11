@@ -121,18 +121,57 @@ describe("prisma/migrations — no CONCURRENTLY under migrate deploy", () => {
 });
 
 describe("prisma/manual — hand-applied SQL", () => {
-  it("every file uses CREATE INDEX CONCURRENTLY (that is why it is hand-applied)", () => {
+  /**
+   * WIDENED 2026-08-10. This used to require CONCURRENTLY of EVERY file here,
+   * on the reasoning that a statement which does not need to escape a
+   * transaction "belongs in a normal migration folder so fresh environments
+   * get it automatically". That reasoning is right for indexes and wrong as a
+   * universal rule, and it fired correctly on a second, legitimate category:
+   *
+   *   HELD-BACK DATA MIGRATIONS — SQL that is safe in a transaction but must
+   *   NOT run at deploy time, because `prisma migrate deploy` executes BEFORE
+   *   `next build` while the OLD deployment is still serving. A write the old
+   *   code cannot read is an outage, not a migration.
+   *
+   * The old shape of that protection was a loud comment inside a file in
+   * `prisma/migrations/`, which protected nothing — Codex review, CRITICAL:
+   * *"a normal production build will discover and run it before the new
+   * build."* Location is the only mechanism, so held-back SQL lives here too.
+   *
+   * The guard therefore now demands that each file declare WHICH category it
+   * is, so "hand-applied" can never become a shrug. An unlabelled file still
+   * fails.
+   */
+  const HELD_BACK_MARKER = /HELD BACK FROM THE DEPLOY/i;
+
+  it("every file declares why it is hand-applied", () => {
     const files = manualSqlFiles();
     expect(files.length).toBeGreaterThan(0);
 
     for (const { name, sql } of files) {
       const body = stripSqlComments(sql);
+      const isConcurrentIndex = /CREATE\s+INDEX\s+CONCURRENTLY/i.test(body);
+      const isHeldBack = HELD_BACK_MARKER.test(sql); // header, so NOT stripped
       expect(
-        /CREATE\s+INDEX\s+CONCURRENTLY/i.test(body),
-        `prisma/manual/${name} does not use CREATE INDEX CONCURRENTLY — if it ` +
-          `does not need to run outside a transaction it belongs in a normal ` +
-          `migration folder so fresh environments get it automatically`,
+        isConcurrentIndex || isHeldBack,
+        `prisma/manual/${name} is neither a CREATE INDEX CONCURRENTLY nor ` +
+          `marked "HELD BACK FROM THE DEPLOY". Hand-applied SQL must say which ` +
+          `it is: an index that cannot run in a transaction, or a write the ` +
+          `currently-deployed code could not survive. If it is neither, it ` +
+          `belongs in prisma/migrations/ so fresh environments get it.`,
       ).toBe(true);
+    }
+  });
+
+  it("a held-back file is never ALSO a concurrent index", () => {
+    // Different reasons, different risks. A file claiming both is confused
+    // about which rule protects it.
+    for (const { name, sql } of manualSqlFiles()) {
+      if (!HELD_BACK_MARKER.test(sql)) continue;
+      expect(
+        /CREATE\s+INDEX\s+CONCURRENTLY/i.test(stripSqlComments(sql)),
+        `prisma/manual/${name} claims both categories`,
+      ).toBe(false);
     }
   });
 

@@ -4,10 +4,20 @@
 -- the light plan." ("light" = LITE.) This is the data half of that; the sidebar
 -- upgrade affordance is the other half.
 --
--- ⚠️⚠️ THIS MIGRATION MUST BE HELD OUT OF THE DEPLOY AND APPLIED BY HAND ⚠️⚠️
+-- HELD BACK FROM THE DEPLOY — the category marker prisma/__tests__/
+-- manual-sql-concurrent-index.test.ts requires of every file in this folder.
+--
+-- ⚠️⚠️ APPLIED BY HAND. IT IS IN `prisma/manual/` SO IT *CANNOT* AUTO-RUN ⚠️⚠️
 -- ═══════════════════════════════════════════════════════════════════════════
 -- It is the SAME CLASS as `20260808170000_delete_in_app_warmup_product`, and
 -- takes the same treatment — see tmp/plans/V2-DEPLOY-RUNBOOK.md, step 5.
+--
+-- ⛔ THIS FILE ONCE LIVED IN `prisma/migrations/` WITH ONLY THIS COMMENT AS ITS
+-- PROTECTION. That was not protection. `prisma migrate deploy` reads
+-- DIRECTORIES, not warnings, and would have discovered and run it on the very
+-- deploy it says to avoid. Caught by Codex review, 2026-08-10, rated CRITICAL.
+-- Do NOT move it back; `prisma/__tests__/v2-all-users-to-lite-migration.test.ts`
+-- fails if you do, and `prisma/manual/README.md` states the policy.
 --
 -- WHY. `package.json#scripts.build` runs `prisma migrate deploy` BEFORE
 -- `next build`, and the OLD deployment keeps serving traffic until the new
@@ -127,6 +137,20 @@
 -- predicate. A second run matches zero rows. ONE statement, no DDL, no locks
 -- beyond the row locks of the UPDATE itself.
 
+-- ⏱ BOUND THE LOCK WAIT WHEN YOU APPLY THIS. Postgres defaults `lock_timeout`
+-- to 0 (wait forever) and "User" is hot, so a launch-window update can sit
+-- behind a conflicting lock indefinitely — an outage, not a migration.
+-- (Codex review 2026-08-10, CONFIRMED/low.)
+--
+-- The timeout is deliberately NOT a statement in this file: keeping the file to
+-- ONE statement is what makes it atomic and re-runnable, and `SET LOCAL` is a
+-- silent no-op outside a transaction anyway. Set it on the connection instead:
+--
+--   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+--     -c "SET lock_timeout = '5s'" \
+--     -f prisma/manual/20260814120000_v2_all_users_to_lite.sql
+--
+-- A timeout is safe: nothing partially applied, so just run it again.
 UPDATE "User"
    SET "plan" = 'LITE'
  WHERE "plan" IN ('FREE', 'PRO', 'MAX')
