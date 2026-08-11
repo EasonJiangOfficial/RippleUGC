@@ -57,47 +57,15 @@ import { Spinner } from "@/components/ui/Spinner";
 import { AlertCircle, Clapperboard, CheckCircle2 } from "lucide-react";
 import { toggleCreatorAccount } from "@/lib/creator/toggle-account";
 import { CREATOR_WORKSPACE_HOME } from "@/lib/team/workspace";
+// Pure branch logic lives in a sibling module: a page module may not carry
+// named exports (TS2344). See ./step-view.
+import { resolveEnableStepView, type EnableStepUser } from "./step-view";
 
 /** The fixed, self-referential login callback target for this step. */
 // Not exported: an extra named export on a page module fails the generated
 // `.next/dev/types` constraint (TS2344). Nothing outside this file used it.
 // See app/__tests__/page-module-export-surface.test.ts.
 const ENABLE_CREATOR_PATH = "/enable-creator";
-
-/** Minimal session-user shape this step reads. */
-interface EnableStepUser {
-  role?: string;
-  adminRole?: string;
-  isCreatorEnabled?: boolean;
-}
-
-/**
- * Which panel to show for an AUTHENTICATED session. Pure so the branch logic is
- * unit-testable without React. Order is adversarial: ADMIN and the dedicated VA
- * role are decided BEFORE the enable CTA so neither is ever offered (or flipped
- * into) a creator account by this bridge.
- */
-export type EnableStepView =
-  | "admin"
-  | "va-ineligible"
-  | "already-creator"
-  | "already-enabled"
-  | "enable";
-
-export function resolveEnableStepView(
-  user: EnableStepUser | undefined,
-): EnableStepView {
-  if (user?.adminRole === "ADMIN") return "admin";
-  if (user?.role === "VA") return "va-ineligible";
-  if (user?.role === "CREATOR") return "already-creator";
-  if (user?.role === "BRAND" && user.isCreatorEnabled === true)
-    return "already-enabled";
-  // role === "BRAND" && !isCreatorEnabled — the main bridge case. Any other
-  // unexpected role also lands here and simply attempts the self-scoped enable
-  // (the endpoint is the real authority; a non-brand/creator session it can't
-  // meaningfully enable still only ever touches its OWN row).
-  return "enable";
-}
 
 export default function EnableCreatorPage() {
   const { data: session, status, update } = useSession();

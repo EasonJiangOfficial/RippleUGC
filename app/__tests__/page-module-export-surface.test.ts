@@ -84,7 +84,9 @@ const KNOWN = new Set([
   "app/community/roadmap/page.tsx:computeStepReorder",
   "app/community/roadmap/page.tsx:reorderPayload",
   "app/dashboard/portfolio/page.tsx:PortfolioContent",
-  "app/enable-creator/page.tsx:resolveEnableStepView",
+  // FIXED 2026-08-11: app/enable-creator/page.tsx:resolveEnableStepView moved to
+  // ./step-view.ts. Left as a comment so the next person can see the list is
+  // meant to shrink, and how.
   "app/finances/page.tsx:CustomTooltip",
 ]);
 
