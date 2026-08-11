@@ -67,6 +67,33 @@ const SelectScrollDownButton = React.forwardRef<
 SelectScrollDownButton.displayName =
   SelectPrimitive.ScrollDownButton.displayName
 
+/**
+ * Stacking layer for the PORTALLED menu — deliberately NOT shadcn's stock
+ * `z-50`.
+ *
+ * `SelectPrimitive.Portal` mounts the menu on `document.body`, where it is a
+ * `position: fixed` SIBLING of every other portalled overlay in this app — and
+ * this app's overlays live far above 50: `SlideoutPanel` panels are `z-[101]`
+ * / `z-[111]` (`SLIDEOUT_LAYER_BASE` / `_ELEVATED`) and `Modal` roots are
+ * `z-50` / `z-[120]` (`MODAL_LAYER_BASE` / `_ELEVATED`). At `z-50` a Select
+ * opened inside a slide-out paints BEHIND the opaque panel: it is genuinely
+ * open, hit-testable and keyboard-usable, but invisible — so the user clicks
+ * the trigger and "nothing happens". That is the planner's UGC Deal picker
+ * (2026-08-10); jsdom cannot see it because jsdom has no stacking contexts.
+ *
+ * A popper is always the topmost TRANSIENT layer, so it belongs above every
+ * overlay — the same call `components/ui/DateTimePicker.tsx` already makes for
+ * its portalled calendar (`z-[9999]`). Kept below the toast container
+ * (`z-[9999]`) so toasts still win.
+ *
+ * Portalling into the panel instead (Radix's `Portal container` prop) is NOT
+ * an option here: the panel's body is `overflow-y-auto`, which clips the menu.
+ *
+ * Guarded by `components/shadcn/__tests__/select-portal-layer.test.tsx` and
+ * proven in a real browser by `e2e/visual/ugc-deal-dropdown-audit.mjs`.
+ */
+const SELECT_CONTENT_Z = "z-[200]";
+
 const SelectContent = React.forwardRef<
   React.ElementRef<typeof SelectPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof SelectPrimitive.Content>
@@ -75,7 +102,8 @@ const SelectContent = React.forwardRef<
     <SelectPrimitive.Content
       ref={ref}
       className={cn(
-        "relative z-50 max-h-[--radix-select-content-available-height] min-w-[8rem] overflow-y-auto overflow-x-hidden rounded-md border bg-popover text-popover-foreground shadow-md data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 origin-[--radix-select-content-transform-origin]",
+        SELECT_CONTENT_Z,
+        "relative max-h-[--radix-select-content-available-height] min-w-[8rem] overflow-y-auto overflow-x-hidden rounded-md border bg-popover text-popover-foreground shadow-md data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 origin-[--radix-select-content-transform-origin]",
         position === "popper" &&
           "data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1",
         className
