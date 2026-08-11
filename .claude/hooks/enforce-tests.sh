@@ -29,7 +29,45 @@ if [ "${SKIP_TEST_HOOK:-0}" = "1" ]; then
   exit 0
 fi
 
-cd "$CLAUDE_PROJECT_DIR" || exit 0
+# ── Which tree do we check? ─────────────────────────────────────────────────
+# `$CLAUDE_PROJECT_DIR` is the repo ROOT. When the session is working in a git
+# worktree (`.claude/worktrees/*`), the root is a DIFFERENT branch — and this
+# hook was type-checking that unrelated branch and reporting its errors as if
+# they were the session's work.
+#
+# That is not hypothetical: with the root on `design/v2-visual-language` and
+# `node_modules/.prisma/client` generated from the V2 worktree's schema (which
+# deleted `autoWarmup`/`vaWarmupTask`), the root cannot compile — ~21 errors,
+# every turn, in files nobody touched, while the worktree being worked in was
+# clean. A gate that always fails is not a gate; it trains you to ignore it.
+#
+# So: prefer the tree the SESSION is in, but only when it provably belongs to
+# THIS repository. Every worktree of a repo shares one git common dir, so
+# comparing that is an exact test — a cwd somewhere else on disk (or an absent
+# `.cwd`) falls back to `$CLAUDE_PROJECT_DIR`, i.e. the old behaviour.
+git_common_dir() {
+  ( cd "$1" 2>/dev/null || exit 1
+    git rev-parse --path-format=absolute --git-common-dir 2>/dev/null ) || return 1
+}
+
+SESSION_CWD=$(echo "$INPUT" | jq -r '.cwd // empty')
+TARGET_DIR="$CLAUDE_PROJECT_DIR"
+if [ -n "$SESSION_CWD" ] && [ -d "$SESSION_CWD" ]; then
+  SESSION_COMMON=$(git_common_dir "$SESSION_CWD")
+  PROJECT_COMMON=$(git_common_dir "$CLAUDE_PROJECT_DIR")
+  if [ -n "$SESSION_COMMON" ] && [ "$SESSION_COMMON" = "$PROJECT_COMMON" ]; then
+    TARGET_DIR="$SESSION_CWD"
+  fi
+fi
+
+cd "$TARGET_DIR" || exit 0
+
+# Name the tree in every message below. The failure this fixes was invisible
+# precisely because the output never said which branch it was talking about.
+CHECKED_TREE=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "?")
+if [ "$TARGET_DIR" != "$CLAUDE_PROJECT_DIR" ]; then
+  CHECKED_TREE="$CHECKED_TREE @ ${TARGET_DIR##*/}"
+fi
 
 # ── Detect code changes ─────────────────────────────────────────────────────
 # Look at uncommitted code first, then recently-pushed commits.
@@ -46,7 +84,7 @@ if [ -z "$UNCOMMITTED_CODE" ]; then
   fi
 fi
 
-echo "[hook] Code changed — running type-check + tests..." >&2
+echo "[hook] Code changed in [$CHECKED_TREE] — running type-check + tests..." >&2
 START=$(date +%s)
 
 # ── 1. Type check (fast, fail early) ─────────────────────────────────────────
@@ -65,7 +103,7 @@ RELEVANT_ERRORS=$(echo "$TYPECHECK_OUTPUT" | \
 
 if [ -n "$RELEVANT_ERRORS" ]; then
   echo "" >&2
-  echo "❌ TypeScript errors found:" >&2
+  echo "❌ TypeScript errors found in [$CHECKED_TREE]:" >&2
   echo "$RELEVANT_ERRORS" | head -20 >&2
   echo "" >&2
   echo "Fix the TypeScript errors before finishing. (Run: npx tsc --noEmit)" >&2
@@ -119,7 +157,7 @@ fi
 
 if [ "$TESTS_FAILED" -ne 0 ]; then
   echo "" >&2
-  echo "❌ Tests failed. Summary: ${TEST_SUMMARY:-<no summary — vitest crashed>}" >&2
+  echo "❌ Tests failed in [$CHECKED_TREE]. Summary: ${TEST_SUMMARY:-<no summary — vitest crashed>}" >&2
   echo "" >&2
   if [ -n "$FAILED_LINES" ]; then
     echo "Failing test files:" >&2
@@ -132,8 +170,8 @@ fi
 
 ELAPSED=$(($(date +%s) - START))
 if [ "$TEST_EXIT" -ne 0 ]; then
-  echo "[hook] ✅ Type-check clean + $TEST_SUMMARY (${ELAPSED}s) — 0 test failures (vitest exit $TEST_EXIT was unhandled-rejection noise, not a test failure)" >&2
+  echo "[hook] ✅ [$CHECKED_TREE] type-check clean + $TEST_SUMMARY (${ELAPSED}s) — 0 test failures (vitest exit $TEST_EXIT was unhandled-rejection noise, not a test failure)" >&2
 else
-  echo "[hook] ✅ Type-check clean + $TEST_SUMMARY (${ELAPSED}s)" >&2
+  echo "[hook] ✅ [$CHECKED_TREE] type-check clean + $TEST_SUMMARY (${ELAPSED}s)" >&2
 fi
 exit 0
