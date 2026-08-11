@@ -309,7 +309,8 @@ describe("an incomplete TikTok account blocks the step that HAS the picker", () 
     const user = userEvent.setup();
     await toPlatforms(user, TIKTOK_ONLY);
 
-    await user.click(screen.getByRole("button", { name: /@writingwitheason/ }));
+    // The account is already selected on arrival (opt-out default, 2026-08-10)
+    // — no click needed to pick it.
     await user.click(screen.getByRole("button", { name: "options loaded, privacy cleared" }));
 
     // The exact sentence from the owner's screenshot — but now it is rendered
@@ -329,25 +330,26 @@ describe("an incomplete TikTok account blocks the step that HAS the picker", () 
     expect(patchCalls()).toHaveLength(0);
   });
 
-  it("opens Advanced settings itself — a shut disclosure can never load the options", async () => {
-    // `TikTokPostSettings` is what fetches creator_info. If selecting an
-    // account left the disclosure closed, the step would block on a privacy
-    // list that no mounted component was ever going to ask for.
+  it("Advanced settings is ALREADY open on arrival — the account starts selected", async () => {
+    // `TikTokPostSettings` is what fetches creator_info. The account is
+    // pre-selected the moment its campaign is chosen (opt-out default,
+    // 2026-08-10), well before the platforms step ever renders, so by the
+    // time the step is on screen its settings are already known-incomplete
+    // and the disclosure that blocks Continue is already open — there is no
+    // "closed, then a click opens it" state left to exercise. A closed
+    // disclosure here would block the step on a privacy list that no mounted
+    // component was ever going to ask for.
     const user = userEvent.setup();
     await toPlatforms(user, TIKTOK_ONLY);
-    expect(screen.queryByTestId("tiktok-settings")).toBeNull();
-
-    await user.click(screen.getByRole("button", { name: /@writingwitheason/ }));
     expect(screen.getByTestId("tiktok-settings")).toBeTruthy();
   });
 
   it("blocks on capabilities that have not arrived, and says so honestly", async () => {
-    // Straight after selection: privacyLevel is pre-filled Public but
+    // The account is pre-selected: privacyLevel is pre-filled Public but
     // creator_info has not answered, so there is nothing to validate it
     // against. "Pick a privacy level" would be a lie — the list is empty.
     const user = userEvent.setup();
     await toPlatforms(user, TIKTOK_ONLY);
-    await user.click(screen.getByRole("button", { name: /@writingwitheason/ }));
 
     expect(advanceButton().hasAttribute("disabled")).toBe(true);
     expect(
@@ -358,7 +360,6 @@ describe("an incomplete TikTok account blocks the step that HAS the picker", () 
   it("lets the user through the moment the settings are complete", async () => {
     const user = userEvent.setup();
     await toPlatforms(user, TIKTOK_ONLY);
-    await user.click(screen.getByRole("button", { name: /@writingwitheason/ }));
     await user.click(screen.getByRole("button", { name: "options loaded, privacy cleared" }));
     expect(advanceButton().hasAttribute("disabled")).toBe(true);
 
@@ -375,10 +376,30 @@ describe("an incomplete TikTok account blocks the step that HAS the picker", () 
     // quietly publish as Public.
     const user = userEvent.setup();
     await toPlatforms(user, TIKTOK_ONLY);
-    await user.click(screen.getByRole("button", { name: /@writingwitheason/ }));
     await user.click(screen.getByRole("button", { name: "options loaded, privacy cleared" }));
 
     await user.click(advanceButton());
+    await user.click(advanceButton());
+    expect(heading()).toBe("Where should it post?");
+    expect(patchCalls()).toHaveLength(0);
+  });
+
+  it("⛳ deselecting the only account still blocks continuing, with the existing message", async () => {
+    // The opt-out default pre-selects every eligible account, but deselecting
+    // back down to zero must still be possible and must still block — this is
+    // the pre-existing "at least one account" guard, exercised from the new
+    // starting point instead of from an empty one. Settings are made valid
+    // FIRST so the block below is unambiguously the zero-accounts guard, not
+    // the (separately pinned) settings-incomplete one.
+    const user = userEvent.setup();
+    await toPlatforms(user, TIKTOK_ONLY);
+    await user.click(screen.getByRole("button", { name: "options loaded" }));
+    expect(advanceButton().hasAttribute("disabled")).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: /@writingwitheason/ }));
+
+    expect(screen.getByText("Pick at least one account.")).toBeTruthy();
+    expect(advanceButton().hasAttribute("disabled")).toBe(true);
     await user.click(advanceButton());
     expect(heading()).toBe("Where should it post?");
     expect(patchCalls()).toHaveLength(0);
@@ -392,9 +413,12 @@ describe("YouTube fails the same way, so it is gated the same way", () => {
     // `youtubeSettings.title: ""`, which PATCH /api/posts/[id] rejects
     // (zod: title min(1)) — surfacing on the SCHEDULE step as "Couldn't
     // schedule the post." with no hint that the fix is two steps back.
+    // Both accounts are pre-selected by default, so isolate this test to
+    // YouTube's gate — TikTok's own (separately pinned above) would otherwise
+    // ALSO block, and its message would win.
+    hoisted.tiktokValidOverride = true;
     const user = userEvent.setup();
     await toPlatforms(user, WITH_YOUTUBE);
-    await user.click(screen.getByRole("button", { name: /@easonshorts/ }));
 
     expect(advanceButton().hasAttribute("disabled")).toBe(true);
     expect(
@@ -404,6 +428,7 @@ describe("YouTube fails the same way, so it is gated the same way", () => {
   });
 
   it("is satisfied by a caption, which is where that title comes from", async () => {
+    hoisted.tiktokValidOverride = true;
     const user = userEvent.setup();
     renderComposer(WITH_YOUTUBE);
     await user.click(screen.getByRole("button", { name: /^Plan/ }));
@@ -415,7 +440,7 @@ describe("YouTube fails the same way, so it is gated the same way", () => {
     });
     await advanceTo(user, "Where should it post?");
 
-    await user.click(screen.getByRole("button", { name: /@easonshorts/ }));
+    // Both accounts are already selected on arrival — no click needed.
     expect(advanceButton().hasAttribute("disabled")).toBe(false);
   });
 });
@@ -436,7 +461,7 @@ describe("the late guard in handleFinish no longer strands anyone", () => {
     // The bulk/single fork (owner, 2026-08): Plan now asks how many first.
     await user.click(screen.getByRole("button", { name: /Just one/i }));
     await advanceTo(user, "Where should it post?");
-    await user.click(screen.getByRole("button", { name: /@writingwitheason/ }));
+    // Already selected on arrival — no click needed.
     await user.click(screen.getByRole("button", { name: "options loaded" }));
     await user.click(advanceButton());
     expect(heading()).toBe("When should it go out?");
@@ -467,7 +492,7 @@ describe("the late guard in handleFinish no longer strands anyone", () => {
 describe("a repeated press does not stack a second identical toast", () => {
   async function toScheduleStep(user: ReturnType<typeof userEvent.setup>) {
     await toPlatforms(user, TIKTOK_ONLY);
-    await user.click(screen.getByRole("button", { name: /@writingwitheason/ }));
+    // Already selected on arrival — no click needed.
     await user.click(screen.getByRole("button", { name: "options loaded" }));
     await user.click(advanceButton());
     expect(heading()).toBe("When should it go out?");

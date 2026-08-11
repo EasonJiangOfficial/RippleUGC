@@ -226,6 +226,20 @@ function localDatetimeIn(minutes: number): string {
   )}:${pad(d.getMinutes())}`;
 }
 
+/**
+ * Accounts eligible to be pre-selected: a live (non-expired) token. This is
+ * the ONE predicate `availableAccounts` already enforced for what the
+ * platforms step could show at all — reused here, not re-derived, so
+ * "selectable" and "selected by default" can never disagree.
+ */
+function eligibleAccounts(
+  accounts: ReadonlyArray<ComposerAccount>,
+): ComposerAccount[] {
+  return accounts.filter(
+    (a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date(),
+  );
+}
+
 // ─── Component ──────────────────────────────────────────────────────────────
 
 export function NewVideoComposer({
@@ -370,12 +384,10 @@ export function NewVideoComposer({
   );
 
   /** Live accounts for the chosen campaign (expired tokens can't publish). */
-  const availableAccounts = useMemo(() => {
-    const source = campaign ? campaign.connectedAccounts : [];
-    return source.filter(
-      (a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date(),
-    );
-  }, [campaign]);
+  const availableAccounts = useMemo(
+    () => eligibleAccounts(campaign ? campaign.connectedAccounts : []),
+    [campaign],
+  );
 
   const selectedAccounts = useMemo(
     () => availableAccounts.filter((a) => accountIds.includes(a.id)),
@@ -507,8 +519,17 @@ export function NewVideoComposer({
   // Auto-pick the only campaign there is — a picker with one option is not a
   // decision, it is a speed bump. This is exactly what lets `stepsForPath`
   // drop the campaign step for that creator without leaving the flow unscoped.
+  //
+  // Owner, 2026-08-10: platform selection is opt-OUT, not opt-in — every
+  // eligible account starts ticked. This is the one campaign-selection path
+  // that never runs through `onCampaignChange` below (it fires from an
+  // effect, not a click), so the same seeding has to happen here too or a
+  // one-campaign creator would land on the platforms step with nothing on.
   useEffect(() => {
-    if (!campaignId && campaigns.length === 1) setCampaignId(campaigns[0].id);
+    if (!campaignId && campaigns.length === 1) {
+      setCampaignId(campaigns[0].id);
+      setAccountIds(eligibleAccounts(campaigns[0].connectedAccounts).map((a) => a.id));
+    }
   }, [campaigns, campaignId]);
 
   // Both flow inputs arrive from fetches and can change MID-FLOW: `campaigns`
@@ -676,7 +697,9 @@ export function NewVideoComposer({
     // silently lose the campaign's default hashtags.
     setHashtags(campaign?.defaultHashtags?.trim() ?? "");
     hashtagsTouchedRef.current = false;
-    setAccountIds([]);
+    // Fresh arrival, opt-out default: every eligible account of the (surviving)
+    // campaign starts selected — see `eligibleAccounts`.
+    setAccountIds(eligibleAccounts(campaign?.connectedAccounts ?? []).map((a) => a.id));
     setScheduledAt(localDatetimeIn(60));
     setReference(null);
     setUploadPct(0);
@@ -1399,8 +1422,14 @@ export function NewVideoComposer({
                 setCampaignId(id);
                 // A different campaign means a different account roster —
                 // keeping the old ids would carry a selection the new
-                // campaign may not even own.
-                setAccountIds([]);
+                // campaign may not even own. Opt-out default: seed with every
+                // eligible account of the NEW campaign, not an empty set.
+                const next = campaigns.find((c) => c.id === id);
+                setAccountIds(
+                  eligibleAccounts(next ? next.connectedAccounts : []).map(
+                    (a) => a.id,
+                  ),
+                );
               }}
             />
           )}
@@ -1664,7 +1693,14 @@ export function NewVideoComposer({
             setCampaignId(id);
             // Accounts belong to a campaign — the same reset the platforms
             // step does, so a switch can never leave a foreign account picked.
-            setAccountIds([]);
+            // Opt-out default: seed with every eligible account of the NEW
+            // campaign (see the CampaignStep handler above).
+            const next = campaigns.find((c) => c.id === id);
+            setAccountIds(
+              eligibleAccounts(next ? next.connectedAccounts : []).map(
+                (a) => a.id,
+              ),
+            );
           }}
           onPicked={(update) => {
             setReference({

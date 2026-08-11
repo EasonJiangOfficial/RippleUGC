@@ -103,7 +103,10 @@ import {
   runBatchPost,
   type BatchPostRunItem,
 } from "@/lib/planner/batch-post-run";
-import type { ComposerCampaign } from "@/components/posts/composer/NewVideoComposer";
+import type {
+  ComposerAccount,
+  ComposerCampaign,
+} from "@/components/posts/composer/NewVideoComposer";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
 
@@ -158,7 +161,15 @@ export function BatchPostPanel({
   const [campaignId, setCampaignId] = useState(
     campaigns.length === 1 ? campaigns[0].id : "",
   );
-  const [accountIds, setAccountIds] = useState<readonly string[]>([]);
+  // Opt-out default (owner, 2026-08-10): every eligible account of whatever
+  // campaign is already picked (the single-campaign case above) starts
+  // selected. Empty when there's a real campaign choice still to make — the
+  // `<select>` below seeds this the same way the moment one is picked.
+  const [accountIds, setAccountIds] = useState<readonly string[]>(() =>
+    campaigns.length === 1
+      ? eligibleAccounts(campaigns[0].connectedAccounts).map((a) => a.id)
+      : [],
+  );
   const [startAt, setStartAt] = useState(() => localDatetimeIn(60));
   const [intervalHours, setIntervalHours] = useState(
     String(DEFAULT_BATCH_INTERVAL_HOURS),
@@ -652,8 +663,14 @@ export function BatchPostPanel({
                     setCampaignId(e.target.value);
                     // A different campaign means a different account roster —
                     // keeping the old ids would carry a selection the new
-                    // campaign may not even own.
-                    setAccountIds([]);
+                    // campaign may not even own. Opt-out default: seed with
+                    // every eligible account of the NEW campaign.
+                    const next = campaigns.find((c) => c.id === e.target.value);
+                    setAccountIds(
+                      eligibleAccounts(next ? next.connectedAccounts : []).map(
+                        (a) => a.id,
+                      ),
+                    );
                   }}
                   aria-label="Campaign"
                   className="w-full rounded-xl border border-themed bg-transparent px-3 py-2 text-sm text-themed"
@@ -867,6 +884,21 @@ function localDatetimeIn(minutes: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
     d.getHours(),
   )}:${pad(d.getMinutes())}`;
+}
+
+/**
+ * Accounts eligible to be pre-selected: a live (non-expired) token — the SAME
+ * predicate `availableAccounts` uses for what the roster can show at all.
+ * Mirrors `NewVideoComposer`'s helper of the same name (each composer surface
+ * already duplicates this filter inline; this keeps the duplication at one
+ * line rather than introducing a shared module for it).
+ */
+function eligibleAccounts(
+  accounts: ReadonlyArray<ComposerAccount>,
+): ComposerAccount[] {
+  return accounts.filter(
+    (a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date(),
+  );
 }
 
 /** Short local rendering of a scheduled instant, or an em dash. */

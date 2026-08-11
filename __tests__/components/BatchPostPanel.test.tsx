@@ -158,7 +158,8 @@ async function stageAndArm(
     Array.from({ length: n }, (_, i) => videoFile(`clip-${i + 1}.mp4`)),
   );
   await user.click(screen.getByRole("button", { name: /Continue/ }));
-  await user.click(screen.getByRole("button", { name: /glow\.skin/ }));
+  // The one account is pre-selected on arrival (opt-out default,
+  // 2026-08-10) — no click needed to "arm" it.
 }
 
 const runButton = () =>
@@ -269,6 +270,9 @@ describe("the gates the single-post path enforces are enforced here too", () => 
     ) as HTMLInputElement;
     await user.upload(input, [videoFile("clip-1.mp4")]);
     await user.click(screen.getByRole("button", { name: /Continue/ }));
+    // Opt-out default: the account starts selected. Deselect it — the "at
+    // least one account" guard must still exist to exercise.
+    await user.click(screen.getByRole("button", { name: /glow\.skin/ }));
 
     expect(runButton()).toBeDisabled();
     await user.click(runButton());
@@ -278,6 +282,22 @@ describe("the gates the single-post path enforces are enforced here too", () => 
     expect(
       screen.getByRole("button", { name: /glow\.skin/ }),
     ).toBeInTheDocument();
+  });
+
+  it("⛳ arriving fresh pre-selects the only account — opt-out, not opt-in", async () => {
+    gateRef.current = gate();
+    const user = userEvent.setup();
+    const view = renderPanel();
+    const input = view.container.querySelector(
+      '[data-testid="batch-file-input"]',
+    ) as HTMLInputElement;
+    await user.upload(input, [videoFile("clip-1.mp4")]);
+    await user.click(screen.getByRole("button", { name: /Continue/ }));
+
+    expect(
+      screen.getByRole("button", { name: /glow\.skin/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(runButton()).toBeEnabled();
   });
 
   it("⛳ the plan's daily cap is shown BEFORE the button, not explained after it", async () => {
