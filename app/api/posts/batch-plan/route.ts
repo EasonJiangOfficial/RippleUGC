@@ -494,6 +494,14 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
                 status: "SCHEDULED",
                 creativePhase: "NOT_STARTED",
                 sortOrder: INITIAL_TOP_SORT_ORDER + offsetBase + index,
+                // Approval is opt-out — same default, same reasoning, as
+                // POST /api/posts/draft. A batch-planned row is targetless by
+                // design and opens in the same slide-out, whose toggle reads
+                // the persisted column; without this it renders OFF. It also
+                // hardens the concern __tests__/design/batch-plan-not-auto-
+                // publishable.test.ts exists for: a planned row that somehow
+                // acquires targets is now held rather than published.
+                creatorRequireApproval: true,
                 ...(item.videoId ? { videoId: item.videoId } : {}),
                 ...(campaignId ? { campaignId } : {}),
                 // Stored INTENT, not a charge. See the header.

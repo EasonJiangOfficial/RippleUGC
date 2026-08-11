@@ -199,6 +199,12 @@ interface DraftRowInput {
   readonly scheduledAt: Date;
   readonly status: "SCHEDULED";
   readonly creativePhase: "NOT_STARTED";
+  /**
+   * Approval is opt-out (owner, 2026-08-10). Typed as the literal `true`, not
+   * `boolean`, so this seam cannot quietly start emitting rows the slide-out
+   * would render OFF — see the note at the row literal below.
+   */
+  readonly creatorRequireApproval: true;
   readonly sortOrder: number;
 }
 
@@ -406,6 +412,13 @@ export async function ensureDailyRows(
           scheduledAt,
           status: "SCHEDULED",
           creativePhase: "NOT_STARTED",
+          // Approval is opt-out — same default, same reasoning, as
+          // POST /api/posts/draft. These placeholder rows open in the SAME
+          // slide-out, and its toggle reads the persisted column, so leaving
+          // this null would render the control OFF on every auto-created
+          // planner row while the "+"-created ones read ON. Inert until the row
+          // has targets (it has none here) and on brand-managed campaigns.
+          creatorRequireApproval: true,
           // Distinct sortOrder per row so they don't collide; mirrors the
           // POST /api/posts/draft offset convention (INITIAL_TOP + small offset).
           // `total` makes the offset unique across campaigns within this call.

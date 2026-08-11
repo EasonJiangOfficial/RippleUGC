@@ -1155,6 +1155,24 @@ const SURFACES: Surface[] = [
     },
   },
   {
+    // ⛳ WHAT A "+ Add" ROW LOOKS LIKE SINCE 2026-08-10 — approval is opt-out
+    // (owner: "this should be on by default not off it should be opt out not
+    // opt in"). POST /api/posts/draft now writes `creatorRequireApproval: true`
+    // at creation, so the row is flagged while still SCHEDULED — nothing HOLDS
+    // a row that has no targets yet. This is the frame that replaces
+    // `planner-draft-approval-off` as the everyday planner state; that one is
+    // kept because legacy rows created before this change still read null.
+    slug: "planner-draft-approval-fresh-default-on",
+    path: "/review/harness/planner-creator-approval?state=draft-fresh",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByTestId("creator-require-approval-toggle")
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
     // The persisted-ON draft, fed as a fixture: toggle ON and the schedule
     // field relabelled, purely from the column.
     slug: "planner-draft-approval-persisted-on",
