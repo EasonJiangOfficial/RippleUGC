@@ -63,6 +63,25 @@
  * Filming/Editing keep a 1.20-1.22:1 plate separation, so the pair still reads
  * as two steps of one hue.
  *
+ * ═══ WHY THE PLATE IS OPAQUE (mixed with --surface, NOT transparent) ══════
+ * The first fix mixed with `transparent`, so the plate was TRANSLUCENT and the
+ * row underneath bled through. A second Codex review caught that the measured
+ * bases were wrong: pills also sit on `--surface-hover`, `--surface-secondary`
+ * and `--sel`, which are themselves translucent overlays. Recomputed against
+ * every real base, NO tint works — at 8%, the lowest that still reads as a
+ * plate, light-theme `--surface-hover` still gives warning 4.42:1 and success
+ * 4.30:1. The tint was never the variable; the transparency was.
+ *
+ * Mixing with `var(--surface)` makes the plate OPAQUE, so the label's
+ * background is the plate itself and row state cannot affect it. Contrast
+ * becomes a property of the pill instead of a property of what it happens to
+ * be sitting on. Worst case across both themes at the values below:
+ *
+ *   FILMING/EDITING --link     14% / 24%  ->  5.62:1 / 4.62:1
+ *   FEEDBACK        --warning  14%        ->  4.86:1
+ *   ERROR           --danger   14%        ->  4.93:1
+ *   POSTED          --success  14%        ->  4.73:1
+ *
  * ⚠️ These numbers are RE-COMPUTED, not trusted, by
  * `components/posts/__tests__/phase-pill-contrast.test.ts` — it parses the
  * percentages out of the classes below and the hexes out of `app/globals.css`.
@@ -84,26 +103,26 @@ export const PHASE_PILL_STYLES: Readonly<Record<CreativePhase, PhasePillStyle>> 
   FILMING: {
     label: "Filming",
     className:
-      "bg-[color-mix(in_srgb,var(--link)_12%,transparent)] text-[var(--link)]",
+      "bg-[color-mix(in_srgb,var(--link)_14%,var(--surface))] text-[var(--link)]",
   },
   EDITING: {
     label: "Editing",
     className:
-      "bg-[color-mix(in_srgb,var(--link)_22%,transparent)] text-[var(--link)]",
+      "bg-[color-mix(in_srgb,var(--link)_24%,var(--surface))] text-[var(--link)]",
   },
   FEEDBACK: {
     label: "Feedback",
     className:
-      "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]",
+      "bg-[color-mix(in_srgb,var(--color-warning)_14%,var(--surface))] text-[var(--color-warning)]",
   },
   ERROR: {
     label: "Publish error",
     className:
-      "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)]",
+      "bg-[color-mix(in_srgb,var(--color-danger)_14%,var(--surface))] text-[var(--color-danger)]",
   },
   POSTED: {
     label: "Posted",
     className:
-      "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]",
+      "bg-[color-mix(in_srgb,var(--color-success)_14%,var(--surface))] text-[var(--color-success)]",
   },
 };

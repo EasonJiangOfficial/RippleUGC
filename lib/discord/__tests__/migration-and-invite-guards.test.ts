@@ -37,15 +37,50 @@ describe("the provisioning migration", () => {
   const sql = existsSync(MIGRATION) ? stripSqlComments(readFileSync(MIGRATION, "utf8")) : "";
 
   it("creates the DiscordMemberProvision table", () => {
-    expect(sql).toMatch(/CREATE TABLE "DiscordMemberProvision"/);
+    expect(sql).toMatch(/CREATE TABLE (?:IF NOT EXISTS )?"DiscordMemberProvision"/);
   });
 
   it("carries the UNIQUE (guildId, discordUserId) index that IS the idempotency", () => {
     // Without this, a duplicate tick or a rejoin can mint a second channel pair
     // and nothing else in the system would notice.
     expect(sql).toMatch(
-      /CREATE UNIQUE INDEX "DiscordMemberProvision_guildId_discordUserId_key"\s*\n?\s*ON "DiscordMemberProvision"\("guildId", "discordUserId"\)/,
+      /CREATE UNIQUE INDEX (?:IF NOT EXISTS )?"DiscordMemberProvision_guildId_discordUserId_key"\s*\n?\s*ON "DiscordMemberProvision"\("guildId", "discordUserId"\)/,
     );
+  });
+
+  it("EVERY create/alter is idempotent — production is half-applied", () => {
+    // ═══ MEASURED AGAINST PRODUCTION, 2026-08-11 ═══════════════════════════
+    // read-only information_schema on the production database:
+    //   "User"."discordUserId" / "discordLinkedAt"  ->  ALREADY EXIST
+    //   "DiscordMemberProvision"                    ->  DOES NOT EXIST
+    //   rows in _prisma_migrations for this name    ->  ZERO
+    //
+    // Somebody ran the ALTER TABLE out of band and never ran the CREATE TABLE.
+    // Without IF NOT EXISTS, `migrate deploy` aborts on the existing columns
+    // (P3018) and the whole V2 cutover fails at deploy time. Reproduced locally
+    // against that exact state: with these guards in place the migration
+    // applies cleanly and creates the table, 4 indexes, the FK and RLS.
+    //
+    // ⛔ Do NOT "fix" a P3018 here with `prisma migrate resolve --applied` —
+    // that records it as done WITHOUT creating DiscordMemberProvision, the
+    // table lib/discord/provisioning.ts and worker/discord-member-provision.ts
+    // both write to. It would fail at runtime in the worker, not at deploy.
+    expect(sql).toMatch(/ADD COLUMN IF NOT EXISTS "discordUserId"/);
+    expect(sql).toMatch(/ADD COLUMN IF NOT EXISTS "discordLinkedAt"/);
+    expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS "DiscordMemberProvision"/);
+    // Postgres has no IF NOT EXISTS for ADD CONSTRAINT, so the FK is guarded by
+    // a DO block instead. Both forms are acceptable; neither may be absent.
+    expect(sql).toMatch(/EXCEPTION WHEN duplicate_object/);
+    for (const idx of [
+      "User_discordUserId_key",
+      "DiscordMemberProvision_guildId_discordUserId_key",
+      "DiscordMemberProvision_userId_idx",
+      "DiscordMemberProvision_guildId_provisionedAt_idx",
+    ]) {
+      expect(sql, `${idx} is not idempotent`).toMatch(
+        new RegExp(`CREATE (?:UNIQUE )?INDEX IF NOT EXISTS "${idx}"`),
+      );
+    }
   });
 
   it("SET NULLs userId on account deletion — deleting a Ripple user must not erase real channels", () => {
@@ -53,7 +88,9 @@ describe("the provisioning migration", () => {
   });
 
   it("keeps userId NULLABLE — the bot meets Discord members with no Ripple account", () => {
-    const columns = sql.slice(sql.indexOf('CREATE TABLE "DiscordMemberProvision"'));
+    const tableStart = sql.search(/CREATE TABLE (?:IF NOT EXISTS )?"DiscordMemberProvision"/);
+    expect(tableStart, "CREATE TABLE not found — the anchor moved").toBeGreaterThan(-1);
+    const columns = sql.slice(tableStart);
     expect(columns).toMatch(/"userId"\s+TEXT,/);
     expect(columns).not.toMatch(/"userId"\s+TEXT NOT NULL/);
   });
@@ -70,8 +107,8 @@ describe("the provisioning migration", () => {
   });
 
   it("adds the user identity link with a UNIQUE index", () => {
-    expect(sql).toMatch(/ALTER TABLE "User"[\s\S]*?ADD COLUMN "discordUserId"/);
-    expect(sql).toMatch(/CREATE UNIQUE INDEX "User_discordUserId_key" ON "User"\("discordUserId"\)/);
+    expect(sql).toMatch(/ALTER TABLE "User"[\s\S]*?ADD COLUMN (?:IF NOT EXISTS )?"discordUserId"/);
+    expect(sql).toMatch(/CREATE UNIQUE INDEX (?:IF NOT EXISTS )?"User_discordUserId_key" ON "User"\("discordUserId"\)/);
   });
 
   it("adds the columns as NULLABLE with no backfill (every existing row is unlinked)", () => {

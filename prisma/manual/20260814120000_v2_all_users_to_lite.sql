@@ -99,53 +99,43 @@
 --                      customer. This is the bulk of the table.
 --   · plan = 'PRO'   — same, via other grant paths.
 --
--- ⛔ NOT MOVED — `"stripeSubscriptionId" IS NOT NULL`.
--- This is the repo's OWN "this account is committed" predicate, not a new one:
--- `needsTrialDecision` (lib/trial-gate.ts:113) treats ANY truthy value as
--- committed and refuses to gate the user, and `isOnFreeTrialMoney` uses the
--- identical truthiness test. Any truthy value means one of three things, and
--- all three must survive untouched:
---   · a real `sub_...`      — a LIVE PAYING SUBSCRIBER. Downgrading one is
---                             taking their money and removing what they bought.
---                             Grandfathered PRO/MAX subscribers are a REAL,
---                             TRACKED population (cbf0bd33, 11c89641: they renew
---                             on retired price ids at $49 and are reported at
---                             what they PAY, not at list price). Spec P4 — "No
---                             migration of existing users" — is about exactly them.
---   · `admin-override`      — an operator's manual PRO/MAX/ADMIN grant.
---   · `dual-account-max`    — the permanent-MAX staff grant (owner directive).
--- A `NULL` here cannot be a live subscriber: `deactivatePro`
--- (app/api/stripe/webhook/route.ts) nulls the id in the same write that drops
--- the plan, so "no id" strictly implies "no subscription".
+-- ⛔ NOT MOVED — plan = 'FREE'. THE FREE PLAN IS BEING RETIRED, NOT MIGRATED.
+-- Owner ruling, 2026-08-11, verbatim: *"everyone needs to be moved to [lite]
+-- when V2 goes live, no matter what plan they're on, unless it's a free plan.
+-- There will no longer be a free plan. For Free Plan users when they log in,
+-- show ... the decision screen."* So a FREE row is left exactly as it is and the
+-- APP handles it at login by routing them to the decision screen. Silently
+-- upgrading them to LITE would hand out a paid tier for nothing; silently
+-- deleting them would destroy accounts. Neither is a migration's job.
 --
--- ⚠️ ONE PRE-FLIGHT CHECK, BECAUSE THE TREE'S OWN NOTES DISAGREE. Run this
--- read-only query before applying, and STOP if the two columns disagree by
--- more than the ~20 rows lib/pricing-legacy.ts:27 expects:
+-- ⛔ NOT MOVED — plan = 'ADMIN'. Staff/operator tier, never a billing tier, and
+-- plan = 'ADMIN' is what grants unlimited credits to internal accounts. Reading
+-- "no matter what plan" to include ADMIN would meter the owner's own account.
+-- 3 rows, all internal. Flagged to the owner as the one deliberate exclusion.
 --
---   SELECT "plan",
---          count(*)                                             AS rows,
---          count("stripeSubscriptionId")                        AS with_any_sub,
---          count(*) FILTER (WHERE "stripeSubscriptionId" LIKE 'sub_%') AS real_stripe_subs,
---          count("stripeCustomerId")                            AS ever_checked_out
---     FROM "User" GROUP BY 1 ORDER BY 1;
---
--- WHY. lib/va/managed-creator.ts:124 records "135 of the 140 MAX rows in
--- production are trial-created", which says the subscription-less MAX rows are
--- trials and are correct to move. But lib/pricing-legacy.ts:27 calls it "~150
--- PAYING MAX rows" of which "only 20 have any subscription id at all". If that
--- word is literal rather than loose, ~130 accounts pay by some route that never
--- recorded a subscription id, and this migration would downgrade them. The
--- counts above settle it in one query; `ever_checked_out` is the tiebreaker,
--- since a real payer must at minimum have a Stripe customer.
---
--- ⛔ NOT MOVED — plan = 'ADMIN'. Staff/operator tier, never a billing tier.
 -- ⛔ NOT MOVED — plan = 'ULTRA'. Unreachable tombstone; see APPLY ORDER above.
 --
--- ⚠️ THE UNSAFE READING OF "ALL USERS" WOULD BE `SET plan = 'LITE'` WITH NO
--- WHERE CLAUSE. That is a billing incident, not a bug, so the safe reading is
--- taken by default. If the owner genuinely wants paying subscribers moved down
--- to LITE as well, that is a SEPARATE migration with a Stripe-side proration
--- plan attached — it is not a WHERE clause someone deletes from this file.
+-- ✅ THE `stripeSubscriptionId IS NULL` CONDITION IS GONE, DELIBERATELY.
+-- It used to be here to protect live subscribers, and it was the single
+-- unresolved blocker on this file: two places in the tree disagreed about how
+-- many paying MAX rows actually carry a subscription id
+-- (lib/pricing-legacy.ts:27 said only ~20 of ~150; lib/va/managed-creator.ts:124
+-- said 135 of 140 are trial-created), and a GPT-5.6 review concluded that code
+-- alone could never settle it. The owner has now settled it by DECISION rather
+-- than by data: everyone moves regardless of subscription state. Measured
+-- against the 2026-08-11 production clone, this predicate moves:
+--
+--     MAX  151 rows  (58 with a live subscription id)
+--     PRO    3 rows  ( 2 with a live subscription id)
+--     ----------------
+--     154 rows total
+--
+-- ⚠️ 60 OF THOSE ROWS CARRY A LIVE STRIPE SUBSCRIPTION ID. Moving them changes
+-- what they get WITHOUT touching what Stripe charges them. That is intentional
+-- per the ruling above, but it means this migration is NOT self-sufficient:
+-- somebody must cancel or re-price those 60 subscriptions on the Stripe side,
+-- or 60 people keep paying a PRO/MAX price for a LITE tier. That is a billing
+-- action this file cannot perform and must not pretend to have handled.
 --
 -- ─── WHAT THIS DOES *NOT* CHANGE ──────────────────────────────────────────
 -- Nothing about access during a trial. `effectivePlan` (lib/plan-entitlement.ts)
@@ -179,5 +169,4 @@
 -- A timeout is safe: nothing partially applied, so just run it again.
 UPDATE "User"
    SET "plan" = 'LITE'
- WHERE "plan" IN ('FREE', 'PRO', 'MAX')
-   AND "stripeSubscriptionId" IS NULL;
+ WHERE "plan" IN ('PRO', 'MAX');

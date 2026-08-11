@@ -87,16 +87,37 @@ describe("v2_all_users_to_lite — what it writes", () => {
     }
   });
 
-  it("carries the subscription guard at all", () => {
-    // Asserted on its own so a deletion reports as "the guard is gone" rather
-    // than only as a downstream fixture failure.
-    expect(REQUIRES_NO_SUBSCRIPTION).toBe(true);
+  it("deliberately carries NO subscription guard", () => {
+    // ═══ REVERSED BY OWNER DECISION, 2026-08-11 ═══════════════════════════
+    // This assertion used to be `toBe(true)` — the migration refused to move
+    // anyone holding a `stripeSubscriptionId`, to protect live payers, and the
+    // disagreement about how many payers that actually was (lib/pricing-legacy
+    // .ts:27 vs lib/va/managed-creator.ts:124) was the single unresolved
+    // blocker on this file. A GPT-5.6 review concluded code alone could never
+    // settle it.
+    //
+    // The owner settled it by decision instead: *"everyone needs to be moved to
+    // [lite] when V2 goes live, no matter what plan they're on, unless it's a
+    // free plan"*, plus *"Except for admin plans. Admin plans stay admins."*
+    // Subscription state is no longer part of the question, so the guard is
+    // gone and this asserts its ABSENCE — if someone reinstates it, ~60 paying
+    // rows silently stop migrating and the cutover is half-done.
+    expect(REQUIRES_NO_SUBSCRIPTION).toBe(false);
   });
 });
 
 describe("v2_all_users_to_lite — WHO MOVES", () => {
-  it("moves a FREE user (lapsed trial that chose Free, provisioned coaching account)", () => {
-    expect(moves({ plan: "FREE", stripeSubscriptionId: null })).toBe(true);
+  it("moves a PAYING subscriber too — that is now the point, not a bug", () => {
+    // 60 of the 154 moved rows carry a live subscription id (58 MAX + 2 PRO,
+    // measured on the 2026-08-11 clone). Their Stripe subscriptions are NOT
+    // touched by this file; re-pricing them is a separate billing action.
+    expect(moves({ plan: "MAX", stripeSubscriptionId: "sub_1LiveMaxPayer" })).toBe(true);
+    expect(moves({ plan: "PRO", stripeSubscriptionId: "sub_1LiveProPayer" })).toBe(true);
+  });
+
+  it("moves an operator grant (admin-override / dual-account-max) as well", () => {
+    expect(moves({ plan: "MAX", stripeSubscriptionId: "admin-override" })).toBe(true);
+    expect(moves({ plan: "MAX", stripeSubscriptionId: "dual-account-max" })).toBe(true);
   });
 
   it("moves a stored-MAX trial user — what registration writes for every signup", () => {
@@ -111,21 +132,22 @@ describe("v2_all_users_to_lite — WHO MOVES", () => {
 });
 
 describe("v2_all_users_to_lite — WHO MUST NOT MOVE", () => {
-  // ═══ THE SAFETY PROPERTY. Each of these is money or an operator decision. ═══
-  it("NEVER downgrades a live paying subscriber", () => {
-    expect(moves({ plan: "PRO", stripeSubscriptionId: "sub_1LiveProPayer" })).toBe(false);
-    expect(moves({ plan: "MAX", stripeSubscriptionId: "sub_1LiveMaxPayer" })).toBe(false);
+  // ═══ THE SAFETY PROPERTY, as the owner defined it on 2026-08-11. ═══════════
+  it("NEVER moves a FREE user — the free plan is RETIRED, not migrated", () => {
+    // Owner: *"unless it's a free plan. There will no longer be a free plan.
+    // For Free Plan users when they log in, show ... the decision screen."*
+    // Upgrading them here would hand out a paid tier for nothing, and the app
+    // could no longer tell who still owes a decision. 15 rows on the clone.
+    expect(moves({ plan: "FREE", stripeSubscriptionId: null })).toBe(false);
+    expect(moves({ plan: "FREE", stripeSubscriptionId: "sub_1Whatever" })).toBe(false);
   });
 
-  it("NEVER downgrades a grandfathered legacy-price subscriber", () => {
-    // Renewing on a RETIRED Stripe price id at $49 (cbf0bd33 / 11c89641). The
-    // row looks like any other MAX except that it is paid for.
-    expect(moves({ plan: "MAX", stripeSubscriptionId: "sub_1Grandfathered" })).toBe(false);
-  });
-
-  it("NEVER downgrades an operator grant (admin-override / dual-account-max)", () => {
-    expect(moves({ plan: "MAX", stripeSubscriptionId: "admin-override" })).toBe(false);
-    expect(moves({ plan: "MAX", stripeSubscriptionId: "dual-account-max" })).toBe(false);
+  it("NEVER moves ADMIN, whatever its subscription state", () => {
+    // Owner, verbatim: *"Except for admin plans. Admin plans stay admins."*
+    // plan = ADMIN is also what grants unlimited credits internally, so moving
+    // it would meter the owner's own account.
+    expect(moves({ plan: "ADMIN", stripeSubscriptionId: null })).toBe(false);
+    expect(moves({ plan: "ADMIN", stripeSubscriptionId: "sub_1AdminSub" })).toBe(false);
   });
 
   it("NEVER touches the ADMIN staff tier", () => {

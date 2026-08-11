@@ -1,3 +1,26 @@
+-- ⚠️ EVERY STATEMENT BELOW IS IDEMPOTENT, AND THAT IS LOAD-BEARING.
+--
+-- Measured against PRODUCTION on 2026-08-11 (read-only information_schema):
+--   · "User"."discordUserId" / "discordLinkedAt"  ->  ALREADY EXIST
+--   · "DiscordMemberProvision"                    ->  DOES NOT EXIST
+--   · rows in _prisma_migrations for this name    ->  ZERO
+--
+-- Production is HALF-APPLIED: somebody ran the ALTER TABLE out of band (see the
+-- note below) and never ran the CREATE TABLE. So the original form of this file
+-- could not deploy: `ADD COLUMN` on an existing column aborts the whole
+-- migration with P3018, and since V2 has never deployed, that failure was
+-- waiting for the V2 cutover rather than showing up in CI.
+--
+-- ⛔ DO NOT "FIX" THIS WITH `prisma migrate resolve --applied`. That records the
+-- migration as done without running it, which would permanently skip creating
+-- "DiscordMemberProvision" — the table lib/discord/provisioning.ts and
+-- worker/discord-member-provision.ts both write to. The bug would surface at
+-- runtime, in the worker, long after the deploy looked green.
+--
+-- Editing this SQL is safe precisely BECAUSE the bookkeeping row count is zero:
+-- no environment has recorded a checksum for it, so there is nothing to drift
+-- against. That will not be true once it deploys anywhere.
+--
 -- Discord: user identity link + auto-provisioned private-channel ledger.
 --
 -- WHY THIS EXISTS
@@ -31,13 +54,13 @@
 
 -- ─── 1. User identity link ──────────────────────────────────────────────────
 ALTER TABLE "User"
-  ADD COLUMN "discordUserId"   TEXT,
-  ADD COLUMN "discordLinkedAt" TIMESTAMP(3);
+  ADD COLUMN IF NOT EXISTS "discordUserId"   TEXT,
+  ADD COLUMN IF NOT EXISTS "discordLinkedAt" TIMESTAMP(3);
 
-CREATE UNIQUE INDEX "User_discordUserId_key" ON "User"("discordUserId");
+CREATE UNIQUE INDEX IF NOT EXISTS "User_discordUserId_key" ON "User"("discordUserId");
 
 -- ─── 2. Provisioned private-channel ledger ──────────────────────────────────
-CREATE TABLE "DiscordMemberProvision" (
+CREATE TABLE IF NOT EXISTS "DiscordMemberProvision" (
     "id"               TEXT NOT NULL,
     "guildId"          TEXT NOT NULL,
     "discordUserId"    TEXT NOT NULL,
@@ -56,19 +79,22 @@ CREATE TABLE "DiscordMemberProvision" (
     CONSTRAINT "DiscordMemberProvision_pkey" PRIMARY KEY ("id")
 );
 
-CREATE UNIQUE INDEX "DiscordMemberProvision_guildId_discordUserId_key"
+CREATE UNIQUE INDEX IF NOT EXISTS "DiscordMemberProvision_guildId_discordUserId_key"
   ON "DiscordMemberProvision"("guildId", "discordUserId");
 
-CREATE INDEX "DiscordMemberProvision_userId_idx"
+CREATE INDEX IF NOT EXISTS "DiscordMemberProvision_userId_idx"
   ON "DiscordMemberProvision"("userId");
 
-CREATE INDEX "DiscordMemberProvision_guildId_provisionedAt_idx"
+CREATE INDEX IF NOT EXISTS "DiscordMemberProvision_guildId_provisionedAt_idx"
   ON "DiscordMemberProvision"("guildId", "provisionedAt");
 
-ALTER TABLE "DiscordMemberProvision"
-  ADD CONSTRAINT "DiscordMemberProvision_userId_fkey"
-  FOREIGN KEY ("userId") REFERENCES "User"("id")
-  ON DELETE SET NULL ON UPDATE CASCADE;
+DO $$ BEGIN
+  ALTER TABLE "DiscordMemberProvision"
+    ADD CONSTRAINT "DiscordMemberProvision_userId_fkey"
+    FOREIGN KEY ("userId") REFERENCES "User"("id")
+    ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 -- ─── 3. Row-Level Security for the NEW table ────────────────────────────────
 -- The baseline's catalog-driven RLS sweep ran at ITS apply time and cannot
