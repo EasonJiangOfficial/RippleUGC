@@ -103,6 +103,7 @@ import {
 } from "@/lib/planner/batch-plan";
 import {
   runBatchPlan,
+  newBatchRunId,
   type BatchRunDeps,
   type BatchRunItem,
   type BatchRunProgress,
@@ -221,6 +222,22 @@ export function BatchPlanPanel({
   const [progress, setProgress] = useState<Record<string, BatchRunProgress>>({});
   const [outcomes, setOutcomes] = useState<readonly BatchOutcome[]>([]);
   const abortRef = useRef<AbortController | null>(null);
+  /**
+   * ⛳ THE RUN'S LOGICAL OPERATION ID — the plan-flow half of the same
+   * mechanism `BatchPostPanel` uses. Minted on the press and held CONSTANT
+   * across every retry of that run, so the route recognises
+   * `(userId, batchRunId, ref)` as a replay and hands back the row it already
+   * created instead of planning — and charging — a second copy.
+   *
+   * Without it the route falls back to keying on `ref` alone. That is still
+   * safe in practice (a `ref` is minted at staging time and every retry path
+   * preserves it) but it is only unique WITHIN a batch, so two of one
+   * creator's batches could collide. This closes that.
+   *
+   * A ref, not state: it must not re-render anything, and `retry` must read
+   * what `start` minted rather than a value captured in a stale closure.
+   */
+  const batchRunIdRef = useRef<string>("");
 
   // ── The day cap, read BEFORE the button rather than explained after it ──
   const [allowance, setAllowance] = useState<DayAllowance | null>(
@@ -464,8 +481,13 @@ export function BatchPlanPanel({
       setScreen("results");
       setProgress({});
 
+      // Every attempt of one run carries the SAME id. `start` mints it; this is
+      // the belt-and-braces for a call that somehow arrives without one.
+      if (!batchRunIdRef.current) batchRunIdRef.current = newBatchRunId();
+
       const { outcomes: result } = await runBatchPlan({
         items: runItems,
+        batchRunId: batchRunIdRef.current,
         campaignId: campaignId || undefined,
         referenceVideoId: referenceUrl.trim() || undefined,
         deps: {
@@ -514,6 +536,11 @@ export function BatchPlanPanel({
       toast.error(editBlocked.detail);
       return;
     }
+    // ⛳ A FRESH RUN. New logical operation id — a creator deliberately planning
+    // the same staged files again is asking for new rows and must get them;
+    // only a RETRY of this run reuses the id.
+    batchRunIdRef.current = newBatchRunId();
+
     void execute(
       items.map((item, i) => ({
         ref: item.ref,
