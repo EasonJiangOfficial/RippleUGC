@@ -875,22 +875,30 @@ function ScrollTimeline() {
 
           const tag = tagRefs.current[i];
 
+          // Token-driven, not literal hex: these three states used to be
+          // hardcoded light-mode-only greys/greens (#ecfdf5, #e5e7eb, ...) set
+          // via direct style writes, so they never adapted to Night — a
+          // dark-mode regression regardless of which V2.1 direction ships
+          // (verified: Night rendered these as bright unthemed boxes punched
+          // into the near-black ground). CSS custom properties resolve live
+          // against whichever theme is active, so plain var() references here
+          // fix it for both themes at once.
           if (active && step.automated) {
-            node.style.backgroundColor = "#ecfdf5";
-            node.style.borderColor = "#a7f3d0";
-            node.style.color = "#059669";
+            node.style.backgroundColor = "color-mix(in srgb, var(--color-success) 12%, var(--surface))";
+            node.style.borderColor = "var(--color-success)";
+            node.style.color = "var(--color-success)";
             label.style.opacity = "1";
             if (tag) { tag.style.transform = "scale(1)"; tag.style.opacity = "1"; }
           } else if (active && !step.automated) {
-            node.style.backgroundColor = "#ffffff";
-            node.style.borderColor = "#e5e7eb";
-            node.style.color = "#9ca3af";
+            node.style.backgroundColor = "var(--surface)";
+            node.style.borderColor = "var(--border-strong)";
+            node.style.color = "var(--glass-text-muted)";
             label.style.opacity = "1";
             if (tag) { tag.style.transform = "scale(1)"; tag.style.opacity = "1"; }
           } else {
-            node.style.backgroundColor = "#f9fafb";
-            node.style.borderColor = "#e5e7eb";
-            node.style.color = "#d1d5db";
+            node.style.backgroundColor = "var(--surface-secondary)";
+            node.style.borderColor = "var(--hairline)";
+            node.style.color = "var(--glass-text-dim)";
             label.style.opacity = "0.4";
             if (tag) { tag.style.transform = "scale(0)"; tag.style.opacity = "0"; }
           }
@@ -1184,13 +1192,18 @@ function ScrollRevealChart() {
 
   return (
     <svg ref={svgRef} className="absolute inset-0 w-full h-full" viewBox="0 0 400 160" preserveAspectRatio="none" fill="none">
-      <path ref={blueLineRef} d="M40,120 C80,115 120,110 160,105 S240,90 280,70 S340,60 380,55" stroke="#3b82f6" strokeWidth="2" fill="none" strokeLinecap="round" />
+      {/* Token-driven, not literal hex: these were #3b82f6/#f59e0b (off-palette
+          blue/amber matching nothing in --chart-*) and never adapted to Night.
+          Now keyed to the same tokens the legend below already uses — Base Pay
+          = --accent-fill (Klein), View Bonus = --color-warning — so the lines
+          and the legend swatches finally agree, in both themes. */}
+      <path ref={blueLineRef} d="M40,120 C80,115 120,110 160,105 S240,90 280,70 S340,60 380,55" stroke="var(--accent-fill)" strokeWidth="2" fill="none" strokeLinecap="round" />
       <path ref={blueFillRef} d="M40,120 C80,115 120,110 160,105 S240,90 280,70 S340,60 380,55 V160 H40 Z" fill="url(#blueGrad)" style={{ opacity: ready ? 0 : 0.15 }} />
-      <path ref={amberLineRef} d="M40,130 C80,125 120,115 160,95 S240,60 280,40 S340,30 380,35" stroke="#f59e0b" strokeWidth="2" fill="none" strokeLinecap="round" />
+      <path ref={amberLineRef} d="M40,130 C80,125 120,115 160,95 S240,60 280,40 S340,30 380,35" stroke="var(--color-warning)" strokeWidth="2" fill="none" strokeLinecap="round" />
       <path ref={amberFillRef} d="M40,130 C80,125 120,115 160,95 S240,60 280,40 S340,30 380,35 V160 H40 Z" fill="url(#amberGrad)" style={{ opacity: ready ? 0 : 0.15 }} />
       <defs>
-        <linearGradient id="blueGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#3b82f6" /><stop offset="100%" stopColor="#3b82f6" stopOpacity="0" /></linearGradient>
-        <linearGradient id="amberGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#f59e0b" /><stop offset="100%" stopColor="#f59e0b" stopOpacity="0" /></linearGradient>
+        <linearGradient id="blueGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--accent-fill)" /><stop offset="100%" stopColor="var(--accent-fill)" stopOpacity="0" /></linearGradient>
+        <linearGradient id="amberGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--color-warning)" /><stop offset="100%" stopColor="var(--color-warning)" stopOpacity="0" /></linearGradient>
       </defs>
     </svg>
   );
@@ -2576,11 +2589,11 @@ export default function LandingPage() {
             <h3 className="text-heading-2 text-themed">Your first 5 videos, free</h3>
           </div>
           <p className="mt-3 text-sm md:text-base text-themed-muted">
-            Not a countdown. Five videos posted and warmed up across your platforms, done for you by our partner Benson — you don&apos;t connect anything yourself.
+            Not a countdown. Five videos posted and warmed up across your platforms, done for you by our partner Benson: you don&apos;t connect anything yourself.
           </p>
           <ol className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {[
-              "Sign up — no card.",
+              "Sign up, no card.",
               "Book a call with Benson, our partner.",
               "He connects all your accounts on the call.",
               "He posts 5 videos and auto-warms them up.",
@@ -2663,7 +2676,7 @@ export default function LandingPage() {
                 )}
               </p>
               <p className="mt-1 font-mono text-micro uppercase text-themed-dim">
-                what {vidsForPrice(yearly ? PRICING[card.key].yearlyMonthly : PRICING[card.key].monthly)} videos pay you &mdash; not a video limit
+                what {vidsForPrice(yearly ? PRICING[card.key].yearlyMonthly : PRICING[card.key].monthly)} videos pay you, not a video limit
               </p>
               <PlanEarningsBadge plan={card.key} className="mt-3" />
 

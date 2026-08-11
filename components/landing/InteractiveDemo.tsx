@@ -460,9 +460,9 @@ function DemoPostPlanner() {
 
 function DemoEditing() {
   const requests = [
-    { desc: "Summer Skincare — GRWM cut", status: "DELIVERED", color: "text-[var(--color-success)]" },
-    { desc: "Morning Routine — hook variants", status: "IN PROGRESS", color: "text-[var(--color-primary)]" },
-    { desc: "Date Night — caption pass", status: "AWAITING CREDITS", color: "text-[var(--color-warning)]" },
+    { desc: "Summer Skincare: GRWM cut", status: "DELIVERED", color: "text-[var(--color-success)]" },
+    { desc: "Morning Routine: hook variants", status: "IN PROGRESS", color: "text-[var(--color-primary)]" },
+    { desc: "Date Night: caption pass", status: "AWAITING CREDITS", color: "text-[var(--color-warning)]" },
   ];
 
   return (
