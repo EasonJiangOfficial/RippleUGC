@@ -667,3 +667,307 @@ describe("CommunityCreatorsPage · the invite card is hidden in a view-as sessio
     readOnly.value = false;
   });
 });
+
+/**
+ * Load failure, SILENT post-removal reconcile, and the empty-state CTA — the
+ * three behaviours /brand/creators already had and this page did not. The
+ * community roster used to toast on failure and then render its "No creators
+ * yet" empty state, which reads as "you have no creators" when the truth is
+ * "we could not load them"; and its post-removal refetch went through the
+ * NORMAL path, so a failed reconcile threw the whole page back to the
+ * full-screen loader even though the DELETE had succeeded.
+ */
+describe("CommunityCreatorsPage · load failure, silent reconcile, empty-state CTA", () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    readOnly.value = false;
+    stableToast.error.mockClear();
+    stableToast.success.mockClear();
+  });
+
+  /** fetch mock: the roster GET behaviour is injectable per call. */
+  function mockRoster(
+    impl: () => Promise<{ ok: boolean; json: () => Promise<unknown> }>,
+  ) {
+    const fn = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).includes("/api/community/creators")) return impl();
+      return { ok: true, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fn);
+    return fn;
+  }
+
+  function rosterCalls(fn: ReturnType<typeof vi.fn>): number {
+    return fn.mock.calls.filter((c) =>
+      String(c[0]).includes("/api/community/creators"),
+    ).length;
+  }
+
+  it("a failed load shows the Retry card — ONE toast, ONE fetch, no loop", async () => {
+    const fn = mockRoster(async () => ({
+      ok: false,
+      json: async () => ({ error: "Forbidden" }),
+    }));
+    render(<CommunityCreatorsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument();
+    });
+    // The failure must NOT masquerade as an empty roster.
+    expect(screen.queryByText("No creators yet")).toBeNull();
+
+    // Let any (buggy) re-armed effect run.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(rosterCalls(fn)).toBe(1);
+    expect(stableToast.error).toHaveBeenCalledTimes(1);
+  });
+
+  it("Retry refetches and recovers into the empty state", async () => {
+    let fail = true;
+    const fn = mockRoster(async () =>
+      fail
+        ? { ok: false, json: async () => ({ error: "Forbidden" }) }
+        : { ok: true, json: async () => ({ creators: [] }) },
+    );
+    render(<CommunityCreatorsPage />);
+
+    const retry = await screen.findByRole("button", { name: /retry/i });
+    fail = false;
+    fireEvent.click(retry);
+
+    expect(await screen.findByText("No creators yet")).toBeInTheDocument();
+    expect(rosterCalls(fn)).toBe(2);
+    expect(stableToast.error).toHaveBeenCalledTimes(1);
+  });
+
+  it("a failed refetch AFTER a successful removal never shows the error card", async () => {
+    let gets = 0;
+    const fn = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("/api/community/creators/c1") && init?.method === "DELETE") {
+        return { ok: true, json: async () => ({}) };
+      }
+      if (u.includes("/api/community/creators")) {
+        gets += 1;
+        // Initial load succeeds with one member; the reconcile fails.
+        if (gets === 1) {
+          return { ok: true, json: async () => ({ creators: [creatorRow()] }) };
+        }
+        return { ok: false, json: async () => ({}) };
+      }
+      return { ok: true, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fn);
+
+    render(<CommunityCreatorsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /remove alice/i }));
+    fireEvent.click(await screen.findByText("confirm-remove"));
+
+    await waitFor(() => expect(gets).toBeGreaterThan(1));
+    expect(screen.queryByText("Failed to load creators")).toBeNull();
+    expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
+    expect(await screen.findByText("No creators yet")).toBeInTheDocument();
+  });
+
+  it("the empty state offers a Copy Invite Code CTA wired to the shared invite card's code", async () => {
+    const writeText = vi.fn();
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    mockRoster(async () => ({ ok: true, json: async () => ({ creators: [] }) }));
+    render(<CommunityCreatorsPage />);
+
+    expect(await screen.findByText("No creators yet")).toBeInTheDocument();
+    // The old copy told the leader creators "appear here automatically, no
+    // approval needed" — directly under an invite card telling them to share
+    // a code. One instruction now, and a button that performs it.
+    expect(screen.queryByText(/appear here automatically/i)).toBeNull();
+    const cta = screen.getByRole("button", { name: /copy invite code/i });
+    expect(cta).not.toBeDisabled();
+
+    fireEvent.click(cta);
+    expect(writeText).toHaveBeenCalledWith("CODE1234");
+  });
+});
+
+/**
+ * The two sort dimensions this grid gained from the shared contract
+ * (lib/org/creator-sort.ts): accounts and avg views / video. Option-set parity
+ * with the brand table is pinned in
+ * __tests__/components/CreatorsRosterParity.component.test.tsx; what is pinned
+ * HERE is that selecting them actually re-orders the grid.
+ */
+describe("CommunityCreatorsPage · the shared sort dimensions re-order the grid", () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    readOnly.value = false;
+  });
+
+  /** Card names in DOM order (each card is a role="link" wrapper). */
+  function order(): string[] {
+    return screen
+      .getAllByRole("link")
+      .map((card) => card.getAttribute("aria-label") ?? "")
+      .filter((label) => label.startsWith("View "));
+  }
+
+  const rows = [
+    // Alice: 1 account, 10 videos, 100 views  → avg 10
+    creatorRow({
+      creatorId: "c1",
+      name: "Alice",
+      connectedAccountCount: 1,
+      videoCount: 10,
+      totalViews: 100,
+    }),
+    // Bob: 4 accounts, 2 videos, 80 views     → avg 40
+    creatorRow({
+      creatorId: "c2",
+      name: "Bob",
+      connectedAccountCount: 4,
+      videoCount: 2,
+      totalViews: 80,
+    }),
+  ];
+
+  it("sorts by connected accounts", async () => {
+    mockFetch(rows);
+    render(<CommunityCreatorsPage />);
+    const select = (await screen.findByLabelText("Sort by")) as HTMLSelectElement;
+
+    fireEvent.change(select, { target: { value: "accounts:desc" } });
+    expect(order()).toEqual(["View Bob analytics", "View Alice analytics"]);
+    fireEvent.change(select, { target: { value: "accounts:asc" } });
+    expect(order()).toEqual(["View Alice analytics", "View Bob analytics"]);
+  });
+
+  it("sorts by average views per video (not by raw views)", async () => {
+    mockFetch(rows);
+    render(<CommunityCreatorsPage />);
+    const select = (await screen.findByLabelText("Sort by")) as HTMLSelectElement;
+
+    // Alice has MORE total views but a LOWER average — the two orders differ,
+    // which is the whole point of offering both dimensions.
+    fireEvent.change(select, { target: { value: "views:desc" } });
+    expect(order()).toEqual(["View Alice analytics", "View Bob analytics"]);
+    fireEvent.change(select, { target: { value: "avgViews:desc" } });
+    expect(order()).toEqual(["View Bob analytics", "View Alice analytics"]);
+  });
+});
+
+
+/**
+ * The route no longer blanks itself to a full-screen loader.
+ *
+ * This page opened with `if (loading) return <full-screen loader/>`, so EVERY
+ * non-silent load — the first one, a Retry, the refetch after an email invite
+ * — replaced the entire route (header, invite card, summary bar and roster)
+ * with a centred spinner and then rebuilt it. /brand/creators never did that:
+ * it renders its chrome immediately and keeps the roster mounted whenever
+ * creators exist. Both sides now behave the same way.
+ */
+describe("CommunityCreatorsPage · the page chrome survives a load", () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    readOnly.value = false;
+    stableToast.error.mockClear();
+  });
+
+  it("renders the header, invite card and summary bar while the roster is still in flight", () => {
+    // A roster GET that never settles → the page stays in its loading state.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise(() => {})),
+    );
+    render(<CommunityCreatorsPage />);
+
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(
+      /creators/i,
+    );
+    expect(screen.getByTestId("invite-card")).toBeInTheDocument();
+    expect(screen.getByText("Total Views")).toBeInTheDocument();
+
+    // …and nothing asserts a conclusion we have not reached yet.
+    expect(screen.queryByText("No creators yet")).toBeNull();
+    expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
+  });
+
+  it("a refetch keeps the existing roster on screen instead of blanking the page", async () => {
+    // A gate the second roster GET awaits, so the assertions below run while
+    // that refetch is genuinely in flight. The no-op default (a real
+    // one-parameter function) keeps `release` callable without a
+    // definite-assignment assertion — the Promise executor runs synchronously
+    // and overwrites it immediately.
+    let release: (value: unknown) => void = (_value: unknown) => undefined;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    let gets = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL | Request) => {
+        if (!String(url).includes("/api/community/creators")) {
+          return { ok: true, json: async () => ({}) };
+        }
+        gets += 1;
+        if (gets === 1) {
+          return { ok: true, json: async () => ({ creators: [creatorRow()] }) };
+        }
+        // Second (and later) roster GETs hang until the test releases them.
+        await gate;
+        return { ok: true, json: async () => ({ creators: [creatorRow()] }) };
+      }),
+    );
+
+    render(<CommunityCreatorsPage />);
+    expect(await screen.findByText("Alice")).toBeInTheDocument();
+
+    // Drive the non-silent refetch the real invite card triggers on send.
+    fireEvent.click(screen.getByTestId("invite-refetch"));
+    await waitFor(() => expect(gets).toBe(2));
+
+    // Mid-refetch: the roster, the invite card and the summary bar are all
+    // still mounted (this is what the full-screen loader used to destroy).
+    expect(screen.getByText("Alice")).toBeInTheDocument();
+    expect(screen.getByTestId("invite-card")).toBeInTheDocument();
+    expect(screen.getByText("Total Views")).toBeInTheDocument();
+
+    release(null);
+    await waitFor(() => expect(screen.getByText("Alice")).toBeInTheDocument());
+  });
+});
+
+
+/**
+ * The invite surface stays gated on the read-only (view-as) session.
+ *
+ * A leader "viewing as" a member is ACTING as that member, so the
+ * leader-guarded /api/community/invites endpoints are not theirs to call.
+ * The community roster already gated the card; the brand roster did not, and
+ * the unification onto the shared card kept the gate on BOTH sides rather
+ * than loosening it. The brand half is pinned in
+ * app/brand/creators/__tests__/page.test.tsx.
+ */
+describe("CommunityCreatorsPage · the invite card is hidden in a view-as session", () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    readOnly.value = false;
+  });
+
+  it("renders the invite card in a normal session", async () => {
+    mockFetch([creatorRow()]);
+    render(<CommunityCreatorsPage />);
+    expect(await screen.findByTestId("invite-card")).toBeInTheDocument();
+  });
+
+  it("hides it while impersonating (read-only)", async () => {
+    readOnly.value = true;
+    mockFetch([creatorRow()]);
+    render(<CommunityCreatorsPage />);
+    // The roster itself still renders — only the invite surface is gone.
+    expect(await screen.findByText("Alice")).toBeInTheDocument();
+    expect(screen.queryByTestId("invite-card")).toBeNull();
+    readOnly.value = false;
+  });
+});
