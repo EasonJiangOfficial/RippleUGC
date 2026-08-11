@@ -225,10 +225,22 @@ describe("the charge itself", () => {
     expect([...fp.accounts.values()][0].balanceCredits).toBe(MAX_CREDITS - PREMIUM);
   });
 
-  it("charges a HELD (PENDING_APPROVAL) post too — Q3 debits at SCHEDULE, not at publish", async () => {
+  it("⛳ does NOT charge a HELD (PENDING_APPROVAL) post — it has no rail yet", async () => {
+    // ⬅️ REVERSED 2026-08 (Codex HIGH). Q3 debits at SCHEDULE rather than at
+    // publish, and this row IS scheduled — but the thing 2 credits BUY is
+    // delivery through the partner instead of the API, and which of those a held
+    // post gets is not decided until the brand approves it, days later, from a
+    // plan and a Sheet configuration that can both have moved. Charging here
+    // billed a rail that had not been chosen: `resolvePublishDestination`
+    // returns PUBLISH_QUEUE for every `willPublish: false` intent, so this post
+    // has no destination to pay for.
+    //
+    // The credit is not forgiven, it is deferred to the moment the rail is
+    // persisted — `recordScheduledPostPublishable`, from every path that
+    // releases a hold. See ./held-post-rail-agreement.test.ts for the money.
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
     await createScheduledPostRow(intent({ willPublish: false }), insert("post_held"));
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS - PREMIUM);
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS);
   });
 });
 

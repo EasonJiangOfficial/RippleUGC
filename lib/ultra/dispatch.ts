@@ -441,10 +441,35 @@ async function runUltraDispatch(
   // resolver there changes behaviour for exactly the rows spec Q4 names and for
   // no others. This path is different: it is reachable ONLY through
   // `isVaManagedFulfilmentActive` (lib/va/managed-creator.ts), which REQUIRES
-  // `effectivePlan ∈ PRO-tier`. So every post that reaches this line is already
-  // PRO/MAX by construction, and adding the resolver would divert 100% of
-  // managed dispatch to the Sheet — not a bug fix, a redesign of the managed
-  // product, made silently inside a hardening change.
+  // `effectivePlan ∈ PRO-tier`, so every post that reaches this line is already
+  // PRO/MAX by construction. Diverting managed dispatch to the Sheet would be a
+  // redesign of the managed product, not a bug fix.
+  //
+  // ⚠️ THE OLD WORDING SAID "100% OF MANAGED DISPATCH", AND THAT WAS OBSOLETE
+  // (Codex gpt-5.6, 2026-08). Since the 2026-08-08 ladder the rail also requires
+  // a per-post OPT-IN, so consulting the resolver would divert only the managed
+  // posts whose creator ticked the premium box — a minority, not everything.
+  // The exemption survives on the argument BELOW (the post already has a human),
+  // not on that number.
+  //
+  // ═══ AND IT IS FREE, WHICH IS WHAT MAKES IT SAFE RATHER THAN MERELY LOUD ═══
+  // The finding under the obsolete number was real money: a managed post could
+  // be charged 2 credits for the premium rail at creation and then auto-publish
+  // over the free API rail here. It cannot any more, and not by a rule anyone has
+  // to remember — by construction:
+  //
+  //   · a managed post is created HELD (PENDING_APPROVAL), and since 2026-08 a
+  //     held row is not chargeable at all (`isChargeableScheduleIntent` now
+  //     requires `willPublish` — lib/scheduling/hooks.ts);
+  //   · the charge falls where the rail is CHOSEN, and the only path that
+  //     charges an approval is `handleApprovalDecision`'s legacy branch, which
+  //     managed posts do not take — they come here instead.
+  //
+  // So this path never delivers a rail anybody paid for. ⛔ IF A CHARGE IS EVER
+  // ADDED TO THE MANAGED APPROVAL PATH, THIS EXEMPTION DIES WITH IT — the post
+  // would then be billed for the partner and published over the API.
+  // `lib/scheduling/__tests__/publish-enqueue-call-sites.test.ts` re-derives that
+  // condition from source and fails if it stops holding.
   //
   // ═══ AND THE POST IS NOT UNATTENDED ═══════════════════════════════════════
   // Q4 wants a human between a PRO/MAX post and the platforms. A managed post

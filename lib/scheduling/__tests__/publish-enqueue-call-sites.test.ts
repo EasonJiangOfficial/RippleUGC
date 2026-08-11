@@ -111,20 +111,46 @@ const EXEMPT: Record<string, { why: string; verify: () => boolean }> = {
   "lib/ultra/dispatch.ts": {
     why:
       "DELIBERATE, owner-facing. Reachable only via isVaManagedFulfilmentActive, " +
-      "which REQUIRES effectivePlan ∈ PRO-tier — so every post here is already " +
-      "PRO/MAX and routing it would divert 100% of managed dispatch to the " +
-      "Sheet: a redesign of the managed product, not a bug fix. The post is also " +
-      "not unattended (a named VA, a grid slot, and PRE/POST VaWarmupTask rows " +
-      "keyed on THIS publish time). Behaviour is unchanged and the divergence is " +
-      "made LOUD the moment the Sheet is actually configured.",
+      "which REQUIRES effectivePlan ∈ PRO-tier, and the post is not unattended " +
+      "(a named VA, a grid slot, and PRE/POST VaWarmupTask rows keyed on THIS " +
+      "publish time), so diverting it would be a redesign of the managed product " +
+      "rather than a bug fix. ⛳ WHAT MAKES IT SAFE AND NOT MERELY LOUD: nothing " +
+      "on this path is CHARGED for the premium rail, so no creator can pay for a " +
+      "rail this auto-publish then fails to deliver. A managed post is created " +
+      "HELD (not chargeable since `isChargeableScheduleIntent` requires " +
+      "willPublish), and the only approval path that charges is " +
+      "handleApprovalDecision's legacy branch, which managed posts never take. " +
+      "The divergence is also made LOUD the moment the Sheet is configured.",
     verify: () => {
       const src = stripComments(
         fs.readFileSync(path.join(ROOT, "lib/ultra/dispatch.ts"), "utf8"),
       );
-      // The exemption is only acceptable while it is OBSERVABLE: the file must
-      // still check whether the Sheet is configured and say something when it
-      // is. A silent exemption is the defect this whole file is about.
-      return /\bisHandoffSheetConfigured\s*\(/.test(src) && /console\.warn/.test(src);
+      // (1) OBSERVABLE. A silent exemption is the defect this whole file exists
+      //     for: the file must still ask whether the Sheet is configured and say
+      //     something when it is.
+      const observable =
+        /\bisHandoffSheetConfigured\s*\(/.test(src) && /console\.warn/.test(src);
+
+      // (2) ⛳ FREE — the invariant the `why` actually rests on, re-derived from
+      //     source rather than asserted in prose. Two halves, because either one
+      //     alone would let the money back in:
+      //
+      //     (a) THIS path must not charge. A `recordScheduledPost*` call or a
+      //         raw `debitCredits` here would mean the creator paid for the
+      //         partner rail and then got auto-published over the API.
+      const dispatchNeverCharges =
+        !/\brecordScheduledPost\w*\s*\(/.test(src) && !/\bdebitCredits\w*\s*\(/.test(src);
+      //     (b) the row that got here must not have been charged EARLIER. A
+      //         managed post is held at creation, and the creation charge is
+      //         gated on `willPublish` — so if that conjunct is ever dropped,
+      //         every managed post starts paying for a rail it never receives.
+      const heldRowsAreFree = /intent\.willPublish/.test(
+        stripComments(fs.readFileSync(path.join(ROOT, "lib/scheduling/hooks.ts"), "utf8"))
+          .split("export function isChargeableScheduleIntent")[1]
+          ?.slice(0, 300) ?? "",
+      );
+
+      return observable && dispatchNeverCharges && heldRowsAreFree;
     },
   },
   "lib/queue.ts": {

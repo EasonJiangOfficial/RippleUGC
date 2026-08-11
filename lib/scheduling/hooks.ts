@@ -262,19 +262,53 @@ export const PROMOTION_SEAM =
   "PATCH /api/posts/[id] and enqueueScheduledPublish both charge via recordScheduledPostPublishable";
 
 /**
- * Does this row cost a credit?
+ * Does CREATING this row cost a credit?
  *
- * Origin AND `hasVideo`. Two independent conditions rather than one, because
- * they fail differently: the origin set answers "was this a user's deliberate
- * scheduling act", `hasVideo` answers "is there anything here to publish". A
- * planner shell created through `CREATOR_API` (there is no such path today, but
- * a future one is cheap to add) must still be free.
+ * THREE independent conditions, because they fail differently: the origin set
+ * answers "was this a user's deliberate scheduling act", `hasVideo` answers "is
+ * there anything here to publish", and `willPublish` answers "is a rail being
+ * chosen for it right now". A planner shell created through `CREATOR_API` (there
+ * is no such path today, but a future one is cheap to add) must still be free.
+ *
+ * ═══ WHY `willPublish` (Codex gpt-5.6, 2026-08, HIGH) ══════════════════════
+ * The premium price buys ONE thing: delivery through the partner instead of the
+ * API. Which of those a post gets is decided by `resolvePublishDestination` —
+ * and its FIRST line is `if (!intent.willPublish …) return "PUBLISH_QUEUE"`
+ * (destination.ts:237). A held post has no destination yet. This predicate had
+ * no such conjunct, so it billed for one.
+ *
+ * That asymmetry was not academic. A `PENDING_APPROVAL` post can sit for days,
+ * and the brand's approve re-resolves the rail from whatever is true THEN:
+ *
+ *   · PRO/MAX charged at creation, plan lapses before approval → the approval
+ *     picks the free API rail. Charged, delivered free, and NO refund exists for
+ *     it (`refundUnplaceableScheduledPost` fires on an unplaceable post, not on
+ *     a downgraded one).
+ *   · LITE/FREE not charged, upgrades before approval → the approval routes to
+ *     the partner's Sheet. Delivered on the $1.20 rail, unbilled.
+ *   · the handoff Sheet merely provisioned or un-provisioned in between → the
+ *     same split, from neither party doing anything.
+ *   · the brand REJECTS → charged for a post that never goes anywhere at all.
+ *
+ * The row persists only the `premiumRail` INTENT, so no later reader can
+ * reconstruct which rail was PAID for. The fix is not a new column: the resolved
+ * rail is ALREADY persisted — as `publishHandoff = SHEET_PENDING` or a minted
+ * `publishJobId` — so the charge simply moves to the moment that marker is
+ * written. Every path that releases a hold goes through
+ * `recordScheduledPostPublishable` (see `PROMOTION_SEAM`), which resolves the
+ * rail from the SAME plan snapshot it charges against, and which replay-acks a
+ * post that already paid at creation. Nothing is charged later than the moment
+ * it is decided, and nothing is charged before it.
  *
  * Exported so tests and future call sites can ask the question without
  * attempting a charge.
  */
 export function isChargeableScheduleIntent(intent: ScheduleIntent): boolean {
-  return CHARGEABLE_SCHEDULE_ORIGINS.has(intent.origin) && intent.hasVideo;
+  return (
+    CHARGEABLE_SCHEDULE_ORIGINS.has(intent.origin) &&
+    intent.hasVideo &&
+    intent.willPublish
+  );
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

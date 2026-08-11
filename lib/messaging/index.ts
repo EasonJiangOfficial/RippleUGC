@@ -39,6 +39,11 @@ import {
   resolvePublishDestination,
   SHEET_HANDOFF_CLAIM_DATA,
 } from "@/lib/scheduling/destination";
+import {
+  isScheduleCreditsRefusedError,
+  recordScheduledPostPublishable,
+} from "@/lib/scheduling/hooks";
+import { loadEffectivePlan } from "@/lib/credits/effective-plan";
 import { writeScheduledPostToHandoffSheet } from "@/lib/sheets/handoff-writer";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { sendApprovalDecisionEmail } from "@/lib/email/approval-decision";
@@ -600,18 +605,88 @@ export async function handleApprovalDecision(
     //
     // `hasTargets` is not asked for — see PublishDestinationIntent. `hasVideo`
     // comes from the row we already read.
+    //
+    // ⛳ ONE PLAN READ FOR BOTH ANSWERS (Codex gpt-5.6, 2026-08, HIGH). The
+    // destination and the charge are the same decision seen from two sides, so
+    // they are computed from ONE snapshot rather than each reloading the plan.
+    // Threading it is what makes "went to the partner" and "paid for the
+    // partner" impossible to disagree, even across a mid-approval plan change.
+    //
+    // ⚠️ AND IT IS ONLY READ WHEN IT CAN CHANGE AN ANSWER. `resolvePublishRouting`
+    // returns AUTO_PUBLISH on its FIRST line for any post that did not opt in,
+    // and `resolvePublishDestination` returns PUBLISH_QUEUE for any row with no
+    // video — so for every other post both the rail and its price are the
+    // default no matter what the plan says. Reading it anyway would put a user
+    // query (and, below, the whole credit path) on every approval in the product
+    // to re-derive a constant.
+    const railMatters = Boolean(post.videoId) && post.premiumRail === true;
+    const approvalPlan = railMatters ? await loadEffectivePlan(post.userId) : null;
+    const railIntent = {
+      origin: "BRAND_APPROVAL",
+      userId: post.userId,
+      hasVideo: Boolean(post.videoId),
+      willPublish: true,
+      // ⛳ THE RAIL, FROM THE ROW. Since 2026-08-08 the partner rail is a
+      // per-post CHOICE and this path holds no `ScheduleIntent`. Omitting it
+      // would approve an opted-in post onto the free API rail after the
+      // creator paid 2 credits for the partner one.
+      premiumRail: post.premiumRail,
+      ...(approvalPlan ? { plan: approvalPlan } : {}),
+    } as const;
+
     const handOffToSheet =
-      (await resolvePublishDestination({
-        origin: "BRAND_APPROVAL",
-        userId: post.userId,
-        hasVideo: Boolean(post.videoId),
-        willPublish: true,
-        // ⛳ THE RAIL, FROM THE ROW. Since 2026-08-08 the partner rail is a
-        // per-post CHOICE and this path holds no `ScheduleIntent`. Omitting it
-        // would approve an opted-in post onto the free API rail after the
-        // creator paid 2 credits for the partner one.
-        premiumRail: post.premiumRail,
-      })) === "EXTERNAL_SHEET";
+      (await resolvePublishDestination(railIntent)) === "EXTERNAL_SHEET";
+
+    // ⛳ AND THIS IS WHERE IT IS PAID FOR.
+    //
+    // A held post is NOT charged at creation any more — it had no rail then, and
+    // `resolvePublishDestination` says exactly that by returning PUBLISH_QUEUE
+    // for every `willPublish: false` intent. THIS call is the moment the rail is
+    // chosen and persisted, so it is the moment the premium price falls due.
+    //
+    // BEFORE the claim, deliberately: a refusal throws and the post is left
+    // exactly as unpublishable as it already was — still PENDING_APPROVAL, no
+    // job, no Sheet row, re-approvable once the creator tops up.
+    //
+    // It cannot double-charge: `scheduledPostChargeKey` is a function of the post
+    // id, so a post that DID pay at creation (an unheld one later sent back for
+    // approval) replay-acks here instead of paying twice.
+    //
+    // `origin` is the SEAM's name, not the row's birth origin, which this handler
+    // does not know — the publish seam ignores origin entirely (its docblock,
+    // point 1) and it reaches only the ledger memo. `campaignId`/`hasTargets` are
+    // likewise supplied only to satisfy `ScheduleIntent`.
+    //
+    // ⛳ THE `railMatters` GUARD IS NOT AN OPTIMISATION. The seam's own rail gate
+    // (`isPremiumRailIntent` → `resolvePublishRouting`) is GUARANTEED to answer
+    // "free" for a post that did not opt in — that is the function's first line —
+    // so skipping it changes no outcome, it only keeps the credit path off every
+    // approval in the product. ⛔ IF THE API RAIL EVER COSTS CREDITS THIS GUARD
+    // BECOMES A FREE RAIL: delete it and let the seam decide.
+    try {
+      if (railMatters) {
+        await recordScheduledPostPublishable(
+          {
+            ...railIntent,
+            origin: "CREATOR_API",
+            campaignId: post.campaignId,
+            hasTargets: true,
+          },
+          postId,
+        );
+      }
+    } catch (err) {
+      if (isScheduleCreditsRefusedError(err)) {
+        // The creator's balance, not the brand's problem — but the brand is who
+        // is looking at the button, so they get the sentence that says why the
+        // approval did not take and that it can be retried.
+        console.warn(
+          `[messaging] approval of ${postId} refused for credits (${err.reason}); post stays PENDING_APPROVAL`,
+        );
+        return { success: false, error: err.message };
+      }
+      throw err;
+    }
 
     // Atomic claim: only the winner transitions PENDING_APPROVAL → SCHEDULED.
     // rejectionReason is cleared so feedback from a PREVIOUS reject → re-queue

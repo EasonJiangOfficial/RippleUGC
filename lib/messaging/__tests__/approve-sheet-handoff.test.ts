@@ -29,6 +29,7 @@ const publishEvent = vi.hoisted(() => vi.fn((..._a: any[]) => {}));
 const sheetWrite = vi.hoisted(() =>
   vi.fn(async (_id: string) => ({ ok: true, updatedRange: "Scheduled!A7:J7" })),
 );
+const chargeMock = vi.hoisted(() => vi.fn(async (..._a: any[]) => {}));
 
 vi.mock("@/lib/prisma", () => {
   const matchWhere = (row: any, where: any) =>
@@ -95,6 +96,15 @@ vi.mock("@/lib/email/outbox", () => ({
 vi.mock("@/lib/sheets/handoff-writer", () => ({
   writeScheduledPostToHandoffSheet: (id: string) => sheetWrite(id),
 }));
+// ⛳ THE CHARGE SEAM, and ONLY it. `lib/scheduling/__tests__/credit-charge.test.ts`
+// already proves what this function does with an intent against the real credit
+// engine; what is unproven — and what the money bug was — is whether THIS path
+// hands it one at all. So the seam is spied, everything else in the module stays
+// real, and the assertions below are about the call and its intent.
+vi.mock("@/lib/scheduling/hooks", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/scheduling/hooks")>();
+  return { ...actual, recordScheduledPostPublishable: chargeMock };
+});
 
 import { handleApprovalDecision } from "@/lib/messaging";
 import { SHEET_HANDOFF_CLAIM_DATA } from "@/lib/scheduling/destination";
@@ -152,6 +162,8 @@ beforeEach(() => {
   queueAdd.mockClear();
   publishEvent.mockClear();
   sheetWrite.mockClear();
+  chargeMock.mockClear();
+  chargeMock.mockResolvedValue(undefined);
   sheetWrite.mockResolvedValue({ ok: true, updatedRange: "Scheduled!A7:J7" });
   for (const name of HANDOFF_SHEET_ENV_VARS) delete process.env[name];
   process.env.NEXTAUTH_URL = "https://app.rippleugc.test";
@@ -234,6 +246,79 @@ describe("brand approve — a PRO/MAX post goes to the staff Sheet, not the queu
     expect(row.publishHandoff).toBe("SHEET_PENDING");
     expect(row.publishJobId).toBeNull();
     expect(queueAdd).not.toHaveBeenCalled();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⛳ THE CHARGE FOLLOWS THE RAIL (Codex HIGH, 2026-08)
+//
+// A held post is not billed at creation any more — it has no rail yet, and
+// `resolvePublishDestination` says so by returning PUBLISH_QUEUE for every
+// `willPublish: false` intent. This is the path that gives it one, so this is
+// the path that has to bill it. If it does not, a PRO/MAX post reaches the
+// partner's Sheet for free.
+// ═══════════════════════════════════════════════════════════════════════════
+describe("brand approve — the post is charged for the rail this approval chooses", () => {
+  beforeEach(configureSheet);
+
+  it("⛳ a MAX post routed to the Sheet is charged, from the SAME plan the routing used", async () => {
+    store.users.set(CREATOR, PAID);
+    seedHeldPost("post-c1");
+
+    const res = await handleApprovalDecision("post-c1", null, "APPROVED", "brand-1", "Acme");
+
+    expect(res.success).toBe(true);
+    expect(chargeMock).toHaveBeenCalledTimes(1);
+    const [intent, postId] = chargeMock.mock.calls[0] as [any, string];
+    expect(postId).toBe("post-c1");
+    expect(intent).toMatchObject({
+      userId: CREATOR,
+      hasVideo: true,
+      willPublish: true,
+      // The row's persisted opt-in, and the plan resolved ONCE for this
+      // approval — the same value handed to `resolvePublishDestination`, so the
+      // charge and the destination cannot be computed from two different reads.
+      premiumRail: true,
+      plan: "MAX",
+    });
+  });
+
+  it("charges BEFORE the claim, so a refusal leaves the post held and re-approvable", async () => {
+    const { ScheduleCreditsRefusedError } = await import("@/lib/scheduling/hooks");
+    store.users.set(CREATOR, PAID);
+    seedHeldPost("post-c2");
+    chargeMock.mockRejectedValueOnce(
+      new ScheduleCreditsRefusedError({
+        reason: "INSUFFICIENT_CREDITS",
+        requiredCredits: 2,
+        balanceCredits: 0,
+        shortfallCredits: 2,
+        userId: CREATOR,
+        origin: "CREATOR_API",
+        message: "Not enough credits for the premium rail.",
+      }),
+    );
+
+    const res = await handleApprovalDecision("post-c2", null, "APPROVED", "brand-1", "Acme");
+
+    expect(res.success).toBe(false);
+    expect(res.error).toContain("credits");
+    // Nothing moved: no Sheet row, no job, still decidable.
+    const row = store.posts.get("post-c2");
+    expect(row.status).toBe("PENDING_APPROVAL");
+    expect(row.publishHandoff).toBeNull();
+    expect(row.publishJobId).toBeNull();
+    expect(sheetWrite).not.toHaveBeenCalled();
+    expect(queueAdd).not.toHaveBeenCalled();
+  });
+
+  it("a REJECT charges nothing — the post never gets a rail", async () => {
+    store.users.set(CREATOR, PAID);
+    seedHeldPost("post-c3");
+
+    await handleApprovalDecision("post-c3", null, "REJECTED", "brand-1", "Acme");
+
+    expect(chargeMock).not.toHaveBeenCalled();
   });
 });
 
