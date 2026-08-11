@@ -1,4 +1,8 @@
 import type { Config } from "tailwindcss";
+// ESM import, NOT `require`. This file is loaded through Node's
+// loadESMFromCJS path, where `require` is not defined — the dev server died
+// with "ReferenceError: require is not defined" at the plugins line.
+import tailwindcssAnimate from "tailwindcss-animate";
 
 const config: Config = {
   darkMode: "class",
@@ -258,7 +262,7 @@ const config: Config = {
   		}
   	}
   },
-  plugins: [require("tailwindcss-animate")],
+  plugins: [tailwindcssAnimate],
 };
 
 export default config;
