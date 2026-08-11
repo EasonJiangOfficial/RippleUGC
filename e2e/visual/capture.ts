@@ -1155,6 +1155,24 @@ const SURFACES: Surface[] = [
     },
   },
   {
+    // ⛳ WHAT A "+ Add" ROW LOOKS LIKE SINCE 2026-08-10 — approval is opt-out
+    // (owner: "this should be on by default not off it should be opt out not
+    // opt in"). POST /api/posts/draft now writes `creatorRequireApproval: true`
+    // at creation, so the row is flagged while still SCHEDULED — nothing HOLDS
+    // a row that has no targets yet. This is the frame that replaces
+    // `planner-draft-approval-off` as the everyday planner state; that one is
+    // kept because legacy rows created before this change still read null.
+    slug: "planner-draft-approval-fresh-default-on",
+    path: "/review/harness/planner-creator-approval?state=draft-fresh",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByTestId("creator-require-approval-toggle")
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
     // The persisted-ON draft, fed as a fixture: toggle ON and the schedule
     // field relabelled, purely from the column.
     slug: "planner-draft-approval-persisted-on",
@@ -1661,7 +1679,29 @@ const SURFACES: Surface[] = [
         .click();
       await page.waitForTimeout(400);
     },
-  },];
+  },
+  {
+    // The "UGC Deal" picker, closed. Only exists when no campaign is bound.
+    slug: "planner-slideout-ugc-deal-closed",
+    path: "/review/harness/planner-ugc-deal-picker",
+    settleMs: 900,
+  },
+  {
+    // …and OPEN, which is the frame that matters. The menu is portalled to
+    // document.body and has to paint ABOVE the slide-out panel; at shadcn's
+    // stock z-50 it opened behind it and the user saw nothing (2026-08-10).
+    // A screenshot is the only artefact that shows the difference — the DOM
+    // is identical either way. `e2e/visual/ugc-deal-dropdown-audit.mjs`
+    // asserts it; this captures it.
+    slug: "planner-slideout-ugc-deal-open",
+    path: "/review/harness/planner-ugc-deal-picker",
+    settleMs: 900,
+    action: async (page) => {
+      await page.getByRole("combobox").first().click();
+      await page.waitForTimeout(400);
+    },
+  },
+];
 
 /**
  * Optional slug filter: `npx tsx e2e/visual/capture.ts alert-groups` captures

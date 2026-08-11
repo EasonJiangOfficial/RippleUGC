@@ -271,6 +271,11 @@ export default function HarnessIndex() {
       label:
         "PlannerSlideout — defect-2 fix: Remove uploaded video actually detaches + clears the review link",
     },
+    {
+      href: "/review/harness/planner-ugc-deal-picker",
+      label:
+        "PlannerSlideout — UGC Deal dropdown: the portalled menu must paint ABOVE the slide-out panel (click it)",
+    },
     // The REAL Auto Poster page against stubbed transport. `?world=` picks the
     // situation and `?tab=` the panel — it was capture-only until now, which
     // made the three owner reversals of 2026-08-02 hard to eyeball by hand.

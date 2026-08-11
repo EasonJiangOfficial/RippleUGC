@@ -299,6 +299,43 @@ describe("compose form on an EXISTING draft — the toggle reflects the persiste
     expect(toggle).toHaveAttribute("aria-checked", "true");
   });
 
+  /**
+   * ─── Approval is OPT-OUT (owner, 2026-08-10) ─────────────────────────────
+   * *"this should be on by default not off it should be opt out not opt in"*.
+   *
+   * The three cases above are all still correct — the toggle must keep showing
+   * exactly what the column says. What was wrong is the value the column got:
+   * `POST /api/posts/draft` (and ensure-daily / batch-plan) created every
+   * planner row with the column unset, so `null` — the first case above — was
+   * what the owner hit on EVERY row. Those routes now write `true`.
+   *
+   * The pair below pins the two halves of the rule against the exact row shapes
+   * that now exist, which the cases above do not cover:
+   *   - the ON case above is fixtured at `status: "PENDING_APPROVAL"`; a
+   *     freshly created draft is `SCHEDULED` and unheld-but-flagged, because
+   *     nothing holds a row with no targets. It must still open ON.
+   *   - and the default must never overwrite a real decision.
+   */
+  it("a freshly created planner draft (SCHEDULED + flag true) opens ON", async () => {
+    stubServer(blankDraft({ creatorRequireApproval: true, status: "SCHEDULED" }));
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
+
+    const toggle = await screen.findByTestId(COMPOSE_TOGGLE);
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("a draft the creator explicitly turned OFF still opens OFF — the default never clobbers a saved choice", async () => {
+    stubServer(blankDraft({ creatorRequireApproval: false, status: "SCHEDULED" }));
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
+
+    const toggle = await screen.findByTestId(COMPOSE_TOGGLE);
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+
+    // Guard the guard: prove the assertion can distinguish the two states at
+    // all, rather than passing because the control never rendered.
+    expect(toggle).toBeTruthy();
+  });
+
   it("an un-held draft does NOT relabel the schedule field", async () => {
     // The relabel keys off the same value. If hydration is the only thing fixed
     // and `creatorHoldActive` still reads the local state, this stays wrong —

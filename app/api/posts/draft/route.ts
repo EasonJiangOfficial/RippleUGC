@@ -197,6 +197,33 @@ export async function POST(req: NextRequest) {
             // The next reorder still trips needsRebalance and the rebalance
             // endpoint cleans up if the section drifts.
             sortOrder: INITIAL_TOP_SORT_ORDER + (Date.now() % 1_000_000),
+            // ⛳ APPROVAL IS OPT-OUT, AND THIS IS THE ONLY PLACE THAT CAN SAY SO
+            // (owner, 2026-08-10: "this should be on by default not off it
+            // should be opt out not opt in").
+            //
+            // `PlannerSlideout` has had `useState(true)` for the toggle since
+            // forever, but that local default is consulted ONLY for a post with
+            // no row yet — `effectiveRequireApproval` reads the PERSISTED column
+            // the moment one exists, which is the fix for the owner's
+            // thrice-reported #1198/#1199 bug (the control showed green while
+            // the column said null). The planner PRE-CREATES this row before it
+            // opens the slide-out, so on the real path the local default is dead
+            // code and every planner row rendered the toggle OFF.
+            //
+            // The honest fix is to make the row itself carry the default, so the
+            // control and the data agree. Writing it at CREATION (rather than
+            // teaching the client to read null as "on") is deliberate:
+            // `lib/approval/gate.ts` treats null and false alike as "no hold",
+            // so a client-side reinterpretation would put the toggle back out of
+            // step with what actually publishes — the exact bug this codebase
+            // already paid for twice.
+            //
+            // Nothing retroactive: existing rows keep their null and stay
+            // unheld, and an explicit opt-OUT is stored as `false`, which
+            // survives untouched. Inert on a brand-managed campaign (the brand's
+            // setting wins — see gate.ts's creator branch) and inert until the
+            // row has targets, which it does not have here.
+            creatorRequireApproval: true,
             ...(campaignId ? { campaignId } : {}),
           },
           include: {

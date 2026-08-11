@@ -75,7 +75,7 @@ const EXISTING_STATES = new Set([
  * post with targets, which is why two rounds of screenshots looked correct
  * while the reported surface stayed broken.
  */
-const DRAFT_STATES = new Set(["draft-off", "draft-on"]);
+const DRAFT_STATES = new Set(["draft-off", "draft-on", "draft-fresh"]);
 
 function jsonResponse(body: unknown, status = 200): Response {
   return { ok: status < 400, status, json: async () => body } as unknown as Response;
@@ -109,8 +109,16 @@ function heldPost(state: string) {
   const isDraft = DRAFT_STATES.has(state);
   // `draft-on` is a HELD draft (the flag is persisted true, so the row sits at
   // PENDING_APPROVAL — that is what the PATCH route does on the rising edge).
+  // `draft-fresh` is the shape POST /api/posts/draft now creates (owner,
+  // 2026-08-10 — approval is opt-out): the flag persisted TRUE while the row is
+  // still SCHEDULED, because nothing HOLDS a row that has no targets yet. It is
+  // what every planner "+ Add" row looks like the moment the slide-out opens on
+  // it, and it must render the toggle ON.
   const scheduled =
-    state === "existing-off" || state === "existing-on" || state === "draft-off";
+    state === "existing-off" ||
+    state === "existing-on" ||
+    state === "draft-off" ||
+    state === "draft-fresh";
   const status = scheduled ? "SCHEDULED" : "PENDING_APPROVAL";
   const flag =
     state === "draft-off"
