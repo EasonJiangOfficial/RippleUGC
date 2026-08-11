@@ -1,0 +1,187 @@
+/**
+ * Phase pill label contrast — COMPUTED, not asserted from a comment.
+ *
+ * ═══ THE BUG ═══════════════════════════════════════════════════════════════
+ * Flagged by a Codex review, 2026-08-10, and measuring it proved the claim.
+ * Each pill paints its label in a token and its plate in a TINT OF THAT SAME
+ * TOKEN. The tint drags the plate toward the text, so the token's documented
+ * headroom against the page ("--color-success: #077453; 5.54:1 on bg") is not
+ * the headroom the label actually gets. At the original 16% self-tint, POSTED
+ * measured 4.42:1 against its own plate. The label is 11px `text-micro` —
+ * normal-size text, so WCAG AA is 4.5:1. A real failure.
+ *
+ * The rest of the set was 4.52-4.75: passing, but one token nudge from going
+ * with it. So the fix moved the whole family to 12% (Editing 22%, since it is
+ * separated from Filming by tint strength rather than hue) rather than
+ * patching the single pill that happened to cross the line.
+ *
+ * ═══ WHY THIS TEST RECOMPUTES EVERYTHING ═══════════════════════════════════
+ * The obvious guard — assert the class string says `12%` — passes forever
+ * while someone darkens `--color-success` in globals.css and silently breaks
+ * the same contrast from the other side. This repo has already shipped a
+ * contrast defect that way (#1211, a 1.24:1 button). So both inputs are read
+ * from source: the tint percentages out of PHASE_PILL_STYLES, the hexes out of
+ * app/globals.css. Change either one badly and this fails with the real ratio.
+ *
+ * Both themes, and both plausible bases (`--surface` for a card, `--background`
+ * for the page), because the pill renders in the planner table and its base
+ * depends on the row.
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, it, expect } from "vitest";
+
+import { PHASE_PILL_STYLES } from "@/components/posts/phase-pill-styles";
+import { CREATIVE_PHASES } from "@/lib/planner/creative-phase";
+
+/** 11px `text-micro` is normal-size text: AA is 4.5:1, not the 3:1 large-text bar. */
+const AA_NORMAL_TEXT = 4.5;
+
+type Rgb = readonly [number, number, number];
+
+const hex = (value: string): Rgb => {
+  const raw = value.replace("#", "").trim();
+  const full =
+    raw.length === 3
+      ? raw
+          .split("")
+          .map((c) => c + c)
+          .join("")
+      : raw;
+  return [
+    parseInt(full.slice(0, 2), 16),
+    parseInt(full.slice(2, 4), 16),
+    parseInt(full.slice(4, 6), 16),
+  ] as const;
+};
+
+const channel = (c: number) => {
+  const s = c / 255;
+  return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+};
+
+const luminance = ([r, g, b]: Rgb) =>
+  0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+
+const contrast = (a: Rgb, b: Rgb) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+
+/** `color-mix(in srgb, C N%, transparent)` painted over `base` is a simple alpha composite. */
+const composite = (fg: Rgb, percent: number, base: Rgb): Rgb => {
+  const a = percent / 100;
+  return [
+    Math.round(fg[0] * a + base[0] * (1 - a)),
+    Math.round(fg[1] * a + base[1] * (1 - a)),
+    Math.round(fg[2] * a + base[2] * (1 - a)),
+  ] as const;
+};
+
+const CSS = readFileSync(join(process.cwd(), "app/globals.css"), "utf8");
+
+/**
+ * Pull one theme block's custom properties. Light lives in `:root,\n.light {`,
+ * dark in `.dark {`. Brace-matched rather than regexed to the closing `}` so a
+ * nested rule inside the block can't truncate the scan.
+ */
+function themeTokens(selector: RegExp): Record<string, string> {
+  const start = CSS.search(selector);
+  expect(start, `theme block ${selector} not found in app/globals.css`).toBeGreaterThan(-1);
+  const open = CSS.indexOf("{", start);
+  let depth = 0;
+  let end = open;
+  for (let i = open; i < CSS.length; i++) {
+    if (CSS[i] === "{") depth++;
+    else if (CSS[i] === "}" && --depth === 0) {
+      end = i;
+      break;
+    }
+  }
+  const block = CSS.slice(open, end);
+  const out: Record<string, string> = {};
+  for (const m of block.matchAll(/(--[\w-]+)\s*:\s*(#[0-9a-fA-F]{3,8})\s*;/g)) {
+    out[m[1]] = m[2];
+  }
+  return out;
+}
+
+const THEMES = {
+  light: themeTokens(/^\s*:root,\s*\n\s*\.light\s*\{/m),
+  dark: themeTokens(/^\s*\.dark\s*\{/m),
+} as const;
+
+/** Every surface a pill can plausibly sit on. The worst one is the one that counts. */
+const BASE_TOKENS = ["--surface", "--background"] as const;
+
+/** `bg-[color-mix(in_srgb,var(--x)_12%,transparent)] text-[var(--x)]` */
+function parsePill(className: string) {
+  const plate = className.match(
+    /bg-\[color-mix\(in_srgb,var\((--[\w-]+)\)_(\d+)%,transparent\)\]/,
+  );
+  const text = className.match(/text-\[var\((--[\w-]+)\)\]/);
+  return plate && text
+    ? { tintToken: plate[1], percent: Number(plate[2]), textToken: text[1] }
+    : null;
+}
+
+describe("phase pill labels clear AA against their own tinted plate", () => {
+  it("every theme block actually yielded tokens (guards the parser)", () => {
+    // A regex that silently matches nothing would make every assertion below
+    // vacuous. Fail loudly instead.
+    for (const [name, tokens] of Object.entries(THEMES)) {
+      expect(Object.keys(tokens).length, `${name} parsed no tokens`).toBeGreaterThan(10);
+      for (const base of BASE_TOKENS) {
+        expect(tokens[base], `${name} is missing ${base}`).toBeDefined();
+      }
+    }
+  });
+
+  for (const phase of CREATIVE_PHASES) {
+    it(`${phase} is readable in both themes on every base`, () => {
+      const parsed = parsePill(PHASE_PILL_STYLES[phase].className);
+      if (!parsed) {
+        // NOT_STARTED is a plain black/white wash with a `text-themed-muted`
+        // label — no color-mix, no token pair, nothing for this maths to say.
+        // Assert that it is that shape rather than letting an unparseable
+        // className skip the check silently.
+        expect(
+          PHASE_PILL_STYLES[phase].className,
+          `${phase} has neither a color-mix plate nor the neutral wash — this test cannot see it`,
+        ).toMatch(/bg-(black|white)\/\d+/);
+        return;
+      }
+
+      for (const [themeName, tokens] of Object.entries(THEMES)) {
+        const ink = tokens[parsed.textToken];
+        const tint = tokens[parsed.tintToken];
+        expect(ink, `${themeName} defines no ${parsed.textToken}`).toBeDefined();
+        expect(tint, `${themeName} defines no ${parsed.tintToken}`).toBeDefined();
+
+        for (const baseToken of BASE_TOKENS) {
+          const plate = composite(hex(tint), parsed.percent, hex(tokens[baseToken]));
+          const ratio = contrast(hex(ink), plate);
+          expect(
+            ratio,
+            `${phase} in ${themeName} on ${baseToken}: label ${ink} on plate ` +
+              `${parsed.tintToken}@${parsed.percent}% measures ${ratio.toFixed(2)}:1, ` +
+              `below the ${AA_NORMAL_TEXT}:1 AA bar for 11px text. Lower the tint ` +
+              `percentage, or give the label a darker token.`,
+          ).toBeGreaterThanOrEqual(AA_NORMAL_TEXT);
+        }
+      }
+    });
+  }
+
+  it("Filming and Editing stay distinguishable from each other", () => {
+    // They deliberately share `--link` and differ only by tint strength. If a
+    // contrast fix ever flattens them toward the same percentage, the phases
+    // become indistinguishable — a legibility fix that costs meaning.
+    const filming = parsePill(PHASE_PILL_STYLES.FILMING.className);
+    const editing = parsePill(PHASE_PILL_STYLES.EDITING.className);
+    expect(filming).not.toBeNull();
+    expect(editing).not.toBeNull();
+    expect(filming!.tintToken).toBe(editing!.tintToken);
+    expect(editing!.percent - filming!.percent).toBeGreaterThanOrEqual(8);
+  });
+});
