@@ -59,7 +59,10 @@ import { toggleCreatorAccount } from "@/lib/creator/toggle-account";
 import { CREATOR_WORKSPACE_HOME } from "@/lib/team/workspace";
 
 /** The fixed, self-referential login callback target for this step. */
-export const ENABLE_CREATOR_PATH = "/enable-creator";
+// Not exported: an extra named export on a page module fails the generated
+// `.next/dev/types` constraint (TS2344). Nothing outside this file used it.
+// See app/__tests__/page-module-export-surface.test.ts.
+const ENABLE_CREATOR_PATH = "/enable-creator";
 
 /** Minimal session-user shape this step reads. */
 interface EnableStepUser {

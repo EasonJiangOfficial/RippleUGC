@@ -45,8 +45,18 @@ import {
   type ApplicationState,
 } from "@/components/editor/BecomeEditorCard";
 
-/** The fixed, self-referential auth callback target for this step. */
-export const BECOME_EDITOR_PATH = "/become-editor";
+/**
+ * The fixed, self-referential auth callback target for this step.
+ *
+ * ⚠️ NOT EXPORTED, DELIBERATELY. A Next App Router page module may only export
+ * `default` plus the framework's own fixed set (`metadata`, `generateMetadata`,
+ * `dynamic`, `revalidate`, …). Any extra named export fails the generated
+ * `.next/dev/types/app/**\/page.ts` constraint with TS2344 and breaks
+ * `next build` — which is exactly what this constant did until now. Nothing
+ * outside this file ever imported it, so a local const is the whole fix; if a
+ * second consumer ever appears, move it to `lib/`, never re-export it here.
+ */
+const BECOME_EDITOR_PATH = "/become-editor";
 
 export default function BecomeEditorPage() {
   const { status } = useSession();
