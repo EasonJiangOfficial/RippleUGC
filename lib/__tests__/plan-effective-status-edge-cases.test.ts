@@ -410,4 +410,106 @@ describe("getPlanStatus", () => {
       expect(status!.isMax).toBe(false);
     });
   });
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // needsDecision — V2: the free plan was retired (owner, 2026-08-11)
+  // ═══════════════════════════════════════════════════════════════════════
+  //
+  // getPlanStatus is THE seam both auth paths funnel through: requireSession()
+  // (lib/session.ts) resolves only a userId from the NextAuth session — it
+  // never reads which provider authenticated the request — and getPlanStatus
+  // re-reads plan/trial fields fresh from the DB by that userId alone. So a
+  // FREE user login is walled off identically whether they signed in via
+  // CredentialsProvider or GoogleProvider (lib/auth.ts): there is no branch
+  // here, or anywhere between requireSession and this function, that could
+  // treat the two differently.
+  describe("needsDecision — genuinely-FREE creators are walled off (needsFreePlanUpgrade)", () => {
+    it("gates a stored-FREE creator (decided, real trial history) — needsDecision true", async () => {
+      // This is exactly the shape a click of the OLD "decline" button on
+      // /pricing/decide left behind, and exactly the population the owner's
+      // ruling targets: FREE, decided, done, but no longer allowed to stay.
+      mockUserFindUnique.mockResolvedValue(
+        userRow({
+          plan: "FREE",
+          trialEndsAt: new Date("2026-01-01T00:00:00.000Z"),
+          trialDecisionMade: true,
+        }),
+      );
+
+      const status = await getPlanStatus("u1");
+
+      expect(status!.storedPlan).toBe("FREE");
+      expect(status!.plan).toBe("FREE");
+      expect(status!.needsDecision).toBe(true);
+    });
+
+    it("gates a stored-FREE creator with an undecided, long-lapsed trial too (both triggers agree)", async () => {
+      mockUserFindUnique.mockResolvedValue(
+        userRow({
+          plan: "FREE",
+          trialEndsAt: new Date("2020-01-01T00:00:00.000Z"),
+          trialDecisionMade: false,
+        }),
+      );
+
+      const status = await getPlanStatus("u1");
+
+      expect(status!.needsDecision).toBe(true);
+    });
+
+    it("does NOT gate a coaching account: FREE plan, trialEndsAt null, never decided", async () => {
+      // lib/team/provision.ts's exact shape. Must reach the org workspace, not
+      // /pricing/decide — a coach is not a creator subscription.
+      mockUserFindUnique.mockResolvedValue(
+        userRow({ plan: "FREE", trialEndsAt: null, trialDecisionMade: false }),
+      );
+
+      const status = await getPlanStatus("u1");
+
+      expect(status!.needsDecision).toBe(false);
+    });
+
+    it("does not gate LITE — the V2 migration target for former PRO/MAX", async () => {
+      mockUserFindUnique.mockResolvedValue(
+        userRow({
+          plan: "LITE",
+          trialEndsAt: new Date("2020-01-01T00:00:00.000Z"),
+          trialDecisionMade: true,
+        }),
+      );
+
+      const status = await getPlanStatus("u1");
+
+      expect(status!.needsDecision).toBe(false);
+    });
+
+    it("does not gate ADMIN, even with a lapsed trial in the row (\"admin plans stay admin\")", async () => {
+      mockUserFindUnique.mockResolvedValue(
+        userRow({
+          plan: "ADMIN",
+          trialEndsAt: new Date("2020-01-01T00:00:00.000Z"),
+          trialDecisionMade: false,
+        }),
+      );
+
+      const status = await getPlanStatus("u1");
+
+      expect(status!.plan).toBe("ADMIN");
+      expect(status!.needsDecision).toBe(false);
+    });
+
+    it("does not gate an active-trial MAX user (mid-trial, never touched FREE)", async () => {
+      mockUserFindUnique.mockResolvedValue(
+        userRow({
+          plan: "MAX",
+          trialEndsAt: new Date("2026-06-09T12:00:00.000Z"),
+          trialDecisionMade: false,
+        }),
+      );
+
+      const status = await getPlanStatus("u1");
+
+      expect(status!.needsDecision).toBe(false);
+    });
+  });
 });

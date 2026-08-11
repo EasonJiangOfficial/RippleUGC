@@ -179,3 +179,43 @@ export function isTrialFunded(
   if (!user.trialEndsAt) return false;
   return user.trialEndsAt.getTime() > now.getTime();
 }
+
+/**
+ * ═══ V2: THE FREE PLAN WAS RETIRED (owner ruling, 2026-08-11) ══════════════
+ *
+ * "Currently everyone needs to be moved to LITE when V2 goes live, no matter
+ * what plan they're on, unless it's a free plan. There will no longer be a
+ * free plan. For Free Plan users when they log in, show a screen that says
+ * you must upgrade... Except for admin plans. Admin plans stay admins."
+ *
+ * `prisma/manual/20260814120000_v2_all_users_to_lite.sql` handles the
+ * migration half (PRO/MAX → LITE, FREE and ADMIN left alone). This is the
+ * app-behaviour half: any CREATOR whose stored plan is FREE must be walled
+ * off at `/pricing/decide` until they pick a paid plan — no matter how they
+ * got to FREE (a lapsed, already-decided trial, or a legacy FREE row) and
+ * regardless of `trialDecisionMade`.
+ *
+ * ⚠️ DELIBERATELY A SEPARATE PREDICATE FROM `needsTrialDecision`, NOT AN EDIT
+ * TO IT. `needsTrialDecision` has a pinned, extensively-tested contract that
+ * a MADE decision (`trialDecisionMade: true`) is never re-gated — that
+ * contract is still correct for its own question ("is the trial-end decision
+ * outstanding?"). This predicate answers a different, unconditional question
+ * ("is the free plan itself still valid?") and callers OR the two together.
+ *
+ * ⚠️ `trialEndsAt !== null` IS THE COACHING-ACCOUNT GUARD, on purpose.
+ * `lib/team/provision.ts` auto-provisions org staff (coaches) on the FREE
+ * default with NO trial ever set — "a coach is an org-side role, not a
+ * creator subscription, so it must never consume or require a plan tier."
+ * Only an account that actually went through (or is mid-) the creator trial
+ * can have a non-null `trialEndsAt`, so this excludes coaching seats exactly
+ * the same way `needsTrialDecision` already does (see its own `trialEndsAt`
+ * check) without duplicating that whole function's date/usage logic.
+ */
+export interface FreePlanUser {
+  plan: string;
+  trialEndsAt: Date | null;
+}
+
+export function needsFreePlanUpgrade(user: FreePlanUser): boolean {
+  return user.plan === "FREE" && user.trialEndsAt !== null;
+}

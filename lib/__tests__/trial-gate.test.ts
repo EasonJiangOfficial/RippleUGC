@@ -10,6 +10,7 @@
 import { describe, it, expect } from "vitest";
 import {
   isTrialFunded,
+  needsFreePlanUpgrade,
   needsTrialDecision,
   TRIAL_FREE_EDITS,
   TRIAL_FREE_POSTS,
@@ -292,6 +293,79 @@ describe("isTrialFunded — trialDecisionMade is DELIBERATELY not read", () => {
     expect(isTrialFunded({ stripeSubscriptionId: null, trialEndsAt: FUTURE }, NOW)).toBe(
       true,
     );
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// needsFreePlanUpgrade — V2: the free plan was retired (owner, 2026-08-11)
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// Unconditional, UNLIKE needsTrialDecision: a made trial decision does NOT
+// exempt a genuinely-stored-FREE creator. The one thing it must still respect
+// is the coaching-account carve-out (`trialEndsAt: null` forever), because
+// that population is documented (lib/team/provision.ts) to "never consume or
+// require a plan tier".
+describe("needsFreePlanUpgrade — gate fires", () => {
+  it("gates a stored-FREE creator who already made a trial decision", () => {
+    // The population this predicate exists for: declined-trial / legacy FREE
+    // rows that `needsTrialDecision` alone would never re-gate again.
+    expect(
+      needsFreePlanUpgrade({ plan: "FREE", trialEndsAt: new Date("2026-01-01") }),
+    ).toBe(true);
+  });
+
+  it("gates a stored-FREE creator with an undecided, long-expired trial", () => {
+    expect(
+      needsFreePlanUpgrade({ plan: "FREE", trialEndsAt: new Date("2020-01-01") }),
+    ).toBe(true);
+  });
+
+  it("gates regardless of how far in the past or future trialEndsAt is, as long as it is set", () => {
+    expect(
+      needsFreePlanUpgrade({
+        plan: "FREE",
+        trialEndsAt: new Date("2099-01-01"),
+      }),
+    ).toBe(true);
+  });
+});
+
+describe("needsFreePlanUpgrade — gate does NOT fire", () => {
+  it("never gates a coaching account (FREE plan, no trial ever set)", () => {
+    // Pins the exact invariant lib/team/provision.ts documents: the FREE
+    // default with a null trialEndsAt must never consume/require a plan tier.
+    expect(needsFreePlanUpgrade({ plan: "FREE", trialEndsAt: null })).toBe(
+      false,
+    );
+  });
+
+  it("does not gate LITE (the V2 migration target for former PRO/MAX)", () => {
+    expect(
+      needsFreePlanUpgrade({ plan: "LITE", trialEndsAt: new Date("2026-01-01") }),
+    ).toBe(false);
+  });
+
+  it("does not gate PRO", () => {
+    expect(
+      needsFreePlanUpgrade({ plan: "PRO", trialEndsAt: new Date("2026-01-01") }),
+    ).toBe(false);
+  });
+
+  it("does not gate MAX (still mid-trial or a real subscriber)", () => {
+    expect(
+      needsFreePlanUpgrade({ plan: "MAX", trialEndsAt: new Date("2026-01-01") }),
+    ).toBe(false);
+  });
+
+  it("does not gate ADMIN — admin plans stay admin (owner, verbatim)", () => {
+    expect(
+      needsFreePlanUpgrade({ plan: "ADMIN", trialEndsAt: null }),
+    ).toBe(false);
+    // Even in the pathological shape of an ADMIN row that somehow carries a
+    // trialEndsAt, the plan check alone already excludes it (plan !== "FREE").
+    expect(
+      needsFreePlanUpgrade({ plan: "ADMIN", trialEndsAt: new Date("2020-01-01") }),
+    ).toBe(false);
   });
 });
 

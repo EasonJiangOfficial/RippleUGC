@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { signOut } from "next-auth/react";
 import { motion } from "framer-motion";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Toggle } from "@/components/ui/Toggle";
@@ -22,15 +23,17 @@ import {
 import { Check, X, Crown, Rocket, Sparkles, Timer } from "lucide-react";
 
 type Interval = "monthly" | "yearly";
-type Action = SoldTier | "free" | null;
+type Action = SoldTier | null;
 
 /**
- * Forced pricing decision page (post-trial).
+ * Forced pricing decision page (post-trial, and now post-free-plan-retirement).
  *
  * Trial users are on MAX during the trial. When it ends they must choose:
- * Keep Max (checkout), step down to Pro or Lite (checkout), or DECLINE.
- * The card is never charged until they pick a paid tier. TrialGate routes
- * expired-trial users here and blocks the rest of the app until they decide.
+ * Keep Max (checkout), or step down to Pro or Lite (checkout). The card is
+ * never charged until they pick a paid tier. TrialGate routes both an
+ * undecided expired trial AND a stored-FREE creator here
+ * (`needsFreePlanUpgrade`, lib/trial-gate.ts) and blocks the rest of the app
+ * until they decide.
  *
  * ═══ THE ZERO-PRICE CARD IS GONE (owner, 2026-07-31) ═══════════════════════
  * This page used to render the unpaid tier as a full pricing card with a zero
@@ -40,12 +43,15 @@ type Action = SoldTier | "free" | null;
  * `SOLD_TIERS`. A guard test asserts the old literals appear nowhere in this
  * file, comments included, which is why this note avoids quoting them.
  *
- * Declining is still possible and still hits `/api/pricing/decision/free`; it
- * is a plain-text link under the cards rather than a card, because a card is a
- * sales surface, and a zero-price card would re-advertise the tier we stopped
- * selling.
- * Removing the exit entirely was not an option — it would trap a user who does
- * not want to pay behind a gate that blocks the whole app.
+ * ═══ THE DECLINE-TO-FREE LINK IS GONE TOO (owner, 2026-08-11) ══════════════
+ * It used to be possible to "decline" (POST /api/pricing/decision/free) and
+ * land in the dashboard with posting paused. That is no longer a coherent
+ * exit: the owner's ruling is "there will no longer be a free plan", and
+ * `needsFreePlanUpgrade` gates on the STORED plan being FREE regardless of
+ * `trialDecisionMade` — so declining would just set plan=FREE and bounce the
+ * user straight back to this same page. Removing the exit entirely was still
+ * not an option (a gate with no way out is a support ticket), so the exit is
+ * now Sign out, not a fake downgrade.
  *
  * ═══ THE COMPARISON MATRIX IS NOW `ui/Table` (V2.1) ════════════════════════
  * It used to be a hand-rolled `grid-cols-[2fr_1fr_1fr_1fr]` with two local
@@ -95,23 +101,12 @@ export default function PricingDecidePage() {
     };
   }, [confirming, router]);
 
-  const chooseFree = useCallback(async () => {
-    setError(null);
-    setAction("free");
-    try {
-      const res = await fetch("/api/pricing/decision/free", { method: "POST" });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        router.replace("/dashboard");
-        return;
-      }
-      setError(data?.error || "Could not save your choice. Please try again.");
-    } catch {
-      setError("Could not save your choice. Please try again.");
-    } finally {
-      setAction(null);
-    }
-  }, [router]);
+  const [signingOut, setSigningOut] = useState(false);
+
+  const handleSignOut = useCallback(async () => {
+    setSigningOut(true);
+    await signOut({ callbackUrl: "/login" });
+  }, []);
 
   const choosePaid = useCallback(
     async (tier: SoldTier) => {
@@ -178,7 +173,7 @@ export default function PricingDecidePage() {
       price: PRICING.max,
       icon: Rocket,
       cta: "Keep Max",
-      badge: "Your trial plan · Recommended",
+      badge: "Recommended",
       onClick: () => choosePaid("max"),
       highlighted: true,
     },
@@ -258,15 +253,15 @@ export default function PricingDecidePage() {
         >
           <div className="mb-5 inline-flex items-center gap-2 border border-[var(--color-warning)] px-3.5 py-1.5 font-mono text-micro uppercase text-[var(--color-warning)]">
             <Timer className="w-3.5 h-3.5" aria-hidden="true" />
-            Your 7-day free trial has ended
+            The free plan has been retired
           </div>
 
           <h1 className="text-display-2 text-themed">
             Choose your <span className="text-shimmer">plan</span>
           </h1>
           <p className="mx-auto mt-3 max-w-md text-body text-themed-muted">
-            You&apos;ve been on Max during your trial. Keep it, or step down to
-            Pro or Lite.{" "}
+            There is no longer a free plan on Ripple. Pick Lite, Pro or Max to
+            keep posting.{" "}
             <span className="font-medium text-themed">
               No charge until you pick a plan.
             </span>
@@ -447,36 +442,36 @@ export default function PricingDecidePage() {
 
         </div>
 
-        {/* ── Decline ─────────────────────────────────────────────────
-            The exit for "I don't want a paid plan". Deliberately a text
-            link, not a fourth card: a card is a sales surface, and FREE is
-            no longer sold (owner, 2026-07-31). It must still EXIST, though —
-            TrialGate blocks the whole app until a decision is recorded, so
-            removing it would trap a non-paying user with no way out. */}
+        {/* ── Sign out ────────────────────────────────────────────────
+            The exit for "I don't want to pick a plan right now". Free is no
+            longer a product (owner, 2026-08-11) — every path through this
+            page must end in a paid plan or a signed-out session, never a
+            silent downgrade back to a plan that doesn't exist anymore. This
+            is deliberately a text link, not a card: it isn't a sale. */}
         <div className="text-center mb-8">
           <button
-            onClick={chooseFree}
-            disabled={action !== null}
+            onClick={handleSignOut}
+            disabled={action !== null || signingOut}
             className="inline-flex items-center justify-center gap-2 text-body-sm text-themed-dim underline underline-offset-4 transition-colors duration-state ease-state hover:text-themed disabled:opacity-60"
           >
-            {action === "free" ? (
+            {signingOut ? (
               <>
                 <RippleLoader
                   variant="inline"
                   hideLabel
                   color="current"
-                  label="Saving your choice"
+                  label="Signing out"
                   size={14}
                 />
-                Saving your choice...
+                Signing out...
               </>
             ) : (
-              "No thanks — I don't want a plan right now"
+              "Not ready to pick a plan? Sign out"
             )}
           </button>
           <p className="mt-2 text-body-sm text-themed-dim">
-            Your account stays, but scheduling and posting are paused until you
-            pick a plan.
+            The free plan has been retired. Choose Lite, Pro or Max above to
+            keep using Ripple, or sign out for now.
           </p>
         </div>
 

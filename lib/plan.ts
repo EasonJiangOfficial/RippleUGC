@@ -34,7 +34,11 @@ import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { planForPriceId, stripe } from "@/lib/stripe";
 import { subscriptionBilledAmount } from "@/lib/stripe-billed-amount";
-import { needsTrialDecision, TRIAL_FREE_POSTS } from "@/lib/trial-gate";
+import {
+  needsTrialDecision,
+  needsFreePlanUpgrade,
+  TRIAL_FREE_POSTS,
+} from "@/lib/trial-gate";
 import { isCreditMeteredPlan } from "@/lib/credits/plans";
 import { isEditingSurfaceHiddenForPlan } from "@/lib/editor/editing-surface";
 
@@ -937,19 +941,26 @@ export async function getPlanStatus(userId: string) {
   const needsReconcile =
     campaignLimit !== Infinity && campaignCount > campaignLimit;
 
-  const needsDecision = needsTrialDecision(
-    {
-      plan: user.plan,
-      stripeSubscriptionId: user.stripeSubscriptionId,
-      trialEndsAt: user.trialEndsAt,
-      trialDecisionMade: user.trialDecisionMade,
-      // The USAGE half of the trial (5 free videos). This status object is what
-      // the client TrialGate reads, so passing the count here is what makes
-      // "used your 5" force the decide page as well as "ran out of days".
-      trialPostsUsed: user.trialPostsUsed,
-    },
-    new Date(now),
-  );
+  const needsDecision =
+    needsTrialDecision(
+      {
+        plan: user.plan,
+        stripeSubscriptionId: user.stripeSubscriptionId,
+        trialEndsAt: user.trialEndsAt,
+        trialDecisionMade: user.trialDecisionMade,
+        // The USAGE half of the trial (5 free videos). This status object is what
+        // the client TrialGate reads, so passing the count here is what makes
+        // "used your 5" force the decide page as well as "ran out of days".
+        trialPostsUsed: user.trialPostsUsed,
+      },
+      new Date(now),
+    ) ||
+    // V2: the free plan was retired (lib/trial-gate.ts needsFreePlanUpgrade
+    // docblock). OR'd in here — NOT folded into needsTrialDecision above — so
+    // a made trial decision keeps meaning what it always meant, while a
+    // genuinely-FREE creator (raw `user.plan`, not the trial-adjusted
+    // `plan` local below) is walled off at /pricing/decide regardless.
+    needsFreePlanUpgrade({ plan: user.plan, trialEndsAt: user.trialEndsAt });
 
   return {
     plan,
