@@ -29,9 +29,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  PHASE_PILL_STYLES,
   type CreativePhase,
 } from "@/lib/planner/creative-phase";
+import { PHASE_PILL_STYLES } from "@/components/posts/phase-pill-styles";
 import {
   buildPickerOptions,
   flattenEnabledOptions,
