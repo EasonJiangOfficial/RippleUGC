@@ -229,6 +229,34 @@ export async function POST(req: NextRequest) {
     select: { ...EFFECTIVE_PLAN_SELECT, ...MANAGED_FULFILMENT_SELECT } as const,
   });
 
+  /**
+   * ⛳ THE ROUTING DECISION, RESOLVED ONCE FOR THIS REQUEST.
+   *
+   * Read from ONE snapshot and then threaded — never re-derived — through the
+   * creation charge, the promotion seam's charge, the destination choice and
+   * the compensation refund. It is the `plan` field of every `ScheduleIntent`
+   * this handler builds.
+   *
+   * ⚠️ THREE INDEPENDENT READS USED TO ANSWER THE SAME QUESTION HERE, and with
+   * stable inputs they always agreed — which is exactly why the bug was silent.
+   * A plan or trial transition landing mid-request split them:
+   *
+   *   · creation charged on this snapshot's PRO/MAX and debited 2 credits, then
+   *     `resolvePublishDestination` reloaded a lapsed FREE and sent the post to
+   *     the free API queue — paid for, not delivered, NOT REFUNDED;
+   *   · or the charge seam saw an ineligible plan and skipped the debit while a
+   *     later read saw an eligible one, putting the post on the $1.20 partner
+   *     rail UNBILLED;
+   *   · or a downstream failure after charging left the refund re-reading a
+   *     downgraded plan and DECLINING TO REFUND.
+   *
+   * `null` means "no User row" and is deliberately the same sentinel both
+   * consumers already use (`intent.plan ?? loadEffectivePlan(…)` in
+   * lib/scheduling/hooks.ts): it falls back to a fail-CLOSED database read
+   * rather than silently skipping a charge.
+   */
+  const requestEffectivePlan = planUser ? effectivePlan(planUser) : null;
+
   // Verify the video belongs to the user
   const video = await prisma.video.findFirst({
     where: { id: videoId, userId: userId! },
@@ -557,7 +585,7 @@ export async function POST(req: NextRequest) {
         // nothing.
         premiumRail,
         tx: db,
-        plan: planUser ? effectivePlan(planUser) : null,
+        plan: requestEffectivePlan,
       },
       () =>
         db.scheduledPost.create({
@@ -694,6 +722,11 @@ export async function POST(req: NextRequest) {
           hasTargets: accounts.length > 0,
           willPublish: true,
           premiumRail,
+          // ⛳ THE SAME DECISION THE CREATION CHARGE WAS POSTED AGAINST. This
+          // field used to be omitted, so the promotion seam and
+          // `resolvePublishDestination` each reloaded the plan and could
+          // disagree with the debit above. See `requestEffectivePlan`.
+          plan: requestEffectivePlan,
         },
         // TOMBSTONE (2026-08-08): the Next.js-coupled `afterEnqueue` tail used
         // to (a) schedule the delayed VA warmup reminders and (b) mint the

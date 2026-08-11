@@ -80,7 +80,7 @@ export type PublishDestination = "PUBLISH_QUEUE" | "EXTERNAL_SHEET";
 export interface PublishDestinationIntent
   extends Pick<
     ScheduleIntent,
-    "userId" | "hasVideo" | "willPublish" | "premiumRail"
+    "userId" | "hasVideo" | "willPublish" | "premiumRail" | "plan"
   > {
   /**
    * Diagnostic only — named in the rollout-gate warning. Widened to `string`
@@ -236,11 +236,54 @@ export async function resolvePublishDestination(
 ): Promise<PublishDestination> {
   if (!intent.willPublish || !intent.hasVideo) return "PUBLISH_QUEUE";
 
-  const user = await client.user.findUnique({
-    where: { id: intent.userId },
-    select: HANDOFF_PLAN_SELECT,
-  });
-  if (!user) return "PUBLISH_QUEUE";
+  // ⛳ ONE DECISION, NOT THREE READS — and this is the read that used to be
+  // impossible to skip.
+  //
+  // The charge (`recordScheduledPostPublishable`), the compensation
+  // (`refundUnplaceableScheduledPost`) and this destination choice all consult
+  // the SAME predicate, and with stable inputs they always agreed. But each one
+  // read the plan INDEPENDENTLY out of mutable state, so a plan or trial
+  // transition landing mid-request split them three ways:
+  //
+  //   · charge sees PRO/MAX and debits 2 credits → this read sees FREE →
+  //     the post goes out on the free API rail and NOTHING IS REFUNDED;
+  //   · charge sees FREE and skips the debit → this read sees MAX → the post
+  //     lands on the $1.20 PARTNER RAIL, UNBILLED;
+  //   · the refund path re-reads a downgraded plan and DECLINES TO REFUND a
+  //     charge that did commit.
+  //
+  // `intent.plan` is the caller's already-resolved effective plan, threaded
+  // from the same snapshot the charge was posted against. When it is present
+  // this function does not get an independent opinion — that is the whole
+  // point, so a caller that supplies it cannot be contradicted here.
+  //
+  // ⚠️ `!= null` MATCHES `intent.plan ?? loadEffectivePlan(…)` IN hooks.ts, and
+  // the two must not drift: a caller writing `planUser ? effectivePlan(planUser)
+  // : null` (both Vercel routes do) means "I could not resolve one", and both
+  // layers have to read that the same way or the charge and the destination go
+  // back to disagreeing — the exact bug this block exists to close.
+  //
+  // Absent (the Drive watch worker, which has no session and cannot import
+  // `lib/plan.ts`) it falls back to reading the row, which is the fail-CLOSED
+  // option documented in lib/credits/effective-plan.ts.
+  let plan: PlanTier;
+  if (intent.plan != null) {
+    // ⚠️ NARROWED, NOT TRUSTED AS-IS. `ScheduleIntent.plan` is the PRISMA enum,
+    // which still carries the `ULTRA` tombstone spec Q17 left in Postgres;
+    // `PlanTier` does not. `planTierFromDb` is the SAME narrowing
+    // `effectivePlanForHandoff` applies on the reload path below, so a threaded
+    // plan and a reloaded one resolve identically — which is the whole point of
+    // threading it. Skipping this would put an ULTRA row on a different rail
+    // depending only on whether its caller happened to supply the plan.
+    plan = planTierFromDb(intent.plan);
+  } else {
+    const user = await client.user.findUnique({
+      where: { id: intent.userId },
+      select: HANDOFF_PLAN_SELECT,
+    });
+    if (!user) return "PUBLISH_QUEUE";
+    plan = effectivePlanForHandoff(user);
+  }
 
   // ⚠️ ROLLOUT GATE — READ THIS BEFORE DELETING IT ═══════════════════════════
   // Whether a post SHOULD hand off and whether this service CAN hand off are two
@@ -278,7 +321,6 @@ export async function resolvePublishDestination(
   // resolved by the one shared predicate `lib/scheduling/hooks.ts` charges
   // against — so a post can never reach the partner without paying, or pay
   // without reaching them. Absent opt-in ⇒ the API rail, every plan's default.
-  const plan = effectivePlanForHandoff(user);
   const routing = resolvePublishRouting({
     plan,
     premiumRail: intent.premiumRail,

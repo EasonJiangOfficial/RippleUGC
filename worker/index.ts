@@ -5847,6 +5847,27 @@ async function dispatchDriveImportedPost(args: {
         // first and bail out when `targetSeeds` is empty.
         hasTargets: true,
         willPublish: true,
+        // ⛳ ONE DECISION FOR THIS DISPATCH, resolved here and threaded.
+        //
+        // `enqueueScheduledPublish` fans this one intent out to THREE consumers
+        // that each used to read the plan for themselves: the promotion charge
+        // (`recordScheduledPostPublishable`), the destination choice
+        // (`resolvePublishDestination`) and the compensating refund
+        // (`refundUnplaceableScheduledPost`). With stable inputs they agree —
+        // which is why this never went red — but a plan or trial transition
+        // landing between them splits the debit from the rail, and every split
+        // is a money bug: a premium debit whose post goes out on the free API
+        // queue with no refund, or a partner post nobody billed.
+        //
+        // `loadEffectivePlan` is the WORKER-SAFE mirror of `effectivePlan`
+        // (lib/credits/effective-plan.ts) — this process has no session and the
+        // scheduling layer may not import `lib/plan.ts`. `null` (no User row)
+        // is the same sentinel the consumers already use, so it falls through
+        // to their own fail-CLOSED read rather than skipping a charge.
+        //
+        // Net effect is FEWER queries than before, not more: one read here in
+        // place of one per consumer.
+        plan: await loadEffectivePlan(post.userId),
       },
       // TOMBSTONE (2026-08-08): the `afterEnqueue` tail here scheduled the VA
       // warmup reminders with the POST's own userId (there is no session on this

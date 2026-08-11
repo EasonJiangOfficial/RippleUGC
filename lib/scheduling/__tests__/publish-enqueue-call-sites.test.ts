@@ -236,3 +236,152 @@ describe("GUARDS THE GUARD", () => {
     expect(hits).toEqual([]);
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⛳ ONE DECISION, THREADED — not three independent reads of a mutable plan
+// ═══════════════════════════════════════════════════════════════════════════
+// `ScheduleIntent.plan` existed for a long time with NO live caller passing it,
+// so every layer fell through to its own database read: the creation charge
+// used a `planUser` snapshot, the promotion seam reloaded, and
+// `resolvePublishDestination` reloaded again. With stable inputs they agree —
+// which is exactly why nothing ever went red — but a plan or trial transition
+// landing between the reads splits them, and each split is a money bug:
+//
+//   · the premium debit commits, the destination then resolves to the free API
+//     queue, and there is NO REFUND;
+//   · the charge seam sees an ineligible plan and skips the debit while a later
+//     read sees an eligible one — the post rides the paid partner rail UNBILLED;
+//   · a downstream failure after charging leaves the refund re-reading a
+//     downgraded plan, and IT SKIPS THE REFUND.
+//
+// The type cannot ask this question — `plan` is optional and MUST stay optional,
+// because the Drive watch worker genuinely has no session and no `lib/plan.ts`.
+// So the completeness claim is a source sweep, like every other sentinel here.
+describe("the routing decision is resolved ONCE and threaded, not re-read per layer", () => {
+  /** The object literal beginning at the first `{` at or after `from`. */
+  function objectAt(src: string, from: number): string {
+    const start = src.indexOf("{", from);
+    expect(start, "no object literal after the call token").toBeGreaterThan(-1);
+    let depth = 0;
+    for (let i = start; i < src.length; i++) {
+      if (src[i] === "{") depth++;
+      else if (src[i] === "}") {
+        depth--;
+        if (depth === 0) return src.slice(start, i + 1);
+      }
+    }
+    throw new Error("unbalanced braces while extracting the call's object literal");
+  }
+
+  /** Every `<call>(…{…})` literal in a file, comments already stripped. */
+  function callLiterals(relPath: string, call: string): string[] {
+    const src = stripComments(fs.readFileSync(path.join(ROOT, relPath), "utf8"));
+    const out: string[] = [];
+    for (let i = src.indexOf(call); i !== -1; i = src.indexOf(call, i + 1)) {
+      out.push(objectAt(src, i));
+    }
+    return out;
+  }
+
+  // The two Vercel enqueue routes. Both ALREADY load the row owner for the
+  // creation charge, so both can supply the decision and neither has an excuse
+  // to let a downstream layer invent its own.
+  it.each([
+    "app/api/posts/route.ts",
+    "app/api/videos/from-drive-batch/route.ts",
+  ])("%s hands enqueueScheduledPublish the plan it charged against", (relPath) => {
+    const calls = callLiterals(relPath, "enqueueScheduledPublish(");
+    expect(calls.length, `${relPath} no longer enqueues — this sentinel is stale`).toBeGreaterThan(0);
+    for (const lit of calls) {
+      expect(
+        lit,
+        `${relPath}: the enqueue intent omits 'plan', so the promotion seam and ` +
+          `resolvePublishDestination will each reload it and can disagree with ` +
+          `the debit this request already posted`,
+      ).toMatch(/plan:/);
+    }
+  });
+
+  it("…and it is the SAME resolved value the creation charge used", () => {
+    // Not two calls to `effectivePlan(planUser)` — ONE named binding, read once
+    // and reused. Two evaluations of the same expression is still two reads if
+    // someone later makes one of them lazy.
+    for (const relPath of [
+      "app/api/posts/route.ts",
+      "app/api/videos/from-drive-batch/route.ts",
+    ]) {
+      const src = stripComments(fs.readFileSync(path.join(ROOT, relPath), "utf8"));
+      expect(src, `${relPath} should bind the decision once`).toMatch(
+        /const requestEffectivePlan = planUser \? effectivePlan\(planUser\) : null/,
+      );
+      // Exactly one place derives it; everything else references the binding.
+      const derivations = [...src.matchAll(/effectivePlan\(planUser\)/g)];
+      expect(
+        derivations.length,
+        `${relPath} derives the effective plan ${derivations.length} times — ` +
+          `it must be resolved once and threaded`,
+      ).toBe(1);
+    }
+  });
+
+  // PATCH /api/posts/[id] is where a BATCH-PLANNED row's deferred charge falls
+  // due, and it holds all three reads in ONE request ~1,400 lines apart.
+  it("PATCH /api/posts/[id] threads one memoised decision into every consumer", () => {
+    const relPath = "app/api/posts/[id]/route.ts";
+    const src = stripComments(fs.readFileSync(path.join(ROOT, relPath), "utf8"));
+    expect(src, "the per-request memo disappeared").toContain(
+      "const requestEffectivePlan = async ()",
+    );
+
+    const consumers = [
+      ...callLiterals(relPath, "resolvePublishDestination("),
+      ...callLiterals(relPath, "recordScheduledPostPublishable("),
+    ];
+    expect(
+      consumers.length,
+      "neither the destination nor the promotion charge is called here any more",
+    ).toBeGreaterThanOrEqual(3);
+    for (const lit of consumers) {
+      expect(lit).toMatch(/plan: await requestEffectivePlan\(\)/);
+    }
+  });
+
+  it("⛳ the Drive watch WORKER threads it too, via the worker-safe mirror", () => {
+    // The worker has no session, but it is NOT exempt: it already imports
+    // `loadEffectivePlan` (lib/credits/effective-plan.ts — the Prisma-only
+    // mirror of `effectivePlan`) and already uses it for the creation charge.
+    // Its dispatch used to omit `plan` from the enqueue intent, so the same
+    // three consumers each reloaded and could disagree.
+    const worker = stripComments(
+      fs.readFileSync(path.join(ROOT, "worker", "index.ts"), "utf8"),
+    );
+    const calls = (() => {
+      const out: string[] = [];
+      for (
+        let i = worker.indexOf("enqueueScheduledPublish(");
+        i !== -1;
+        i = worker.indexOf("enqueueScheduledPublish(", i + 1)
+      ) {
+        out.push(objectAt(worker, i));
+      }
+      return out;
+    })();
+    expect(calls.length, "the worker no longer enqueues — this sentinel is stale").toBeGreaterThan(0);
+    for (const lit of calls) {
+      expect(lit).toMatch(/plan: await loadEffectivePlan\(/);
+    }
+    // ⚠️ And it must reach the plan through the MIRROR, never `lib/plan.ts`'s
+    // `effectivePlan` — that module pulls next/server + next-auth, which is the
+    // boundary ./import-boundary.test.ts exists to hold.
+    expect(worker).toContain('from "@/lib/credits/effective-plan"');
+    expect(worker).not.toMatch(/import \{[^}]*\beffectivePlan\b[^}]*\} from "@\/lib\/plan"/);
+  });
+
+  it("GUARDS THE GUARD: the literal extractor really can fail", () => {
+    expect(objectAt("f({ a: 1, b: { c: 2 } });", 0)).toBe("{ a: 1, b: { c: 2 } }");
+    // A literal with no `plan:` must NOT satisfy the assertions above.
+    expect(objectAt("enqueueScheduledPublish({ intent: { userId: 'u' } })", 0)).not.toMatch(
+      /plan:/,
+    );
+  });
+});

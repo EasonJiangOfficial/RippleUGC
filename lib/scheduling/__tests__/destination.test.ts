@@ -484,3 +484,151 @@ describe("effectivePlanForHandoff mirrors the real effectivePlan", () => {
     expect(outcomes.size).toBeGreaterThan(1);
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⛳ ONE DECISION, NOT THREE READS
+// ═══════════════════════════════════════════════════════════════════════════
+// The same routing predicate used to be answered from THREE independent reads
+// of mutable state inside one request:
+//
+//   1. `POST /api/posts` charged creation from a `planUser` snapshot
+//      (`plan: planUser ? effectivePlan(planUser) : null`);
+//   2. the enqueue intent OMITTED `plan`, so the promotion seam
+//      (`recordScheduledPostPublishable`) reloaded it;
+//   3. `resolvePublishDestination` reloaded it AGAIN, and — because
+//      `PublishDestinationIntent` was a `Pick` that left `plan` out — it could
+//      not have been told the answer even if the caller had one.
+//
+// With stable inputs all three agree, which is why this never showed up as a
+// silent downgrade. The bug is the INDEPENDENT MUTABLE READS. A plan or trial
+// transition landing between them produces three distinct money failures:
+//
+//   · premium debit commits → destination resolves to the free API queue → the
+//     creator paid 2 credits for a partner post that auto-published, NO REFUND;
+//   · the charge seam sees an ineligible plan and skips the debit → a later
+//     read sees eligible → the post goes to the PAID PARTNER RAIL, UNBILLED;
+//   · a downstream failure after charging → `refundUnplaceableScheduledPost`
+//     re-reads a downgraded plan → IT SKIPS THE REFUND.
+//
+// The fix is to carry ONE immutable decision through debit, destination and
+// compensation. `plan` on the intent is that decision.
+describe("⛳ the routing decision is resolved ONCE, not re-read per layer", () => {
+  it("a plan on the intent DECIDES, and the database is never consulted", async () => {
+    const { client, findUnique } = clientReturning(settledUser("FREE"));
+    await expect(
+      resolvePublishDestination(premiumIntent({ plan: "MAX" }), client),
+    ).resolves.toBe("EXTERNAL_SHEET");
+    // Not "it agreed with the row" — it never asked. An unasked question
+    // cannot be answered differently the second time.
+    expect(findUnique).not.toHaveBeenCalled();
+  });
+
+  it("⛳ a downgrade landing AFTER the charge cannot split the decision", async () => {
+    // The charge seam resolved MAX and debited 2 credits for the partner rail.
+    // The trial then lapses. Re-reading here returns FREE → PUBLISH_QUEUE, and
+    // the creator has paid for a rail they did not get with nothing to refund
+    // them from — the first of the three failures above.
+    const { client } = clientReturning(settledUser("FREE"));
+    await expect(
+      resolvePublishDestination(premiumIntent({ plan: "MAX" }), client),
+    ).resolves.toBe("EXTERNAL_SHEET");
+  });
+
+  it("⛳ an UPGRADE landing after the charge cannot smuggle a post onto the paid rail", async () => {
+    // The mirror failure, and the one that costs the OWNER rather than the
+    // creator: the charge seam saw FREE and skipped the debit, so this read
+    // must not then route the post to the $1.20 partner rail unbilled.
+    const { client } = clientReturning(settledUser("MAX"));
+    await expect(
+      resolvePublishDestination(premiumIntent({ plan: "FREE" }), client),
+    ).resolves.toBe("PUBLISH_QUEUE");
+  });
+
+  it("reloads when the intent carries NO plan — the worker's documented fallback", async () => {
+    // `worker/index.ts`'s Drive watch poller has no session and cannot import
+    // `lib/plan.ts`. Resolving from the database is the fail-CLOSED option and
+    // must stay reachable; see lib/credits/effective-plan.ts's header.
+    const { client, findUnique } = clientReturning(settledUser("MAX"));
+    await expect(
+      resolvePublishDestination(premiumIntent(), client),
+    ).resolves.toBe("EXTERNAL_SHEET");
+    expect(findUnique).toHaveBeenCalledTimes(1);
+  });
+
+  it("`plan: null` means NOT SUPPLIED, exactly as `intent.plan ?? load(…)` does in hooks.ts", async () => {
+    // The two layers have to agree about the sentinel or a caller that passes
+    // `planUser ? effectivePlan(planUser) : null` gets a charge resolved one
+    // way and a destination resolved the other.
+    const { client, findUnique } = clientReturning(settledUser("MAX"));
+    await expect(
+      resolvePublishDestination(premiumIntent({ plan: null }), client),
+    ).resolves.toBe("EXTERNAL_SHEET");
+    expect(findUnique).toHaveBeenCalledTimes(1);
+  });
+
+  it("a threaded plan still respects the rollout gate and the opt-in", async () => {
+    // Threading the decision must not become a way around the two checks that
+    // are NOT about the plan. Unconfigured Sheet ⇒ API rail even for MAX.
+    unprovisionSheet();
+    const { client } = clientReturning(settledUser("MAX"));
+    await expect(
+      resolvePublishDestination(premiumIntent({ plan: "MAX" }), client),
+    ).resolves.toBe("PUBLISH_QUEUE");
+    provisionSheet();
+    // …and a post that never opted in is the API rail regardless of tier.
+    await expect(
+      resolvePublishDestination(intent({ plan: "MAX" }), client),
+    ).resolves.toBe("PUBLISH_QUEUE");
+  });
+});
+
+describe("⛳ a THREADED plan and a RELOADED one resolve identically", () => {
+  // Threading the decision is only safe if it is the same rule. The reload path
+  // runs the raw column through `effectivePlanForHandoff`, which narrows the
+  // `ULTRA` tombstone spec Q17 left in the Postgres enum down to MAX. A
+  // threaded plan is the PRISMA enum too, so it must get the same narrowing —
+  // otherwise an ULTRA row would land on a different rail depending only on
+  // whether its caller happened to supply a plan.
+  it("the ULTRA tombstone narrows to MAX on BOTH paths", async () => {
+    const reloaded = clientReturning({
+      plan: "ULTRA",
+      trialEndsAt: null,
+      stripeSubscriptionId: "sub_live",
+      trialDecisionMade: true,
+    });
+    await expect(
+      resolvePublishDestination(premiumIntent(), reloaded.client),
+    ).resolves.toBe("EXTERNAL_SHEET");
+    expect(reloaded.findUnique).toHaveBeenCalledTimes(1);
+
+    const threaded = clientReturning(null);
+    await expect(
+      resolvePublishDestination(
+        // The Prisma enum is what `ScheduleIntent.plan` is typed as; `PlanTier`
+        // is the narrowed form. This cast is the tombstone, deliberately.
+        premiumIntent({ plan: "ULTRA" as never }),
+        threaded.client,
+      ),
+    ).resolves.toBe("EXTERNAL_SHEET");
+    // …and it got there WITHOUT a read, which is why `clientReturning(null)`
+    // (a row that does not exist) is safe to hand it here.
+    expect(threaded.findUnique).not.toHaveBeenCalled();
+  });
+
+  it.each(PLAN_TIERS)(
+    "agree on %s — threaded and reloaded pick the same rail",
+    async (tier) => {
+      const reloaded = clientReturning(settledUser(tier));
+      const viaReload = await resolvePublishDestination(
+        premiumIntent(),
+        reloaded.client,
+      );
+      const threaded = clientReturning(settledUser(tier));
+      const viaThread = await resolvePublishDestination(
+        premiumIntent({ plan: tier }),
+        threaded.client,
+      );
+      expect(viaThread).toBe(viaReload);
+    },
+  );
+});

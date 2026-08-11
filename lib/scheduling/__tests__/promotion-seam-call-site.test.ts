@@ -29,11 +29,39 @@ const ENQUEUE = path.join(ROOT, "lib", "scheduling", "enqueue.ts");
 const ROUTE_SRC = fs.readFileSync(ROUTE, "utf8");
 const ENQUEUE_SRC = fs.readFileSync(ENQUEUE, "utf8");
 
+/**
+ * ⚠️ COMMENTS ARE STRIPPED BEFORE ANY OFFSET IS TAKEN, AND THAT IS LOAD-BEARING.
+ *
+ * Every assertion below is an `indexOf` on a symbol name, so a symbol MENTIONED
+ * IN PROSE is indistinguishable from one that is CALLED. That is not
+ * hypothetical: a docblock added at the top of `patchHandler` explaining the
+ * promotion charge put the string `recordScheduledPostPublishable` ~1,400 lines
+ * ABOVE the real call, which
+ *
+ *   · broke the two guard-slice tests outright (the slice ran backwards), and
+ *   · would have made the whole "THE CHARGE RUNS BEFORE EVERY WRITE" block pass
+ *     VACUOUSLY — every `toBeLessThan` comparing against a comment that sits
+ *     before all the writes by construction. A green suite proving nothing is
+ *     worse than a red one.
+ *
+ * So the scanner reads CODE only. This is the same treatment
+ * `__tests__/design/batch-plan-not-auto-publishable.test.ts` gives its own
+ * source scan, and for the same reason.
+ */
+function code(src: string): string {
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .split("\n")
+    .filter((l) => !l.trim().startsWith("//"))
+    .join("\n");
+}
+
 /** The PATCH handler body only — the file also holds GET/DELETE. */
 const PATCH_BODY = (() => {
-  const start = ROUTE_SRC.indexOf("async function patchHandler");
+  const src = code(ROUTE_SRC);
+  const start = src.indexOf("async function patchHandler");
   expect(start, "patchHandler disappeared from app/api/posts/[id]/route.ts").toBeGreaterThan(-1);
-  return ROUTE_SRC.slice(start);
+  return src.slice(start);
 })();
 
 const at = (needle: string, hay = PATCH_BODY) => hay.indexOf(needle);
@@ -80,6 +108,23 @@ describe("PATCH /api/posts/[id] — the promotion seam exists", () => {
     );
     expect(guard).toMatch(/!isExistingTutorialPost/);
   });
+
+  it("GUARDS THE GUARD: the comment stripper does not blind or fake the scan", () => {
+    // Half 1 — prose naming the seam cannot be mistaken for the call. This is
+    // the exact shape that broke this file.
+    expect(code("  // recordScheduledPostPublishable is charged here\nconst x = 1;")).not.toContain(
+      "recordScheduledPostPublishable",
+    );
+    expect(code("/**\n * recordScheduledPostPublishable\n */\nconst y = 2;")).not.toContain(
+      "recordScheduledPostPublishable",
+    );
+    // Half 2 — and it still sees real code, so the assertions above are not
+    // passing against an empty string.
+    expect(code("await recordScheduledPostPublishable(intent, id);")).toContain(
+      "recordScheduledPostPublishable",
+    );
+    expect(PATCH_BODY).toContain("const promotesToPublishable =");
+  });
 });
 
 describe("THE CHARGE RUNS BEFORE EVERY WRITE — refusal must change nothing", () => {
@@ -123,7 +168,9 @@ describe("enqueueScheduledPublish charges before both rails", () => {
   // Scoped to the FUNCTION BODY: the module docblock quotes the old hand-rolled
   // `postQueue.add` sequence verbatim, and a whole-file search would match that
   // comment at offset ~639 and make the ordering assertions nonsense.
-  const BODY = ENQUEUE_SRC.slice(ENQUEUE_SRC.indexOf("export async function enqueueScheduledPublish"));
+  const BODY = code(ENQUEUE_SRC).slice(
+    code(ENQUEUE_SRC).indexOf("export async function enqueueScheduledPublish"),
+  );
   const chargeAt = BODY.indexOf("await recordScheduledPostPublishable(");
 
   it("calls the seam", () => {
