@@ -285,7 +285,17 @@ describe("PostPlannerTable — what Add row actually does", () => {
     expect(draftCalls[0].campaignId).toBeUndefined();
   });
 
-  it("opens the slideout bound to the REAL created row, not a temp id", async () => {
+  /**
+   * INVERTED 2026-08-10, owner: "when u add a new ropw it shpuldnt trigger the
+   * slideout the user should be able to add new roles back to back".
+   *
+   * This previously asserted the slide-out OPENED on the real created row. The
+   * row-id half of that was the point — a temp id would have opened an editor
+   * on something the server had never seen — and it is preserved below by
+   * asserting the row lands with its real id. What changed is only whether the
+   * editor is thrown in the creator's face afterwards.
+   */
+  it("does NOT open the slideout — adds are meant to be back-to-back", async () => {
     const created = post("real-row-9", todayAt(10), "camp-1");
     stubFetch({
       campaigns: [campaign("camp-1", 3)],
@@ -296,8 +306,33 @@ describe("PostPlannerTable — what Add row actually does", () => {
     render(<PostPlannerTable onRowClick={onRowClick} />);
 
     fireEvent.click(await screen.findByTestId("add-post-footer-upNext"));
-    await waitFor(() => expect(onRowClick).toHaveBeenCalled());
-    expect(onRowClick.mock.calls[0][2]).toBe("real-row-9");
+    await waitFor(() => expect(draftCalls.length).toBe(1));
+    // The row is committed…
+    await waitFor(() =>
+      expect(screen.getAllByTestId("planner-row").length).toBe(2),
+    );
+    // …and nothing was opened on top of it.
+    expect(onRowClick).not.toHaveBeenCalled();
+  });
+
+  it("two adds in a row create TWO rows — the in-flight guard must not eat the second", async () => {
+    // The guard keys on (campaignId, slotIndex, scheduledAt). Add row passes a
+    // CONSTANT campaignId and slotIndex, so without the scheduledAt in the key
+    // both clicks collide and the second is silently swallowed as a
+    // double-click. That is the exact failure "back to back" describes.
+    stubFetch({
+      campaigns: [campaign("camp-1", 3)],
+      posts: [post("p-1", todayAt(9), "camp-1")],
+    });
+    render(<PostPlannerTable onRowClick={() => {}} />);
+
+    fireEvent.click(await screen.findByTestId("add-post-footer-upNext"));
+    await waitFor(() => expect(draftCalls.length).toBe(1));
+    fireEvent.click(screen.getByTestId("add-post-footer-upNext"));
+    await waitFor(() => expect(draftCalls.length).toBe(2));
+
+    // Distinct slots, so they are two real rows rather than one row twice.
+    expect(draftCalls[0].scheduledAt).not.toBe(draftCalls[1].scheduledAt);
   });
 
   it("a refused create surfaces the SERVER's reason, never a bare failure", async () => {
