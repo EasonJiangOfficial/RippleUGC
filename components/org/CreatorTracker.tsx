@@ -33,6 +33,9 @@ export interface TrackerCreator {
   name: string | null;
   email?: string | null;
   image: string | null;
+  /** ISO membership join date (OrgRosterCreator.joinedAt, ridden verbatim —
+   *  both callers already pass the full roster row here). */
+  joinedAt: string;
   tracker: TrackerFieldsPayload;
 }
 
@@ -60,6 +63,18 @@ const LIGHT_ORDER: TrackerLight[] = ["GREEN", "YELLOW", "RED"];
 /** ISO datetime → the "YYYY-MM-DD" a native date input expects (or ""). */
 function toDateInputValue(iso: string | null): string {
   return iso ? iso.slice(0, 10) : "";
+}
+
+/** ISO membership join date → a locale-formatted display date. */
+function formatJoinedDate(iso: string): string {
+  return new Date(iso).toLocaleDateString();
+}
+
+/** Whole days between the membership join date and now (never negative —
+ *  clock skew or a same-day join both read as 0, not -1). */
+function daysInProgram(iso: string, now: Date = new Date()): number {
+  const ms = now.getTime() - new Date(iso).getTime();
+  return Math.max(0, Math.floor(ms / 86_400_000));
 }
 
 /** Merge a PATCH partial into a tracker payload, translating phaseId → phase. */
@@ -170,11 +185,17 @@ export function CreatorTracker({
         .
       </p>
       <div className="-mx-6 overflow-x-auto">
-        <table className="w-full min-w-[960px]">
+        <table className="w-full min-w-[1200px]">
           <thead>
             <tr className="border-b border-themed">
               <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
                 Creator
+              </th>
+              <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
+                Date joined
+              </th>
+              <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
+                Days in program
               </th>
               <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
                 Light
@@ -276,6 +297,15 @@ function TrackerRow({
             {c.name ?? "Unknown Creator"}
           </span>
         </div>
+      </td>
+
+      {/* Date joined + days in program — membership join date, distinct from
+          the tracker's own (leader-editable) Start date column. */}
+      <td className="px-4 py-3 text-sm text-themed-muted">
+        {formatJoinedDate(c.joinedAt)}
+      </td>
+      <td className="px-4 py-3 text-sm text-themed-muted">
+        {daysInProgram(c.joinedAt)}
       </td>
 
       {/* Traffic light */}

@@ -146,6 +146,23 @@ function isEditorRole(role: string): boolean {
 }
 
 /**
+ * A VA seat's VaAssignment rows (which creators they manage) outlive a role
+ * change or removal today with NO cleanup path at all — unlike EDITOR, which
+ * detaches its claimed pool tasks below. `VaAssignment.creatorUserId` is
+ * globally UNIQUE (one VA per creator), so an orphaned row doesn't just look
+ * stale: it permanently blocks reassigning that creator to a new VA (the
+ * assign route 409s "already assigned to another VA" against a VA who no
+ * longer holds a seat). Jomar/Discord, 2026-08-10: "when i turn off VAs it
+ * doesnt disappear."
+ */
+async function detachVaFromOrg(
+  client: Prisma.TransactionClient,
+  vaUserId: string,
+) {
+  await client.vaAssignment.deleteMany({ where: { vaUserId } });
+}
+
+/**
  * Apply the role write — including the ownership-transfer demotion when promoting
  * to OWNER. Runs on either the base client or a transaction client so the caller
  * can compose it with an editor-detach in ONE transaction (DE1: an editor whose
@@ -232,6 +249,7 @@ export async function changeTeamRole(
   }
 
   const detaching = isEditorRole(member.role) && !isEditorRole(role);
+  const detachingVa = member.role === "VA" && role !== "VA";
   // NO REMINDER CLEANUP ON DEMOTION — REMOVED 2026-08-09, DELIBERATELY.
   //
   // Demoting OWNER/MANAGER → a staff role used to delete every CreatorReminder
@@ -247,13 +265,15 @@ export async function changeTeamRole(
   // now be silent loss of the ORG's data because one person's role changed.
   // detachEditorFromOrg is NOT the same case: an unclaimed task must return to
   // the pool or nobody can pick it up.
-  const updated = detaching
-    ? await prisma.$transaction(async (tx) => {
-        const u = await applyRoleUpdate(tx, orgId, memberId, role);
-        await detachEditorFromOrg(tx, member.userId, orgId);
-        return u;
-      })
-    : await applyRoleUpdate(prisma, orgId, memberId, role);
+  const updated =
+    detaching || detachingVa
+      ? await prisma.$transaction(async (tx) => {
+          const u = await applyRoleUpdate(tx, orgId, memberId, role);
+          if (detaching) await detachEditorFromOrg(tx, member.userId, orgId);
+          if (detachingVa) await detachVaFromOrg(tx, member.userId);
+          return u;
+        })
+      : await applyRoleUpdate(prisma, orgId, memberId, role);
 
   return {
     status: "updated",
@@ -360,10 +380,14 @@ export async function removeTeamMember(
   }
 
   const isEditorSeat = member.role === "EDITOR" || member.role === "HEAD_EDITOR";
+  const isVaSeat = member.role === "VA";
   await prisma.$transaction(async (tx) => {
     await tx.brandTeamMember.delete({ where: { id: memberId } });
     if (isEditorSeat) {
       await detachEditorFromOrg(tx, member.userId, orgId);
+    }
+    if (isVaSeat) {
+      await detachVaFromOrg(tx, member.userId);
     }
     // NO REMINDER CLEANUP — see the matching note in changeTeamRole. A
     // per-creator reminder is the ORG's since 2026-08-09, not its author's, so a

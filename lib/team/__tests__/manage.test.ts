@@ -44,6 +44,13 @@ const mocks = vi.hoisted(() => {
     creatorReminder: {
       deleteMany: vi.fn(async () => ({ count: 0 })),
     },
+    // The VA↔creator link (VaAssignment.vaUserId). A demoted/removed VA seat
+    // must free its assigned creators (Jomar/Discord, 2026-08-10: "when i
+    // turn off VAs it doesnt disappear") the same way an EDITOR seat detaches
+    // its claimed pool tasks above.
+    vaAssignment: {
+      deleteMany: vi.fn(async () => ({ count: 0 })),
+    },
     $queryRaw: vi.fn(async () => []),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     $transaction: vi.fn(async (fn: (tx: any) => unknown) => fn(prisma)),
@@ -360,6 +367,83 @@ describe("changeTeamRole", () => {
       expect(brk.data).toEqual({ endedAt: expect.any(Date) });
     },
   );
+
+  // ── The VA-parity bug (Jomar/Discord, 2026-08-10) ───────────────────────
+  // A VA seat's VaAssignment rows (which creators they manage) are NEVER
+  // cleaned up by a role change today — unlike EDITOR, which detaches its
+  // pool tasks above. So a creator who was assigned to a VA that gets
+  // demoted stays stuck to that departed VA forever: the row survives, and
+  // since VaAssignment.creatorUserId is globally UNIQUE, no other VA can
+  // ever be assigned to that creator again (POST /va-assignments 409s
+  // "already assigned to another VA").
+  it("demoting a VA away from VA frees their assigned creators (deletes VaAssignment rows)", async () => {
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "va-gone",
+      role: "VA",
+    });
+    mocks.prisma.brandTeamMember.update.mockResolvedValue({
+      id: "m-va",
+      userId: "va-gone",
+      role: "MANAGER",
+      user: { name: "Staff", email: "s@example.com", image: null },
+    });
+
+    const result = await changeTeamRole(ORG_ID, "m-va", "MANAGER");
+
+    expect(result.status).toBe("updated");
+    if (result.status === "updated") expect(result.member.role).toBe("MANAGER");
+    // Role write + VA-assignment cleanup ran inside ONE transaction.
+    expect(mocks.prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.prisma.vaAssignment.deleteMany).toHaveBeenCalledWith({
+      where: { vaUserId: "va-gone" },
+    });
+  });
+
+  it("changing VA → EDITOR is STILL a VA departure — EDITOR has no VaAssignment access", async () => {
+    // Confined staff roles do not share a capability scope: an EDITOR cannot
+    // see /va, so moving VA → EDITOR must detach the same as VA → MANAGER
+    // does. Mirrors the existing HEAD_EDITOR → VA editor-detach case above —
+    // landing on ANOTHER confined role does not exempt the departure from
+    // the ORIGINAL role's cleanup.
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "va-1",
+      role: "VA",
+    });
+    mocks.prisma.brandTeamMember.update.mockResolvedValue({
+      id: "m-va",
+      userId: "va-1",
+      role: "EDITOR",
+      user: { name: "Staff", email: "s@example.com", image: null },
+    });
+
+    const result = await changeTeamRole(ORG_ID, "m-va", "EDITOR");
+
+    expect(result.status).toBe("updated");
+    expect(mocks.prisma.vaAssignment.deleteMany).toHaveBeenCalledWith({
+      where: { vaUserId: "va-1" },
+    });
+  });
+
+  it("PROMOTING a MANAGER → VA does NOT touch VaAssignment rows (was never a VA)", async () => {
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "mgr-1",
+      role: "MANAGER",
+    });
+    mocks.prisma.brandTeamMember.update.mockResolvedValue({
+      id: "m-mgr",
+      userId: "mgr-1",
+      role: "VA",
+      user: { name: "Staff", email: "s@example.com", image: null },
+    });
+
+    const result = await changeTeamRole(ORG_ID, "m-mgr", "VA");
+
+    expect(result.status).toBe("updated");
+    expect(mocks.prisma.vaAssignment.deleteMany).not.toHaveBeenCalled();
+  });
 
   it("changing EDITOR → HEAD_EDITOR stays in the editor pool — NO detach", async () => {
     mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
@@ -904,6 +988,39 @@ describe("removeTeamMember", () => {
     // The editor detach is a DIFFERENT case and still runs: an unclaimed task
     // must return to the pool or nobody can pick it up.
     expect(mocks.prisma.editTask.findMany).toHaveBeenCalled();
+  });
+
+  // ── The VA-parity bug (Jomar/Discord, 2026-08-10) ───────────────────────
+  // Same gap as changeTeamRole: removing a VA seat outright must also free
+  // the creators it managed, or they stay invisibly stuck to a VA who no
+  // longer has a seat at all.
+  it("removing a VA seat deletes their VaAssignment rows (frees the assigned creators)", async () => {
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "va-gone",
+      role: "VA",
+    });
+    mocks.prisma.brandTeamMember.delete.mockResolvedValue({});
+
+    expect(await removeTeamMember(ORG_ID, "m-1", "acting")).toEqual({
+      status: "removed",
+    });
+    expect(mocks.prisma.vaAssignment.deleteMany).toHaveBeenCalledWith({
+      where: { vaUserId: "va-gone" },
+    });
+  });
+
+  it("removing a non-VA seat never touches VaAssignment", async () => {
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "u-2",
+      role: "MANAGER",
+    });
+    mocks.prisma.brandTeamMember.delete.mockResolvedValue({});
+
+    await removeTeamMember(ORG_ID, "m-1", "acting");
+
+    expect(mocks.prisma.vaAssignment.deleteMany).not.toHaveBeenCalled();
   });
 
   it("does NOT touch reminders when the removal is refused (not-found / self)", async () => {

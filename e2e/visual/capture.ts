@@ -439,6 +439,23 @@ const SURFACES: Surface[] = [
     path: "/review/harness/creator-identity-cards",
   },
   {
+    slug: "creators-roster-card",
+    path: "/review/harness/creators-roster-card",
+  },
+  {
+    // Drives the REAL disclosure button so the click actually expands the
+    // account list (not a separately fed "already expanded" fixture) —
+    // proves the dropdown works, not just that it renders collapsed.
+    slug: "creators-roster-card-accounts-expanded",
+    path: "/review/harness/creators-roster-card",
+    action: async (page) => {
+      await page
+        .getByRole("button", { name: /show connected accounts for alicia rivera/i })
+        .click();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
     slug: "campaign-account-status",
     path: "/review/harness/campaign-account-status",
   },
@@ -1863,12 +1880,19 @@ async function main() {
             () => getComputedStyle(document.body).backgroundColor,
           );
           // The two painted `body` backgrounds of the app shell, measured (NOT
-          // guessed): zinc-950 in dark, and the near-white app canvas in light —
-          // which is `rgb(247, 247, 248)`, not pure white. Pinning the real
-          // values is the point; a lenient check would pass on the very mix-up
-          // it exists to catch.
+          // guessed) against the CURRENT tokens (app/globals.css `--background`):
+          // `#0B0905` in dark, `#FAFAFA` in light. Pinning the real values is
+          // the point; a lenient check would pass on the very mix-up it exists
+          // to catch.
+          //
+          // UPDATED 2026-08-11: the V2.1 "Signal/Grid" redesign
+          // (f5af3e57, retiring Paper/Ink) repainted both tokens — the OLD
+          // literals here (`rgb(9, 9, 11)` / `rgb(247, 247, 248)`) went stale
+          // the moment that landed, and every surface in this file has been
+          // failing this assertion (not producing evidence) since, regardless
+          // of which surface's change triggered the capture run.
           const expected =
-            theme === "dark" ? "rgb(9, 9, 11)" : "rgb(247, 247, 248)";
+            theme === "dark" ? "rgb(11, 9, 5)" : "rgb(250, 250, 250)";
           if (bg !== expected) {
             throw new Error(
               `[visual] ${surface.slug} ${viewport.name} ${theme}: body background is ${bg}, expected ${expected} — the ${theme} theme did not apply, so this capture is not evidence.`,

@@ -353,10 +353,14 @@ describe("CommunityCreatorsPage · CreatorCard progress-log freshness", () => {
     expect(chip.className).toContain("--color-warning");
   });
 
-  it("shows 'No updates yet' when the member has never posted", async () => {
+  it("renders no freshness chip when the member has never posted", async () => {
     mockFetch([creatorRow({ latestEntry: null })]);
     render(<CommunityCreatorsPage />);
-    expect(await screen.findByText("No updates yet")).toBeInTheDocument();
+    // Hidden entirely, not a "No updates yet" placeholder (Jomar/Discord,
+    // 2026-08-10). Wait for the roster to actually render first (an
+    // immediate queryByText would just pass on the loading skeleton).
+    await screen.findByText("Alice");
+    expect(screen.queryByText("No updates yet")).toBeNull();
   });
 });
 

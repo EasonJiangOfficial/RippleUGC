@@ -870,11 +870,13 @@ describe("OrgCreatorsRoster · About, portfolio and deals", () => {
     expect(screen.getByText("I make skincare demos.")).toBeTruthy();
   });
 
-  it("says so when a creator has written no About", () => {
+  it("renders no About block at all when a creator has written none", () => {
     renderRoster({
       creators: [creator({ id: "alice", name: "Alice" })],
     });
-    expect(screen.getByText("No about yet")).toBeTruthy();
+    // Hidden entirely, not a "No about yet" placeholder line (Jomar/Discord,
+    // 2026-08-10) — an empty roster card should read as empty, not broken.
+    expect(screen.queryByText(/no about/i)).toBeNull();
   });
 
   it("renders the portfolio link only when one resolved", () => {
@@ -914,9 +916,11 @@ describe("OrgCreatorsRoster · About, portfolio and deals", () => {
     expect(screen.getByText("+1 more")).toBeTruthy();
   });
 
-  it("says so when a creator is on no active campaigns", () => {
+  it("renders no deals block at all when a creator is on no active campaigns", () => {
     renderRoster({ creators: [creator({ id: "alice", name: "Alice" })] });
-    expect(screen.getByText("No active campaigns")).toBeTruthy();
+    // Hidden entirely, not a "No active campaigns" placeholder line
+    // (Jomar/Discord, 2026-08-10) — same empty-state treatment as About.
+    expect(screen.queryByText(/no active campaign/i)).toBeNull();
   });
 });
 
@@ -971,9 +975,11 @@ describe("OrgCreatorsRoster · progress-log freshness", () => {
     expect(chip.className).toContain("--color-warning");
   });
 
-  it("shows 'No updates yet' when the creator has never posted", () => {
+  it("renders no freshness chip at all when the creator has never posted", () => {
     renderRoster();
-    expect(screen.getAllByText("No updates yet")).toHaveLength(3);
+    // Hidden entirely, not a "No updates yet" placeholder line (Jomar/Discord,
+    // 2026-08-10) — same empty-state treatment as About and deals.
+    expect(screen.queryByText(/no updates yet/i)).toBeNull();
   });
 });
 

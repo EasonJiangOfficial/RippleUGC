@@ -527,8 +527,11 @@ function CreatorCard({
         </p>
       )}
 
-      {/* About — headline bold, bio line-clamped */}
-      {c.about.headline || c.about.bio ? (
+      {/* About — headline bold, bio line-clamped. Renders NOTHING when the
+          creator hasn't written one (Jomar/Discord, 2026-08-10): an empty
+          card is cleaner than a row of "No X yet" noise, and the pattern is
+          the SAME one the portfolio link and deals block already use below. */}
+      {(c.about.headline || c.about.bio) && (
         <div className="min-w-0">
           {c.about.headline && (
             <p className="truncate text-body-sm font-medium text-themed">
@@ -541,8 +544,6 @@ function CreatorCard({
             </p>
           )}
         </div>
-      ) : (
-        <p className="text-body-sm italic text-themed-dim">No about yet</p>
       )}
 
       {/* Org-assigned status — pill + dropdown (pill-only when the page passes
@@ -660,44 +661,46 @@ function CreatorCard({
         </a>
       )}
 
-      {/* Active deals */}
-      <div>
-        {c.deals.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {/* `truncate` on the CHIP did nothing: CHIP is an inline-flex, and
-                text-overflow does not apply to a flex container — its text is
-                an anonymous flex item. Worse, `white-space: nowrap` made the
-                chip's min-content width the WHOLE campaign string, and a flex
-                item's automatic minimum size is its min-content width, so the
-                chip could not shrink and hung off the card. The ellipsis
-                belongs on an inner block-level item with its own `min-w-0`. */}
-            {visibleDeals.map((d) => (
-              <span
-                key={`${d.campaignName}::${d.brandName}`}
-                className={`${CHIP} min-w-0 max-w-full text-themed`}
-                title={`${d.campaignName} — ${d.brandName}`}
-              >
-                <span className="min-w-0 truncate">
-                  {d.campaignName} — {d.brandName}
-                </span>
+      {/* Active deals — hidden entirely when empty (Jomar/Discord,
+          2026-08-10). The deals query itself is correct (verified: it reads
+          each member's own non-archived, brand-linked campaigns — see
+          lib/org/roster-row.ts callers and the F9 userId join tests); an
+          empty result is a genuinely-empty roster row, not a broken join, so
+          this gets the SAME empty-state treatment as About above rather than
+          a "No active campaigns" line on every card. */}
+      {c.deals.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* `truncate` on the CHIP did nothing: CHIP is an inline-flex, and
+              text-overflow does not apply to a flex container — its text is
+              an anonymous flex item. Worse, `white-space: nowrap` made the
+              chip's min-content width the WHOLE campaign string, and a flex
+              item's automatic minimum size is its min-content width, so the
+              chip could not shrink and hung off the card. The ellipsis
+              belongs on an inner block-level item with its own `min-w-0`. */}
+          {visibleDeals.map((d) => (
+            <span
+              key={`${d.campaignName}::${d.brandName}`}
+              className={`${CHIP} min-w-0 max-w-full text-themed`}
+              title={`${d.campaignName} — ${d.brandName}`}
+            >
+              <span className="min-w-0 truncate">
+                {d.campaignName} — {d.brandName}
               </span>
-            ))}
-            {extraDeals > 0 && (
-              <span
-                className="shrink-0 font-mono text-mono-data text-themed-dim"
-                title={c.deals
-                  .slice(MAX_VISIBLE_DEALS)
-                  .map((d) => `${d.campaignName} — ${d.brandName}`)
-                  .join(", ")}
-              >
-                +{extraDeals} more
-              </span>
-            )}
-          </div>
-        ) : (
-          <p className="text-body-sm text-themed-dim">No active campaigns</p>
-        )}
-      </div>
+            </span>
+          ))}
+          {extraDeals > 0 && (
+            <span
+              className="shrink-0 font-mono text-mono-data text-themed-dim"
+              title={c.deals
+                .slice(MAX_VISIBLE_DEALS)
+                .map((d) => `${d.campaignName} — ${d.brandName}`)
+                .join(", ")}
+            >
+              +{extraDeals} more
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Footer actions — wraps, so a narrow grid column can never push an
           action past the card border. */}

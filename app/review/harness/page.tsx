@@ -165,6 +165,11 @@ export default function HarnessIndex() {
       label: "Creator card identity — displayName null vs populated",
     },
     {
+      href: "/review/harness/creators-roster-card",
+      label:
+        "Creators roster card + tracker — empty-state noise removed, date joined / days in program",
+    },
+    {
       href: "/review/harness/campaign-account-status",
       label:
         "Campaign vs accounts page — expired-account label agreement",

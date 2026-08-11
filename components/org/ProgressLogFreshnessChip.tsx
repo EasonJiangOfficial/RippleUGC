@@ -8,7 +8,10 @@
  *   - has an entry today          → "Logged today" (small green dot)
  *   - has an entry, but stale      → "Last update Nd ago", text-themed-dim
  *   - stale ≥PROGRESS_LOG_STALE_DAYS → same text, amber/warning tone
- *   - no entry ever                → "No updates yet", text-themed-dim, no icon
+ *   - no entry ever                → renders NOTHING (Jomar/Discord,
+ *     2026-08-10: a card-wide row of "No X yet" lines reads as broken, not
+ *     empty — the same call made for the About block and the deals chips on
+ *     components/org/OrgCreatorsRoster's card).
  */
 import {
   computeProgressLogFreshness,
@@ -23,7 +26,7 @@ export function ProgressLogFreshnessChip({
   const freshness = computeProgressLogFreshness(latestEntry?.entryDate ?? null);
 
   if (freshness.kind === "never") {
-    return <span className="text-xs text-themed-dim">No updates yet</span>;
+    return null;
   }
 
   if (freshness.kind === "today") {

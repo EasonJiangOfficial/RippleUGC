@@ -328,6 +328,7 @@ export default function CommunityCreatorsPage() {
                 id: m.id,
                 name: m.name,
                 image: m.image,
+                joinedAt: m.joinedAt,
                 tracker: m.tracker,
               }))}
               phaseOptions={phaseOptions}
