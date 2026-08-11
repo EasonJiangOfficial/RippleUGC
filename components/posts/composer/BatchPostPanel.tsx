@@ -54,6 +54,8 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/shadcn/card";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { Input } from "@/components/ui/Input";
+import { Toggle } from "@/components/ui/Toggle";
+import type { ReviewLinkSurface } from "@/lib/review-link/types";
 import {
   BatchSourceScreen,
   nextStagedRef,
@@ -176,6 +178,21 @@ export function BatchPostPanel({
   );
   const [hashtags, setHashtags] = useState("");
   const [premium, setPremium] = useState(PREMIUM_RAIL_OPT_IN_DEFAULT);
+  /**
+   * "Require approval before publishing" — the creator's own pre-publish hold,
+   * for every video in the batch.
+   *
+   * DEFAULT ON (owner, 2026-08-10: *"this should be on by default not off it
+   * should be opt out not opt in"*), matching the single-post composer's own
+   * `useState(true)`. One toggle for N videos: the hold is a decision about the
+   * WORKFLOW ("someone signs these off before they go out"), not about a clip,
+   * and a batch exists precisely to stop asking the same question N times. A
+   * creator who wants a different answer for one video edits that row in the
+   * planner, where the per-post toggle already lives.
+   *
+   * ⚠️ NOT read directly on a brand-owned deal — see `brandApprovalManaged`.
+   */
+  const [requireApproval, setRequireApproval] = useState(true);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [tiktokByAccount, setTiktokByAccount] = useState<
     Record<string, TikTokSettings>
@@ -191,6 +208,10 @@ export function BatchPostPanel({
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<Record<string, BatchRunProgress>>({});
   const [outcomes, setOutcomes] = useState<readonly BatchOutcome[]>([]);
+  /** ref → the live review link for that video's row, once we have its URL. */
+  const [reviewLinks, setReviewLinks] = useState<
+    Readonly<Record<string, ReviewLinkSurface>>
+  >({});
   const abortRef = useRef<AbortController | null>(null);
   // The REF is the real lock — two fast clicks both pass a state-only guard.
   const runningRef = useRef(false);
@@ -227,6 +248,20 @@ export function BatchPostPanel({
     () => campaigns.find((c) => c.id === campaignId) ?? null,
     [campaigns, campaignId],
   );
+  /**
+   * Does a BRAND own approval on the chosen deal? Then the brand's setting
+   * decides and the creator's per-post flag is never read server-side
+   * (lib/approval/gate.ts — the brand branch wins outright). Rendering a
+   * defeatable toggle there would be a control the server overrides, so the
+   * panel states the fact instead. Same predicate, same reasoning and the same
+   * `brandId` signal the single-post composer uses.
+   */
+  const brandApprovalManaged = !!campaign?.brandId;
+  /**
+   * Is an approval hold in play for this batch at all? Only then is a review
+   * link worth surfacing per row — that link is what a held post is waiting on.
+   */
+  const approvalInPlay = brandApprovalManaged || requireApproval;
   /** Live accounts for the chosen campaign (expired tokens can't publish). */
   const availableAccounts = useMemo(() => {
     const roster = campaign ? campaign.connectedAccounts : [];
@@ -431,6 +466,11 @@ export function BatchPostPanel({
     () => ({
       accountIds,
       premiumRail: premium,
+      // Omitted on a brand-owned deal: the flag is inert there, and sending it
+      // would persist a creator intent the gate will never consult.
+      ...(brandApprovalManaged
+        ? {}
+        : { creatorRequireApproval: requireApproval }),
       ...(campaignId ? { campaignId } : {}),
       ...(hashtags.trim() ? { hashtags: hashtags.trim() } : {}),
       ...(tiktokSelected.length > 0
@@ -463,8 +503,10 @@ export function BatchPostPanel({
     }),
     [
       accountIds,
+      brandApprovalManaged,
       campaignId,
       hashtags,
+      requireApproval,
       instagramByAccount,
       instagramSelected,
       premium,
@@ -512,13 +554,55 @@ export function BatchPostPanel({
 
         // Refetch the planner only when something actually landed.
         if (result.some((o) => o.status === "planned")) onScheduled();
+
+        // ⛳ THE PUBLIC REVIEW LINK PER ROW. Owner: *"for the approval thing
+        // each public link should display with the files"*.
+        //
+        // WHY IT HAS TO BE FETCHED AT ALL: `POST /api/posts` already mints the
+        // link (it awaits `syncReviewLinkForPostSafe` before answering) but
+        // DELIBERATELY strips every link column from its 201 — see the
+        // `REVIEW_LINK_RAW_COLUMNS` spread there. So the row exists with a live
+        // token and we do not have its URL.
+        //
+        // WHY HERE AND NOT IN A RENDER EFFECT: this endpoint WRITES, and
+        // lib/review-link/surface.ts states the rule — "a click, never a
+        // render". This runs inside the creator's own "Schedule N videos"
+        // press. `syncReviewLinkForPost` KEEPs a live token, so it returns the
+        // SAME URL the post was born with rather than rotating it.
+        //
+        // Sequential and best-effort: a refusal leaves the ref absent, and the
+        // row renders its honest "there is a link, press copy" state instead of
+        // claiming there is none.
+        if (approvalInPlay) {
+          const call = runDeps?.fetch ?? fetch;
+          for (const o of result) {
+            if (o.status !== "planned") continue;
+            try {
+              const res = await call(
+                `/api/posts/${encodeURIComponent(o.postId)}/review-link`,
+                { method: "POST", signal: controller.signal },
+              );
+              if (!res.ok) continue;
+              const body = (await res.json().catch(() => null)) as {
+                reviewLink?: ReviewLinkSurface | null;
+              } | null;
+              const link = body?.reviewLink;
+              if (link?.url) {
+                setReviewLinks((prev) => ({ ...prev, [o.ref]: link }));
+              }
+            } catch {
+              // Offline, aborted, or a malformed body — the row keeps its
+              // honest not-yet state and its copy button still mints.
+            }
+          }
+        }
       } finally {
         setRunning(false);
         abortRef.current = null;
         runningRef.current = false;
       }
     },
-    [onScheduled, runDeps, targets],
+    [approvalInPlay, onScheduled, runDeps, targets],
   );
 
   /**
@@ -745,6 +829,37 @@ export function BatchPostPanel({
               />
             </label>
 
+            {/* ─── Require approval — the SAME creator hold the single-post
+                composer offers, worded identically on purpose: two surfaces
+                that read differently are two features as far as a creator is
+                concerned. ONE toggle for the whole batch (see the state's
+                docblock), DEFAULT ON.
+
+                On a brand-owned deal there is no toggle at all — the brand's
+                setting decides, `postNeedsApproval` never reads the creator
+                flag, and a control the server overrides is worse than none.
+                The line that replaces it says which it is. */}
+            {brandApprovalManaged ? (
+              <p
+                data-testid="batch-post-approval-brand-managed"
+                className="rounded-xl border border-themed px-3 py-2 text-control text-themed-muted"
+              >
+                This UGC Deal&apos;s brand decides whether these posts are held
+                for approval — it isn&apos;t your choice to make here.
+              </p>
+            ) : (
+              <div className="rounded-xl border border-themed p-3">
+                <Toggle
+                  checked={requireApproval}
+                  onChange={setRequireApproval}
+                  tone="emerald"
+                  testId="batch-post-require-approval-toggle"
+                  label="Require approval before publishing"
+                  description="Hold this post at Pending approval. It won't publish until you approve it here, or someone approves it through this post's review link."
+                />
+              </div>
+            )}
+
             {capLine && (
               <p
                 data-testid="batch-post-cap-warning"
@@ -868,6 +983,8 @@ export function BatchPostPanel({
             onRetry={retry}
             onStop={stop}
             onDone={onBack}
+            // Undefined when no hold is in play — no link block, no fetch.
+            reviewLinks={approvalInPlay ? reviewLinks : undefined}
           />
         )}
       </Card>

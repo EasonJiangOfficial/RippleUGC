@@ -18,7 +18,9 @@
 import { AlertCircle, Check } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
+import { ReviewLinkShare } from "@/components/posts/ReviewLinkShare";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import type { ReviewLinkSurface } from "@/lib/review-link/types";
 import type { BatchOutcome } from "@/lib/planner/batch-plan";
 import type { BatchRunProgress } from "@/lib/planner/batch-plan-run";
 import type { StagedItem } from "@/components/posts/composer/BatchSourceScreen";
@@ -35,6 +37,7 @@ export function BatchResultsScreen({
   onRetry,
   onStop,
   onDone,
+  reviewLinks,
 }: {
   readonly items: readonly StagedItem[];
   readonly outcomes: readonly BatchOutcome[];
@@ -48,6 +51,25 @@ export function BatchResultsScreen({
   readonly onRetry: () => void;
   readonly onStop: () => void;
   readonly onDone: () => void;
+  /**
+   * ⛳ THE PUBLIC REVIEW LINK, ON THE FILE'S OWN ROW (owner, 2026-08-10: *"for
+   * the approval thing each public link should display with the files"*).
+   *
+   * Keyed by the item's `ref`, so the link sits on the row carrying the
+   * filename the creator staged — no cross-referencing an id.
+   *
+   * ⚠️ THREE STATES, AND ONLY THE FIRST SHOWS A URL:
+   *   undefined prop  → this flow has no approval hold (the PLAN flow). Nothing
+   *                     is rendered and nothing is fetched.
+   *   ref present     → the fetched, live link. Its URL is on screen, copyable.
+   *   ref ABSENT      → we do not have the URL for this row yet (the fetch was
+   *                     refused, rate-limited, or the creator is offline). The
+   *                     row still shows the affordance and a copy that mints on
+   *                     the click — it must never claim the link does not
+   *                     exist, because `POST /api/posts` mints one before it
+   *                     answers. That honesty rule is 16a96fa6's.
+   */
+  readonly reviewLinks?: Readonly<Record<string, ReviewLinkSurface>>;
 }) {
   const byRef = new Map(outcomes.map((o) => [o.ref, o]));
 
@@ -121,6 +143,29 @@ export function BatchResultsScreen({
                     className="mt-0.5 block text-control text-[var(--color-warning)]"
                   >
                     Planned, but not sent to the editors — {outcome.editFailure}
+                  </span>
+                )}
+                {/* The link for THIS file. `card` when we hold a live URL (it
+                    renders the URL itself, which is what "display with the
+                    files" asks for); `row` when we do not, which is the same
+                    label plus a copy that mints on the click. Never a dead
+                    field and never a claim of absence. */}
+                {reviewLinks && outcome?.status === "planned" && (
+                  <span
+                    data-testid={`batch-review-link-${item.ref}`}
+                    className="mt-1 block"
+                  >
+                    <ReviewLinkShare
+                      postId={outcome.postId}
+                      variant={reviewLinks[item.ref] ? "card" : "row"}
+                      link={
+                        reviewLinks[item.ref] ?? {
+                          state: "NONE",
+                          url: null,
+                          expiresAt: null,
+                        }
+                      }
+                    />
                   </span>
                 )}
                 {!outcome && p?.phase === "sourcing" && typeof p.pct === "number" && (

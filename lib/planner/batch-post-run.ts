@@ -89,6 +89,18 @@ export interface BatchPostTargets {
   readonly campaignId?: string;
   readonly hashtags?: string;
   readonly premiumRail: boolean;
+  /**
+   * ⛳ THE APPROVAL HOLD, FOR THE WHOLE BATCH. `POST /api/posts`'s own field
+   * name, sent verbatim, so the hold every row gets is decided by exactly the
+   * predicate the single-post path uses (`postNeedsApproval`,
+   * lib/approval/gate.ts) — there is no batch copy of the rule.
+   *
+   * `false` is SENT, not omitted: this composer did ask, and the route only
+   * leaves the column NULL for a caller that never offered the choice.
+   * Omitted entirely on a brand-owned deal, where the brand's setting decides
+   * and the flag is never read.
+   */
+  readonly creatorRequireApproval?: boolean;
   readonly tiktokSettings?: Record<string, unknown>;
   readonly youtubeSettings?: Record<string, unknown>;
   readonly instagramSettings?: Record<string, unknown>;
@@ -218,6 +230,9 @@ export async function runBatchPost(
           scheduledAt: item.scheduledAt,
           accountIds: targets.accountIds,
           premiumRail: targets.premiumRail,
+          ...(targets.creatorRequireApproval !== undefined
+            ? { creatorRequireApproval: targets.creatorRequireApproval }
+            : {}),
           ...(targets.campaignId ? { campaignId: targets.campaignId } : {}),
           ...(targets.hashtags ? { hashtags: targets.hashtags } : {}),
           ...(targets.tiktokSettings

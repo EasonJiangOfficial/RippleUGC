@@ -192,6 +192,17 @@ export interface ComposerCampaign {
   readonly name: string;
   readonly defaultHashtags?: string | null;
   readonly connectedAccounts: ReadonlyArray<ComposerAccount>;
+  /**
+   * The owning brand, when a brand owns this deal.
+   *
+   * Read for ONE thing: does a brand own the approval decision on posts into
+   * it? When it does, the creator's per-post hold is inert server-side (the
+   * brand branch of `postNeedsApproval` wins and never reads the flag), so the
+   * batch panel says so instead of offering a control the server overrides.
+   * Absent on a stale payload → treated as the creator's own deal, which is
+   * the same direction `PlannerSlideout` fails.
+   */
+  readonly brandId?: string | null;
 }
 
 export interface NewVideoComposerProps {
