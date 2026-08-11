@@ -4,10 +4,12 @@
  */
 
 import dotenv from "dotenv";
-import path from "path";
+import { envLocalPath } from "./env-local-path";
 
-// Load .env.local so DATABASE_URL is available
-dotenv.config({ path: path.resolve(process.cwd(), ".env.local") });
+// Load .env.local so DATABASE_URL is available. Resolved via `envLocalPath()`
+// rather than plain `process.cwd()` because a git worktree has no `.env.local`
+// of its own — see that module.
+dotenv.config({ path: envLocalPath() });
 
 import { PrismaClient } from "@prisma/client";
 import { boundedDatasourcesFromEnv } from "@/lib/prisma-pool-bound";
