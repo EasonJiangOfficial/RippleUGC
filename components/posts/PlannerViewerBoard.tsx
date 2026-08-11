@@ -50,12 +50,12 @@ import {
 import { formatEditTimeLabel, readTiming } from "@/components/posts/viewerPostTiming";
 import {
   groupPosts,
-  PHASE_PILL_STYLES,
   type CreativePhase,
   type PhaseGroup,
   type PlannerCampaign,
   type PlannerPost,
 } from "@/lib/planner/grouping";
+import { PHASE_PILL_STYLES } from "@/components/posts/phase-pill-styles";
 import {
   decodeSnapshot,
   safeExternalHref,

@@ -86,10 +86,10 @@ import {
   type BrandGroup,
 } from "@/lib/planner/grouping";
 import {
-  PHASE_PILL_STYLES,
   coerceCreativePhase,
   type CreativePhase,
 } from "@/lib/planner/creative-phase";
+import { PHASE_PILL_STYLES } from "@/components/posts/phase-pill-styles";
 import { EmptyStatusRow } from "@/components/posts/EmptyStatusRow";
 import { PlannerColumnHeaders } from "@/components/posts/PlannerColumnHeaders";
 import {

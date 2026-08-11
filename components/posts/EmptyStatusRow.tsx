@@ -21,9 +21,9 @@
 
 import { Plus } from "lucide-react";
 import {
-  PHASE_PILL_STYLES,
   type CreativePhase,
 } from "@/lib/planner/creative-phase";
+import { PHASE_PILL_STYLES } from "@/components/posts/phase-pill-styles";
 
 export type EmptyStatusRowVariant = "empty" | "footer";
 
