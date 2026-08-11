@@ -89,6 +89,7 @@ describe("N videos become N real single posts", () => {
   it("⛳ calls POST /api/posts once per video, and calls NOTHING else that creates", async () => {
     const d = deps();
     const { outcomes } = await runBatchPost({
+      batchRunId: "run-1",
       items: [item(1), item(2), item(3)],
       targets: TARGETS,
       deps: d,
@@ -108,6 +109,7 @@ describe("N videos become N real single posts", () => {
   it("⛳ every post carries the SAME target set — one batch, one destination", async () => {
     const d = deps();
     await runBatchPost({
+      batchRunId: "run-1",
       items: [item(1), item(2)],
       targets: {
         accountIds: ["acc-1", "acc-2"],
@@ -137,6 +139,7 @@ describe("N videos become N real single posts", () => {
     // nineteen free ones — a quote that lied in the product's favour.
     const d = deps();
     await runBatchPost({
+      batchRunId: "run-1",
       items: [item(1), item(2), item(3)],
       targets: { ...TARGETS, premiumRail: true },
       deps: d,
@@ -147,6 +150,7 @@ describe("N videos become N real single posts", () => {
   it("each video keeps its OWN caption, schedule instant and videoId", async () => {
     const d = deps();
     await runBatchPost({
+      batchRunId: "run-1",
       items: [item(1), item(2)],
       targets: TARGETS,
       deps: d,
@@ -179,6 +183,7 @@ describe("a refusal the single path would give, given per row", () => {
     });
 
     const { outcomes } = await runBatchPost({
+      batchRunId: "run-1",
       items: [item(1), item(2), item(3)],
       targets: TARGETS,
       deps: d,
@@ -211,6 +216,7 @@ describe("a refusal the single path would give, given per row", () => {
     byVideo["vid-3"] = jsonResponse(500, { error: "Internal server error" });
 
     const { outcomes, retryItems } = await runBatchPost({
+      batchRunId: "run-1",
       items: [item(1), item(2), item(3)],
       targets: TARGETS,
       deps: d,
@@ -232,6 +238,7 @@ describe("a refusal the single path would give, given per row", () => {
       ) as unknown as typeof fetch,
     });
     const { retryItems } = await runBatchPost({
+      batchRunId: "run-1",
       items: [item(1)],
       targets: TARGETS,
       deps: d,
@@ -241,7 +248,7 @@ describe("a refusal the single path would give, given per row", () => {
     // The retry pass uploads NOTHING — the Video row already exists, and a
     // second upload would both waste the transfer and orphan the first.
     const d2 = deps();
-    await runBatchPost({ items: retryItems, targets: TARGETS, deps: d2 });
+    await runBatchPost({ batchRunId: "run-1", items: retryItems, targets: TARGETS, deps: d2 });
     expect(d2.uploadVideo).not.toHaveBeenCalled();
   });
 });
@@ -260,6 +267,7 @@ describe("credits: a refusal stops the batch instead of firing N doomed requests
     });
 
     const { outcomes } = await runBatchPost({
+      batchRunId: "run-1",
       items: [item(1), item(2), item(3), item(4)],
       targets: { ...TARGETS, premiumRail: true },
       deps: d,
@@ -293,6 +301,7 @@ describe("an upload that fails costs only its own item", () => {
     });
 
     const { outcomes } = await runBatchPost({
+      batchRunId: "run-1",
       items: [item(1), item(2), item(3)],
       targets: TARGETS,
       deps: d,
@@ -318,21 +327,40 @@ describe("an upload that fails costs only its own item", () => {
       }),
     });
     const items = [item(1), item(2), item(3), item(4), item(5)];
-    const { outcomes } = await runBatchPost({ items, targets: TARGETS, deps: d });
+    const { outcomes } = await runBatchPost({ batchRunId: "run-1", items, targets: TARGETS, deps: d });
     expect(outcomes.map((o) => o.ref).sort()).toEqual(
       items.map((i) => i.ref).sort(),
     );
   });
 });
 
-describe("a 2xx with no id is never retried", () => {
-  it("⛳ reports it rather than offering a button that would double-charge", async () => {
-    // A 2xx means the post WAS created and charged. Re-running it would
-    // schedule — and charge for — a second copy of the same video.
+describe("a 2xx with no id is UNKNOWN_COMMIT — retryable, because the replay is idempotent", () => {
+  /**
+   * ⚠️ THIS TEST WAS REVERSED ON PURPOSE (2026-08, Codex HIGH). It used to
+   * assert `REFUSED` + `retryItems` empty, on the reasoning that "a 2xx means
+   * the post WAS created and charged, so re-running it would charge a second
+   * copy". The first half of that is right and the second half is no longer
+   * true, and the OLD shape was itself half the defect:
+   *
+   *   · `REFUSED` claims the SERVER APPLIED A RULE and created nothing. Here
+   *     the opposite happened. The code lied about the state of the world.
+   *   · Refusing the retry stranded the creator with a post they could neither
+   *     confirm nor finish, and the sibling path (a network throw) was labelled
+   *     retryable `ROW_FAILED` anyway — so the double charge was reachable
+   *     through the door next to this one.
+   *
+   * The invariant "a retry must not schedule or charge a second copy" is
+   * UNCHANGED and is now enforced where it belongs: the route recognises the
+   * replayed `(batchRunId, ref)` and hands back the original post. This asserts
+   * the reporting half; the route half is
+   * `__tests__/api/posts-route-batch-idempotency.test.ts`.
+   */
+  it("⛳ reports UNKNOWN_COMMIT and offers the retry", async () => {
     const d = deps({
       fetch: vi.fn(async () => jsonResponse(201, {})) as unknown as typeof fetch,
     });
     const { outcomes, retryItems } = await runBatchPost({
+      batchRunId: "run-1",
       items: [item(1)],
       targets: TARGETS,
       deps: d,
@@ -340,8 +368,9 @@ describe("a 2xx with no id is never retried", () => {
     const o = outcome(outcomes, "r1");
     expect(o.status).toBe("failed");
     if (o.status !== "failed") throw new Error("unreachable");
-    expect(o.code).toBe("REFUSED");
-    expect(o.message).toMatch(/Check your planner/);
-    expect(retryItems).toHaveLength(0);
+    expect(o.code).toBe("UNKNOWN_COMMIT");
+    // The creator is told the retry is safe, not told to go audit the planner.
+    expect(o.message).toMatch(/won't schedule or charge a second copy/);
+    expect(retryItems.map((i) => i.ref)).toEqual(["r1"]);
   });
 });

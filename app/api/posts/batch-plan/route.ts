@@ -99,6 +99,11 @@ import { assertAutoEditingAllowed } from "@/lib/discord/auto-edit-gate";
 import { resolveCreatorEditRequestGate } from "@/lib/editor/creator-requests";
 import { assignBatchEditRequest } from "@/lib/editor/batch-edit-assign";
 import {
+  batchOperationKey,
+  claimBatchOperation,
+  readBatchOperation,
+} from "@/lib/idempotency/batch-operations";
+import {
   MAX_BATCH_ITEMS,
   allocateDayCap,
   dayCapMessage,
@@ -158,6 +163,19 @@ const itemSchema = z.object({
 });
 
 const schema = z.object({
+  /**
+   * ⛳ THE CLIENT'S LOGICAL OPERATION ID FOR THIS RUN (2026-08, Codex HIGH).
+   *
+   * Minted once when the batch is staged and re-sent UNCHANGED by every retry.
+   * With each item's `ref` it forms `(userId, batchRunId, ref)` — the identity
+   * that lets a replay return the ORIGINAL planner row and edit request instead
+   * of minting a second row and taking a second 4-credit `EDIT` debit.
+   *
+   * Optional: without it the identity degrades to `(userId, ref)`, which is
+   * still stable across a retry because `ref` is minted at staging time and
+   * every retry path preserves it. `BatchPlanPanel` does not send one yet.
+   */
+  batchRunId: z.string().min(1).max(64).optional(),
   campaignId: z.string().min(1).optional(),
   /**
    * ONE reference link for the WHOLE batch — required as soon as anything is
@@ -238,7 +256,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       );
     }
 
-    const { campaignId, items } = parsed.data;
+    const { campaignId, items, batchRunId } = parsed.data;
     const referenceVideoId = (parsed.data.referenceVideoId ?? "").trim();
 
     // Duplicate refs would make the outcome list unmatchable on the client and
@@ -469,6 +487,25 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     const offsetBase = Date.now() % 1_000_000;
 
     for (const [index, item] of items.entries()) {
+      // ═══ REPLAY OF AN ITEM THAT ALREADY COMMITTED ════════════════════════
+      // FIRST in the loop, so an item whose row already exists can never reach
+      // the insert or `assignBatchEditRequest` — which is what stops a second
+      // planner row and a second 4-credit `EDIT` debit for the same clip.
+      //
+      // Reported as `planned`, carrying the ORIGINAL ids, because that is what
+      // is true: the row exists and the editors already have the clip.
+      const opKey = batchOperationKey("batch-plan", userId!, batchRunId, item.ref);
+      const prior = await readBatchOperation(opKey);
+      if (prior) {
+        outcomes.push({
+          ref: item.ref,
+          status: "planned",
+          postId: prior.postId,
+          ...(prior.editRequestId ? { editRequestId: prior.editRequestId } : {}),
+        });
+        continue;
+      }
+
       if (item.videoId && !ownedVideoIds.has(item.videoId)) {
         outcomes.push({
           ref: item.ref,
@@ -560,6 +597,14 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
             scheduledPostId: row.id,
             caption: item.description || null,
           });
+          // ⛳ CLAIM IT. The row is committed and — when the assignment
+          // succeeded — the 4 credits are spent, so a replay must be answered
+          // with THESE ids. Claimed even when the assignment FAILED: the row
+          // still exists, and re-running the item would mint a duplicate of it.
+          await claimBatchOperation(opKey, {
+            postId: row.id,
+            ...(assigned.ok ? { editRequestId: assigned.editRequestId } : {}),
+          });
           outcomes.push(
             assigned.ok
               ? {
@@ -578,6 +623,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
           continue;
         }
 
+        // Committed — a replay of this item returns this row, never a second.
+        await claimBatchOperation(opKey, { postId: row.id });
         outcomes.push({ ref: item.ref, status: "planned", postId: row.id });
       } catch (err) {
         // ⚠️ ONE ITEM'S THROW MUST NOT UNWIND THE BATCH. Each row is its own

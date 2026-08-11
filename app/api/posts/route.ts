@@ -43,8 +43,32 @@ import {
   buildReviewLinkSurface,
   REVIEW_LINK_RAW_COLUMNS,
 } from "@/lib/review-link/surface";
+import {
+  batchOperationKey,
+  claimBatchOperation,
+  readBatchOperation,
+} from "@/lib/idempotency/batch-operations";
 
 const createSchema = z.object({
+  /**
+   * ⛳ THE BULK CALLER'S LOGICAL OPERATION ID (2026-08, Codex HIGH).
+   *
+   * `runBatchPost` calls this route once per video and used to have no way to
+   * say "this is the SAME video I already asked you to schedule". A response
+   * lost after the insert committed was reported as retryable, and the retry
+   * created a second `ScheduledPost` — with a second `PREMIUM_POST` debit,
+   * because `scheduledPostChargeKey` is derived from the NEW row's id.
+   *
+   * Together with `batchItemRef` this identifies the operation independently of
+   * anything the server minted, so a replay can be answered with the ORIGINAL
+   * post. Both are OPTIONAL: every single-post caller omits them and behaves
+   * exactly as before.
+   *
+   * Length-capped because they are opaque client strings used as a store key.
+   */
+  batchRunId: z.string().min(1).max(64).optional(),
+  /** The batch item's stable `ref`. Meaningless without `batchRunId`. */
+  batchItemRef: z.string().min(1).max(128).optional(),
   videoId: z.string().min(1),
   // Caption is optional — a post may be published with no caption at all
   // (empty string allowed). Only the length ceiling is enforced.
@@ -198,7 +222,32 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { videoId, description, script, scheduledAt, accountIds, campaignId, hashtags, firstComment, postNow, creatorRequireApproval, premiumRail } = parsed.data;
+  const { videoId, description, script, scheduledAt, accountIds, campaignId, hashtags, firstComment, postNow, creatorRequireApproval, premiumRail, batchRunId, batchItemRef } = parsed.data;
+
+  // ═══ REPLAY OF A BATCH ITEM THAT ALREADY COMMITTED ════════════════════════
+  // Answered BEFORE any gate, any read and any write, so a retry of an item
+  // whose first attempt committed can never reach the insert — and therefore
+  // can never reach the debit. It is deliberately AFTER the rate limit: a 429
+  // is a pre-commit refusal and must stay freely retryable.
+  //
+  // ⚠️ THE KEY IS ONLY CLAIMED BY A COMMITTED CREATE (below), so a 402/403/404
+  // /409 leaves nothing behind and the creator can fix the cause and retry.
+  const batchOpKey =
+    batchRunId && batchItemRef
+      ? batchOperationKey("batch-post", userId!, batchRunId, batchItemRef)
+      : null;
+  if (batchOpKey) {
+    const prior = await readBatchOperation(batchOpKey);
+    if (prior) {
+      // 200, not 201: nothing was created by THIS request. The body carries the
+      // original id, which is all `runBatchPost` reads — so the item reports as
+      // `planned` against the post that already exists.
+      return NextResponse.json(
+        { id: prior.postId, idempotentReplay: true },
+        { status: 200 },
+      );
+    }
+  }
   // `let` so Post Now can override it to "as soon as possible" below (the UI's
   // time picker is minute-granular, so without this Post Now waits for the next
   // whole-minute slot instead of publishing immediately).
@@ -641,6 +690,14 @@ export async function POST(req: NextRequest) {
     }
     throw err;
   }
+
+  // ⛳ CLAIM THE OPERATION — the row and its debit are committed, so from here
+  // on a replay must be answered with THIS post rather than a second one. Done
+  // immediately after the create and before any of the non-fatal tail below
+  // (enqueue, review link), because every one of those can throw and the
+  // creator's retry must not become a duplicate. Best-effort by construction:
+  // `claimBatchOperation` never throws, it logs.
+  if (batchOpKey) await claimBatchOperation(batchOpKey, { postId: post.id });
 
   await incrementPostUsage(userId!);
 

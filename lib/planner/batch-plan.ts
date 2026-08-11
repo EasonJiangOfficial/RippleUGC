@@ -136,8 +136,34 @@ export type BatchFailureCode =
   | "RATE_LIMITED"
   /** The creator's plan has no room left today. Retry TOMORROW, not now. */
   | "DAY_CAP_REACHED"
-  /** The server refused or failed to create the row. */
+  /**
+   * The server refused or failed to create the row, and NOTHING was committed.
+   *
+   * ⚠️ THIS CODE ASSERTS "no row exists". It is emitted only when the server
+   * ANSWERED with a refusal — a 5xx, a 409, a whole-batch 4xx — i.e. when the
+   * request demonstrably did not commit. A failure on the RESPONSE path, where
+   * the request may well have committed, is {@link BatchFailureCode} `UNKNOWN_COMMIT`
+   * and not this. Conflating the two is exactly the double-charge Codex found
+   * (2026-08): a retry of a committed-but-unreported item minted a second
+   * `ScheduledPost` and a second debit.
+   */
   | "ROW_FAILED"
+  /**
+   * ⛳ THE REQUEST MAY HAVE COMMITTED AND WE DO NOT KNOW.
+   *
+   * A network throw after the request went out, a 2xx whose body was lost or
+   * malformed, or a batch response that omitted this item. In every one of
+   * those the server may already have created the row and taken the money —
+   * "retryable" is a claim about the WORLD, and this is precisely the case
+   * where we cannot make it.
+   *
+   * It is in {@link RETRYABLE_FAILURE_CODES} anyway, and that is safe for
+   * exactly ONE reason: both bulk routes now recognise a replay of the same
+   * `(userId, batchRunId, ref)` and hand back the ORIGINAL id instead of
+   * creating a second row (`lib/idempotency/batch-operations.ts`). If that
+   * mechanism is ever removed, this code must leave the retryable set with it.
+   */
+  | "UNKNOWN_COMMIT"
   /**
    * The server applied a RULE to this item and said no — insufficient credits,
    * the plan's posting cap, a disconnected account, incomplete TikTok/YouTube
@@ -167,6 +193,11 @@ export type BatchFailureCode =
  * excluded because the creator chose it — re-running it is not a retry, it is
  * ignoring them. `REFUSED` is excluded for the `DAY_CAP_REACHED` reason: a rule
  * the server applied stays applied until the creator changes the input.
+ *
+ * ⚠️ `UNKNOWN_COMMIT` IS IN HERE ONLY BECAUSE THE REPLAY IS IDEMPOTENT. Every
+ * other member is retryable because nothing was created; that one is retryable
+ * because a second attempt with the same `(batchRunId, ref)` returns the FIRST
+ * attempt's row instead of making another. See its docblock.
  */
 export const RETRYABLE_FAILURE_CODES: ReadonlySet<BatchFailureCode> =
   new Set<BatchFailureCode>([
@@ -174,7 +205,23 @@ export const RETRYABLE_FAILURE_CODES: ReadonlySet<BatchFailureCode> =
     "DRIVE_IMPORT_FAILED",
     "RATE_LIMITED",
     "ROW_FAILED",
+    "UNKNOWN_COMMIT",
   ]);
+
+/**
+ * Mint the id that makes a retry idempotent — ONCE per batch run, client-side.
+ *
+ * Paired with each item's stable `ref`, `(userId, batchRunId, ref)` is the
+ * logical identity of one staged item's commit. The creator's Retry press must
+ * reuse the SAME value: regenerating it is the bug, not the fix.
+ *
+ * A fresh one per "Schedule these" press, NOT per staged item and NOT per
+ * attempt — a creator who genuinely stages the same files again is asking for
+ * new posts and must get them.
+ */
+export function newBatchRunId(): string {
+  return `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 /** One item's final outcome. `ref` is the client's stable per-item key. */
 export type BatchOutcome =

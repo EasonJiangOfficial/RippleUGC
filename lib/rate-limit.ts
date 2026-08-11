@@ -17,6 +17,19 @@ function getRedis(): IORedis {
   return redis;
 }
 
+/**
+ * The SAME lazily-connected client the limiter uses.
+ *
+ * Exported so the other tiny KV user in the app (`lib/idempotency/batch-
+ * operations.ts`, two commands) shares one connection per lambda rather than
+ * opening a second pool beside this one. It inherits this module's connection
+ * policy — `maxRetriesPerRequest: 1` and a swallowed `error` handler — which is
+ * what makes both callers fail OPEN on a Redis outage instead of throwing.
+ */
+export function sharedRedis(): IORedis {
+  return getRedis();
+}
+
 interface RateLimitOptions {
   /** Maximum number of requests allowed in the window */
   maxRequests: number;

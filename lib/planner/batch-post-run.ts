@@ -123,6 +123,19 @@ export interface BatchPostTargets {
 
 export interface BatchPostRunArgs {
   readonly items: readonly BatchPostRunItem[];
+  /**
+   * ⛳ THE ID THAT MAKES A RETRY SAFE. Minted ONCE per "Schedule these" press
+   * ({@link newBatchRunId}) and passed UNCHANGED to every retry of that run.
+   *
+   * Sent with each item's `ref`, so `(userId, batchRunId, ref)` identifies the
+   * logical operation on the server: a replay returns the ORIGINAL post instead
+   * of creating and charging a second one. Regenerating it per attempt restores
+   * the double-charge — that is the whole defect this closes.
+   *
+   * REQUIRED, not optional, so a new caller has to decide rather than silently
+   * opt out of the protection.
+   */
+  readonly batchRunId: string;
   readonly targets: BatchPostTargets;
   readonly deps: BatchRunDeps;
   readonly onProgress?: (p: BatchRunProgress) => void;
@@ -150,7 +163,7 @@ export interface BatchPostRunResult {
 export async function runBatchPost(
   args: BatchPostRunArgs,
 ): Promise<BatchPostRunResult> {
-  const { items, targets, deps, onProgress, onOutcome, signal } = args;
+  const { items, targets, batchRunId, deps, onProgress, onOutcome, signal } = args;
 
   const outcomes: BatchOutcome[] = [];
   const emit = (o: BatchOutcome) => {
@@ -240,6 +253,11 @@ export async function runBatchPost(
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          // ⛳ THE LOGICAL OPERATION ID. Constant across every retry of this
+          // run, so the route can recognise a replay and return the original
+          // post rather than scheduling and charging a second copy.
+          batchRunId,
+          batchItemRef: item.ref,
           videoId: item.videoId,
           description: item.description,
           scheduledAt: item.scheduledAt,
@@ -288,18 +306,22 @@ export async function runBatchPost(
         id?: string;
       } | null;
       if (!body?.id) {
-        // ⚠️ NOT RETRYABLE, AND THIS IS THE DANGEROUS ONE. A 2xx means the post
-        // WAS created and charged; retrying would schedule and charge a second
-        // copy of the same video. Report it and let the creator check the
-        // planner — the same reasoning that keeps a `planned` row out of
-        // `retryableRefs` in the batch-plan flow.
+        // ⚠️ A 2xx WITH NO ID MEANS THE POST WAS ALMOST CERTAINLY CREATED AND
+        // CHARGED — we simply did not get to read which one. That is
+        // `UNKNOWN_COMMIT`, not `REFUSED`: `REFUSED` claims the server applied
+        // a rule and created nothing, which is the opposite of what happened.
+        //
+        // It IS retryable now, and only because the retry carries the same
+        // `(batchRunId, ref)`: the route recognises the replay and hands back
+        // the original post instead of scheduling a second copy. Before that
+        // existed this had to be a dead end.
         emit({
           ref: item.ref,
           status: "failed",
           phase: "plan",
-          code: "REFUSED",
+          code: "UNKNOWN_COMMIT",
           message:
-            "Scheduled, but the server didn't confirm it. Check your planner before re-adding this one.",
+            "Scheduled, but the server didn't confirm which post. Retry is safe — it won't schedule or charge a second copy.",
         });
         continue;
       }
@@ -316,17 +338,22 @@ export async function runBatchPost(
         });
         continue;
       }
-      // A network throw means we do NOT know whether the post was created.
-      // `ROW_FAILED` is retryable, which is the right trade at this scale — the
-      // alternative is stranding a creator with no way to finish the batch —
-      // but it is the one place a double charge is reachable, so the retry is
-      // the creator's explicit press, never automatic.
+      // ⛳ A THROW ON THE RESPONSE PATH. The request went out; we do NOT know
+      // whether it committed. This used to be reported as `ROW_FAILED`, which
+      // ASSERTS nothing was created — and the retry then minted a second
+      // `ScheduledPost` with a second `PREMIUM_POST` debit, because the debit's
+      // key is derived from the new row's id. That was the double charge.
+      //
+      // `UNKNOWN_COMMIT` says what is actually known. It stays retryable
+      // because the retry sends the same `(batchRunId, ref)` and the route
+      // answers a replay with the original post.
       emit({
         ref: item.ref,
         status: "failed",
         phase: "plan",
-        code: "ROW_FAILED",
-        message: "Network error scheduling this one. Retry it.",
+        code: "UNKNOWN_COMMIT",
+        message:
+          "Lost the connection before this one was confirmed. Retry is safe — it won't schedule or charge a second copy.",
       });
     }
   }
