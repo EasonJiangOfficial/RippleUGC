@@ -45,9 +45,21 @@ fi
 # THIS repository. Every worktree of a repo shares one git common dir, so
 # comparing that is an exact test — a cwd somewhere else on disk (or an absent
 # `.cwd`) falls back to `$CLAUDE_PROJECT_DIR`, i.e. the old behaviour.
+# ⚠️ ALWAYS the worktree TOPLEVEL, never the session's cwd verbatim. A session
+# sitting in a nested directory (say `<worktree>/components/posts`) would
+# otherwise make the gate run there — and `tsc --noEmit` in a directory with no
+# tsconfig.json exits 0 having compiled NOTHING. Measured, not assumed: it
+# prints nothing and returns 0. That is a silent green, which is strictly worse
+# than the false red this whole change set out to fix. `git status --porcelain`
+# would likewise only see that subtree, and vitest source guards resolve paths
+# from process.cwd(), so a nested run fabricates failures.
 git_common_dir() {
   ( cd "$1" 2>/dev/null || exit 1
     git rev-parse --path-format=absolute --git-common-dir 2>/dev/null ) || return 1
+}
+git_toplevel() {
+  ( cd "$1" 2>/dev/null || exit 1
+    git rev-parse --show-toplevel 2>/dev/null ) || return 1
 }
 
 SESSION_CWD=$(echo "$INPUT" | jq -r '.cwd // empty')
@@ -55,8 +67,12 @@ TARGET_DIR="$CLAUDE_PROJECT_DIR"
 if [ -n "$SESSION_CWD" ] && [ -d "$SESSION_CWD" ]; then
   SESSION_COMMON=$(git_common_dir "$SESSION_CWD")
   PROJECT_COMMON=$(git_common_dir "$CLAUDE_PROJECT_DIR")
-  if [ -n "$SESSION_COMMON" ] && [ "$SESSION_COMMON" = "$PROJECT_COMMON" ]; then
-    TARGET_DIR="$SESSION_CWD"
+  SESSION_TOP=$(git_toplevel "$SESSION_CWD")
+  if [ -n "$SESSION_COMMON" ] && [ "$SESSION_COMMON" = "$PROJECT_COMMON" ] &&
+     [ -n "$SESSION_TOP" ] && [ -f "$SESSION_TOP/tsconfig.json" ]; then
+    # The tsconfig check is belt-and-braces: if a tree somehow has no config,
+    # fall back rather than run a compile that can only pass vacuously.
+    TARGET_DIR="$SESSION_TOP"
   fi
 fi
 
