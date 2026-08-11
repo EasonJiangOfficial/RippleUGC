@@ -39,15 +39,41 @@
 -- Railway kept serving a stale container and nothing alerted.
 --
 -- ─── THE PROCEDURE ────────────────────────────────────────────────────────
---   1. Before deploying V2:  mv prisma/migrations/20260814120000_v2_all_users_to_lite /tmp/
---   2. Deploy V2. CONFIRM THE NEW BUILD IS PROMOTED AND SERVING (runbook step 3).
---      The new code handles LITE everywhere: lib/plan-tiers.ts PLAN_TIERS,
+-- ⚠️ REWRITTEN 2026-08-10 after a Codex stop-gate review: "The moved migration
+-- still contains an invalid deployment procedure." It did. The steps below were
+-- written when this file lived in prisma/migrations/, and after the move they
+-- named a directory that no longer exists — and step 5 said to MOVE IT BACK
+-- INTO prisma/migrations/, which would have re-armed the exact bug the move
+-- fixed. Nothing to move now, and nothing to move back.
+--
+--   1. Deploy V2 normally. There is NOTHING to move first: this file is in
+--      prisma/manual/, so `prisma migrate deploy` cannot see it.
+--   2. CONFIRM THE NEW BUILD IS PROMOTED AND SERVING (runbook step 3). The new
+--      code handles LITE everywhere: lib/plan-tiers.ts PLAN_TIERS,
 --      PRISMA_PLAN_TO_TIER, PLAN_LIMITS, and lib/credits/plans.ts
 --      `isCreditMeteredPlan` (LITE is deliberately NOT credit-metered, spec Q8).
---   3. npx prisma db execute --schema prisma/schema.prisma \
---        --file /tmp/20260814120000_v2_all_users_to_lite/migration.sql
---   4. Insert the `_prisma_migrations` bookkeeping row with the file's sha256.
---   5. Move the directory back into prisma/migrations/.
+--   3. ⛔ RUN THE PREFLIGHT QUERY BELOW AND READ THE RESULT. It is a billing
+--      gate, not documentation — see the UNRESOLVED note under it.
+--   4. Apply, with a bounded lock wait:
+--
+--        psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+--          -c "SET lock_timeout = '5s'" \
+--          -f prisma/manual/20260814120000_v2_all_users_to_lite.sql
+--
+--      A timeout is safe — the statement is atomic, so nothing partially
+--      applied; just run it again.
+--   5. Verify: no rows remain matching the predicate.
+--
+-- Do NOT insert a `_prisma_migrations` bookkeeping row. This is no longer a
+-- migration, and recording it as one would make `prisma migrate` expect a
+-- directory that does not exist, producing drift errors on the next deploy.
+-- Do NOT move this file into prisma/migrations/ — prisma/manual/README.md
+-- forbids it and prisma/__tests__/v2-all-users-to-lite-migration.test.ts fails
+-- if you do.
+--
+-- ⚠️ FRESH ENVIRONMENTS DO NOT GET THIS. That is correct: a fresh database has
+-- no legacy users to reclassify. New signups are handled by registration, not
+-- by this backfill.
 --
 -- It is idempotent (see below), so a re-run after a partial failure is safe.
 --

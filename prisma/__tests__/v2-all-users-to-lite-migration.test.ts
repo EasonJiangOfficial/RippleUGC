@@ -196,6 +196,48 @@ describe("v2_all_users_to_lite — it CANNOT run with the deploy", () => {
     expect(SQL).toMatch(/SET\s+(LOCAL\s+)?lock_timeout/i);
   });
 
+  it("its procedure never tells you to put it back in prisma/migrations", () => {
+    // Caught by a Codex stop-gate review, 2026-08-10: the header was corrected
+    // when the file moved, but the numbered PROCEDURE underneath still said
+    // "Move the directory back into prisma/migrations/" — which would have
+    // re-armed the exact bug the move fixed, on the very deploy this file
+    // warns about. Fixing prose is not enough; prose rots. Pin it.
+    expect(SQL).not.toMatch(/move\s+(the\s+)?(directory|file|it)\s+back\s+into\s+prisma\/migrations/i);
+    expect(SQL).not.toMatch(/mv\s+prisma\/migrations\//i);
+  });
+
+  it("its procedure does not reference the old migrations path", () => {
+    // The steps used to name prisma/migrations/<dir>/migration.sql, which no
+    // longer exists. An operator following it would hit ENOENT mid-launch.
+    const proceduralPaths = [...SQL.matchAll(/prisma\/migrations\/[\w-]+/g)].map((m) => m[0]);
+    // Referring to OTHER migrations by name is legitimate (apply-order notes),
+    // so only this file's own former path is forbidden.
+    expect(proceduralPaths.filter((p) => /all_users_to_lite/.test(p))).toEqual([]);
+  });
+
+  it("does NOT instruct anyone to write a _prisma_migrations bookkeeping row", () => {
+    // It is not a migration any more. Recording it as applied would make
+    // `prisma migrate` expect a directory that does not exist and report drift
+    // on the next deploy.
+    //
+    // ⚠️ Line-by-line, skipping NEGATED lines. The first version of this guard
+    // matched the file's own prohibition ("Do NOT insert a _prisma_migrations
+    // bookkeeping row") and failed on the very text that prevents the mistake.
+    // Same family as this repo's strip-comments-before-matching rule: a guard
+    // must not fire on the sentence warning against the thing.
+    const NEGATED = /\b(do not|don't|never|must not|no longer)\b/i;
+    const instructing = SQL.split("\n").filter(
+      (line) => /\binsert\b/i.test(line) && /_prisma_migrations/i.test(line) && !NEGATED.test(line),
+    );
+    expect(instructing).toEqual([]);
+  });
+
+  it("the bookkeeping prohibition is actually present (guards the guard)", () => {
+    // The check above passes vacuously on a file that never mentions the table.
+    // Pin that the prohibition itself survives.
+    expect(SQL).toMatch(/(do not|never)[^\n]*_prisma_migrations/i);
+  });
+
   it("still carries the operator note and the runbook pointer", () => {
     // Documentation now, not enforcement — but the operator applying it by
     // hand needs to know why, and where the procedure lives.
