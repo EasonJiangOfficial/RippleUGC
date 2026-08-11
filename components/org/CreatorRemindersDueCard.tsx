@@ -2,7 +2,9 @@
 
 /**
  * CreatorRemindersDueCard — "Check in on…", the dashboard block showing THE
- * ORG'S reminders that have come due. Mounted on BOTH dashboards (brand +
+ * ORG'S live reminders — due, overdue, AND upcoming (widened 2026-08-10; see
+ * app/api/org/reminders/due/route.ts for why a reminder set for tomorrow used
+ * to be invisible here until tomorrow). Mounted on BOTH dashboards (brand +
  * community), directly under AlertNotificationStrip, with the same `variant`
  * convention.
  *
@@ -43,8 +45,8 @@
  *
  * The usual objection to a second surface — "now two things compete for
  * attention every day" — does not apply here: this block renders NOTHING unless
- * a manager at this org personally scheduled something for today or earlier. It
- * is empty by default and it is the manager's own list, not a feed.
+ * a manager at this org has an unacknowledged reminder at all (due, overdue, or
+ * upcoming). It is empty by default and it is the manager's own list, not a feed.
  *
  * It is also deliberately not the Notification inbox (createNotification): that
  * writes a per-USER row and enqueues an EMAIL. This reminder belongs to the ORG

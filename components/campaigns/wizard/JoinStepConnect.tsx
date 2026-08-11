@@ -644,11 +644,30 @@ export function JoinStepConnect({
     WizardPlatform,
     { title: string; icon: React.ReactNode; buttonClass: string }
   > = {
+    // ── Instagram CTA: flat brand fill, matching its TikTok sibling ────────
+    // This was `bg-gradient-to-tr from-purple-600 via-pink-500 to-orange-400`
+    // with a coloured drop shadow. Two problems. V2.1 uses no gradients and no
+    // shadows (depth is structural), and the TikTok entry directly below
+    // already expressed its brand as a FLAT token fill — Instagram was the
+    // only platform painting a 3-stop ramp. Worse, the label is white, and
+    // white on the `to-orange-400` end measured ~2.1:1.
+    //
+    // Now `bg-instagram` (--color-instagram #E1306C, same in both themes, the
+    // token that already backed the `text-instagram` icon beside it).
+    //
+    // ⚠️ KNOWN GAP, deliberately not papered over: white on #E1306C is
+    // 4.34:1. That clears AA for large text but NOT the 4.5:1 required at this
+    // 14px label — it is a big improvement on the ~2.1:1 it replaced, not a
+    // pass. Platform brand colours are frozen here by the same rule that keeps
+    // Discord's #5865F2 and YouTube red intact, so closing the last 0.16
+    // means either darkening the brand token app-wide or dropping the brand
+    // read on this CTA. That is an owner call, tracked with the Toggle
+    // knob-colour deferral — do not "fix" it by silently re-tinting the token.
     instagram: {
       title: "Instagram",
       icon: <Instagram className="h-4 w-4 text-instagram" />,
       buttonClass:
-        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-gradient-to-tr from-purple-600 via-pink-500 to-orange-400 hover:from-purple-700 hover:via-pink-600 hover:to-orange-500 text-white shadow-md shadow-pink-500/25 transition-all duration-200 disabled:opacity-60",
+        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-semibold bg-instagram text-white opacity-95 hover:opacity-100 transition-opacity duration-200 disabled:opacity-60",
     },
     tiktok: {
       title: "TikTok",

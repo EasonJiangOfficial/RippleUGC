@@ -1,6 +1,7 @@
 /**
- * END-TO-END PRIVACY: the entry Discord's `/note` writes must not come back out
- * of the creator-facing reader.
+ * END-TO-END PRIVACY: a note written on the LEADER side — by Discord's `/note`
+ * or by the brand/community web composer — must not come back out of the
+ * creator-facing reader.
  *
  * The structure guard proves the SOURCE carries the scope and the unit tests
  * prove each WHERE clause is shaped right. This test closes the loop
@@ -34,6 +35,18 @@ const table: FakeRow[] = [];
 /** Apply a Prisma-ish `where` for the handful of operators this reader uses. */
 function matches(row: FakeRow, where: Record<string, unknown>): boolean {
   for (const [key, cond] of Object.entries(where)) {
+    // `AND` takes one object or an array of them (CREATOR_VISIBLE_ENTRY_SCOPE
+    // nests its authorRole clause there so it can be spread into a predicate
+    // that already pins authorRole). Honour it, or this fake would silently
+    // treat the privacy clause as a column named "AND" and match nothing —
+    // which passes the assertions below for entirely the wrong reason.
+    if (key === "AND") {
+      const clauses = (Array.isArray(cond) ? cond : [cond]) as Array<
+        Record<string, unknown>
+      >;
+      if (!clauses.every((c) => matches(row, c))) return false;
+      continue;
+    }
     const value = (row as unknown as Record<string, unknown>)[key];
     if (cond !== null && typeof cond === "object" && "in" in (cond as object)) {
       if (!(cond as { in: unknown[] }).in.includes(value)) return false;
@@ -101,9 +114,8 @@ describe("a PRIVATE leader note never reaches the student it is about", () => {
     expect(JSON.stringify(entries)).not.toContain("chase the missed call");
   });
 
-  it("still returns the SHARED entries alongside it (it filters, it doesn't break)", async () => {
+  it("still returns the student's OWN entries alongside it (it filters, it doesn't break)", async () => {
     table.push(row({ id: "private-1", visibility: "PRIVATE", body: "secret" }));
-    table.push(row({ id: "shared-1", visibility: "SHARED", body: "great work" }));
     table.push(
       row({
         id: "own-1",
@@ -114,17 +126,8 @@ describe("a PRIVATE leader note never reaches the student it is about", () => {
       }),
     );
     const entries = await getProgressLogEntriesForMember("student-1");
-    expect(entries.map((e) => e.id).sort()).toEqual(["own-1", "shared-1"]);
+    expect(entries.map((e) => e.id)).toEqual(["own-1"]);
     expect(JSON.stringify(entries)).not.toContain("secret");
-  });
-
-  it("the historic default is preserved: a pre-migration SHARED note is still visible", async () => {
-    // Every row that existed before the column got 'SHARED'. Students must keep
-    // seeing the history they can already see — hiding it would be a worse
-    // failure than the leak this feature closes.
-    table.push(row({ id: "legacy-1", visibility: "SHARED", body: "keep going" }));
-    const entries = await getProgressLogEntriesForMember("student-1");
-    expect(entries.map((e) => e.id)).toEqual(["legacy-1"]);
   });
 
   it("the fake honestly applies `where` — the harness itself can fail", async () => {
@@ -133,5 +136,72 @@ describe("a PRIVATE leader note never reaches the student it is about", () => {
     table.push(row({ id: "other-org", brandId: "org-999" }));
     expect(await getProgressLogEntriesForMember("student-1")).toEqual([]);
     expect(progressFindMany.mock.calls[0][0].where.visibility).toBe("SHARED");
+    expect(progressFindMany.mock.calls[0][0].where.AND).toEqual({
+      authorRole: "MEMBER",
+    });
+  });
+});
+
+/**
+ * The 2026-08-10 ruling — "notes on brand or community side should not be
+ * visible to the creator". The 08-09 fix only filtered on `visibility`, so the
+ * WEB composer (which wrote the SHARED column default, not PRIVATE) kept
+ * leaking. Every assertion in this block FAILS against that behaviour.
+ */
+describe("*** no leader note reaches the creator, whatever its visibility ***", () => {
+  it("a SHARED leader note — what the web composer used to write — is excluded", async () => {
+    table.push(
+      row({
+        id: "web-note-1",
+        authorRole: "LEADER",
+        visibility: "SHARED",
+        body: "flaky on calls, watch this one",
+      }),
+    );
+    const entries = await getProgressLogEntriesForMember("student-1");
+    expect(entries).toEqual([]);
+    // The BODY specifically — not merely a hidden flag on a returned row.
+    expect(JSON.stringify(entries)).not.toContain("flaky on calls");
+  });
+
+  it("the retroactive half: leader notes ALREADY stored as SHARED go dark too", async () => {
+    // The write path now stamps PRIVATE, but that cannot reach a row written
+    // yesterday. Scoping the READ on authorRole is what covers the history,
+    // with no data backfill.
+    table.push(row({ id: "legacy-leader", visibility: "SHARED", body: "keep going" }));
+    expect(await getProgressLogEntriesForMember("student-1")).toEqual([]);
+  });
+
+  it("the student's OWN history is untouched — only the leader side is hidden", async () => {
+    // The failure mode in the other direction: over-filtering would empty the
+    // student's own journal, which is the whole product for them.
+    table.push(
+      row({
+        id: "legacy-own",
+        authorRole: "MEMBER",
+        authorUserId: "student-1",
+        visibility: "SHARED",
+        body: "shot 3 videos",
+      }),
+    );
+    const entries = await getProgressLogEntriesForMember("student-1");
+    expect(entries.map((e) => e.id)).toEqual(["legacy-own"]);
+    expect(entries[0].body).toBe("shot 3 videos");
+  });
+
+  it("a mixed timeline returns member rows only", async () => {
+    table.push(row({ id: "l-shared", authorRole: "LEADER", visibility: "SHARED" }));
+    table.push(row({ id: "l-private", authorRole: "LEADER", visibility: "PRIVATE" }));
+    table.push(
+      row({
+        id: "m-1",
+        authorRole: "MEMBER",
+        authorUserId: "student-1",
+        visibility: "SHARED",
+      }),
+    );
+    const entries = await getProgressLogEntriesForMember("student-1");
+    expect(entries.map((e) => e.id)).toEqual(["m-1"]);
+    expect(entries.every((e) => e.authorRole === "MEMBER")).toBe(true);
   });
 });

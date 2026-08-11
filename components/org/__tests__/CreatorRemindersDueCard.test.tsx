@@ -41,7 +41,7 @@ const stableToast = {
 vi.mock("@/lib/toast-context", () => ({ useToast: () => stableToast }));
 
 import { CreatorRemindersDueCard } from "@/components/org/CreatorRemindersDueCard";
-import { localCalendarDate } from "@/lib/org/creator-reminders";
+import { addCalendarDays, localCalendarDate } from "@/lib/org/creator-reminders";
 
 const fetchMock = vi.fn();
 
@@ -347,6 +347,36 @@ describe("failure handling — a reminder is never silently lost", () => {
     });
     expect(screen.queryByText("Casey Creator")).not.toBeInTheDocument();
   });
+});
+
+describe("*** WIDENED 2026-08-10: upcoming reminders are shown, not just due/overdue ***", () => {
+  it.each(["brand", "community"] as const)(
+    "a reminder due AFTER today still renders — creator name, body, and an honest future date (variant=%s)",
+    async (variant) => {
+      // Owner: "where am I supposed to see the reminder for students, it
+      // should be on my dashboard" — he had set one for a future date and it
+      // was simply absent. `dueLabel` already knew how to word a future date
+      // ("Due <date>"); only the API's own query used to exclude the row.
+      // A month out, computed from the REAL local day (not hardcoded), so this
+      // stays true no matter when the suite runs.
+      const future = addCalendarDays(localCalendarDate(), 30);
+      stubDue([
+        due({
+          dueOn: future,
+          creatorName: "Jordan Roster",
+          body: "check on the new posting cadence",
+        }),
+      ]);
+      render(<CreatorRemindersDueCard variant={variant} />);
+      await waitFor(() =>
+        expect(screen.getByText("Jordan Roster")).toBeInTheDocument(),
+      );
+      expect(
+        screen.getByText("check on the new posting cadence"),
+      ).toBeInTheDocument();
+      expect(screen.getByText(`Due ${future}`)).toBeInTheDocument();
+    },
+  );
 });
 
 describe("multiple due reminders", () => {

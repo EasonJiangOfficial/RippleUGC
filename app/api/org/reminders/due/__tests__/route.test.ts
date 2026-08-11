@@ -3,11 +3,14 @@
  *
  * Contract:
  *  - orgKind gating (400 before auth/queries);
- *  - *** `today` is REQUIRED and validated. The server must never fall back to
- *    its own clock: that is the day-shift bug the whole feature is designed
- *    around, and it would be invisible when tested from a UTC machine. ***
- *  - the due predicate is `doneAt: null AND dueOn <= today` — acknowledged
- *    reminders can never re-fire, and a past-due one never silently expires;
+ *  - *** `today` is REQUIRED and validated even though it no longer bounds the
+ *    query (see the 2026-08-10 widening below) — matching every sibling
+ *    org-date read's input contract costs nothing to keep. ***
+ *  - *** WIDENED 2026-08-10: the predicate is `doneAt: null` ONLY — no upper
+ *    bound on `dueOn`. It used to be `doneAt: null AND dueOn <= today`, which
+ *    hid a reminder set for tomorrow until the day it fired (owner: "where am
+ *    I supposed to see the reminder for students"). Acknowledged reminders can
+ *    never re-fire; a past-due OR upcoming one never silently disappears. ***
  *  - *** scoping is ONE predicate now: `membership.brandId === session org`.
  *    The author half was REMOVED on 2026-08-09 when the owner reversed the
  *    privacy ruling ("whoever set it doesnt matter ... it should just show the
@@ -111,32 +114,50 @@ describe("*** `today` is required — no server-clock fallback ***", () => {
     },
   );
 
-  it("uses the CLIENT's today verbatim in the predicate", async () => {
+  it("validates today but no longer uses it to bound the query", async () => {
     await GET(req("?orgKind=brand&today=2026-08-14"));
     expect(
       mockPrisma.creatorReminder.findMany.mock.calls[0][0].where.dueOn,
-    ).toEqual({ lte: "2026-08-14" });
-  });
-
-  it("a manager one day behind gets the EARLIER cutoff (no 8-hours-early fire)", async () => {
-    await GET(req("?orgKind=brand&today=2026-08-13"));
-    expect(
-      mockPrisma.creatorReminder.findMany.mock.calls[0][0].where.dueOn,
-    ).toEqual({ lte: "2026-08-13" });
+    ).toBeUndefined();
   });
 });
 
 describe("the due predicate", () => {
-  it("filters to live reminders on or before today", async () => {
+  it("filters to live (undone) reminders only — no upper bound on dueOn", async () => {
     await GET(req(OK));
     const where = mockPrisma.creatorReminder.findMany.mock.calls[0][0].where;
     // doneAt: null — an acknowledged reminder can never re-fire.
     expect(where.doneAt).toBeNull();
-    // lte, not eq — a reminder missed on its day does NOT silently vanish.
-    expect(where.dueOn).toEqual({ lte: "2026-08-14" });
+    // No dueOn bound at all — an upcoming reminder must not be excluded.
+    expect(where.dueOn).toBeUndefined();
   });
 
-  it("orders most-overdue first", async () => {
+  it("*** WIDENED 2026-08-10: an upcoming reminder (due AFTER today) is returned, not hidden until its day ***", async () => {
+    // Simulates the DB actually applying whatever `where` the route builds —
+    // the previous bug lived entirely in that clause, which a plain
+    // mockResolvedValue (returning a fixed array regardless of `where`) can
+    // never catch. This fails on the pre-widening code (dueOn: {lte: today}
+    // would filter "upcoming-1" out) and passes after.
+    const dataset = [
+      row({ id: "overdue-1", dueOn: "2026-08-10" }),
+      row({ id: "today-1", dueOn: "2026-08-14" }),
+      row({ id: "upcoming-1", dueOn: "2026-08-20" }),
+    ];
+    mockPrisma.creatorReminder.findMany.mockImplementation(
+      async (args: { where: { dueOn?: { lte?: string } } }) => {
+        const cutoff = args.where.dueOn?.lte;
+        return cutoff === undefined
+          ? dataset
+          : dataset.filter((r) => r.dueOn <= cutoff);
+      },
+    );
+    const body = await (await GET(req(OK))).json();
+    const ids = (body.reminders as Array<{ id: string }>).map((r) => r.id);
+    expect(ids).toContain("upcoming-1");
+    expect(ids).toEqual(["overdue-1", "today-1", "upcoming-1"]);
+  });
+
+  it("orders soonest-due first — overdue, then today, then upcoming", async () => {
     await GET(req(OK));
     expect(mockPrisma.creatorReminder.findMany.mock.calls[0][0].orderBy).toEqual([
       { dueOn: "asc" },
@@ -173,11 +194,7 @@ describe("*** scoping — the ORG, and ONLY the org ***", () => {
     await GET(req(OK));
     const where = mockPrisma.creatorReminder.findMany.mock.calls[0][0].where;
     expect(where.createdByUserId).toBeUndefined();
-    expect(Object.keys(where).sort()).toEqual([
-      "doneAt",
-      "dueOn",
-      "membership",
-    ]);
+    expect(Object.keys(where).sort()).toEqual(["doneAt", "membership"]);
   });
 
   it("*** two managers on ONE org get the IDENTICAL predicate ***", async () => {

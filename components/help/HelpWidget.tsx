@@ -48,7 +48,21 @@ export function HelpWidget() {
       <AnimatePresence>
         {open && (
           <motion.div
-            className="fixed bottom-6 right-6 z-40 flex w-[380px] flex-col overflow-hidden rounded-2xl border border-[var(--glass-border)] bg-[var(--surface)] shadow-2xl"
+            // The panel's width was an unconditional 380px while it is
+            // pinned 24px off the right edge. At a 390px viewport that put
+            // its LEFT edge at -14px:
+            // measured left:-14 right:366 width:380. The rounded left corner,
+            // the border and the input's left padding were all clipped
+            // off-screen. It never tripped an overflow check because a
+            // fixed-position element that runs past the viewport is clipped
+            // rather than scrolled — `documentElement.scrollWidth` stayed 0
+            // over `clientWidth`, so "no horizontal overflow" was true and
+            // useless here.
+            //
+            // Clamping to the viewport keeps 380px wherever it fits and
+            // otherwise leaves the same 24px gutter on the left as `right-6`
+            // gives on the right (100vw - 2*24px).
+            className="fixed bottom-6 right-6 z-40 flex w-[min(380px,calc(100vw-3rem))] flex-col overflow-hidden rounded-2xl border border-[var(--glass-border)] bg-[var(--surface)] shadow-2xl"
             style={{ height: 520 }}
             initial={{ scale: 0.95, opacity: 0, y: 20 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}

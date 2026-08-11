@@ -24,17 +24,20 @@
  * list without any controls (mutations are middleware-blocked under
  * impersonation regardless).
  *
- * DATES: the date input's value IS the stored value — a native <input
- * type="date"> exchanges "YYYY-MM-DD" wall-clock strings, which is exactly what
- * CreatorReminder.dueOn holds, so the value is never routed through a Date and
- * cannot day-shift. `localCalendarDate()` supplies today from the BROWSER's
- * clock for the min attribute and the relative labels.
+ * DATES: `dueOn` is a plain "YYYY-MM-DD" wall-clock string end to end — the
+ * picker below (DateField, the same calendar DateTimePicker uses in date-only
+ * mode) speaks that exact format too, so the value is never routed through a
+ * Date and cannot day-shift. `localCalendarDate()` supplies today from the
+ * BROWSER's clock for the relative labels, and the field defaults to
+ * tomorrow (owner: "the default should be the next day").
  */
 import { useCallback, useEffect, useState } from "react";
 import { BellRing, Trash2 } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
+import { DateField } from "@/components/ui/DateField";
 import {
   CREATOR_REMINDER_BODY_MAX,
+  addCalendarDays,
   dueLabel,
   localCalendarDate,
   reminderAuthorLabel,
@@ -60,13 +63,14 @@ export function CreatorRemindersCard({
     null,
   );
   const [text, setText] = useState("");
-  const [dueOn, setDueOn] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [busyId, setBusyId] = useState<string | null>(null);
   // Read the browser clock ONCE per mount so every row on this card labels
   // itself against the same "today" (a render straddling midnight would
-  // otherwise show two different relative days on one list).
+  // otherwise show two different relative days on one list), and so the
+  // default due date below is always tomorrow relative to THIS "today".
   const [today] = useState(() => localCalendarDate());
+  const [dueOn, setDueOn] = useState(() => addCalendarDays(today, 1));
+  const [saving, setSaving] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   const base = `/api/org/members/${creatorId}/reminders?orgKind=${orgKind}`;
 
@@ -105,7 +109,7 @@ export function CreatorRemindersCard({
       const data: { reminder: CreatorReminderPayload } = await res.json();
       setReminders((cur) => sortReminders([...(cur ?? []), data.reminder]));
       setText("");
-      setDueOn("");
+      setDueOn(addCalendarDays(today, 1));
       toast.success("Reminder set");
     } catch (err: unknown) {
       toast.error(
@@ -114,7 +118,7 @@ export function CreatorRemindersCard({
     } finally {
       setSaving(false);
     }
-  }, [text, dueOn, saving, base, toast]);
+  }, [text, dueOn, saving, base, toast, today]);
 
   const setDone = useCallback(
     async (id: string, done: boolean) => {
@@ -205,19 +209,13 @@ export function CreatorRemindersCard({
           />
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <label
-                htmlFor={`reminder-due-${creatorId}`}
-                className="text-xs text-themed-muted"
-              >
-                On
-              </label>
-              <input
-                id={`reminder-due-${creatorId}`}
-                type="date"
+              <span className="text-xs text-themed-muted">On</span>
+              <DateField
                 value={dueOn}
-                min={today}
-                onChange={(e) => setDueOn(e.target.value)}
-                className="rounded-lg border border-themed bg-transparent px-2 py-1.5 text-sm text-themed focus:border-[var(--color-primary)] focus:outline-none"
+                onChange={setDueOn}
+                allowPast={false}
+                size="sm"
+                placeholder="Pick a date"
               />
               <span className="text-xs text-themed-dim tabular-nums">
                 {text.length}/{CREATOR_REMINDER_BODY_MAX}

@@ -30,20 +30,39 @@ export type { ProgressLogAuthorRole, ProgressLogVisibility };
  * ═══ THE CREATOR-FACING READ SCOPE — THE LOAD-BEARING LINE OF THIS FEATURE ══
  *
  * Spread into the `where` of EVERY query whose results can reach the creator
- * the entries are about (owner, 2026-08-09: "it should be private, it only
- * pushes to the website, students shouldnt be able to see").
+ * the entries are about. TWO owner rulings stack here:
+ *   · 2026-08-09: "it should be private, it only pushes to the website,
+ *     students shouldnt be able to see" — the `visibility` half; and
+ *   · 2026-08-10: "notes on brand or community side should not be visible to
+ *     the creator" — the `authorRole` half. EVERY leader-authored entry is an
+ *     org-staff note now, not just the ones Discord's `/note` marked PRIVATE.
+ *     The web composer on the brand/community profile was writing SHARED (the
+ *     column default), so its notes came straight back out of the creator's own
+ *     progress view with the manager's name on them.
  *
- * It exists as ONE exported constant rather than an inline `visibility:
- * "SHARED"` at each call site for two reasons:
+ * The authorRole half is what makes the fix RETROACTIVE: every leader note
+ * already stored as SHARED stops reaching the creator on deploy, without a
+ * data backfill. The write path was fixed too (the composer now writes
+ * PRIVATE), but a write-path fix alone leaves the existing rows exposed.
+ *
+ * It exists as ONE exported constant rather than inline literals at each call
+ * site for two reasons:
  *   · a new creator-facing reader has an obvious thing to reuse, and the
  *     structure test can pin its presence BY NAME at every such call site
  *     (lib/org/__tests__/progress-log-visibility.structure.test.ts), which an
  *     inline literal makes far harder to assert; and
- *   · it FAILS CLOSED. The predicate is an allow-list — "SHARED, and only
- *     SHARED" — not a deny-list of PRIVATE. If a third visibility is ever added
- *     (TEAM_ONLY, ARCHIVED, …) every creator-facing reader hides it by default
- *     until someone deliberately widens this constant. `NOT: { visibility:
- *     PRIVATE }` would have leaked each new value on the day it was introduced.
+ *   · it FAILS CLOSED. BOTH halves are allow-lists — "SHARED, and only SHARED",
+ *     "MEMBER, and only MEMBER" — never deny-lists. If a third visibility
+ *     (TEAM_ONLY, ARCHIVED, …) or a third author role (SYSTEM, …) is ever
+ *     added, every creator-facing reader hides it by default until someone
+ *     deliberately widens this constant. `NOT: { visibility: PRIVATE }` would
+ *     have leaked each new value on the day it was introduced.
+ *
+ * The authorRole clause is nested under `AND` rather than sitting at the top
+ * level so the constant can be spread into a predicate that ALREADY pins
+ * `authorRole` itself — lib/community/member-progress-log.ts's `ownWhere` does
+ * — without the two colliding (TS2783). Prisma's `AND` takes a single object
+ * as happily as an array, so this stays one flat extra clause.
  *
  * LEADER surfaces deliberately do NOT apply it: a manager sees the whole
  * timeline, private entries included and badged, which is the entire point of
@@ -51,7 +70,11 @@ export type { ProgressLogAuthorRole, ProgressLogVisibility };
  */
 export const CREATOR_VISIBLE_ENTRY_SCOPE = {
   visibility: "SHARED",
-} as const satisfies { visibility: ProgressLogVisibility };
+  AND: { authorRole: "MEMBER" },
+} as const satisfies {
+  visibility: ProgressLogVisibility;
+  AND: { authorRole: ProgressLogAuthorRole };
+};
 
 /**
  * PRIVATE is legal only on a LEADER entry.

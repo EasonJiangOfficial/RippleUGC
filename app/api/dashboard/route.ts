@@ -68,6 +68,7 @@ import { matchQueue } from "@/lib/queue";
 import { generateHashes } from "@/lib/matching/hash";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { getPublicUrl } from "@/lib/storage";
+import { getPublicUrlSafe } from "@/lib/media/safe-url";
 import { addHours, subDays, subHours } from "date-fns";
 import {
   isSameUtcDay,
@@ -689,7 +690,7 @@ export async function GET(_req: NextRequest) {
     // Only use thumbnailPath (JPEG) — never fall back to storagePath (.mp4)
     // because <img src="...mp4"> doesn't work. Videos without thumbnails show an icon.
     const thumbnailUrl = post.video?.thumbnailPath
-      ? getPublicUrl(post.video.thumbnailPath)
+      ? getPublicUrlSafe(post.video.thumbnailPath)
       : null;
     // Impersonation scope (codex F3-r4): a TARGET can point at a connected account
     // reassigned to ANOTHER org's campaign after this post was created (PATCH

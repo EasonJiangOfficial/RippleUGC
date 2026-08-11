@@ -1,29 +1,37 @@
 /**
  * GET /api/org/reminders/due?orgKind=brand|community&today=YYYY-MM-DD
  *
- * THE ORG'S reminders that are DUE for a viewer whose local calendar day is
- * `today` — i.e. set by anyone on this org, never acknowledged, and scheduled on
- * or before today — soonest-overdue first, each carrying the creator it is about
- * and the name of whoever set it.
+ * ALL of the ORG'S LIVE reminders — set by anyone on this org, never
+ * acknowledged — soonest-due first (overdue and today's mixed with upcoming
+ * ones), each carrying the creator it is about and the name of whoever set it.
  *
  * This is the ONE read behind the dashboard block. It is the TEAM's shared
  * check-in list for this org (owner, 2026-08-09: "it should just show the
  * reminder to whoever is logged in"), and it writes nothing.
  *
- * WHY THE CLIENT SUPPLIES `today`
- * ───────────────────────────────
- * `dueOn` is a wall-clock "YYYY-MM-DD" with no timezone (see
- * lib/org/creator-reminders.ts). "Due" therefore depends on which calendar day
- * the READER is living in, which only the reader's browser knows. The client
- * sends its own local date exactly as POST /api/posts/ensure-daily already sends
- * its `today`, and the predicate is the plain string comparison
- * `dueOn <= today`. The server never calls `new Date()` to make this decision,
- * so a reminder set for the 14th cannot fire on the 13th for a manager in
- * UTC+13, nor stay hidden all morning of the 14th for one in UTC-8.
+ * WIDENED 2026-08-10 — was `dueOn <= today` ONLY, so a reminder set for
+ * tomorrow was invisible on the dashboard until the day it fired. Owner: "where
+ * am I supposed to see the reminder for students, it should be on my dashboard"
+ * — he'd just set one and could not find it. There is now NO upper bound: every
+ * undone reminder shows, due or not, exactly like the per-creator card
+ * (CreatorRemindersCard) already lists every live reminder regardless of date.
+ * Each row's own date label (`dueLabel`, see lib/org/creator-reminders.ts)
+ * already said "Due 2026-08-20" for a future date and "3 days overdue" for a
+ * past one — that honesty was already built, only the query was hiding rows
+ * from it.
  *
- * A missing/malformed `today` is a 400 rather than a silent server-clock
- * fallback: falling back to UTC is precisely the day-shift bug this design
- * exists to prevent, and it would be invisible in testing from a UTC machine.
+ * WHY THE CLIENT STILL SUPPLIES `today`
+ * ──────────────────────────────────────
+ * `today` no longer bounds this query — see above — but it is still REQUIRED
+ * and still shape-validated (400 on missing/malformed), unchanged from before
+ * the widening. Ripping that out would be a second, unrelated change: every
+ * sibling org-date read in this codebase (POST /api/posts/ensure-daily,
+ * lib/org/creator-reminders.ts's own `parseCalendarDate` callers) takes the
+ * same shape, and the validation costs nothing to keep. `dueOn` is a wall-clock
+ * "YYYY-MM-DD" with no timezone (see lib/org/creator-reminders.ts) — if a
+ * forward-looking cutoff is ever reintroduced here, it must be computed from
+ * the CLIENT's own local day, never `new Date()` on the server, for the exact
+ * day-shift reason documented there.
  *
  * Tenancy (no IDOR): ONE predicate now, session-derived, from
  * {@link reminderOrgScope}:
@@ -74,9 +82,10 @@ export async function GET(req: NextRequest) {
     where: {
       ...reminderOrgScope(org.brandId),
       doneAt: null,
-      dueOn: { lte: todayResult.date },
+      // No `dueOn` bound — see the 2026-08-10 widening note above. `today` is
+      // still validated (400s above) but deliberately unused here.
     },
-    // Oldest due date first — the most overdue thing is the most urgent.
+    // Soonest due first — most-overdue leads, then today's, then upcoming.
     orderBy: [{ dueOn: "asc" }, { createdAt: "asc" }],
     take: DASHBOARD_REMINDER_LIMIT,
     include: {
