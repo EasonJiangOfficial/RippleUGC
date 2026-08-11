@@ -181,7 +181,14 @@ function ProContent({
       {/* Discovery zone — one shared niche bar scopes every section below. */}
       <div className="space-y-10">
         {nicheChips.length > 0 && (
-          <div className="sticky top-2 z-20 -mx-1 rounded-2xl border border-themed bg-[var(--surface)]/80 px-3 py-2.5 backdrop-blur-xl">
+          // V2.1: an OPAQUE surface + a hairline, never a blurred plate. This
+          // bar is sticky OVER the video-thumbnail feed, so an 80%-alpha fill
+          // let the imagery through and dropped the chip labels/counts to
+          // 2.7-4.3:1 (measured) against a bright frame. `backdrop-blur-xl`
+          // only smeared the thumbnails, it did not restore contrast. An
+          // opaque --surface fixes the backdrop, so every chip's contrast is
+          // now a constant of the theme instead of a function of the video.
+          <div className="sticky top-2 z-20 -mx-1 rounded-2xl border border-themed bg-[var(--surface)] px-3 py-2.5">
             <NicheFilterChips
               label="Niche"
               niches={nicheChips}
