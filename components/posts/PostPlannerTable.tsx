@@ -1685,6 +1685,7 @@ export function PostPlannerTable({
       scheduledAtIso: string,
       slotIndex: number,
       creativePhase?: CreativePhase,
+      openAfterCreate?: boolean,
     ) => Promise<void>
   >(async () => {});
 
@@ -1905,6 +1906,21 @@ export function PostPlannerTable({
       scheduledAtIso: string,
       slotIndex: number,
       creativePhase: CreativePhase = "NOT_STARTED",
+      /**
+       * Open the slide-out on the new row once it has a real id?
+       *
+       * TRUE for the click paths that mean "I want to work on a post now" — an
+       * empty date cell, the quick-add on a row. FALSE for the "Add row"
+       * button, because the owner's whole point there is BACK-TO-BACK adds
+       * (2026-08-10: "when u add a new ropw it shpuldnt trigger the slideout
+       * the user should be able to add new roles back to back"). A slide-out
+       * that steals focus after every click makes laying out a week a
+       * click-close-click-close chore.
+       *
+       * Defaulted to true so every existing caller keeps its behaviour and only
+       * the Add-row path opts out.
+       */
+      openAfterCreate = true,
     ): Promise<void> => {
       // In-flight guard: a single + Add button is keyed by its
       // (campaignId, slotIndex) so the user can click into different
@@ -1913,7 +1929,18 @@ export function PostPlannerTable({
       // de-dupes. Empty campaignId is shared across all per-section
       // adds so the global "Add to status" footer also gets a
       // proper debounce.
-      const addKey = `${campaignId}:${slotIndex}`;
+      //
+      // ⚠️ THE SLOT IS PART OF THE KEY, and it has to be. The Add-row button
+      // passes a CONSTANT `slotIndex` (QUICK_ADD_SLOT) and a constant
+      // campaignId, so keying on those two alone gives every Add-row click the
+      // same key — and the second click of a back-to-back pair would be
+      // silently swallowed as a double-click while the first was still in
+      // flight. `scheduledAtIso` comes from `nextAddRowSlot`, which reads the
+      // (already optimistically inserted) rows and returns a fresh time each
+      // press, so consecutive adds get distinct keys and both land. A genuine
+      // double-fire within one render still computes the same time, so it is
+      // still de-duped — which is what this guard was actually for.
+      const addKey = `${campaignId}:${slotIndex}:${scheduledAtIso}`;
       if (pendingAdds.has(addKey)) {
         return;
       }
@@ -1999,7 +2026,14 @@ export function PostPlannerTable({
         //    slideout will fetch /api/posts/[id] and pre-load the draft
         //    for the user to fill in. Closing without saving is fine —
         //    the row is already persisted.
-        onRowClick(campaignId, scheduledAtIso.slice(0, 10), realPost.id, slotIndex);
+        //
+        //    Skipped for the Add-row button (see `openAfterCreate`): the row is
+        //    already committed by this point, so not opening loses nothing. The
+        //    creator gets a row they can click when they are ready, and can
+        //    press Add row again immediately.
+        if (openAfterCreate) {
+          onRowClick(campaignId, scheduledAtIso.slice(0, 10), realPost.id, slotIndex);
+        }
       } catch (err) {
         // Network error / unhandled — roll back. Always clean up the
         // pending set so a permanently-failed click doesn't leak a
@@ -2119,6 +2153,12 @@ export function PostPlannerTable({
         slot.scheduledAt,
         args.slotIndex,
         phase,
+        // Do NOT open the slide-out. Owner, 2026-08-10: "when u add a new ropw
+        // it shpuldnt trigger the slideout the user should be able to add new
+        // roles back to back". The row is committed either way; leaving it
+        // closed is what makes a run of clicks lay out a week instead of a
+        // click-close-click-close chore.
+        false,
       );
     },
     [today, posts, addRowCampaignId],
