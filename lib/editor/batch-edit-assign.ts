@@ -78,10 +78,18 @@ export type BatchEditAssignResult =
  * Copy one batch clip into the creator's ingredient namespace and raise its
  * edit request.
  *
- * NEVER THROWS. A throw here would unwind the surrounding batch loop and take
- * the other nineteen rows with it — the failure mode `POST /api/posts/batch-plan`
- * is built entirely around avoiding. Every path returns a sentence the creator
- * can read on that row.
+ * NEVER THROWS — and as of 2026-08 that is TRUE rather than merely stated.
+ *
+ * Codex (gpt-5.6, HIGH) found the claim was false: `verifyIngredientObjects`
+ * and `createEditRequest` were both unguarded, so a storage transport error or
+ * a Prisma failure escaped into `POST /api/posts/batch-plan`'s per-item catch —
+ * which reported the item as retryable `ROW_FAILED`, a code that ASSERTS no row
+ * exists, for a row that had already committed. The retry then bought a second
+ * planner row and a second 4-credit `EDIT`.
+ *
+ * A throw here would also unwind the surrounding batch loop and take the other
+ * nineteen rows with it. Every path returns a sentence the creator can read on
+ * that row.
  */
 export async function assignBatchEditRequest(
   input: BatchEditAssignInput,
@@ -126,7 +134,24 @@ export async function assignBatchEditRequest(
   }
 
   // ── The EXISTING verification. Every recorded field comes from HeadObject. ──
-  const verified = await verifyIngredientObjects(input.creatorUserId, [destination]);
+  // GUARDED, because the docblock's "NEVER THROWS" was false: this makes a
+  // HeadObject call per key and the storage client throws on a transport error.
+  // Nothing has been charged at this point, so a throw is an ordinary refusal.
+  let verified: Awaited<ReturnType<typeof verifyIngredientObjects>>;
+  try {
+    verified = await verifyIngredientObjects(input.creatorUserId, [destination]);
+  } catch (err) {
+    console.error("[batch-edit-assign] ingredient verification failed:", input.videoId, err);
+    await discardIngredientObjects(
+      [destination],
+      "batch edit assign verification threw",
+      input.creatorUserId,
+    ).catch(() => {});
+    return {
+      ok: false,
+      message: "Couldn't hand this clip to the editors. Send it from the planner row.",
+    };
+  }
   if (!verified.ok) {
     // `verifyIngredientObjects` already deleted the copy for the MIME and size
     // refusals; this covers the ones it leaves behind (a HeadObject that came
@@ -135,7 +160,19 @@ export async function assignBatchEditRequest(
     return { ok: false, message: verified.message };
   }
 
-  const result = await createEditRequest({
+  // ⚠️ THE ONE CALL THAT SPENDS MONEY, AND THE ONE WHOSE THROW IS AMBIGUOUS.
+  // `createEditRequest` debits 4 EDIT credits INSIDE the transaction that
+  // creates the row, so a rejection here can mean either "nothing happened" or
+  // "it committed and the ack was lost". Guessing "nothing happened" is how the
+  // creator pays twice: the recovery is the planner row's own "Send this to an
+  // editor", which would raise a SECOND request for the same clip.
+  //
+  // So the ambiguity is RESOLVED rather than assumed — the row we just created
+  // is the link target, so asking whether an `EditRequest` points at it answers
+  // the question the exception could not.
+  let result: Awaited<ReturnType<typeof createEditRequest>>;
+  try {
+    result = await createEditRequest({
     creatorUserId: input.creatorUserId,
     plan: input.plan,
     referenceVideoId: input.referenceVideoId,
@@ -154,8 +191,31 @@ export async function assignBatchEditRequest(
     // The owner's "auto editing" — the HUMAN editing service. TRUE is what puts
     // the row under the publish gates (lib/posts/edit-gates.ts), which is the
     // whole point of assigning a clip rather than merely planning it.
-    autoEdit: true,
-  });
+      autoEdit: true,
+    });
+  } catch (err) {
+    console.error("[batch-edit-assign] createEditRequest threw:", input.videoId, err);
+    // Did it commit? `scheduledPostId` is this request's link column and the
+    // post was minted moments ago by this same batch item, so anything pointing
+    // at it IS the request this call raised — and its 4 credits are spent.
+    const committed = await prisma.editRequest
+      .findFirst({
+        where: { scheduledPostId: input.scheduledPostId },
+        select: { id: true },
+      })
+      .catch(() => null);
+    if (committed) return { ok: true, editRequestId: committed.id };
+
+    await discardIngredientObjects(
+      [destination],
+      "batch edit assign threw with no request committed",
+      input.creatorUserId,
+    ).catch(() => {});
+    return {
+      ok: false,
+      message: "Couldn't hand this clip to the editors. Send it from the planner row.",
+    };
+  }
 
   if (!result.ok) {
     // Refused AFTER the copy, so its bytes now reference nothing. Same

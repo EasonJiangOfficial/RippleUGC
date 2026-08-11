@@ -100,8 +100,10 @@ import { resolveCreatorEditRequestGate } from "@/lib/editor/creator-requests";
 import { assignBatchEditRequest } from "@/lib/editor/batch-edit-assign";
 import {
   batchOperationKey,
+  beginBatchOperation,
   claimBatchOperation,
   readBatchOperation,
+  releaseBatchOperation,
 } from "@/lib/idempotency/batch-operations";
 import {
   MAX_BATCH_ITEMS,
@@ -547,8 +549,45 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       // that choice as an absence.
       const rowCampaignId = resolveRowDeal(item.campaignId, campaignId);
 
+      // ⛳ TAKE THE KEY, HERE AND NOT EARLIER. Everything above this line is a
+      // pre-commit refusal (an unowned video, the day cap) and must leave the
+      // key free for a later retry; everything below writes. `SET NX` is what
+      // stops two CONCURRENT submits of the same item from both reaching the
+      // insert — the replay read above cannot, because both attempts pass it.
+      const claim = await beginBatchOperation(opKey);
+      if (claim.state === "replay") {
+        outcomes.push({
+          ref: item.ref,
+          status: "planned",
+          postId: claim.result.postId,
+          ...(claim.result.editRequestId
+            ? { editRequestId: claim.result.editRequestId }
+            : {}),
+        });
+        continue;
+      }
+      if (claim.state === "in-flight") {
+        // Another attempt is mid-write and may already have committed. Saying
+        // `ROW_FAILED` here would assert "no row exists", which is exactly what
+        // is not known. `UNKNOWN_COMMIT` stays retryable, and the retry is safe:
+        // it resolves to a replay once the other attempt claims its result.
+        outcomes.push({
+          ref: item.ref,
+          status: "failed",
+          phase: "plan",
+          code: "UNKNOWN_COMMIT",
+          message:
+            "This one is still being created from another attempt. Give it a moment, then retry.",
+        });
+        continue;
+      }
+      // `null` when Redis could not answer: the operation runs unprotected
+      // (logged by `beginBatchOperation`) and there is no lease to give back.
+      const claimToken = claim.state === "claimed" ? claim.token : null;
+
+      let row: { id: string };
       try {
-        const row = await createScheduledPostRow(
+        row = await createScheduledPostRow(
           {
             // The EIGHTH origin (lib/scheduling/types.ts). FREE: no targets, no
             // publish job, so nothing can go out and nothing is owed until the
@@ -587,7 +626,32 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
               select: { id: true },
             }),
         );
+      } catch (err) {
+        // ⚠️ ONE ITEM'S THROW MUST NOT UNWIND THE BATCH. Each row is its own
+        // insert with no surrounding transaction precisely so that item 13
+        // failing leaves items 1-12 committed and lets 14-20 continue.
+        //
+        // ⛳ THIS CATCH IS NOW ROW-CREATION ONLY, AND THAT IS THE FIX. It used
+        // to wrap the editor handoff as well, so a throw from `createEditRequest`
+        // — AFTER the planner row had committed — was reported as `ROW_FAILED`,
+        // a code whose docblock states it "ASSERTS no row exists". The creator's
+        // Retry then bought a second row and a second 4-credit EDIT.
+        console.error("[posts/batch-plan] item failed:", item.ref, err);
+        // Nothing committed: the insert threw. Give the key back so the retry
+        // this outcome invites can actually take it.
+        if (claimToken) await releaseBatchOperation(opKey, claimToken);
+        outcomes.push({
+          ref: item.ref,
+          status: "failed",
+          phase: "plan",
+          code: "ROW_FAILED",
+          message: "Couldn't create this row. Retry it.",
+        });
+        continue;
+      }
 
+      // ═══ COMMITTED. NOTHING BELOW MAY REPORT "no row was created". ════════
+      {
         // ── The editor handoff, per item, AFTER the row exists ─────────────
         // The row is the link target (`EditRequest.scheduledPostId`), so it has
         // to exist first — that column is what makes `addDeliveredEditToPlanner`
@@ -601,16 +665,36 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         // an advisory lock inside `createEditRequest` and so can still bite
         // between the batch quote above and this call.
         if (item.autoEdit === true) {
-          const assigned = await assignBatchEditRequest({
-            creatorUserId: userId!,
-            plan: plan!,
-            videoId: item.videoId!,
-            referenceVideoId,
-            brandId: editBrandId,
-            campaignId: rowCampaignId,
-            scheduledPostId: row.id,
-            caption: item.description || null,
-          });
+          // Belt-and-suspenders: `assignBatchEditRequest` is contractually
+          // non-throwing, but THIS route's invariant — a committed row is never
+          // reported as "nothing was created" — must not rest on another
+          // module's promise. An escape degrades to the same per-row failure
+          // sentence, on the row, which is what the creator can act on.
+          let assigned: Awaited<ReturnType<typeof assignBatchEditRequest>>;
+          try {
+            assigned = await assignBatchEditRequest({
+              creatorUserId: userId!,
+              plan: plan!,
+              videoId: item.videoId!,
+              referenceVideoId,
+              brandId: editBrandId,
+              campaignId: rowCampaignId,
+              scheduledPostId: row.id,
+              caption: item.description || null,
+            });
+          } catch (err) {
+            console.error(
+              "[posts/batch-plan] editor handoff threw for a COMMITTED row:",
+              item.ref,
+              row.id,
+              err,
+            );
+            assigned = {
+              ok: false,
+              message:
+                "The row was planned, but handing the clip to the editors failed. Send it from the planner row.",
+            };
+          }
           // ⛳ CLAIM IT. The row is committed and — when the assignment
           // succeeded — the 4 credits are spent, so a replay must be answered
           // with THESE ids. Claimed even when the assignment FAILED: the row
@@ -640,18 +724,6 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         // Committed — a replay of this item returns this row, never a second.
         await claimBatchOperation(opKey, { postId: row.id });
         outcomes.push({ ref: item.ref, status: "planned", postId: row.id });
-      } catch (err) {
-        // ⚠️ ONE ITEM'S THROW MUST NOT UNWIND THE BATCH. Each row is its own
-        // insert with no surrounding transaction precisely so that item 13
-        // failing leaves items 1-12 committed and lets 14-20 continue.
-        console.error("[posts/batch-plan] item failed:", item.ref, err);
-        outcomes.push({
-          ref: item.ref,
-          status: "failed",
-          phase: "plan",
-          code: "ROW_FAILED",
-          message: "Couldn't create this row. Retry it.",
-        });
       }
     }
 

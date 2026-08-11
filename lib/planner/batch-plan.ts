@@ -193,11 +193,25 @@ export type BatchFailureCode =
    * "retryable" is a claim about the WORLD, and this is precisely the case
    * where we cannot make it.
    *
-   * It is in {@link RETRYABLE_FAILURE_CODES} anyway, and that is safe for
-   * exactly ONE reason: both bulk routes now recognise a replay of the same
-   * `(userId, batchRunId, ref)` and hand back the ORIGINAL id instead of
-   * creating a second row (`lib/idempotency/batch-operations.ts`). If that
-   * mechanism is ever removed, this code must leave the retryable set with it.
+   * It is in {@link RETRYABLE_FAILURE_CODES} anyway, and the reason is BOUNDED
+   * — read the bound, not the reassurance. Both bulk routes take an `NX` claim
+   * on `(userId, batchRunId, ref)` BEFORE they write and upgrade it to the
+   * committed ids after (`lib/idempotency/batch-operations.ts`), so a retry is
+   * answered with the original row (a replay) or refused (in flight). Neither
+   * creates a second row.
+   *
+   * ⚠️ THE CLAIM IS A LEASE AND IT EXPIRES. A process that dies between the DB
+   * commit and the claim upgrade leaves only the lease, and after
+   * `PENDING_TTL_SECONDS` (15 min) a retry CAN duplicate. So the honest
+   * statement is: **a retry inside 15 minutes cannot duplicate; a retry after it
+   * can.** That covers every real Retry press — the button is pressed seconds
+   * after a batch fails — and it is why this code stays retryable rather than
+   * being demoted to a dead-end failure the creator can do nothing with. Closing
+   * the residue needs a durable claim written in the same transaction as the row
+   * (a `@@unique([userId, batchRunId, ref])` table), which is a schema change.
+   *
+   * If the Redis claim is ever removed, this code must leave the retryable set
+   * with it.
    */
   | "UNKNOWN_COMMIT"
   /**
@@ -230,10 +244,12 @@ export type BatchFailureCode =
  * ignoring them. `REFUSED` is excluded for the `DAY_CAP_REACHED` reason: a rule
  * the server applied stays applied until the creator changes the input.
  *
- * ⚠️ `UNKNOWN_COMMIT` IS IN HERE ONLY BECAUSE THE REPLAY IS IDEMPOTENT. Every
- * other member is retryable because nothing was created; that one is retryable
- * because a second attempt with the same `(batchRunId, ref)` returns the FIRST
- * attempt's row instead of making another. See its docblock.
+ * ⚠️ `UNKNOWN_COMMIT` IS IN HERE ONLY BECAUSE THE CLAIM IS ATOMIC, AND ONLY
+ * WITHIN ITS LEASE. Every other member is retryable because nothing was created;
+ * that one is retryable because a second attempt with the same
+ * `(batchRunId, ref)` is answered with the FIRST attempt's row, or refused while
+ * the first is still in flight — for as long as the lease lives. See its
+ * docblock for the window that remains open after it.
  */
 export const RETRYABLE_FAILURE_CODES: ReadonlySet<BatchFailureCode> =
   new Set<BatchFailureCode>([

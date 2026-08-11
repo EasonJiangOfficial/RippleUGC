@@ -45,8 +45,10 @@ import {
 } from "@/lib/review-link/surface";
 import {
   batchOperationKey,
+  beginBatchOperation,
   claimBatchOperation,
   readBatchOperation,
+  releaseBatchOperation,
 } from "@/lib/idempotency/batch-operations";
 
 const createSchema = z.object({
@@ -643,6 +645,39 @@ export async function POST(req: NextRequest) {
         }),
     );
 
+  // ⛳ TAKE THE OPERATION KEY, IMMEDIATELY BEFORE THE FIRST WRITE.
+  //
+  // Not at the top of the handler: every refusal above this line (a 400 on the
+  // schedule time, a 403 plan cap, a 404 account, a 409) is a pre-commit refusal
+  // and must leave the key free so the creator can fix the cause and retry. Not
+  // after the commit either — that was the defect. `SET NX` is what makes two
+  // CONCURRENT submits of the same `(batchRunId, ref)` resolve to ONE row; the
+  // replay GET at the top of the handler cannot, because both attempts pass it.
+  const opClaim = batchOpKey ? await beginBatchOperation(batchOpKey) : null;
+  if (opClaim?.state === "replay") {
+    return NextResponse.json(
+      { id: opClaim.result.postId, idempotentReplay: true },
+      { status: 200 },
+    );
+  }
+  if (opClaim?.state === "in-flight") {
+    // Another attempt is mid-write and may already have committed. 409 rather
+    // than a fabricated success: there is no id to hand back, and retrying is
+    // safe — it resolves to the replay above once the other attempt finishes.
+    return NextResponse.json(
+      {
+        error: "This post is already being created. Give it a moment, then retry.",
+        reason: "in-flight",
+      },
+      { status: 409 },
+    );
+  }
+  const opToken = opClaim?.state === "claimed" ? opClaim.token : null;
+  /** Give the key back — ONLY on a path that proves nothing was committed. */
+  const releaseOpKey = async () => {
+    if (batchOpKey && opToken) await releaseBatchOperation(batchOpKey, opToken);
+  };
+
   // VA-managed rows: snap + create as ONE advisory-locked unit (Inc 9).
   let post: Awaited<ReturnType<typeof createScheduledPost>>;
   try {
@@ -654,6 +689,8 @@ export async function POST(req: NextRequest) {
       createPost: (tx, slot) => createScheduledPost(tx, slot),
     });
     if ("conflict" in managed) {
+      // Nothing persisted — the snap returned before the row create.
+      await releaseOpKey();
       return NextResponse.json(
         {
           error: "No available VA posting slot for this campaign — capacity/backlog.",
@@ -666,6 +703,7 @@ export async function POST(req: NextRequest) {
       // Campaign paused (dailyVideos = 0) — no VA grid to snap onto (E3). Hold the
       // post with an actionable 409; nothing was persisted or enqueued (the snap
       // returned before the row create), and no admin capacity alert is raised.
+      await releaseOpKey();
       return NextResponse.json(
         {
           error: "Campaign is paused — resume it to schedule this post.",
@@ -704,6 +742,10 @@ export async function POST(req: NextRequest) {
     // "something went wrong". Nothing was persisted: the debit and the insert
     // shared a transaction and both unwound.
     if (isScheduleCreditsRefusedError(err)) {
+      // The debit and the insert shared a transaction and both unwound, so this
+      // is a proven-nothing-committed path and the key goes back — a creator who
+      // tops up must be able to retry the same batch item.
+      await releaseOpKey();
       return NextResponse.json(
         {
           error: err.message,
@@ -716,6 +758,11 @@ export async function POST(req: NextRequest) {
         { status: 402 },
       );
     }
+    // ⛔ AND THE UNKNOWN FAILURE IS NOT RELEASED, DELIBERATELY. A throw that is
+    // not the typed refusal is not proof the transaction rolled back — and a
+    // wrongly-released key turns the next Retry into a second post with a second
+    // debit. Holding the lease costs the creator a wait (PENDING_TTL_SECONDS),
+    // which is the recoverable side of the trade.
     throw err;
   }
 

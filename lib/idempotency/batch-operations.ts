@@ -35,17 +35,44 @@
  * code path makes. The TTL is 24h, which is orders of magnitude longer than the
  * window a "Retry the failures" press lives in (seconds to minutes).
  *
- * ⚠️ IT FAILS OPEN, DELIBERATELY AND VISIBLY. A Redis outage returns "no prior
- * operation", which is exactly today's behaviour — a duplicate becomes possible
- * again. The alternative (fail closed) would refuse to schedule ANY post while
- * Redis is down, turning a duplicate-charge risk into a total outage of the
- * create path. Both misses are logged.
  *
- * ponytail: GET-then-SET, not a two-phase NX claim. Two genuinely CONCURRENT
- * submits of the same key can still both commit. The failure mode this exists
- * for is sequential (commit → lost response → human presses Retry), and by then
- * the claim is written. Upgrade path: SET NX with a pending sentinel, or the
- * Postgres unique index.
+ * ═══ IT IS A TWO-PHASE CLAIM, AND THE FIRST PHASE IS THE POINT ═════════════
+ * It used to be GET-then-SET, with the SET after the commit. Codex (gpt-5.6,
+ * 2026-08, HIGH) showed that this is not idempotency at all, it is a race with
+ * a comfortable name:
+ *
+ *   A: GET → null.        B: GET → null.
+ *   A creates post P1 and debits on a P1-derived credit key.
+ *   B creates post P2 and debits on a P2-derived credit key.
+ *   A SETs {postId:P1}; B SETs {postId:P2}, overwriting A.
+ *
+ * Both charges stand, because every credit key downstream is derived from the
+ * row that was just created — `scheduledPostChargeKey(postId)` and
+ * `editRequestChargeKey(editRequestId)` both are — so two rows are two prices.
+ * The ledger's unique `idempotencyKey` cannot collide two keys that differ.
+ *
+ * So the claim is taken with `SET NX` BEFORE the write and upgraded to the
+ * result after it:
+ *
+ *   {@link beginBatchOperation}    → claimed | replay | in-flight | unavailable
+ *   {@link claimBatchOperation}    → upgrade the claim to the committed result
+ *   {@link releaseBatchOperation}  → hand it back, ONLY when nothing committed
+ *
+ * ⚠️ WHAT THIS DOES **NOT** CLOSE, AND SAYING SO IS PART OF THE FIX. A pending
+ * claim is a lease, not a record. If a process dies between the DB commit and
+ * `claimBatchOperation`, the sentinel is all that remains — and it EXPIRES. A
+ * retry inside {@link PENDING_TTL_SECONDS} is answered "in flight" and cannot
+ * duplicate; a retry after it can. That window is unclosable in Redis, because
+ * the thing that must be durable is the association between the client's key
+ * and a COMMITTED Postgres row. The durable form remains a
+ * `@@unique([userId, batchRunId, ref])` table written inside the same
+ * transaction as the row — a schema change, and therefore the owner's call.
+ *
+ * ⚠️ IT STILL FAILS OPEN, DELIBERATELY AND VISIBLY. A Redis outage returns
+ * `unavailable` and the caller proceeds — which is exactly today's behaviour, a
+ * duplicate becomes possible again. Failing closed would refuse to schedule ANY
+ * post while Redis is down, turning a duplicate-charge risk into a total outage
+ * of the create path. Every miss is logged.
  */
 import { sharedRedis } from "@/lib/rate-limit";
 
@@ -70,6 +97,49 @@ export interface BatchOperationResult {
 
 /** 24 hours. A retry is a button press; this is generous by three orders. */
 const TTL_SECONDS = 86_400;
+
+/**
+ * How long an UNFINISHED attempt holds the key.
+ *
+ * Both ends of this number are a real cost, which is why it is neither the
+ * request timeout nor the 24h of a committed claim:
+ *
+ *   TOO SHORT — a process that dies between the DB commit and the claim upgrade
+ *     lets the sentinel expire, and the retry duplicates the row and its debit.
+ *     That is the residual window in the header, and this value IS its width.
+ *   TOO LONG  — a process that dies BEFORE committing anything leaves the item
+ *     un-retryable for the whole lease. The creator is not stuck (re-staging the
+ *     batch mints a fresh `batchRunId`), but they are told to wait.
+ *
+ * 15 minutes puts every realistic Retry press — seconds after a failed batch —
+ * safely inside it, which is the only window the defect actually lives in.
+ */
+export const PENDING_TTL_SECONDS = 900;
+
+/**
+ * The sentinel written by phase one. Deliberately NOT valid `BatchOperationResult`
+ * JSON, so `readBatchOperation` reads it as "no committed operation" — an older
+ * reader can never mistake a lease for a result.
+ */
+const PENDING_PREFIX = "pending:";
+
+/**
+ * Compare-and-delete. A plain `DEL` would let a caller whose lease had already
+ * expired (and been re-taken by the retry it was blocking) delete the NEW
+ * holder's claim — or, worse, a committed result.
+ */
+const RELEASE_IF_MINE = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`;
+
+/** The outcome of phase one. */
+export type BatchOperationClaim =
+  /** This attempt owns the key. It MUST finalise or release it. */
+  | { readonly state: "claimed"; readonly token: string }
+  /** A previous attempt committed. Answer with ITS ids; create nothing. */
+  | { readonly state: "replay"; readonly result: BatchOperationResult }
+  /** Another attempt holds the lease. It may already have committed. */
+  | { readonly state: "in-flight" }
+  /** Redis could not answer. Fail OPEN — proceed, unprotected, loudly. */
+  | { readonly state: "unavailable" };
 
 /**
  * The key. `userId` is inside it, so one creator's batch can never answer
@@ -111,12 +181,72 @@ export async function readBatchOperation(
 }
 
 /**
- * Claim the key for a COMMITTED operation.
+ * ⛳ PHASE ONE — take the key BEFORE the write, or find out who has it.
  *
- * ⚠️ ONLY EVER CALLED AFTER THE ROW EXISTS. A pre-commit refusal (429, a plan
- * cap, a validation 400, an unaffordable premium quote) must leave the key
- * unclaimed so the creator can fix the cause and retry freely — that is the
- * whole reason this is a post-commit write and not a reservation.
+ * Call this as LATE as possible, immediately before the first write of the
+ * operation. Everything a request can refuse on beforehand (a 429, a plan cap, a
+ * validation 400, an unaffordable premium quote) belongs ABOVE this line, so
+ * that a refusal leaves the key untouched and the creator can fix the cause and
+ * retry freely — the property the old post-commit-only write bought, and the one
+ * a naive "claim it at the top of the handler" would throw away.
+ */
+export async function beginBatchOperation(
+  key: string,
+): Promise<BatchOperationClaim> {
+  const token = `${PENDING_PREFIX}${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  try {
+    const taken = await sharedRedis().set(
+      key,
+      token,
+      "EX",
+      PENDING_TTL_SECONDS,
+      "NX",
+    );
+    if (taken === "OK") return { state: "claimed", token };
+
+    // Someone else holds it. A parseable value is a COMMITTED result; anything
+    // else is another attempt's live lease.
+    const prior = await readBatchOperation(key);
+    return prior ? { state: "replay", result: prior } : { state: "in-flight" };
+  } catch (err) {
+    console.error(
+      `[idempotency] could not claim ${key} — this operation runs UNPROTECTED ` +
+        `and a concurrent submit or a replay of it may duplicate:`,
+      err,
+    );
+    return { state: "unavailable" };
+  }
+}
+
+/**
+ * Hand the key back. ONLY when nothing was committed.
+ *
+ * ⚠️ CALLING THIS AFTER A COMMIT RE-ARMS THE DUPLICATE. Every call site must be
+ * on a path that PROVES no row exists — a typed refusal, a rolled-back
+ * transaction. On an UNKNOWN failure, do not release: leaving the lease in place
+ * costs the creator a wait and saves them a double charge.
+ */
+export async function releaseBatchOperation(
+  key: string,
+  token: string,
+): Promise<void> {
+  try {
+    await sharedRedis().eval(RELEASE_IF_MINE, 1, key, token);
+  } catch (err) {
+    // Harmless: the lease expires on its own. The item is un-retryable until
+    // then, which is the safe direction.
+    console.error(`[idempotency] could not release ${key}:`, err);
+  }
+}
+
+/**
+ * ⛳ PHASE TWO — upgrade this attempt's lease to the COMMITTED result.
+ *
+ * ⚠️ ONLY EVER CALLED AFTER THE ROW EXISTS. Unconditional by design: the caller
+ * holds the lease (or Redis was unavailable and there is nothing to hold), so
+ * there is no one to lose a race against — and if the lease HAS expired under a
+ * very slow request, writing the result is still strictly better than leaving
+ * the key empty.
  */
 export async function claimBatchOperation(
   key: string,

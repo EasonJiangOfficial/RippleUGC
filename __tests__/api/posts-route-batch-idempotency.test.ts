@@ -29,6 +29,8 @@ const store = vi.hoisted(() => ({
   campaigns: new Map<string, any>(),
   posts: [] as any[],
   seq: 0,
+  /** Suspends every insert, so two requests can be genuinely in flight at once. */
+  gate: null as Promise<void> | null,
 }));
 
 /** The idempotency store, in memory. The REAL key-building module runs on top. */
@@ -50,11 +52,20 @@ vi.mock("@/lib/rate-limit", () => ({
     rateLimited.current
       ? { allowed: false, remaining: 0, retryAfterSec: 30 }
       : { allowed: true, remaining: 29, retryAfterSec: 0 },
+  // Honours the ONE flag the atomic claim rests on: `SET … NX` must answer null
+  // when the key is already held. A mock that always said "OK" would let two
+  // callers both believe they hold the claim — the defect, made invisible.
   sharedRedis: () => ({
     get: async (k: string) => kv.get(k) ?? null,
-    set: async (k: string, v: string) => {
+    set: async (k: string, v: string, ...opts: unknown[]) => {
+      if (opts.includes("NX") && kv.has(k)) return null;
       kv.set(k, v);
       return "OK";
+    },
+    eval: async (_script: string, _numKeys: number, k: string, expected: string) => {
+      if (kv.get(k) !== expected) return 0;
+      kv.delete(k);
+      return 1;
     },
   }),
 }));
@@ -95,6 +106,7 @@ vi.mock("@/lib/prisma", () => {
     campaign: { findFirst: vi.fn(async () => null) },
     scheduledPost: {
       create: vi.fn(async ({ data }: any) => {
+        if (store.gate) await store.gate;
         const id = genId();
         const targets = (data.targets?.create ?? []).map((t: any, i: number) => ({
           id: `${id}-t${i}`,
@@ -148,6 +160,7 @@ beforeEach(() => {
   store.campaigns.clear();
   store.posts.length = 0;
   store.seq = 0;
+  store.gate = null;
   kv.clear();
   rateLimited.current = false;
   store.videos.set("vid-1", { id: "vid-1", userId: "creator-1", storagePath: "p" });
@@ -244,6 +257,27 @@ describe("only a COMMITTED operation claims the key", () => {
 
     expect(retried.status).toBe(201);
     expect(store.posts).toHaveLength(1);
+  });
+
+  it("⛳ two CONCURRENT submits of the same item create ONE post", async () => {
+    // The replay GET at the top of the handler cannot see a request that has not
+    // written yet, so BOTH attempts pass it. Only the `SET NX` taken immediately
+    // before the insert can separate them — and the loser must not be handed a
+    // fabricated success.
+    let release!: () => void;
+    store.gate = new Promise<void>((r) => (release = r));
+
+    const a = route.POST(batchItemReq());
+    await new Promise((r) => setTimeout(r, 10));
+    const b = route.POST(batchItemReq());
+    await new Promise((r) => setTimeout(r, 10));
+    release();
+    const [ra, rb] = await Promise.all([a, b]);
+
+    expect(store.posts).toHaveLength(1);
+    const statuses = [ra.status, rb.status].sort();
+    expect(statuses).toEqual([201, 409]);
+    expect((await rb.json()).reason).toBe("in-flight");
   });
 
   it("a refusal that creates nothing (unknown video ⇒ 404) leaves the key free", async () => {

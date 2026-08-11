@@ -23,7 +23,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
-const store = vi.hoisted(() => ({ rows: [] as any[], seq: 0 }));
+const store = vi.hoisted(() => ({
+  rows: [] as any[],
+  seq: 0,
+  /** Set to a promise to SUSPEND every `scheduledPost.create` on it. The only
+   *  way to get a real interleaving of two in-flight requests in this harness. */
+  gate: null as Promise<void> | null,
+}));
 const kv = vi.hoisted(() => new Map<string, string>());
 const rateLimited = vi.hoisted(() => ({ current: false }));
 const assignMock = vi.hoisted(() =>
@@ -39,11 +45,21 @@ vi.mock("@/lib/rate-limit", () => ({
     rateLimited.current
       ? { allowed: false, remaining: 0, retryAfterSec: 60 }
       : { allowed: true, remaining: 19, retryAfterSec: 0 },
+  // An in-memory Redis that honours the ONE flag the atomic claim depends on.
+  // `SET … NX` must return null when the key already exists — a mock that always
+  // answered "OK" would make an NX claim look like it worked while two callers
+  // both held it, which is the exact defect being fixed here.
   sharedRedis: () => ({
     get: async (k: string) => kv.get(k) ?? null,
-    set: async (k: string, v: string) => {
+    set: async (k: string, v: string, ...opts: unknown[]) => {
+      if (opts.includes("NX") && kv.has(k)) return null;
       kv.set(k, v);
       return "OK";
+    },
+    eval: async (_script: string, _numKeys: number, k: string, expected: string) => {
+      if (kv.get(k) !== expected) return 0;
+      kv.delete(k);
+      return 1;
     },
   }),
 }));
@@ -92,6 +108,7 @@ vi.mock("@/lib/prisma", () => ({
     },
     scheduledPost: {
       create: vi.fn(async ({ data }: any) => {
+        if (store.gate) await store.gate;
         const row = { id: `row-${++store.seq}`, ...data };
         store.rows.push(row);
         return row;
@@ -130,6 +147,7 @@ function payload(over: Record<string, unknown> = {}) {
 beforeEach(() => {
   store.rows.length = 0;
   store.seq = 0;
+  store.gate = null;
   kv.clear();
   rateLimited.current = false;
   assignMock.mockClear();
@@ -209,6 +227,70 @@ describe("⛳ a replayed batch-plan item mints ONE row and charges the edit ONCE
     );
 
     expect(store.rows).toHaveLength(2);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⛳ THE TWO WINDOWS CODEX FOUND (2026-08, HIGH, both reproduced before fixing)
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("⛳ a row that COMMITTED is never reported as 'nothing was created'", () => {
+  it("an editor handoff that THROWS must not turn a committed row into retryable ROW_FAILED", async () => {
+    // `assignBatchEditRequest`'s docblock claims "NEVER THROWS", but its storage
+    // verification and its Prisma transaction are unguarded — so it can. The
+    // route's per-item catch then reports `ROW_FAILED`, whose own docblock says
+    // it "ASSERTS no row exists", and never claims the operation. The creator
+    // presses Retry and buys a second planner row and a second 4-credit EDIT.
+    assignMock.mockRejectedValueOnce(new Error("verifyIngredientObjects exploded"));
+
+    const first = await route.POST(planReq(payload()));
+    const firstBody = await first.json();
+
+    // The row IS committed — the insert happened before the handoff.
+    expect(store.rows).toHaveLength(1);
+    // …so the item must be reported against that row, not as a fresh failure.
+    expect(firstBody.outcomes[0]).toMatchObject({ status: "planned", postId: "row-1" });
+    expect(firstBody.outcomes[0].editFailure).toEqual(expect.any(String));
+
+    // And the retry must find the claim rather than mint a duplicate.
+    const second = await route.POST(planReq(payload()));
+    expect((await second.json()).outcomes[0]).toMatchObject({
+      status: "planned",
+      postId: "row-1",
+    });
+    expect(store.rows).toHaveLength(1);
+    // ⛳ THE MONEY: one 4-credit EDIT debit, not two.
+    expect(assignMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("⛳ two CONCURRENT submits of the same item are one operation", () => {
+  it("both requests race past the replay read; only one may create and charge", async () => {
+    // A real interleaving, not an argument about one: `scheduledPost.create` is
+    // suspended on a latch, so request B genuinely runs its replay check while
+    // request A is mid-flight and has claimed nothing yet.
+    let release!: () => void;
+    store.gate = new Promise<void>((r) => (release = r));
+
+    const a = route.POST(planReq(payload()));
+    // Let A run until it suspends inside `create` (or, once fixed, until it has
+    // taken the claim), then start B and let it run to ITS decision point.
+    await new Promise((r) => setTimeout(r, 10));
+    const b = route.POST(planReq(payload()));
+    await new Promise((r) => setTimeout(r, 10));
+    release();
+    const [ra, rb] = await Promise.all([a, b]);
+
+    const outcomes = [
+      ...(await ra.json()).outcomes,
+      ...(await rb.json()).outcomes,
+    ];
+    // Exactly one row, exactly one edit charge, across BOTH requests.
+    expect(store.rows).toHaveLength(1);
+    expect(assignMock).toHaveBeenCalledTimes(1);
+    // And the loser is never told a row was created that it did not create.
+    const planned = outcomes.filter((o: any) => o.status === "planned");
+    expect(planned.every((o: any) => o.postId === "row-1")).toBe(true);
   });
 });
 
