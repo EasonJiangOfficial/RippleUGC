@@ -691,6 +691,39 @@ export function NewVideoComposer({
     }
   }, [postId, campaignId, toast]);
 
+  /**
+   * Campaign chosen. Re-seeds the account selection — but ONLY on a real
+   * change.
+   *
+   * ⚠️ The radio calls this on every CLICK, including a click on the campaign
+   * that is already selected, and there is a Back button into this step. So
+   * "clicked" is not "changed". Re-seeding unconditionally meant:
+   *
+   *     pick campaign A -> untick TikTok on the platforms step ->
+   *     Back -> click A again (it is already selected) -> TikTok is ticked
+   *     again, silently -> the post publishes to TikTok.
+   *
+   * A deselected platform coming back on its own is the worst kind of bug in
+   * this flow: it is invisible until the post is already live. Found by a
+   * Codex review of the opt-out-by-default change.
+   *
+   * On a genuine switch the re-seed is still right — accounts belong to a
+   * campaign, so carrying the old ids over would leave a foreign account
+   * ticked, and the opt-out default says the new campaign arrives fully
+   * selected rather than empty.
+   */
+  const handleCampaignChange = useCallback(
+    (id: string) => {
+      if (id === campaignId) return;
+      setCampaignId(id);
+      const next = campaigns.find((c) => c.id === id);
+      setAccountIds(
+        eligibleAccounts(next ? next.connectedAccounts : []).map((a) => a.id),
+      );
+    },
+    [campaignId, campaigns],
+  );
+
   const resetAll = useCallback(() => {
     setPath(null);
     // All the way out, to Post-or-Plan. A reset is "start again", and landing
@@ -1429,19 +1462,7 @@ export function NewVideoComposer({
             <CampaignStep
               campaigns={campaigns}
               campaignId={campaignId}
-              onCampaignChange={(id) => {
-                setCampaignId(id);
-                // A different campaign means a different account roster —
-                // keeping the old ids would carry a selection the new
-                // campaign may not even own. Opt-out default: seed with every
-                // eligible account of the NEW campaign, not an empty set.
-                const next = campaigns.find((c) => c.id === id);
-                setAccountIds(
-                  eligibleAccounts(next ? next.connectedAccounts : []).map(
-                    (a) => a.id,
-                  ),
-                );
-              }}
+              onCampaignChange={handleCampaignChange}
             />
           )}
 
@@ -1700,19 +1721,7 @@ export function NewVideoComposer({
           // two campaign tabs are unreachable for anyone with 2+ campaigns
           // (with exactly one, the auto-select above has already chosen).
           campaignOptions={campaigns}
-          onCampaignChange={(id) => {
-            setCampaignId(id);
-            // Accounts belong to a campaign — the same reset the platforms
-            // step does, so a switch can never leave a foreign account picked.
-            // Opt-out default: seed with every eligible account of the NEW
-            // campaign (see the CampaignStep handler above).
-            const next = campaigns.find((c) => c.id === id);
-            setAccountIds(
-              eligibleAccounts(next ? next.connectedAccounts : []).map(
-                (a) => a.id,
-              ),
-            );
-          }}
+          onCampaignChange={handleCampaignChange}
           onPicked={(update) => {
             setReference({
               referenceVideoId: update.referenceVideoId,

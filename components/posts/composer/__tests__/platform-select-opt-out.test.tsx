@@ -133,6 +133,32 @@ const CAMPAIGN: ComposerCampaign = {
   ],
 };
 
+/**
+ * A SECOND campaign, so the campaign step actually renders. With exactly one
+ * campaign the composer auto-selects it and drops the step entirely, which is
+ * why the re-click bug below is invisible to the single-campaign fixture.
+ */
+const CAMPAIGN_TWO: ComposerCampaign = {
+  id: "camp-2",
+  name: "Peak Supplements",
+  defaultHashtags: null,
+  connectedAccounts: [
+    { id: "acc-two-a", platform: "INSTAGRAM", username: "peak.ig", tokenExpiresAt: null },
+    { id: "acc-two-b", platform: "INSTAGRAM", username: "peak.two", tokenExpiresAt: null },
+  ],
+};
+
+/** Campaign one, but with TWO live accounts so one can be opted out of. */
+const CAMPAIGN_MULTI: ComposerCampaign = {
+  ...CAMPAIGN,
+  connectedAccounts: [
+    ...CAMPAIGN.connectedAccounts,
+    // Instagram, not YouTube: YouTube pulls in a settings-validity module this
+    // file does not mock, and these cases are about selection persistence.
+    { id: "acc-live-2", platform: "INSTAGRAM", username: "glow.two", tokenExpiresAt: null },
+  ],
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal(
@@ -243,6 +269,91 @@ describe("NewVideoComposer — platform selection defaults to opt-out", () => {
     expect(continueButton()).toBeDisabled();
     await user.click(continueButton());
     expect(stepHeading()).toBe("Where should it post?");
+  });
+
+  /** Two campaigns, so the campaign step renders instead of auto-resolving. */
+  const renderTwoCampaigns = () =>
+    render(
+      <NewVideoComposer
+        campaigns={[CAMPAIGN_MULTI, CAMPAIGN_TWO]}
+        onCreated={vi.fn()}
+        onConnectAccounts={vi.fn()}
+      />,
+    );
+
+  const backToCampaignStep = async (
+    user: ReturnType<typeof userEvent.setup>,
+  ) => {
+    for (let i = 0; i < 8 && stepHeading() !== "Which campaign is this for?"; i++) {
+      await user.click(screen.getByRole("button", { name: /^Back$/ }));
+    }
+    expect(stepHeading()).toBe("Which campaign is this for?");
+  };
+
+  it("⛳ re-clicking the campaign you already chose does NOT re-tick what you opted out of", async () => {
+    // ═══ THE BUG (Codex review, 2026-08-10) ════════════════════════════════
+    // `CampaignStep` fires `onCampaignChange` on every CLICK, including a
+    // click on the already-selected campaign, and Back leads into that step.
+    // The handler re-seeded "every eligible account" unconditionally, so:
+    //
+    //   pick a campaign -> untick the second account -> Back -> click the SAME campaign
+    //   -> it is ticked again, silently -> the post publishes there anyway.
+    //
+    // Opting a platform out and having it come back on its own is invisible
+    // until the post is already live. That is what makes it worth a guard.
+    const user = userEvent.setup();
+    renderTwoCampaigns();
+    await user.click(screen.getByRole("button", { name: /^Plan/ }));
+    await user.click(screen.getByRole("button", { name: /Just one/i }));
+    await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
+    await advanceTo(user, "Where should it post?");
+
+    // Opt out of one platform — the whole point of an opt-out default.
+    await user.click(screen.getByRole("button", { name: /@glow\.two/ }));
+    expect(screen.getByRole("button", { name: /@glow\.two/ })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+
+    await backToCampaignStep(user);
+    await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
+    await advanceTo(user, "Where should it post?");
+
+    expect(
+      screen.getByRole("button", { name: /@glow\.two/ }),
+      "re-clicking the already-selected campaign wiped the opt-out",
+    ).toHaveAttribute("aria-pressed", "false");
+    // The account never touched is still on — the guard is not "freeze it all".
+    expect(screen.getByRole("button", { name: /@glow\.skin/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("⛳ but switching to a DIFFERENT campaign still re-seeds its own roster", async () => {
+    // The guard must not become "never re-seed": accounts belong to a
+    // campaign, so a real switch has to drop the old ids (which may not exist
+    // on the new campaign at all) and arrive fully selected.
+    const user = userEvent.setup();
+    renderTwoCampaigns();
+    await user.click(screen.getByRole("button", { name: /^Plan/ }));
+    await user.click(screen.getByRole("button", { name: /Just one/i }));
+    await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
+    await advanceTo(user, "Where should it post?");
+    await user.click(screen.getByRole("button", { name: /@glow\.two/ }));
+
+    await backToCampaignStep(user);
+    await user.click(screen.getByRole("radio", { name: /Peak Supplements/ }));
+    await advanceTo(user, "Where should it post?");
+
+    for (const handle of [/@peak\.ig/, /@peak\.two/]) {
+      expect(screen.getByRole("button", { name: handle })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+    }
+    // No trace of the previous campaign's roster.
+    expect(screen.queryByRole("button", { name: /@glow\./ })).toBeNull();
   });
 });
 
