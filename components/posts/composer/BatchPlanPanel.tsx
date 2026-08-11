@@ -203,12 +203,17 @@ export function BatchPlanPanel({
    *
    * ref → the deal that row chose. ABSENT means "follow the batch pick above",
    * and that absence is the whole mechanism: moving the batch deal moves every
-   * row that never chose and structurally cannot touch one that did. An
-   * empty-string value is an explicit "No UGC Deal" — a choice, not an absence.
+   * row that never chose and structurally cannot touch one that did.
+   *
+   * ⚠️ `null` IS THE EXPLICIT "No UGC Deal" — a choice, not an absence. It used
+   * to be `""`, and the falsy guard at every serialization site dropped it, so
+   * the row silently inherited the batch's deal. See the identical docblock in
+   * BatchPostPanel and {@link resolveRowDeal} for why that defeats the approval
+   * hold rather than merely mislabelling a row.
    */
-  const [dealByRef, setDealByRef] = useState<Readonly<Record<string, string>>>(
-    {},
-  );
+  const [dealByRef, setDealByRef] = useState<
+    Readonly<Record<string, string | null>>
+  >({});
 
   // ── The editor assignment (owner: "assigning vids for auto editing") ────
   // PER ITEM, unlike the premium mark: an edit costs real credits AT COMMIT, so
@@ -526,7 +531,11 @@ export function BatchPlanPanel({
         premiumRail: premium,
         autoEdit: editOffered && editRefs.has(item.ref),
         // Sent only when this row overrode the batch's deal.
-        ...(dealByRef[item.ref] ? { campaignId: dealByRef[item.ref] } : {}),
+        // `null` ("No UGC Deal") IS an override, so this tests presence rather
+        // than truthiness — see the `dealByRef` docblock.
+        ...(item.ref in dealByRef
+          ? { campaignId: dealByRef[item.ref] }
+          : {}),
       })),
     );
   }, [
@@ -564,7 +573,11 @@ export function BatchPlanPanel({
         scheduledAt: times[i] ?? new Date(startAt).toISOString(),
         premiumRail: premium,
         autoEdit: editOffered && editRefs.has(item.ref),
-        ...(dealByRef[item.ref] ? { campaignId: dealByRef[item.ref] } : {}),
+        // `null` ("No UGC Deal") IS an override, so this tests presence rather
+        // than truthiness — see the `dealByRef` docblock.
+        ...(item.ref in dealByRef
+          ? { campaignId: dealByRef[item.ref] }
+          : {}),
       }));
     void execute(again);
   }, [
@@ -635,8 +648,11 @@ export function BatchPlanPanel({
             onRowDeal={(ref, value) =>
               setDealByRef((prev) => {
                 const next = { ...prev };
+                // `""` is the "No UGC Deal" option and is STORED, as null,
+                // because choosing it is an override. Only FOLLOW_BATCH
+                // removes the row from the map.
                 if (value === FOLLOW_BATCH) delete next[ref];
-                else next[ref] = value;
+                else next[ref] = value === "" ? null : value;
                 return next;
               })
             }
@@ -723,8 +739,11 @@ function PlanScreen({
   readonly campaigns: readonly BatchPlanCampaign[];
   readonly campaignId: string;
   readonly onCampaign: (id: string) => void;
-  /** ref → the deal that row chose. Absent ⇒ it follows `campaignId`. */
-  readonly dealByRef: Readonly<Record<string, string>>;
+  /**
+   * ref → the deal that row chose. Absent ⇒ it follows `campaignId`; `null` ⇒
+   * the creator explicitly picked "No UGC Deal", which is not the same thing.
+   */
+  readonly dealByRef: Readonly<Record<string, string | null>>;
   /** `FOLLOW_BATCH` clears the row's override; anything else sets it. */
   readonly onRowDeal: (ref: string, value: string) => void;
   readonly startAt: string;
@@ -976,7 +995,11 @@ function PlanScreen({
                 tracking the batch select afterwards. */}
             {campaigns.length > 1 && (
               <select
-                value={dealByRef[item.ref] ?? FOLLOW_BATCH}
+                value={
+                  item.ref in dealByRef
+                    ? (dealByRef[item.ref] ?? "")
+                    : FOLLOW_BATCH
+                }
                 onChange={(e) => onRowDeal(item.ref, e.target.value)}
                 aria-label={`UGC Deal for ${item.filename}`}
                 data-testid={`batch-row-deal-${item.ref}`}

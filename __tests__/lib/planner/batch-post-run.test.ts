@@ -345,3 +345,57 @@ describe("a 2xx with no id is never retried", () => {
     expect(retryItems).toHaveLength(0);
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⛳ "NO UGC DEAL", PER ROW — the choice has to survive the wire
+// ═══════════════════════════════════════════════════════════════════════════
+// `postNeedsApproval` (lib/approval/gate.ts) branches on the post's campaign
+// and the BRAND branch wins: with a brand-owned deal attached, the gate reads
+// `campaign.requireApproval` and never looks at `creatorRequireApproval`. A row
+// the creator moved off the deal that silently keeps the batch's id is
+// therefore evaluated by the wrong branch, against a flag they do not own.
+describe("a row's own deal, including the explicit absence of one", () => {
+  it("⛳ an explicit null row sends NO campaignId — it does not inherit the batch's", async () => {
+    const d = deps();
+    await runBatchPost({
+      items: [item(1, { campaignId: null }), item(2)],
+      targets: TARGETS, // batch deal is camp-1
+      deps: d,
+    });
+
+    const [first, second] = postBodies(d);
+    expect("campaignId" in first).toBe(false);
+    // …and a row that never chose still follows the batch.
+    expect(second.campaignId).toBe("camp-1");
+  });
+
+  it("a row's own id still beats the batch's", async () => {
+    const d = deps();
+    await runBatchPost({
+      items: [item(1, { campaignId: "camp-2" })],
+      targets: TARGETS,
+      deps: d,
+    });
+    expect(postBodies(d)[0].campaignId).toBe("camp-2");
+  });
+
+  it("⛳ a retry carries the explicit null forward, not the batch deal", async () => {
+    // The retry rebuilds the item list. Dropping the sentinel there would make
+    // the second attempt post under a deal the first one refused.
+    const d = deps({
+      fetch: vi.fn(async (url: RequestInfo | URL) => {
+        if (String(url).includes("/api/videos/from-drive")) {
+          return jsonResponse(200, { videoId: "drive-vid-1" });
+        }
+        return jsonResponse(503, { error: "upstream" });
+      }) as unknown as typeof fetch,
+    });
+    const { retryItems } = await runBatchPost({
+      items: [item(1, { campaignId: null })],
+      targets: TARGETS,
+      deps: d,
+    });
+    expect(retryItems).toHaveLength(1);
+    expect(retryItems[0].campaignId).toBeNull();
+  });
+});

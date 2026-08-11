@@ -18,6 +18,7 @@ import {
   batchSummaryLine,
   dayCapMessage,
   evaluateBatchPremium,
+  resolveRowDeal,
   retryableRefs,
   spreadSchedule,
   summarizeBatch,
@@ -376,5 +377,39 @@ describe("bounds", () => {
     // POST /api/videos/from-drive-batch is `.max(50)`. A creator who can select
     // 50 files there must not be told a different number here.
     expect(MAX_BATCH_ITEMS).toBe(50);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⛳ THE ROW-DEAL RESOLVER — one rule, both batch flows and the route
+// ═══════════════════════════════════════════════════════════════════════════
+// Three copies of `item.campaignId ?? batchCampaignId` used to live in the two
+// run modules and `POST /api/posts/batch-plan`, and every one of them collapsed
+// "the creator picked No UGC Deal" into "the creator picked nothing" — because
+// `??` only skips null/undefined and the surrounding `x ? {…} : {}` spreads
+// dropped the falsy sentinel before `??` ever saw it.
+//
+// Why that is an approval bug and not a cosmetic one: `postNeedsApproval`
+// (lib/approval/gate.ts) takes its BRAND branch whenever a brand-owned campaign
+// is attached, and that branch reads `campaign.requireApproval` and never the
+// creator's own `creatorRequireApproval`. A row wrongly carrying the batch's
+// brand deal is gated by a flag its creator does not control.
+describe("resolveRowDeal — absence and an explicit no-deal are different answers", () => {
+  it("undefined means FOLLOW THE BATCH", () => {
+    expect(resolveRowDeal(undefined, "camp-1")).toBe("camp-1");
+  });
+
+  it("⛳ null means NO DEAL, and the batch's does not leak back in", () => {
+    expect(resolveRowDeal(null, "camp-1")).toBeNull();
+  });
+
+  it("an id of its own beats the batch's", () => {
+    expect(resolveRowDeal("camp-2", "camp-1")).toBe("camp-2");
+  });
+
+  it("no batch deal either way is still null, never undefined", () => {
+    expect(resolveRowDeal(undefined, undefined)).toBeNull();
+    expect(resolveRowDeal(undefined, null)).toBeNull();
+    expect(resolveRowDeal(null, undefined)).toBeNull();
   });
 });

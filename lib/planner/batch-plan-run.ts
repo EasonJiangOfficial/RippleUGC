@@ -83,8 +83,12 @@ export interface BatchRunItem {
    * ⛳ THIS ROW'S OWN UGC DEAL. Absent means "follow the batch's" — the absence
    * IS the default, so a batch-level change moves every row that never chose
    * and cannot touch one that did.
+   *
+   * `null` is the creator's explicit "No UGC Deal", which is a CHOICE and is
+   * NOT an absence — it is sent on the wire as a literal `null` so the route
+   * can tell the two apart. See {@link resolveRowDeal}.
    */
-  readonly campaignId?: string;
+  readonly campaignId?: string | null;
   /**
    * ⛳ SEND THIS CLIP TO THE EDITORS. Per item — a creator marks SOME of a
    * batch, not all of it. Unlike `premiumRail` this one SPENDS on commit, and
@@ -374,7 +378,12 @@ export async function runBatchPlan(args: BatchRunArgs): Promise<BatchRunResult> 
             scheduledAt: i.scheduledAt,
             // Sent only when this row overrode the batch's deal, so a batch
             // where nobody overrode anything is byte-for-byte the old payload.
-            ...(i.campaignId ? { campaignId: i.campaignId } : {}),
+            // ⚠️ `!== undefined`, NOT truthiness: an explicit "No UGC Deal" is
+            // `null` and MUST reach the route as a literal null. A truthy guard
+            // dropped it, the route's `?? campaignId` then handed the row the
+            // batch's deal, and a brand deal there flips `postNeedsApproval`
+            // onto its brand branch — away from the creator's own hold.
+            ...(i.campaignId !== undefined ? { campaignId: i.campaignId } : {}),
             ...(i.premiumRail ? { premiumRail: true } : {}),
             ...(i.autoEdit ? { autoEdit: true } : {}),
           })),
