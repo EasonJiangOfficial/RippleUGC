@@ -5,11 +5,19 @@
 --   · "DiscordMemberProvision"                    ->  DOES NOT EXIST
 --   · rows in _prisma_migrations for this name    ->  ZERO
 --
--- Production is HALF-APPLIED: somebody ran the ALTER TABLE out of band (see the
--- note below) and never ran the CREATE TABLE. So the original form of this file
--- could not deploy: `ADD COLUMN` on an existing column aborts the whole
--- migration with P3018, and since V2 has never deployed, that failure was
--- waiting for the V2 cutover rather than showing up in CI.
+-- ✅ CORRECTED 2026-08-11. An earlier version of this note blamed an "out of
+-- band" manual ALTER. That was WRONG, and the real cause matters more:
+--
+--   `main` ships its OWN migration, 20260809140000_discord_user_link, which
+--   adds "User"."discordUserId" and "discordLinkedAt". It IS recorded as
+--   applied in production. THIS file (dated 0803, six days EARLIER) adds the
+--   same two columns again, plus the table.
+--
+-- So the columns are duplicated across two branches, and because this file
+-- sorts BEFORE main's, a V2 deploy replays it against a database where main's
+-- migration already created those columns. `ADD COLUMN` on an existing column
+-- aborts the whole migration with P3018. V2 has never deployed, so that failure
+-- was waiting for the cutover rather than showing up in CI.
 --
 -- ⛔ DO NOT "FIX" THIS WITH `prisma migrate resolve --applied`. That records the
 -- migration as done without running it, which would permanently skip creating
