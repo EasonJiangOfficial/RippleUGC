@@ -388,6 +388,7 @@ describe("a row's own deal, including the explicit absence of one", () => {
     const d = deps();
     await runBatchPost({
       items: [item(1, { campaignId: null }), item(2)],
+      batchRunId: "run-deal-null",
       targets: TARGETS, // batch deal is camp-1
       deps: d,
     });
@@ -402,6 +403,7 @@ describe("a row's own deal, including the explicit absence of one", () => {
     const d = deps();
     await runBatchPost({
       items: [item(1, { campaignId: "camp-2" })],
+      batchRunId: "run-deal-own",
       targets: TARGETS,
       deps: d,
     });
@@ -421,6 +423,7 @@ describe("a row's own deal, including the explicit absence of one", () => {
     });
     const { retryItems } = await runBatchPost({
       items: [item(1, { campaignId: null })],
+      batchRunId: "run-deal-retry",
       targets: TARGETS,
       deps: d,
     });

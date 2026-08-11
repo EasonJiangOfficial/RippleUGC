@@ -84,7 +84,22 @@ vi.mock("@/lib/storage", () => ({
   deleteStorageObject: vi.fn(),
   getPublicUrl: vi.fn(),
 }));
-vi.mock("@/lib/plan", () => ({ canCreatePost: vi.fn() }));
+// ⚠️ `effectivePlan` is DERIVED from the row this test's prisma mock returns,
+// never hardcoded. `PATCH /api/posts/[id]` gained a `requestEffectivePlan`
+// read (the fix for three independent plan reads disagreeing), and a mock that
+// pins a tier unrelated to the fixture user is not a stub — it is the exact
+// defect that shipped in `create-sheet-handoff-response.test.ts`, where the
+// charge saw LITE and the destination saw MAX and the disagreement therefore
+// never went red. Deriving it means the two cannot drift apart.
+// Here `user.findUnique` resolves null, so the route's own `owner ? … : null`
+// branch yields a null plan — the free rail, which is what these retarget
+// cases assume. Derived, not asserted, so seeding a user later just works.
+vi.mock("@/lib/plan", () => ({
+  canCreatePost: vi.fn(),
+  EFFECTIVE_PLAN_SELECT: {},
+  effectivePlan: (user: { plan?: unknown } | null) =>
+    (user?.plan as string | undefined) ?? null,
+}));
 vi.mock("@/lib/notification-service", () => ({
   notifyEditorsRevisionRequested: vi.fn(),
   notifyEditorsVideoHandedOff: vi.fn(),
