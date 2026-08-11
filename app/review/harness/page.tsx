@@ -16,6 +16,11 @@ export default function HarnessIndex() {
       label: "Ripple V2 — living design-language page (Signal · Grid · Klein; ?theme=dark)",
     },
     {
+      href: "/review/harness/phase-pills",
+      label:
+        "Planner phase pills — all six states on card + page, both themes (contrast)",
+    },
+    {
       href: "/review/harness/popular-creator-panel",
       label: "Admin popular-creator panel — row states",
     },
