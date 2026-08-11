@@ -1,0 +1,133 @@
+-- V2 LAUNCH — move every NON-PAYING user onto the LITE plan.
+--
+-- Owner, verbatim: "when V2 merges into production all users should migrate to
+-- the light plan." ("light" = LITE.) This is the data half of that; the sidebar
+-- upgrade affordance is the other half.
+--
+-- ⚠️⚠️ THIS MIGRATION MUST BE HELD OUT OF THE DEPLOY AND APPLIED BY HAND ⚠️⚠️
+-- ═══════════════════════════════════════════════════════════════════════════
+-- It is the SAME CLASS as `20260808170000_delete_in_app_warmup_product`, and
+-- takes the same treatment — see tmp/plans/V2-DEPLOY-RUNBOOK.md, step 5.
+--
+-- WHY. `package.json#scripts.build` runs `prisma migrate deploy` BEFORE
+-- `next build`, and the OLD deployment keeps serving traffic until the new
+-- build is promoted. The currently-deployed code DOES NOT KNOW LITE EXISTS:
+--
+--   main:lib/plan.ts:29   export type Plan = "FREE" | "PRO" | "MAX" | "ULTRA" | "ADMIN"
+--   main:lib/plan.ts:79   PLAN_LIMITS = { FREE, PRO, MAX, ULTRA, ADMIN }   ← no LITE
+--
+-- and it dereferences that table unguarded — `PLAN_LIMITS[plan].postsPerDay`
+-- (canCreatePost), `.campaigns` (canCreateCampaign), `.warmupsPerDay`, and
+-- `const limits = PLAN_LIMITS[plan]` inside `getPlanStatus`, which backs
+-- GET /api/user/plan — a request the sidebar issues on EVERY page load. A row
+-- flipped to LITE while the old build is live therefore returns `undefined`
+-- from that lookup and throws a TypeError: a 500, not a degraded response.
+--
+-- So running this WITH the build would break exactly the users it is meant to
+-- serve, for the whole build+promote window — and that window is not reliably
+-- "minutes". CLAUDE.md records 25+ consecutive failed deploys during which
+-- Railway kept serving a stale container and nothing alerted.
+--
+-- ─── THE PROCEDURE ────────────────────────────────────────────────────────
+--   1. Before deploying V2:  mv prisma/migrations/20260814120000_v2_all_users_to_lite /tmp/
+--   2. Deploy V2. CONFIRM THE NEW BUILD IS PROMOTED AND SERVING (runbook step 3).
+--      The new code handles LITE everywhere: lib/plan-tiers.ts PLAN_TIERS,
+--      PRISMA_PLAN_TO_TIER, PLAN_LIMITS, and lib/credits/plans.ts
+--      `isCreditMeteredPlan` (LITE is deliberately NOT credit-metered, spec Q8).
+--   3. npx prisma db execute --schema prisma/schema.prisma \
+--        --file /tmp/20260814120000_v2_all_users_to_lite/migration.sql
+--   4. Insert the `_prisma_migrations` bookkeeping row with the file's sha256.
+--   5. Move the directory back into prisma/migrations/.
+--
+-- It is idempotent (see below), so a re-run after a partial failure is safe.
+--
+-- ─── APPLY ORDER ──────────────────────────────────────────────────────────
+-- 20260814120000 sorts after every existing migration, which matters twice:
+--   · `20260730000000_hyper_credits` adds the 'LITE' enum VALUE. Postgres will
+--     not accept a USE of an enum value in the same transaction that adds it,
+--     which is why LITE was committed ahead of its consumers in the first place.
+--     A separate, later migration file is a separate transaction, so this is fine.
+--   · `20260731140000_delete_ultra_plan_tier` re-homes every ULTRA row to MAX
+--     and stamps the `admin-override` sentinel on any that has no subscription.
+--     Running after it means those operator-granted accounts are already
+--     excluded by the subscription guard below, with no ULTRA arm needed here.
+--
+-- ═══ WHO THIS MOVES, AND WHO IT MUST NOT ═════════════════════════════════
+--
+-- MOVED — every account that is not paying for something better:
+--   · plan = 'FREE'  — lapsed trials that chose Free at /pricing/decide, and
+--                      team-provisioned coaching accounts (lib/team/provision.ts).
+--   · plan = 'MAX'   — what `app/api/auth/register/route.ts:109` writes for
+--                      EVERY new signup (the 7-day trial). A stored MAX with no
+--                      subscription is a trialing or lapsed-trial account, NOT a
+--                      customer. This is the bulk of the table.
+--   · plan = 'PRO'   — same, via other grant paths.
+--
+-- ⛔ NOT MOVED — `"stripeSubscriptionId" IS NOT NULL`.
+-- This is the repo's OWN "this account is committed" predicate, not a new one:
+-- `needsTrialDecision` (lib/trial-gate.ts:113) treats ANY truthy value as
+-- committed and refuses to gate the user, and `isOnFreeTrialMoney` uses the
+-- identical truthiness test. Any truthy value means one of three things, and
+-- all three must survive untouched:
+--   · a real `sub_...`      — a LIVE PAYING SUBSCRIBER. Downgrading one is
+--                             taking their money and removing what they bought.
+--                             Grandfathered PRO/MAX subscribers are a REAL,
+--                             TRACKED population (cbf0bd33, 11c89641: they renew
+--                             on retired price ids at $49 and are reported at
+--                             what they PAY, not at list price). Spec P4 — "No
+--                             migration of existing users" — is about exactly them.
+--   · `admin-override`      — an operator's manual PRO/MAX/ADMIN grant.
+--   · `dual-account-max`    — the permanent-MAX staff grant (owner directive).
+-- A `NULL` here cannot be a live subscriber: `deactivatePro`
+-- (app/api/stripe/webhook/route.ts) nulls the id in the same write that drops
+-- the plan, so "no id" strictly implies "no subscription".
+--
+-- ⚠️ ONE PRE-FLIGHT CHECK, BECAUSE THE TREE'S OWN NOTES DISAGREE. Run this
+-- read-only query before applying, and STOP if the two columns disagree by
+-- more than the ~20 rows lib/pricing-legacy.ts:27 expects:
+--
+--   SELECT "plan",
+--          count(*)                                             AS rows,
+--          count("stripeSubscriptionId")                        AS with_any_sub,
+--          count(*) FILTER (WHERE "stripeSubscriptionId" LIKE 'sub_%') AS real_stripe_subs,
+--          count("stripeCustomerId")                            AS ever_checked_out
+--     FROM "User" GROUP BY 1 ORDER BY 1;
+--
+-- WHY. lib/va/managed-creator.ts:124 records "135 of the 140 MAX rows in
+-- production are trial-created", which says the subscription-less MAX rows are
+-- trials and are correct to move. But lib/pricing-legacy.ts:27 calls it "~150
+-- PAYING MAX rows" of which "only 20 have any subscription id at all". If that
+-- word is literal rather than loose, ~130 accounts pay by some route that never
+-- recorded a subscription id, and this migration would downgrade them. The
+-- counts above settle it in one query; `ever_checked_out` is the tiebreaker,
+-- since a real payer must at minimum have a Stripe customer.
+--
+-- ⛔ NOT MOVED — plan = 'ADMIN'. Staff/operator tier, never a billing tier.
+-- ⛔ NOT MOVED — plan = 'ULTRA'. Unreachable tombstone; see APPLY ORDER above.
+--
+-- ⚠️ THE UNSAFE READING OF "ALL USERS" WOULD BE `SET plan = 'LITE'` WITH NO
+-- WHERE CLAUSE. That is a billing incident, not a bug, so the safe reading is
+-- taken by default. If the owner genuinely wants paying subscribers moved down
+-- to LITE as well, that is a SEPARATE migration with a Stripe-side proration
+-- plan attached — it is not a WHERE clause someone deletes from this file.
+--
+-- ─── WHAT THIS DOES *NOT* CHANGE ──────────────────────────────────────────
+-- Nothing about access during a trial. `effectivePlan` (lib/plan-entitlement.ts)
+-- returns MAX while `trialEndsAt` is in the future and FREE while a trial
+-- decision is owed, in BOTH cases ignoring the stored column. So a trialing user
+-- keeps their full 7 days of MAX and lands on LITE when it ends, and a
+-- lapsed-trial user stays gated to /pricing/decide exactly as before.
+--
+-- It also does NOT touch the column DEFAULT (still FREE) or registration (still
+-- writes MAX for the trial). Changing where NEW signups land is a code decision,
+-- not a data migration, and is deliberately out of scope here.
+--
+-- ─── IDEMPOTENT ───────────────────────────────────────────────────────────
+-- 'LITE' is absent from the IN list, so every row this touches drops out of the
+-- predicate. A second run matches zero rows. ONE statement, no DDL, no locks
+-- beyond the row locks of the UPDATE itself.
+
+UPDATE "User"
+   SET "plan" = 'LITE'
+ WHERE "plan" IN ('FREE', 'PRO', 'MAX')
+   AND "stripeSubscriptionId" IS NULL;
