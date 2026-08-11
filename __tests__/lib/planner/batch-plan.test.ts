@@ -318,10 +318,18 @@ describe("what a retry re-runs", () => {
   });
 
   it("the retryable set is a CODE set, so rewording a message cannot change it", () => {
+    // ⚠️ `UNKNOWN_COMMIT` JOINED THIS SET IN 2026-08 (Codex HIGH) AND IS THE
+    // ONE MEMBER THAT IS NOT SAFE ON ITS OWN. Every other code means nothing
+    // was created, so a retry is trivially harmless. That one means the request
+    // MAY have committed, and it is only retryable because both bulk routes now
+    // recognise a replayed `(userId, batchRunId, ref)` and return the original
+    // row instead of creating a second (lib/idempotency/batch-operations.ts).
+    // If that mechanism is ever removed, this member must go with it.
     expect([...RETRYABLE_FAILURE_CODES].sort()).toEqual([
       "DRIVE_IMPORT_FAILED",
       "RATE_LIMITED",
       "ROW_FAILED",
+      "UNKNOWN_COMMIT",
       "UPLOAD_FAILED",
     ]);
   });

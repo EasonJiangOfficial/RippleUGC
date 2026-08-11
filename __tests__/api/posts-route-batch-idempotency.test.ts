@@ -1,0 +1,259 @@
+/**
+ * POST /api/posts — A REPLAYED BATCH ITEM MUST NOT SCHEDULE A SECOND POST.
+ *
+ * ═══ THE DEFECT (Codex gpt-5.6-sol, 2026-08, HIGH, confirmed) ══════════════
+ *   "A response-path network failure after POST /api/posts commits is labeled
+ *    retryable. The retry creates a new ScheduledPost.id, so the debit's
+ *    post-ID idempotency key is also new. The same logical video is scheduled
+ *    and charged again."
+ *
+ * The debit is posted by `lib/scheduling/hooks.ts` INSIDE the insert's
+ * transaction, one per created row, keyed on `scheduledPostChargeKey(postId)`.
+ * That key can only dedupe repeats of the SAME row's charge — a second row is a
+ * second key and therefore a second debit, by construction. So the only place
+ * this can be stopped is BEFORE the insert, which is what these tests pin:
+ *
+ *   ONE ROW CREATED ⇒ ONE DEBIT. The two are the same statement here, because
+ *   the charge is per created row and cannot happen without one.
+ *
+ * The identity is the client's `(batchRunId, batchItemRef)`, scoped to the
+ * session user by the route — never `videoId` (a repost is legitimate) and
+ * never a per-attempt request id (it changes on the retry, which is the bug).
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const store = vi.hoisted(() => ({
+  videos: new Map<string, any>(),
+  accounts: new Map<string, any>(),
+  campaigns: new Map<string, any>(),
+  posts: [] as any[],
+  seq: 0,
+}));
+
+/** The idempotency store, in memory. The REAL key-building module runs on top. */
+const kv = vi.hoisted(() => new Map<string, string>());
+const rateLimited = vi.hoisted(() => ({ current: false }));
+
+vi.mock("@/lib/session", () => ({
+  requireSession: vi.fn(async () => ({ userId: "creator-1", error: null })),
+}));
+vi.mock("@/lib/community", () => ({ resolveActingUserId: vi.fn() }));
+vi.mock("@/lib/plan", () => ({
+  canCreatePost: async () => ({ allowed: true }),
+  incrementPostUsage: async () => {},
+  EFFECTIVE_PLAN_SELECT: {},
+  effectivePlan: (user: { plan?: string } | null | undefined) => user?.plan ?? "FREE",
+}));
+vi.mock("@/lib/rate-limit", () => ({
+  checkRateLimit: async () =>
+    rateLimited.current
+      ? { allowed: false, remaining: 0, retryAfterSec: 30 }
+      : { allowed: true, remaining: 29, retryAfterSec: 0 },
+  sharedRedis: () => ({
+    get: async (k: string) => kv.get(k) ?? null,
+    set: async (k: string, v: string) => {
+      kv.set(k, v);
+      return "OK";
+    },
+  }),
+}));
+vi.mock("@/lib/storage", () => ({ getPublicUrl: (p: string) => `https://pub/${p}` }));
+vi.mock("@/lib/queue", () => ({
+  postQueue: { add: vi.fn(async () => {}) },
+  enqueuePostReminder: vi.fn(async () => {}),
+}));
+vi.mock("@/lib/messaging", () => ({ notifyApprovalRequest: vi.fn(async () => {}) }));
+
+vi.mock("@/lib/prisma", () => {
+  const genId = () => `post-${++store.seq}`;
+  const prismaStub: Record<string, unknown> = {
+    user: {
+      findUnique: vi.fn(async () => ({
+        plan: "FREE",
+        trialEndsAt: null,
+        stripeSubscriptionId: null,
+        trialDecisionMade: true,
+      })),
+    },
+    video: {
+      findFirst: vi.fn(async ({ where }: any) => {
+        const v = store.videos.get(where.id);
+        return v && v.userId === where.userId ? v : null;
+      }),
+    },
+    connectedAccount: {
+      findMany: vi.fn(async ({ where }: any) =>
+        [...store.accounts.values()].filter(
+          (a) =>
+            where.id.in.includes(a.id) &&
+            a.userId === where.userId &&
+            a.disconnectedAt === null,
+        ),
+      ),
+    },
+    campaign: { findFirst: vi.fn(async () => null) },
+    scheduledPost: {
+      create: vi.fn(async ({ data }: any) => {
+        const id = genId();
+        const targets = (data.targets?.create ?? []).map((t: any, i: number) => ({
+          id: `${id}-t${i}`,
+          ...t,
+        }));
+        const rec = { id, ...data, targets, campaign: null, user: { name: "C", email: "c@x" } };
+        store.posts.push(rec);
+        return rec;
+      }),
+      update: vi.fn(async ({ where, data }: any) => {
+        const p = store.posts.find((x) => x.id === where.id);
+        if (p) Object.assign(p, data);
+        return p;
+      }),
+      // The review-link auto-mint runs on the create tail and is `...Safe` —
+      // it swallows its own failures. Stubbed to "no such row" so it declines
+      // quietly instead of logging a TypeError over every test's output.
+      findUnique: vi.fn(async () => null),
+    },
+  };
+  prismaStub.$transaction = async (fn: (tx: unknown) => unknown) => fn(prismaStub);
+  return { prisma: prismaStub };
+});
+
+const route = await import("@/app/api/posts/route");
+
+/**
+ * One batch item's request. `batchRunId` + `batchItemRef` are what the batch
+ * run sends; everything else is a normal single-post body.
+ */
+function batchItemReq(
+  over: { batchRunId?: string; batchItemRef?: string; videoId?: string } = {},
+) {
+  return new NextRequest("https://t/api/posts", {
+    method: "POST",
+    body: JSON.stringify({
+      batchRunId: "run-1",
+      batchItemRef: "r1",
+      videoId: "vid-1",
+      description: "hello",
+      scheduledAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      accountIds: ["acc-1"],
+      ...over,
+    }),
+  });
+}
+
+beforeEach(() => {
+  store.videos.clear();
+  store.accounts.clear();
+  store.campaigns.clear();
+  store.posts.length = 0;
+  store.seq = 0;
+  kv.clear();
+  rateLimited.current = false;
+  store.videos.set("vid-1", { id: "vid-1", userId: "creator-1", storagePath: "p" });
+  store.videos.set("vid-2", { id: "vid-2", userId: "creator-1", storagePath: "p2" });
+  store.accounts.set("acc-1", {
+    id: "acc-1",
+    userId: "creator-1",
+    platform: "INSTAGRAM",
+    disconnectedAt: null,
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("⛳ a replayed (batchRunId, ref) creates ONE post and ONE debit", () => {
+  it("the second identical request creates NOTHING and returns the ORIGINAL id", async () => {
+    const first = await route.POST(batchItemReq());
+    expect(first.status).toBe(201);
+    const originalId = (await first.json()).id as string;
+    expect(store.posts).toHaveLength(1);
+
+    // The retry the creator presses after the first response was lost.
+    const second = await route.POST(batchItemReq());
+
+    expect(second.status).toBe(200);
+    const body = await second.json();
+    expect(body.id).toBe(originalId);
+    expect(body.idempotentReplay).toBe(true);
+
+    // ⛳ THE ASSERTION THAT IS THE WHOLE FIX. One row exists, so exactly one
+    // `PREMIUM_POST` debit was ever posted — the charge lives inside this
+    // insert's transaction and cannot occur without it.
+    expect(store.posts).toHaveLength(1);
+  });
+
+  it("the replay does not even reach the insert", async () => {
+    await route.POST(batchItemReq());
+    const before = (await import("@/lib/prisma")).prisma as any;
+    before.scheduledPost.create.mockClear();
+
+    await route.POST(batchItemReq());
+
+    expect(before.scheduledPost.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("the identity is the operation, not the video", () => {
+  it("⛳ the SAME video under a NEW ref is a real second post — reposts are legitimate", async () => {
+    // Codex was explicit that a videoId-keyed guard is too broad. A creator
+    // scheduling the same clip twice must get two posts.
+    await route.POST(batchItemReq({ batchItemRef: "r1" }));
+    await route.POST(batchItemReq({ batchItemRef: "r2" }));
+
+    expect(store.posts).toHaveLength(2);
+  });
+
+  it("a DIFFERENT run with the same ref is a different operation", async () => {
+    await route.POST(batchItemReq({ batchRunId: "run-1" }));
+    await route.POST(batchItemReq({ batchRunId: "run-2" }));
+
+    expect(store.posts).toHaveLength(2);
+  });
+
+  it("a single-post caller sends neither field and is untouched by any of this", async () => {
+    const res = await route.POST(
+      new NextRequest("https://t/api/posts", {
+        method: "POST",
+        body: JSON.stringify({
+          videoId: "vid-1",
+          description: "hello",
+          scheduledAt: new Date(Date.now() + 3_600_000).toISOString(),
+          accountIds: ["acc-1"],
+        }),
+      }),
+    );
+    expect(res.status).toBe(201);
+    expect(kv.size).toBe(0);
+  });
+});
+
+describe("only a COMMITTED operation claims the key", () => {
+  it("⛳ a 429 claims nothing, and the retry then succeeds", async () => {
+    // A pre-commit refusal must stay freely retryable — Codex: "only a
+    // successfully committed operation should claim the idempotency key;
+    // pre-commit refusals can still retry normally."
+    rateLimited.current = true;
+    const refused = await route.POST(batchItemReq());
+    expect(refused.status).toBe(429);
+    expect(store.posts).toHaveLength(0);
+    expect(kv.size).toBe(0);
+
+    rateLimited.current = false;
+    const retried = await route.POST(batchItemReq());
+
+    expect(retried.status).toBe(201);
+    expect(store.posts).toHaveLength(1);
+  });
+
+  it("a refusal that creates nothing (unknown video ⇒ 404) leaves the key free", async () => {
+    const missing = await route.POST(batchItemReq({ videoId: "vid-nope" }));
+    expect(missing.status).toBe(404);
+    expect(kv.size).toBe(0);
+
+    // Same operation id, now with a video that exists: it must go through.
+    const ok = await route.POST(batchItemReq());
+    expect(ok.status).toBe(201);
+    expect(store.posts).toHaveLength(1);
+  });
+});

@@ -91,6 +91,7 @@ import {
   MIN_BATCH_INTERVAL_HOURS,
   batchPremiumLabel,
   evaluateBatchPremium,
+  newBatchRunId,
   retryableRefs,
   spreadSchedule,
   summarizeBatch,
@@ -229,6 +230,23 @@ export function BatchPostPanel({
   const abortRef = useRef<AbortController | null>(null);
   // The REF is the real lock — two fast clicks both pass a state-only guard.
   const runningRef = useRef(false);
+  /**
+   * ⛳ THE RUN'S LOGICAL OPERATION ID. Minted on the "Schedule these" press and
+   * held CONSTANT across every retry of that run, so `(userId, batchRunId, ref)`
+   * identifies the same commit on the server and a replay returns the original
+   * post instead of scheduling — and charging — a second copy.
+   *
+   * A ref, not state: it must not re-render anything, and `retry` must read the
+   * value `start` minted rather than one captured in a stale closure.
+   */
+  const batchRunIdRef = useRef<string>("");
+  /**
+   * ref → what the LAST attempt actually resolved, straight off `runBatchPost`'s
+   * `retryItems`. This used to be thrown away and every retry rebuilt its items
+   * from the original staged files — re-uploading a 400 MB clip that was already
+   * a `Video` row, and orphaning the first upload. See `retry`.
+   */
+  const resolvedRef = useRef<Map<string, BatchPostRunItem>>(new Map());
 
   // ── The day cap, read BEFORE the button rather than explained after it ──
   const [allowance, setAllowance] = useState<DayAllowance | null>(
@@ -586,9 +604,14 @@ export function BatchPostPanel({
       setScreen("results");
       setProgress({});
 
+      // Every attempt of one run carries the SAME id. `start` mints it; this is
+      // the belt-and-braces for a call that somehow arrives without one.
+      if (!batchRunIdRef.current) batchRunIdRef.current = newBatchRunId();
+
       try {
-        const { outcomes: result } = await runBatchPost({
+        const { outcomes: result, retryItems } = await runBatchPost({
           items: runItems,
+          batchRunId: batchRunIdRef.current,
           targets,
           deps: {
             uploadVideo: (file, onProgress, signal) =>
@@ -600,6 +623,11 @@ export function BatchPostPanel({
           onProgress: (p) => setProgress((prev) => ({ ...prev, [p.ref]: p })),
           signal: controller.signal,
         });
+
+        // ⛳ KEEP WHAT THE RUN RESOLVED. `retryItems` carries each failed
+        // item's `videoId` — the upload that DID succeed. Merged, not replaced,
+        // for the same reason the outcomes are.
+        for (const i of retryItems) resolvedRef.current.set(i.ref, i);
 
         // ⚠️ MERGE BY `ref`, NEVER REPLACE. A retry runs only the failures, so
         // overwriting would erase every row that already succeeded and report
@@ -691,6 +719,14 @@ export function BatchPostPanel({
       toast.error("Pick a start time in the future.");
       return;
     }
+    // ⛳ A FRESH RUN. New logical operation id — a creator deliberately
+    // scheduling the same staged files again is asking for new posts and must
+    // get them; only a RETRY of this run reuses the id. The resolved-upload map
+    // is cleared with it so a previous run's `videoId` cannot leak into a new
+    // batch's items.
+    batchRunIdRef.current = newBatchRunId();
+    resolvedRef.current = new Map();
+
     void execute(
       items.map((item, i) => ({
         ref: item.ref,
@@ -739,6 +775,15 @@ export function BatchPostPanel({
         scheduledAt: times[i] ?? new Date(startAt).toISOString(),
         ...(dealByRef[item.ref] ? { campaignId: dealByRef[item.ref] } : {}),
         ...(hashtagsFor(item.ref) ? { hashtags: hashtagsFor(item.ref) } : {}),
+        // ⛳ REUSE WHAT THE LAST ATTEMPT RESOLVED. Straight off the run's
+        // `retryItems`, which this panel used to discard: the clip is already a
+        // `Video` row, so re-uploading it would repeat the transfer and orphan
+        // the first one. Everything ABOVE is deliberately re-read from current
+        // panel state — an edited caption or a moved deal should apply to the
+        // retry — but the upload is a fact, not a preference.
+        ...(resolvedRef.current.get(item.ref)?.videoId
+          ? { videoId: resolvedRef.current.get(item.ref)!.videoId }
+          : {}),
       }));
     void execute(again);
   }, [dealByRef, execute, hashtagsFor, items, outcomes, startAt, times]);

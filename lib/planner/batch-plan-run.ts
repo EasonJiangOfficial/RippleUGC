@@ -124,6 +124,21 @@ export interface BatchRunDeps {
 
 export interface BatchRunArgs {
   readonly items: readonly BatchRunItem[];
+  /**
+   * ⛳ THE ID THAT MAKES A RETRY SAFE. Minted ONCE per run
+   * ({@link newBatchRunId}) and passed UNCHANGED to every retry of it, so the
+   * route can recognise `(userId, batchRunId, ref)` as a replay and return the
+   * ORIGINAL planner row and edit request rather than minting a second row and
+   * taking a second 4-credit `EDIT` debit.
+   *
+   * OPTIONAL only because `BatchPlanPanel` does not mint one yet (that panel is
+   * owned by another lane at the time of writing). Without it the route falls
+   * back to `(userId, ref)`, which is still stable across a retry — `ref` is
+   * minted at staging time and every retry path preserves it — just weaker
+   * against a ref collision between two of the same creator's batches. Wire it
+   * up; it is two lines in the panel.
+   */
+  readonly batchRunId?: string;
   readonly campaignId?: string;
   /**
    * The ONE reference link the whole batch's edit requests carry. Sent only
@@ -303,7 +318,7 @@ export async function resolveItemSource(
  * looks like success.
  */
 export async function runBatchPlan(args: BatchRunArgs): Promise<BatchRunResult> {
-  const { items, campaignId, referenceVideoId, deps, onProgress, onOutcome, signal } =
+  const { items, batchRunId, campaignId, referenceVideoId, deps, onProgress, onOutcome, signal } =
     args;
 
   const outcomes: BatchOutcome[] = [];
@@ -356,11 +371,27 @@ export async function runBatchPlan(args: BatchRunArgs): Promise<BatchRunResult> 
 
     let planned: readonly BatchOutcome[] | null = null;
     let planError = "Couldn't create the planner rows.";
+    /**
+     * ⛳ DID THE REQUEST DEMONSTRABLY NOT COMMIT?
+     *
+     * `true` only when the SERVER ANSWERED with a refusal — the request reached
+     * it, it applied a rule, and it created nothing. Every other way of failing
+     * (a throw on the response path, a 2xx whose body was lost, `outcomes`
+     * missing) leaves this `false`, because the route may well have committed
+     * the rows and taken the edit debits before we lost it.
+     *
+     * That distinction is the whole fix: reporting an unknown commit as
+     * `ROW_FAILED` is what let a retry mint a SECOND planner row and a SECOND
+     * charged edit request for the same clip.
+     */
+    let refusedBeforeCommit = false;
     try {
       const res = await deps.fetch("/api/posts/batch-plan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          // ⛳ Constant across every retry of this run — see `batchRunId` above.
+          ...(batchRunId ? { batchRunId } : {}),
           ...(campaignId ? { campaignId } : {}),
           // Sent only when something is actually marked, so a plain batch's
           // payload is byte-for-byte what it was before this field existed.
@@ -382,18 +413,36 @@ export async function runBatchPlan(args: BatchRunArgs): Promise<BatchRunResult> 
         signal,
       });
       if (res.ok) {
-        const body = (await res.json()) as { outcomes?: BatchOutcome[] };
+        const body = (await res.json().catch(() => null)) as {
+          outcomes?: BatchOutcome[];
+        } | null;
         planned = body?.outcomes ?? null;
-        if (planned === null) planError = "The server returned no outcomes.";
+        if (planned === null) {
+          // A 200 with no readable `outcomes`. The route answers 200 with the
+          // per-item report even when every item failed, so this is a lost or
+          // malformed BODY — the rows may exist. Not a refusal.
+          planError =
+            "The rows were submitted but the server didn't confirm them. Retry is safe — it won't create or charge a second copy.";
+        }
       } else {
         // ⚠️ A REFUSED BATCH IS EVERY ITEM'S FAILURE, WITH THE SERVER'S OWN
         // SENTENCE. The 402 case is the premium quote being unaffordable, and
         // its message names the total and the shortfall — replacing it with
         // "couldn't plan" would delete the only actionable thing on screen.
+        //
+        // ⛳ AND IT PROVES NOTHING WAS CREATED. The route's whole-batch
+        // refusals (402 premium, 403/402 editor gate, 400 validation, 404
+        // campaign, 429) all return BEFORE the first insert, and its 500
+        // catch-all means the request failed. So this — and only this — is a
+        // pre-commit refusal, and it keeps the plain retryable `ROW_FAILED`.
+        refusedBeforeCommit = true;
         planError = await errorMessage(res, planError);
       }
     } catch {
-      planError = "Network error creating the planner rows.";
+      // A throw: DNS, offline, an abort, or a connection dropped while the
+      // route was committing. The rows may exist. Never `ROW_FAILED`.
+      planError =
+        "Lost the connection before these were confirmed. Retry is safe — it won't create or charge a second copy.";
     }
 
     if (planned === null) {
@@ -402,7 +451,7 @@ export async function runBatchPlan(args: BatchRunArgs): Promise<BatchRunResult> 
           ref: item.ref,
           status: "failed",
           phase: "plan",
-          code: "ROW_FAILED",
+          code: refusedBeforeCommit ? "ROW_FAILED" : "UNKNOWN_COMMIT",
           message: planError,
         });
       }
@@ -415,12 +464,15 @@ export async function runBatchPlan(args: BatchRunArgs): Promise<BatchRunResult> 
       for (const item of toPlan) {
         const outcome = byRef.get(item.ref);
         emit(
+          // ⛳ THE ROUTE COMMITTED THE BATCH BUT SAID NOTHING ABOUT THIS ITEM.
+          // Its row may exist. `UNKNOWN_COMMIT`, never `ROW_FAILED`.
           outcome ?? {
             ref: item.ref,
             status: "failed",
             phase: "plan",
-            code: "ROW_FAILED",
-            message: "The server didn't report on this one. Retry it.",
+            code: "UNKNOWN_COMMIT",
+            message:
+              "The server didn't report on this one. Retry is safe — it won't create or charge a second copy.",
           },
         );
       }
