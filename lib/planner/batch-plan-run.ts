@@ -80,6 +80,12 @@ export interface BatchRunItem {
   readonly scheduledAt: string;
   readonly premiumRail: boolean;
   /**
+   * ⛳ THIS ROW'S OWN UGC DEAL. Absent means "follow the batch's" — the absence
+   * IS the default, so a batch-level change moves every row that never chose
+   * and cannot touch one that did.
+   */
+  readonly campaignId?: string;
+  /**
    * ⛳ SEND THIS CLIP TO THE EDITORS. Per item — a creator marks SOME of a
    * batch, not all of it. Unlike `premiumRail` this one SPENDS on commit, and
    * the whole batch's cost is refused up front by the route.
@@ -366,6 +372,9 @@ export async function runBatchPlan(args: BatchRunArgs): Promise<BatchRunResult> 
             ...(i.videoId ? { videoId: i.videoId } : {}),
             description: i.description,
             scheduledAt: i.scheduledAt,
+            // Sent only when this row overrode the batch's deal, so a batch
+            // where nobody overrode anything is byte-for-byte the old payload.
+            ...(i.campaignId ? { campaignId: i.campaignId } : {}),
             ...(i.premiumRail ? { premiumRail: true } : {}),
             ...(i.autoEdit ? { autoEdit: true } : {}),
           })),

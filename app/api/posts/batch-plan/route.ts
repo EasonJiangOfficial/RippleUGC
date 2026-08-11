@@ -128,6 +128,17 @@ const itemSchema = z.object({
   description: z.string().max(2200).optional(),
   scheduledAt: z.string().datetime(),
   /**
+   * ⛳ THIS ROW'S UGC DEAL, overriding the batch's (owner, 2026-08-10:
+   * *"campaign should be adjustable per video for batch upload"*).
+   *
+   * Omitted means "follow the batch", which is what almost every row does — the
+   * absence IS the default, so there is no reconciliation between a row that
+   * chose and a row that did not. Every distinct id here is ownership-checked
+   * with exactly the same query the batch-level one gets: a per-row id is
+   * client input and must not be a way around that check.
+   */
+  campaignId: z.string().min(1).optional(),
+  /**
    * ⛳ THE RAIL, PER ITEM. Sent only when the creator marked it; the column
    * defaults to false, so an omitted field keeps the free API rail — the same
    * convention `POST /api/posts` documents.
@@ -242,9 +253,19 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     }
 
     // ── Campaign ownership — mirrors POST /api/posts/draft exactly ──────────
-    if (campaignId) {
+    // EVERY distinct id in play, batch-level and per-row alike: a per-row deal
+    // is client input, so exempting it would make the override the way around
+    // this check. Deduped so a batch of twenty rows on one deal is still one
+    // query, and refused WHOLE — a batch that planned the good rows and dropped
+    // the rest would leave the creator reconciling by hand.
+    const campaignIdsInPlay = new Set(
+      [campaignId, ...items.map((i) => i.campaignId)].filter(
+        (id): id is string => typeof id === "string" && id.length > 0,
+      ),
+    );
+    for (const id of campaignIdsInPlay) {
       const campaign = await prisma.campaign.findFirst({
-        where: { id: campaignId, userId: userId!, archivedAt: null },
+        where: { id, userId: userId!, archivedAt: null },
         select: { id: true, userId: true, brandId: true },
       });
       if (!campaign || isOrgRootBrandCampaign(campaign)) {
@@ -470,6 +491,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         continue;
       }
 
+      // This row's deal: its own if it overrode, else the batch's. Resolved
+      // ONCE so the scheduling intent, the row and the editor handoff below
+      // cannot disagree about which deal this video belongs to.
+      const rowCampaignId = item.campaignId ?? campaignId ?? null;
+
       try {
         const row = await createScheduledPostRow(
           {
@@ -480,7 +506,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
             // as `CREATOR_DRAFT` does.
             origin: "BATCH_PLAN",
             userId: userId!,
-            campaignId: campaignId ?? null,
+            campaignId: rowCampaignId,
             hasVideo: Boolean(item.videoId),
             hasTargets: false,
             willPublish: false,
@@ -495,7 +521,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
                 creativePhase: "NOT_STARTED",
                 sortOrder: INITIAL_TOP_SORT_ORDER + offsetBase + index,
                 ...(item.videoId ? { videoId: item.videoId } : {}),
-                ...(campaignId ? { campaignId } : {}),
+                ...(rowCampaignId ? { campaignId: rowCampaignId } : {}),
                 // Stored INTENT, not a charge. See the header.
                 ...(item.premiumRail ? { premiumRail: true } : {}),
               },
@@ -522,7 +548,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
             videoId: item.videoId!,
             referenceVideoId,
             brandId: editBrandId,
-            campaignId: campaignId ?? null,
+            campaignId: rowCampaignId,
             scheduledPostId: row.id,
             caption: item.description || null,
           });

@@ -586,6 +586,11 @@ function AutoPosterPageInner() {
                 id: c.id,
                 name: c.name,
                 defaultHashtags: c.defaultHashtags ?? null,
+                // Carried for the SAME reason the slide-out branch below
+                // carries it: a brand-owned deal's approval is the brand's
+                // decision, so the batch panel must not offer a creator toggle
+                // the server will ignore (lib/approval/gate.ts).
+                brandId: c.brandId ?? null,
                 // `?? []` — the same guard the slide-out branch below has
                 // always had. `/api/campaigns` includes the relation today, so
                 // this is belt-and-braces; the two branches reading the SAME

@@ -83,6 +83,7 @@ import {
 } from "@/components/discord/useAutoEditGate";
 import {
   DEFAULT_BATCH_INTERVAL_HOURS,
+  FOLLOW_BATCH_DEAL as FOLLOW_BATCH,
   MAX_BATCH_EDIT_ITEMS,
   MAX_BATCH_INTERVAL_HOURS,
   MAX_BATCH_ITEMS,
@@ -195,6 +196,19 @@ export function BatchPlanPanel({
     String(DEFAULT_BATCH_INTERVAL_HOURS),
   );
   const [premium, setPremium] = useState(false);
+
+  /**
+   * ⛳ PER-VIDEO UGC DEAL (owner, 2026-08-10: *"campaign should be adjustable
+   * per video for batch upload with both plan and posting flows"*).
+   *
+   * ref → the deal that row chose. ABSENT means "follow the batch pick above",
+   * and that absence is the whole mechanism: moving the batch deal moves every
+   * row that never chose and structurally cannot touch one that did. An
+   * empty-string value is an explicit "No UGC Deal" — a choice, not an absence.
+   */
+  const [dealByRef, setDealByRef] = useState<Readonly<Record<string, string>>>(
+    {},
+  );
 
   // ── The editor assignment (owner: "assigning vids for auto editing") ────
   // PER ITEM, unlike the premium mark: an edit costs real credits AT COMMIT, so
@@ -404,6 +418,14 @@ export function BatchPlanPanel({
 
   const removeItem = useCallback((ref: string) => {
     setItems((prev) => prev.filter((i) => i.ref !== ref));
+    // Drop the row's deal override with the row, for the same reason the edit
+    // mark below is dropped: a stale ref outlives the file it described.
+    setDealByRef((prev) => {
+      if (!(ref in prev)) return prev;
+      const next = { ...prev };
+      delete next[ref];
+      return next;
+    });
     // Drop the mark with the row. A stale ref would keep quoting (and charging
     // for) a clip that is no longer in the batch.
     setEditRefs((prev) => {
@@ -503,9 +525,12 @@ export function BatchPlanPanel({
         scheduledAt: times[i] ?? new Date(startAt).toISOString(),
         premiumRail: premium,
         autoEdit: editOffered && editRefs.has(item.ref),
+        // Sent only when this row overrode the batch's deal.
+        ...(dealByRef[item.ref] ? { campaignId: dealByRef[item.ref] } : {}),
       })),
     );
   }, [
+    dealByRef,
     editBlocked,
     editOffered,
     editRefs,
@@ -539,9 +564,20 @@ export function BatchPlanPanel({
         scheduledAt: times[i] ?? new Date(startAt).toISOString(),
         premiumRail: premium,
         autoEdit: editOffered && editRefs.has(item.ref),
+        ...(dealByRef[item.ref] ? { campaignId: dealByRef[item.ref] } : {}),
       }));
     void execute(again);
-  }, [editOffered, editRefs, execute, items, outcomes, premium, startAt, times]);
+  }, [
+    dealByRef,
+    editOffered,
+    editRefs,
+    execute,
+    items,
+    outcomes,
+    premium,
+    startAt,
+    times,
+  ]);
 
   const stop = useCallback(() => abortRef.current?.abort(), []);
 
@@ -594,6 +630,15 @@ export function BatchPlanPanel({
             campaigns={campaigns}
             campaignId={campaignId}
             onCampaign={setCampaignId}
+            dealByRef={dealByRef}
+            onRowDeal={(ref, value) =>
+              setDealByRef((prev) => {
+                const next = { ...prev };
+                if (value === FOLLOW_BATCH) delete next[ref];
+                else next[ref] = value;
+                return next;
+              })
+            }
             startAt={startAt}
             onStartAt={setStartAt}
             intervalHours={intervalHours}
@@ -648,6 +693,8 @@ function PlanScreen({
   campaigns,
   campaignId,
   onCampaign,
+  dealByRef,
+  onRowDeal,
   startAt,
   onStartAt,
   intervalHours,
@@ -675,6 +722,10 @@ function PlanScreen({
   readonly campaigns: readonly BatchPlanCampaign[];
   readonly campaignId: string;
   readonly onCampaign: (id: string) => void;
+  /** ref → the deal that row chose. Absent ⇒ it follows `campaignId`. */
+  readonly dealByRef: Readonly<Record<string, string>>;
+  /** `FOLLOW_BATCH` clears the row's override; anything else sets it. */
+  readonly onRowDeal: (ref: string, value: string) => void;
   readonly startAt: string;
   readonly onStartAt: (v: string) => void;
   readonly intervalHours: string;
@@ -717,15 +768,15 @@ function PlanScreen({
       {campaigns.length > 1 && (
         <label className="block">
           <span className="mb-1.5 block text-control text-themed-muted">
-            Campaign
+            UGC Deal for all of them
           </span>
           <select
             value={campaignId}
             onChange={(e) => onCampaign(e.target.value)}
-            aria-label="Campaign"
+            aria-label="UGC Deal"
             className="w-full rounded-xl border border-themed bg-transparent px-3 py-2 text-sm text-themed"
           >
-            <option value="">No campaign</option>
+            <option value="">No UGC Deal</option>
             {campaigns.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -917,6 +968,32 @@ function PlanScreen({
                   Send to an editor
                 </span>
               </label>
+            )}
+            {/* ⛳ THIS VIDEO'S DEAL. Only when there is a choice to make.
+                "Same as the batch" is a real option and the default one:
+                picking it REMOVES the override, which is what keeps the row
+                tracking the batch select afterwards. */}
+            {campaigns.length > 1 && (
+              <select
+                value={dealByRef[item.ref] ?? FOLLOW_BATCH}
+                onChange={(e) => onRowDeal(item.ref, e.target.value)}
+                aria-label={`UGC Deal for ${item.filename}`}
+                data-testid={`batch-row-deal-${item.ref}`}
+                className="mt-2 w-full rounded-xl border border-themed bg-transparent px-3 py-1.5 text-control text-themed"
+              >
+                <option value={FOLLOW_BATCH}>
+                  {`Same as the batch — ${
+                    campaigns.find((c) => c.id === campaignId)?.name ??
+                    "No UGC Deal"
+                  }`}
+                </option>
+                <option value="">No UGC Deal</option>
+                {campaigns.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
             )}
             <Input
               value={item.description}
