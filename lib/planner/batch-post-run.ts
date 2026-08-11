@@ -65,6 +65,21 @@ export interface BatchPostRunItem {
   /** This video's own instant on the spread schedule. */
   readonly scheduledAt: string;
   /**
+   * ⛳ THIS VIDEO'S OWN UGC DEAL, overriding the batch's. Absent means "follow
+   * the batch" — the absence IS the default, so changing the batch's deal moves
+   * every row that never chose and cannot clobber one that did.
+   */
+  readonly campaignId?: string;
+  /**
+   * The hashtags THIS video posts with.
+   *
+   * Per item because the deal can now differ per item and hashtags are a
+   * property of the deal: with one shared string, a row moved to another deal
+   * would silently carry the first deal's tags. Absent falls back to the
+   * batch's `targets.hashtags`.
+   */
+  readonly hashtags?: string;
+  /**
    * Already resolved by an EARLIER attempt. A retry after "row 13 was refused"
    * must not re-upload 13's 400 MB file — it is already a `Video` row.
    */
@@ -233,8 +248,13 @@ export async function runBatchPost(
           ...(targets.creatorRequireApproval !== undefined
             ? { creatorRequireApproval: targets.creatorRequireApproval }
             : {}),
-          ...(targets.campaignId ? { campaignId: targets.campaignId } : {}),
-          ...(targets.hashtags ? { hashtags: targets.hashtags } : {}),
+          // The row's own deal wins over the batch's; same for its hashtags.
+          ...(item.campaignId ?? targets.campaignId
+            ? { campaignId: item.campaignId ?? targets.campaignId }
+            : {}),
+          ...(item.hashtags ?? targets.hashtags
+            ? { hashtags: item.hashtags ?? targets.hashtags }
+            : {}),
           ...(targets.tiktokSettings
             ? { tiktokSettings: targets.tiktokSettings }
             : {}),

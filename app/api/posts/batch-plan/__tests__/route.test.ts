@@ -358,6 +358,47 @@ describe("ownership and validation", () => {
     expect(mockCreateRow).not.toHaveBeenCalled();
   });
 
+  // ── Per-row UGC Deal (owner, 2026-08-10) ────────────────────────────────
+  it("⛳ a row's OWN deal wins over the batch's, per row", async () => {
+    mockPrisma.campaign.findFirst.mockImplementation(
+      async ({ where }: { where: { id: string } }) => ({
+        id: where.id,
+        userId: "u1",
+        brandId: null,
+      }),
+    );
+    const res = await POST(
+      req({
+        campaignId: "c-batch",
+        items: [item(1), item(2, { campaignId: "c-row" })],
+      }),
+    );
+    expect(res.status).toBe(200);
+    const written = mockPrisma.scheduledPost.create.mock.calls.map(
+      (c) => (c[0] as { data: { campaignId?: string } }).data.campaignId,
+    );
+    expect(written).toEqual(["c-batch", "c-row"]);
+  });
+
+  it("⛳ a per-row deal is ownership-checked too — it is not a way around the 404", async () => {
+    // The batch-level deal is the creator's; the row's is not. Refused WHOLE:
+    // planning the good rows would leave the creator reconciling by hand.
+    mockPrisma.campaign.findFirst.mockImplementation(
+      async ({ where }: { where: { id: string } }) =>
+        where.id === "c-mine"
+          ? { id: "c-mine", userId: "u1", brandId: null }
+          : null,
+    );
+    const res = await POST(
+      req({
+        campaignId: "c-mine",
+        items: [item(1), item(2, { campaignId: "c-stolen" })],
+      }),
+    );
+    expect(res.status).toBe(404);
+    expect(mockCreateRow).not.toHaveBeenCalled();
+  });
+
   it("rejects a batch over the cap rather than truncating it silently", async () => {
     const res = await POST(
       req({ items: Array.from({ length: 51 }, (_, i) => item(i + 1)) }),

@@ -85,6 +85,7 @@ import {
 } from "@/components/posts/InstagramPostSettings";
 import {
   DEFAULT_BATCH_INTERVAL_HOURS,
+  FOLLOW_BATCH_DEAL as FOLLOW_BATCH,
   MAX_BATCH_INTERVAL_HOURS,
   MAX_BATCH_ITEMS,
   MIN_BATCH_INTERVAL_HOURS,
@@ -176,6 +177,19 @@ export function BatchPostPanel({
   const [intervalHours, setIntervalHours] = useState(
     String(DEFAULT_BATCH_INTERVAL_HOURS),
   );
+  /**
+   * ⛳ PER-VIDEO UGC DEAL (owner, 2026-08-10: *"campaign should be adjustable
+   * per video for batch upload with both plan and posting flows"*).
+   *
+   * ref → the deal that row chose. A row ABSENT from this map follows the
+   * batch-level pick above, and that absence is the whole mechanism: changing
+   * the batch deal moves every row that never chose, and structurally cannot
+   * touch one that did. An empty-string value is an explicit "No UGC Deal",
+   * which is a choice and is therefore NOT the same as being absent.
+   */
+  const [dealByRef, setDealByRef] = useState<Readonly<Record<string, string>>>(
+    {},
+  );
   const [hashtags, setHashtags] = useState("");
   const [premium, setPremium] = useState(PREMIUM_RAIL_OPT_IN_DEFAULT);
   /**
@@ -248,20 +262,38 @@ export function BatchPostPanel({
     () => campaigns.find((c) => c.id === campaignId) ?? null,
     [campaigns, campaignId],
   );
+  /** The deal THIS row posts under: its own choice, else the batch's. */
+  const dealFor = useCallback(
+    (ref: string): string => dealByRef[ref] ?? campaignId,
+    [dealByRef, campaignId],
+  );
+  const isBrandOwned = useCallback(
+    (id: string) => !!campaigns.find((c) => c.id === id)?.brandId,
+    [campaigns],
+  );
   /**
-   * Does a BRAND own approval on the chosen deal? Then the brand's setting
+   * Does a BRAND own approval on a deal in play? Then the brand's setting
    * decides and the creator's per-post flag is never read server-side
    * (lib/approval/gate.ts — the brand branch wins outright). Rendering a
-   * defeatable toggle there would be a control the server overrides, so the
-   * panel states the fact instead. Same predicate, same reasoning and the same
-   * `brandId` signal the single-post composer uses.
+   * defeatable toggle for a batch that is ENTIRELY brand-owned would be a
+   * control the server overrides, so the panel states the fact instead. Same
+   * `brandId` signal the single-post composer reads.
+   *
+   * With per-row deals a batch can be MIXED, so the two questions are separate:
+   * `any` decides whether to say so, `all` decides whether a toggle is offered
+   * at all.
    */
-  const brandApprovalManaged = !!campaign?.brandId;
+  const dealsInPlay = useMemo(
+    () => (items.length > 0 ? items.map((i) => dealFor(i.ref)) : [campaignId]),
+    [items, dealFor, campaignId],
+  );
+  const anyBrandApprovalManaged = dealsInPlay.some(isBrandOwned);
+  const allBrandApprovalManaged = dealsInPlay.every(isBrandOwned);
   /**
    * Is an approval hold in play for this batch at all? Only then is a review
    * link worth surfacing per row — that link is what a held post is waiting on.
    */
-  const approvalInPlay = brandApprovalManaged || requireApproval;
+  const approvalInPlay = anyBrandApprovalManaged || requireApproval;
   /** Live accounts for the chosen campaign (expired tokens can't publish). */
   const availableAccounts = useMemo(() => {
     const roster = campaign ? campaign.connectedAccounts : [];
@@ -441,7 +473,31 @@ export function BatchPostPanel({
 
   const removeItem = useCallback((ref: string) => {
     setItems((prev) => prev.filter((i) => i.ref !== ref));
+    // Drop the row's deal override with the row — a stale ref would put a
+    // removed file's deal back on a re-staged one that reused its key.
+    setDealByRef((prev) => {
+      if (!(ref in prev)) return prev;
+      const next = { ...prev };
+      delete next[ref];
+      return next;
+    });
   }, []);
+
+  /**
+   * The hashtags a row posts with: what the creator typed for the batch, or —
+   * when they typed nothing — the DEAL THIS ROW IS ON. Per row because the deal
+   * is per row: one shared string would post deal A's tags under deal B the
+   * moment a row was moved.
+   */
+  const hashtagsFor = useCallback(
+    (ref: string): string | undefined => {
+      const typed = hashtags.trim();
+      if (typed) return typed;
+      const deal = campaigns.find((c) => c.id === dealFor(ref));
+      return deal?.defaultHashtags?.trim() || undefined;
+    },
+    [campaigns, dealFor, hashtags],
+  );
 
   const setDescription = useCallback((ref: string, description: string) => {
     setItems((prev) =>
@@ -466,9 +522,11 @@ export function BatchPostPanel({
     () => ({
       accountIds,
       premiumRail: premium,
-      // Omitted on a brand-owned deal: the flag is inert there, and sending it
-      // would persist a creator intent the gate will never consult.
-      ...(brandApprovalManaged
+      // Omitted when EVERY row is on a brand-owned deal: the flag is inert
+      // there, and sending it would persist a creator intent the gate never
+      // consults. On a mixed batch it is sent — the brand rows ignore it, which
+      // is the gate's own behaviour rather than something reproduced here.
+      ...(allBrandApprovalManaged
         ? {}
         : { creatorRequireApproval: requireApproval }),
       ...(campaignId ? { campaignId } : {}),
@@ -503,7 +561,7 @@ export function BatchPostPanel({
     }),
     [
       accountIds,
-      brandApprovalManaged,
+      allBrandApprovalManaged,
       campaignId,
       hashtags,
       requireApproval,
@@ -642,11 +700,16 @@ export function BatchPostPanel({
         driveFileId: item.driveFileId,
         description: item.description,
         scheduledAt: times[i] ?? when.toISOString(),
+        // The row's own deal, sent only when it overrode the batch's.
+        ...(dealByRef[item.ref] ? { campaignId: dealByRef[item.ref] } : {}),
+        ...(hashtagsFor(item.ref) ? { hashtags: hashtagsFor(item.ref) } : {}),
       })),
     );
   }, [
     accountIds,
+    dealByRef,
     execute,
+    hashtagsFor,
     items,
     premiumBlocked,
     settingsGap,
@@ -674,9 +737,11 @@ export function BatchPostPanel({
         driveFileId: item.driveFileId,
         description: item.description,
         scheduledAt: times[i] ?? new Date(startAt).toISOString(),
+        ...(dealByRef[item.ref] ? { campaignId: dealByRef[item.ref] } : {}),
+        ...(hashtagsFor(item.ref) ? { hashtags: hashtagsFor(item.ref) } : {}),
       }));
     void execute(again);
-  }, [execute, items, outcomes, startAt, times]);
+  }, [dealByRef, execute, hashtagsFor, items, outcomes, startAt, times]);
 
   const stop = useCallback(() => abortRef.current?.abort(), []);
 
@@ -730,16 +795,23 @@ export function BatchPostPanel({
               <h2 className="text-base font-semibold text-themed">
                 Where and when should these go out?
               </h2>
+              {/* ⚠️ THE ACCOUNTS ARE STILL SHARED, AND THE COPY SAYS SO. The
+                  deal is now per video, the accounts are not: `POST /api/posts`
+                  scopes accounts to the USER, never to the campaign, so a row
+                  on another deal still publishes to these same accounts. Saying
+                  "one set of accounts for the whole batch" and then varying the
+                  deal per row would leave the sentence half true. */}
               <p className="mt-1 text-sm text-themed-muted">
-                One set of accounts for the whole batch. Ripple posts each video
-                at its own time.
+                One set of accounts for the whole batch — each video can still
+                go under its own UGC Deal. Ripple posts each video at its own
+                time.
               </p>
             </div>
 
             {campaigns.length > 1 && (
               <label className="block">
                 <span className="mb-1.5 block text-control text-themed-muted">
-                  Campaign
+                  UGC Deal for all of them
                 </span>
                 <select
                   value={campaignId}
@@ -756,10 +828,10 @@ export function BatchPostPanel({
                       ),
                     );
                   }}
-                  aria-label="Campaign"
+                  aria-label="UGC Deal"
                   className="w-full rounded-xl border border-themed bg-transparent px-3 py-2 text-sm text-themed"
                 >
-                  <option value="">No campaign</option>
+                  <option value="">No UGC Deal</option>
                   {campaigns.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
@@ -839,15 +911,17 @@ export function BatchPostPanel({
                 setting decides, `postNeedsApproval` never reads the creator
                 flag, and a control the server overrides is worse than none.
                 The line that replaces it says which it is. */}
-            {brandApprovalManaged ? (
+            {anyBrandApprovalManaged && (
               <p
                 data-testid="batch-post-approval-brand-managed"
                 className="rounded-xl border border-themed px-3 py-2 text-control text-themed-muted"
               >
-                This UGC Deal&apos;s brand decides whether these posts are held
-                for approval — it isn&apos;t your choice to make here.
+                {allBrandApprovalManaged
+                  ? "This UGC Deal's brand decides whether these posts are held for approval — it isn't your choice to make here."
+                  : "Videos on a brand-owned UGC Deal are held for approval by that brand — the switch below doesn't apply to them."}
               </p>
-            ) : (
+            )}
+            {!allBrandApprovalManaged && (
               <div className="rounded-xl border border-themed p-3">
                 <Toggle
                   checked={requireApproval}
@@ -929,6 +1003,40 @@ export function BatchPostPanel({
                       {formatWhen(times[i])}
                     </span>
                   </div>
+                  {/* ⛳ THIS VIDEO'S DEAL. Rendered only when there is a choice
+                      to make. "Follow" is a real option and the default one:
+                      picking it REMOVES the row's override, which is what keeps
+                      the row tracking the batch select afterwards. */}
+                  {campaigns.length > 1 && (
+                    <select
+                      value={dealByRef[item.ref] ?? FOLLOW_BATCH}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setDealByRef((prev) => {
+                          const next = { ...prev };
+                          if (v === FOLLOW_BATCH) delete next[item.ref];
+                          else next[item.ref] = v;
+                          return next;
+                        });
+                      }}
+                      aria-label={`UGC Deal for ${item.filename}`}
+                      data-testid={`batch-post-row-deal-${item.ref}`}
+                      className="mt-2 w-full rounded-xl border border-themed bg-transparent px-3 py-1.5 text-control text-themed"
+                    >
+                      <option value={FOLLOW_BATCH}>
+                        {`Same as the batch — ${
+                          campaigns.find((c) => c.id === campaignId)?.name ??
+                          "No UGC Deal"
+                        }`}
+                      </option>
+                      <option value="">No UGC Deal</option>
+                      {campaigns.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   <Input
                     value={item.description}
                     onChange={(e) => setDescription(item.ref, e.target.value)}

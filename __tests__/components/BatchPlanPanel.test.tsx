@@ -670,3 +670,96 @@ describe("staging survives the input reset (regression: live FileList)", () => {
     expect(updater).toContain("picked");
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⛳ THE UGC DEAL, PER VIDEO (owner, 2026-08-10: *"campaign should be adjustable
+// per video for batch upload with both plan and posting flows"*).
+//
+// Same default-by-absence mechanism as the POST panel: a row that never chose
+// is not stored, so the batch-level pick reaches it and cannot reach one that
+// did. Asserted on the WIRE, because the wire is what the route acts on.
+// ═══════════════════════════════════════════════════════════════════════════
+
+const TWO_DEALS = [
+  { id: "c1", name: "Glow" },
+  { id: "c2", name: "Lumen" },
+];
+
+/** The body of the one `POST /api/posts/batch-plan` this batch sent. */
+function plannedBody() {
+  const fetchMock = globalThis.fetch as unknown as {
+    mock: { calls: unknown[][] };
+  };
+  const call = fetchMock.mock.calls.find(
+    (c) => String(c[0]) === "/api/posts/batch-plan",
+  );
+  if (!call) throw new Error("no batch-plan request was sent");
+  return JSON.parse(String((call[1] as RequestInit).body));
+}
+
+/** Answer every plan request with one planned outcome per item. */
+function stubPlanOk() {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url) === "/api/posts/batch-plan") {
+        const sent = JSON.parse(String(init?.body ?? "{}"));
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            outcomes: (sent.items ?? []).map(
+              (i: { ref: string }) => ({
+                ref: i.ref,
+                status: "planned",
+                postId: `post-${i.ref}`,
+              }),
+            ),
+          }),
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    }),
+  );
+}
+
+describe("⛳ the plan flow's UGC Deal is adjustable per video", () => {
+  it("a row that never chose FOLLOWS the batch deal; an overridden one does not", async () => {
+    gateRef.current = gate();
+    stubPlanOk();
+    const user = userEvent.setup();
+    renderPanel({ campaigns: TWO_DEALS });
+    await stageAndContinue(user, 2);
+
+    await user.selectOptions(screen.getByLabelText("UGC Deal"), "c1");
+    await user.selectOptions(
+      screen.getByLabelText("UGC Deal for clip-2.mp4"),
+      "c2",
+    );
+    // The batch moves AFTER the override — clip-1 follows, clip-2 must not.
+    await user.selectOptions(screen.getByLabelText("UGC Deal"), "c2");
+    await user.selectOptions(screen.getByLabelText("UGC Deal"), "c1");
+
+    await user.click(screen.getByRole("button", { name: /Plan 2 videos/i }));
+    await waitFor(() => expect(screen.getByTestId("batch-summary")).toBeTruthy());
+
+    const body = plannedBody();
+    expect(body.campaignId).toBe("c1");
+    // Only the overridden row carries its own id; the other is absent, which
+    // is what makes "follow the batch" the server's job and not a copy of the
+    // batch id smeared across every row.
+    expect(body.items[0].campaignId).toBeUndefined();
+    expect(body.items[1].campaignId).toBe("c2");
+  });
+
+  it("the concept is called a UGC Deal here too", async () => {
+    gateRef.current = gate();
+    const user = userEvent.setup();
+    renderPanel({ campaigns: TWO_DEALS });
+    await stageAndContinue(user, 1);
+
+    expect(screen.getByLabelText("UGC Deal")).toBeInTheDocument();
+    expect(screen.getAllByText("No UGC Deal").length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText("No campaign")).toBeNull();
+  });
+});

@@ -65,6 +65,19 @@ import {
  */
 export const MAX_BATCH_ITEMS = 50;
 
+/**
+ * The `<option>` value meaning "this row has NOT chosen a UGC Deal — follow the
+ * batch's". Shared by both batch panels so the two per-row pickers cannot
+ * disagree about which sentinel means "no override".
+ *
+ * It is NOT the empty string, and that is the point: "" is an explicit "No UGC
+ * Deal", which is a CHOICE and must keep the row pinned to no deal when the
+ * batch select later moves. A sentinel that could collide with a real campaign
+ * id would silently pin rows to a deal nobody picked, hence the `__` shape a
+ * cuid can never take.
+ */
+export const FOLLOW_BATCH_DEAL = "__follow_batch__";
+
 /** Default hours between consecutive rows when the creator auto-spreads. */
 export const DEFAULT_BATCH_INTERVAL_HOURS = 4;
 

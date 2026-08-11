@@ -584,3 +584,154 @@ describe("⛳ each public link displays with ITS file", () => {
     ).toHaveLength(0);
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⛳ THE UGC DEAL, PER VIDEO
+//
+// Owner, 2026-08-10: *"campaign should be adjustable per video for batch upload
+// with both plan and posting flows"*.
+//
+// The mechanism under test is the DEFAULT-BY-ABSENCE one: a row that never
+// chose is not stored at all, so a batch-level change reaches it and cannot
+// reach a row that did choose. That is the same "an explicit decision beats a
+// default" rule the platform-selection work established.
+// ═══════════════════════════════════════════════════════════════════════════
+
+const TWO_DEALS = [
+  CAMPAIGNS[0],
+  {
+    id: "c2",
+    name: "Lumen",
+    defaultHashtags: "#lumen #glow",
+    connectedAccounts: CAMPAIGNS[0].connectedAccounts,
+  },
+];
+
+/** Stage `n` files and land on the schedule screen with a deal picked. */
+async function stageWithDeals(
+  user: ReturnType<typeof userEvent.setup>,
+  view: ReturnType<typeof render>,
+  n: number,
+  deal: string,
+) {
+  const input = view.container.querySelector(
+    '[data-testid="batch-file-input"]',
+  ) as HTMLInputElement;
+  await user.upload(
+    input,
+    Array.from({ length: n }, (_, i) => videoFile(`clip-${i + 1}.mp4`)),
+  );
+  await user.click(screen.getByRole("button", { name: /Continue/ }));
+  await user.selectOptions(screen.getByLabelText("UGC Deal"), deal);
+}
+
+const rowDeal = (filename: string) =>
+  screen.getByLabelText(`UGC Deal for ${filename}`) as HTMLSelectElement;
+
+describe("⛳ the UGC Deal is adjustable per video", () => {
+  it("a row that never chose FOLLOWS the batch deal, before and after it changes", async () => {
+    gateRef.current = gate();
+    const user = userEvent.setup();
+    const view = renderPanel({ campaigns: TWO_DEALS });
+    await stageWithDeals(user, view, 2, "c1");
+
+    // Nobody overrode anything → the batch's deal reaches both rows…
+    await user.selectOptions(screen.getByLabelText("UGC Deal"), "c2");
+    await user.click(runButton());
+
+    await waitFor(() => expect(createCalls()).toHaveLength(2));
+    for (const body of createBodies()) expect(body.campaignId).toBe("c2");
+  });
+
+  it("⛳ an overridden row KEEPS its deal when the batch default moves", async () => {
+    gateRef.current = gate();
+    const user = userEvent.setup();
+    const view = renderPanel({ campaigns: TWO_DEALS });
+    await stageWithDeals(user, view, 2, "c1");
+
+    // clip-2 is pinned to Lumen…
+    await user.selectOptions(rowDeal("clip-2.mp4"), "c2");
+    // …and the batch then moves to Lumen and back, which must not touch it.
+    await user.selectOptions(screen.getByLabelText("UGC Deal"), "c2");
+    await user.selectOptions(screen.getByLabelText("UGC Deal"), "c1");
+    expect(rowDeal("clip-2.mp4").value).toBe("c2");
+
+    await user.click(runButton());
+    await waitFor(() => expect(createCalls()).toHaveLength(2));
+    const [first, second] = createBodies();
+    expect(first.campaignId).toBe("c1");
+    expect(second.campaignId).toBe("c2");
+  });
+
+  it("⛳ hashtags follow the ROW's deal, so deal A's tags never post under deal B", async () => {
+    // The hashtag box is empty, so each row falls back to ITS OWN deal's
+    // defaults. With one shared string, clip-2 would have carried Glow's.
+    gateRef.current = gate();
+    const user = userEvent.setup();
+    const view = renderPanel({
+      campaigns: [
+        { ...CAMPAIGNS[0], defaultHashtags: "#glow" },
+        TWO_DEALS[1],
+      ],
+    });
+    await stageWithDeals(user, view, 2, "c1");
+    await user.selectOptions(rowDeal("clip-2.mp4"), "c2");
+
+    await user.click(runButton());
+    await waitFor(() => expect(createCalls()).toHaveLength(2));
+    const [first, second] = createBodies();
+    expect(first.hashtags).toBe("#glow");
+    expect(second.hashtags).toBe("#lumen #glow");
+  });
+
+  it("⛳ typed hashtags still win for the whole batch", async () => {
+    gateRef.current = gate();
+    const user = userEvent.setup();
+    const view = renderPanel({
+      campaigns: [{ ...CAMPAIGNS[0], defaultHashtags: "#glow" }, TWO_DEALS[1]],
+    });
+    await stageWithDeals(user, view, 2, "c1");
+    await user.selectOptions(rowDeal("clip-2.mp4"), "c2");
+    await user.type(
+      screen.getByLabelText("Hashtags for the batch"),
+      "#mine",
+    );
+
+    await user.click(runButton());
+    await waitFor(() => expect(createCalls()).toHaveLength(2));
+    for (const body of createBodies()) expect(body.hashtags).toBe("#mine");
+  });
+
+  it("⛳ ACCOUNTS STAY SHARED — the deal varies, the destinations do not", async () => {
+    // Pinned deliberately: `POST /api/posts` scopes accounts to the USER, never
+    // to the campaign, so a per-row deal does NOT re-scope where a video goes.
+    // If that ever changes, this is the test that has to change with it.
+    gateRef.current = gate();
+    const user = userEvent.setup();
+    const view = renderPanel({ campaigns: TWO_DEALS });
+    await stageWithDeals(user, view, 2, "c1");
+    await user.selectOptions(rowDeal("clip-2.mp4"), "c2");
+
+    await user.click(runButton());
+    await waitFor(() => expect(createCalls()).toHaveLength(2));
+    for (const body of createBodies()) {
+      expect(body.accountIds).toEqual(["acc-1"]);
+    }
+    // And the copy does not promise something the UI no longer does.
+    expect(
+      screen.queryByText(/One set of accounts for the whole batch\./),
+    ).toBeNull();
+  });
+
+  it("the concept is called a UGC Deal on this screen, not a Campaign", async () => {
+    gateRef.current = gate();
+    const user = userEvent.setup();
+    const view = renderPanel({ campaigns: TWO_DEALS });
+    await stageWithDeals(user, view, 1, "c1");
+
+    expect(screen.getByLabelText("UGC Deal")).toBeInTheDocument();
+    // Once on the batch select and once on the row's — both had to be renamed.
+    expect(screen.getAllByText("No UGC Deal").length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText("No campaign")).toBeNull();
+  });
+});
