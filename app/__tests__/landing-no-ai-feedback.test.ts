@@ -94,10 +94,18 @@ describe("the shared landing bullet lists carry no disabled-feature copy", () =>
     },
   );
 
-  it("the Max card renders from the shared list rather than a second literal", () => {
+  it("every card renders from the shared list rather than a second literal", () => {
     // The consolidation itself. If someone re-inlines a literal here, the
     // assertions above stop covering what renders — so pin the wiring.
-    expect(active).toContain("PLAN_LANDING_INCLUDED.max.map");
-    expect(active).toContain("PLAN_LANDING_INCLUDED.pro.map");
+    //
+    // ⬅️ TIGHTENED 2026-08-10. This used to name `.pro.map` and `.max.map`
+    // separately, which is exactly the per-tier wiring that let the two cards
+    // drift in the first place. The landing page now maps ONE card body over
+    // the tier list, so there is a single indexed read and it necessarily
+    // covers every tier — including LITE, which got its card back that day and
+    // which the old two-literal assertion would not have covered at all.
+    expect(active).toContain("PLAN_LANDING_INCLUDED[card.key].map");
+    expect(active).not.toContain("PLAN_LANDING_INCLUDED.max.map");
+    expect(active).not.toContain("PLAN_LANDING_INCLUDED.pro.map");
   });
 });

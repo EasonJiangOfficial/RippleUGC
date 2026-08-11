@@ -2,56 +2,86 @@ import { describe, expect, it } from "vitest";
 import {
   computePlanEarnings,
   formatUSD,
-  EARNINGS_ASSUMPTIONS,
+  FLOW_DEFAULTS,
   PRICING,
   UGC_VIDEO_RATE,
   vidsForPrice,
 } from "@/lib/pricing-display";
+import { computePlanCeiling } from "@/lib/landing/earnings-flow";
 
 /**
- * Locks the public "earning potential" figures shown on the pricing cards +
- * landing page. Model: campaigns × 3 videos/day (capped at the plan's daily
- * post limit) → 15 min saved/video → reinvested at 54 min/film → $20/video.
+ * The public "Make up to $X/mo" figures on the pricing cards.
  *
- * The campaign/post caps come from the CANONICAL PLAN_LIMITS (Free 1/3,
- * Pro 3/10, Max 10/30), so these expectations move in lockstep with the
- * marketed limits — recompute here if either the limits or the assumptions
- * change. Yields roughly $500 (Free) / $1,500 (Pro) / $5,000 (Max) per month.
+ * ⚠️ REWRITTEN 2026-08-10. The old model — 3 videos/brand/day, 15 min saved a
+ * video, 54 min to make one, $20 a video — was replaced wholesale by the
+ * owner's own figures ($25 base pay; 15/10/10/10 minutes to edit, film, post,
+ * ideate), which now live in lib/landing/earnings-flow.ts and also drive the
+ * landing flow. This file's job is unchanged: a headline may not move without
+ * a test moving with it.
+ *
+ * The published figures went from $1,500 (Pro) / $5,000 (Max) to $5,250 /
+ * $5,825, and LITE — a landing card again — gets $500. Two of the three
+ * constants that produced the old numbers changed by more than 2x, so this is
+ * a recomputation, not a tweak.
  */
 describe("computePlanEarnings", () => {
-  it("uses the product-confirmed assumptions", () => {
-    expect(EARNINGS_ASSUMPTIONS.videosPerBrandPerDay).toBe(3);
-    expect(EARNINGS_ASSUMPTIONS.filmMinutesPerVideo).toBe(54);
-    expect(EARNINGS_ASSUMPTIONS.minutesSavedPerVideo).toBe(15);
-    expect(EARNINGS_ASSUMPTIONS.payPerVideo).toBe(20);
-    expect(EARNINGS_ASSUMPTIONS.daysPerMonth).toBe(30);
+  it("is the one model — the same function the landing flow uses", () => {
+    // Not "agrees with"; IS. If these two ever diverge, the landing page can
+    // contradict itself and nothing else in the suite would notice.
+    for (const tier of ["free", "lite", "pro", "max"] as const) {
+      expect(computePlanEarnings(tier)).toEqual(computePlanCeiling(tier));
+    }
   });
 
-  it("computes Free: 1 brand → 3 videos/day → $500/mo", () => {
-    const e = computePlanEarnings("free");
+  it("models every plan on the same $25 video the flow defaults to", () => {
+    expect(FLOW_DEFAULTS.basePayPerVideo).toBe(25);
+    expect(UGC_VIDEO_RATE).toBe(FLOW_DEFAULTS.basePayPerVideo);
+  });
+
+  it("computes Lite: 3 videos/day, POSTING ONLY automated → $500/mo", () => {
+    const e = computePlanEarnings("lite");
     expect(e.brands).toBe(1);
-    expect(e.videosPerDay).toBe(3); // min(3, 3)
-    expect(e.hoursSavedPerMonth).toBe(23); // round(1350/60)
-    expect(e.extraVideosPerMonth).toBe(25); // round(1350/54)
-    expect(e.monthlyEarnings).toBe(500); // 25 × $20
+    expect(e.videosPerDay).toBe(3);
+    // 10 min, not 35: Lite has no auto-edit, no auto-warm-up and no ideation.
+    expect(e.minutesSavedPerVideo).toBe(10);
+    expect(e.hoursSavedPerMonth).toBe(15); // 3 × 10 × 30 / 60
+    expect(e.extraVideosPerMonth).toBe(20); // floor(900 / 45)
+    expect(e.monthlyEarnings).toBe(500); // 20 × $25
   });
 
-  it("computes Pro: 3 brands → 9 videos/day → $1,500/mo", () => {
+  it("computes Pro: 9 videos/day, 35 min automated → $5,250/mo", () => {
     const e = computePlanEarnings("pro");
     expect(e.brands).toBe(3);
-    expect(e.videosPerDay).toBe(9); // min(9, 10)
-    expect(e.hoursSavedPerMonth).toBe(68); // round(4050/60)
-    expect(e.extraVideosPerMonth).toBe(75); // round(4050/54)
-    expect(e.monthlyEarnings).toBe(1500); // 75 × $20
+    expect(e.videosPerDay).toBe(9);
+    expect(e.minutesSavedPerVideo).toBe(35); // edit 15 + post 10 + ideate 10
+    expect(e.hoursSavedPerMonth).toBe(157.5); // 9 × 35 × 30 / 60
+    expect(e.extraVideosPerMonth).toBe(210); // floor(9450 / 45)
+    expect(e.monthlyEarnings).toBe(5250);
+    expect(e.monthlyEarnings).not.toBe(1500); // the stale headline
   });
 
-  it("computes Max: 10 brands → 30 videos/day → $5,000/mo", () => {
+  it("computes Max: 10 videos/day — the 8-hour day, not 30 → $5,825/mo", () => {
     const e = computePlanEarnings("max");
     expect(e.brands).toBe(10);
-    expect(e.videosPerDay).toBe(30); // min(10×3=30, 30)
-    expect(e.hoursSavedPerMonth).toBe(225); // round(13500/60)
-    expect(e.extraVideosPerMonth).toBe(250); // round(13500/54)
-    expect(e.monthlyEarnings).toBe(5000); // 250 × $20
+    // 10 brands x 3 = 30 videos a day would be a 22.5-hour day at 45 min each.
+    expect(e.videosPerDay).toBe(10);
+    expect(e.boundBy).toBe("working-day");
+    expect(e.hoursSavedPerMonth).toBe(175);
+    expect(e.extraVideosPerMonth).toBe(233); // floor(10500 / 45)
+    expect(e.monthlyEarnings).toBe(5825);
+    expect(e.monthlyEarnings).not.toBe(5000); // the stale headline
+  });
+
+  it("puts Max above Pro, but only just — and that is the honest gap", () => {
+    // MAX's differentiator is a 100/day posting cap. Filming time binds long
+    // before 60/day does, so the cap buys almost nothing at any credible
+    // working day. Reported as a finding rather than papered over.
+    const pro = computePlanEarnings("pro").monthlyEarnings;
+    const max = computePlanEarnings("max").monthlyEarnings;
+    expect(max).toBeGreaterThan(pro);
+    expect(max / pro).toBeLessThan(1.3);
+    expect(computePlanEarnings("pro").boundBy).not.toBe("plan-posting-cap");
+    expect(computePlanEarnings("max").boundBy).not.toBe("plan-posting-cap");
   });
 
   it("formats USD with thousands separators and no cents", () => {
