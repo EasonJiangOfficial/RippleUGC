@@ -813,7 +813,7 @@ Credit costs (rate table **v2**, `lib/credits/rates.ts`):
 
 | action | credits | why |
 |--------|---------|-----|
-| premium post (phone-farm warmup + post, COUPLED as ONE action) | 2 | partner charges $1.20 |
+| premium post (phone-farm warmup + post, COUPLED as ONE action) | 2 | partner charges **$0.20 per PLATFORM** — ~$0.53 a post at 2.65 mean fan-out, $0.80 at the 4-platform cap (corrected 2026-08-11 from a mistaken flat $1.20/post; 74% margin typical, 60% worst) |
 | edit | 4 | editor is paid $3.50 (`EDITOR_PAY_RATE_CENTS_V3`) |
 | extra boosted campaign, per month | 50 | campaign costs $25/month |
 | API post | **not priced at all** | costs $0; LITE has 0 credits and posts 40/day |

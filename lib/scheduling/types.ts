@@ -176,7 +176,7 @@ export interface ScheduleIntent {
    * `lib/scheduling/destination.ts` (does this go to the partner's Sheet?) and
    * `lib/scheduling/hooks.ts` (does this cost 2 `PREMIUM_POST` credits?) call
    * that one function. Deriving either half from the PLAN instead — the pre-
-   * 2026-08-08 shape — is how "handed to a partner who charges $1.20" and
+   * 2026-08-08 shape — is how "handed to a partner who charges per platform" and
    * "charged 2 credits" drift apart, in the direction where the work is free.
    *
    * An opt-in from a plan that is not premium-eligible (LITE/FREE/ADMIN) is

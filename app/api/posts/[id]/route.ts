@@ -1480,7 +1480,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // pass replay-acks. That design is only sound while the column cannot change
   // after the charge:
   //
-  //   false → true on a charged-nothing row  =  a partner post, at $1.20 of the
+  //   false → true on a charged-nothing row  =  a partner post, at ~$0.53 of the
   //           owner's money, for FREE. The reschedule path would hand it to the
   //           Sheet and nothing would ever bill it.
   //   true → false on a charged row          =  2 credits taken for an API post.

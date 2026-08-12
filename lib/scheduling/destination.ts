@@ -248,7 +248,7 @@ export async function resolvePublishDestination(
   //   · charge sees PRO/MAX and debits 2 credits → this read sees FREE →
   //     the post goes out on the free API rail and NOTHING IS REFUNDED;
   //   · charge sees FREE and skips the debit → this read sees MAX → the post
-  //     lands on the $1.20 PARTNER RAIL, UNBILLED;
+  //     lands on the PAID PARTNER RAIL (~$0.53/post), UNBILLED;
   //   · the refund path re-reads a downgraded plan and DECLINES TO REFUND a
   //     charge that did commit.
   //

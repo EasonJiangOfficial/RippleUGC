@@ -302,7 +302,7 @@ describe("REFUSAL — nothing is minted, queued or handed off", () => {
     // ⚠️ EXTERNAL_SHEET **IS** the premium rail, and the premium rail is the only
     // thing that costs credits. A charge placed after the destination split
     // would make the expensive rail the free one — the worst possible place to
-    // leak, since every post on it costs the owner $1.20 at the partner. This is
+    // leak, since every post on it costs the owner ~$0.53 at the partner. This is
     // why the seam sits ABOVE `resolvePublishDestination`.
     dest.resolve.mockReturnValue("EXTERNAL_SHEET");
     fp.seedUser({ id: USER, plan: "PRO" });

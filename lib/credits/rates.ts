@@ -93,9 +93,33 @@ import { InvalidCreditEntryError, UnknownRateVersionError } from "./errors";
  * invite a caller to charge one without the other, which is either free work or
  * a charge for nothing. One action, one price, one debit.
  *
- * ⚠️ THE 2 IS LOAD-BEARING. The partner charges the owner **$1.20** per
- * warmup+post; a credit sells for $1.00 (lib/credits/cash-value.ts). At 1 credit
- * per premium post every post would lose $0.20. Do not "tidy" it to 1.
+ * ⚠️ THE 2 IS A MARGIN CHOICE, NOT A BREAK-EVEN FLOOR — AND IT USED TO SAY THE
+ * OPPOSITE. This docblock previously read: *"The partner charges the owner
+ * $1.20 per warmup+post … at 1 credit per premium post every post would lose
+ * $0.20."* Both halves were wrong, and the second one was a false justification
+ * that would have talked a future reader out of a legitimate decision.
+ *
+ * The partner bills **$0.20 PER PLATFORM**, not $1.20 per post (owner,
+ * 2026-08-11). A post fans out to between 1 and 4 platforms — 4 is a hard
+ * ceiling because only four are supported — so the real cost of one premium
+ * post is a RANGE, not a constant:
+ *
+ *   measured over 2,757 production posts: mean 2.65 platforms, median 3, p90 4
+ *   → $0.53 typical, $0.80 at full fan-out
+ *
+ * At 2 credits ($2.00) that is a 74% margin typically and 60% at worst. So 1
+ * credit would NOT lose money — it would earn 47% typically. The reason to keep
+ * 2 is the FOUR-PLATFORM case: at 1 credit it yields only 20%, which would make
+ * the customers who distribute WIDEST the least profitable, exactly inverting
+ * the behaviour the product wants. Owner reviewed the corrected arithmetic on
+ * 2026-08-11 and kept 2 (and kept `EDIT` at 4 and the allotments unchanged).
+ *
+ * ⚠️ REVENUE IS FLAT IN FAN-OUT, COST IS NOT. This is the one place the two
+ * disagree, and it is deliberate — see "FAN-OUT DOES NOT MULTIPLY" in the module
+ * header. A 1-platform post and a 4-platform post both cost the customer 2
+ * credits while costing us $0.20 and $0.80. That spread is bounded and priced
+ * for; it would NOT be if a fifth platform were ever added, so revisit this
+ * number at the same time as any new platform integration.
  */
 export const BILLABLE_ACTIONS = [
   "POST",

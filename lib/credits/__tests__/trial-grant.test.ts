@@ -59,7 +59,9 @@ describe("TRIAL_GRANT_CREDITS — derived from the rate table, not typed", () =>
     // did (POST 1 → PREMIUM_POST 2, rate table v2). The concrete number is
     // pinned so a repricing surfaces as a deliberate decision here rather than
     // as an invisible drift in what the owner subsidises per signup — 5 warmed
-    // posts at $1.20 + 5 edits at $3.50 = $23.50 of real cost per trial.
+    // posts at ~$0.53 + 5 edits at $3.50 = ~$20.15 of real cost per trial.
+    // (Post cost CORRECTED 2026-08-11: the partner bills $0.20 PER PLATFORM,
+    // ~2.65 platforms a post, not a flat $1.20. The GRANT is unchanged.)
     expect(TRIAL_GRANT_CREDITS).toBe(30);
   });
 

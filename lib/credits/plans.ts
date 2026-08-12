@@ -75,11 +75,14 @@ export type CreditMeteredPlan = (typeof CREDIT_METERED_PLANS)[number];
  * written before a credit had a cash value, before the partner's costs were
  * known, and while API posting was still metered. All three changed.
  *
- *   what the owner pays        premium post (warmup+post)  $1.20   (partner)
+ *   what the owner pays        premium post (warmup+post)  $0.53   (partner —
+ *                                $0.20 PER PLATFORM × 2.65 mean fan-out; $0.80
+ *                                at the 4-platform ceiling. CORRECTED
+ *                                2026-08-11 from a mistaken flat $1.20/post)
  *                              boosted campaign            $25.00 / month
  *                              an edit                     $3.50   (editor —
  *                                EDITOR_PAY_RATE_CENTS_V3, lib/editor/earnings.ts)
- *   what a credit buys         premium post     = 2 credits  →  $0.600 / credit
+ *   what a credit buys         premium post     = 2 credits  →  $0.265 / credit
  *                              edit             = 4 credits  →  $0.875 / credit
  *                              boosted campaign = 50 credits →  $0.500 / credit
  *
@@ -90,9 +93,17 @@ export type CreditMeteredPlan = (typeof CREDIT_METERED_PLANS)[number];
  * for instead of the behaviour we sold:
  *
  *   PRO  $149 − $25  (1 included boosted campaign) − 90 × $0.875  = **$45**
- *        → a 30% FLOOR; ~46% on realistic usage (a mix, not all edits)
+ *        → a 30% FLOOR; ~49% on realistic usage (a mix, not all edits)
  *   MAX  $349 − $75  (3 included boosted campaigns) − 190 × $0.875 = **$108**
- *        → a 31% FLOOR; ~45% realistic
+ *        → a 31% FLOOR; ~47% realistic
+ *
+ * ⚠️ THE FLOOR DID NOT MOVE WHEN THE POST COST WAS CORRECTED, AND THAT IS THE
+ * WHOLE POINT OF SIZING AGAINST EDITING. Discovering on 2026-08-11 that a
+ * premium post costs $0.53 rather than $1.20 improved the REALISTIC figures by
+ * ~3 points and left both FLOORS untouched at 30/31% — because the floor is
+ * defined by an all-edits customer, and editing did not change. Anyone hoping a
+ * cheaper post buys room for a bigger allotment should read that twice: it does
+ * not. The allotment is capped by `EDIT`, and only an `EDIT` reprice moves it.
  *
  * What the allotments actually buy, for a human reading a pricing page:
  *   PRO   90 credits = 15 fully-premium videos (2 post + 4 edit = 6 each)
@@ -111,13 +122,29 @@ export type CreditMeteredPlan = (typeof CREDIT_METERED_PLANS)[number];
  * reader who divides the allotment by a post price to sanity-check a tier's
  * volume is reading the wrong rail.
  *
- * ═══ 📌 A KNOWN, UNTAKEN LEVER — RECORDED SO IT IS A DECISION ══════════════
- * Repricing a PREMIUM_POST from 2 credits to 3 would take that action from 40%
- * to 60% margin and lift PRO's FLOOR from 30% to ~36%, without touching editing
- * or the allotments. The owner considered it and kept 2 (2026-08-08). It is
- * written down here, with its arithmetic, so that leaving it at 2 reads as a
- * choice rather than as something nobody noticed. Also in
- * docs/plans/ripple-v2-spec-decisions.md.
+ * ═══ 📌 THE KNOWN LEVERS — RECORDED SO LEAVING THEM IS A DECISION ══════════
+ * ⚠️ The note that stood here was arithmetically wrong twice over. It claimed
+ * repricing PREMIUM_POST 2 → 3 would take that action "from 40% to 60% margin
+ * and lift PRO's FLOOR from 30% to ~36%". Both numbers assumed the mistaken
+ * $1.20 post cost, and the second was wrong in kind as well as degree: the
+ * FLOOR is an all-edits figure, so NO change to the post price can move it.
+ *
+ * The two levers that actually exist, at the corrected costs:
+ *
+ *   PREMIUM_POST 2 → 3   takes the action from 74% to 82% margin (typical) and
+ *                        improves realistic plan margin by ~2 points. Does NOT
+ *                        touch either floor. Makes a full video cost 7 credits.
+ *   EDIT 4 → 5           takes editing from 12% to 30% — the only genuinely
+ *                        thin item in the table, and the one that caps every
+ *                        allotment. Would raise the ceiling that holds a ~31%
+ *                        floor from 90 → 124 credits (PRO) and 190 → 267 (MAX).
+ *                        Costs the customer $1 more per edit; the editor's
+ *                        $3.50 is unaffected either way.
+ *
+ * The owner reviewed both against the corrected costs on 2026-08-11 and chose
+ * to change NOTHING — rates and allotments stay as they are. Recorded with the
+ * arithmetic so that holding still reads as a decision rather than an oversight.
+ * Also in docs/plans/ripple-v2-spec-decisions.md.
  *
  * There is NO `LITE: 0` entry, on purpose — see the file header. A `Record`
  * covering only the metered plans makes "what is LITE's allotment?" a type

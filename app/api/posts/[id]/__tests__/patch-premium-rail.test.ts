@@ -19,7 +19,7 @@
  *   2. THE CHARGE SEES **THIS REQUEST'S** VALUE. The promotion charge runs ~700
  *      lines before the parent write, so reading `post.premiumRail` alone would
  *      charge nothing for the very request that opts in — a partner post at
- *      $1.20 of the owner's money, for free.
+ *      ~$0.53 of the owner's money, for free.
  *   3. THE RAIL FREEZES ONCE THE ROW IS PUBLISHABLE. After the charge has
  *      fallen, `false → true` is a free partner post and `true → false` is 2
  *      credits taken for an API post. Neither is recoverable, so the window
@@ -456,7 +456,7 @@ describe("3 — the rail FREEZES once the row is publishable", () => {
     // /approve (`handleApprovalDecision`, bypass site 4) reads
     // `post.premiumRail` and mints the handoff without charging, because the
     // charge already fell at creation. Flipping the column here would buy a
-    // $1.20 partner post for nothing.
+    // paid partner post for nothing.
     currentRow = draftRow({
       status: "PENDING_APPROVAL",
       publishJobId: null,

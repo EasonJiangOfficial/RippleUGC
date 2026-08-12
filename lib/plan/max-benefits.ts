@@ -127,7 +127,8 @@ export const PLANNER_RUNWAY_ROWS_BASE = 30;
  *
  * ⚠️ THIS MODULE DOES NOT SET IT AND MUST NEVER APPEAR TO. It is the owner's
  * rate table: *"posting + autowarmup should be coupled together and cost 2 in
- * total"*, and the 2 is load-bearing (the partner bills $1.20, a credit sells
+ * total"*, and the 2 is a margin choice (the partner bills $0.20 PER PLATFORM,
+ * ~$0.53 a post at 2.65 mean fan-out; a credit sells
  * for $1.00). Read through, never hard-code.
  */
 export const PREMIUM_POST_CREDITS = priceCredits("PREMIUM_POST");

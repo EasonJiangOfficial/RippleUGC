@@ -285,7 +285,7 @@ export const PROMOTION_SEAM =
  *     it (`refundUnplaceableScheduledPost` fires on an unplaceable post, not on
  *     a downgraded one).
  *   · LITE/FREE not charged, upgrades before approval → the approval routes to
- *     the partner's Sheet. Delivered on the $1.20 rail, unbilled.
+ *     the partner's Sheet. Delivered on the paid partner rail (~$0.53), unbilled.
  *   · the handoff Sheet merely provisioned or un-provisioned in between → the
  *     same split, from neither party doing anything.
  *   · the brand REJECTS → charged for a post that never goes anywhere at all.

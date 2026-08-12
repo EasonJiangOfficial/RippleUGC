@@ -18,7 +18,7 @@
  * off, and default PRO does not — because dropping the first half would have
  * left the premium rail entirely unproven, and dropping the second would have
  * left the free default unproven. Both halves are load-bearing: the first is
- * $1.20/post of partner cost, the second is every post in the product today.
+ * ~$0.53/post of partner cost, the second is every post in the product today.
  *
  * Also pinned here: the trial trap, the only-what-would-publish rule, the
  * rollout gate, and the drift guard on the duplicated `effectivePlan`.
@@ -123,7 +123,7 @@ function clientReturning(user: unknown) {
 describe("resolvePublishDestination — the tier split is ELIGIBILITY, and the rail is a per-post CHOICE", () => {
   it.each([
     // An OPTED-IN post from an eligible tier is the ONLY thing that reaches the
-    // partner. Each of these costs the owner $1.20 and the creator 2 credits.
+    // partner. Each of these costs the owner ~$0.53 and the creator 2 credits.
     ["PRO", "EXTERNAL_SHEET"],
     ["MAX", "EXTERNAL_SHEET"],
     // Owner 2026-08-08: "lite is only limited to api posting". LITE also holds
@@ -149,7 +149,7 @@ describe("resolvePublishDestination — the tier split is ELIGIBILITY, and the r
       // production: nothing sets `premiumRail` today, so THIS is what every
       // post in the product does. If PRO/MAX ever silently returned to
       // EXTERNAL_SHEET by tier, every one of their posts would go to the
-      // partner at $1.20 — and, since the API rail is not credit-metered, would
+      // partner at ~$0.53 — and, since the API rail is not credit-metered, would
       // do so for FREE. Derived from PLAN_TIERS so a new tier cannot be added
       // without answering this.
       const { client } = clientReturning(settledUser(plan));
@@ -537,7 +537,7 @@ describe("⛳ the routing decision is resolved ONCE, not re-read per layer", () 
   it("⛳ an UPGRADE landing after the charge cannot smuggle a post onto the paid rail", async () => {
     // The mirror failure, and the one that costs the OWNER rather than the
     // creator: the charge seam saw FREE and skipped the debit, so this read
-    // must not then route the post to the $1.20 partner rail unbilled.
+    // must not then route the post to the paid partner rail unbilled.
     const { client } = clientReturning(settledUser("MAX"));
     await expect(
       resolvePublishDestination(premiumIntent({ plan: "FREE" }), client),

@@ -40,7 +40,7 @@
  * answer is {@link resolvePublishRouting}, which requires the opt-in as well.
  *
  * ⚠️ WHY THAT DISTINCTION IS THE WHOLE POINT OF THIS CHANGE. A premium post
- * costs the owner $1.20 at the partner. Under the Q4 reading every PRO/MAX post
+ * costs the owner ~$0.53 at the partner ($0.20/platform). Under the Q4 reading every PRO/MAX post
  * was routed there automatically and — after this unit removed the 1-credit API
  * charge — would have been FREE to the customer. Coupling the rail to the
  * charge, in one predicate both `lib/scheduling/destination.ts` and
@@ -145,7 +145,7 @@ export const PLAN_PUBLISH_ROUTING: Readonly<Record<PlanTier, PublishRouting>> =
  *
  * ⚠️ NOT the routing decision for a POST — that is {@link resolvePublishRouting},
  * which also needs the per-post opt-in. Using this function alone to route a
- * post would send every PRO/MAX post to the partner at $1.20 a time, which is
+ * post would send every PRO/MAX post to the partner at ~$0.53 a time, which is
  * precisely the behaviour the ladder replaced.
  */
 export function publishRoutingForPlan(plan: PrismaPlan): PublishRouting {

@@ -315,7 +315,7 @@ export async function POST(req: NextRequest) {
    *     `resolvePublishDestination` reloaded a lapsed FREE and sent the post to
    *     the free API queue — paid for, not delivered, NOT REFUNDED;
    *   · or the charge seam saw an ineligible plan and skipped the debit while a
-   *     later read saw an eligible one, putting the post on the $1.20 partner
+   *     later read saw an eligible one, putting the post on the paid partner
    *     rail UNBILLED;
    *   · or a downstream failure after charging left the refund re-reading a
    *     downgraded plan and DECLINING TO REFUND.

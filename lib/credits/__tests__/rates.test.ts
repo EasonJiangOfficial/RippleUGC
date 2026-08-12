@@ -119,7 +119,7 @@ describe("credit rate table — the owner's prices (2026-08-08 ladder)", () => {
   });
 
   it("⚠️ THE 2 IS LOAD-BEARING: at 1 credit a premium post would lose money", () => {
-    // The partner charges $1.20 per warmup+post; a credit is $1.00
+    // The partner charges $0.20 per PLATFORM (~$0.53 a post); a credit is $1.00
     // (lib/credits/cash-value.ts). Encoded so "tidying" the 2 back to 1 turns
     // this red with the reason attached rather than quietly inverting the margin.
     const PARTNER_COST_CENTS_PER_PREMIUM_POST = 120;
