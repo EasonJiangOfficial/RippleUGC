@@ -737,6 +737,22 @@ export function PostPlannerTable({
     [campaigns],
   );
 
+  /**
+   * Campaign NAME for a row (owner, 2026-08-12: "put back the tag of what
+   * campaign the vid belongs to" — a colour stripe alone doesn't say WHICH
+   * campaign a row belongs to). Same lookup source as `campaignColorFor`
+   * above — no second fetch, no second source of truth. Null for a
+   * placeholder/unattached row so the row renders nothing rather than an
+   * "undefined" chip.
+   */
+  const campaignNameFor = useCallback(
+    (campaignId: string | null | undefined): string | null => {
+      if (!campaignId) return null;
+      return campaigns.find((c) => c.id === campaignId)?.name ?? null;
+    },
+    [campaigns],
+  );
+
   /** dnd-kit sortable ids per date section (flat mode). */
   const dndIdsByDateSection = useMemo(() => {
     const map = new Map<string, string[]>();
@@ -2281,6 +2297,7 @@ export function PostPlannerTable({
                     handleFootageUpdate(post.id, patch)
                   }
                   brandColor={campaignColorFor(post.campaignId)}
+                  campaignName={campaignNameFor(post.campaignId)}
                   isPlaceholder={isPlaceholderRow(post.id)}
                   onDeleteRequest={() =>
                     handleRowDeleteRequest(post as ApiPost)
@@ -2396,6 +2413,7 @@ export function PostPlannerTable({
                     onFootageUpdate={handleFootageUpdate}
                     pendingPhase={pendingPhase}
                     onDeleteRequest={handleRowDeleteRequest}
+                    campaignNameFor={campaignNameFor}
                     isShowAll={isShowAll(phaseGroup.phase, brand.key, showAllSet)}
                     onToggleShowAll={() =>
                       handleToggleShowAll(phaseGroup.phase, brand.key)
@@ -2696,6 +2714,9 @@ interface BrandTableProps {
   /** Inline reschedule from a row's DATE cell (local `YYYY-MM-DDTHH:MM`). */
   onScheduleChange: (postId: string, nextLocalValue: string) => void;
   onFootageUpdate: (postId: string, patch: { creativePhase: string; editorState?: string; footageApprovedAt?: string | null }) => void;
+  /** Same campaign-name lookup the flat view uses — a brand can hold several
+   *  campaigns, so the group header's `brand.label` alone doesn't say which. */
+  campaignNameFor: (campaignId: string | null | undefined) => string | null;
   pendingPhase: ReadonlyMap<string, CreativePhase>;
   /** FIX 2 — row-level X icon → request delete (placeholder/dialog/optimistic). */
   onDeleteRequest: (post: ApiPost) => void;
@@ -2715,6 +2736,7 @@ function BrandTable({
   onPhaseChange,
   onScheduleChange,
   onFootageUpdate,
+  campaignNameFor,
   pendingPhase,
   onDeleteRequest,
   isShowAll: isShowAllProp,
@@ -2809,6 +2831,7 @@ function BrandTable({
                     onScheduleChange={(next) => onScheduleChange(post.id, next)}
                     onFootageUpdate={(patch) => onFootageUpdate(post.id, patch)}
                     brandColor={brand.color}
+                    campaignName={campaignNameFor(post.campaignId)}
                     isPlaceholder={isPlaceholderRow(post.id)}
                     onDeleteRequest={() => onDeleteRequest(post as ApiPost)}
                   />
@@ -2874,6 +2897,11 @@ interface RowProps {
   readonly onFootageUpdate: (patch: { creativePhase: string; editorState?: string; footageApprovedAt?: string | null }) => void;
   /** Brand color drives the left edge accent on each block-card row. */
   readonly brandColor: string;
+  /**
+   * Campaign name for the row (owner, 2026-08-12: colour alone isn't
+   * identity). Null for a placeholder / campaign-less row — renders nothing.
+   */
+  readonly campaignName: string | null;
   /**
    * Synthetic placeholder row generated from a campaign's dailyVideos
    * quota — not a real ScheduledPost. Renders with a muted, dashed-border
@@ -2960,6 +2988,7 @@ function Row({
   onScheduleChange,
   onFootageUpdate,
   brandColor,
+  campaignName,
   isPlaceholder,
   onDeleteRequest,
   dragAttrs,
@@ -3109,6 +3138,27 @@ function Row({
         >
           {isPlaceholder ? "Click to fill slot" : rowTitle(post)}
         </button>
+        {/* Campaign tag — owner, 2026-08-12: "put back the tag of what
+            campaign the vid belongs to". A colour stripe alone isn't
+            identity on a board with several campaigns; this reuses the same
+            dot color as the row's left border so it reads as one signal, not
+            two. Renders nothing for a campaign-less row (no "undefined"
+            chip). Truncated so a long campaign name can't push the row's
+            phase/date columns out of place at narrow widths (checked at
+            390px). */}
+        {campaignName && (
+          <span
+            className="mt-0.5 flex min-w-0 items-center gap-1 text-[10px] text-themed-dim"
+            data-testid="planner-row-campaign-tag"
+          >
+            <span
+              aria-hidden="true"
+              className="h-1.5 w-1.5 shrink-0 rounded-full"
+              style={{ backgroundColor: brandColor }}
+            />
+            <span className="truncate">{campaignName}</span>
+          </span>
+        )}
         {/* Owner 2026-08-02: "attach video shouldn't be on the row". The row
             is already a single click-target that opens the slide-out (D8), and
             the slide-out now carries the attach affordance itself (the
