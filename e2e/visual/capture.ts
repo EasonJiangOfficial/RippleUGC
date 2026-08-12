@@ -654,6 +654,14 @@ const SURFACES: Surface[] = [
     path: "/review/harness/planner-review-link",
     settleMs: 700,
   },
+  // Campaign-name tag on planner rows (owner ruling 2026-08-12). Real
+  // PostPlannerTable, default flat view — three campaigns + one campaign-less
+  // row, one with a long name to check truncation at 390px.
+  {
+    slug: "planner-campaign-tag",
+    path: "/review/harness/planner-campaign-tag",
+    settleMs: 700,
+  },
   // Task #129 — targetless-row planner display (real PostPlannerTable).
   {
     slug: "planner-targetless-status",
