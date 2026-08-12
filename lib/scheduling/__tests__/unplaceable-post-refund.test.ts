@@ -129,8 +129,12 @@ function intent(over: Partial<ScheduleIntent> = {}): ScheduleIntent {
   };
 }
 
-const balance = async () =>
-  (await fp.client.creditAccount.findUnique({ where: { userId: USER } }))?.balanceCredits ?? null;
+const balance = async () => {
+  const acct = await fp.client.creditAccount.findUnique({ where: { userId: USER } });
+  // `.toNumber()`: `balanceCredits` is a `Prisma.Decimal` (the column moved
+  // off `Int` on 2026-08-12 for per-platform PREMIUM_POST pricing).
+  return acct ? acct.balanceCredits.toNumber() : null;
+};
 
 const entriesOfType = (type: string) =>
   [...fp.ledgerEntries.values()].filter((e) => e.type === type);

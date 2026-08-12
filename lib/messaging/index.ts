@@ -629,7 +629,7 @@ export async function handleApprovalDecision(
       // ⛳ THE RAIL, FROM THE ROW. Since 2026-08-08 the partner rail is a
       // per-post CHOICE and this path holds no `ScheduleIntent`. Omitting it
       // would approve an opted-in post onto the free API rail after the
-      // creator paid 2 credits for the partner one.
+      // creator paid credits for the partner one.
       premiumRail: post.premiumRail,
       ...(approvalPlan ? { plan: approvalPlan } : {}),
     } as const;

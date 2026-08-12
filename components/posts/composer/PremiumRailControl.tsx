@@ -61,6 +61,16 @@ export interface PremiumRailControlProps {
   readonly disabled?: boolean;
   /** Distinguishes the composer's instance from the slideout's in tests. */
   readonly testId?: string;
+  /**
+   * ⛳ THE LIVE PRICE INPUT (2026-08-12). How many platforms this post is
+   * CURRENTLY targeted at — the composer's selected-account count. Defaults to
+   * 1. `PREMIUM_POST` now costs 1 credit PER PLATFORM (lib/credits/rates.ts
+   * v3), so this is what makes the shown price fall as the creator deselects
+   * platforms: pass `selectedAccounts.length` (or `.size` for a `Set`), not a
+   * fixed number, so the control re-renders with the new total on every
+   * selection change.
+   */
+  readonly platformCount?: number;
 }
 
 export function PremiumRailControl({
@@ -69,8 +79,9 @@ export function PremiumRailControl({
   onChange,
   disabled,
   testId = "premium-rail-toggle",
+  platformCount = 1,
 }: PremiumRailControlProps) {
-  const offer = evaluatePremiumRailOffer(gate);
+  const offer = evaluatePremiumRailOffer(gate, platformCount);
 
   // LOADING / PLAN_INELIGIBLE / RAIL_UNAVAILABLE — see the docblock. Nothing is
   // rendered, so nothing is promised.

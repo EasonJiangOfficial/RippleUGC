@@ -134,7 +134,12 @@ describe("grantCycleCredits — the monthly allotment", () => {
     expect(other.balanceCredits).toBe(10);
   });
 
-  it("rejects a non-positive or fractional allotment", async () => {
+  it("rejects a non-positive or non-half-credit allotment", async () => {
+    // ⬅️ UPDATED 2026-08-12: 1.5 used to be rejected as "fractional". The
+    // trial grant is now itself a half-credit amount (22.5 — see
+    // lib/credits/trial-grant.ts), so a whole-number-only guard would reject
+    // its own operator override. What is still rejected is a NON-half-credit
+    // fraction (0.3 is not a multiple of 0.5) — proven separately below.
     await expect(
       grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-07", credits: 0 }),
     ).rejects.toThrow(InvalidCreditEntryError);
@@ -142,8 +147,21 @@ describe("grantCycleCredits — the monthly allotment", () => {
       grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-07", credits: -5 }),
     ).rejects.toThrow(InvalidCreditEntryError);
     await expect(
-      grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-07", credits: 1.5 }),
+      grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-07", credits: 0.3 }),
     ).rejects.toThrow(InvalidCreditEntryError);
+  });
+
+  it("accepts a half-credit allotment override (an operator grant can be fractional now)", async () => {
+    const res = await grantCycleCredits({
+      userId: "u1",
+      plan: "PRO",
+      cycleKey: "2026-07",
+      credits: 1.5,
+    });
+    expect(res.skipped).toBe(false);
+    if (res.skipped) throw new Error("unreachable");
+    expect(res.grantedCredits).toBe(1.5);
+    expect(res.balanceCredits).toBe(1.5);
   });
 
   it("rejects an empty cycleKey (a cycle event must name its cycle)", async () => {
@@ -207,7 +225,7 @@ describe("CREDITS ROLL OVER — the engine level (reverses spec Q2, 2026-07-31)"
     const acct = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
     // GRANT + TOPUP both still roll into lifetimeGranted (ledger.ts:75) —
     // rollover changed expiry only, not the rollup semantics.
-    expect(acct!.lifetimeGrantedCredits).toBe(BigInt(450));
+    expect(acct!.lifetimeGrantedCredits.toNumber()).toBe(450);
   });
 
   it("the cached balance still equals the entry sum after several boundaries", async () => {
@@ -243,7 +261,7 @@ describe("CREDITS ROLL OVER — the engine level (reverses spec Q2, 2026-07-31)"
     await grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-08", credits: 100 });
 
     const acct = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
-    expect(acct!.balanceCredits).toBe(200); // NOT 300
+    expect(acct!.balanceCredits.toNumber()).toBe(200); // NOT 300
   });
 
   it("A ROLLED-OVER BALANCE STILL CANNOT GO NEGATIVE", async () => {
@@ -263,7 +281,7 @@ describe("CREDITS ROLL OVER — the engine level (reverses spec Q2, 2026-07-31)"
     ).rejects.toThrow(InsufficientCreditsError);
 
     const acct = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
-    expect(acct!.balanceCredits).toBe(2);
+    expect(acct!.balanceCredits.toNumber()).toBe(2);
   });
 });
 
@@ -347,7 +365,7 @@ describe("expireCycleCredits — the OPERATOR capability, never the cycle policy
     expect(late.expiredCredits).toBe(0);
 
     const acct = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
-    expect(acct!.balanceCredits).toBe(50); // UNTOUCHED
+    expect(acct!.balanceCredits.toNumber()).toBe(50); // UNTOUCHED
   });
 
   it("two separate operator actions on the same account are independent (the key namespaces them)", async () => {

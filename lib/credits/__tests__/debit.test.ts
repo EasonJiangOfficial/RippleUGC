@@ -34,7 +34,9 @@ import { assertCreditInvariant } from "@/lib/credits/ledger";
 import { getOrCreateCreditAccount } from "@/lib/credits/account";
 import { CREDIT_RATE_VERSION, priceCredits } from "@/lib/credits/rates";
 
-/** 2 credits at rate table v2 — the partner rail's coupled warmup+post. */
+/** 0.5 credits per platform at rate table v3 (unitCount defaults to 1
+ *  platform below, so this is the per-call charge unless a test overrides
+ *  unitCount). */
 const PREMIUM_POST_CREDITS = priceCredits("PREMIUM_POST");
 const EDIT_CREDITS = priceCredits("EDIT");
 
@@ -61,14 +63,14 @@ const POST = {
 };
 
 describe("debitCredits — pricing straight off the rate table", () => {
-  it("charges 2 credits for a PREMIUM post (warmup AND post, coupled)", async () => {
+  it("charges 0.5 credits for a PREMIUM post at ONE platform (warmup AND post, coupled)", async () => {
     await fund("u1", 10);
     const res = await debitCredits({ userId: "u1", plan: "PRO", ...POST, idempotencyKey: "d1" });
     expect(res.ok).toBe(true);
     if (!res.ok) throw new Error("unreachable");
     expect(res.chargedCredits).toBe(PREMIUM_POST_CREDITS);
-    expect(res.chargedCredits).toBe(2);
-    expect(res.balanceCredits).toBe(8);
+    expect(res.chargedCredits).toBe(0.5);
+    expect(res.balanceCredits).toBe(9.5);
   });
 
   it("charges 4 credits for editing", async () => {
@@ -93,11 +95,11 @@ describe("debitCredits — pricing straight off the rate table", () => {
     const entry = [...fp.ledgerEntries.values()].find((e) => e.type === "DEBIT")!;
     expect(entry.action).toBe("PREMIUM_POST");
     expect(entry.unitCount).toBe(1);
-    // Stamped with the CURRENT version, so this row reprices to 2 forever even
-    // after a v3 lands. (v1 rows carry `POST`/1 and reprice to 1 — see
-    // lib/credits/__tests__/rates.test.ts.)
+    // Stamped with the CURRENT version, so this row reprices to 0.5 forever
+    // even after a v4 lands. (v1 rows carry `POST`/1 and v2 rows carry
+    // `PREMIUM_POST`/2 flat — see lib/credits/__tests__/rates.test.ts.)
     expect(entry.rateVersion).toBe(CREDIT_RATE_VERSION);
-    expect(entry.rateVersion).toBe(2);
+    expect(entry.rateVersion).toBe(3);
     expect(entry.refType).toBe("SCHEDULED_POST_GROUP");
     expect(entry.refId).toBe("grp_1");
   });
@@ -112,7 +114,7 @@ describe("debitCredits — pricing straight off the rate table", () => {
       expect(res.ok).toBe(true);
     }
     const acct = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
-    expect(acct!.balanceCredits).toBe(10 - PREMIUM_POST_CREDITS);
+    expect(acct!.balanceCredits.toNumber()).toBe(10 - PREMIUM_POST_CREDITS);
     expect([...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT")).toHaveLength(1);
   });
 });
@@ -194,7 +196,7 @@ describe("debitCredits — insufficient balance BLOCKS and returns a typed upsel
       idempotencyKey: "short",
     });
     const after = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
-    expect(after!.balanceCredits).toBe(before!.balanceCredits);
+    expect(after!.balanceCredits.toNumber()).toBe(before!.balanceCredits.toNumber());
     expect(after!.version).toBe(before!.version);
     expect([...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT")).toHaveLength(0);
   });
@@ -213,17 +215,25 @@ describe("debitCredits — insufficient balance BLOCKS and returns a typed upsel
     if (!exact.ok) throw new Error("unreachable");
     expect(exact.balanceCredits).toBe(0);
 
-    // Top up to ONE credit short of a premium post, so the "beyond" case is
-    // still exactly one credit beyond after the 2026-08-08 repricing. A literal
-    // shortfall of 1 against a balance of 0 would have quietly become a
-    // shortfall of 2 and stopped testing the boundary.
+    // Top up to ONE credit short of a FOUR-platform premium post (2 credits at
+    // 0.5/platform), so the "beyond" case is still exactly one credit beyond.
+    // A single-platform premium post (0.5 credits) leaves no room to be a
+    // whole credit short while staying a valid positive grant, which is why
+    // this uses the 4-platform total rather than PREMIUM_POST_CREDITS alone.
+    const fourPlatformTotal = PREMIUM_POST_CREDITS * 4;
     await grantCycleCredits({
       userId: "u1",
       plan: "PRO",
       cycleKey: "2026-08",
-      credits: PREMIUM_POST_CREDITS - 1,
+      credits: fourPlatformTotal - 1,
     });
-    const beyond = await debitCredits({ userId: "u1", plan: "PRO", ...POST, idempotencyKey: "beyond" });
+    const beyond = await debitCredits({
+      userId: "u1",
+      plan: "PRO",
+      ...POST,
+      unitCount: 4,
+      idempotencyKey: "beyond",
+    });
     expect(beyond.ok).toBe(false);
     if (beyond.ok) throw new Error("unreachable");
     expect(beyond.reason).toBe("INSUFFICIENT_CREDITS");
@@ -249,7 +259,7 @@ describe("debitCredits — insufficient balance BLOCKS and returns a typed upsel
       idempotencyKey: "no-autobuy",
     });
     const acct = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
-    expect(acct!.balanceCredits).toBe(1);
+    expect(acct!.balanceCredits.toNumber()).toBe(1);
     expect([...fp.ledgerEntries.values()].filter((e) => e.type === "TOPUP")).toHaveLength(0);
   });
 });
@@ -294,7 +304,7 @@ describe("debitCredits — concurrency", () => {
     fp.client.creditAccount.findUnique = original;
 
     const acct = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
-    expect(acct!.balanceCredits).toBe(0);
+    expect(acct!.balanceCredits.toNumber()).toBe(0);
     expect([...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT")).toHaveLength(1);
     await assertCreditInvariant(accountId);
   });

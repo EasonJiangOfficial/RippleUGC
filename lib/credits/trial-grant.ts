@@ -15,13 +15,33 @@
  * edits), so repricing either in lib/credits/rates.ts moves the grant with it. A
  * literal here would silently under-fund the trial the day prices change, and
  * the symptom would be a creator paywalled mid-flow on their 4th edit. It moved
- * from 25 to 30 on 2026-08-08 for exactly that reason, without this file
- * changing its arithmetic.
+ * from 25 to 30 on 2026-08-08, and from 30 to **22.5** on 2026-08-12 (rate
+ * table v3 prices `PREMIUM_POST` at 0.5 credits PER PLATFORM, and this module
+ * still passes `TRIAL_FREE_POSTS` — a VIDEO count — as `unitCount`, so the
+ * derivation now assumes ONE PLATFORM per trial post; see the warning below),
+ * all without this file changing its arithmetic.
+ *
+ * ⚠️ THE GRANT IS NOW GENUINELY FRACTIONAL (22.5), AND THAT IS FINE. Credits
+ * moved from Postgres `Int` to `Decimal` in the same rate-table change
+ * (lib/credits/rates.ts's header), specifically so a half-credit amount is
+ * stored exactly. `grantCycleCreditsInTx` validates this with
+ * `isHalfCreditMultiple`, not `Number.isInteger` — see lib/credits/cycle.ts.
+ *
+ * ⚠️ THE PREMIUM-POST HALF NOW ASSUMES SINGLE-PLATFORM TRIAL POSTS. Rate table
+ * v3 prices `PREMIUM_POST` per PLATFORM TARGET, but `TRIAL_FREE_POSTS` counts
+ * VIDEOS. Passing it straight through as `unitCount` (below) prices "5
+ * platforms", which is only equal to "5 single-platform posts" — a trial video
+ * posted to more than one platform costs more than this grant's premium-post
+ * share covers. That is an honest floor, not a silent shortfall: the OWNER's
+ * words are "5 videos autowarmup ... for free", not "5 platform-targets", and
+ * a multi-platform trial post simply draws on the rest of the balance (or the
+ * edit share) the same way any other multi-platform premium post would.
  *
  * ═══ WHY THE TRIAL BUYS **PREMIUM** POSTS AND NOT FREE API ONES ════════════
  * The owner's trial is "5 videos autowarmup + editing for free". AUTOWARMUP is
- * the partner rail — `PREMIUM_POST`, 2 credits — not the free API rail, so the
- * grant has to cover it or the trial cannot deliver what it advertises. A
+ * the partner rail — `PREMIUM_POST`, 0.5 credits per platform — not the free
+ * API rail, so the grant has to cover it or the trial cannot deliver what it
+ * advertises. A
  * trialing creator resolves to MAX and could of course post on the free API rail
  * as well (40–100/day, no credits); this grant funds the WARMED-UP five.
  *
@@ -63,18 +83,20 @@ export const TRIAL_CYCLE_KEY = "trial";
  * rate table — do not replace with a literal.
  *
  * ⚠️ THE TWO QUANTITIES ARE NAMED SEPARATELY, and the arithmetic follows the
- * rate table (both are 5, so at v2 this is 5x2 + 5x4 = 30). It used to read
- * `priceCredits("EDIT", TRIAL_FREE_POSTS)` — the number was right and the
- * SENTENCE was wrong: it said the edit budget follows the POST budget. It does
- * not. Posting is covered by the owner's partnership and costs nothing; each
- * edit accrues real cash to a human editor. Re-pricing the free-post budget
- * must never silently move the amount of money the owner subsidises, so the
- * subsidised quantity has its own name (see `TRIAL_FREE_EDITS`).
+ * rate table (both are 5; at v3 that is 5×0.5 + 5×4 = **22.5**, was
+ * 5×2 + 5×4 = 30 at v2). It used to read `priceCredits("EDIT",
+ * TRIAL_FREE_POSTS)` — the number was right and the SENTENCE was wrong: it
+ * said the edit budget follows the POST budget. It does not. Posting is
+ * covered by the owner's partnership and costs nothing; each edit accrues real
+ * cash to a human editor. Re-pricing the free-post budget must never silently
+ * move the amount of money the owner subsidises, so the subsidised quantity
+ * has its own name (see `TRIAL_FREE_EDITS`).
  *
- * ⚠️ AND THIS NUMBER IS NOT THE SUBSIDY CAP. Credits are fungible: 30 credits
- * buys SEVEN edits (28 credits) if the creator never posts, and the balance can
- * exceed 30 anyway because credits roll over. The cap on the EXPENSIVE action
- * is enforced in units of edits by lib/editor/trial-subsidy.ts.
+ * ⚠️ AND THIS NUMBER IS NOT THE SUBSIDY CAP. Credits are fungible: 22.5 credits
+ * buys FIVE edits (20 credits) with 2.5 left over if the creator never posts,
+ * and the balance can exceed 22.5 anyway because credits roll over. The cap on
+ * the EXPENSIVE action is enforced in units of edits by
+ * lib/editor/trial-subsidy.ts.
  */
 export const TRIAL_GRANT_CREDITS =
   priceCredits("PREMIUM_POST", TRIAL_FREE_POSTS) +

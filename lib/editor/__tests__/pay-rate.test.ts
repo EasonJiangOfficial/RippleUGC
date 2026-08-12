@@ -115,12 +115,15 @@ describe("v3 is DERIVED, not decided — and the derivation is pinned HERE, not 
     // and unversioned by this change.
     expect(priceCredits("EDIT", 1)).toBe(4);
     expect(Number.isInteger(priceCredits("EDIT", 1))).toBe(true);
-    // ⬅️ 2026-08-08: the pricing ladder APPENDED rate table v2. EDIT did NOT
-    // move (4 in both), which is exactly why `EDITOR_PAY_RATE_CENTS_V3 = 350`
-    // did not have to. Both facts are asserted, so a future version that DOES
-    // move the edit price turns this red and forces a deliberate pay v4.
-    expect(CREDIT_RATE_VERSION).toBe(2);
+    // ⬅️ 2026-08-08: the pricing ladder APPENDED rate table v2, and EDIT did
+    // NOT move (4 in both) — exactly why `EDITOR_PAY_RATE_CENTS_V3 = 350` did
+    // not have to. 2026-08-12's v3 (per-platform PREMIUM_POST pricing) ALSO
+    // left EDIT untouched, so the chain now covers three versions, not two.
+    // Both facts are asserted, so a future version that DOES move the edit
+    // price turns this red and forces a deliberate pay v4.
+    expect(CREDIT_RATE_VERSION).toBe(3);
     expect(priceCredits("EDIT", 1, 1)).toBe(priceCredits("EDIT", 1, 2));
+    expect(priceCredits("EDIT", 1, 2)).toBe(priceCredits("EDIT", 1, 3));
   });
 
   it("1 credit = 100 cents, named once", () => {
@@ -280,11 +283,14 @@ describe("the Q16 constraint, RE-RUN with a credit finally worth something", () 
     expect(Math.round((maxMargin / MONTHLY_LIST_PRICE.max) * 100)).toBe(31);
   });
 
-  it("📌 THE UNTAKEN LEVER: a 3-credit premium post would lift PRO's floor to ~36%", () => {
-    // ⬅️ RECORDED, NOT TAKEN. The owner considered repricing a premium post from
-    // 2 to 3 credits on 2026-08-08 and kept it at 2. Encoding the arithmetic
-    // makes that a DECISION on the record rather than something nobody noticed —
-    // and makes the lever recomputable if the partner's price ever moves.
+  it("📌 HISTORY: v2's UNTAKEN LEVER — a 3-credit flat premium post would have lifted PRO's floor to ~36%", () => {
+    // ⬅️ RECORDED, NOT TAKEN, AND NOW SUPERSEDED. The owner considered repricing
+    // v2's FLAT premium post from 2 to 3 credits on 2026-08-08 and kept it at 2
+    // — encoded here as a decision on the record. `priceCredits("PREMIUM_POST",
+    // 1, 2)` PINS THE HISTORICAL v2 PRICE explicitly (not the current default,
+    // which is v3's 0.5-per-platform since 2026-08-12) precisely so this
+    // arithmetic keeps describing what it always described, rather than
+    // silently starting to describe a different lever the day the table moved.
     //
     // The mechanism: 90 credits buys FEWER premium posts at 3, so the worst case
     // (all editing) is untouched — what improves is the margin on the action
@@ -292,10 +298,10 @@ describe("the Q16 constraint, RE-RUN with a credit finally worth something", () 
     const PARTNER_COST_PER_PREMIUM_POST = 1.2;
     const marginAt = (credits: number) =>
       (credits * CREDIT_CENTS) / 100 - PARTNER_COST_PER_PREMIUM_POST;
-    expect(marginAt(priceCredits("PREMIUM_POST", 1))).toBeCloseTo(0.8, 10); // 40% of $2
+    expect(marginAt(priceCredits("PREMIUM_POST", 1, 2))).toBeCloseTo(0.8, 10); // 40% of $2
     expect(marginAt(3)).toBeCloseTo(1.8, 10); // 60% of $3
-    // …and the price the owner actually kept.
-    expect(priceCredits("PREMIUM_POST", 1)).toBe(2);
+    // …and the flat price v2 actually kept.
+    expect(priceCredits("PREMIUM_POST", 1, 2)).toBe(2);
   });
 
   it("a month of credits has a FACE VALUE of $90 (PRO) and $190 (MAX)", () => {

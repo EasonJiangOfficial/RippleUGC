@@ -41,8 +41,8 @@ vi.mock("@/lib/credits/account", () => ({
       balanceCredits: 42,
       currentCycleKey: "2026-07",
       status: "ACTIVE" as const,
-      lifetimeGrantedCredits: BigInt(100),
-      lifetimeSpentCredits: BigInt(58),
+      lifetimeGrantedCredits: 100,
+      lifetimeSpentCredits: 58,
     };
   }),
 }));
@@ -145,7 +145,8 @@ describe("a metered creator", () => {
     expect(body.monthlyAllotmentCredits).toBe(MONTHLY_CREDIT_ALLOTMENT.PRO);
     expect(body.monthlyAllotmentCredits).toBe(90);
     expect(body.postCostCredits).toBe(priceCredits("PREMIUM_POST"));
-    expect(body.postCostCredits).toBe(2);
+    // ⬅️ 0.5 credits per platform since rate table v3 (2026-08-12) — was 2 flat.
+    expect(body.postCostCredits).toBe(0.5);
     expect(body.editCostCredits).toBe(4);
     expect(body.accountStatus).toBe("ACTIVE");
     expect(body.currentCycleKey).toBe("2026-07");
@@ -170,8 +171,8 @@ describe("a metered creator", () => {
       balanceCredits: LOW_BALANCE_THRESHOLD_CREDITS,
       currentCycleKey: "2026-07",
       status: "ACTIVE",
-      lifetimeGrantedCredits: BigInt(100),
-      lifetimeSpentCredits: BigInt(95),
+      lifetimeGrantedCredits: 100,
+      lifetimeSpentCredits: 95,
     });
     const { body } = await call();
     expect(body.lowBalance).toBe(true);
@@ -184,8 +185,8 @@ describe("a metered creator", () => {
       balanceCredits: 120,
       currentCycleKey: "2026-07",
       status: "FROZEN",
-      lifetimeGrantedCredits: BigInt(500),
-      lifetimeSpentCredits: BigInt(380),
+      lifetimeGrantedCredits: 500,
+      lifetimeSpentCredits: 380,
     });
     const { body } = await call();
     expect(body.accountStatus).toBe("FROZEN");

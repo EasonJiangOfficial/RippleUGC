@@ -386,8 +386,13 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     //
     // LITE is `false` rather than "0": it is outside the credit system, not on
     // an empty balance. See `creditsCell`.
-    feature: `Credits for premium posting & editing (${PREMIUM_POST_CREDITS} per premium post)`,
-    name: `Credits for premium posting & editing (${PREMIUM_POST_CREDITS} per premium post)`,
+    //
+    // ⬅️ UPDATED 2026-08-12: `PREMIUM_POST_CREDITS` is now a PER-PLATFORM unit
+    // price (0.5, was a flat 2), so "${PREMIUM_POST_CREDITS} per premium post"
+    // would understate a multi-platform post's real cost. The line names the
+    // unit explicitly instead of implying a whole-post total.
+    feature: `Credits for premium posting & editing (${PREMIUM_POST_CREDITS} per platform posted)`,
+    name: `Credits for premium posting & editing (${PREMIUM_POST_CREDITS} per platform posted)`,
     lite: creditsCell("LITE"),
     pro: creditsCell("PRO"),
     max: creditsCell("MAX"),

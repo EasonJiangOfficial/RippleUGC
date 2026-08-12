@@ -89,8 +89,12 @@ const NEXT_ANCHOR = new Date("2026-08-15T03:20:00.000Z");
 
 const PRICE = BOOSTED_CAMPAIGN_CREDITS_PER_MONTH;
 
-const balanceOf = async (userId: string) =>
-  (await fp.client.creditAccount.findUnique({ where: { userId } }))?.balanceCredits ?? null;
+const balanceOf = async (userId: string) => {
+  const acct = await fp.client.creditAccount.findUnique({ where: { userId } });
+  // `.toNumber()`: `balanceCredits` is a `Prisma.Decimal` (the column moved
+  // off `Int` on 2026-08-12 for per-platform PREMIUM_POST pricing).
+  return acct ? acct.balanceCredits.toNumber() : null;
+};
 
 const boostChargeEntries = () =>
   [...fp.ledgerEntries.values()].filter((e) => e.refType === "BOOSTED_CAMPAIGN");

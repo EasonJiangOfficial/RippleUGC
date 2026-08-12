@@ -54,15 +54,15 @@ describe("TRIAL_GRANT_CREDITS — derived from the rate table, not typed", () =>
     );
   });
 
-  it("is 30 today (PREMIUM_POST 2, EDIT 4, 5 videos)", () => {
-    // ⬅️ UPDATED from 25, not deleted: the derivation did not change, the PRICE
-    // did (POST 1 → PREMIUM_POST 2, rate table v2). The concrete number is
-    // pinned so a repricing surfaces as a deliberate decision here rather than
-    // as an invisible drift in what the owner subsidises per signup — 5 warmed
-    // posts at ~$0.53 + 5 edits at $3.50 = ~$20.15 of real cost per trial.
-    // (Post cost CORRECTED 2026-08-11: the partner bills $0.20 PER PLATFORM,
-    // ~2.65 platforms a post, not a flat $1.20. The GRANT is unchanged.)
-    expect(TRIAL_GRANT_CREDITS).toBe(30);
+  it("is 22.5 today (PREMIUM_POST 0.5/platform × 5, EDIT 4 × 5)", () => {
+    // ⬅️ UPDATED from 30, not deleted: the derivation did not change, the
+    // PRICE did (PREMIUM_POST 2 flat → 0.5/platform, rate table v3,
+    // 2026-08-12). The concrete number is pinned so a repricing surfaces as a
+    // deliberate decision here rather than as an invisible drift in what the
+    // owner subsidises per signup. The grant is now genuinely fractional —
+    // credits moved from `Int` to `Decimal` in the same change, specifically
+    // so a half-credit amount is exact rather than rounded away.
+    expect(TRIAL_GRANT_CREDITS).toBe(22.5);
   });
 
   it("covers premium-posting AND editing every trial video", () => {

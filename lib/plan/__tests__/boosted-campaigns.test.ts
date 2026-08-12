@@ -146,9 +146,7 @@ describe("⚠️ 50 CREDITS AND NOT 25 — the most load-bearing number here", (
   it("at 25 credits it would be BREAK-EVEN, and the worst thing a credit can buy", () => {
     // Credits are FUNGIBLE, which is why the comparison that matters is margin
     // PER CREDIT and not margin per action. At 25 a boost would return $0 per
-    // credit while an edit returns $0.125 and a premium post $0.40 — pricing the
-    // thing the owner most wants sold at zero margin. At 50 it returns $0.50,
-    // the best rate in the table.
+    // credit — pricing the thing the owner most wants sold at zero margin.
     const perCredit = (chargedCredits: number, costCents: number) =>
       (chargedCredits * CREDIT_CENTS - costCents) / chargedCredits;
 
@@ -157,14 +155,22 @@ describe("⚠️ 50 CREDITS AND NOT 25 — the most load-bearing number here", (
       BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH,
     );
     const edit = perCredit(priceCredits("EDIT"), 350);
-    const premiumPost = perCredit(priceCredits("PREMIUM_POST"), 120);
+    // ⬅️ UPDATED 2026-08-12: PREMIUM_POST prices per PLATFORM now (0.5 credits
+    // each), against the partner's real $0.20-per-platform cost — not the
+    // retired flat "$1.20/post" figure. See lib/credits/rates.ts's header.
+    const premiumPost = perCredit(priceCredits("PREMIUM_POST"), 20);
 
     expect(boost).toBe(50);
-    expect(premiumPost).toBe(40);
+    expect(premiumPost).toBe(60);
     expect(edit).toBe(12.5);
-    expect(boost).toBeGreaterThan(premiumPost);
-    expect(premiumPost).toBeGreaterThan(edit);
-    // …and what 25 would have been.
+    // ⚠️ ORDER FLIPPED 2026-08-12: PREMIUM_POST's per-credit margin is now
+    // CONSTANT at 60% (rates.ts's "FAN-OUT" section), which is BETTER than
+    // BOOSTED_CAMPAIGN's 50% — through v2 boost was the best rate in the
+    // table (a flat 2-credit premium post returned only 40%/credit). Both
+    // still comfortably beat editing, which remains the thinnest margin.
+    expect(premiumPost).toBeGreaterThan(boost);
+    expect(boost).toBeGreaterThan(edit);
+    // …and what 25 would have been for the boosted campaign specifically.
     expect(perCredit(25, BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH)).toBe(0);
   });
 });

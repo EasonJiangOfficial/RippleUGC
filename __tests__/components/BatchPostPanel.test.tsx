@@ -173,10 +173,11 @@ const createCalls = () =>
 
 describe("⛳ an unaffordable batch is refused up front, with NOTHING created", () => {
   it("quotes the WHOLE batch, not one post, and disables the button", async () => {
-    // 5 videos × 2 credits = 10, against a balance of 4. A ONE-post
-    // affordability check passes this — that is the bug `evaluateBatchPremium`
-    // exists to make impossible, and this is its wiring.
-    gateRef.current = gate({ balanceCredits: 4 });
+    // 5 videos × 0.5 credits (rate table v3, 2026-08-12 — one platform assumed
+    // per row) = 2.5, against a balance of 2. A ONE-post affordability check
+    // passes this — that is the bug `evaluateBatchPremium` exists to make
+    // impossible, and this is its wiring.
+    gateRef.current = gate({ balanceCredits: 2 });
     const user = userEvent.setup();
     const view = renderPanel();
     await stageAndArm(user, view, 5);
@@ -196,7 +197,7 @@ describe("⛳ an unaffordable batch is refused up front, with NOTHING created", 
     // next test runs the IDENTICAL steps against a balance that can afford the
     // batch and asserts the requests DO go out. Only the pair proves it was the
     // refusal that stopped this one.
-    gateRef.current = gate({ balanceCredits: 4 });
+    gateRef.current = gate({ balanceCredits: 2 });
     const user = userEvent.setup();
     const view = renderPanel();
     await stageAndArm(user, view, 5);

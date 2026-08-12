@@ -83,16 +83,31 @@ describe("postCreditEntry — shape validation (fails CLOSED before any read or 
     expect(fp.ledgerEntries.size).toBe(0);
   });
 
-  it("rejects a fractional amount (credits are whole units)", async () => {
+  it("accepts a HALF-CREDIT amount (rate table v3 prices PREMIUM_POST at 0.5/platform)", async () => {
+    // ⬅️ INVERTED 2026-08-12, not deleted. 1.5 used to be rejected because
+    // credits were `Int`-only; it is now a perfectly ordinary amount (three
+    // single-platform premium posts, or one at three platforms).
+    const a = await seedAccount();
+    const res = await postCreditEntry({
+      creditAccountId: a.id,
+      type: "GRANT",
+      amountCredits: 1.5,
+      idempotencyKey: "f",
+    });
+    expect(res.account.balanceCredits.toNumber()).toBe(1.5);
+  });
+
+  it("rejects an amount that is NOT a multiple of 0.5 (credits are half-credit units)", async () => {
     const a = await seedAccount();
     await expect(
       postCreditEntry({
         creditAccountId: a.id,
         type: "GRANT",
-        amountCredits: 1.5,
-        idempotencyKey: "f",
+        amountCredits: 1.3,
+        idempotencyKey: "f2",
       }),
     ).rejects.toThrow(InvalidCreditEntryError);
+    expect(fp.ledgerEntries.size).toBe(0);
   });
 
   it.each([
@@ -177,11 +192,11 @@ describe("postCreditEntry — the happy path writes an append-only entry and upd
     });
 
     expect(res.duplicate).toBe(false);
-    expect(res.account.balanceCredits).toBe(30);
-    expect(res.account.lifetimeGrantedCredits).toBe(BigInt(30));
+    expect(res.account.balanceCredits.toNumber()).toBe(30);
+    expect(res.account.lifetimeGrantedCredits.toNumber()).toBe(30);
     expect(res.account.version).toBe(1);
-    expect(res.entry.balanceAfterCredits).toBe(30);
-    expect(res.entry.amountCredits).toBe(30);
+    expect(res.entry.balanceAfterCredits.toNumber()).toBe(30);
+    expect(res.entry.amountCredits.toNumber()).toBe(30);
     // userId is SERVER-DERIVED from the account, never caller-supplied.
     expect(res.entry.userId).toBe("user_1");
   });
@@ -194,12 +209,13 @@ describe("postCreditEntry — the happy path writes an append-only entry and upd
       amountCredits: 5,
       idempotencyKey: "rv",
     });
-    // ⬅️ 2026-08-08: the current version is 2 (the pricing ladder appended a
-    // table; v1 stays registered so its rows keep repricing). Read from the
-    // constant so the NEXT version bump does not need this line edited —
-    // what is being pinned is "the CURRENT version is stamped", not the number.
+    // ⬅️ 2026-08-12: the current version is 3 (per-platform PREMIUM_POST
+    // pricing appended a table; v1 and v2 stay registered so their rows keep
+    // repricing). Read from the constant so the NEXT version bump does not
+    // need this line edited — what is being pinned is "the CURRENT version is
+    // stamped", not the number.
     expect(res.entry.rateVersion).toBe(CREDIT_RATE_VERSION);
-    expect(res.entry.rateVersion).toBe(2);
+    expect(res.entry.rateVersion).toBe(3);
   });
 
   it("a DEBIT decrements the balance and accumulates lifetimeSpentCredits", async () => {
@@ -215,8 +231,8 @@ describe("postCreditEntry — the happy path writes an append-only entry and upd
       refId: "job_1",
       idempotencyKey: "d1",
     });
-    expect(res.account.balanceCredits).toBe(6);
-    expect(res.account.lifetimeSpentCredits).toBe(BigInt(4));
+    expect(res.account.balanceCredits.toNumber()).toBe(6);
+    expect(res.account.lifetimeSpentCredits.toNumber()).toBe(4);
   });
 
   it("chains balanceAfterCredits across entries (one bucket, so a row-by-row replay is valid)", async () => {
@@ -283,7 +299,7 @@ describe("postCreditEntry — idempotency (a retry must charge exactly once)", (
     expect(second.duplicate).toBe(true);
     expect(second.entry.id).toBe(first.entry.id);
     // Charged ONCE: balance unchanged, no new row, version not bumped again.
-    expect(second.account.balanceCredits).toBe(6);
+    expect(second.account.balanceCredits.toNumber()).toBe(6);
     expect(second.account.version).toBe(versionAfterFirst);
     expect(fp.ledgerEntries.size).toBe(2); // seed + the single debit
   });
@@ -337,7 +353,7 @@ describe("postCreditEntry — no overdraft, ever", () => {
     ).rejects.toThrow(InsufficientCreditsError);
 
     const acct = await fp.client.creditAccount.findUnique({ where: { id: a.id } });
-    expect(acct!.balanceCredits).toBe(3);
+    expect(acct!.balanceCredits.toNumber()).toBe(3);
     expect(fp.ledgerEntries.size).toBe(1); // the seed grant only
   });
 
@@ -350,7 +366,7 @@ describe("postCreditEntry — no overdraft, ever", () => {
       amountCredits: -4,
       idempotencyKey: "exact",
     });
-    expect(res.account.balanceCredits).toBe(0);
+    expect(res.account.balanceCredits.toNumber()).toBe(0);
   });
 
   it("ONE credit beyond the balance FAILS", async () => {
@@ -365,7 +381,7 @@ describe("postCreditEntry — no overdraft, ever", () => {
       }),
     ).rejects.toThrow(InsufficientCreditsError);
     const acct = await fp.client.creditAccount.findUnique({ where: { id: a.id } });
-    expect(acct!.balanceCredits).toBe(4);
+    expect(acct!.balanceCredits.toNumber()).toBe(4);
   });
 });
 
@@ -391,7 +407,7 @@ describe("postCreditEntry — a FROZEN account", () => {
       createdById: "admin_1",
       idempotencyKey: "unwedge",
     });
-    expect(res.account.balanceCredits).toBe(10);
+    expect(res.account.balanceCredits.toNumber()).toBe(10);
   });
 });
 
@@ -463,8 +479,8 @@ describe("concurrency — the version CAS actually holds (concurrent debits cann
     // THE LOAD-BEARING ASSERTIONS: exactly ONE debit landed, and the balance is
     // B's result — never oversold, never negative.
     const acct = await fp.client.creditAccount.findUnique({ where: { id: a.id } });
-    expect(acct!.balanceCredits).toBe(1);
-    expect(acct!.balanceCredits).toBeGreaterThanOrEqual(0);
+    expect(acct!.balanceCredits.toNumber()).toBe(1);
+    expect(acct!.balanceCredits.toNumber()).toBeGreaterThanOrEqual(0);
     expect(fp.ledgerEntries.size).toBe(2); // seed grant + racer-B ONLY
     expect([...fp.ledgerEntries.values()].some((e) => e.idempotencyKey === "racer-A")).toBe(false);
   });
@@ -507,7 +523,7 @@ describe("concurrency — the version CAS actually holds (concurrent debits cann
 
     // Nothing was spent against the now-frozen account.
     const acct = await fp.client.creditAccount.findUnique({ where: { id: a.id } });
-    expect(acct!.balanceCredits).toBe(100);
+    expect(acct!.balanceCredits.toNumber()).toBe(100);
     expect([...fp.ledgerEntries.values()].some((e) => e.idempotencyKey === "raced-by-freeze")).toBe(
       false,
     );
@@ -534,7 +550,7 @@ describe("reconciliation — the cached balance must stay derivable from the ent
     const derived = await deriveCreditBalance(a.id);
     expect(derived.balanceCredits).toBe(13);
     const acct = await fp.client.creditAccount.findUnique({ where: { id: a.id } });
-    expect(derived.balanceCredits).toBe(acct!.balanceCredits);
+    expect(derived.balanceCredits).toBe(acct!.balanceCredits.toNumber());
   });
 
   it("assertCreditInvariant passes on a healthy account and returns the derived figures", async () => {
@@ -542,7 +558,7 @@ describe("reconciliation — the cached balance must stay derivable from the ent
     await seedBalance(a.id, 10);
     const derived = await assertCreditInvariant(a.id);
     expect(derived.balanceCredits).toBe(10);
-    expect(derived.lifetimeGrantedCredits).toBe(BigInt(10));
+    expect(derived.lifetimeGrantedCredits).toBe(10);
   });
 
   it("CATCHES A DELIBERATELY CORRUPTED CACHED BALANCE (the whole point of the check)", async () => {
@@ -561,7 +577,7 @@ describe("reconciliation — the cached balance must stay derivable from the ent
     await seedBalance(a.id, 10);
     // Balance still equals the entry sum — only the rollup is wrong. A check
     // that compared ONLY the balance would miss this entirely.
-    fp.accounts.get(a.id)!.lifetimeGrantedCredits = BigInt(4242);
+    fp.accounts.get(a.id)!.lifetimeGrantedCredits = 4242;
     await expect(assertCreditInvariant(a.id)).rejects.toThrow(CreditInvariantViolationError);
   });
 
@@ -574,7 +590,7 @@ describe("reconciliation — the cached balance must stay derivable from the ent
       amountCredits: -4,
       idempotencyKey: "sp",
     });
-    fp.accounts.get(a.id)!.lifetimeSpentCredits = BigInt(999);
+    fp.accounts.get(a.id)!.lifetimeSpentCredits = 999;
     await expect(assertCreditInvariant(a.id)).rejects.toThrow(CreditInvariantViolationError);
   });
 

@@ -22,7 +22,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { priceCredits } from "@/lib/credits/rates";
+import { priceCredits, isHalfCreditMultiple } from "@/lib/credits/rates";
 import { CREDIT_METERED_PLANS } from "@/lib/credits/plans";
 import { PLAN_TIERS } from "@/lib/plan-tiers";
 import {
@@ -61,10 +61,11 @@ describe("the price is READ from the rate table, never written", () => {
     expect(PREMIUM_RAIL_CREDIT_COST).toBe(priceCredits("PREMIUM_POST", 1));
   });
 
-  it("is a positive whole number of credits (guards the guard)", () => {
+  it("is a positive half-credit-multiple amount (guards the guard)", () => {
     // If the table ever priced it at 0 the affordability check below would pass
-    // vacuously for a broke creator.
-    expect(Number.isInteger(PREMIUM_RAIL_CREDIT_COST)).toBe(true);
+    // vacuously for a broke creator. ⬅️ 2026-08-12: no longer whole-only —
+    // PREMIUM_POST prices at 0.5 credits/platform (rate table v3).
+    expect(isHalfCreditMultiple(PREMIUM_RAIL_CREDIT_COST)).toBe(true);
     expect(PREMIUM_RAIL_CREDIT_COST).toBeGreaterThan(0);
   });
 });

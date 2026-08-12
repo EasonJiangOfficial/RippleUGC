@@ -90,7 +90,8 @@ async function purchaseTopUp(userId: string, credits: number, key: string) {
 const entryTypes = () => [...fp.ledgerEntries.values()].map((e) => e.type);
 
 const balanceOf = async (userId: string) =>
-  (await fp.client.creditAccount.findUnique({ where: { userId } }))?.balanceCredits ?? null;
+  (await fp.client.creditAccount.findUnique({ where: { userId } }))?.balanceCredits.toNumber() ??
+  null;
 
 const eventsFor = async (userId: string) =>
   [...fp.cycleEvents.values()].filter((e) => e.userId === userId);

@@ -68,8 +68,13 @@ export type CreditBalanceResponse =
       /** Owner 2026-08-08: PRO 90, MAX 190. */
       monthlyAllotmentCredits: number;
       /**
-       * What ONE **premium** post costs — the partner rail's coupled
-       * warmup+post, 2 credits (owner 2026-08-08).
+       * What ONE **premium** post PLATFORM TARGET costs — the partner rail's
+       * coupled warmup+post, 0.5 credits PER PLATFORM (owner 2026-08-12; was
+       * 2 credits flat regardless of platform count, rate table v2).
+       *
+       * ⚠️ THIS IS A PER-PLATFORM UNIT PRICE, NOT A POST'S TOTAL. A whole
+       * post's cost is this number times the selected platform count (up to
+       * 4) — a client that renders it alone is showing the 1-platform floor.
        *
        * ⚠️ THE FIELD NAME IS UNCHANGED ON PURPOSE. It is the wire contract that
        * `components/credits/use-credit-balance.ts`, both credit cards and the

@@ -54,9 +54,14 @@
  *
  * ═══ THE PRICE IS READ, NEVER WRITTEN ══════════════════════════════════════
  * {@link PREMIUM_RAIL_CREDIT_COST} comes from `priceCredits("PREMIUM_POST", 1)`
- * — the same call `lib/scheduling/hooks.ts` charges from. A literal `2` here
- * would be a second price that a rate-table version bump could not move, and
- * the whole point of the versioned table is that the number lives in one place.
+ * — the same call `lib/scheduling/hooks.ts` charges from. A literal here would
+ * be a second price that a rate-table version bump could not move, and the
+ * whole point of the versioned table is that the number lives in one place.
+ *
+ * ⚠️ IT IS A PER-PLATFORM UNIT PRICE SINCE 2026-08-12, NOT A POST'S TOTAL.
+ * `evaluatePremiumRailOffer` below takes a `platformCount` and multiplies —
+ * see its docblock. A caller that renders `PREMIUM_RAIL_CREDIT_COST` alone is
+ * showing the 1-platform floor, not what a multi-platform post will cost.
  *
  * ═══ SPEC Q8: NOTHING CREDIT-WORDED ON A NON-METERED PLAN ══════════════════
  * "LITE isn't credit-metered at all." Today `creditMetered` and `planEligible`
@@ -169,9 +174,18 @@ export function premiumRailCredits(n: number): string {
  * just its letter).
  *
  * @param gate `null` while the fetch is in flight.
+ * @param platformCount how many `PostTarget`s THIS post is about to carry —
+ *   i.e. the composer's current selected-account count. Defaults to 1 so
+ *   every existing caller that has not been updated to pass it (the batch
+ *   quote in lib/planner/batch-plan.ts, which multiplies by ROW count on top
+ *   of this) keeps its pre-2026-08-12 behaviour, the 1-platform floor.
+ *   `gate.requiredCredits` is the PER-PLATFORM unit price
+ *   (`PREMIUM_RAIL_CREDIT_COST`); this function is what multiplies it out —
+ *   see `lib/credits/rates.ts` v3 for why `PREMIUM_POST` prices per platform.
  */
 export function evaluatePremiumRailOffer(
   gate: PremiumRailGate | null,
+  platformCount = 1,
 ): PremiumRailOffer {
   if (!gate) return { offered: false, reason: "LOADING" };
 
@@ -182,6 +196,11 @@ export function evaluatePremiumRailOffer(
   //     True in every environment that exists today; see the module docblock.
   if (!gate.railAvailable) return { offered: false, reason: "RAIL_UNAVAILABLE" };
 
+  // THE TOTAL this post will actually cost: the per-platform unit price times
+  // the platform count, floored at 1 platform so a momentarily-empty selection
+  // still shows a real price rather than $0.
+  const requiredCredits = gate.requiredCredits * Math.max(1, Math.trunc(platformCount));
+
   // (3) SPEC Q8 — eligible on a plan that is outside the credit system. There
   //     is no such tier today (see the docblock and the parity guard), but if
   //     one is ever added the rail is offered with NO credit words rather than
@@ -191,13 +210,13 @@ export function evaluatePremiumRailOffer(
       offered: true,
       blocked: null,
       creditMetered: false,
-      requiredCredits: gate.requiredCredits,
+      requiredCredits,
       balanceCredits: 0,
       shortfallCredits: 0,
     };
   }
 
-  const shortfallCredits = Math.max(0, gate.requiredCredits - gate.balanceCredits);
+  const shortfallCredits = Math.max(0, requiredCredits - gate.balanceCredits);
 
   // (4) The operator freeze outranks the balance: a frozen account cannot spend
   //     a credit it holds, so "top up" would be the wrong instruction.
@@ -206,7 +225,7 @@ export function evaluatePremiumRailOffer(
       offered: true,
       blocked: { reason: "ACCOUNT_FROZEN", detail: PREMIUM_RAIL_FROZEN_DETAIL },
       creditMetered: true,
-      requiredCredits: gate.requiredCredits,
+      requiredCredits,
       balanceCredits: gate.balanceCredits,
       shortfallCredits,
     };
@@ -227,11 +246,11 @@ export function evaluatePremiumRailOffer(
         reason: "INSUFFICIENT_CREDITS",
         detail:
           `You have ${premiumRailCredits(gate.balanceCredits)}. ` +
-          `A premium post costs ${premiumRailCredits(gate.requiredCredits)} — ` +
-          `top up to use it.`,
+          `A premium post to ${platformCount} platform${platformCount === 1 ? "" : "s"} costs ` +
+          `${premiumRailCredits(requiredCredits)} — top up to use it.`,
       },
       creditMetered: true,
-      requiredCredits: gate.requiredCredits,
+      requiredCredits,
       balanceCredits: gate.balanceCredits,
       shortfallCredits,
     };
@@ -241,7 +260,7 @@ export function evaluatePremiumRailOffer(
     offered: true,
     blocked: null,
     creditMetered: true,
-    requiredCredits: gate.requiredCredits,
+    requiredCredits,
     balanceCredits: gate.balanceCredits,
     shortfallCredits: 0,
   };
@@ -284,10 +303,17 @@ export const PREMIUM_RAIL_FROZEN_DETAIL =
  * The cost sentence — or `null` on a plan with no credits, which is what makes
  * Q8 structural. A caller renders whatever comes back and never has to
  * remember the rule.
+ *
+ * ⚠️ `offer.requiredCredits` IS ALREADY THE PLATFORM-SCALED TOTAL (see
+ * `evaluatePremiumRailOffer`'s `platformCount` argument) — this function does
+ * not multiply again. That is what makes the cost shown here TRACK the
+ * composer's selected-account count as platforms are toggled: deselect a
+ * platform, re-evaluate the offer with the new count, and this sentence's
+ * number falls with it.
  */
 export function premiumRailCostNote(offer: PremiumRailOffer): string | null {
   if (!offer.offered || !offer.creditMetered) return null;
-  return `${premiumRailCredits(offer.requiredCredits)} per post, taken when it's scheduled.`;
+  return `${premiumRailCredits(offer.requiredCredits)} total, taken when it's scheduled.`;
 }
 
 /**

@@ -112,8 +112,11 @@ export class StaleCreditVersionError extends CreditError {
 export class CreditInvariantViolationError extends CreditError {
   constructor(
     readonly creditAccountId: string,
-    readonly cached: { balanceCredits: number; lifetimeGrantedCredits: bigint; lifetimeSpentCredits: bigint },
-    readonly derived: { balanceCredits: number; lifetimeGrantedCredits: bigint; lifetimeSpentCredits: bigint },
+    // ⚠️ `number`, NOT `bigint`, SINCE 2026-08-12 — both rollups can hold a
+    // fractional value now (a per-platform PREMIUM_POST debit, or the
+    // fractional trial grant), so a `bigint` can no longer represent them.
+    readonly cached: { balanceCredits: number; lifetimeGrantedCredits: number; lifetimeSpentCredits: number },
+    readonly derived: { balanceCredits: number; lifetimeGrantedCredits: number; lifetimeSpentCredits: number },
   ) {
     super(
       `CreditAccount ${creditAccountId} FAILED RECONCILIATION — cached values do not match a ` +

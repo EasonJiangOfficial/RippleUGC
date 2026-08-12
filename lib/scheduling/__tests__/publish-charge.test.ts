@@ -117,8 +117,12 @@ function intent(over: Partial<ScheduleIntent> = {}): ScheduleIntent {
   };
 }
 
-const balance = async () =>
-  (await fp.client.creditAccount.findUnique({ where: { userId: USER } }))?.balanceCredits ?? null;
+const balance = async () => {
+  const acct = await fp.client.creditAccount.findUnique({ where: { userId: USER } });
+  // `.toNumber()`: `balanceCredits` is a `Prisma.Decimal` (the column moved
+  // off `Int` on 2026-08-12 for per-platform PREMIUM_POST pricing).
+  return acct ? acct.balanceCredits.toNumber() : null;
+};
 
 const debitEntries = () => [...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT");
 
@@ -275,26 +279,29 @@ describe("REFUSAL — nothing is minted, queued or handed off", () => {
   });
 
   it("carries the numbers the buy-top-ups upsell needs (spec Q6)", async () => {
-    // Funded to ONE credit short of a premium post, so the shortfall is a real
-    // partial rather than the whole price. DERIVED: `credits: 1` against a
-    // hard-coded shortfall of 1 was correct only while a post cost 1 credit.
+    // Funded to ONE credit short of a FOUR-platform premium post (2 credits at
+    // 0.5/platform), so the shortfall is a real partial rather than the whole
+    // price. A single-platform post (0.5 credits) leaves no room to be a whole
+    // credit short while staying a valid positive grant, which is why this
+    // uses the 4-platform total.
+    const requiredForFourPlatforms = PREMIUM * 4;
     await grantCycleCredits({
       userId: USER,
       plan: "PRO",
       cycleKey: "2026-08-01",
-      credits: PREMIUM - 1,
+      credits: requiredForFourPlatforms - 1,
     });
 
     const err = await enqueueScheduledPublish({
       postId: POST,
       scheduledAt: AT,
-      intent: intent(),
+      intent: intent({ targetCount: 4 }),
     }).catch((e) => e);
 
     expect(err).toBeInstanceOf(ScheduleCreditsRefusedError);
     expect(err.reason).toBe("INSUFFICIENT_CREDITS");
-    expect(err.requiredCredits).toBe(PREMIUM);
-    expect(err.balanceCredits).toBe(PREMIUM - 1);
+    expect(err.requiredCredits).toBe(requiredForFourPlatforms);
+    expect(err.balanceCredits).toBe(requiredForFourPlatforms - 1);
     expect(err.shortfallCredits).toBe(1);
   });
 

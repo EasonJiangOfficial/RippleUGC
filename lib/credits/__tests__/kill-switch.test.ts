@@ -110,7 +110,7 @@ describe("the switch is actually WIRED into the debit path", () => {
     expect(res.reason).toBe("CREDITS_HALTED");
 
     const acct = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
-    expect(acct!.balanceCredits).toBe(100);
+    expect(acct!.balanceCredits.toNumber()).toBe(100);
     expect([...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT")).toHaveLength(0);
   });
 

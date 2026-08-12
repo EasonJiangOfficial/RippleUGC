@@ -454,7 +454,7 @@ async function runUltraDispatch(
   //
   // ═══ AND IT IS FREE, WHICH IS WHAT MAKES IT SAFE RATHER THAN MERELY LOUD ═══
   // The finding under the obsolete number was real money: a managed post could
-  // be charged 2 credits for the premium rail at creation and then auto-publish
+  // be charged credits for the premium rail at creation and then auto-publish
   // over the free API rail here. It cannot any more, and not by a rule anyone has
   // to remember — by construction:
   //

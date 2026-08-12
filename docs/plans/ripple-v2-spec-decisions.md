@@ -809,27 +809,29 @@ raised rather than wired up.
 | PRO  | $149  | 60            | unlimited        | 1                | 90      |
 | MAX  | $349  | 100           | unlimited        | 3                | 190     |
 
-Credit costs (rate table **v2**, `lib/credits/rates.ts`):
+Credit costs (rate table **v3**, `lib/credits/rates.ts`, 2026-08-12 — was v2, see below):
 
 | action | credits | why |
 |--------|---------|-----|
-| premium post (phone-farm warmup + post, COUPLED as ONE action) | 2 | partner charges **$0.20 per PLATFORM** — ~$0.53 a post at 2.65 mean fan-out, $0.80 at the 4-platform cap (corrected 2026-08-11 from a mistaken flat $1.20/post; 74% margin typical, 60% worst) |
-| edit | 4 | editor is paid $3.50 (`EDITOR_PAY_RATE_CENTS_V3`) |
-| extra boosted campaign, per month | 50 | campaign costs $25/month |
+| premium post (phone-farm warmup + post, COUPLED as ONE action) | **0.5 PER PLATFORM TARGET** | partner charges **$0.20 per PLATFORM**; 0.5 credits ($0.50) per platform is a CONSTANT 60% margin at every fan-out (1 platform = $0.50 revenue/$0.20 cost; 4 platforms = $2.00/$0.80). Was 2 credits FLAT through v2 — see the per-platform pricing section below for the change and why a literal fraction (not a redenomination) was used. |
+| edit | 4 | editor is paid $3.50 (`EDITOR_PAY_RATE_CENTS_V3`) — unchanged across v2 → v3 |
+| extra boosted campaign, per month | 50 | campaign costs $25/month — unchanged across v2 → v3 |
 | API post | **not priced at all** | costs $0; LITE has 0 credits and posts 40/day |
 
-1 credit = $1.00 (`lib/credits/cash-value.ts`, unchanged).
+1 credit = $1.00 (`lib/credits/cash-value.ts`, unchanged since 2026-08-08, including through the
+2026-08-12 per-platform pricing change — see below).
 
 ### TWO FULFILMENT RAILS
 
 - **API rail** — Post-for-Me. Every plan. **Not credit-metered at all.** Bounded only by
   `PLAN_LIMITS[plan].postsPerDay`. This is the DEFAULT for every post.
-- **Premium rail** — the partner's phone farm: warm the account up, then post. 2 credits,
-  PRO/MAX only, **opt-in per post** (`ScheduledPost.premiumRail`).
+- **Premium rail** — the partner's phone farm: warm the account up, then post. 0.5 credits PER
+  PLATFORM TARGET (was 2 flat through v2), PRO/MAX only, **opt-in per post**
+  (`ScheduledPost.premiumRail`).
 
 The rail is resolved in ONE place — `resolvePublishRouting` (`lib/plan/publish-routing.ts`) —
 which both the DESTINATION (`lib/scheduling/destination.ts`) and the CHARGE
-(`lib/scheduling/hooks.ts`) call, so "went to the partner" and "cost 2 credits" cannot drift.
+(`lib/scheduling/hooks.ts`) call, so "went to the partner" and "cost credits" cannot drift.
 
 ### NORMAL vs BOOSTED campaigns
 
@@ -849,20 +851,46 @@ MAX  $349 - $75  (3 boosted) - 190 x $0.875 = $108  -> 31% floor, ~45% realistic
 LITE $49  - $0                              = $49   -> 100%
 ```
 
-What the allotments buy: PRO 90 credits = 15 fully-premium videos (2 + 4 = 6 each) or 22 edits
-or 45 premium posts. MAX 190 credits = 31 fully-premium videos or 47 edits or 95 premium posts.
+What the allotments buy (single-platform premium posts; a post to more platforms costs
+proportionally more): PRO 90 credits = 20 fully-premium single-platform videos (0.5 + 4 = 4.5
+each) or 22 edits or 180 single-platform premium posts. MAX 190 credits = 42 fully-premium
+single-platform videos or 47 edits or 380 single-platform premium posts.
 
-### 📌 A KNOWN, UNTAKEN LEVER — recorded so it is a decision, not an oversight
+### 📌 A KNOWN LEVER, TAKEN — 2026-08-12: per-platform PREMIUM_POST pricing (rate table v3)
 
-Repricing a **premium post from 2 credits to 3** would take that action from 40% to 60% margin
-and lift PRO's worst-case floor from 30% to **~36%**, without touching editing or the
-allotments. The owner considered it on 2026-08-08 and **kept it at 2**. Also recorded in the
-docblock on `MONTHLY_CREDIT_ALLOTMENT` (`lib/credits/plans.ts`).
+Owner, verbatim: *"Can you make it so that on the user side it's 0.5 credits for each platform
+so when they de-select platforms to post on, it charges them less?"* The 40%-margin, flat-2-credit
+lever described just above (which the owner had reviewed and kept on 2026-08-08) was superseded
+by this: `PREMIUM_POST` moved from **2 credits flat** to **0.5 credits PER PLATFORM TARGET**
+(`lib/credits/rates.ts` rate table v3). 1 platform = 0.5 credits = $0.50; the 4-platform ceiling
+= 2 credits = $2.00, IDENTICAL to what every fan-out cost under the flat price — nobody who
+already posts to all four platforms pays a cent more. `EDIT` (4) and `BOOSTED_CAMPAIGN` (50) did
+**not** move.
+
+⚠️ AN EARLIER DRAFT OF THIS CHANGE REDENOMINATED THE CREDIT ITSELF ($1.00 → $0.50, doubling every
+other price) SPECIFICALLY TO AVOID A LITERAL FRACTION — reasoning that credits are `Int` columns
+end to end and 0.5 would mint a float in a money ledger. The owner overruled it: *"I want a
+credit to still be worth $1. Why can't you just change the amount of credits required for each
+platform posting?"* The redenomination's premise was also wrong on the merits: the real hazard is
+FLOAT ARITHMETIC (`0.1 + 0.2 !== 0.3`), not fractional QUANTITIES — Postgres `numeric` (Prisma
+`Decimal`) represents 0.5 exactly. So `CreditLedgerEntry.{amountCredits,balanceAfterCredits}` and
+`CreditAccount.{balanceCredits,lifetimeGrantedCredits,lifetimeSpentCredits}` moved from `Int`/
+`BigInt` to `Decimal` (migration `20260814130000_credit_amounts_decimal`, applied against 0 rows
+in every environment — V2 credits have never shipped) instead of the credit's cash value moving
+at all. `CREDIT_CENTS` stays 100; a credit is still worth exactly $1.00.
+
+Consequence worth recording: `PREMIUM_POST`'s per-credit margin is now a CONSTANT 60% at every
+fan-out (was 40%–60%, worst at full fan-out, under the flat price) — which makes it the BEST
+per-credit return in the table, ahead of a boosted campaign's 50%. Through 2026-08-08 the boost
+held that title; it no longer does, and nothing about the boost's own pricing needed to change for
+that to become true.
+
+Margin per credit today: premium post 60% > boosted campaign 50% > edit 12.5%.
 
 Related: an extra boosted campaign is priced at **50** credits and not 25. At 25 it would be
 break-even ($25 of credit for $25 of cost) and would instantly become the worst thing a credit
 can buy — every credit spent on a boost returning $0 of margin while the same credit spent on an
-edit returns $0.125. At 50 it returns $0.50/credit, the best rate in the table.
+edit returns $0.125. At 50 it returns $0.50/credit.
 
 ### ⚠️ THE PROVIDER IS NOT IN THE DOMAIN MODEL
 

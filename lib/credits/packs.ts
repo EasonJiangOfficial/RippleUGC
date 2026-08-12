@@ -24,9 +24,19 @@
  * do not need, which is the most expensive kind of wrong number.
  *
  * ⚠️ WARMUP IS STILL NOT A SEPARATE LINE — for a stronger reason than before.
- * `PREMIUM_POST` is ONE coupled action ("posting + autowarmup … cost 2 in
- * total"), so asking a third time "and how many warmed up?" would imply a charge
- * that does not exist and quote people high.
+ * `PREMIUM_POST` is ONE coupled action ("posting + autowarmup … cost 0.5
+ * credits PER PLATFORM", rate table v3, 2026-08-12), so asking a third time
+ * "and how many warmed up?" would imply a charge that does not exist and quote
+ * people high.
+ *
+ * ⚠️ THE ESTIMATE ASSUMES ONE PLATFORM PER PREMIUM POST. `priceCredits(
+ * "PREMIUM_POST")` defaults `unitCount` to 1, and this slider has no per-video
+ * platform-count input — it asks "how many videos", not "how many platforms".
+ * Since v3 prices per platform target, a video posted to more than one
+ * platform costs MORE than this page quotes; the quote is therefore a FLOOR,
+ * not an exact figure, for any creator who selects more than one account per
+ * post. `lib/scheduling/hooks.ts` charges the real per-post target count at
+ * schedule time regardless of what this page estimated.
  */
 import { CURRENT_BILLABLE_ACTIONS, priceCredits } from "@/lib/credits/rates";
 
@@ -141,8 +151,9 @@ export function toPublicPack(pack: CreditPack): PublicCreditPack {
  *
  * 25 rather than 10: at 1 credit = $1 (lib/credits/cash-value.ts) a 10-credit
  * pack is a $10 card transaction, where the processing fee is a real fraction
- * of the sale. 25 covers 6 premium posts or 2 edited videos — an unblocking
- * purchase with a little runway left over, which is the point.
+ * of the sale. 25 covers 50 single-platform premium posts or several edited
+ * videos — an unblocking purchase with a little runway left over, which is
+ * the point.
  */
 export const CREDIT_PACKS: readonly CreditPack[] = Object.freeze([
   {
@@ -150,28 +161,28 @@ export const CREDIT_PACKS: readonly CreditPack[] = Object.freeze([
     name: "Refill",
     credits: 25,
     priceEnvVar: "STRIPE_CREDIT_PACK_REFILL_PRICE_ID",
-    blurb: "12 premium posts, or 4 premium posts with an edit each.",
+    blurb: "50 premium posts, or 5 premium posts with an edit each.",
   },
   {
     id: "starter",
     name: "Starter",
     credits: 100,
     priceEnvVar: "STRIPE_CREDIT_TOPUP_PRICE_ID",
-    blurb: "50 premium posts, or 16 premium posts with an edit each.",
+    blurb: "200 premium posts, or 22 premium posts with an edit each.",
   },
   {
     id: "creator",
     name: "Creator",
     credits: 300,
     priceEnvVar: "STRIPE_CREDIT_PACK_CREATOR_PRICE_ID",
-    blurb: "150 premium posts, or 50 premium posts with an edit each.",
+    blurb: "600 premium posts, or 66 premium posts with an edit each.",
   },
   {
     id: "studio",
     name: "Studio",
     credits: 750,
     priceEnvVar: "STRIPE_CREDIT_PACK_STUDIO_PRICE_ID",
-    blurb: "375 premium posts, or 125 premium posts with an edit each.",
+    blurb: "1500 premium posts, or 166 premium posts with an edit each.",
   },
 ]);
 

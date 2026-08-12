@@ -70,7 +70,7 @@ export type ScheduleOrigin =
    * `!post.publishJobId` refusal keeps it unpublishable until the creator
    * schedules it — which is the action that costs the separate PREMIUM_POST
    * credits, and only if that post opts in to the premium rail.
-   * The 4 EDIT credits were already taken at request submission, so this
+   * The 8 EDIT credits were already taken at request submission, so this
    * origin must never itself trigger a debit.
    */
   | "EDIT_REQUEST_DELIVERY"
@@ -157,6 +157,22 @@ export interface ScheduleIntent {
   hasVideo: boolean;
   /** Does the row land with at least one `PostTarget`? */
   hasTargets: boolean;
+  /**
+   * How many `PostTarget` rows (platforms) this row carries or is about to
+   * carry. Optional, and correctness ONLY matters when `premiumRail` can be
+   * `true` for this intent — every other origin never opts into the premium
+   * rail (see `premiumRail` below), so its `PREMIUM_POST` charge is skipped
+   * before this value is ever read.
+   *
+   * ⚠️ ADDED 2026-08-12 FOR PER-PLATFORM PRICING (owner: "0.5 credits for each
+   * platform..."). `lib/scheduling/hooks.ts` v3 charges `PREMIUM_POST`
+   * `unitCount` credits, ONE PER PLATFORM TARGET, not one flat charge per post
+   * — see lib/credits/rates.ts's "FAN-OUT" section. Omitted (⇒ defaults to 1)
+   * on every intent that cannot reach the premium rail; the two callers that
+   * CAN (`POST /api/posts`, `PATCH /api/posts/[id]`) must supply the real
+   * target count or a multi-platform premium post silently under-charges.
+   */
+  targetCount?: number;
   /**
    * Will this row be enqueued for publish as part of the same operation?
    * False for every videoless shell (draft / script drop / planner slot) and

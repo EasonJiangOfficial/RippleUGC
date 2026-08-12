@@ -29,7 +29,7 @@
  *                             `POST /api/posts/batch-post`, deliberately: see
  *                             lib/planner/batch-post-run.ts.
  *   `evaluateBatchPremium`  — the whole-batch quote. THE bug it exists to
- *                             prevent is a creator with 2 credits marking
+ *                             prevent is a creator with 0.5 credits marking
  *                             twenty rows, passing a ONE-post affordability
  *                             check, and being refused nineteen times after the
  *                             first has already taken their money.
@@ -1015,7 +1015,7 @@ export function BatchPostPanel({
                 these posts, so a control here would take a decision that buys
                 nothing. The only thing that differs from one post is the
                 NUMBER, which `evaluateBatchPremium` computes against the batch:
-                a creator holding 2 credits marking twenty is refused HERE, once,
+                a creator holding 0.5 credits marking twenty is refused HERE, once,
                 instead of nineteen times after the first has taken their money. */}
             {premiumOffer.offered && (
               <div

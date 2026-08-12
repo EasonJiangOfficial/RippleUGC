@@ -222,7 +222,8 @@ describe("balance visibility", () => {
     render(<CreditsPage />);
 
     await waitFor(() => expect(screen.getByTestId("credits-page-balance")).toBeTruthy());
-    // 38 / 2 = 19 more premium posts; 38 / (2+4) = 6 posted-and-edited videos.
+    // 38 / 0.5 = 76 more (single-platform) premium posts;
+    // 38 / (0.5+4) = 8 posted-and-edited videos.
     const text = screen.getByTestId("credits-page-balance").textContent ?? "";
     expect(text).toContain(
       String(Math.floor(METERED.balanceCredits / METERED.postCostCredits)),
@@ -237,7 +238,11 @@ describe("balance visibility", () => {
   });
 
   it("says plainly when the balance cannot buy another post", async () => {
-    stubFetch({ balance: { ...METERED, balanceCredits: 1, lowBalance: true } });
+    // ⬅️ UPDATED 2026-08-12: balanceCredits was 1 when PREMIUM_POST was a flat
+    // 2-credit charge, genuinely unaffordable. Rate table v3 prices it at 0.5
+    // credits per platform, so 1 credit now buys two single-platform posts —
+    // the "cannot afford" floor moved to below `METERED.postCostCredits`.
+    stubFetch({ balance: { ...METERED, balanceCredits: 0, lowBalance: true } });
     render(<CreditsPage />);
 
     await waitFor(() =>

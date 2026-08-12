@@ -138,7 +138,7 @@ const patchSchema = z.object({
    *
    * `false`/absent = the API rail (Post-for-Me): free on every plan, bounded
    * only by `PLAN_LIMITS[plan].postsPerDay`. `true` = the PREMIUM rail: the
-   * partner warms the accounts up and posts by hand, for 2 credits.
+   * partner warms the accounts up and posts by hand, for 0.5 credits per platform.
    *
    * ⚠️ IT HAS TO BE HERE, NOT ONLY ON `POST /api/posts`. This route is the
    * PRIMARY compose path — `PLANNER_OPTIMISTIC_DRAFTS` defaults ON, so the
@@ -1395,7 +1395,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
    * ═══ THE RACE THIS CLOSES, AND WHY IT LIVES IN *THIS* HANDLER ═════════════
    * `patchHandler` is where a BATCH-PLANNED row's DEFERRED charge falls due.
    * `POST /api/posts/batch-plan` mints targetless, unenqueued, FREE rows; the
-   * 2-credit `PREMIUM_POST` debit happens later, here, when the creator
+   * per-platform `PREMIUM_POST` debit happens later, here, when the creator
    * actually schedules one — and it rides the same promotion seam every other
    * path does. So this handler contains all three reads of the same mutable
    * state, ~1,400 lines apart in ONE request:
@@ -1471,7 +1471,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // ONCE, BEFORE THE ROW IS PUBLISHABLE. After that it is frozen.
   //
   // ─── WHY THE FREEZE IS THE WHOLE OF THE SAFETY ARGUMENT ─────────────────
-  // The 2-credit PREMIUM_POST charge falls at PROMOTION (`promotesToPublishable`
+  // The PREMIUM_POST charge falls at PROMOTION (`promotesToPublishable`
   // below, and `enqueueScheduledPublish` for the other paths) — the moment a row
   // gains a video AND targets AND a publish job. Every LATER re-enqueue path
   // (reschedule, release-from-hold, brand approve, managed dispatch) re-resolves
@@ -1483,7 +1483,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   //   false → true on a charged-nothing row  =  a partner post, at ~$0.53 of the
   //           owner's money, for FREE. The reschedule path would hand it to the
   //           Sheet and nothing would ever bill it.
-  //   true → false on a charged row          =  2 credits taken for an API post.
+  //   true → false on a charged row          =  credits taken for an API post.
   //           There is no refund path for a rail the creator chose to leave.
   //
   // So the flag is honoured only while BOTH markers are still null — i.e. while
@@ -1603,7 +1603,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     // onto a PUBLISHED / PUBLISHING / CANCELLED row.
     resubmitForReview !== undefined ||
     // And again for the rail: it decides which pipeline publishes the post and
-    // whether it costs 2 credits, so it must not slip past the editable-
+    // whether it costs credits, so it must not slip past the editable-
     // statuses guard onto a PUBLISHED / PUBLISHING / CANCELLED row. `railLocked`
     // already neutralises it on any row that has been enqueued or handed off —
     // this is the second, independent line, in the same belt-and-braces spirit
@@ -1938,13 +1938,30 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // Tutorial posts are excluded for the same reason the quota gate excludes
   // them — demo rows must never become real posts.
   const gainsVideo = videoId != null && post.videoId == null;
+  // ⛳ THE PROMOTION CHARGE'S PER-PLATFORM UNIT COUNT (2026-08-12). Only
+  // evaluated when `gainsVideo` is true — same laziness as before, just with
+  // the count captured instead of discarded, so `promotesToPublishable` and
+  // the debit below read the SAME query result rather than two.
+  const gainsVideoTargetCount = gainsVideo
+    ? await prisma.postTarget.count({ where: { scheduledPostId: id } })
+    : 0;
   const promotesToPublishable =
     !isExistingTutorialPost &&
     post.publishJobId == null &&
     effectiveVideoId != null &&
-    (isDraftFinalize ||
-      (gainsVideo &&
-        (await prisma.postTarget.count({ where: { scheduledPostId: id } })) > 0));
+    (isDraftFinalize || (gainsVideo && gainsVideoTargetCount > 0));
+  // The row's OWN target count at the moment of promotion:
+  //   isDraftFinalize — targets do not exist yet (that is the definition of
+  //     the shape); they are ABOUT to be written from `postToAccountIds`,
+  //     validated `min(1)` by the request schema, so its length is exact.
+  //   gainsVideo — targets already exist; `gainsVideoTargetCount` is that
+  //     count, queried above.
+  // Falls back to 1 so a shape neither branch recognises still prices a
+  // positive integer rather than handing `debitCreditsInTx` a 0/undefined —
+  // `promotesToPublishable` gates whether this is even read.
+  const promotionTargetCount = isDraftFinalize
+    ? (postToAccountIds?.length ?? 1)
+    : gainsVideoTargetCount || 1;
 
   if (promotesToPublishable) {
     try {
@@ -1962,6 +1979,10 @@ async function patchHandler(req: NextRequest, { params }: Params) {
           campaignId: post.campaignId,
           hasVideo: true,
           hasTargets: true,
+          // ⛳ PER-PLATFORM PRICING (2026-08-12) — see `promotionTargetCount`
+          // above. Without this the promotion charge would default to 1
+          // credit regardless of how many platforms the row actually targets.
+          targetCount: promotionTargetCount,
           willPublish: true,
           // ⛳ THE RAIL, AND IT IS WHAT MAKES THIS CHARGE NON-ZERO AT ALL.
           //
@@ -3381,7 +3402,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         // per-post CHOICE, and this path has no `ScheduleIntent` to read it
         // from — it is minting a job for a row that already exists. Omitting it
         // would downgrade an opted-in post to the free API rail AFTER the
-        // creator was charged 2 credits for the partner one.
+        // creator was charged credits for the partner one.
         premiumRail: updated.premiumRail,
         // ⛳ THE SAME DECISION the promotion charge above was posted against,
         // rather than a third independent read of a plan that may have moved

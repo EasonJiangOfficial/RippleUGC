@@ -42,8 +42,10 @@ export interface FakeCreditAccountRow {
   userId: string;
   balanceCredits: number;
   currentCycleKey: string | null;
-  lifetimeGrantedCredits: bigint;
-  lifetimeSpentCredits: bigint;
+  // ⚠️ `number`, NOT `bigint`, SINCE 2026-08-12 — see the DECIMAL COERCION
+  // note below. Both rollups can hold a fractional value now.
+  lifetimeGrantedCredits: number;
+  lifetimeSpentCredits: number;
   status: "ACTIVE" | "FROZEN";
   version: number;
   createdAt: Date;
@@ -106,6 +108,61 @@ export interface FakeCreditKillSwitchRow {
   updatedAt: Date;
 }
 
+/**
+ * ⚠️ DECIMAL COERCION — ADDED 2026-08-12 with the `Int` → `Decimal` migration
+ * on `CreditAccount.{balanceCredits,lifetimeGrantedCredits,
+ * lifetimeSpentCredits}` and `CreditLedgerEntry.{amountCredits,
+ * balanceAfterCredits}`. Real Postgres/Prisma returns a `Prisma.Decimal`
+ * instance for these columns, and `lib/credits/ledger.ts` calls `.plus()` /
+ * `.toNumber()` / `.isNegative()` on them — a fake that stored and returned
+ * plain numbers would make every one of those calls throw
+ * "X is not a function" in a unit test while the real client works fine,
+ * which is the exact non-vacuous-fake failure this file's header warns about.
+ *
+ * The Maps below keep storing PLAIN NUMBERS internally (so every existing
+ * test that reads `fp.accounts.get(id).balanceCredits` as a number, or seeds
+ * a row with a plain number, keeps working unchanged) — only the boundary
+ * that mimics a Prisma round-trip (`findUnique`, `create`, `aggregate`'s
+ * `_sum`, and the CAS write path) coerces to/from `Prisma.Decimal`, exactly
+ * where a real client would.
+ */
+function toDecimal(n: number): Prisma.Decimal {
+  return new Prisma.Decimal(n);
+}
+
+/** Unwrap whatever `applyUpdateData` might receive for a Decimal-column key:
+ *  a `Prisma.Decimal` (from `ledger.ts`'s `.plus()`), a plain number (from a
+ *  test seeding a row directly), or an `{ increment }` op (handled by the
+ *  caller before this runs). */
+function toStoredNumber(value: unknown): number {
+  if (value instanceof Prisma.Decimal) return value.toNumber();
+  return value as number;
+}
+
+/**
+ * The TYPE a real Prisma round-trip returns: every `K` field becomes
+ * `Prisma.Decimal`, matching what the generated client actually types those
+ * columns as now. Distinct from the STORAGE type (`T`, plain numbers) so a
+ * caller of `findUnique`/`create`/etc. sees `.toNumber()` as a real method —
+ * without this, TS infers the storage type's `number` for a field that is a
+ * `Prisma.Decimal` at runtime, and every `.toNumber()` call in a test using
+ * this fake would be a compile error despite being exactly what a real
+ * `PrismaTx` caller must write.
+ */
+type DecimalRow<T, K extends keyof T> = Omit<T, K> & { [P in K]: Prisma.Decimal };
+
+function decimalRow<T extends Record<string, unknown>, K extends keyof T>(
+  row: T,
+  decimalKeys: readonly K[],
+): DecimalRow<T, K> {
+  const out: Record<string, unknown> = { ...row };
+  for (const key of decimalKeys) {
+    const v = row[key];
+    if (typeof v === "number") out[key as string] = toDecimal(v);
+  }
+  return out as DecimalRow<T, K>;
+}
+
 function uniqueConstraintError(): Prisma.PrismaClientKnownRequestError {
   return new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
     code: "P2002",
@@ -166,6 +223,14 @@ function matchesWhere(row: object, where: Record<string, unknown>): boolean {
   return true;
 }
 
+/** Decimal-column keys on each row shape — see the DECIMAL COERCION note above. */
+const ACCOUNT_DECIMAL_KEYS = [
+  "balanceCredits",
+  "lifetimeGrantedCredits",
+  "lifetimeSpentCredits",
+] as const;
+const LEDGER_ENTRY_DECIMAL_KEYS = ["amountCredits", "balanceAfterCredits"] as const;
+
 function applyUpdateData(row: object, data: Record<string, unknown>): void {
   const target = row as Record<string, unknown>;
   for (const [key, value] of Object.entries(data)) {
@@ -176,6 +241,13 @@ function applyUpdateData(row: object, data: Record<string, unknown>): void {
         typeof current === "bigint"
           ? current + (inc as bigint)
           : (current as number) + (inc as number);
+    } else if (
+      (ACCOUNT_DECIMAL_KEYS as readonly string[]).includes(key) ||
+      (LEDGER_ENTRY_DECIMAL_KEYS as readonly string[]).includes(key)
+    ) {
+      // Store the PLAIN NUMBER even when `ledger.ts` wrote a `Prisma.Decimal`
+      // (e.g. `newBalance` from `.plus()`) — see the DECIMAL COERCION note.
+      target[key] = toStoredNumber(value);
     } else {
       target[key] = value;
     }
@@ -227,11 +299,11 @@ export function createFakePrisma() {
     }) {
       if (where.id) {
         const row = accounts.get(where.id);
-        return row ? { ...row } : null;
+        return row ? decimalRow({ ...row }, ACCOUNT_DECIMAL_KEYS) : null;
       }
       if (where.userId) {
         const id = accountsByUser.get(where.userId);
-        return id ? { ...accounts.get(id)! } : null;
+        return id ? decimalRow({ ...accounts.get(id)! }, ACCOUNT_DECIMAL_KEYS) : null;
       }
       throw new Error("fake creditAccount.findUnique: unsupported where");
     },
@@ -244,7 +316,7 @@ export function createFakePrisma() {
       data,
     }: {
       data: Partial<FakeCreditAccountRow> & { userId: string };
-    }): Promise<FakeCreditAccountRow> {
+    }): Promise<DecimalRow<FakeCreditAccountRow, (typeof ACCOUNT_DECIMAL_KEYS)[number]>> {
       if (accountsByUser.has(data.userId)) throw uniqueConstraintError();
       const now = new Date();
       const row: FakeCreditAccountRow = {
@@ -252,8 +324,8 @@ export function createFakePrisma() {
         userId: data.userId,
         balanceCredits: data.balanceCredits ?? 0,
         currentCycleKey: data.currentCycleKey ?? null,
-        lifetimeGrantedCredits: data.lifetimeGrantedCredits ?? BigInt(0),
-        lifetimeSpentCredits: data.lifetimeSpentCredits ?? BigInt(0),
+        lifetimeGrantedCredits: data.lifetimeGrantedCredits ?? 0,
+        lifetimeSpentCredits: data.lifetimeSpentCredits ?? 0,
         status: data.status ?? "ACTIVE",
         version: data.version ?? 0,
         createdAt: now,
@@ -261,7 +333,7 @@ export function createFakePrisma() {
       };
       accounts.set(row.id, row);
       accountsByUser.set(row.userId, row.id);
-      return { ...row };
+      return decimalRow({ ...row }, ACCOUNT_DECIMAL_KEYS);
     },
     async updateMany({
       where,
@@ -286,11 +358,11 @@ export function createFakePrisma() {
     async findUnique({ where }: { where: { id?: string; idempotencyKey?: string } }) {
       if (where.idempotencyKey) {
         const id = ledgerByIdemKey.get(where.idempotencyKey);
-        return id ? { ...ledgerEntries.get(id)! } : null;
+        return id ? decimalRow({ ...ledgerEntries.get(id)! }, LEDGER_ENTRY_DECIMAL_KEYS) : null;
       }
       if (where.id) {
         const row = ledgerEntries.get(where.id);
-        return row ? { ...row } : null;
+        return row ? decimalRow({ ...row }, LEDGER_ENTRY_DECIMAL_KEYS) : null;
       }
       throw new Error("fake creditLedgerEntry.findUnique: unsupported where");
     },
@@ -312,7 +384,8 @@ export function createFakePrisma() {
       select?: unknown;
       orderBy?: { createdAt?: "asc" | "desc" };
     } = {}) {
-      const out: FakeCreditLedgerEntryRow[] = [];
+      const out: DecimalRow<FakeCreditLedgerEntryRow, (typeof LEDGER_ENTRY_DECIMAL_KEYS)[number]>[] =
+        [];
       for (const e of ledgerEntries.values()) {
         if (where?.creditAccountId && e.creditAccountId !== where.creditAccountId) continue;
         if (where?.refType !== undefined && e.refType !== where.refType) continue;
@@ -321,7 +394,7 @@ export function createFakePrisma() {
         if (where?.type && typeof where.type === "object" && !where.type.in.includes(e.type)) {
           continue;
         }
-        out.push({ ...e });
+        out.push(decimalRow({ ...e }, LEDGER_ENTRY_DECIMAL_KEYS));
       }
       const dir = orderBy?.createdAt === "desc" ? -1 : 1;
       out.sort((a, b) => dir * (a.createdAt.getTime() - b.createdAt.getTime()));
@@ -331,17 +404,24 @@ export function createFakePrisma() {
       data,
     }: {
       data: Omit<FakeCreditLedgerEntryRow, "id" | "createdAt">;
-    }): Promise<FakeCreditLedgerEntryRow> {
+    }): Promise<
+      DecimalRow<FakeCreditLedgerEntryRow, (typeof LEDGER_ENTRY_DECIMAL_KEYS)[number]>
+    > {
       requireAccountLock("creditLedgerEntry.create", data.creditAccountId);
       if (ledgerByIdemKey.has(data.idempotencyKey)) throw uniqueConstraintError();
       const row: FakeCreditLedgerEntryRow = {
         id: nextId("cled"),
         createdAt: new Date(),
         ...data,
+        // `ledger.ts` passes `balanceAfterCredits` as a `Prisma.Decimal` (the
+        // result of `.plus()`) and `amountCredits` as a plain number — store
+        // BOTH as plain numbers internally, same as every other write path.
+        amountCredits: toStoredNumber(data.amountCredits),
+        balanceAfterCredits: toStoredNumber(data.balanceAfterCredits),
       };
       ledgerEntries.set(row.id, row);
       ledgerByIdemKey.set(row.idempotencyKey, row.id);
-      return { ...row };
+      return decimalRow({ ...row }, LEDGER_ENTRY_DECIMAL_KEYS);
     },
     async aggregate({
       where,
@@ -368,8 +448,11 @@ export function createFakePrisma() {
         sum += e.amountCredits;
         matched += 1;
       }
+      // `_sum.amountCredits` is a `Prisma.Decimal | null` on the real client
+      // (the column is `Decimal`); `lib/credits/ledger.ts` and
+      // `lib/credits/refund.ts` call `.toNumber()` on it.
       return {
-        _sum: { amountCredits: matched === 0 ? null : sum },
+        _sum: { amountCredits: matched === 0 ? null : toDecimal(sum) },
         _count: matched,
       };
     },

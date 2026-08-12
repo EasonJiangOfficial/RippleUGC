@@ -72,8 +72,8 @@
  * Not by a rule, by SHAPE. Rows land targetless and unenqueued, and `BATCH_PLAN`
  * is absent from `CHARGEABLE_SCHEDULE_ORIGINS` (lib/scheduling/hooks.ts), so
  * `recordScheduledPostsCreated` returns before it reads a plan or a balance.
- * A `premiumRail: true` mark is stored on the row as INTENT; the 2-credit
- * `PREMIUM_POST` debit falls due when the creator actually schedules it, via
+ * A `premiumRail: true` mark is stored on the row as INTENT; the PREMIUM_POST
+ * debit (0.5 credits per platform) falls due when the creator actually schedules it, via
  * `recordScheduledPostPublishable` (the `PROMOTION_SEAM`). The batch UI quotes
  * that as a future total, which is what it is.
  */
@@ -315,7 +315,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // ── The premium quote, RE-PROVEN SERVER-SIDE ───────────────────────────
     // The panel quoted a total from the same predicate; this is the authority.
     // ⚠️ THE COUNT IS THE BATCH'S, NOT ONE. `evaluatePremiumRailOffer` prices a
-    // single post, so re-using it here would let a creator holding 2 credits
+    // single post, so re-using it here would let a creator holding 0.5 credits
     // mark twenty rows premium — see the bug docblock on `evaluateBatchPremium`.
     const premiumCount = items.filter((i) => i.premiumRail === true).length;
     const editCount = items.filter((i) => i.autoEdit === true).length;

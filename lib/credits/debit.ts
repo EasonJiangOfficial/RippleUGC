@@ -180,6 +180,12 @@ export async function debitCreditsInTx(
   const requiredCredits = priceCredits(input.action, input.unitCount ?? 1);
 
   const account = await tx.creditAccount.findUnique({ where: { userId: input.userId } });
+  // `.toNumber()` ONCE, immediately: `account.balanceCredits` is a
+  // `Prisma.Decimal` (the column is `Decimal` since 2026-08-12's per-platform
+  // pricing), and every result field / comparison below expects a plain
+  // `number`. Deriving it here keeps the rest of this function reading like
+  // the pre-Decimal code.
+  const balanceCredits = account?.balanceCredits.toNumber() ?? 0;
 
   // (1) Replay of an already-charged key: ack it before any gate below.
   if (account) {
@@ -191,8 +197,8 @@ export async function debitCreditsInTx(
         ok: true,
         metered: true,
         duplicate: true,
-        chargedCredits: Math.abs(existing.amountCredits),
-        balanceCredits: account.balanceCredits,
+        chargedCredits: Math.abs(existing.amountCredits.toNumber()),
+        balanceCredits,
         entryId: existing.id,
         rateVersion: existing.rateVersion,
       };
@@ -207,7 +213,7 @@ export async function debitCreditsInTx(
       metered: true,
       reason: "CREDITS_HALTED",
       requiredCredits,
-      balanceCredits: account?.balanceCredits ?? 0,
+      balanceCredits,
       shortfallCredits: 0,
       message: halted.reason,
     };
@@ -233,7 +239,7 @@ export async function debitCreditsInTx(
       metered: true,
       reason: "ACCOUNT_FROZEN",
       requiredCredits,
-      balanceCredits: account.balanceCredits,
+      balanceCredits,
       shortfallCredits: 0,
       message: `credit account is FROZEN; no billable work may be scheduled`,
     };
@@ -241,17 +247,17 @@ export async function debitCreditsInTx(
 
   // (4) Balance. A debit at EXACTLY the balance is allowed; one credit beyond is
   // not. There is no overdraft and no auto-purchase.
-  if (account.balanceCredits < requiredCredits) {
+  if (balanceCredits < requiredCredits) {
     return {
       ok: false,
       metered: true,
       reason: "INSUFFICIENT_CREDITS",
       requiredCredits,
-      balanceCredits: account.balanceCredits,
-      shortfallCredits: requiredCredits - account.balanceCredits,
+      balanceCredits,
+      shortfallCredits: requiredCredits - balanceCredits,
       message:
-        `insufficient credits: ${requiredCredits} required, ${account.balanceCredits} available ` +
-        `(buy ${requiredCredits - account.balanceCredits} more to continue)`,
+        `insufficient credits: ${requiredCredits} required, ${balanceCredits} available ` +
+        `(buy ${requiredCredits - balanceCredits} more to continue)`,
     };
   }
 
@@ -273,7 +279,7 @@ export async function debitCreditsInTx(
     metered: true,
     duplicate: posted.duplicate,
     chargedCredits: requiredCredits,
-    balanceCredits: posted.account.balanceCredits,
+    balanceCredits: posted.account.balanceCredits.toNumber(),
     entryId: posted.entry.id,
     rateVersion: posted.entry.rateVersion,
   };

@@ -79,7 +79,7 @@ describe("refundCredits — the happy path", () => {
     await fundAndCharge(10);
     await refundCredits({ userId: "u1", ...EDIT_REF, idempotencyKey: "r1" });
     const acct = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
-    expect(acct!.lifetimeSpentCredits).toBe(BigInt(0));
+    expect(acct!.lifetimeSpentCredits.toNumber()).toBe(0);
   });
 
   it("supports an explicit PARTIAL refund", async () => {
@@ -123,7 +123,7 @@ describe("refundCredits — IDEMPOTENT (cannot double-refund)", () => {
     expect(res.reason).toBe("NOTHING_TO_REFUND");
     // Balance did NOT climb past the original grant — no credits were minted.
     const acct = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
-    expect(acct!.balanceCredits).toBe(10);
+    expect(acct!.balanceCredits.toNumber()).toBe(10);
     expect([...fp.ledgerEntries.values()].filter((e) => e.type === "REFUND")).toHaveLength(1);
   });
 
@@ -143,7 +143,7 @@ describe("refundCredits — IDEMPOTENT (cannot double-refund)", () => {
     });
     expect(ok.ok).toBe(true);
     const acct = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
-    expect(acct!.balanceCredits).toBe(10);
+    expect(acct!.balanceCredits.toNumber()).toBe(10);
   });
 });
 
@@ -154,7 +154,7 @@ describe("refundCredits — BOUNDED by the original charge", () => {
       refundCredits({ userId: "u1", ...EDIT_REF, credits: 5, idempotencyKey: "toomuch" }),
     ).rejects.toThrow(RefundExceedsChargeError);
     const acct = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
-    expect(acct!.balanceCredits).toBe(6); // unchanged
+    expect(acct!.balanceCredits.toNumber()).toBe(6); // unchanged
   });
 
   it("refuses a refund for a reference that was NEVER charged (no free credits)", async () => {
@@ -169,7 +169,7 @@ describe("refundCredits — BOUNDED by the original charge", () => {
     if (res.ok) throw new Error("unreachable");
     expect(res.reason).toBe("NOTHING_TO_REFUND");
     const acct = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
-    expect(acct!.balanceCredits).toBe(6);
+    expect(acct!.balanceCredits.toNumber()).toBe(6);
   });
 
   it("the bound is PER REFERENCE — refunding job_1 does not consume job_2's headroom", async () => {
@@ -208,7 +208,7 @@ describe("refundCredits — BOUNDED by the original charge", () => {
     if (!second.ok) throw new Error("unreachable");
     expect(second.refundedCredits).toBe(4);
     const acct = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
-    expect(acct!.balanceCredits).toBe(20);
+    expect(acct!.balanceCredits.toNumber()).toBe(20);
   });
 
   it("refType is part of the reference identity — the same refId under another refType is a different charge", async () => {
@@ -224,7 +224,12 @@ describe("refundCredits — BOUNDED by the original charge", () => {
     expect(res.reason).toBe("NOTHING_TO_REFUND");
   });
 
-  it("rejects a non-positive or fractional explicit refund amount", async () => {
+  it("rejects a non-positive or non-half-credit explicit refund amount", async () => {
+    // ⬅️ UPDATED 2026-08-12: 1.5 used to be rejected as "fractional"; rate
+    // table v3 prices PREMIUM_POST per platform at 0.5 credits each, so a
+    // PARTIAL refund of a multi-platform debit is legitimately a half-credit
+    // amount now (see the passing case below). What is still rejected is a
+    // NON-half-credit fraction — 0.3 is not a multiple of 0.5.
     await fundAndCharge(10);
     await expect(
       refundCredits({ userId: "u1", ...EDIT_REF, credits: 0, idempotencyKey: "z" }),
@@ -233,8 +238,21 @@ describe("refundCredits — BOUNDED by the original charge", () => {
       refundCredits({ userId: "u1", ...EDIT_REF, credits: -1, idempotencyKey: "n" }),
     ).rejects.toThrow();
     await expect(
-      refundCredits({ userId: "u1", ...EDIT_REF, credits: 1.5, idempotencyKey: "f" }),
+      refundCredits({ userId: "u1", ...EDIT_REF, credits: 0.3, idempotencyKey: "f" }),
     ).rejects.toThrow();
+  });
+
+  it("accepts a half-credit partial refund amount (a multi-platform PREMIUM_POST debit's partial give-back)", async () => {
+    await fundAndCharge(10);
+    const res = await refundCredits({
+      userId: "u1",
+      ...EDIT_REF,
+      credits: 1.5,
+      idempotencyKey: "half-credit-partial",
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) throw new Error("unreachable");
+    expect(res.refundedCredits).toBe(1.5);
   });
 
   it("a user with NO credit account is a typed no-op, NOT a throw — this is what keeps the worker safe for LITE users", async () => {

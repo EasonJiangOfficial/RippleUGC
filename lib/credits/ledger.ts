@@ -50,7 +50,7 @@
  * lib/credits. A correction is always a NEW compensating entry (ADJUSTMENT).
  * The schema has no `updatedAt` on the entry for this reason.
  */
-import type { CreditEntryType } from "@prisma/client";
+import { Prisma, type CreditEntryType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   CreditAccountFrozenError,
@@ -62,7 +62,7 @@ import {
   InvalidCreditEntryError,
   StaleCreditVersionError,
 } from "./errors";
-import { CREDIT_RATE_VERSION } from "./rates";
+import { CREDIT_RATE_VERSION, isHalfCreditMultiple } from "./rates";
 import {
   acquireCreditAccountLock,
   CREDIT_TX_OPTIONS,
@@ -116,9 +116,14 @@ export interface PostCreditEntryResult {
 }
 
 function validateEntryShape(input: PostCreditEntryInput): void {
-  if (!Number.isInteger(input.amountCredits) || input.amountCredits === 0) {
+  // ⚠️ HALF-CREDIT MULTIPLE, NOT INTEGER-ONLY, SINCE RATE TABLE V3
+  // (2026-08-12). `PREMIUM_POST` prices per platform at 0.5 credits/platform,
+  // so a DEBIT for an odd platform count is genuinely fractional (e.g. one
+  // platform = -0.5). `isHalfCreditMultiple` is the same guard `priceCredits`
+  // uses to validate a RATE — here it validates a signed AMOUNT.
+  if (!isHalfCreditMultiple(input.amountCredits) || input.amountCredits === 0) {
     throw new InvalidCreditEntryError(
-      `amountCredits must be a non-zero integer (credits are whole units), got ${input.amountCredits}`,
+      `amountCredits must be a non-zero multiple of 0.5 (credits are half-credit units), got ${input.amountCredits}`,
     );
   }
   // Reject BEFORE any read/write — see MAX_CREDIT_AMOUNT in tx.ts.
@@ -157,7 +162,13 @@ function assertIdempotencyPayloadMatches(
 ): void {
   const checks: [string, unknown, unknown][] = [
     ["type", existing.type, input.type],
-    ["amountCredits", existing.amountCredits, input.amountCredits],
+    // ⚠️ `.toNumber()` IS LOAD-BEARING. `existing.amountCredits` is a
+    // `Prisma.Decimal` instance (the column is `Decimal` since 2026-08-12);
+    // `input.amountCredits` is a plain `number`. Comparing them with `!==`
+    // below would ALWAYS be true — a Decimal is never `===` a number, even
+    // when numerically identical — which would turn every legitimate replay
+    // into a false `IdempotencyPayloadMismatchError`.
+    ["amountCredits", existing.amountCredits.toNumber(), input.amountCredits],
     ["refType", existing.refType ?? null, input.refType ?? null],
     ["refId", existing.refId ?? null, input.refId ?? null],
     ["action", existing.action ?? null, input.action ?? null],
@@ -214,11 +225,21 @@ export async function postCreditEntryInTx(
     throw new CreditAccountFrozenError(account.id);
   }
 
-  const newBalance = account.balanceCredits + input.amountCredits;
+  // ⚠️ `Prisma.Decimal` ARITHMETIC, NEVER RAW `+`/`-` ON A BALANCE. `account.
+  // balanceCredits` etc. come back from Postgres as `Prisma.Decimal` instances
+  // (the columns are `Decimal` since 2026-08-12's per-platform pricing —
+  // `Int` could not hold a 0.5-credit platform debit). `.plus()` is exact;
+  // JS `+` on a Decimal would coerce it through `.toString()`/`.valueOf()`
+  // in a way that is easy to get subtly wrong, so every balance-mutating
+  // operation in this function goes through the Decimal API explicitly.
+  const newBalance = account.balanceCredits.plus(input.amountCredits);
   // NO OVERDRAFT, EVER. Also backstopped by the DB CHECK constraint
   // CreditAccount_balance_nonneg.
-  if (newBalance < 0) {
-    throw new InsufficientCreditsError(account.balanceCredits, Math.abs(input.amountCredits));
+  if (newBalance.isNegative()) {
+    throw new InsufficientCreditsError(
+      account.balanceCredits.toNumber(),
+      Math.abs(input.amountCredits),
+    );
   }
 
   const grantedDelta = GRANTED_ROLLUP_TYPES.includes(input.type) ? input.amountCredits : 0;
@@ -234,11 +255,17 @@ export async function postCreditEntryInTx(
     data: {
       balanceCredits: newBalance,
       version: { increment: 1 },
+      // `lifetimeGrantedCredits` / `lifetimeSpentCredits` are ALSO `Decimal`
+      // (not `BigInt`) since 2026-08-12: the trial grant sums a per-platform
+      // PREMIUM_POST subsidy (0.5/platform) with a whole EDIT subsidy into a
+      // genuinely fractional GRANT (22.5), so a `BigInt` accumulator would
+      // throw converting it. `.plus()` on the Decimal read handles both whole
+      // and fractional deltas identically.
       ...(grantedDelta !== 0
-        ? { lifetimeGrantedCredits: account.lifetimeGrantedCredits + BigInt(grantedDelta) }
+        ? { lifetimeGrantedCredits: account.lifetimeGrantedCredits.plus(grantedDelta) }
         : {}),
       ...(spentDelta !== 0
-        ? { lifetimeSpentCredits: account.lifetimeSpentCredits + BigInt(spentDelta) }
+        ? { lifetimeSpentCredits: account.lifetimeSpentCredits.plus(spentDelta) }
         : {}),
       ...(input.setCurrentCycleKey !== undefined
         ? { currentCycleKey: input.setCurrentCycleKey }
@@ -295,8 +322,16 @@ export async function postCreditEntry(
 export interface DerivedCreditBalance {
   /** Σ amountCredits over EVERY entry, signed. */
   balanceCredits: number;
-  lifetimeGrantedCredits: bigint;
-  lifetimeSpentCredits: bigint;
+  /**
+   * ⚠️ `number`, NOT `bigint`, SINCE 2026-08-12. The trial grant (a GRANT
+   * entry) is genuinely fractional — 22.5 credits, a per-platform PREMIUM_POST
+   * subsidy summed with a whole EDIT subsidy — so a `bigint` rollup can no
+   * longer represent every value that legitimately reaches it.
+   */
+  lifetimeGrantedCredits: number;
+  /** Same reason: a fractional DEBIT (an odd-platform-count premium post)
+   *  reaches this rollup directly. */
+  lifetimeSpentCredits: number;
   entryCount: number;
 }
 
@@ -320,10 +355,13 @@ async function computeDerivedBalance(
   ]);
 
   // Prisma returns `null` (not 0) when nothing matched — an account with no
-  // entries must derive to 0, not NaN.
-  const balance = allAgg._sum.amountCredits ?? 0;
-  const granted = grantedAgg._sum.amountCredits ?? 0;
-  const spentSigned = spentAgg._sum.amountCredits ?? 0;
+  // entries must derive to 0, not NaN. `_sum.amountCredits` is a
+  // `Prisma.Decimal | null` (the column is `Decimal`), so `.toNumber()` runs
+  // BEFORE the `??` fallback rather than after — a Decimal is truthy even
+  // when its value is 0, but `?? 0` still needs a plain number on the left.
+  const balance = allAgg._sum.amountCredits?.toNumber() ?? 0;
+  const granted = grantedAgg._sum.amountCredits?.toNumber() ?? 0;
+  const spentSigned = spentAgg._sum.amountCredits?.toNumber() ?? 0;
 
   const count = await client.creditLedgerEntry.aggregate({
     where: { creditAccountId },
@@ -332,10 +370,10 @@ async function computeDerivedBalance(
 
   return {
     balanceCredits: balance,
-    lifetimeGrantedCredits: BigInt(granted),
+    lifetimeGrantedCredits: granted,
     // DEBIT amounts are negative and REFUND positive, so the signed sum is
     // already net; negate for a positive "credits net spent" figure.
-    lifetimeSpentCredits: BigInt(-spentSigned),
+    lifetimeSpentCredits: -spentSigned,
     entryCount: typeof count._count === "number" ? count._count : 0,
   };
 }
@@ -380,21 +418,29 @@ async function assertCreditInvariantInTx(
 
   const derived = await computeDerivedBalance(client, creditAccountId);
 
+  // `.toNumber()` on every cached field: they are `Prisma.Decimal` reads,
+  // `derived.*` are plain numbers (see `computeDerivedBalance`), and a
+  // Decimal is never `===`/`!==`-comparable to a number by value — comparing
+  // them directly would report drift on every perfectly healthy account.
+  const cachedBalance = account.balanceCredits.toNumber();
+  const cachedGranted = account.lifetimeGrantedCredits.toNumber();
+  const cachedSpent = account.lifetimeSpentCredits.toNumber();
+
   // THREE independent comparisons, not one. The balance alone can agree while a
   // rollup has drifted (e.g. a path that posted an entry but skipped the rollup
   // delta), and that is exactly the sort of partial bypass reconciliation exists
   // to notice.
   if (
-    derived.balanceCredits !== account.balanceCredits ||
-    derived.lifetimeGrantedCredits !== account.lifetimeGrantedCredits ||
-    derived.lifetimeSpentCredits !== account.lifetimeSpentCredits
+    derived.balanceCredits !== cachedBalance ||
+    derived.lifetimeGrantedCredits !== cachedGranted ||
+    derived.lifetimeSpentCredits !== cachedSpent
   ) {
     throw new CreditInvariantViolationError(
       creditAccountId,
       {
-        balanceCredits: account.balanceCredits,
-        lifetimeGrantedCredits: account.lifetimeGrantedCredits,
-        lifetimeSpentCredits: account.lifetimeSpentCredits,
+        balanceCredits: cachedBalance,
+        lifetimeGrantedCredits: cachedGranted,
+        lifetimeSpentCredits: cachedSpent,
       },
       derived,
     );

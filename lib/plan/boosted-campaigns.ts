@@ -125,9 +125,17 @@ export const BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH = 2500;
  * boost would be exactly BREAK-EVEN ($25 of credit for $25 of cost), which makes
  * it instantly the worst thing a credit can buy: credits are fungible, so every
  * credit spent on a boost would return $0 of margin while the same credit spent
- * on an edit returns $0.125 and on a premium post $0.40. Pricing the thing the
- * owner most wants sold at zero margin is the trap. At 50 it returns $0.50 per
- * credit — the best rate in the table.
+ * on an edit returns $0.125. Pricing the thing the owner most wants sold at zero
+ * margin is the trap. At 50 it returns $0.50 per credit (50% margin).
+ *
+ * ⚠️ NO LONGER THE BEST RATE IN THE TABLE, AND THAT IS FINE. Through v2 this
+ * paragraph said 50 credits was the best per-credit return anywhere — true
+ * when `PREMIUM_POST` was a flat 2 credits (40% margin). Since 2026-08-12's
+ * per-platform pricing (`PREMIUM_POST` at 0.5 credits/platform,
+ * lib/credits/rates.ts v3) that action returns a CONSTANT 60% per credit,
+ * ahead of a boost's 50%. The 50-not-25 argument above is unaffected — it
+ * only ever compared against break-even, never against the other actions'
+ * rank — so nothing here needed to move when PREMIUM_POST's did.
  *
  * ⚠️⚠️ THIS IS NOW CHARGED, AND IT IS THE ONLY RECURRING CHARGE IN THE REPO.
  * Until 2026-08-09 this paragraph read "NOTHING CHARGES IT YET, AND NOTHING

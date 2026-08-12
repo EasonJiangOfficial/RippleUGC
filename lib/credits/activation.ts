@@ -178,7 +178,7 @@ export async function grantCreditsOnPlanActivation(
       creditedNow: posted.duplicate ? 0 : delta,
       kind: (posted.duplicate ? "NONE" : "UPGRADE_TOPUP") as "NONE" | "UPGRADE_TOPUP",
       cycleKey,
-      balanceCredits: posted.account.balanceCredits,
+      balanceCredits: posted.account.balanceCredits.toNumber(),
       creditAccountId: grant.creditAccountId,
     };
   }, CREDIT_TX_OPTIONS);

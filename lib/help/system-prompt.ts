@@ -72,7 +72,7 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Max ($349/mo)** — 100 posts/day, unlimited campaigns, 190 credits/month, and 3 boosted campaigns included.
 
-**What credits buy** — a warmed-up premium post costs 2 credits, an edit costs 4, and an extra boosted campaign costs 50 a month. Ordinary API posting costs NO credits on any plan.
+**What credits buy** — a warmed-up premium post costs 0.5 credits PER PLATFORM you post it to (1 platform = 0.5 credits, up to 4 platforms = 2 credits), so deselecting platforms lowers the price. An edit costs 4, and an extra boosted campaign costs 50 a month. Ordinary API posting costs NO credits on any plan.
 
 **Pro Plan** ($29/mo, or $19/mo billed yearly) — Everything in Free plus: inspiration research, the AI research agent, Google Drive auto-import, Discord/Slack auto-feedback, up to 3 campaigns, 10 posts/day, 3 view refreshes/day. The Portfolio Maker is included free here too.
 

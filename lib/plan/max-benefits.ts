@@ -30,7 +30,7 @@
  *                     to serve".
  *   `purchasable`     ALWAYS false, and PROVEN rather than asserted: the guard
  *                     cross-checks every entry against `CURRENT_BILLABLE_ACTIONS`
- *                     (lib/credits/rates.ts v2 = EDIT, PREMIUM_POST,
+ *                     (lib/credits/rates.ts v3 = EDIT, PREMIUM_POST,
  *                     BOOSTED_CAMPAIGN). If a future rate table ever prices one
  *                     of these axes, the entry stops being a differentiator and
  *                     the guard says so.
@@ -120,16 +120,23 @@ export interface MaxBenefit {
 export const PLANNER_RUNWAY_ROWS_BASE = 30;
 
 /**
- * What one PREMIUM post costs, in credits — re-exported from the live rate
- * table (`priceCredits("PREMIUM_POST")`, lib/credits/rates.ts v2) so the
- * marketing surfaces can state the two rails truthfully without importing the
- * pricing engine into a client bundle, and without ever re-typing the number.
+ * What one PREMIUM post PLATFORM TARGET costs, in credits — re-exported from
+ * the live rate table (`priceCredits("PREMIUM_POST")`, lib/credits/rates.ts
+ * v3) so the marketing surfaces can state the two rails truthfully without
+ * importing the pricing engine into a client bundle, and without ever
+ * re-typing the number.
  *
- * ⚠️ THIS MODULE DOES NOT SET IT AND MUST NEVER APPEAR TO. It is the owner's
- * rate table: *"posting + autowarmup should be coupled together and cost 2 in
- * total"*, and the 2 is a margin choice (the partner bills $0.20 PER PLATFORM,
- * ~$0.53 a post at 2.65 mean fan-out; a credit sells
- * for $1.00). Read through, never hard-code.
+ * ⚠️ THIS IS A PER-PLATFORM UNIT PRICE SINCE 2026-08-12, NOT A POST'S TOTAL.
+ * The owner's rate table prices `PREMIUM_POST` at 0.5 credits PER PLATFORM
+ * (was 2 credits flat, regardless of platform count), so a whole post's cost
+ * is `PREMIUM_POST_CREDITS * targetCount` — a marketing surface that shows
+ * this number alone is showing the 1-platform floor ($0.50), not what a
+ * multi-platform post costs (up to $2.00 at the 4-platform ceiling). The rate
+ * is a margin choice either way: the partner bills $0.20 PER PLATFORM, and a
+ * credit sells for $1.00, for a constant 60% margin at every fan-out.
+ *
+ * ⚠️ THIS MODULE DOES NOT SET IT AND MUST NEVER APPEAR TO. Read through,
+ * never hard-code.
  */
 export const PREMIUM_POST_CREDITS = priceCredits("PREMIUM_POST");
 

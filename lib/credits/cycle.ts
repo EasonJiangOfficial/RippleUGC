@@ -92,6 +92,7 @@ import { getOrCreateCreditAccountInTx } from "./account";
 import { isCreditMeteredPlan, monthlyCreditAllotment } from "./plans";
 import { InvalidCreditEntryError } from "./errors";
 import { postCreditEntryInTx } from "./ledger";
+import { isHalfCreditMultiple } from "./rates";
 import { CREDIT_TX_OPTIONS, type PrismaTx } from "./tx";
 
 export interface GrantCycleCreditsInput {
@@ -177,10 +178,19 @@ export async function grantCycleCreditsInTx(
 
   // Derived from the owner's table unless an operator overrode it. Non-null here
   // because isCreditMeteredPlan already narrowed the plan.
+  //
+  // ⚠️ NOT NECESSARILY A WHOLE NUMBER SINCE RATE TABLE V3 (2026-08-12). The
+  // trial grant now sums a per-platform PREMIUM_POST subsidy (0.5/platform)
+  // with a whole-number EDIT subsidy, so TRIAL_GRANT_CREDITS is genuinely
+  // fractional (22.5) — a half-credit multiple, not an integer. The monthly
+  // cycle allotments (PRO/MAX) remain whole because MONTHLY_CREDIT_ALLOTMENT
+  // is not derived from PREMIUM_POST at all, but this guard must accept
+  // BOTH: it validates the AMOUNT, not a stricter "whole credits only" rule
+  // this table no longer promises.
   const credits = input.credits ?? monthlyCreditAllotment(input.plan)!;
-  if (!Number.isInteger(credits) || credits <= 0) {
+  if (!isHalfCreditMultiple(credits) || credits <= 0) {
     throw new InvalidCreditEntryError(
-      `a cycle grant must be a positive integer number of credits, got ${credits}`,
+      `a cycle grant must be a positive multiple of 0.5 credits, got ${credits}`,
     );
   }
 
@@ -201,7 +211,8 @@ export async function grantCycleCreditsInTx(
       skipped: false,
       duplicate: true,
       grantedCredits: already.creditsApplied,
-      balanceCredits: account.balanceCredits,
+      // `.toNumber()`: `balanceCredits` is a `Prisma.Decimal` (2026-08-12).
+      balanceCredits: account.balanceCredits.toNumber(),
       creditAccountId: account.id,
     };
   }
@@ -240,7 +251,7 @@ export async function grantCycleCreditsInTx(
     skipped: false,
     duplicate: false,
     grantedCredits: credits,
-    balanceCredits: posted.account.balanceCredits,
+    balanceCredits: posted.account.balanceCredits.toNumber(),
     creditAccountId: account.id,
   };
 }
@@ -327,17 +338,20 @@ export async function expireCycleCreditsInTx(
     return {
       duplicate: true,
       expiredCredits: already.creditsApplied,
-      balanceCredits: account.balanceCredits,
+      // `.toNumber()`: `balanceCredits` is a `Prisma.Decimal` (2026-08-12).
+      balanceCredits: account.balanceCredits.toNumber(),
       creditAccountId: account.id,
     };
   }
 
   const idempotencyKey =
     input.idempotencyKey ?? `credit-expire:${account.id}:${input.cycleKey}`;
-  const toExpire = account.balanceCredits;
+  // `.toNumber()`: everything below (the comparison, the negated amount, the
+  // `creditsApplied` write) operates on a plain number.
+  const toExpire = account.balanceCredits.toNumber();
 
   let ledgerEntryId: string | null = null;
-  let balanceAfter = account.balanceCredits;
+  let balanceAfter = toExpire;
 
   if (toExpire > 0) {
     // Expiry is a REAL NEGATIVE LEDGER ENTRY, never a direct write to
@@ -357,7 +371,7 @@ export async function expireCycleCreditsInTx(
           `credits roll over, so this is NEVER a cycle boundary`,
     });
     ledgerEntryId = posted.entry.id;
-    balanceAfter = posted.account.balanceCredits;
+    balanceAfter = posted.account.balanceCredits.toNumber();
   }
 
   // ALWAYS written, even when toExpire === 0 and no ledger entry was posted.

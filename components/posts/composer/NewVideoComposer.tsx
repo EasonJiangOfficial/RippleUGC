@@ -1653,6 +1653,11 @@ export function NewVideoComposer({
                 onChange={setPremiumRail}
                 disabled={submitting}
                 testId="composer-premium-rail-toggle"
+                // ⛳ THE LIVE PRICE (2026-08-12): PREMIUM_POST costs 1 credit
+                // PER PLATFORM now, so the shown total must track how many
+                // accounts are selected — deselecting a platform here lowers
+                // the price the control displays.
+                platformCount={selectedAccounts.length}
               />
               <p className="text-xs text-themed-dim">
                 Times are in your timezone. You can move it later by dragging

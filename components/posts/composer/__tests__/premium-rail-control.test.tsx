@@ -191,6 +191,76 @@ describe("SPEC Q8 — no credit words on a plan outside the credit system", () =
   });
 });
 
+describe("⛳ THE LIVE PRICE TRACKS SELECTED PLATFORMS (owner, 2026-08-12)", () => {
+  // The owner's actual ask: "when they de-select platforms to post on, it
+  // charges them less." `platformCount` is how the composer's selected-account
+  // count reaches this control — these tests are the proof the number on
+  // screen actually moves when it changes, not just that the rate table does.
+  it("quotes 1/2/3/4 platforms at 0.5/1/1.5/2 credits — deselecting a platform lowers the shown price", () => {
+    for (const [platformCount, expectedCredits] of [
+      [1, 0.5],
+      [2, 1],
+      [3, 1.5],
+      [4, 2],
+    ] as const) {
+      const { unmount } = render(
+        <PremiumRailControl
+          gate={gate()}
+          checked={false}
+          onChange={vi.fn()}
+          platformCount={platformCount}
+        />,
+      );
+      const cost = screen.getByTestId(`${TOGGLE}-cost`).textContent ?? "";
+      expect(cost).toContain(premiumRailCredits(expectedCredits));
+      unmount();
+    }
+  });
+
+  it("re-renders with a LOWER price when the parent passes a SMALLER platformCount — the actual toggle behaviour", () => {
+    const { rerender } = render(
+      <PremiumRailControl gate={gate()} checked={false} onChange={vi.fn()} platformCount={4} />,
+    );
+    expect(screen.getByTestId(`${TOGGLE}-cost`).textContent ?? "").toContain(
+      premiumRailCredits(2),
+    );
+
+    // The creator deselects three of the four platforms.
+    rerender(
+      <PremiumRailControl gate={gate()} checked={false} onChange={vi.fn()} platformCount={1} />,
+    );
+    expect(screen.getByTestId(`${TOGGLE}-cost`).textContent ?? "").toContain(
+      premiumRailCredits(0.5),
+    );
+  });
+
+  it("defaults to the 1-platform floor when the parent omits platformCount", () => {
+    render(<PremiumRailControl gate={gate()} checked={false} onChange={vi.fn()} />);
+    expect(screen.getByTestId(`${TOGGLE}-cost`).textContent ?? "").toContain(
+      premiumRailCredits(PREMIUM_RAIL_CREDIT_COST),
+    );
+  });
+
+  it("the AFFORDABILITY check is against the PLATFORM-SCALED total, not the 1-platform floor", async () => {
+    // A creator who can afford ONE platform but not FOUR must be blocked when
+    // all four are selected — an affordability check pinned to the per-unit
+    // price would wrongly let this through.
+    const onChange = vi.fn();
+    render(
+      <PremiumRailControl
+        gate={gate({ balanceCredits: 1 })}
+        checked={false}
+        onChange={onChange}
+        platformCount={4}
+      />,
+    );
+    const toggle = screen.getByTestId(TOGGLE) as HTMLButtonElement;
+    expect(toggle.disabled).toBe(true);
+    toggle.click();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
 describe("the parent can suspend it while a save is in flight", () => {
   it("disabled blocks both directions", async () => {
     const onChange = vi.fn();

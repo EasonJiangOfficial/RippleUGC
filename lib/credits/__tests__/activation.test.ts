@@ -62,7 +62,9 @@ function entriesFor(userId: string) {
 
 async function balanceOf(userId: string): Promise<number> {
   const acct = await fp.client.creditAccount.findUnique({ where: { userId } });
-  return acct?.balanceCredits ?? 0;
+  // `.toNumber()`: `balanceCredits` is a `Prisma.Decimal` (the column moved
+  // from `Int` on 2026-08-12 for per-platform PREMIUM_POST pricing).
+  return acct?.balanceCredits.toNumber() ?? 0;
 }
 
 beforeEach(() => {
@@ -288,7 +290,8 @@ describe("ledger integrity", () => {
     const derived = await assertCreditInvariant(res.creditAccountId!);
     expect(derived.balanceCredits).toBe(MAX_CREDITS);
     // GRANT feeds lifetimeGranted; both legs are GRANTs.
-    expect(derived.lifetimeGrantedCredits).toBe(BigInt(MAX_CREDITS));
+    // ⚠️ `number`, NOT `bigint`, SINCE 2026-08-12 — see DerivedCreditBalance.
+    expect(derived.lifetimeGrantedCredits).toBe(MAX_CREDITS);
   });
 
   it("takes the account advisory lock on every balance-mutating write", async () => {

@@ -98,7 +98,7 @@ const createSchema = z.object({
    * ⛳ THE FULFILMENT RAIL (owner, 2026-08-08). `false`/absent = the API rail
    * (Post-for-Me): free on every plan, bounded only by
    * `PLAN_LIMITS[plan].postsPerDay`. `true` = the PREMIUM rail: the partner
-   * warms the connected accounts up and posts by hand, for 2 credits.
+   * warms the connected accounts up and posts by hand, for 0.5 credits per platform.
    *
    * ⚠️ DEFAULTS TO FALSE, AND THAT DEFAULT IS THE PRODUCT. The owner: *"I keep
    * the normal api posting for all plans … then have OPTION to do the higher
@@ -311,7 +311,7 @@ export async function POST(req: NextRequest) {
    * stable inputs they always agreed — which is exactly why the bug was silent.
    * A plan or trial transition landing mid-request split them:
    *
-   *   · creation charged on this snapshot's PRO/MAX and debited 2 credits, then
+   *   · creation charged on this snapshot's PRO/MAX and debited credits, then
    *     `resolvePublishDestination` reloaded a lapsed FREE and sent the post to
    *     the free API queue — paid for, not delivered, NOT REFUNDED;
    *   · or the charge seam saw an ineligible plan and skipped the debit while a
@@ -551,7 +551,7 @@ export async function POST(req: NextRequest) {
       // release-from-hold, reschedule, managed dispatch) re-resolve the
       // destination from the ROW and have no intent to read the choice from.
       // Without it, an opted-in post silently returns to the free API rail
-      // after the creator has already paid 2 credits for the partner one.
+      // after the creator has already paid credits for the partner one.
       premiumRail,
       status: initialStatus,
       // Explicit sortOrder so new posts never inherit the 0 sentinel
@@ -648,11 +648,17 @@ export async function POST(req: NextRequest) {
         campaignId: campaignId ?? null,
         hasVideo: true,
         hasTargets: accounts.length > 0,
+        // ⛳ PER-PLATFORM PRICING (2026-08-12): PREMIUM_POST now costs 1 credit
+        // PER PLATFORM TARGET, not a flat charge — see lib/credits/rates.ts v3
+        // and ScheduleIntent.targetCount's docblock. `accounts` is exactly the
+        // set of PostTarget rows this create writes (see `targets: { create:
+        // accounts.map(...) }` above), so its length IS the unit count.
+        targetCount: accounts.length,
         willPublish: !needsApproval,
         // The rail decides the CHARGE as well as the destination — one
         // predicate, `resolvePublishRouting`, read by both. Passing it here is
-        // what makes an opted-in post cost 2 credits and an API-rail post cost
-        // nothing.
+        // what makes an opted-in post cost `accounts.length` credits and an
+        // API-rail post cost nothing.
         premiumRail,
         tx: db,
         plan: requestEffectivePlan,
@@ -881,6 +887,10 @@ export async function POST(req: NextRequest) {
           campaignId: campaignId ?? null,
           hasVideo: true,
           hasTargets: accounts.length > 0,
+          // Matches the creation charge's unit count — see the comment there.
+          // This call replay-acks the same idempotency key when already
+          // charged, but must still resolve to a positive integer.
+          targetCount: accounts.length,
           willPublish: true,
           premiumRail,
           // ⛳ THE SAME DECISION THE CREATION CHARGE WAS POSTED AGAINST. This

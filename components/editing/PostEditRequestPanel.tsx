@@ -256,7 +256,7 @@ export function PostEditRequestPanel({
    *
    * 3. IT QUOTES THE **TOTAL** THIS BUTTON CAUSES, AND TODAY THAT IS EXACTLY THE
    *    EDIT. ⚠️ Worth stating because the ladder makes it a live question: a
-   *    PREMIUM (partner warmup+post) post costs a separate 2 credits
+   *    PREMIUM (partner warmup+post) post costs a separate 0.5 credits per platform
    *    (`PREMIUM_POST`, lib/credits/rates.ts). This control does NOT cause one —
    *    it raises an `EditRequest` against a planner row that already exists and
    *    was scheduled separately, and the posting rail is chosen at schedule

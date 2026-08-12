@@ -57,7 +57,7 @@ import type { ScheduleIntent } from "./types";
  *   reach. Costs no credits; bounded by `PLAN_LIMITS[plan].postsPerDay`.
  * - `EXTERNAL_SHEET` — THE PREMIUM RAIL. Mark the row handed off, append a row
  *   to the staff-operated Google Sheet, and enqueue NOTHING; the partner warms
- *   the account up and posts by hand. PRO/MAX only, OPT-IN per post, 2 credits.
+ *   the account up and posts by hand. PRO/MAX only, OPT-IN per post, 0.5 credits per platform.
  */
 export type PublishDestination = "PUBLISH_QUEUE" | "EXTERNAL_SHEET";
 
@@ -245,7 +245,7 @@ export async function resolvePublishDestination(
   // read the plan INDEPENDENTLY out of mutable state, so a plan or trial
   // transition landing mid-request split them three ways:
   //
-  //   · charge sees PRO/MAX and debits 2 credits → this read sees FREE →
+  //   · charge sees PRO/MAX and debits credits → this read sees FREE →
   //     the post goes out on the free API rail and NOTHING IS REFUNDED;
   //   · charge sees FREE and skips the debit → this read sees MAX → the post
   //     lands on the PAID PARTNER RAIL (~$0.53/post), UNBILLED;

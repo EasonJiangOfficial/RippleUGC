@@ -171,6 +171,7 @@ export async function creditTopupFromCheckoutSession(
     credited: !posted.duplicate,
     reason: posted.duplicate ? "REPLAY" : "CREDITED",
     credits,
-    balanceCredits: posted.account.balanceCredits,
+    // `.toNumber()`: `balanceCredits` is a `Prisma.Decimal` (2026-08-12).
+    balanceCredits: posted.account.balanceCredits.toNumber(),
   };
 }

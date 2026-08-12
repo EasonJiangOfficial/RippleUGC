@@ -39,6 +39,7 @@
 import { prisma } from "@/lib/prisma";
 import { InvalidCreditEntryError, RefundExceedsChargeError } from "./errors";
 import { postCreditEntryInTx } from "./ledger";
+import { isHalfCreditMultiple } from "./rates";
 import { CREDIT_TX_OPTIONS, type PrismaTx } from "./tx";
 
 export interface RefundCreditsInput {
@@ -99,9 +100,11 @@ export async function refundableCredits(
     }),
   ]);
 
-  // DEBIT amounts are negative; REFUND amounts positive.
-  const chargedCredits = -(debitAgg._sum.amountCredits ?? 0);
-  const alreadyRefundedCredits = refundAgg._sum.amountCredits ?? 0;
+  // DEBIT amounts are negative; REFUND amounts positive. `.toNumber()`: both
+  // `_sum.amountCredits` are `Prisma.Decimal | null` (the column is `Decimal`
+  // since 2026-08-12's per-platform pricing).
+  const chargedCredits = -(debitAgg._sum.amountCredits?.toNumber() ?? 0);
+  const alreadyRefundedCredits = refundAgg._sum.amountCredits?.toNumber() ?? 0;
   return {
     chargedCredits,
     alreadyRefundedCredits,
@@ -117,10 +120,13 @@ export async function refundCreditsInTx(
 ): Promise<RefundCreditsResult> {
   if (
     input.credits != null &&
-    (!Number.isInteger(input.credits) || input.credits <= 0)
+    (!isHalfCreditMultiple(input.credits) || input.credits <= 0)
   ) {
+    // A PARTIAL refund of a fractional PREMIUM_POST debit (e.g. giving back
+    // 1 of 3 platforms on a 1.5-credit charge) is itself a half-credit
+    // amount since 2026-08-12 — not necessarily a whole number.
     throw new InvalidCreditEntryError(
-      `refund credits must be a positive integer when supplied, got ${input.credits}`,
+      `refund credits must be a positive multiple of 0.5 when supplied, got ${input.credits}`,
     );
   }
 
@@ -160,8 +166,9 @@ export async function refundCreditsInTx(
     return {
       ok: true,
       duplicate: true,
-      refundedCredits: existing.amountCredits,
-      balanceCredits: account.balanceCredits,
+      // `.toNumber()`: both are `Prisma.Decimal` (2026-08-12).
+      refundedCredits: existing.amountCredits.toNumber(),
+      balanceCredits: account.balanceCredits.toNumber(),
       entryId: existing.id,
     };
   }
@@ -175,7 +182,7 @@ export async function refundCreditsInTx(
       reason: "NOTHING_TO_REFUND",
       chargedCredits: bound.chargedCredits,
       alreadyRefundedCredits: bound.alreadyRefundedCredits,
-      balanceCredits: account.balanceCredits,
+      balanceCredits: account.balanceCredits.toNumber(),
       message:
         bound.chargedCredits === 0
           ? `nothing was ever charged for ${input.refType}/${input.refId}`
@@ -209,7 +216,7 @@ export async function refundCreditsInTx(
     ok: true,
     duplicate: posted.duplicate,
     refundedCredits: requested,
-    balanceCredits: posted.account.balanceCredits,
+    balanceCredits: posted.account.balanceCredits.toNumber(),
     entryId: posted.entry.id,
   };
 }

@@ -156,7 +156,7 @@ describe("which rows cost credits (2026-08-08: only PREMIUM-rail posts do)", () 
 
 // ═══════════════════════════════════════════════════════════════════════════
 describe("the charge itself", () => {
-  it("debits exactly one PREMIUM_POST (2 credits) for one scheduled post", async () => {
+  it("debits exactly one PREMIUM_POST (0.5 credits, one platform) for one scheduled post", async () => {
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
 
     const create = insert("post_A");
@@ -171,7 +171,10 @@ describe("the charge itself", () => {
     const debits = [...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT");
     expect(debits).toHaveLength(1);
     expect(debits[0].amountCredits).toBe(-PREMIUM);
-    expect(debits[0].amountCredits).toBe(-2);
+    // ⬅️ 0.5 credits/platform since rate table v3 (2026-08-12) — was 2 flat.
+    // One post, one target (no explicit targetCount in this intent), so this
+    // is the 1-platform floor.
+    expect(debits[0].amountCredits).toBe(-0.5);
     // ⬅️ Was "POST". The action is the coupled warmup+post the partner performs;
     // `POST` is a retired v1 action the current rate table does not price at all.
     expect(debits[0].action).toBe("PREMIUM_POST");
@@ -191,10 +194,14 @@ describe("the charge itself", () => {
     expect(debit.idempotencyKey).toBe(scheduledPostChargeKey("post_ref"));
   });
 
-  it("FAN-OUT DOES NOT MULTIPLY: re-entering the seam for the same post charges once", async () => {
-    // Owner spec Q1: one post to five accounts is ONE credit. The key is a pure
-    // function of the post id, so a retry — or a caller that looped over five
-    // targets — is a replay ack, not a second credit.
+  it("A RETRY CHARGES ONCE: re-entering the seam for the same post id is a replay ack, not a second credit", async () => {
+    // ⬅️ RENAMED, not deleted. This used to be named "FAN-OUT DOES NOT
+    // MULTIPLY", which is now the WRONG claim for PREMIUM_POST — see rates.ts's
+    // "FAN-OUT" section: platform fan-out DOES multiply the price since v3. What
+    // this test actually proves — and still must — is idempotency: the debit
+    // key is a pure function of the POST id, so re-entering the seam for the
+    // SAME post (a retried request, a caller that mistakenly loops) is a
+    // replay ack, never a second charge.
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
 
     await createScheduledPostRow(intent(), insert("post_same"));
@@ -204,6 +211,45 @@ describe("the charge itself", () => {
     const account = [...fp.accounts.values()][0];
     expect(account.balanceCredits).toBe(PRO_CREDITS - PREMIUM);
     expect([...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT")).toHaveLength(1);
+  });
+
+  it("⛳ PLATFORM FAN-OUT MULTIPLIES THE PRICE: 1/2/3/4 targets charge 0.5/1/1.5/2 credits", async () => {
+    // THE FEATURE the owner asked for (2026-08-12): deselecting platforms
+    // charges less. `targetCount` on the intent is what carries the selected
+    // platform count into the charge — see ScheduleIntent.targetCount.
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
+
+    for (const [i, targetCount] of [1, 2, 3, 4].entries()) {
+      await createScheduledPostRow(
+        intent({ targetCount }),
+        insert(`post_platforms_${i}`),
+      );
+    }
+
+    const debits = [...fp.ledgerEntries.values()]
+      .filter((e) => e.type === "DEBIT")
+      .sort((a, b) => (a.refId! < b.refId! ? -1 : 1));
+    expect(debits.map((d) => d.amountCredits)).toEqual([-0.5, -1, -1.5, -2]);
+    expect(debits.map((d) => d.unitCount)).toEqual([1, 2, 3, 4]);
+  });
+
+  it("⛳ A RETRY OF A MULTI-PLATFORM POST STILL CHARGES ONCE, AT THE FULL MULTI-PLATFORM TOTAL", async () => {
+    // The two properties the redenomination brief called out together: the
+    // PRICE now depends on the platform count, but the idempotency KEY is
+    // still one per post group — so a retry replays the full multi-platform
+    // charge as an ack, never charging a second time.
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
+
+    const fourPlatformIntent = intent({ targetCount: 4 });
+    await createScheduledPostRow(fourPlatformIntent, insert("post_multi"));
+    await createScheduledPostRow(fourPlatformIntent, insert("post_multi"));
+    await createScheduledPostRow(fourPlatformIntent, insert("post_multi"));
+
+    const account = [...fp.accounts.values()][0];
+    expect(account.balanceCredits).toBe(PRO_CREDITS - 4 * PREMIUM);
+    const debits = [...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT");
+    expect(debits).toHaveLength(1);
+    expect(debits[0].amountCredits).toBe(-2);
   });
 
   it("charges each row of a multi-row batch separately, so each stays independently refundable", async () => {

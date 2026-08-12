@@ -62,7 +62,7 @@ function session(overrides: Partial<Session> = {}): Session {
 
 async function balanceOf(userId: string): Promise<number> {
   const acct = await fp.client.creditAccount.findUnique({ where: { userId } });
-  return acct?.balanceCredits ?? 0;
+  return acct?.balanceCredits.toNumber() ?? 0;
 }
 
 beforeEach(() => {
@@ -108,8 +108,8 @@ describe("crediting a paid pack", () => {
   it("counts as GRANTED, not spent, in the lifetime rollups", async () => {
     await creditTopupFromCheckoutSession(session());
     const acct = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
-    expect(acct!.lifetimeGrantedCredits).toBe(BigInt(100));
-    expect(acct!.lifetimeSpentCredits).toBe(BigInt(0));
+    expect(acct!.lifetimeGrantedCredits.toNumber()).toBe(100);
+    expect(acct!.lifetimeSpentCredits.toNumber()).toBe(0);
   });
 });
 

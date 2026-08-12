@@ -31,8 +31,9 @@
  *                 no `POST` action). This is the DEFAULT for every post.
  *   PREMIUM RAIL  `EXTERNAL_HANDOFF`. The partner's phone farm — warm the
  *                 account up, then post — reached through the staff Sheet.
- *                 Costs 2 credits (`PREMIUM_POST`). OPT-IN, and only PRO/MAX
- *                 may opt in.
+ *                 Costs 0.5 credits PER PLATFORM (`PREMIUM_POST`, rate table
+ *                 v3, 2026-08-12 — was 2 credits flat). OPT-IN, and only
+ *                 PRO/MAX may opt in.
  *
  * So {@link PLAN_PUBLISH_ROUTING} below keeps exactly the values it had, and
  * they now answer a DIFFERENT QUESTION: not "where does this plan's post go?"
@@ -45,7 +46,7 @@
  * charge — would have been FREE to the customer. Coupling the rail to the
  * charge, in one predicate both `lib/scheduling/destination.ts` and
  * `lib/scheduling/hooks.ts` consume, is what makes "handed to the partner" and
- * "cost 2 credits" the same decision instead of two that can drift apart.
+ * "cost credits" the same decision instead of two that can drift apart.
  *
  * Both publish paths stay alive and must be maintained in parallel — the
  * publish pipeline is NOT retired.
@@ -103,8 +104,8 @@ import { PLAN_TIERS, planTierFromDb, type PlanTier } from "@/lib/plan-tiers";
  * `EXTERNAL_HANDOFF` — THE PREMIUM RAIL. The post is handed to an external,
  *                      staff-operated destination and the partner warms the
  *                      account up and publishes it by hand. Ripple's own
- *                      publish pipeline MUST NOT pick it up. Costs 2 credits
- *                      (`PREMIUM_POST`, lib/credits/rates.ts).
+ *                      publish pipeline MUST NOT pick it up. Costs 0.5 credits
+ *                      PER PLATFORM (`PREMIUM_POST`, lib/credits/rates.ts v3).
  *
  * Deliberately named for the BEHAVIOUR, not for the Google Sheet. The Sheet is
  * one implementation of the handoff destination (spec Q9) and the tier rule
@@ -178,7 +179,7 @@ export function isExternalHandoffPlan(plan: PrismaPlan): boolean {
 /**
  * ⛳ THE PER-POST RAIL DECISION. Both the DESTINATION
  * (`lib/scheduling/destination.ts`) and the CHARGE (`lib/scheduling/hooks.ts`)
- * must call THIS, and nothing else, so that "went to the partner" and "cost 2
+ * must call THIS, and nothing else, so that "went to the partner" and "cost
  * credits" can never disagree.
  *
  * @param plan          the row owner's EFFECTIVE plan.
@@ -195,7 +196,7 @@ export function isExternalHandoffPlan(plan: PrismaPlan): boolean {
  * IS LOAD-BEARING. The handoff Sheet is unconfigured in every environment that
  * exists, so an opted-in post falls back to the publish queue. If the CHARGE
  * were computed from the opt-in alone while the DESTINATION also consulted
- * availability, the customer would pay 2 credits for a partner post that
+ * availability, the customer would pay credits for a partner post that
  * auto-published instead — billed for a rail they did not get. One function
  * answers both questions from the same three inputs, so that cannot happen.
  *

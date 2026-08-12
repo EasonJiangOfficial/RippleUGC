@@ -689,7 +689,7 @@ export function PlannerSlideout({
   // ⚠️ LOCAL-ONLY, AND DELIBERATELY *NOT* AUTOSAVED, WHICH IS THE OPPOSITE OF
   // THE APPROVAL TOGGLE NEXT TO IT. `creatorRequireApproval` PATCHes the moment
   // it is flipped, because losing a hold is a safety failure. This flag is the
-  // other way round: it is what makes the post cost 2 credits, and the charge
+  // other way round: it is what makes the post cost credits, and the charge
   // falls at the moment the row becomes publishable. Persisting an opt-in on a
   // draft the creator then abandons would leave a row that bills the next time
   // anything promotes it. So it is sent ONCE, in the submit body, alongside the
@@ -4522,6 +4522,10 @@ export function PlannerSlideout({
             onChange={setPremiumRail}
             disabled={isSubmitting || isUploading}
             testId="planner-premium-rail-toggle"
+            // ⛳ THE LIVE PRICE (2026-08-12): PREMIUM_POST costs 1 credit PER
+            // PLATFORM now, so the shown total must track the selected
+            // account count — deselecting a platform here lowers the price.
+            platformCount={selectedAccounts.size}
           />
         )}
 

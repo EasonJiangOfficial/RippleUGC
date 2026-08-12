@@ -75,14 +75,17 @@ export type CreditMeteredPlan = (typeof CREDIT_METERED_PLANS)[number];
  * written before a credit had a cash value, before the partner's costs were
  * known, and while API posting was still metered. All three changed.
  *
- *   what the owner pays        premium post (warmup+post)  $0.53   (partner —
- *                                $0.20 PER PLATFORM × 2.65 mean fan-out; $0.80
- *                                at the 4-platform ceiling. CORRECTED
- *                                2026-08-11 from a mistaken flat $1.20/post)
+ *   what the owner pays        premium post, PER PLATFORM  $0.20   (partner —
+ *                                unchanged since 2026-08-11's correction from a
+ *                                mistaken flat $1.20/post; see
+ *                                lib/credits/rates.ts v3, 2026-08-12, which
+ *                                priced PREMIUM_POST per platform at 0.5
+ *                                credits instead of flat)
  *                              boosted campaign            $25.00 / month
  *                              an edit                     $3.50   (editor —
  *                                EDITOR_PAY_RATE_CENTS_V3, lib/editor/earnings.ts)
- *   what a credit buys         premium post     = 2 credits  →  $0.265 / credit
+ *   what a credit buys         premium post     = 0.5 credits/platform → $0.40 / credit (CONSTANT — was a
+ *                                                                          $0.265–$0.40 RANGE under the old flat 2-credit price)
  *                              edit             = 4 credits  →  $0.875 / credit
  *                              boosted campaign = 50 credits →  $0.500 / credit
  *
@@ -106,9 +109,11 @@ export type CreditMeteredPlan = (typeof CREDIT_METERED_PLANS)[number];
  * not. The allotment is capped by `EDIT`, and only an `EDIT` reprice moves it.
  *
  * What the allotments actually buy, for a human reading a pricing page:
- *   PRO   90 credits = 15 fully-premium videos (2 post + 4 edit = 6 each)
- *                    OR 22 edits OR 45 premium posts
- *   MAX  190 credits = 31 fully-premium videos OR 47 edits OR 95 premium posts
+ *   PRO   90 credits = 20 fully-premium single-platform videos (0.5 post +
+ *                    4 edit = 4.5 each) OR 22 edits OR 180 single-platform
+ *                    premium posts (fewer if posting to more than one)
+ *   MAX  190 credits = 42 fully-premium single-platform videos OR 47 edits
+ *                    OR 380 single-platform premium posts
  *
  * ⚠️ THE INCLUDED BOOSTED CAMPAIGNS ARE SUBTRACTED BEFORE THE CREDITS, and that
  * ordering is the arithmetic, not presentation: a bundled campaign is $25/month
@@ -123,28 +128,32 @@ export type CreditMeteredPlan = (typeof CREDIT_METERED_PLANS)[number];
  * volume is reading the wrong rail.
  *
  * ═══ 📌 THE KNOWN LEVERS — RECORDED SO LEAVING THEM IS A DECISION ══════════
- * ⚠️ The note that stood here was arithmetically wrong twice over. It claimed
- * repricing PREMIUM_POST 2 → 3 would take that action "from 40% to 60% margin
- * and lift PRO's FLOOR from 30% to ~36%". Both numbers assumed the mistaken
- * $1.20 post cost, and the second was wrong in kind as well as degree: the
- * FLOOR is an all-edits figure, so NO change to the post price can move it.
+ * ⚠️ 2026-08-12 UPDATE — PREMIUM_POST'S LEVER CHANGED SHAPE, NOT JUST NUMBER.
+ * Rate table v3 (owner: "0.5 credits for each platform so when they de-select
+ * platforms to post on, it charges them less") replaced the flat 2-credit
+ * charge with 0.5 credits PER PLATFORM. Margin on that action is now a
+ * CONSTANT 60% at every fan-out (was a 74%-typical/60%-worst RANGE under the
+ * flat price — see lib/credits/rates.ts's header) — so "reprice PREMIUM_POST"
+ * is no longer a single lever that trades off against a fan-out ceiling; it
+ * moves the SAME percentage at every platform count. Neither allotment nor
+ * either floor changed: 90/4 and 190/4 (the all-edits worst case) are
+ * unaffected by anything about PREMIUM_POST's shape.
  *
- * The two levers that actually exist, at the corrected costs:
+ * The one lever that still exists, unchanged from before:
  *
- *   PREMIUM_POST 2 → 3   takes the action from 74% to 82% margin (typical) and
- *                        improves realistic plan margin by ~2 points. Does NOT
- *                        touch either floor. Makes a full video cost 7 credits.
- *   EDIT 4 → 5           takes editing from 12% to 30% — the only genuinely
+ *   EDIT 4 → 5           takes editing from 12.5% to 30% — the only genuinely
  *                        thin item in the table, and the one that caps every
  *                        allotment. Would raise the ceiling that holds a ~31%
  *                        floor from 90 → 124 credits (PRO) and 190 → 267 (MAX).
  *                        Costs the customer $1 more per edit; the editor's
  *                        $3.50 is unaffected either way.
  *
- * The owner reviewed both against the corrected costs on 2026-08-11 and chose
- * to change NOTHING — rates and allotments stay as they are. Recorded with the
- * arithmetic so that holding still reads as a decision rather than an oversight.
- * Also in docs/plans/ripple-v2-spec-decisions.md.
+ * The owner reviewed the corrected costs on 2026-08-11 and chose to change
+ * NOTHING about EDIT or the allotments; the 2026-08-12 per-platform change to
+ * PREMIUM_POST is a proportional-pricing feature, not a margin lever, and left
+ * both floors exactly where they were. Recorded with the arithmetic so that
+ * holding still reads as a decision rather than an oversight. Also in
+ * docs/plans/ripple-v2-spec-decisions.md.
  *
  * There is NO `LITE: 0` entry, on purpose — see the file header. A `Record`
  * covering only the metered plans makes "what is LITE's allotment?" a type

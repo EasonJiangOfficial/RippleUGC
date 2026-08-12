@@ -60,8 +60,14 @@ export interface CreditBalance {
   balanceCredits: number;
   currentCycleKey: string | null;
   status: "ACTIVE" | "FROZEN";
-  lifetimeGrantedCredits: bigint;
-  lifetimeSpentCredits: bigint;
+  /**
+   * ⚠️ `number`, NOT `bigint`, SINCE 2026-08-12. Both rollups can hold a
+   * fractional value now (a per-platform PREMIUM_POST debit, or the
+   * fractional trial grant), so a `bigint` can no longer represent them —
+   * see lib/credits/ledger.ts's `DerivedCreditBalance`.
+   */
+  lifetimeGrantedCredits: number;
+  lifetimeSpentCredits: number;
 }
 
 /**
@@ -83,17 +89,19 @@ export async function getCreditBalance(
       balanceCredits: 0,
       currentCycleKey: null,
       status: "ACTIVE",
-      lifetimeGrantedCredits: BigInt(0),
-      lifetimeSpentCredits: BigInt(0),
+      lifetimeGrantedCredits: 0,
+      lifetimeSpentCredits: 0,
     };
   }
   return {
     creditAccountId: row.id,
     userId: row.userId,
-    balanceCredits: row.balanceCredits,
+    // `.toNumber()`: these four columns are `Prisma.Decimal` (2026-08-12),
+    // and every consumer of `CreditBalance` expects a plain `number`.
+    balanceCredits: row.balanceCredits.toNumber(),
     currentCycleKey: row.currentCycleKey,
     status: row.status,
-    lifetimeGrantedCredits: row.lifetimeGrantedCredits,
-    lifetimeSpentCredits: row.lifetimeSpentCredits,
+    lifetimeGrantedCredits: row.lifetimeGrantedCredits.toNumber(),
+    lifetimeSpentCredits: row.lifetimeSpentCredits.toNumber(),
   };
 }

@@ -25,14 +25,17 @@
  *                 `lib/credits/rates.ts` v2 does not price a `POST` action at
  *                 all and `priceCredits("POST")` no longer compiles.
  *   PREMIUM RAIL  the partner's phone farm (warm up, then post), reached
- *                 through the staff Sheet. 2 credits, ONE coupled
- *                 `PREMIUM_POST` action. PRO/MAX only, OPT-IN per post.
+ *                 through the staff Sheet. ONE coupled `PREMIUM_POST` action,
+ *                 priced at **0.5 credits PER PLATFORM TARGET** since
+ *                 2026-08-12 (was 2 credits flat, regardless of platform
+ *                 count — see lib/credits/rates.ts v3). PRO/MAX only,
+ *                 OPT-IN per post.
  *
  * ⚠️ THE RAIL IS RESOLVED BY `resolvePublishRouting`, THE SAME FUNCTION
  * `lib/scheduling/destination.ts` USES TO PICK THE DESTINATION. Do not re-derive
  * "is this premium?" from the plan, from the origin, or from the intent flag
  * alone. All three inputs (eligibility, opt-in, Sheet availability) must agree,
- * or a creator pays 2 credits for a post that auto-published for free.
+ * or a creator pays for a post that auto-published for free.
  *
  * Nothing in this file may import `next/*`, `next-auth` or `@/lib/plan` —
  * see the boundary note in `./types.ts`. `lib/credits/**` is Prisma-only by
@@ -78,7 +81,17 @@ export const SCHEDULED_POST_REF_TYPE = "SCHEDULED_POST";
  */
 export const SCHEDULED_POST_BILLABLE_ACTION = "PREMIUM_POST" as const;
 
-/** What ONE premium post costs today. Read from the table, never re-typed. */
+/**
+ * What ONE premium-post PLATFORM TARGET costs today. Read from the table,
+ * never re-typed.
+ *
+ * ⚠️ THIS IS A PER-PLATFORM UNIT PRICE SINCE RATE TABLE V3 (2026-08-12), NOT
+ * A POST'S TOTAL. A whole post's cost is `PREMIUM_POST_CREDITS * targetCount`
+ * — see `recordScheduledPostsCreated` below, which is what actually charges
+ * it. Any surface that shows this number as "the" premium-post price without
+ * multiplying by the selected platform count is showing the 1-platform floor,
+ * not the total.
+ */
 export const PREMIUM_POST_CREDITS = priceCredits(SCHEDULED_POST_BILLABLE_ACTION, 1);
 
 /**
@@ -174,7 +187,7 @@ export function scheduledPostChargeKey(postId: string): string {
  *                       reason: cron-driven, not user-driven.
  *   EDIT_REQUEST_DELIVERY
  *                       "Add to Post Planner" on a DELIVERED edit request. The
- *                       4 EDIT credits were ALREADY taken at submission
+ *                       8 EDIT credits were ALREADY taken at submission
  *                       (lib/editor/requests.ts:335). This row lands with a
  *                       video but with no targets and no `publishJobId`, so it
  *                       is not yet a scheduled post — charging here would bill
@@ -434,7 +447,8 @@ export async function assertSchedulingAllowed(
 }
 
 /**
- * ⛳ EXTENSION POINT 2 of 2 — THE 1-CREDIT POST CHARGE (owner spec Q1/Q3/Q6/Q8).
+ * ⛳ EXTENSION POINT 2 of 2 — THE PER-PLATFORM PREMIUM POST CHARGE (owner spec
+ * Q1/Q3/Q6/Q8, per-platform pricing 2026-08-12).
  *
  * Called immediately after a successful insert, INSIDE the caller's
  * transaction, with the ids that were actually created.
@@ -453,14 +467,19 @@ export async function assertSchedulingAllowed(
  *    metered on, which is the single most likely way this design goes wrong
  *    (lib/credits/plans.ts's file header; lib/credits/__tests__/lite-not-metered.test.ts).
  * 4. NO TRANSACTION → throw. Fail closed; see `ScheduleChargeUnroutableError`.
- * 5. DEBIT, one per created row, keyed on the post id.
+ * 5. DEBIT, one per created row, keyed on the post id, priced at
+ *    `intent.targetCount` credits (platform targets), not 1 flat credit.
  *
- * ─── WHY A LOOP AND NOT A SINGLE `unitCount` ──────────────────────────────
- * Each row is an independently refundable post, so each needs its own
- * `(refType, refId)` pair — one aggregated 3-credit entry against one post id
- * could never be refunded for the second post alone. `createScheduledPostRows`
- * (the planner's `createMany`) passes an EMPTY id list by design, and that
- * origin is free anyway, so the loop is one iteration in every live path today.
+ * ─── WHY A LOOP OVER ROWS AND NOT A SINGLE `unitCount` ACROSS THEM ────────
+ * Each ROW is an independently refundable post, so each needs its own
+ * `(refType, refId)` pair — one aggregated entry against one post id could
+ * never be refunded for a second post alone. `createScheduledPostRows` (the
+ * planner's `createMany`) passes an EMPTY id list by design, and that origin
+ * is free anyway, so the loop is one iteration in every live path today.
+ * `unitCount` WITHIN one iteration is still a single number — the row's
+ * platform-target count — never a second loop over targets; see
+ * `premiumPostUnitCount` below for where that number comes from and why one
+ * debit call at the right `unitCount` is not "fan-out multiplying twice".
  *
  * ─── COMPENSATING DELETES UPSTREAM ────────────────────────────────────────
  * The ULTRA script drop deletes its just-created row if `linkReferenceVideo`
@@ -470,6 +489,26 @@ export async function assertSchedulingAllowed(
  * `SCHEDULED_POST_REF_TYPE` + the post id gives it all back, bounded by what
  * was taken.
  */
+/**
+ * ⛳ THE PER-PLATFORM `unitCount`, IN ONE NAMED PLACE.
+ *
+ * `intent.targetCount` when the caller supplied one, else 1. The default of 1
+ * is safe for every non-premium origin — `isPremiumRailIntent` has already
+ * returned `false` for them by the time either charge site reaches this
+ * function, so the value is never read for a post that isn't being priced per
+ * platform. The two callers that CAN opt into the premium rail (`POST
+ * /api/posts`, `PATCH /api/posts/[id]`) must pass the real target count or a
+ * multi-platform premium post silently under-charges — see `ScheduleIntent.
+ * targetCount`'s docblock.
+ *
+ * `priceCredits` (via `debitCreditsInTx`) still fails CLOSED on a non-positive
+ * or fractional count, so a caller bug here surfaces as a thrown
+ * `InvalidCreditEntryError` rather than a free or negative charge.
+ */
+function premiumPostUnitCount(intent: ScheduleIntent): number {
+  return intent.targetCount ?? 1;
+}
+
 export async function recordScheduledPostsCreated(
   intent: ScheduleIntent,
   postIds: readonly string[],
@@ -515,16 +554,17 @@ export async function recordScheduledPostsCreated(
   }
 
   // (5) Charge. Same transaction as the insert (lib/credits/debit.ts:31).
+  const unitCount = premiumPostUnitCount(intent);
   for (const postId of postIds) {
     const debit = await debitCreditsInTx(tx, {
       userId: intent.userId,
       plan,
       action: SCHEDULED_POST_BILLABLE_ACTION,
-      unitCount: 1,
+      unitCount,
       refType: SCHEDULED_POST_REF_TYPE,
       refId: postId,
       idempotencyKey: scheduledPostChargeKey(postId),
-      memo: `Premium (partner warmup + post) — ${intent.origin}`,
+      memo: `Premium (partner warmup + post), ${unitCount} platform(s) — ${intent.origin}`,
     });
 
     if (!debit.ok) {
@@ -643,10 +683,12 @@ export async function refundUnplaceableScheduledPost(
  *    made publishable, every origin's row is a real post going out: a planner
  *    shell that got a video is a post, and an `EDIT_REQUEST_DELIVERY` row being
  *    scheduled is the exact moment ./types.ts:70 says the posting credits fall due
- *    ("the 4 EDIT credits were already taken at request submission" — those are
+ *    ("the 8 EDIT credits were already taken at request submission" — those are
  *    a different action at a different rate; this is the PREMIUM_POST charge,
- *    and charging it here is what makes an edited PREMIUM post cost 4 + 2 rather
- *    than 4 — while an edited post on the free API rail still costs just the 4).
+ *    and charging it here is what makes an edited PREMIUM post cost
+ *    `8 + targetCount` rather than 8 — while an edited post on the free API
+ *    rail still costs just the 8, and the PREMIUM_POST leg now scales with the
+ *    platform count exactly as it does at creation).
  *    So the only shape condition is `hasVideo` — there is nothing to publish
  *    without one.
  *
@@ -696,15 +738,16 @@ export async function recordScheduledPostPublishable(
 
   // (4) Charge, or replay-ack a post that already paid at creation. Uses the
   // caller's transaction when there is one; otherwise its own.
+  const unitCount = premiumPostUnitCount(intent);
   const input = {
     userId: intent.userId,
     plan,
     action: SCHEDULED_POST_BILLABLE_ACTION,
-    unitCount: 1,
+    unitCount,
     refType: SCHEDULED_POST_REF_TYPE,
     refId: postId,
     idempotencyKey: scheduledPostChargeKey(postId),
-    memo: `Premium (partner warmup + post) — ${intent.origin}`,
+    memo: `Premium (partner warmup + post), ${unitCount} platform(s) — ${intent.origin}`,
   };
   const debit = intent.tx
     ? await debitCreditsInTx(intent.tx, input)

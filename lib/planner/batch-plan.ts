@@ -430,7 +430,7 @@ export type BatchPremiumOffer =
  * `evaluatePremiumRailOffer` answers the affordability question for **ONE**
  * post: `shortfall = requiredCredits - balance`. Reusing it for a batch is the
  * obvious move and it is wrong in the direction that costs the creator: a
- * creator holding 2 credits who marks twenty rows premium passes a one-post
+ * creator holding 0.5 credits who marks twenty rows premium passes a one-post
  * affordability check, is shown a green control, and then discovers — nineteen
  * refusals later — that they could afford exactly one. The batch multiplies the
  * price; the single-post gate does not know that.

@@ -8911,11 +8911,22 @@ model CreditAccount {
   id     String @id @default(cuid())
   userId String @unique
 
-  /// CACHED current balance, in whole credits. Never negative — every writer
-  /// in lib/credits/ledger.ts refuses a write that would take it below zero
+  /// CACHED current balance. Never negative — every writer in
+  /// lib/credits/ledger.ts refuses a write that would take it below zero
   /// (there is NO overdraft and NO auto-purchase: an insufficient balance
   /// BLOCKS the schedule and surfaces a top-up upsell instead).
-  balanceCredits Int @default(0)
+  ///
+  /// ⚠️ `Decimal`, NOT `Int`, SINCE 2026-08-12 (migration
+  /// `20260814130000_credit_amounts_decimal`) — rate table v3 prices
+  /// `PREMIUM_POST` at 0.5 credits PER PLATFORM (lib/credits/rates.ts), so a
+  /// balance is genuinely half-credit-fractional now. `Decimal(12,2)` stores
+  /// that EXACTLY (Postgres `numeric`, no binary-float rounding), never
+  /// truncated and never coerced. `isHalfCreditMultiple` (lib/credits/rates.ts)
+  /// is the application-level guard that keeps every WRITE a clean multiple of
+  /// 0.5; the column type is what keeps it exact once written. Both
+  /// `CreditAccount` and `CreditLedgerEntry` had ZERO rows in every
+  /// environment when this moved, so there was no data to convert.
+  balanceCredits Decimal @default(0) @db.Decimal(12, 2)
 
   /// The billing cycle the current balance belongs to, e.g. "2026-07".
   /// INFORMATIONAL/observability only — no logic branches on it, and it is
@@ -8924,10 +8935,17 @@ model CreditAccount {
   currentCycleKey String?
 
   /// Lifetime rollups (cache; derivable) for the balance page + reconciliation.
-  /// BigInt, not Int, for the same reason escrow's are: unbounded accumulators
-  /// over the account's whole lifetime. Cheap now, painful to migrate later.
-  lifetimeGrantedCredits BigInt @default(0)
-  lifetimeSpentCredits   BigInt @default(0)
+  ///
+  /// ⚠️ `Decimal`, NOT `BigInt`, SINCE 2026-08-12 — both rollups can now
+  /// accumulate a fractional `PREMIUM_POST` amount: `lifetimeGrantedCredits`
+  /// via the trial grant (which sums a per-platform PREMIUM_POST subsidy with
+  /// a whole EDIT subsidy — 22.5, not an integer), `lifetimeSpentCredits` via
+  /// any PREMIUM_POST debit at fewer than 2/4/6/8 platforms. `BigInt` cannot
+  /// represent either. `Decimal(14,2)` — two extra digits over the balance
+  /// columns for the same reason escrow sizes its BigInt rollups larger:
+  /// unbounded accumulators over the account's whole lifetime.
+  lifetimeGrantedCredits Decimal @default(0) @db.Decimal(14, 2)
+  lifetimeSpentCredits   Decimal @default(0) @db.Decimal(14, 2)
 
   status  CreditAccountStatus @default(ACTIVE)
   version Int                 @default(0)
@@ -9009,11 +9027,15 @@ model BatchOperation {
 /// re-derives the SAME key and the duplicate is a no-op ack that returns the
 /// pre-existing row and mutates no balance.
 ///
-/// FAN-OUT NOTE (spec Q1): one post to five connected accounts is ONE credit,
-/// not five. That is enforced by the CALLER deriving ONE idempotencyKey per
-/// scheduled post GROUP (not per PostTarget) — so even a scheduling layer that
-/// mistakenly calls debit once per target charges exactly once. There is no
-/// per-target column here on purpose; adding one would invite the wrong shape.
+/// FAN-OUT NOTE (rate table v3, 2026-08-12 — INVERTED spec Q1's original
+/// PREMIUM_POST rule, see lib/credits/rates.ts): one post to five connected
+/// accounts is now `unitCount = 5`, priced per platform. What did NOT change
+/// is the IDEMPOTENCY shape — the CALLER still derives ONE idempotencyKey per
+/// scheduled post GROUP (not per PostTarget), so a scheduling layer that
+/// mistakenly calls debit once per target still charges exactly once; only
+/// the PRICE of that one charge now depends on `unitCount`. `unitCount` below
+/// IS the per-target column — for `EDIT` and `BOOSTED_CAMPAIGN` it still means
+/// "operations", never platforms.
 model CreditLedgerEntry {
   id              String @id @default(cuid())
   creditAccountId String
@@ -9027,17 +9049,27 @@ model CreditLedgerEntry {
 
   type CreditEntryType
 
-  /// SIGNED whole credits: credits > 0 (GRANT, TOPUP, REFUND, positive
+  /// SIGNED credits: credits > 0 (GRANT, TOPUP, REFUND, positive
   /// ADJUSTMENT), debits < 0 (DEBIT, EXPIRY, negative ADJUSTMENT). Never 0 —
   /// a no-op entry is never appended.
-  amountCredits Int
+  ///
+  /// ⚠️ `Decimal`, NOT `Int`, SINCE 2026-08-12 (migration
+  /// `20260814130000_credit_amounts_decimal`) — see `CreditAccount.
+  /// balanceCredits` above for the full reasoning. A PREMIUM_POST debit at v3
+  /// is `0.5 × platformCount`, a genuine half-credit fraction at odd platform
+  /// counts, and `Int` cannot represent it. `isHalfCreditMultiple`
+  /// (lib/credits/rates.ts) is the write-time guard.
+  amountCredits Decimal @db.Decimal(12, 2)
 
   /// Running cache: the account's balanceCredits immediately after this entry
   /// committed. Unlike escrow's balanceAfterCents this IS a single monotonic
   /// sequence — there is only ONE bucket here, so consecutive rows in
   /// createdAt order genuinely chain, and a row-by-row replay is a valid
   /// spot-check.
-  balanceAfterCredits Int
+  ///
+  /// `Decimal`, matching `amountCredits` and `CreditAccount.balanceCredits` —
+  /// see there for why.
+  balanceAfterCredits Decimal @db.Decimal(12, 2)
 
   /// Which version of the rate table (lib/credits/rates.ts) priced this entry.
   /// Stamped on EVERY type, not just DEBIT, so the pricing regime in force is
@@ -9053,8 +9085,11 @@ model CreditLedgerEntry {
   /// the action set genuinely unsettled).
   action String?
 
-  /// How many UNITS of `action` this entry priced — units of the billable
-  /// OPERATION, never per-platform targets (see the fan-out note above).
+  /// How many UNITS of `action` this entry priced. For `PREMIUM_POST` since
+  /// rate table v3 (2026-08-12) this IS the platform-target count (see the
+  /// fan-out note above); for `EDIT` and `BOOSTED_CAMPAIGN` it stays a count
+  /// of billable OPERATIONS. Always a whole integer — only the PRICE per unit
+  /// may be a half-credit, never the count of units.
   unitCount Int?
 
   /// The billing cycle this entry belongs to, e.g. "2026-07". Set on every
