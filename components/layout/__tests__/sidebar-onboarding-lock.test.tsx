@@ -158,8 +158,8 @@ beforeEach(() => {
 
 describe("Sidebar · onboarding-locked items are RENDERED, not absent", () => {
   it.each([
-    ["Finances", "/finances", "accounts" as const, "Locked — Connect your accounts to unlock"],
-    ["Analytics", "/dashboard", "plan" as const, "Locked — Plan your first week to unlock"],
+    ["Finances", "/finances", "accounts" as const, "Locked: Connect your accounts to unlock"],
+    ["Analytics", "/dashboard", "plan" as const, "Locked: Plan your first week to unlock"],
   ])("%s is present, greyed, and href-neutralized when %s is incomplete", (name, href, stepId, reason) => {
     stubRoadmap(buildSteps({ [stepId]: { completed: false, skipped: false } }));
     render(<SidebarContent />);
@@ -172,7 +172,7 @@ describe("Sidebar · onboarding-locked items are RENDERED, not absent", () => {
     expect(link.className).toMatch(/opacity-40/);
     expect(link.className).toMatch(/cursor-not-allowed/);
     // Accessible label carries the reason for screen readers.
-    expect(link.getAttribute("aria-label")).toBe(`${name} — ${reason}`);
+    expect(link.getAttribute("aria-label")).toBe(`${name}: ${reason}`);
     // sr-only text repeats the reason.
     expect(link.textContent).toContain(reason);
     // Lock icon (lucide) renders — same visual language as CreatorToolsHub's badge.
@@ -279,7 +279,7 @@ describe("Sidebar · proOnly plan gate is UNCHANGED (regression pin)", () => {
     const link = await screen.findByRole("link", { name: /inspiration/i });
     expect(link.getAttribute("href")).toBe("#");
     expect(link.getAttribute("aria-disabled")).toBe("true");
-    expect(link.getAttribute("title")).toBe("Locked — Plan your first week to unlock");
+    expect(link.getAttribute("title")).toBe("Locked: Plan your first week to unlock");
   });
 
   it("Inspiration is a normal unlocked link for a PRO creator who finished the plan step", async () => {

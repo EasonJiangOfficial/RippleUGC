@@ -253,7 +253,7 @@ describe("AdminSettingsTab — Send Stripe invoice", () => {
     );
     expect(postCalls).toHaveLength(0);
     expect(
-      await screen.findByText(/Cannot send invoice — amount is \$0/),
+      await screen.findByText(/Cannot send invoice. Amount is \$0/),
     ).toBeInTheDocument();
   });
 });

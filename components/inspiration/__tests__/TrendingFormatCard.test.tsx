@@ -168,7 +168,7 @@ describe("TrendingFormatCard example videos play on RippleUGC for INSTAGRAM exam
       source: "TRENDING_FORMAT_EXAMPLE",
       thumbnailUrl: "https://scontent.cdninstagram.com/v/t.jpg?sig=x",
       title: "caption",
-      subtitle: "Example — Talking head hook",
+      subtitle: "Example: Talking head hook",
       postUrl: "https://www.instagram.com/p/ev1/",
     });
   });
@@ -285,7 +285,7 @@ describe("TrendingFormatCard P0: TikTok now plays inline like Instagram; only Yo
       source: "TRENDING_FORMAT_EXAMPLE",
       thumbnailUrl: null,
       title: "caption",
-      subtitle: "Example — Talking head hook",
+      subtitle: "Example: Talking head hook",
       postUrl: "https://www.tiktok.com/@creator/video/123",
     });
     // No "Open example video with" external-link tile exists for TikTok

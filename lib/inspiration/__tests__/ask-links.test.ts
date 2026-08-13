@@ -519,7 +519,7 @@ describe("buildLinkNote", () => {
   it("lists per-link failures with their reasons (singular)", () => {
     const note = buildLinkNote([{ url: "https://t/1", reason: "private video" }], 0);
     expect(note).toContain("1 provided link could not be processed");
-    expect(note).toContain("https://t/1 — private video");
+    expect(note).toContain("https://t/1: private video");
   });
 
   it("pluralizes failures and reports the excess-link cap note", () => {

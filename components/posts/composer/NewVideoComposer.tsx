@@ -676,7 +676,7 @@ export function NewVideoComposer({
         if (res.status === 410) {
           toast.error("Creating posts is temporarily disabled.");
         } else if (res.status === 429) {
-          toast.error("Too many requests — wait a moment and try again.");
+          toast.error("Too many requests. Wait a moment and try again.");
         } else {
           const body = await safeJson<{ error?: string }>(res);
           toast.error(body?.error ?? "Couldn't start a new post.");

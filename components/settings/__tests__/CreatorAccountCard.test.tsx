@@ -91,7 +91,7 @@ describe("CreatorAccountCard · enable (POST)", () => {
     );
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
     expect(mockToast.success).toHaveBeenCalledWith(
-      "Creator account enabled — your creator dashboard is ready.",
+      "Creator account enabled. Your creator dashboard is ready.",
     );
     expect(mockToast.error).not.toHaveBeenCalled();
   });
@@ -112,7 +112,7 @@ describe("CreatorAccountCard · enable (POST)", () => {
 
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
     expect(mockToast.success).toHaveBeenCalledWith(
-      "Creator account enabled — you're on the MAX plan.",
+      "Creator account enabled. You're on the MAX plan.",
     );
     expect(mockToast.error).not.toHaveBeenCalled();
   });
@@ -127,7 +127,7 @@ describe("CreatorAccountCard · enable (POST)", () => {
 
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(2));
     expect(mockToast.success).toHaveBeenCalledWith(
-      "Creator account enabled — your creator dashboard is ready.",
+      "Creator account enabled. Your creator dashboard is ready.",
     );
     expect(mockToast.error).not.toHaveBeenCalled();
   });
@@ -140,7 +140,7 @@ describe("CreatorAccountCard · enable (POST)", () => {
 
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(2));
     expect(mockToast.success).toHaveBeenCalledWith(
-      "Creator account enabled — access may take a few minutes to activate.",
+      "Creator account enabled. Access may take a few minutes to activate.",
     );
     // The DB write succeeded — the user must NOT see a failure.
     expect(mockToast.error).not.toHaveBeenCalled();

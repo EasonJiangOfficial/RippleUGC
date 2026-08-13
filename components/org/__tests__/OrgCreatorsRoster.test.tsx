@@ -910,9 +910,9 @@ describe("OrgCreatorsRoster · About, portfolio and deals", () => {
         }),
       ],
     });
-    expect(screen.getByText("C1 — B1")).toBeTruthy();
-    expect(screen.getByText("C3 — B3")).toBeTruthy();
-    expect(screen.queryByText("C4 — B4")).toBeNull();
+    expect(screen.getByText("C1: B1")).toBeTruthy();
+    expect(screen.getByText("C3: B3")).toBeTruthy();
+    expect(screen.queryByText("C4: B4")).toBeNull();
     expect(screen.getByText("+1 more")).toBeTruthy();
   });
 

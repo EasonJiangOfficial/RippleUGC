@@ -125,7 +125,7 @@ function installFetchStub(): void {
       if (queue.capacity.atCapacity) {
         return json(
           {
-            error: `You're already working on ${queue.capacity.activeClaims} jobs. Deliver one before claiming another — the limit is ${queue.capacity.maxActiveClaims}.`,
+            error: `You're already working on ${queue.capacity.activeClaims} jobs. Deliver one before claiming another: the limit is ${queue.capacity.maxActiveClaims}.`,
             reason: "AT_CAPACITY",
             activeClaims: queue.capacity.activeClaims,
             maxActiveClaims: queue.capacity.maxActiveClaims,

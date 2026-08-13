@@ -60,7 +60,7 @@ describe("EscrowAddFundsModal", () => {
       "aria-pressed",
       "true",
     );
-    expect(screen.getByText(/Recommended — cheap/i)).toBeInTheDocument();
+    expect(screen.getByText(/Recommended, cheap/i)).toBeInTheDocument();
   });
 
   it("blocks confirm and shows no preview below the minimum deposit", () => {

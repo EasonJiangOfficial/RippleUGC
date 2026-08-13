@@ -396,7 +396,7 @@ function DiscordConnectionCardInner() {
       });
       if (!res.ok) {
         const data = await safeJson<{ error?: string }>(res);
-        toast.error(data?.error ?? "Couldn't disconnect Discord — please try again.");
+        toast.error(data?.error ?? "Couldn't disconnect Discord. Please try again.");
         return;
       }
       const data = await safeJson<LinkStatus>(res);
@@ -405,7 +405,7 @@ function DiscordConnectionCardInner() {
       setNotice(null);
       toast.success("Discord disconnected");
     } catch {
-      toast.error("Couldn't disconnect Discord — please try again.");
+      toast.error("Couldn't disconnect Discord. Please try again.");
     } finally {
       setIsDisconnecting(false);
     }

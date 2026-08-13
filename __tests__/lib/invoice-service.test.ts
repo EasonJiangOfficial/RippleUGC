@@ -35,7 +35,7 @@ const baseInput = {
   invoiceDate: "2026-07-15T00:00:00.000Z",
   dueDate: "2026-07-15T00:00:00.000Z",
   billToName: "Creator Catalyst",
-  lineItems: [{ title: "Ripple UGC — Creator Access", quantity: 25, unitAmount: 49 }],
+  lineItems: [{ title: "Ripple UGC: Creator Access", quantity: 25, unitAmount: 49 }],
 };
 
 // ─── invoiceInputSchema — SEAT_BASED / FLAT_MONTHLY required fields ─────────
@@ -487,7 +487,7 @@ describe("composeTotalTileCaption", () => {
       periodLabel: "July 2026",
       invoiceDate: new Date("2026-07-15T00:00:00.000Z"),
     });
-    expect(caption).toBe("FLAT MONTHLY FEE — JULY 2026");
+    expect(caption).toBe("FLAT MONTHLY FEE: JULY 2026");
   });
 
   it("switching structure flips the caption", () => {

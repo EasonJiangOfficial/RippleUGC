@@ -1555,7 +1555,7 @@ export default function BrandCreatorPaymentsPage() {
       }
       if (data.held) {
         toast.error(
-          "Not enough escrow to cover the top-up yet — fund your balance and retry.",
+          "Not enough escrow to cover the top-up yet. Fund your balance and retry.",
         );
       } else if (data.totalDeltaCents > 0) {
         // "Confirmed / queued", never "paid": this wave mints PENDING rows, and
@@ -1570,7 +1570,7 @@ export default function BrandCreatorPaymentsPage() {
         // A zero delta with failed rows is NOT "nothing owed" — the failures were
         // reversed and re-entered the baseline, so the creators are still owed.
         toast.error(
-          `Maturity window closed, but ${fmtMoneyShort(data.failedCents / 100)} of top-ups failed to pay out — creators are still owed it. Retry those payouts.`,
+          `Maturity window closed, but ${fmtMoneyShort(data.failedCents / 100)} of top-ups failed to pay out. Creators are still owed it. Retry those payouts.`,
         );
       } else {
         toast.success("Maturity window closed, nothing additional owed");

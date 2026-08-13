@@ -1045,7 +1045,7 @@ export default function CampaignDetailPage() {
             // persistent empty-state card below carries the full step-by-step.
             if (facebookAccounts.length === 0) {
               toast.error(
-                "Couldn't link a Facebook Page. Facebook only posts through a Page you admin — open Connect in a private/incognito window, sign in as the Page admin, tick the Page, and turn ON every permission on Meta's screen.",
+                "Couldn't link a Facebook Page. Facebook only posts through a Page you admin. Open Connect in a private/incognito window, sign in as the Page admin, tick the Page, and turn ON every permission on Meta's screen.",
               );
             }
           } else {

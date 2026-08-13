@@ -263,7 +263,7 @@ function ReferenceVideoBody({
         }
       } catch {
         toast.error(
-          "Network error adding the transcript to your script — copy it below instead.",
+          "Network error adding the transcript to your script. Copy it below instead.",
         );
       } finally {
         fillingScriptRef.current = false;

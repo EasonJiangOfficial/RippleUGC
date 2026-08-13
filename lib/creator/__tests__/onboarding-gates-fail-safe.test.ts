@@ -206,7 +206,7 @@ describe("the accounts surface is the ONLY thing the partner call gates", () => 
     expect(isNavUnlocked(ACCOUNTS_SURFACE_PATH, held)).toBe(false);
     expect(navLockStep(ACCOUNTS_SURFACE_PATH, held)?.id).toBe("partner-call");
     expect(navLockReason(ACCOUNTS_SURFACE_PATH, held)).toBe(
-      "Locked — Book your partner call to unlock",
+      "Locked: Book your partner call to unlock",
     );
   });
 

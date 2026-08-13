@@ -684,7 +684,7 @@ function CreatorCard({
               title={`${d.campaignName}: ${d.brandName}`}
             >
               <span className="min-w-0 truncate">
-                {d.campaignName} — {d.brandName}
+                {d.campaignName}: {d.brandName}
               </span>
             </span>
           ))}

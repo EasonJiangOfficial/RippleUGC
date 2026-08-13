@@ -968,7 +968,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                             e.preventDefault();
                             // Hover has the native title tooltip; click/tap gets an
                             // explicit "what unlocks this" popup (mobile has no hover).
-                            toast.info(`${item.name} — ${lockReason}`);
+                            toast.info(`${item.name}: ${lockReason}`);
                           }
                         : onNavigate
                     }
@@ -1267,7 +1267,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                           // explicit "what unlocks this" popup (mobile has no
                           // hover) — same pattern as the locked nav items above.
                           toast.info(
-                            `${referralsMenuItem.name} — ${referralsMenuItem.lockReason ?? "Locked"}`,
+                            `${referralsMenuItem.name}: ${referralsMenuItem.lockReason ?? "Locked"}`,
                           );
                         }
                       : () => setMenuOpen(false)

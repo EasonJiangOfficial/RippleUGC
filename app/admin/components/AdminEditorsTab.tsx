@@ -721,7 +721,7 @@ function EditorTaxFormsSection() {
                           <ul className="space-y-0.5 text-xs text-themed-dim">
                             {accesses.map((a) => (
                               <li key={a.id}>
-                                {new Date(a.viewedAt).toLocaleString()} —{" "}
+                                {new Date(a.viewedAt).toLocaleString()}:{" "}
                                 {a.viewedByEmail}
                               </li>
                             ))}
@@ -1137,7 +1137,7 @@ function EditorEarningsSection() {
       </h2>
       <p className="text-sm text-themed-muted -mt-2">
         RECORDED earnings awaiting payout. Money movement stays behind{" "}
-        <code>EDITOR_PAYOUT_ENABLED</code> —{" "}
+        <code>EDITOR_PAYOUT_ENABLED</code>:{" "}
         {payoutsEnabled ? (
           <span className="font-medium text-[var(--color-success)]">currently ON</span>
         ) : (

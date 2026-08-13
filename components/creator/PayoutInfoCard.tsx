@@ -480,7 +480,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                         )}
                         <p className="text-body-sm text-themed-muted">
                           Stripe handles your bank details and identity
-                          verification. {BrandName} never sees them.
+                          verification. {brandName} never sees them.
                         </p>
                       </div>
                     ) : method === "PAYPAL" ? (
@@ -536,7 +536,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                             <optgroup label="Available">
                               {AVAILABLE_PAYOUT_CURRENCIES.map((c) => (
                                 <option key={c.code} value={c.code}>
-                                  {c.code} — {c.name}
+                                  {c.code}: {c.name}
                                 </option>
                               ))}
                             </optgroup>
@@ -546,7 +546,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                             <optgroup label="Needs bank details we don't collect">
                               {BANK_DETAIL_PAYOUT_CURRENCIES.map((c) => (
                                 <option key={c.code} value={c.code}>
-                                  {c.code} — {c.name}
+                                  {c.code}: {c.name}
                                 </option>
                               ))}
                             </optgroup>

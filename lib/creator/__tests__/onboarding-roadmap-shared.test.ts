@@ -415,7 +415,7 @@ describe("navLockReason", () => {
     ["/referrals", "Open your planner"],
     ["/dashboard", "Open your planner"],
   ] as const)("%s → \"Locked — %s to unlock\" while incomplete", (href, stepTitle) => {
-    expect(navLockReason(href, early)).toBe(`Locked — ${stepTitle} to unlock`);
+    expect(navLockReason(href, early)).toBe(`Locked: ${stepTitle} to unlock`);
   });
 
   it.each([
@@ -442,7 +442,7 @@ describe("navLockReason", () => {
       requiresDrive: true,
     }).steps;
     expect(navLockReason("/finances", midLocked)).toBe(
-      "Locked — Connect your accounts to unlock",
+      "Locked: Connect your accounts to unlock",
     );
 
     const midUnlocked = buildCreatorOnboardingRoadmap({
@@ -492,7 +492,7 @@ describe("navLockReason", () => {
       requiresDrive: true,
     }).steps;
     expect(navLockReason("/dashboard", midLocked)).toBe(
-      "Locked — Open your planner to unlock",
+      "Locked: Open your planner to unlock",
     );
     expect(navLockReason("/dashboard", midLocked)).toBe(
       navLockReason("/referrals", midLocked),
@@ -580,14 +580,14 @@ describe("first-post-gated tabs unlock at plan, not publish (owner directive 202
 
     for (const href of PLAN_GATED_ROUTES) {
       expect(isNavUnlocked(href, steps)).toBe(false);
-      expect(navLockReason(href, steps)).toBe("Locked — Open your planner to unlock");
+      expect(navLockReason(href, steps)).toBe("Locked: Open your planner to unlock");
     }
 
     // /finances only needs accounts (done here) — still unlocked.
     expect(isNavUnlocked("/finances", steps)).toBe(true);
     // /inspiration needs plan (not done here) — still locked, same as before.
     expect(isNavUnlocked("/inspiration", steps)).toBe(false);
-    expect(navLockReason("/inspiration", steps)).toBe("Locked — Open your planner to unlock");
+    expect(navLockReason("/inspiration", steps)).toBe("Locked: Open your planner to unlock");
   });
 
   it("PINS the current (owner-endorsed) non-transitivity: /inspiration unlocks on plannedPostCount alone, even with accountCount: 0 — the plan gate is NOT tightened to also require a working account", () => {
@@ -762,7 +762,7 @@ describe("navLockStep — the one reader of NAV_RULES", () => {
       const step = navLockStep(href, steps);
       expect(isNavUnlocked(href, steps)).toBe(step === null);
       expect(navLockReason(href, steps)).toBe(
-        step === null ? null : `Locked — ${step.title} to unlock`,
+        step === null ? null : `Locked: ${step.title} to unlock`,
       );
     }
   });

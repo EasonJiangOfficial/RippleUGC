@@ -274,7 +274,7 @@ export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayN
       if (body?.reconciling === true) {
         setState({ kind: "reconciling", method });
         toast.info(
-          `Sent to ${method === "PAYPAL" ? "PayPal" : "Wise"} — confirming payout`,
+          `Sent to ${method === "PAYPAL" ? "PayPal" : "Wise"}, confirming payout`,
         );
         window.setTimeout(() => {
           onPaid();

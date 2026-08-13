@@ -481,7 +481,7 @@ describe("the tax form card", () => {
     });
     render(<EditorEarningsView />);
     fireEvent.click(
-      await screen.findByRole("button", { name: /No — I am outside the US/i }),
+      await screen.findByRole("button", { name: /No, I am outside the US/i }),
     );
     await waitFor(() =>
       expect(

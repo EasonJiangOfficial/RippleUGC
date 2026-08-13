@@ -271,7 +271,7 @@ export function CommunityOpportunitiesBoard() {
           return;
         }
         if (res.status === 429) {
-          toast.error("You're posting too fast — try again in a moment.");
+          toast.error("You're posting too fast. Try again in a moment.");
           return;
         }
         if (!res.ok) throw new Error(String(res.status));
@@ -318,7 +318,7 @@ export function CommunityOpportunitiesBoard() {
         method: "DELETE",
       });
       if (res.status === 409) {
-        toast.error("This post has applications — close it instead.");
+        toast.error("This post has applications. Close it instead.");
         setPendingDelete(null);
         return;
       }

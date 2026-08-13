@@ -475,7 +475,7 @@ export function AlertsDigestCreatorList({
         // reconciliation never holds the lock.
         guard.bumpEpoch();
         triggerReconcile();
-        toast.error("Digest update timed out — refreshing");
+        toast.error("Digest update timed out, refreshing");
       } else {
         // A definite failure (non-OK response or network error) — roll back
         // ONLY this row, never a whole-array snapshot which could erase a

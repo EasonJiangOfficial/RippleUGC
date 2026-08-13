@@ -302,7 +302,7 @@ export function buildInvoicePage2Svg(data: InvoiceRenderData): string {
   const taxPct = data.subtotal > 0 ? Math.round((data.tax / data.subtotal) * 1000) / 10 : 0;
 
   const dueDateLabel = data.dueDate ? fmtDate(data.dueDate) : "—";
-  const edgeText = `RIPPLE UGC /// CREATOR BILLING /// DOC 002-002 /// 37.5485°N 122.9886°W /// ${fmtMonYear(data.invoiceDate)}`;
+  const edgeText = `RIPPLE UGC /// CREATOR BILLING /// DOC 002—002 /// 37.5485°N 122.9886°W /// ${fmtMonYear(data.invoiceDate)}`;
 
   // Line-item table rows — dynamic per-item height (title + wrapped
   // description) so multiple/long-description items never collide with the

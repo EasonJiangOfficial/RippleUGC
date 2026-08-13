@@ -302,7 +302,7 @@ export function CreatorWorkspaceHub() {
       }
       void reloadVisibility();
     } catch {
-      toast.error("Couldn't hide that block — please try again.");
+      toast.error("Couldn't hide that block. Please try again.");
     }
   };
 

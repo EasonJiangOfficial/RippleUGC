@@ -85,12 +85,12 @@ export function MyDashboardVisibilityCard({
         toast.error(
           typeof (data as { error?: unknown })?.error === "string"
             ? (data as { error: string }).error
-            : "Couldn't update your dashboard preference — please try again.",
+            : "Couldn't update your dashboard preference. Please try again.",
         );
         setHidden((h) => ({ ...h, [field]: prevHide }));
       }
     } catch {
-      toast.error("Couldn't update your dashboard preference — please try again.");
+      toast.error("Couldn't update your dashboard preference. Please try again.");
       setHidden((h) => ({ ...h, [field]: prevHide }));
     } finally {
       // Remove only THIS field's marker — never clear the other field's.

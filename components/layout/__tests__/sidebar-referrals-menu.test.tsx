@@ -185,7 +185,7 @@ describe("Sidebar · Referrals lives in the account dropdown, not the nav", () =
     const notPrevented = fireEvent.click(link);
     expect(notPrevented).toBe(false); // preventDefault fired — no navigation
     expect(mockToastInfo).toHaveBeenCalledWith(
-      expect.stringContaining("Locked — Plan your first week to unlock"),
+      expect.stringContaining("Locked: Plan your first week to unlock"),
     );
   });
 

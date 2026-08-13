@@ -478,7 +478,7 @@ function editGate(over: Record<string, unknown> = {}) {
 const OPEN_DISCORD = {
   allowed: true,
   reason: "member",
-  message: "You're in the Ripple Discord — auto-editing is available.",
+  message: "You're in the Ripple Discord. Auto-editing is available.",
   joinUrl: "https://discord.gg/x",
   actionLabel: "Open Discord",
   userActionable: false,

@@ -767,7 +767,7 @@ test.describe("Duplicate-click and 409 drift (Codex G14)", () => {
     await confirmBtn.click();
 
     // Toast text is the ROUTE_DRIFT-specific copy (handleCloseCycle's `code` switch).
-    await expect(page.getByText("How this cycle pays out changed — review and confirm again.")).toBeVisible({
+    await expect(page.getByText("How this cycle pays out changed. Review and confirm again.")).toBeVisible({
       timeout: 5_000,
     });
     // Modal stays open (a 409 never closes it) and the preview was re-fetched.

@@ -479,7 +479,7 @@ export function buildAnomalyEmail(
   const color = severityColor(input.severity);
   const spark = sparkline(input.spark);
 
-  const nx = input.multiplier === null ? "—" : `${input.multiplier}x`;
+  const nx = input.multiplier === null ? "n/a" : `${input.multiplier}x`;
   const howBad =
     input.code === "ANOMALY_OUTAGE"
       ? `sustained CRITICAL · ${input.current} in last hr`
@@ -500,7 +500,7 @@ export function buildAnomalyEmail(
       <tbody>
         ${anomalyRow("Area", escapeHtml(input.area))}
         ${anomalyRow("How bad", escapeHtml(howBad), color)}
-        ${anomalyRow("Top code", escapeHtml(input.topCode ?? "—"))}
+        ${anomalyRow("Top code", escapeHtml(input.topCode ?? "n/a"))}
         ${anomalyRow("Started", escapeHtml(relativeFromNow(input.startedAt, now)))}
       </tbody>
     </table>

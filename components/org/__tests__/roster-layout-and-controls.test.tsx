@@ -275,12 +275,12 @@ describe("OrgCreatorsRoster · every card row wraps or ellipses, never clips", (
 
   it("ellipses a long deal chip inside the card instead of overflowing it", () => {
     renderRoster();
-    const chipText = screen.getByText(`${LONG_CAMPAIGN} — ${LONG_BRAND}`);
+    const chipText = screen.getByText(`${LONG_CAMPAIGN}: ${LONG_BRAND}`);
     expect(tokens(chipText).has("truncate")).toBe(true);
     expect(tokens(chipText).has("min-w-0")).toBe(true);
     // The full value stays reachable on hover, since the visible text is cut.
     expect(chipText.parentElement!.getAttribute("title")).toBe(
-      `${LONG_CAMPAIGN} — ${LONG_BRAND}`,
+      `${LONG_CAMPAIGN}: ${LONG_BRAND}`,
     );
   });
 

@@ -114,9 +114,9 @@ describe("toast message coercion — a wire object must never throw", () => {
 
   it("leaves an ordinary string message byte-identical", () => {
     // The coercion must be invisible on the path 99.9% of toasts take.
-    renderWithMessage("Scheduled — Ripple will post it for you.");
+    renderWithMessage("Scheduled. Ripple will post it for you.");
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Scheduled — Ripple will post it for you.",
+      "Scheduled. Ripple will post it for you.",
     );
   });
 

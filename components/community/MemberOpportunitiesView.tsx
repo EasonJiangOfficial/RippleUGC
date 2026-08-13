@@ -170,7 +170,7 @@ export function MemberOpportunitiesView({ communityId }: { communityId: string }
         return;
       }
       if (res.status === 429) {
-        toast.error("You're submitting too fast — try again in a moment.");
+        toast.error("You're submitting too fast. Try again in a moment.");
         return;
       }
       if (!res.ok) throw new Error(String(res.status));

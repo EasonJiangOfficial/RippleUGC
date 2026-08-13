@@ -682,7 +682,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
   ) => {
     const effectiveNiche = popularNicheId ?? creator.derivedNicheId ?? null;
     if (!effectiveNiche) {
-      toast.error("Pick a niche — there is no campaign-derived one to fall back on.");
+      toast.error("Pick a niche: there is no campaign-derived one to fall back on.");
       return;
     }
     setBusyId(creator.id);
@@ -2424,7 +2424,7 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
       });
       const pool = data.candidatePool ?? 0;
       if (pool === 0) {
-        toast.info("Nothing to repair — every video already has a playable file.");
+        toast.info("Nothing to repair: every video already has a playable file.");
       } else {
         toast.success(
           `Repairing up to 50 of ${pool} videos (takes about two minutes).`,

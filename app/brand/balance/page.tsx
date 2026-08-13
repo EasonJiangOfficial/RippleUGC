@@ -228,7 +228,7 @@ export default function BrandBalancePage() {
       });
       if (!res.ok) {
         const data = await safeJson<{ error?: string }>(res);
-        toast.error(data?.error ?? "Still short — top up and try again.");
+        toast.error(data?.error ?? "Still short. Top up and try again.");
         return;
       }
       toast.success("Cycle closed. Payouts are on their way.");

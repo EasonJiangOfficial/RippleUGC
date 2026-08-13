@@ -165,8 +165,8 @@ function ProviderRow({
             Verified
             {verify.result.balance && (
               <span className="font-normal text-themed-muted">
-                — {verify.result.balance.currency}{" "}
-                {verify.result.balance.availableUsd.toFixed(2)} available
+                ({verify.result.balance.currency}{" "}
+                {verify.result.balance.availableUsd.toFixed(2)} available)
               </span>
             )}
           </span>

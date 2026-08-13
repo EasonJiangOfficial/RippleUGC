@@ -750,7 +750,7 @@ describe("CreatorWorkspaceHub — dashboard-blocks visibility (2026-07-17)", () 
 
       await waitFor(() => {
         expect(toastError).toHaveBeenCalledWith(
-          "Couldn't hide that block — please try again.",
+          "Couldn't hide that block. Please try again.",
         );
       });
       expect(reload).not.toHaveBeenCalled();

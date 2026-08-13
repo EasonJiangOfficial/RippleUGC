@@ -1383,7 +1383,7 @@ export function PlannerSlideout({
     const data = await safeJson<ExistingPost>(res);
     if (!res.ok || data === null) {
       toast.error(
-        "Saved, but refreshing the post failed — reload the page to see the latest.",
+        "Saved, but refreshing the post failed. Reload the page to see the latest.",
       );
       return null;
     }
@@ -2177,7 +2177,7 @@ export function PlannerSlideout({
     // the button's state, so disabling it would not close the window anyway.
     // The PATCH is one round-trip, so this is a brief and self-explaining wait.
     if (isSavingRequireApproval) {
-      toast.info("Saving the approval setting — try again in a moment.");
+      toast.info("Saving the approval setting. Try again in a moment.");
       return;
     }
 

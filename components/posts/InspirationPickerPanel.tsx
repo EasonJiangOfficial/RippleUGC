@@ -479,7 +479,7 @@ export function InspirationPickerPanel({
               "Reference videos are a Pro feature. Upgrade to enable.",
             );
           } else if (res.status === 429) {
-            toast.error("Too many attaches — wait a moment and try again.");
+            toast.error("Too many attaches. Wait a moment and try again.");
           } else if (res.status === 400) {
             toast.error("That link can't be attached as a reference.");
           } else {
@@ -502,7 +502,7 @@ export function InspirationPickerPanel({
           description?: string | null;
         };
         if (!data.referenceVideoType || !data.referenceVideoId) {
-          toast.error("Attach failed — please try again.");
+          toast.error("Attach failed. Please try again.");
           return;
         }
         const snapshot: ReferenceVideoSnapshot =
