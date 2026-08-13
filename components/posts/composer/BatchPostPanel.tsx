@@ -105,6 +105,9 @@ import {
 import type { BatchRunDeps, BatchRunProgress } from "@/lib/planner/batch-plan-run";
 import {
   runBatchPost,
+  runRatePaced,
+  REVIEW_LINK_REFETCH_LIMIT,
+  REVIEW_LINK_REFETCH_WINDOW_MS,
   type BatchPostRunItem,
 } from "@/lib/planner/batch-post-run";
 import type {
@@ -130,6 +133,12 @@ export interface BatchPostPanelProps {
   readonly allowance?: DayAllowance | null;
   /** Transport overrides for the RUN, for tests. Same seam BatchPlanPanel has. */
   readonly runDeps?: Partial<BatchRunDeps>;
+  /**
+   * Test-only override for the review-link refetch's pacing wait
+   * (`runRatePaced`'s `sleep`). Undefined ⇒ a real `setTimeout` — production
+   * behaviour. Lets a test prove the >30-row pacing without a real 60s wait.
+   */
+  readonly reviewLinkSleep?: (ms: number) => Promise<void>;
 }
 
 /** `remaining: null` ⇒ uncapped (ADMIN). NOT zero — see the route's GET. */
@@ -149,6 +158,7 @@ export function BatchPostPanel({
   onConnectAccounts,
   allowance: providedAllowance,
   runDeps,
+  reviewLinkSleep,
 }: BatchPostPanelProps) {
   const toast = useToast();
 
@@ -673,16 +683,26 @@ export function BatchPostPanel({
         // Sequential and best-effort: a refusal leaves the ref absent, and the
         // row renders its honest "there is a link, press copy" state instead of
         // claiming there is none.
+        //
+        // ⛳ PACED, NOT PLAIN SEQUENTIAL (Codex finding). The route this hits
+        // is rate-limited to 30/min, and a batch holds up to `MAX_BATCH_ITEMS`
+        // (50) — a plain unpaced loop ran every row's request as fast as the
+        // network allowed, so any batch above 30 "planned" rows got a 429 on
+        // every row past the 30th and silently fell back to the not-yet state
+        // for all of them. `runRatePaced` fixes it on the CLIENT (never raises
+        // the server's limit): at most `REVIEW_LINK_REFETCH_LIMIT` requests per
+        // `REVIEW_LINK_REFETCH_WINDOW_MS`, waiting out the rest of the window
+        // before the next chunk.
         if (approvalInPlay) {
           const call = runDeps?.fetch ?? fetch;
-          for (const o of result) {
-            if (o.status !== "planned") continue;
-            try {
+          await runRatePaced(
+            result.filter((o) => o.status === "planned"),
+            async (o) => {
               const res = await call(
                 `/api/posts/${encodeURIComponent(o.postId)}/review-link`,
                 { method: "POST", signal: controller.signal },
               );
-              if (!res.ok) continue;
+              if (!res.ok) return;
               const body = (await res.json().catch(() => null)) as {
                 reviewLink?: ReviewLinkSurface | null;
               } | null;
@@ -690,11 +710,14 @@ export function BatchPostPanel({
               if (link?.url) {
                 setReviewLinks((prev) => ({ ...prev, [o.ref]: link }));
               }
-            } catch {
-              // Offline, aborted, or a malformed body — the row keeps its
-              // honest not-yet state and its copy button still mints.
-            }
-          }
+            },
+            {
+              limit: REVIEW_LINK_REFETCH_LIMIT,
+              windowMs: REVIEW_LINK_REFETCH_WINDOW_MS,
+              sleep: reviewLinkSleep,
+              signal: controller.signal,
+            },
+          );
         }
       } finally {
         setRunning(false);

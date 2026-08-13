@@ -32,6 +32,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import type { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { createScheduledPostRow } from "@/lib/scheduling/create";
@@ -39,6 +40,12 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import {
+  findBatchOperation,
+  recordBatchOperation,
+  isDuplicateBatchOperation,
+  type BatchOperationIdentity,
+} from "@/lib/idempotency/batch-operation-record";
 
 // ─── Schema ────────────────────────────────────────────────────────────────
 
@@ -59,6 +66,23 @@ const draftSchema = z.object({
   creativePhase: z
     .enum(["NOT_STARTED", "FILMING", "EDITING", "FEEDBACK", "ERROR", "POSTED"])
     .optional(),
+  /**
+   * ⛳ OPTIONAL RETRY IDENTITY (Codex finding). Without one, every call mints
+   * a fresh row — the flag-off behaviour, unchanged for any caller that
+   * doesn't send it.
+   *
+   * `PostPlannerTable`'s "+ Add" click sends its `addKey`
+   * (`campaignId:slotIndex:scheduledAtIso[:dedupeSalt]`) — the SAME string
+   * it already uses to de-dupe a double-click in-flight. That key is stable
+   * across a client-perceived failure and a same-slot retry (the failed
+   * optimistic row is rolled back before the next click, so
+   * `nextAddRowSlot` picks the identical slot again), which is exactly what
+   * a retry-after-an-ambiguous-outcome needs: the create committed but the
+   * response was lost, the creator pressed the button again, and this
+   * ties the second request to the first instead of minting a second row.
+   * See `lib/idempotency/batch-operation-record.ts`.
+   */
+  clientRef: z.string().trim().min(1).max(200).optional(),
 });
 
 // ─── Helpers ───────────────────────────────────────────────────────────────
@@ -110,7 +134,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { campaignId, scheduledAt, creativePhase } = parsed.data;
+    const { campaignId, scheduledAt, creativePhase, clientRef } = parsed.data;
 
     // NOTE: Pure drafts (videoId = null) are intentionally excluded from the
     // daily post quota — canCreatePost counts only rows with videoId NOT null.
@@ -143,6 +167,65 @@ export async function POST(req: NextRequest) {
       ? new Date(scheduledAt)
       : defaultScheduledAt();
 
+    // The row payload. Built once and shared by the plain path and the
+    // idempotent (`clientRef`) path below so the two can never drift apart.
+    const draftData = {
+      userId: userId!,
+      // videoId omitted → NULL via the new nullable column.
+      description: "",
+      scheduledAt: scheduledDate,
+      status: "SCHEDULED" as const,
+      // creativePhase is the canonical planner-section column on
+      // ScheduledPost (see prisma/schema.prisma CreativePhase enum).
+      // NOT_STARTED is the spec'd default for fresh drafts.
+      creativePhase: creativePhase ?? "NOT_STARTED",
+      // Explicit sortOrder so drafts never inherit the 0 sentinel from
+      // the column default — see lib/planner/sort-order.ts.
+      //
+      // Codex HIGH 5: layer a `Date.now() % 1_000_000` offset on top of
+      // INITIAL_TOP_SORT_ORDER so two clicks within the same render
+      // frame get distinct values. The wraparound is ~1000s (~16min)
+      // of ms-resolution offsets before two non-concurrent clicks
+      // could collide — far outside any realistic rapid-fire window.
+      // The next reorder still trips needsRebalance and the rebalance
+      // endpoint cleans up if the section drifts.
+      sortOrder: INITIAL_TOP_SORT_ORDER + (Date.now() % 1_000_000),
+      // ⛳ APPROVAL IS OPT-OUT, AND THIS IS THE ONLY PLACE THAT CAN SAY SO
+      // (owner, 2026-08-10: "this should be on by default not off it
+      // should be opt out not opt in").
+      //
+      // `PlannerSlideout` has had `useState(true)` for the toggle since
+      // forever, but that local default is consulted ONLY for a post with
+      // no row yet — `effectiveRequireApproval` reads the PERSISTED column
+      // the moment one exists, which is the fix for the owner's
+      // thrice-reported #1198/#1199 bug (the control showed green while
+      // the column said null). The planner PRE-CREATES this row before it
+      // opens the slide-out, so on the real path the local default is dead
+      // code and every planner row rendered the toggle OFF.
+      //
+      // The honest fix is to make the row itself carry the default, so the
+      // control and the data agree. Writing it at CREATION (rather than
+      // teaching the client to read null as "on") is deliberate:
+      // `lib/approval/gate.ts` treats null and false alike as "no hold",
+      // so a client-side reinterpretation would put the toggle back out of
+      // step with what actually publishes — the exact bug this codebase
+      // already paid for twice.
+      //
+      // Nothing retroactive: existing rows keep their null and stay
+      // unheld, and an explicit opt-OUT is stored as `false`, which
+      // survives untouched. Inert on a brand-managed campaign (the brand's
+      // setting wins — see gate.ts's creator branch) and inert until the
+      // row has targets, which it does not have here.
+      creatorRequireApproval: true,
+      ...(campaignId ? { campaignId } : {}),
+    };
+    const draftInclude = {
+      campaign: {
+        select: { id: true, name: true, color: true, brandId: true },
+      },
+    } as const;
+    type DraftRow = Prisma.ScheduledPostGetPayload<{ include: typeof draftInclude }>;
+
     // Shared scheduling layer (lib/scheduling/create.ts). This row is
     // DELIBERATELY a bare shell: no video, no targets, and NO publishJobId, so
     // the worker's `!post.publishJobId` refusal makes it unpublishable by
@@ -165,94 +248,104 @@ export async function POST(req: NextRequest) {
     // promoted to a real post is currently free in BOTH metering systems. It is
     // not this unit's file to change; see the cross-unit note in
     // lib/scheduling/hooks.ts (`PROMOTION_GAP`).
-    const draft = await createScheduledPostRow(
-      {
-        origin: "CREATOR_DRAFT",
-        userId: userId!,
-        campaignId: campaignId ?? null,
-        hasVideo: false,
-        hasTargets: false,
-        willPublish: false,
-      },
-      () =>
-        prisma.scheduledPost.create({
-          data: {
-            userId: userId!,
-            // videoId omitted → NULL via the new nullable column.
-            description: "",
-            scheduledAt: scheduledDate,
-            status: "SCHEDULED",
-            // creativePhase is the canonical planner-section column on
-            // ScheduledPost (see prisma/schema.prisma CreativePhase enum).
-            // NOT_STARTED is the spec'd default for fresh drafts.
-            creativePhase: creativePhase ?? "NOT_STARTED",
-            // Explicit sortOrder so drafts never inherit the 0 sentinel from
-            // the column default — see lib/planner/sort-order.ts.
-            //
-            // Codex HIGH 5: layer a `Date.now() % 1_000_000` offset on top of
-            // INITIAL_TOP_SORT_ORDER so two clicks within the same render
-            // frame get distinct values. The wraparound is ~1000s (~16min)
-            // of ms-resolution offsets before two non-concurrent clicks
-            // could collide — far outside any realistic rapid-fire window.
-            // The next reorder still trips needsRebalance and the rebalance
-            // endpoint cleans up if the section drifts.
-            sortOrder: INITIAL_TOP_SORT_ORDER + (Date.now() % 1_000_000),
-            // ⛳ APPROVAL IS OPT-OUT, AND THIS IS THE ONLY PLACE THAT CAN SAY SO
-            // (owner, 2026-08-10: "this should be on by default not off it
-            // should be opt out not opt in").
-            //
-            // `PlannerSlideout` has had `useState(true)` for the toggle since
-            // forever, but that local default is consulted ONLY for a post with
-            // no row yet — `effectiveRequireApproval` reads the PERSISTED column
-            // the moment one exists, which is the fix for the owner's
-            // thrice-reported #1198/#1199 bug (the control showed green while
-            // the column said null). The planner PRE-CREATES this row before it
-            // opens the slide-out, so on the real path the local default is dead
-            // code and every planner row rendered the toggle OFF.
-            //
-            // The honest fix is to make the row itself carry the default, so the
-            // control and the data agree. Writing it at CREATION (rather than
-            // teaching the client to read null as "on") is deliberate:
-            // `lib/approval/gate.ts` treats null and false alike as "no hold",
-            // so a client-side reinterpretation would put the toggle back out of
-            // step with what actually publishes — the exact bug this codebase
-            // already paid for twice.
-            //
-            // Nothing retroactive: existing rows keep their null and stay
-            // unheld, and an explicit opt-OUT is stored as `false`, which
-            // survives untouched. Inert on a brand-managed campaign (the brand's
-            // setting wins — see gate.ts's creator branch) and inert until the
-            // row has targets, which it does not have here.
-            creatorRequireApproval: true,
-            ...(campaignId ? { campaignId } : {}),
-          },
-          include: {
-            campaign: {
-              select: { id: true, name: true, color: true, brandId: true },
-            },
-          },
-        }),
-    );
+    //
+    // ⚠️ THE INTENT LITERAL IS DELIBERATELY REPEATED BELOW, NOT HOISTED TO A
+    // SHARED VARIABLE. `lib/scheduling/__tests__/charge-call-sites.test.ts`
+    // statically scans the repo for `createScheduledPostRow({ origin: "…" `
+    // call sites — an inline object literal is what makes every real charge
+    // seam auditable without running the app. Hoisting this into a `const`
+    // would make the (identical, harmless) idempotent branch invisible to
+    // that sentinel.
+    let draft: DraftRow;
 
-    // Shape mirrors GET /api/posts list items so the client can splice this
-    // row directly into its local `posts` array without a follow-up fetch.
-    return NextResponse.json(
-      {
-        id: draft.id,
-        status: draft.status,
-        description: draft.description,
-        scheduledAt: draft.scheduledAt.toISOString(),
-        campaignId: draft.campaignId,
-        video: null,
-        targets: [],
-        creativePhase: draft.creativePhase,
-        referenceVideoType: draft.referenceVideoType,
-        referenceVideoId: draft.referenceVideoId,
-        referenceVideoSnapshot: draft.referenceVideoSnapshot,
-        campaign: draft.campaign,
-      },
-      { status: 201 },
-    );
+    if (clientRef) {
+      // ⛳ THE IDEMPOTENT PATH (Codex finding — see the schema doc above and
+      // lib/idempotency/batch-operations.ts's `"draft-create"` doc). Only
+      // taken when the caller sends a retry identity; every existing caller
+      // that omits `clientRef` falls through to the unchanged branch below.
+      const opId: BatchOperationIdentity = {
+        flow: "draft-create",
+        userId: userId!,
+        batchRunId: undefined,
+        ref: clientRef,
+      };
+
+      // Replay of an attempt that already committed — answer with THAT row,
+      // never mint a second one.
+      const prior = await findBatchOperation(opId);
+      if (prior) {
+        const existing = (await prisma.scheduledPost.findUnique({
+          where: { id: prior.postId },
+          include: draftInclude,
+        })) as DraftRow | null;
+        if (existing) {
+          return NextResponse.json(shapeDraftResponse(existing), {
+            status: 200,
+          });
+        }
+        // The durable record points at a row that is gone (e.g. the creator
+        // deleted it themselves) — fall through and create a fresh one; a
+        // stale pointer must never permanently block this ref.
+      }
+
+      try {
+        draft = await prisma.$transaction(async (tx) => {
+          const created = (await createScheduledPostRow(
+            {
+              origin: "CREATOR_DRAFT",
+              userId: userId!,
+              campaignId: campaignId ?? null,
+              hasVideo: false,
+              hasTargets: false,
+              willPublish: false,
+            },
+            () => tx.scheduledPost.create({ data: draftData, include: draftInclude }),
+          )) as DraftRow;
+          // Written in the SAME transaction as the row: a duplicate raises
+          // P2002 and takes the just-created row down with it, so Postgres —
+          // not a code path that remembered to check — is what stops the
+          // second insert.
+          await recordBatchOperation(tx, opId, { postId: created.id });
+          return created;
+        });
+      } catch (err) {
+        if (isDuplicateBatchOperation(err)) {
+          // A concurrent attempt (or one this process cannot see committed
+          // yet) won the race. Answer with ITS row.
+          const committed = await findBatchOperation(opId);
+          if (committed) {
+            const existing = (await prisma.scheduledPost.findUnique({
+              where: { id: committed.postId },
+              include: draftInclude,
+            })) as DraftRow | null;
+            if (existing) {
+              return NextResponse.json(shapeDraftResponse(existing), {
+                status: 200,
+              });
+            }
+          }
+        }
+        console.error("[posts/draft] POST error:", err);
+        return NextResponse.json(
+          { error: "Internal server error" },
+          { status: 500 },
+        );
+      }
+    } else {
+      draft = (await createScheduledPostRow(
+        {
+          origin: "CREATOR_DRAFT",
+          userId: userId!,
+          campaignId: campaignId ?? null,
+          hasVideo: false,
+          hasTargets: false,
+          willPublish: false,
+        },
+        () => prisma.scheduledPost.create({ data: draftData, include: draftInclude }),
+      )) as DraftRow;
+    }
+
+    return NextResponse.json(shapeDraftResponse(draft), { status: 201 });
   } catch (err: unknown) {
     console.error("[posts/draft] POST error:", err);
     return NextResponse.json(
@@ -260,4 +353,38 @@ export async function POST(req: NextRequest) {
       { status: 500 },
     );
   }
+}
+
+/**
+ * Shape mirrors GET /api/posts list items so the client can splice this row
+ * directly into its local `posts` array without a follow-up fetch. Shared by
+ * the fresh-create and the replay-of-a-committed-row responses so the two
+ * can never disagree about what the client receives.
+ */
+function shapeDraftResponse(draft: {
+  id: string;
+  status: string;
+  description: string;
+  scheduledAt: Date;
+  campaignId: string | null;
+  creativePhase: string;
+  referenceVideoType: string | null;
+  referenceVideoId: string | null;
+  referenceVideoSnapshot: unknown;
+  campaign: unknown;
+}) {
+  return {
+    id: draft.id,
+    status: draft.status,
+    description: draft.description,
+    scheduledAt: draft.scheduledAt.toISOString(),
+    campaignId: draft.campaignId,
+    video: null,
+    targets: [],
+    creativePhase: draft.creativePhase,
+    referenceVideoType: draft.referenceVideoType,
+    referenceVideoId: draft.referenceVideoId,
+    referenceVideoSnapshot: draft.referenceVideoSnapshot,
+    campaign: draft.campaign,
+  };
 }

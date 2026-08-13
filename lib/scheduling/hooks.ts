@@ -50,6 +50,8 @@ import { loadEffectivePlan } from "@/lib/credits/effective-plan";
 import { priceCredits } from "@/lib/credits/rates";
 import { resolvePublishRouting } from "@/lib/plan/publish-routing";
 import { missingHandoffSheetEnvVars } from "@/lib/sheets/handoff-config";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { loadCampaignBoosted, type PublishDestination } from "./destination";
 import type { Plan } from "@prisma/client";
 import type { ScheduleIntent, ScheduleOrigin } from "./types";
@@ -871,6 +873,28 @@ export async function refundUnplaceableScheduledPost(
         `The creator has been charged for a post that was never placed:`,
       refundErr,
     );
+    // ⛳ CODEX FINDING (2026-08): a failed refund is money the creator is
+    // owed, and until this call it was ONLY `console.error`'d — a log line
+    // nobody queries and nothing persists. `recordAlert` is the SAME durable
+    // pattern `lib/stripe/credit-topup.ts` already uses for
+    // `CREDIT_TOPUP_UNCREDITED` (a paid top-up that didn't credit): file a
+    // `SystemAlert` row an operator can find and query, and hand-post the
+    // REFUND once the underlying cause is understood. `recordAlert` itself
+    // never throws, so this cannot turn a swallowed refund failure into an
+    // unhandled one.
+    await recordAlert({
+      severity: "CRITICAL",
+      source: ALERT_SOURCES.SCHEDULING_REFUND,
+      code: ALERT_CODES.SCHEDULING_REFUND_FAILED,
+      message:
+        `Refund FAILED for post ${postId} (${intent.origin}) after a scheduling failure — ` +
+        `the creator was charged for a post that was never placed and has NOT been given ` +
+        `the credits back. Post a manual REFUND.`,
+      error: refundErr,
+      entityType: "scheduled-post",
+      entityId: postId,
+      context: { userId: intent.userId, origin: intent.origin, destination },
+    });
   }
 }
 

@@ -584,6 +584,68 @@ describe("⛳ each public link displays with ITS file", () => {
       fetchMock.mock.calls.filter((c) => String(c[0]).endsWith("/review-link")),
     ).toHaveLength(0);
   });
+
+  it("⛳ a batch above 30 rows PACES the refetch — every row still gets its link", async () => {
+    // Codex finding: `POST /api/posts/[id]/review-link` is rate-limited to
+    // 30/min. A batch holds up to 50 rows, and the refetch used to fire one
+    // request per planned row with no pacing at all — every row past the
+    // 30th got a 429 and silently kept its not-yet-minted state. The fake
+    // server below enforces that SAME 30-per-window budget (refusing call 31
+    // unless the client has already paced itself with a wait), so this test
+    // fails against the unpaced loop and passes once the refetch respects
+    // the budget on the client.
+    gateRef.current = gate();
+    const ROWS = 35;
+    let created = 0;
+    let mintCalls = 0;
+    let sleepCalls = 0;
+    const reviewLinkSleep = vi.fn(async () => {
+      sleepCalls += 1;
+    });
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      if (u === "/api/posts") {
+        created += 1;
+        return { ok: true, status: 201, json: async () => ({ id: `post-${created}` }) };
+      }
+      const mint = /^\/api\/posts\/(.+)\/review-link$/.exec(u);
+      if (mint && init?.method === "POST") {
+        mintCalls += 1;
+        if (mintCalls > 30 && sleepCalls === 0) {
+          return { ok: false, status: 429, json: async () => ({ error: "Too many requests" }) };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            reviewLink: {
+              state: "ACTIVE",
+              url: `https://rippleugc.com/review/${mint[1]}`,
+              expiresAt: new Date(Date.now() + 7 * 864e5).toISOString(),
+            },
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    });
+    const user = userEvent.setup();
+    const view = renderPanel({ reviewLinkSleep });
+    await stageAndArm(user, view, ROWS);
+
+    await user.click(runButton());
+    await screen.findByTestId("batch-summary");
+
+    for (let i = 1; i <= ROWS; i += 1) {
+      const row = rowFor(`clip-${i}.mp4`);
+      await waitFor(() => {
+        if (!row.querySelector('[data-testid="review-link-url"]')) {
+          throw new Error(`row ${i} never got its review link`);
+        }
+      });
+    }
+    expect(mintCalls).toBe(ROWS);
+    expect(sleepCalls).toBeGreaterThanOrEqual(1);
+  }, 15_000);
 });
 
 // ═══════════════════════════════════════════════════════════════════════════

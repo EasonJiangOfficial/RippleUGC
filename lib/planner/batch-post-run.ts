@@ -381,3 +381,82 @@ export async function runBatchPost(
 
   return { outcomes, retryItems };
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE POST-RUN REVIEW-LINK REFETCH — CLIENT-SIDE PACING (Codex finding)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * `POST /api/posts/[id]/review-link`'s own budget
+ * (`app/api/posts/[id]/review-link/route.ts`): 30 requests per 60s, per
+ * creator. `BatchPostPanel`'s per-row review-link refetch (owner: *"for the
+ * approval thing each public link should display with the files"*) used to
+ * fire one request per planned row with no pacing at all — fine at up to 30
+ * rows, silently 429ing every row past the 30th in a batch above that (a
+ * batch holds up to `MAX_BATCH_ITEMS`, 50).
+ *
+ * Mirrored here rather than imported from the route: this is a client-side
+ * pacing budget, not a shared constant, and it deliberately matches the
+ * server's numbers so the two can never drift apart from being two different
+ * values that happen to agree today.
+ */
+export const REVIEW_LINK_REFETCH_LIMIT = 30;
+export const REVIEW_LINK_REFETCH_WINDOW_MS = 60_000;
+
+export interface RunRatePacedOptions {
+  /** Most calls allowed inside one `windowMs` slice. */
+  readonly limit: number;
+  readonly windowMs: number;
+  /** Injectable so a test can assert on it without a real 60s wait. */
+  readonly sleep?: (ms: number) => Promise<void>;
+  /** Checked before each item AND before each wait; stops the run cold. */
+  readonly signal?: AbortSignal;
+}
+
+const defaultSleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Run `worker` over `items` sequentially, never starting more than `limit`
+ * calls inside any `windowMs` slice.
+ *
+ * NOT a generic queue or a dependency for anything speculative — this exists
+ * for exactly one caller (`BatchPostPanel`'s review-link refetch) that must
+ * respect a real server rate limit without raising it. Root-cause fix: pace
+ * the client, don't widen the budget.
+ *
+ * One item's `worker` throwing does not stop the run — every existing call
+ * site already wraps its own request in try/catch for "the row keeps its
+ * honest not-yet state", so a throw here would only mean a caller forgot to;
+ * this makes that the guarantee rather than a convention to remember.
+ */
+export async function runRatePaced<T>(
+  items: readonly T[],
+  worker: (item: T) => Promise<void>,
+  opts: RunRatePacedOptions,
+): Promise<void> {
+  const sleep = opts.sleep ?? defaultSleep;
+  let windowStart = Date.now();
+  let sentInWindow = 0;
+
+  for (const item of items) {
+    if (opts.signal?.aborted) return;
+
+    if (sentInWindow >= opts.limit) {
+      const elapsed = Date.now() - windowStart;
+      const remaining = opts.windowMs - elapsed;
+      if (remaining > 0) await sleep(remaining);
+      if (opts.signal?.aborted) return;
+      windowStart = Date.now();
+      sentInWindow = 0;
+    }
+
+    sentInWindow += 1;
+    try {
+      await worker(item);
+    } catch {
+      // Best-effort by contract — see the docblock. A caller that needs to
+      // know about a failure reports it itself, inside `worker`.
+    }
+  }
+}

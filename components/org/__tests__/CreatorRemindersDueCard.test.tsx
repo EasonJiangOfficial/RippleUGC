@@ -21,7 +21,7 @@
  *  - it is variant-parameterized identically on both sides.
  */
 import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 
 // Pin a non-UTC zone so "local today" and "UTC today" genuinely differ for part
 // of the day — otherwise the timezone assertions below could not fail.
@@ -340,6 +340,50 @@ describe.each(["brand", "community"] as const)(
     });
   },
 );
+
+describe("⛳ the client sort must match the server's (dueOn asc, createdAt asc)", () => {
+  it("Codex finding: after a snooze creates a dueOn TIE, createdAt breaks it — same order the server would return", async () => {
+    // r1 is due TODAY but was created LATER; r2 is due TOMORROW but was
+    // created EARLIER. The server lists them dueOn-asc, so the initial
+    // (and correct) order is [r1 (today), r2 (tomorrow)].
+    const today = localCalendarDate();
+    const tomorrow = addCalendarDays(today, 1);
+    const r1 = due({
+      id: "r1",
+      dueOn: today,
+      createdAt: "2026-08-01T20:00:00.000Z", // later
+      creatorName: "Casey Creator",
+    });
+    const r2 = due({
+      id: "r2",
+      dueOn: tomorrow,
+      createdAt: "2026-08-01T05:00:00.000Z", // earlier
+      creatorId: "creator-2",
+      creatorName: "Robin Roster",
+    });
+    stubDue([r1, r2]);
+    render(<CreatorRemindersDueCard variant="brand" />);
+    await waitFor(() =>
+      expect(screen.getByText("Casey Creator")).toBeInTheDocument(),
+    );
+
+    // Snooze r1 (today -> tomorrow). It now TIES r2 on dueOn. The server's
+    // tiebreak (createdAt asc) would place r2 (earlier createdAt) BEFORE r1
+    // (later createdAt) — the row order must follow, not the row's PRIOR
+    // position in the array (a naive dueOn-only sort is stable and would
+    // wrongly leave r1 first, since it already led on the pre-snooze array).
+    const rows = () => screen.getAllByRole("link").map((a) => a.textContent);
+    expect(rows()).toEqual(["Casey Creator", "Robin Roster"]);
+
+    const row1 = screen.getByText("Casey Creator").closest("li")!;
+    await act(async () => {
+      within(row1).getByRole("button", { name: "Snooze" }).click();
+    });
+    await flush();
+
+    expect(rows()).toEqual(["Robin Roster", "Casey Creator"]);
+  });
+});
 
 describe("failure handling — a reminder is never silently lost", () => {
   it("rolls the row back and toasts when the PATCH fails", async () => {

@@ -128,6 +128,13 @@ export const ALERT_SOURCES = {
   // source above because this fires from a synchronous, brand-triggered action,
   // never from the nightly sweep.
   PAY_CYCLE_MATURITY_SETTLE: "pay-cycle/maturity-settle",
+  // `refundUnplaceableScheduledPost` (lib/scheduling/hooks.ts) — the
+  // compensating credit REFUND for a post that was charged but reached no
+  // publish rail. Shared library code, not one worker or one API route (all
+  // six ScheduledPost creators route through it), so it gets its own
+  // domain-scoped source rather than borrowing API_POSTS_CREATE and
+  // mislabeling a Drive-import or Ultra-drop refund as a POST /api/posts one.
+  SCHEDULING_REFUND: "scheduling/refund",
   // Manual Wise "Pay Now" lane (app/api/brand/payments/[id]/payout/wise). Records
   // the SAME Wise-funding failure codes as the worker batch lane, but under an api/
   // source so ops can tell an operator-triggered Pay-Now apart from the auto-batch.
@@ -588,6 +595,14 @@ export const ALERT_CODES = {
   // A creator PAID for a credit pack and was not credited. Always CRITICAL —
   // it needs a hand-posted ADJUSTMENT, not a retry.
   CREDIT_TOPUP_UNCREDITED: "CREDIT_TOPUP_UNCREDITED",
+  // `refundUnplaceableScheduledPost` (lib/scheduling/hooks.ts) threw while
+  // trying to give back credits for a post that was charged but never
+  // reached a publish rail. Until this code existed the failure was ONLY
+  // `console.error`'d — a creator owed a refund with nobody alerted. Always
+  // CRITICAL for the same reason CREDIT_TOPUP_UNCREDITED is: the ledger and
+  // the world now disagree, and only a human posting a manual REFUND/
+  // ADJUSTMENT can close the gap.
+  SCHEDULING_REFUND_FAILED: "SCHEDULING_REFUND_FAILED",
   // PFM / external providers
   PROVIDER_HTTP_ERROR: "PROVIDER_HTTP_ERROR",
   PROVIDER_AUTH_ERROR: "PROVIDER_AUTH_ERROR",

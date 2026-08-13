@@ -77,15 +77,26 @@
 import { sharedRedis } from "@/lib/rate-limit";
 
 /**
- * WHICH bulk flow an operation belongs to.
+ * WHICH flow an operation belongs to.
  *
- * The two flows are separate namespaces on purpose: they mint DIFFERENT things
- * (a real scheduled post vs a targetless planner row) and a creator can run
- * both. Sharing one namespace would let a plan item's key answer a post item's
- * replay check and hand back a planner row id as though it were a scheduled
- * post — silently swallowing a post the creator asked for.
+ * These are separate namespaces on purpose: they mint DIFFERENT things (a
+ * real scheduled post vs a targetless planner row vs a single "+ Add" draft
+ * shell) and a creator can run more than one at once. Sharing one namespace
+ * would let one flow's key answer another's replay check and hand back the
+ * wrong kind of row as though it were what was asked for — silently
+ * swallowing a post the creator actually wanted.
+ *
+ * `"draft-create"` — the planner's single "+ Add" row (`POST
+ * /api/posts/draft`), added for the SAME defect class the two bulk flows
+ * were fixed for: an insert can commit while its response is lost, and a
+ * creator who did not see it land presses the button again. See
+ * `app/api/posts/draft/route.ts` — that route uses ONLY the durable half
+ * (`lib/idempotency/batch-operation-record.ts`), not the Redis lease here:
+ * a single click has no concurrent-race window worth a two-phase claim, and
+ * the unique constraint on `BatchOperation` is what actually stops a
+ * duplicate row regardless.
  */
-export type BatchFlow = "batch-post" | "batch-plan";
+export type BatchFlow = "batch-post" | "batch-plan" | "draft-create";
 
 /** What the first, successful attempt produced. Returned verbatim on a replay. */
 export interface BatchOperationResult {

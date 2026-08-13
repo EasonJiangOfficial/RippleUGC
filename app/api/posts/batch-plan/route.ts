@@ -118,6 +118,7 @@ import {
   dayCapMessage,
   evaluateBatchEditAssign,
   evaluateBatchPremium,
+  isValidReferenceUrl,
   resolveRowDeal,
   type BatchOutcome,
 } from "@/lib/planner/batch-plan";
@@ -472,10 +473,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       }
 
       const editGate = await resolveCreatorEditRequestGate(userId!, plan!);
+      // ⛳ VALIDATE BEFORE THE CHARGE, NOT AFTER (Codex finding). A non-blank
+      // string is not a reference an editor can open — see
+      // `isValidReferenceUrl`'s doc for why a scheme allowlist is the floor.
       const offer = evaluateBatchEditAssign(
         editGate,
         editCount,
-        referenceVideoId.length > 0,
+        isValidReferenceUrl(referenceVideoId),
       );
 
       if (!offer.offered) {
