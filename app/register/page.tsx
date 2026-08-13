@@ -229,7 +229,24 @@ export default function RegisterPage() {
               footer={
                 <>
                   Already have an account?{" "}
-                  <Link href="/login" className={AUTH_LINK_CLASS}>
+                  {/*
+                    ⚠️ CARRY THE EDITOR DESTINATION. This was a bare `/login`,
+                    and it is the path MOST existing editors take: they arrive
+                    from /editors, see "Already have an account?", and click it
+                    WITHOUT ever submitting the form. The 409 bridge below only
+                    catches the ones who submit first, so fixing that alone left
+                    the ordinary route still dropping the callback and landing
+                    them on their default home with no way back to applying.
+                    Same literal as the 409 bridge — keep the two in step.
+                  */}
+                  <Link
+                    href={
+                      isEditorArrival
+                        ? "/login?callbackUrl=%2Fbecome-editor"
+                        : "/login"
+                    }
+                    className={AUTH_LINK_CLASS}
+                  >
                     Sign in
                   </Link>
                 </>

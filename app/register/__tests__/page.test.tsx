@@ -188,4 +188,24 @@ describe("RegisterPage — existing-email bridge (feature #60)", () => {
     const link = screen.getByRole("link", { name: /sign in to continue/i });
     expect(link).toHaveAttribute("href", "/login?callbackUrl=%2Fbecome-editor");
   });
+
+  it("⛳ an editor arrival keeps its destination on the ORDINARY sign-in link, not just the 409 bridge", async () => {
+    // The path most existing editors actually take: arrive from /editors, see
+    // "Already have an account?", click it WITHOUT submitting. Fixing only the
+    // 409 bridge left this one dropping the callback and stranding them on
+    // their default home.
+    window.history.replaceState({}, "", "/register?callbackUrl=%2Fbecome-editor");
+    render(<RegisterPage />);
+
+    const signIn = await screen.findByRole("link", { name: /Sign in/i });
+    expect(signIn).toHaveAttribute("href", "/login?callbackUrl=%2Fbecome-editor");
+  });
+
+  it("a NON-editor arrival's sign-in link stays a plain /login", async () => {
+    window.history.replaceState({}, "", "/register");
+    render(<RegisterPage />);
+
+    const signIn = await screen.findByRole("link", { name: /Sign in/i });
+    expect(signIn).toHaveAttribute("href", "/login");
+  });
 });
