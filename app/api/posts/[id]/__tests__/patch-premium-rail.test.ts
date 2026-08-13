@@ -168,6 +168,13 @@ vi.mock("@/lib/scheduling/hooks", async (importOriginal) => {
         chargeCalls.postIds.push(postId);
         chargeCalls.destinations.push(destination);
         if (chargeCalls.refuse) throw chargeCalls.refuse;
+        // ⛳ THE SEAM'S RETURN CONTRACT (2026-08-13): `{ charged }` tells the
+        // caller whether THIS call moved money, which is what licenses the
+        // route's compensating refund. A double that returned `undefined` — as
+        // this one did — makes the route destructure undefined and 500. The
+        // COMPENSATION itself is `promotion-charge-compensation.test.ts`'s
+        // subject, run against the real ledger; here it is just wiring.
+        return { charged: destination === "EXTERNAL_SHEET" };
       },
     ),
   };
