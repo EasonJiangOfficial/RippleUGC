@@ -22,7 +22,7 @@ import { EditorsClient } from "./EditorsClient";
 export const metadata: Metadata = {
   title: "Edit for Ripple | Ripple",
   description:
-    "Claim short-form editing jobs from a live queue. Earn 3.5 credits per delivered edit, one credit is one US dollar, withdraw by PayPal or Wise.",
+    "Claim short-form editing jobs from a live queue. Earn 3.5 credits per delivered edit, one credit is one US dollar, withdraw by PayPal.",
 };
 
 export default function EditorsPage() {

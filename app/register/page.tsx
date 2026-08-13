@@ -267,16 +267,27 @@ export default function RegisterPage() {
                       an unauthenticated observer learns nothing here beyond what
                       the register route's (directive-frozen) 409 already implies.
                       The bridge routes through the NORMAL login machinery with a
-                      FIXED internal callbackUrl (the enable step) — never the
-                      email, never credentials, never a role-specific login URL
-                      (which would leak the role). After the user AUTHENTICATES
-                      (proving they own the account — the binding security rail),
-                      /enable-creator turns the creator side on.
+                      FIXED internal callbackUrl — never the email, never
+                      credentials, never a role-specific login URL (which would
+                      leak the role). After the user AUTHENTICATES (proving they
+                      own the account — the binding security rail), that step
+                      turns the right thing on.
+
+                      TWO destinations, not one: an EDITOR arrival (/editors →
+                      /become-editor → here) must bridge BACK to /become-editor,
+                      not /enable-creator — /enable-creator would turn on the
+                      CREATOR side of an existing account and strand the visitor
+                      who came here to apply as an editor. Every other arrival
+                      keeps the original /enable-creator target.
                     */}
                     <p>
                       This email may already have an account.{" "}
                       <Link
-                        href="/login?callbackUrl=%2Fenable-creator"
+                        href={
+                          isEditorArrival
+                            ? "/login?callbackUrl=%2Fbecome-editor"
+                            : "/login?callbackUrl=%2Fenable-creator"
+                        }
                         className="font-medium underline underline-offset-4"
                       >
                         Sign in to continue

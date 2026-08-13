@@ -27,9 +27,16 @@
  *   - 24h claim window / 72h delivery window  -> imported LIVE from
  *     lib/editor/windows.ts (a pure leaf, browser-safe by design) so this page
  *     can never promise a deadline the sweep does not enforce.
- * PayPal / Wise withdrawal and the W-9 / W-8BEN gate: lib/editor/payout.ts
- * (EditorPayoutRail = "WISE" | "PAYPAL") and lib/editor/withdrawal.ts (a filed
- * tax form is required before canRequest is true).
+ * WITHDRAWAL RAIL: PayPal only, on purpose. lib/editor/payout.ts's
+ * EditorPayoutRail also has a "WISE" member, but that rail belongs to the
+ * flag-gated ADMIN manual-payout screen (EDITOR_PAYOUT_ENABLED, off in every
+ * environment) — no editor ever reaches it. What an editor can actually
+ * configure is lib/editor/payout-account.ts's PayPal-only destination
+ * (setEditorPayPalEmail; there is no Wise equivalent), so that is the only
+ * rail this page may promise. __tests__/design/editors-landing-facts.test.ts
+ * re-derives that from payout-account.ts's exports and fails if this drifts.
+ * The W-9 / W-8BEN gate: lib/editor/withdrawal.ts (a filed tax form is
+ * required before canRequest is true).
  */
 
 import Link from "next/link";
@@ -444,8 +451,8 @@ export function EditorsClient() {
               </div>
               <p className="mt-6 max-w-[58ch] text-body-sm text-themed-muted">
                 Credits accrue to your editor balance as you deliver. When you
-                want cash, you request a withdrawal: payouts go out by PayPal or
-                Wise, and a tax form (W-9 in the US, W-8BEN elsewhere) must be
+                want cash, you request a withdrawal: payouts go out by PayPal,
+                and a tax form (W-9 in the US, W-8BEN elsewhere) must be
                 on file before your first one.
               </p>
             </Reveal>
