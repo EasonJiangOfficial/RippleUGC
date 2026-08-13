@@ -336,6 +336,16 @@ model User {
   /// Defaults ON.
   alertsEnabled Boolean @default(true)
 
+  /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) OPT-IN visibility flag:
+  /// when true the org is listed at GET /api/editor/orgs, the browsable
+  /// directory an editor uses to apply to join a second org
+  /// (lib/editor/org-applications.ts). Defaults FALSE, deliberately the
+  /// opposite convention of `marketplaceHidden` above — unsolicited editor
+  /// applications are a product surface an org must opt INTO, not be opted
+  /// into silently. Toggling this off only removes the org from the browse
+  /// list; it does not touch existing EditorOrgApplication rows or seats.
+  openToEditorApplications Boolean @default(false)
+
   /// Org-level (role=BRAND, orgType=COMMUNITY) MASTER feature toggle for the
   /// Opportunities board (Feature 2). When false the leader nav item is gone and
   /// every leader/member opportunity route 404s (WITHOUT deleting any row), so
@@ -679,6 +689,8 @@ model User {
   createdCreatorReminders    CreatorReminder[]  @relation("CreatedCreatorReminders")
   brandInvites           BrandInvite[]            @relation("BrandInvitesCreated")
   teamInvitesCreated     TeamInvite[]             @relation("TeamInvitesCreated")
+  editorOrgApplicationsReceived EditorOrgApplication[] @relation("EditorOrgApplicationsReceived")
+  editorOrgApplicationsSent     EditorOrgApplication[] @relation("EditorOrgApplicationsSent")
   brandPayCycles         PayCycle[]               @relation("BrandPayCycles")
   creatorPayCycleEntries PayCycleEntry[]          @relation("CreatorPayCycleEntries")
   creatorFlatRateClaims  CampaignFlatRateClaim[]  @relation("CreatorFlatRateClaims")
@@ -5129,6 +5141,50 @@ model TeamInvite {
   @@index([brandId])
   @@index([token])
   @@index([brandId, role])
+}
+
+enum EditorOrgApplicationStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
+/// An EDITOR-INITIATED application to join an org, the mirror of TeamInvite's
+/// org-initiated shareable link (an editor browses GET /api/editor/orgs — orgs
+/// with `User.openToEditorApplications = true` — and applies here instead of
+/// waiting for an invite). One row per (org, editor) ever: the unique
+/// constraint below is a deliberate one-shot, same convention as
+/// `CommunityOpportunityApplication`'s (opportunityId, applicantId) — a
+/// DECLINED application is not reapplyable, matching that precedent rather
+/// than inventing a new one.
+///
+/// Acceptance does NOT happen here. lib/editor/org-applications.ts's
+/// `decideOrgApplication` flips status atomically (PENDING -> ACCEPTED, guarded
+/// by the WHERE so a double-accept race is impossible) and, only on ACCEPTED,
+/// performs the SAME `brandTeamMember.create({ role: "EDITOR" })` write the
+/// token-invite accept route uses — this table only ever RECORDS the decision,
+/// it never itself grants membership by existing.
+model EditorOrgApplication {
+  id              String                      @id @default(cuid())
+  /// The org applied to (a BRAND-role User id — brand or community).
+  orgId           String
+  /// The applying editor.
+  editorUserId    String
+  status          EditorOrgApplicationStatus  @default(PENDING)
+  /// Short note from the editor to the org, shown alongside the application.
+  message         String?                     @db.VarChar(500)
+  decidedAt       DateTime?
+  /// The org-side user (owner or manager) who accepted/declined.
+  decidedByUserId String?
+  createdAt       DateTime                    @default(now())
+  updatedAt       DateTime                    @updatedAt
+
+  org    User @relation("EditorOrgApplicationsReceived", fields: [orgId], references: [id], onDelete: Cascade)
+  editor User @relation("EditorOrgApplicationsSent", fields: [editorUserId], references: [id], onDelete: Cascade)
+
+  @@unique([orgId, editorUserId])
+  @@index([orgId, status, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([editorUserId])
 }
 
 // ─── Notifications (in-app notification center) ─────────────────────────────

@@ -21,6 +21,7 @@
  */
 import { PageHeader } from "@/components/ui/PageHeader";
 import { OrgTeamCard } from "@/components/org/OrgTeamCard";
+import { EditorOrgApplicationsPanel } from "@/components/team/EditorOrgApplicationsPanel";
 import { EditorManager } from "@/components/editor/EditorManager";
 import { VaManager } from "@/components/va/VaManager";
 
@@ -37,6 +38,10 @@ export default function CommunityTeamPage() {
       />
 
       <OrgTeamCard orgKind="community" />
+
+      <div className="border-t border-[var(--hairline)] pt-6">
+        <EditorOrgApplicationsPanel />
+      </div>
 
       <div className="border-t border-[var(--hairline)] pt-6">
         <EditorManager inviteEndpoint="/api/community/team" hideInvite />

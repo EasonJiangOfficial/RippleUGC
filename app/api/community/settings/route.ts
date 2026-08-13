@@ -57,6 +57,11 @@ const communityFields = {
   // the stable block keys a manager switched OFF for members. See
   // prisma/schema.prisma User.hiddenMemberBlocks, lib/org/member-blocks.ts.
   hiddenMemberBlocks: true,
+  // Editor-applications opt-in (Settings → Team) — present on BOTH settings
+  // routes (like todosAndWeeklyGoalsEnabled), unlike opportunitiesEnabled.
+  // See prisma/schema.prisma User.openToEditorApplications,
+  // lib/editor/org-applications.ts.
+  openToEditorApplications: true,
 } as const;
 
 const hexColor = z
@@ -116,6 +121,13 @@ const patchSchema = z.object({
   // hiddenNavItems, whose allowlist lives client-side, this one is a PRIVACY
   // setting, so only keys the shared list knows about are ever written.
   hiddenMemberBlocks: z.array(z.string().max(50)).max(50).optional(),
+  // Editor-applications opt-in (Settings → Team): when true this org appears
+  // at GET /api/editor/orgs, the browsable directory an editor uses to apply
+  // to join (lib/editor/org-applications.ts). Default false — opt-IN, unlike
+  // marketplaceHidden's opt-out convention. Owner-only (gate below), like
+  // roadmapEnabled/alertsEnabled/opportunitiesEnabled — an org-wide decision
+  // to expose the org to unsolicited applications.
+  openToEditorApplications: z.boolean().optional(),
   brandColors: z
     .object({
       primary: hexColor,
@@ -188,7 +200,8 @@ export async function PATCH(req: NextRequest) {
       parsed.data.showMemberDashboardTodos !== undefined ||
       parsed.data.hiddenNavItems !== undefined ||
       parsed.data.showMemberCommunityAnalytics !== undefined ||
-      parsed.data.hiddenMemberBlocks !== undefined) &&
+      parsed.data.hiddenMemberBlocks !== undefined ||
+      parsed.data.openToEditorApplications !== undefined) &&
     teamRole !== "OWNER"
   ) {
     return NextResponse.json(
