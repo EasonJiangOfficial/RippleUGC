@@ -203,6 +203,13 @@ export interface ComposerCampaign {
    * the same direction `PlannerSlideout` fails.
    */
   readonly brandId?: string | null;
+  /**
+   * ⛳ IS THIS A BOOSTED CAMPAIGN? (owner, 2026-08-12). Gates
+   * `PremiumRailControl` — premium posting only exists inside a boosted
+   * campaign. Absent/stale payload ⇒ treated as NOT boosted, the fail-safe
+   * direction (never offer what the server would refuse).
+   */
+  readonly fulfilment?: "NORMAL" | "BOOSTED" | null;
 }
 
 export interface NewVideoComposerProps {
@@ -1645,8 +1652,10 @@ export function NewVideoComposer({
 
                   It RENDERS NOTHING for a tier the partner does not serve, or
                   on a deployment whose handoff Sheet is unconfigured — the two
-                  states `resolvePublishRouting` silently downgrades. See
-                  lib/plan/premium-rail.ts. */}
+                  states `resolvePublishRouting` silently downgrades. It is
+                  DISABLED, with an explanation, when the selected campaign is
+                  not BOOSTED (2026-08-12) — fixable from right here, unlike
+                  the other two. See lib/plan/premium-rail.ts. */}
               <PremiumRailControl
                 gate={premiumRailGate}
                 checked={premiumRail}
@@ -1658,6 +1667,10 @@ export function NewVideoComposer({
                 // accounts are selected — deselecting a platform here lowers
                 // the price the control displays.
                 platformCount={selectedAccounts.length}
+                // ⛳ THE CAMPAIGN GATE (2026-08-12): no offer without a boosted
+                // campaign backing it. `campaign` is null when none is
+                // chosen, which correctly reads as NOT boosted.
+                campaignBoosted={campaign?.fulfilment === "BOOSTED"}
               />
               <p className="text-xs text-themed-dim">
                 Times are in your timezone. You can move it later by dragging

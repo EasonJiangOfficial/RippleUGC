@@ -91,6 +91,11 @@ const OWN_CAMPAIGN = {
   connectedAccounts: [IG_ACCOUNT],
   brandId: null,
   requiredPlatforms: [],
+  // ⬅️ 2026-08-12: premium posting requires a BOOSTED campaign. This file is
+  // about whether the toggle reaches BOTH verbs, not about the campaign gate
+  // itself (that suite is premium-rail-control.test.tsx), so boosted by
+  // default.
+  fulfilment: "BOOSTED" as const,
 };
 
 function slideoutProps(over: Record<string, unknown> = {}) {

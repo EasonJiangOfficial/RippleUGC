@@ -149,6 +149,11 @@ const CAMP_OWN = {
   brand: null,
   archivedAt: null,
   name: "My own campaign",
+  // ⬅️ 2026-08-12: premium posting requires a BOOSTED campaign — this file's
+  // fixtures all opt in (`baseRow`'s `premiumRail: true`), so the campaign
+  // they resolve to must be boosted or the handoff behaviour under test is
+  // never reached.
+  fulfilment: "BOOSTED",
 };
 const CAMP_BRAND_GATED = {
   id: "camp-brand-gated",
@@ -159,6 +164,7 @@ const CAMP_BRAND_GATED = {
   brand: { orgType: "BRAND" },
   archivedAt: null,
   name: "Gated brand campaign",
+  fulfilment: "BOOSTED",
 };
 const CAMPAIGNS: Record<string, unknown> = {
   [CAMP_OWN.id]: CAMP_OWN,
@@ -187,7 +193,12 @@ function baseRow(over: Partial<Row> = {}): Row {
     status: "SCHEDULED",
     description: "Serum routine, take 3",
     videoId: "vid-1",
-    campaignId: null,
+    // ⬅️ 2026-08-12: a BOOSTED campaign by default (was `null`) — premium
+    // posting requires one, and `premiumRail: true` below is this file's
+    // default. `SITE 2` reschedule tests never touch `campaignId`, so
+    // without this the campaign gate would downgrade every one of them to
+    // the free API rail before the reschedule behaviour under test runs.
+    campaignId: CAMP_OWN.id,
     scheduledAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
     publishJobId: "post-post-1-1000",
     creatorRequireApproval: null,

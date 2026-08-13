@@ -94,6 +94,7 @@ import { recordAlert } from "@/lib/alerts/record";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 
 const patchSchema = z.object({
   // Caption is optional and may be cleared to empty — a post can have no
@@ -1816,10 +1817,16 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // campaign — archived campaigns are excluded from the plan count, so
   // accepting posts there would let a downgraded user schedule outside
   // their limit. Matches the create-path gate in posts/route.ts.
+  // ⛳ THE FINAL CAMPAIGN'S FULFILMENT, resolved at most once, reused by the
+  // boosted-campaign refusal right below AND threaded into the promotion
+  // charge / destination re-resolutions further down this handler — so a
+  // creator can never be told "not boosted" here and then charged/handed off
+  // as if it were, or the reverse.
+  let finalCampaignFulfilment: string | null = null;
   if (nextCampaignId) {
     const campaign = await prisma.campaign.findFirst({
       where: { id: nextCampaignId, userId: userId!, archivedAt: null },
-      select: { id: true, userId: true, brandId: true },
+      select: { id: true, userId: true, brandId: true, fulfilment: true },
     });
     // Dual-account F1: an `isCreatorEnabled` brand owner's session userId IS the
     // brand id, so this ownership match ALSO matches the org's ROOT program
@@ -1830,6 +1837,42 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     if (!campaign || isOrgRootBrandCampaign(campaign)) {
       return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
     }
+    finalCampaignFulfilment = campaign.fulfilment;
+  } else if (post.campaignId) {
+    // campaignId is NOT changing in this request — read the row's EXISTING
+    // campaign. Only needed when the premium check below actually runs (a
+    // fresh `nextPremiumRail === true`); a plain caption edit never reaches
+    // this branch's result.
+    if (nextPremiumRail === true) {
+      const existingCampaign = await prisma.campaign.findUnique({
+        where: { id: post.campaignId },
+        select: { fulfilment: true },
+      });
+      finalCampaignFulfilment = existingCampaign?.fulfilment ?? null;
+    }
+  }
+
+  // ⛳ THE BOOSTED-CAMPAIGN GATE (owner, 2026-08-12, verbatim): "premium posts
+  // are boosted posts from boosted campaigns enabled, if it's a normal
+  // campaign it shouldnt allow the premium boosted posting only the api
+  // posting". EXPLICIT REFUSAL — this fires only when THIS PATCH is turning
+  // the rail ON (or re-affirming it while the window is still open;
+  // `nextPremiumRail` is `undefined` once `railLocked`, so an already-
+  // resolved row can never be "refused" by a caption edit that never touched
+  // the toggle). No final campaign at all ⇒ nothing backs a boost either.
+  if (
+    nextPremiumRail === true &&
+    finalCampaignFulfilment !== CAMPAIGN_FULFILMENT.BOOSTED
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          "Premium posting is part of a boosted campaign. Boost this campaign, or " +
+          "turn off the real-device toggle to post on the normal API rail.",
+        code: "PREMIUM_REQUIRES_BOOSTED_CAMPAIGN",
+      },
+      { status: 400 },
+    );
   }
 
   // ─── Auto Feedback re-hold gate (Codex F2) ───────────────────────────────
@@ -1976,7 +2019,13 @@ async function patchHandler(req: NextRequest, { params }: Params) {
           // (the `findFirst` at the top matches on `userId`), but the credit
           // belongs to whoever owns the post.
           userId: post.userId,
-          campaignId: post.campaignId,
+          // ⛳ THE FINAL campaign — `nextCampaignId` when THIS request is also
+          // reassigning it, else the row's own. Using `post.campaignId`
+          // unconditionally here (the pre-2026-08-12 shape) would charge/route
+          // a simultaneous campaign move against the OLD campaign's boost
+          // status instead of the one the post is actually about to belong to.
+          campaignId:
+            nextCampaignId !== undefined ? nextCampaignId : post.campaignId,
           hasVideo: true,
           hasTargets: true,
           // ⛳ PER-PLATFORM PRICING (2026-08-12) — see `promotionTargetCount`
@@ -3404,6 +3453,10 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         // would downgrade an opted-in post to the free API rail AFTER the
         // creator was charged credits for the partner one.
         premiumRail: updated.premiumRail,
+        // ⛳ THE CAMPAIGN GATE, FROM THE ROW — same reasoning as `premiumRail`
+        // above. `resolvePublishDestination` re-derives `campaignBoosted`
+        // fresh from this id (owner, 2026-08-12).
+        campaignId: updated.campaignId,
         // ⛳ THE SAME DECISION the promotion charge above was posted against,
         // rather than a third independent read of a plan that may have moved
         // since. See `requestEffectivePlan` at the top of `patchHandler`.
@@ -3768,6 +3821,8 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         // ⛳ From the ROW — see RELEASE_FROM_HOLD above. Moving a post an hour
         // later must not move it onto a different rail.
         premiumRail: updated.premiumRail,
+        // ⛳ THE CAMPAIGN GATE, FROM THE ROW — see RELEASE_FROM_HOLD above.
+        campaignId: updated.campaignId,
         // ⛳ THE SAME DECISION — see RELEASE_FROM_HOLD above. Moving a post an
         // hour later must not re-read a plan that changed in the meantime.
         plan: await requestEffectivePlan(),

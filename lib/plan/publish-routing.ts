@@ -210,9 +210,37 @@ export function resolvePublishRouting(args: {
   plan: PrismaPlan;
   premiumRail?: boolean | null;
   premiumRailAvailable?: boolean;
+  /**
+   * ⛳ IS THE POST'S CAMPAIGN A BOOSTED CAMPAIGN, RIGHT NOW? (owner, 2026-08-12,
+   * verbatim: *"premium posts are boosted posts from boosted campaigns
+   * enabled, if it's a normal campaign it shouldnt allow the premium boosted
+   * posting only the api posting"*.)
+   *
+   * A THIRD downgrade condition, same shape as `premiumRailAvailable`: absent,
+   * `false`, or "no campaign at all" all mean NOT BOOSTED, and an opt-in on a
+   * non-boosted campaign silently downgrades here exactly like an opt-in from
+   * an ineligible tier or on an unconfigured Sheet does. This function still
+   * NEVER THROWS — that stays correct for a promotion/approval read that has
+   * no HTTP response to reject with. The EXPLICIT 400 refusal the owner asked
+   * for ("the server must REFUSE it") lives one layer up, at the API routes
+   * that accept a fresh `premiumRail: true` request
+   * (`POST /api/posts`, `PATCH /api/posts/[id]`, `POST /api/posts/batch-plan`)
+   * — this predicate is the low-level, silent-downgrade backstop every LATER
+   * re-resolution (promotion, release-from-hold, reschedule, brand approval)
+   * relies on, the same role `premiumRailAvailable` already plays.
+   *
+   * ⚠️ NEVER derive this from the PLAN or from `isExternalHandoffPlan`. A
+   * boosted campaign is a per-CAMPAIGN fact (`Campaign.fulfilment`,
+   * lib/plan/boosted-campaigns.ts), orthogonal to which tiers may reach the
+   * partner rail at all — a PRO/MAX creator with zero boosted campaigns is
+   * plan-eligible and campaign-ineligible at the same time, and both gates
+   * must hold for `EXTERNAL_HANDOFF`.
+   */
+  campaignBoosted?: boolean | null;
 }): PublishRouting {
   if (!args.premiumRail) return "AUTO_PUBLISH";
   if (args.premiumRailAvailable === false) return "AUTO_PUBLISH";
+  if (!args.campaignBoosted) return "AUTO_PUBLISH";
   return isExternalHandoffPlan(args.plan) ? "EXTERNAL_HANDOFF" : "AUTO_PUBLISH";
 }
 
@@ -249,9 +277,16 @@ export function resolvePublishRouting(args: {
  * ineligible tier, or on a deployment whose handoff Sheet is unconfigured. That
  * is right for a stray flag and wrong for a rendered control — a creator would
  * flip a switch, be charged nothing, and believe they bought something. So the
- * control RENDERS NOTHING in exactly those two states. If you add a third
- * downgrade condition to `resolvePublishRouting`, `PremiumRailGate` needs a
- * third field or the composer starts selling it.
+ * control RENDERS NOTHING in exactly those two states.
+ *
+ * ⚠️ 2026-08-12 ADDED A THIRD DOWNGRADE CONDITION — `campaignBoosted` — AND IT
+ * IS DELIBERATELY NOT A THIRD HIDE STATE. The two above are things a creator
+ * cannot fix from inside this composer (upgrade a plan, provision a Sheet); a
+ * non-boosted campaign IS fixable from right here (boost the campaign) — the
+ * same HIDE-vs-DISABLE line `lib/plan/premium-rail.ts`'s header draws. So it is
+ * wired as a `PremiumRailBlockedReason` ("CAMPAIGN_NOT_BOOSTED"), rendered
+ * greyed with an explanation, not folded into `PremiumRailGate`'s two hidden
+ * reasons — see `evaluatePremiumRailOffer`'s `campaignBoosted` parameter.
  *
  * ⚠️ EVERY OTHER CLIENT STILL OMITS THE FIELD AND MUST KEEP DOING SO. The Drive
  * batch import, the Drive watch worker, the ULTRA script drop, the planner's

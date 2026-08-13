@@ -192,7 +192,12 @@ function draftRow(over: Partial<Row> = {}): Row {
     status: "SCHEDULED",
     description: "Serum routine, take 3",
     videoId: "vid-1",
-    campaignId: null,
+    // ⬅️ 2026-08-12: premium posting requires a BOOSTED campaign, so every
+    // test in this file that exercises the rail needs one — `beforeEach`
+    // wires `campaign.findUnique`/`findFirst` to answer BOOSTED for this id.
+    // The campaign-gate 400 refusal has its own describe block below, which
+    // overrides this per test.
+    campaignId: "camp-boosted",
     scheduledAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
     publishJobId: null,
     creatorRequireApproval: null,
@@ -265,8 +270,18 @@ beforeEach(() => {
   prismaMock.scheduledPost.findMany.mockResolvedValue([]);
   prismaMock.scheduledPost.count.mockResolvedValue(0);
   prismaMock.postLog.create.mockResolvedValue({});
-  prismaMock.campaign.findFirst.mockResolvedValue(null);
-  prismaMock.campaign.findUnique.mockResolvedValue(null);
+  // ⬅️ 2026-08-12: BOOSTED by default so every pre-existing rail assertion in
+  // this file keeps testing what it always tested (persistence, the promotion
+  // charge, the freeze) rather than tripping the NEW campaign-gate 400. The
+  // campaign-gate describe block below overrides this per test.
+  const boostedCampaign = {
+    id: "camp-boosted",
+    userId: USER_ID,
+    brandId: null,
+    fulfilment: "BOOSTED",
+  };
+  prismaMock.campaign.findFirst.mockResolvedValue(boostedCampaign);
+  prismaMock.campaign.findUnique.mockResolvedValue({ fulfilment: "BOOSTED" });
   prismaMock.connectedAccount.findMany.mockImplementation(
     async (a: { where?: { id?: { in?: string[] } } }) =>
       (a?.where?.id?.in ?? []).map((id) => ({
@@ -483,6 +498,83 @@ describe("3 — the rail FREEZES once the row is publishable", () => {
       params,
     });
     expect(res.status).toBe(200);
+  });
+});
+
+describe("⛳ THE CAMPAIGN GATE (owner, 2026-08-12): premium requires a BOOSTED campaign", () => {
+  // Owner, verbatim: "premium posts are boosted posts from boosted campaigns
+  // enabled, if it's a normal campaign it shouldnt allow the premium boosted
+  // posting only the api posting" — EXPLICIT REFUSAL, not the silent
+  // downgrade `resolvePublishRouting` performs internally.
+  it("REFUSES with 400 + a reason code when the row's campaign is NORMAL", async () => {
+    prismaMock.campaign.findUnique.mockResolvedValue({ fulfilment: "NORMAL" });
+    const res = await PATCH(makeReq({ ...FINALIZE, premiumRail: true }), { params });
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.code).toBe("PREMIUM_REQUIRES_BOOSTED_CAMPAIGN");
+    // Writes NOTHING and charges NOTHING — the row stays exactly as it was.
+    expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
+    expect(chargeCalls.intents).toHaveLength(0);
+  });
+
+  it("REFUSES when there is no campaign at all", async () => {
+    currentRow = draftRow({ campaignId: null });
+    const res = await PATCH(makeReq({ ...FINALIZE, premiumRail: true }), { params });
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.code).toBe("PREMIUM_REQUIRES_BOOSTED_CAMPAIGN");
+  });
+
+  it("REFUSES when reassigning to a NORMAL campaign in the SAME request", async () => {
+    prismaMock.campaign.findFirst.mockResolvedValue({
+      id: "camp-normal",
+      userId: USER_ID,
+      brandId: null,
+      fulfilment: "NORMAL",
+    });
+    const res = await PATCH(
+      makeReq({ ...FINALIZE, premiumRail: true, campaignId: "camp-normal" }),
+      { params },
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.code).toBe("PREMIUM_REQUIRES_BOOSTED_CAMPAIGN");
+  });
+
+  it("does NOT refuse a plain edit that never touches premiumRail, even on a NORMAL campaign", async () => {
+    prismaMock.campaign.findUnique.mockResolvedValue({ fulfilment: "NORMAL" });
+    const res = await PATCH(makeReq({ description: "just a caption" }), { params });
+    expect(res.status).toBe(200);
+  });
+
+  it("does NOT refuse turning premiumRail OFF on a NORMAL campaign", async () => {
+    currentRow = draftRow({ premiumRail: true });
+    prismaMock.campaign.findUnique.mockResolvedValue({ fulfilment: "NORMAL" });
+    const res = await PATCH(makeReq({ ...FINALIZE, premiumRail: false }), { params });
+    expect(res.status).toBe(200);
+    expect(writtenData().premiumRail).toBe(false);
+  });
+
+  it("does NOT refuse when the window is already CLOSED (railLocked) — a stray flag on an edit must not 400", async () => {
+    // `nextPremiumRail` is `undefined` once locked, so the explicit refusal
+    // (which only fires on `nextPremiumRail === true`) never even evaluates
+    // the campaign here — matches the existing "ignored, never refused" rule.
+    currentRow = draftRow({ publishJobId: "post-post-1-1000" });
+    targetStatuses = ["SCHEDULED"];
+    prismaMock.campaign.findUnique.mockResolvedValue({ fulfilment: "NORMAL" });
+    const res = await PATCH(makeReq({ premiumRail: true, description: "edit" }), {
+      params,
+    });
+    expect(res.status).toBe(200);
+  });
+
+  it("SUCCEEDS on a BOOSTED campaign — the gate is not a blanket refusal", async () => {
+    // Guards the guard: without this every refusal above could be explained
+    // by a route that always 400s on `premiumRail: true`.
+    const res = await PATCH(makeReq({ ...FINALIZE, premiumRail: true }), { params });
+    expect(res.status).toBe(200);
+    expect(writtenData().premiumRail).toBe(true);
+    expect(chargeCalls.intents[0].premiumRail).toBe(true);
   });
 });
 

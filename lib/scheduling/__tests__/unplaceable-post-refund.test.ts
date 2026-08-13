@@ -125,6 +125,11 @@ function intent(over: Partial<ScheduleIntent> = {}): ScheduleIntent {
     willPublish: true,
     plan: "PRO",
     premiumRail: true,
+    // ⬅️ 2026-08-12 — the campaign gate. Threaded (not left to the DB
+    // fallback: the fake Prisma above has no `campaign` delegate) so this
+    // file keeps testing the refund claims it exists for, not a vacuous
+    // "never charged in the first place". The negative case is its own test.
+    campaignBoosted: true,
     ...over,
   };
 }
@@ -327,6 +332,25 @@ describe("the refund cannot mint credits", () => {
     const refunded = entriesOfType("REFUND").reduce((n, e) => n + e.amountCredits, 0);
     const debited = -entriesOfType("DEBIT").reduce((n, e) => n + e.amountCredits, 0);
     expect(refunded).toBe(debited);
+  });
+});
+
+describe("⛳ a post whose campaign is NOT boosted was never charged either (owner, 2026-08-12)", () => {
+  it("no debit and no refund when the campaign is not boosted", async () => {
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+    queue.add.mockRejectedValue(BOOM);
+
+    await expect(
+      enqueueScheduledPublish({
+        postId: POST,
+        scheduledAt: AT,
+        intent: intent({ campaignBoosted: false }),
+      }),
+    ).rejects.toThrow(BOOM);
+
+    expect(await balance()).toBe(PRO_CREDITS);
+    expect(entriesOfType("DEBIT").length).toBe(0);
+    expect(entriesOfType("REFUND").length).toBe(0);
   });
 });
 

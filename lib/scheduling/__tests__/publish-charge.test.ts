@@ -121,6 +121,11 @@ function intent(over: Partial<ScheduleIntent> = {}): ScheduleIntent {
     // nothing and every charge assertion in this file would be vacuously true
     // without this. Opting in is what makes the post a 2-credit PREMIUM_POST.
     premiumRail: true,
+    // ⬅️ 2026-08-12 — the campaign gate. Threaded (not left to the DB
+    // fallback: the fake Prisma above has no `campaign` delegate) so this
+    // file keeps testing the double-charge/promotion claims it exists for.
+    // The negative case has its own describe block.
+    campaignBoosted: true,
     ...over,
   };
 }
@@ -497,5 +502,34 @@ describe("PER-PLATFORM PRICING — an intent with no targetCount reads the REAL 
     await recordScheduledPostPublishable(intent(), POST);
 
     expect(await balance()).toBe(PRO_CREDITS - PREMIUM);
+  });
+});
+
+describe("⛳ THE CAMPAIGN GATE (owner, 2026-08-12): the promotion charge also requires a BOOSTED campaign", () => {
+  it("does NOT charge at promotion when the campaign is NOT boosted", async () => {
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+
+    await recordScheduledPostPublishable(intent({ campaignBoosted: false }), POST);
+
+    expect(await balance()).toBe(PRO_CREDITS);
+    expect(debitEntries()).toEqual([]);
+  });
+
+  it("does NOT charge the create-then-enqueue path when the campaign is NOT boosted", async () => {
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+
+    await createScheduledPostRow(
+      intent({ campaignBoosted: false, tx: fp.tx }),
+      async () => ({ id: POST }),
+    );
+    await enqueueScheduledPublish({
+      postId: POST,
+      scheduledAt: AT,
+      intent: intent({ campaignBoosted: false }),
+    });
+
+    expect(await balance()).toBe(PRO_CREDITS);
+    expect(debitEntries()).toEqual([]);
+    expect(queue.add).toHaveBeenCalledTimes(1); // still publishes, on the free rail
   });
 });

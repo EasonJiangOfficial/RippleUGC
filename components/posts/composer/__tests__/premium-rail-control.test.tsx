@@ -261,6 +261,83 @@ describe("⛳ THE LIVE PRICE TRACKS SELECTED PLATFORMS (owner, 2026-08-12)", () 
   });
 });
 
+describe("⛳ THE CAMPAIGN GATE (owner, 2026-08-12): blocked, not hidden", () => {
+  it("a NON-boosted campaign renders the control BLOCKED, not hidden", () => {
+    render(
+      <PremiumRailControl
+        gate={gate()}
+        checked={false}
+        onChange={vi.fn()}
+        campaignBoosted={false}
+      />,
+    );
+    expect(screen.getByTestId(TOGGLE)).toBeTruthy();
+    const blocked = screen.getByTestId(`${TOGGLE}-blocked`).textContent ?? "";
+    expect(blocked).toMatch(/boosted campaign/i);
+  });
+
+  it("cannot be switched ON while the campaign is not boosted — the handler refuses", async () => {
+    const onChange = vi.fn();
+    render(
+      <PremiumRailControl
+        gate={gate()}
+        checked={false}
+        onChange={onChange}
+        campaignBoosted={false}
+      />,
+    );
+    const toggle = screen.getByTestId(TOGGLE) as HTMLButtonElement;
+    expect(toggle.disabled).toBe(true);
+    toggle.click();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("an already-opted-in post can still be switched OFF even on a non-boosted campaign", async () => {
+    // Same "you can always undo" rule as the affordability block: a campaign
+    // un-boosted after the toggle was flipped must not strand the creator.
+    const onChange = vi.fn();
+    render(
+      <PremiumRailControl
+        gate={gate()}
+        checked
+        onChange={onChange}
+        campaignBoosted={false}
+      />,
+    );
+    const toggle = screen.getByTestId(TOGGLE) as HTMLButtonElement;
+    expect(toggle.disabled).toBe(false);
+    await userEvent.click(toggle);
+    expect(onChange).toHaveBeenCalledWith(false);
+  });
+
+  it("defaults to TRUE when the parent omits it — production callers always pass the real value", () => {
+    // Guards the guard: without this default every test above that omits
+    // `campaignBoosted` would already be exercising the blocked state, which
+    // would make the assertions above meaningless.
+    const onChange = vi.fn();
+    render(
+      <PremiumRailControl gate={gate()} checked={false} onChange={onChange} />,
+    );
+    expect(screen.queryByTestId(`${TOGGLE}-blocked`)).toBeNull();
+  });
+
+  it("GUARDS THE GUARD — a BOOSTED campaign is offered and switchable", async () => {
+    const onChange = vi.fn();
+    render(
+      <PremiumRailControl
+        gate={gate()}
+        checked={false}
+        onChange={onChange}
+        campaignBoosted
+      />,
+    );
+    const toggle = screen.getByTestId(TOGGLE) as HTMLButtonElement;
+    expect(toggle.disabled).toBe(false);
+    await userEvent.click(toggle);
+    expect(onChange).toHaveBeenCalledWith(true);
+  });
+});
+
 describe("the parent can suspend it while a save is in flight", () => {
   it("disabled blocks both directions", async () => {
     const onChange = vi.fn();

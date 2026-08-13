@@ -50,6 +50,7 @@ import { loadEffectivePlan } from "@/lib/credits/effective-plan";
 import { priceCredits } from "@/lib/credits/rates";
 import { resolvePublishRouting } from "@/lib/plan/publish-routing";
 import { missingHandoffSheetEnvVars } from "@/lib/sheets/handoff-config";
+import { loadCampaignBoosted } from "./destination";
 import type { Plan } from "@prisma/client";
 import type { ScheduleIntent, ScheduleOrigin } from "./types";
 
@@ -104,11 +105,18 @@ export const PREMIUM_POST_CREDITS = priceCredits(SCHEDULED_POST_BILLABLE_ACTION,
  *
  *   · the plan must be premium-ELIGIBLE (PRO/MAX — never LITE, which has no
  *     credits, nor FREE/ADMIN);
- *   · the post must have OPTED IN (`intent.premiumRail`); and
+ *   · the post must have OPTED IN (`intent.premiumRail`);
  *   · this service must actually be able to deliver to the partner, i.e. the
  *     handoff Sheet must be configured. An unconfigured service downgrades the
  *     post to the API rail, so charging for it would bill a creator for a
- *     partner post that quietly auto-published.
+ *     partner post that quietly auto-published; and
+ *   · (2026-08-12) the post's CAMPAIGN must be BOOSTED. Owner, verbatim:
+ *     *"premium posts are boosted posts from boosted campaigns enabled, if
+ *     it's a normal campaign it shouldnt allow the premium boosted posting
+ *     only the api posting"*. `campaignBoosted` is the caller's resolved
+ *     answer — every caller here resolves it in the SAME read as the plan, so
+ *     "went to the partner" and "paid for the partner" cannot disagree about
+ *     which campaign backed the decision either.
  *
  * Returns false — meaning FREE — for every post that does not OPT IN, which is
  * still the overwhelming majority and is the owner's stated default (see
@@ -118,12 +126,17 @@ export const PREMIUM_POST_CREDITS = priceCredits(SCHEDULED_POST_BILLABLE_ACTION,
  * what still makes it return false in every environment whose handoff Sheet is
  * unconfigured, which is all of them today.
  */
-export function isPremiumRailIntent(intent: ScheduleIntent, plan: Plan): boolean {
+export function isPremiumRailIntent(
+  intent: ScheduleIntent,
+  plan: Plan,
+  campaignBoosted: boolean,
+): boolean {
   return (
     resolvePublishRouting({
       plan,
       premiumRail: intent.premiumRail,
       premiumRailAvailable: missingHandoffSheetEnvVars().length === 0,
+      campaignBoosted,
     }) === "EXTERNAL_HANDOFF"
   );
 }
@@ -526,6 +539,31 @@ async function premiumPostUnitCount(
   return Math.max(1, count);
 }
 
+/**
+ * ⛳ RESOLVE THE CAMPAIGN GATE, ONE WAY, FOR ALL THREE CHARGE SITES.
+ *
+ * `intent.campaignBoosted` when the caller already resolved it (every live
+ * caller does — see `ScheduleIntent.campaignBoosted`'s docblock), else a fresh
+ * read via `loadCampaignBoosted`, in the SAME transaction as the caller's when
+ * there is one, exactly like `premiumPostUnitCount` and the plan fallback above
+ * read through `intent.tx ?? prisma`.
+ */
+async function resolveCampaignBoosted(intent: ScheduleIntent): Promise<boolean> {
+  // ⛳ FAST PATH — NO READ WHEN THERE IS NOTHING TO GATE. `isPremiumRailIntent`
+  // returns false on its own first line for any intent that did not opt in
+  // (`resolvePublishRouting`'s `!args.premiumRail` check), so the answer here
+  // is never consulted for one. Skipping the read is not just an
+  // optimisation: every non-opted-in chargeable origin (DRIVE_BATCH_IMPORT,
+  // DRIVE_WATCH_WORKER, and CREATOR_API on the free default) would otherwise
+  // pay a `campaign.findUnique` on every single scheduled post, including
+  // every caller whose Prisma double does not model a `campaign` delegate at
+  // all — this call is unconditional (a function argument, not a lazily
+  // evaluated branch), so that would throw instead of just costing a query.
+  if (!intent.premiumRail) return false;
+  if (intent.campaignBoosted != null) return intent.campaignBoosted;
+  return loadCampaignBoosted(intent.campaignId, intent.tx ?? prisma);
+}
+
 export async function recordScheduledPostsCreated(
   intent: ScheduleIntent,
   postIds: readonly string[],
@@ -558,7 +596,7 @@ export async function recordScheduledPostsCreated(
   // same reason LITE must not: a free post can never be blocked by our own
   // plumbing. Every post that did not opt in takes this branch — and, while no
   // deployment has the handoff Sheet configured, so does every post that DID.
-  if (!isPremiumRailIntent(intent, plan)) return;
+  if (!isPremiumRailIntent(intent, plan, await resolveCampaignBoosted(intent))) return;
 
   // (4) Fail closed rather than create an uncharged post.
   const tx = intent.tx;
@@ -658,7 +696,7 @@ export async function refundUnplaceableScheduledPost(
     // `refundCredits` is bounded by Σ DEBIT for the (refType, refId) pair so it
     // could not actually over-give, but "mirror the charge's gates EXACTLY" is
     // the rule that keeps that bound from being the only defence.
-    if (!isPremiumRailIntent(intent, plan)) return;
+    if (!isPremiumRailIntent(intent, plan, await resolveCampaignBoosted(intent))) return;
 
     const result = await refundCredits({
       userId: intent.userId,
@@ -753,7 +791,7 @@ export async function recordScheduledPostPublishable(
 
   // (3b) ⛳ THE RAIL — mirrors extension point 2 exactly. The API rail is free
   // on every plan, so promoting an API-rail row to publishable costs nothing.
-  if (!isPremiumRailIntent(intent, plan)) return;
+  if (!isPremiumRailIntent(intent, plan, await resolveCampaignBoosted(intent))) return;
 
   // (4) Charge, or replay-ack a post that already paid at creation. Uses the
   // caller's transaction when there is one; otherwise its own.

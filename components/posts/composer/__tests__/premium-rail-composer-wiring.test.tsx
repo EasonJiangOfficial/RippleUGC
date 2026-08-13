@@ -122,6 +122,11 @@ const CAMPAIGN: ComposerCampaign = {
       tokenExpiresAt: null,
     },
   ],
+  // ⬅️ 2026-08-12: premium posting requires a BOOSTED campaign. This file is
+  // about whether the toggle's choice REACHES THE SERVER, not about the
+  // campaign gate itself (that suite is premium-rail-control.test.tsx), so
+  // the fixture is boosted by default.
+  fulfilment: "BOOSTED",
 };
 
 function gate(over: Partial<PremiumRailGate> = {}): PremiumRailGate {
@@ -318,6 +323,33 @@ describe("⛳ WHAT ACTUALLY REACHES THE SERVER", () => {
     setupFetch(gate({ balanceCredits: PREMIUM_RAIL_CREDIT_COST - 1 }));
     const user = userEvent.setup();
     await walkToSchedule(user);
+    const toggle = (await screen.findByTestId(TOGGLE)) as HTMLButtonElement;
+    expect(toggle.disabled).toBe(true);
+    toggle.click();
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+
+    await user.click(screen.getByRole("button", { name: /Schedule it/ }));
+    const finalize = patchBodies[patchBodies.length - 1];
+    expect(finalize).not.toHaveProperty("premiumRail");
+  });
+
+  it("⛳ a NON-boosted campaign shows the toggle BLOCKED and cannot opt in (owner, 2026-08-12)", async () => {
+    setupFetch(gate());
+    const user = userEvent.setup();
+    render(
+      <NewVideoComposer
+        campaigns={[{ ...CAMPAIGN, fulfilment: "NORMAL" }]}
+        onCreated={vi.fn()}
+        onConnectAccounts={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /^Post/ }));
+    await user.click(screen.getByRole("button", { name: /Just one/i }));
+    const fileEl = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await user.upload(fileEl, new File(["x"], "clip.mp4", { type: "video/mp4" }));
+    await advanceTo(user, "Where should it post?");
+    await advanceTo(user, "When should it go out?");
+
     const toggle = (await screen.findByTestId(TOGGLE)) as HTMLButtonElement;
     expect(toggle.disabled).toBe(true);
     toggle.click();

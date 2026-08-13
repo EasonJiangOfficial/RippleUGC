@@ -36,6 +36,7 @@ import {
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { notifyApprovalRequest } from "@/lib/messaging";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
@@ -369,6 +370,7 @@ export async function POST(req: NextRequest) {
     requireApproval: boolean;
     approvalMode: string;
     brand: { orgType: string } | null;
+    fulfilment: string;
   } | null = null;
   if (campaignId) {
     postCampaign = await prisma.campaign.findFirst({
@@ -383,6 +385,9 @@ export async function POST(req: NextRequest) {
         requireApproval: true,
         approvalMode: true,
         brand: { select: { orgType: true } },
+        // ⛳ THE BOOSTED-CAMPAIGN GATE (owner, 2026-08-12) — see the refusal
+        // right below.
+        fulfilment: true,
       },
     });
     // Dual-account F1: an `isCreatorEnabled` brand owner's session userId IS the
@@ -398,6 +403,27 @@ export async function POST(req: NextRequest) {
         { status: 404 },
       );
     }
+  }
+
+  // ⛳ THE BOOSTED-CAMPAIGN GATE (owner, 2026-08-12, verbatim): "premium posts
+  // are boosted posts from boosted campaigns enabled, if it's a normal
+  // campaign it shouldnt allow the premium boosted posting only the api
+  // posting". EXPLICIT REFUSAL, not the silent downgrade
+  // `resolvePublishRouting` performs internally — this is the fresh, creator-
+  // facing request `resolvePublishRouting`'s own docblock says must reject
+  // rather than downgrade, so a customer never believes they bought warmup
+  // and did not. No campaign at all ⇒ nothing backs a boost either.
+  const postCampaignBoosted = postCampaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED;
+  if (premiumRail && !postCampaignBoosted) {
+    return NextResponse.json(
+      {
+        error:
+          "Premium posting is part of a boosted campaign. Boost this campaign, or " +
+          "turn off the real-device toggle to post on the normal API rail.",
+        code: "PREMIUM_REQUIRES_BOOSTED_CAMPAIGN",
+      },
+      { status: 400 },
+    );
   }
 
   // Approval gate. TWO ways a post is HELD at PENDING_APPROVAL instead of
@@ -660,6 +686,12 @@ export async function POST(req: NextRequest) {
         // what makes an opted-in post cost `accounts.length` credits and an
         // API-rail post cost nothing.
         premiumRail,
+        // ⛳ THE CAMPAIGN GATE, RESOLVED ONCE, ABOVE. Threaded so the charge
+        // (recordScheduledPostsCreated) and the destination
+        // (resolvePublishDestination, via enqueueScheduledPublish below) read
+        // the identical answer this request's own 400 refusal already used —
+        // never a second, independently-timed read.
+        campaignBoosted: postCampaignBoosted,
         tx: db,
         plan: requestEffectivePlan,
       },
@@ -893,6 +925,10 @@ export async function POST(req: NextRequest) {
           targetCount: accounts.length,
           willPublish: true,
           premiumRail,
+          // ⛳ THE SAME CAMPAIGN DECISION THE CREATION CHARGE WAS POSTED
+          // AGAINST — see the comment on the `createScheduledPostRow` intent
+          // above.
+          campaignBoosted: postCampaignBoosted,
           // ⛳ THE SAME DECISION THE CREATION CHARGE WAS POSTED AGAINST. This
           // field used to be omitted, so the promotion seam and
           // `resolvePublishDestination` each reloaded the plan and could

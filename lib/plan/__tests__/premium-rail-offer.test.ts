@@ -83,6 +83,10 @@ describe("⛳ NEVER OFFERED WHERE THE SERVER SILENTLY DOWNGRADES", () => {
           plan,
           premiumRail: true,
           premiumRailAvailable: true,
+          // Keep the CAMPAIGN gate clear so this asserts the tier alone —
+          // `evaluatePremiumRailOffer` below defaults `campaignBoosted` to
+          // `true` too (see its own describe block for the `false` case).
+          campaignBoosted: true,
         }) === "EXTERNAL_HANDOFF";
 
       const offer = evaluatePremiumRailOffer(
@@ -192,6 +196,72 @@ describe("⛳ THE AFFORDABILITY PRE-CHECK — disabled, not hidden", () => {
     });
     if (!offer.offered) throw new Error("unreachable");
     expect(offer.blocked?.detail).not.toMatch(/top up/i);
+  });
+});
+
+describe("⛳ THE CAMPAIGN GATE (owner, 2026-08-12): DISABLED, not hidden, and it is fixable", () => {
+  // Owner, verbatim: "premium posts are boosted posts from boosted campaigns
+  // enabled, if it's a normal campaign it shouldnt allow the premium boosted
+  // posting only the api posting." Unlike PLAN_INELIGIBLE/RAIL_UNAVAILABLE,
+  // this IS fixable from right here ("boost this campaign"), so it is a
+  // BLOCKED reason — rendered, greyed, with the reason — not a third HIDDEN
+  // state.
+
+  it("blocks with CAMPAIGN_NOT_BOOSTED when campaignBoosted is false", () => {
+    const offer = evaluatePremiumRailOffer(gate(), 1, false);
+    expect(offer).toMatchObject({
+      offered: true,
+      blocked: { reason: "CAMPAIGN_NOT_BOOSTED" },
+    });
+  });
+
+  it("defaults to `true` for a caller that has not been updated (the batch quote)", () => {
+    // The batch quote prices N items across possibly different campaigns and
+    // cannot represent "boosted" as one flag — see the `campaignBoosted`
+    // param's own docblock. Every existing 1-arg / 2-arg call in this file
+    // keeps working because of this default.
+    const offer = evaluatePremiumRailOffer(gate());
+    expect(offer).toMatchObject({ offered: true, blocked: null });
+  });
+
+  it("outranks the money checks — a non-boosted campaign has nothing to do with the balance", () => {
+    const offer = evaluatePremiumRailOffer(
+      gate({ balanceCredits: 0, accountStatus: "FROZEN" }),
+      1,
+      false,
+    );
+    expect(offer).toMatchObject({
+      offered: true,
+      blocked: { reason: "CAMPAIGN_NOT_BOOSTED" },
+    });
+  });
+
+  it("is outranked by the two HIDE conditions — an ineligible tier is still hidden, not just blocked", () => {
+    const offer = evaluatePremiumRailOffer(
+      gate({ planEligible: false }),
+      1,
+      false,
+    );
+    expect(offer).toEqual({ offered: false, reason: "PLAN_INELIGIBLE" });
+  });
+
+  it("carries a real explanation, not a bare 'unavailable'", () => {
+    const offer = evaluatePremiumRailOffer(gate(), 1, false);
+    if (!offer.offered || !offer.blocked) throw new Error("unreachable");
+    expect(offer.blocked.detail).toMatch(/boost/i);
+    expect(offer.blocked.detail.length).toBeGreaterThan(10);
+  });
+
+  it("still reports creditMetered/requiredCredits honestly while blocked (the composer may still show the price)", () => {
+    const offer = evaluatePremiumRailOffer(gate({ balanceCredits: 42 }), 1, false);
+    expect(offer).toMatchObject({
+      offered: true,
+      blocked: { reason: "CAMPAIGN_NOT_BOOSTED" },
+      creditMetered: true,
+      requiredCredits: PREMIUM_RAIL_CREDIT_COST,
+      balanceCredits: 42,
+      shortfallCredits: 0,
+    });
   });
 });
 

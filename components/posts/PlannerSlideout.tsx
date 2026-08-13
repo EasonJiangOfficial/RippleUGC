@@ -147,6 +147,13 @@ interface CampaignOption {
   /** Brand-set required platforms (owner request 2026-07-22). Absent on
    *  stale/cached payloads → treated as no requirement. */
   requiredPlatforms?: string[];
+  /**
+   * ⛳ IS THIS A BOOSTED CAMPAIGN? (owner, 2026-08-12). Gates
+   * `PremiumRailControl` — premium posting only exists inside a boosted
+   * campaign. Absent/stale payload ⇒ treated as NOT boosted, the fail-safe
+   * direction (never offer what the server would refuse).
+   */
+  fulfilment?: "NORMAL" | "BOOSTED" | null;
 }
 
 /**
@@ -4513,7 +4520,9 @@ export function PlannerSlideout({
 
             It RENDERS NOTHING for a tier the partner does not serve, or on a
             deployment whose handoff Sheet is unconfigured — the two states
-            `resolvePublishRouting` silently downgrades. See
+            `resolvePublishRouting` silently downgrades. It is DISABLED, with
+            an explanation, when the active campaign is not BOOSTED
+            (2026-08-12) — fixable from right here, unlike the other two. See
             lib/plan/premium-rail.ts for the hide-vs-disable argument. */}
         {railOfferable && (
           <PremiumRailControl
@@ -4526,6 +4535,11 @@ export function PlannerSlideout({
             // PLATFORM now, so the shown total must track the selected
             // account count — deselecting a platform here lowers the price.
             platformCount={selectedAccounts.size}
+            // ⛳ THE CAMPAIGN GATE (2026-08-12): no offer without a boosted
+            // campaign. `activeCampaign` tracks whichever campaign this row is
+            // CURRENTLY filed under (the creator can change it in the picker
+            // above), so re-picking a campaign live-updates this gate.
+            campaignBoosted={activeCampaign?.fulfilment === "BOOSTED"}
           />
         )}
 

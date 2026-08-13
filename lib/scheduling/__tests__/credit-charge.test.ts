@@ -92,6 +92,12 @@ function intent(over: Partial<ScheduleIntent> = {}): ScheduleIntent {
     // ⬅️ 2026-08-08 — see the file header. The API rail is free, so without this
     // there is no charge for any of these tests to be about.
     premiumRail: true,
+    // ⬅️ 2026-08-12 — the campaign gate. Threaded (not left to the DB fallback,
+    // which the fake Prisma below does not implement `campaign` for) so this
+    // whole file's PREMIUM-rail assertions keep testing the charge itself
+    // rather than vacuously failing on an unrelated gate. The negative case has
+    // its own describe block.
+    campaignBoosted: true,
     ...over,
   };
 }
@@ -613,5 +619,48 @@ describe("⛳ THE API RAIL IS FREE — the 2026-08-08 ladder, pinned as a POSITI
     await createScheduledPostRow(intent(), insert("post_undeliverable"));
 
     expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("⛳ THE CAMPAIGN GATE (owner, 2026-08-12): premium posting requires a BOOSTED campaign", () => {
+  // Owner, verbatim: "premium posts are boosted posts from boosted campaigns
+  // enabled, if it's a normal campaign it shouldnt allow the premium boosted
+  // posting only the api posting". Same coupling as plan eligibility and Sheet
+  // availability — one shared predicate, so the charge and the destination can
+  // never disagree about whether the campaign backs it.
+  it("an opted-in post is NOT charged when its campaign is NOT boosted", async () => {
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
+    await createScheduledPostRow(
+      intent({ campaignBoosted: false }),
+      insert("post_not_boosted"),
+    );
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS);
+    expect([...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT")).toEqual([]);
+  });
+
+  it("still charges when the campaign IS boosted — the gate is not a blanket refusal", async () => {
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
+    await createScheduledPostRow(
+      intent({ campaignBoosted: true }),
+      insert("post_boosted"),
+    );
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS - PREMIUM);
+  });
+
+  it("no campaign at all is NOT boosted, and is not charged", async () => {
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
+    await createScheduledPostRow(
+      intent({ campaignId: null, campaignBoosted: false }),
+      insert("post_no_campaign"),
+    );
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS);
+  });
+
+  it("a non-boosted campaign is exempt from the `tx` requirement too — a free post can never be blocked by our plumbing", async () => {
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
+    await expect(
+      createScheduledPostRow(intent({ campaignBoosted: false, tx: null }), insert()),
+    ).resolves.toMatchObject({ id: "post_1" });
   });
 });

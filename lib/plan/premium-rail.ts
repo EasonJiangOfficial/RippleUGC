@@ -135,8 +135,19 @@ export type PremiumRailHiddenReason =
   /** The handoff Sheet is unconfigured on this deployment. */
   | "RAIL_UNAVAILABLE";
 
-/** Why the control is rendered but cannot be switched on. Both are fixable. */
-export type PremiumRailBlockedReason = "INSUFFICIENT_CREDITS" | "ACCOUNT_FROZEN";
+/**
+ * Why the control is rendered but cannot be switched on. All are fixable —
+ * that is the line HIDE vs DISABLE is drawn on (see the module header).
+ *
+ * `CAMPAIGN_NOT_BOOSTED` (owner, 2026-08-12): the premium rail only exists
+ * inside a BOOSTED campaign. Fixable ("boost this campaign"), unlike
+ * `PLAN_INELIGIBLE`/`RAIL_UNAVAILABLE`, so it is a BLOCKED reason and not a
+ * third HIDDEN one — see `resolvePublishRouting`'s `campaignBoosted` docblock.
+ */
+export type PremiumRailBlockedReason =
+  | "CAMPAIGN_NOT_BOOSTED"
+  | "INSUFFICIENT_CREDITS"
+  | "ACCOUNT_FROZEN";
 
 export type PremiumRailOffer =
   | { readonly offered: false; readonly reason: PremiumRailHiddenReason }
@@ -182,10 +193,19 @@ export function premiumRailCredits(n: number): string {
  *   `gate.requiredCredits` is the PER-PLATFORM unit price
  *   (`PREMIUM_RAIL_CREDIT_COST`); this function is what multiplies it out —
  *   see `lib/credits/rates.ts` v3 for why `PREMIUM_POST` prices per platform.
+ * @param campaignBoosted is the post's CURRENTLY SELECTED campaign a BOOSTED
+ *   campaign (owner, 2026-08-12)? Defaults to `true` so a caller that has not
+ *   been updated yet (the batch quote, which prices N items across possibly
+ *   different campaigns and cannot represent "boosted" as one flag) keeps its
+ *   pre-2026-08-12 behaviour — the SERVER remains the authority either way
+ *   (`resolvePublishRouting`'s own `campaignBoosted` gate). The single-post
+ *   caller (`PremiumRailControl`) always knows its one campaign and must pass
+ *   the real value.
  */
 export function evaluatePremiumRailOffer(
   gate: PremiumRailGate | null,
   platformCount = 1,
+  campaignBoosted = true,
 ): PremiumRailOffer {
   if (!gate) return { offered: false, reason: "LOADING" };
 
@@ -200,6 +220,25 @@ export function evaluatePremiumRailOffer(
   // the platform count, floored at 1 platform so a momentarily-empty selection
   // still shows a real price rather than $0.
   const requiredCredits = gate.requiredCredits * Math.max(1, Math.trunc(platformCount));
+
+  // (2b) ⛳ THE CAMPAIGN (owner, 2026-08-12). Unlike (1)/(2) this is FIXABLE
+  // from right here — "boost this campaign" — so it is a BLOCKED reason,
+  // rendered greyed with an explanation, not a third HIDDEN state. `false`
+  // outranks the money checks below: a campaign that cannot carry a premium
+  // post at all has nothing to do with the creator's balance.
+  if (!campaignBoosted) {
+    return {
+      offered: true,
+      blocked: {
+        reason: "CAMPAIGN_NOT_BOOSTED",
+        detail: PREMIUM_RAIL_CAMPAIGN_NOT_BOOSTED_DETAIL,
+      },
+      creditMetered: gate.creditMetered,
+      requiredCredits,
+      balanceCredits: gate.creditMetered ? gate.balanceCredits : 0,
+      shortfallCredits: 0,
+    };
+  }
 
   // (3) SPEC Q8 — eligible on a plan that is outside the credit system. There
   //     is no such tier today (see the docblock and the parity guard), but if
@@ -298,6 +337,15 @@ export const PREMIUM_RAIL_DEFAULT_NOTE =
 
 export const PREMIUM_RAIL_FROZEN_DETAIL =
   "Your credit account is on hold, so it can't pay for a premium post. Contact support to lift it.";
+
+/**
+ * The explanation for `CAMPAIGN_NOT_BOOSTED` (owner, 2026-08-12, in substance:
+ * "if it's a normal campaign it shouldnt allow the premium boosted posting").
+ * Says WHY, not just "unavailable" — a control that only hides teaches
+ * nobody anything; this one names the fix.
+ */
+export const PREMIUM_RAIL_CAMPAIGN_NOT_BOOSTED_DETAIL =
+  "Premium posting is part of a boosted campaign. Boost this campaign to post from a real device.";
 
 /**
  * The cost sentence — or `null` on a plan with no credits, which is what makes

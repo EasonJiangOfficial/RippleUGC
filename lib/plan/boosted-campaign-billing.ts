@@ -483,6 +483,41 @@ export interface UnboostCampaignResult {
  * ⚠️ NO CREDIT WRITE HAPPENS HERE AT ALL, which is why there is no idempotency
  * key: the only mutation is `fulfilment → NORMAL`, and setting a column to the
  * value it already holds is its own idempotency.
+ *
+ * ═══ WHAT HAPPENS TO PREMIUM POSTS ALREADY SCHEDULED ON THIS CAMPAIGN? ═════
+ * (owner, 2026-08-12's boosted-campaign-gates-premium rule.) DECIDED, not
+ * left as a gap, and it follows the SAME pattern this file already uses for
+ * entitlement loss (`sweepOneUser`'s `!isExternalHandoffPlan(plan)` branch
+ * above) rather than inventing a second one:
+ *
+ *   · A post NOT YET charged/handed off (still `PENDING_APPROVAL`, or a
+ *     `BATCH_PLAN` shell that has not been scheduled) re-resolves its rail
+ *     the NEXT time a decision is actually made for it — brand approval,
+ *     promotion, release-from-hold, reschedule — and EVERY one of those
+ *     re-reads `Campaign.fulfilment` fresh via `loadCampaignBoosted`
+ *     (`lib/scheduling/destination.ts`) rather than trusting a stale flag.
+ *     An un-boosted campaign therefore downgrades that post to the free API
+ *     rail for FREE, automatically, with no credit ever taken — the same
+ *     structural guarantee that already stops a plan downgrade or an
+ *     unconfigured handoff Sheet from splitting the charge from the
+ *     destination (see `resolvePublishDestination`'s "ONE DECISION, NOT
+ *     THREE READS" section).
+ *   · A post ALREADY charged and ALREADY handed off (`publishHandoff =
+ *     SHEET_PENDING` — the partner already has the row) is NOT retroactively
+ *     affected. This mirrors this function's OWN rule one level up: the
+ *     campaign's un-boost does not refund the period already paid for
+ *     because the OWNER's cost is already committed; a post's un-boost does
+ *     not un-hand-it-off for the identical reason — the partner is already
+ *     warming/posting it, and there is no "un-append the Sheet row" that
+ *     would not risk a double-post.
+ *
+ * The consequence: "charged a credit and then published on the free rail
+ * unrefunded" cannot occur AT ALL, for either post — not "is refunded after
+ * the fact" but structurally unreachable, because the charge and the
+ * destination are never resolved independently (both call
+ * `resolvePublishRouting` with the SAME fresh `campaignBoosted` read). If a
+ * FUTURE change ever lets a charge and a destination resolve from two
+ * different reads again, THAT is the bug to fix — not a new refund path here.
  */
 export async function unboostCampaign(input: {
   userId: string;

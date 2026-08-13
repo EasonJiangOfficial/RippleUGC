@@ -95,6 +95,12 @@ function intent(over: Partial<ScheduleIntent> = {}): ScheduleIntent {
     hasVideo: true,
     hasTargets: true,
     willPublish: true,
+    // ⬅️ 2026-08-12 — the campaign gate. Threaded so this file's PLAN/rail
+    // assertions keep testing what they always tested, without silently
+    // touching `client.campaign` (this file's `clientReturning` stubs only
+    // `user`). The negative case and the DB-fallback path have their own
+    // describe block below.
+    campaignBoosted: true,
     ...over,
   };
 }
@@ -330,6 +336,7 @@ describe("resolvePublishDestination — activation is gated on the Sheet existin
         plan: "PRO",
         premiumRail: true,
         premiumRailAvailable: false,
+        campaignBoosted: true,
       }),
     ).toBe("AUTO_PUBLISH");
     provisionSheet();
@@ -338,6 +345,7 @@ describe("resolvePublishDestination — activation is gated on the Sheet existin
         plan: "PRO",
         premiumRail: true,
         premiumRailAvailable: true,
+        campaignBoosted: true,
       }),
     ).toBe("EXTERNAL_HANDOFF");
   });
@@ -631,4 +639,97 @@ describe("⛳ a THREADED plan and a RELOADED one resolve identically", () => {
       expect(viaThread).toBe(viaReload);
     },
   );
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⛳ THE CAMPAIGN GATE (owner, 2026-08-12): "premium posts are boosted posts
+// from boosted campaigns enabled, if it's a normal campaign it shouldnt allow
+// the premium boosted posting only the api posting"
+// ═══════════════════════════════════════════════════════════════════════════
+/** Stubs BOTH `user.findUnique` (plan fallback) and `campaign.findUnique`
+ *  (campaign-boosted fallback), for the tests that exercise the DB read. */
+function clientReturningWithCampaign(
+  user: unknown,
+  campaign: { fulfilment: string } | null,
+) {
+  const findUnique = vi.fn().mockResolvedValue(user);
+  const campaignFindUnique = vi.fn().mockResolvedValue(campaign);
+  return {
+    client: {
+      user: { findUnique },
+      campaign: { findUnique: campaignFindUnique },
+    } as never,
+    findUnique,
+    campaignFindUnique,
+  };
+}
+
+describe("resolvePublishDestination — the CAMPAIGN gate", () => {
+  it("an eligible, opted-in, DELIVERABLE post is downgraded when the campaign is NOT boosted", async () => {
+    const { client } = clientReturning(settledUser("PRO"));
+    await expect(
+      resolvePublishDestination(premiumIntent({ campaignBoosted: false }), client),
+    ).resolves.toBe("PUBLISH_QUEUE");
+  });
+
+  it("no campaign at all is NOT boosted", async () => {
+    const { client } = clientReturning(settledUser("PRO"));
+    await expect(
+      resolvePublishDestination(
+        premiumIntent({ campaignId: null, campaignBoosted: false }),
+        client,
+      ),
+    ).resolves.toBe("PUBLISH_QUEUE");
+  });
+
+  it("outranks nothing and is outranked by nothing — still downgraded on an ineligible tier or an unconfigured Sheet even if `campaignBoosted` were (wrongly) true", async () => {
+    for (const plan of ["LITE", "FREE", "ADMIN"] as const) {
+      const { client } = clientReturning(settledUser(plan));
+      await expect(
+        resolvePublishDestination(premiumIntent({ campaignBoosted: true }), client),
+      ).resolves.toBe("PUBLISH_QUEUE");
+    }
+    unprovisionSheet();
+    const { client } = clientReturning(settledUser("PRO"));
+    await expect(
+      resolvePublishDestination(premiumIntent({ campaignBoosted: true }), client),
+    ).resolves.toBe("PUBLISH_QUEUE");
+  });
+
+  it("re-reads `campaign.fulfilment` fresh when the intent omits `campaignBoosted` — the DB fallback", async () => {
+    const boosted = clientReturningWithCampaign(settledUser("PRO"), {
+      fulfilment: "BOOSTED",
+    });
+    await expect(
+      resolvePublishDestination(
+        intent({ premiumRail: true, campaignBoosted: undefined }),
+        boosted.client,
+      ),
+    ).resolves.toBe("EXTERNAL_SHEET");
+    expect(boosted.campaignFindUnique).toHaveBeenCalledWith({
+      where: { id: "camp-1" },
+      select: { fulfilment: true },
+    });
+
+    const normal = clientReturningWithCampaign(settledUser("PRO"), {
+      fulfilment: "NORMAL",
+    });
+    await expect(
+      resolvePublishDestination(
+        intent({ premiumRail: true, campaignBoosted: undefined }),
+        normal.client,
+      ),
+    ).resolves.toBe("PUBLISH_QUEUE");
+  });
+
+  it("a THREADED campaignBoosted is never re-read — the fallback is a fallback, not a double-check", async () => {
+    const { client, campaignFindUnique } = clientReturningWithCampaign(
+      settledUser("PRO"),
+      { fulfilment: "NORMAL" }, // would downgrade if it were ever consulted
+    );
+    await expect(
+      resolvePublishDestination(premiumIntent({ campaignBoosted: true }), client),
+    ).resolves.toBe("EXTERNAL_SHEET");
+    expect(campaignFindUnique).not.toHaveBeenCalled();
+  });
 });

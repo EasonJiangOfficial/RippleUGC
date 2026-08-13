@@ -71,7 +71,17 @@ vi.mock("@/lib/prisma", () => {
       findMany: vi.fn(async () => []),
       updateMany: vi.fn(async () => ({ count: 0 })),
     },
-    campaign: { findUnique: vi.fn(async () => null), findFirst: vi.fn(async () => null) },
+    // ⬅️ 2026-08-12: `camp-1` (every `seedHeldPost` fixture's campaign) is
+    // BOOSTED — premium posting requires one, and `seedHeldPost` opts in
+    // (`premiumRail: true`) precisely so the handoff behaviour under test is
+    // reachable. `resolvePublishDestination`'s `loadCampaignBoosted` fallback
+    // reads this by id.
+    campaign: {
+      findUnique: vi.fn(async ({ where }: any) =>
+        where?.id === "camp-1" ? { fulfilment: "BOOSTED" } : null,
+      ),
+      findFirst: vi.fn(async () => null),
+    },
     video: { findUnique: vi.fn(async () => null) },
     creatorApprovalChannel: { findUnique: vi.fn(async () => null) },
     campaignMessaging: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null) },

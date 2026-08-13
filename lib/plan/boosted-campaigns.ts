@@ -128,14 +128,25 @@ export const BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH = 2500;
  * on an edit returns $0.125. Pricing the thing the owner most wants sold at zero
  * margin is the trap. At 50 it returns $0.50 per credit (50% margin).
  *
- * ⚠️ NO LONGER THE BEST RATE IN THE TABLE, AND THAT IS FINE. Through v2 this
- * paragraph said 50 credits was the best per-credit return anywhere — true
- * when `PREMIUM_POST` was a flat 2 credits (40% margin). Since 2026-08-12's
- * per-platform pricing (`PREMIUM_POST` at 0.5 credits/platform,
- * lib/credits/rates.ts v3) that action returns a CONSTANT 60% per credit,
- * ahead of a boost's 50%. The 50-not-25 argument above is unaffected — it
- * only ever compared against break-even, never against the other actions'
- * rank — so nothing here needed to move when PREMIUM_POST's did.
+ * ⚠️ NO LONGER THE BEST RATE IN THE TABLE, AND THAT IS FINE — BECAUSE THE TWO
+ * NO LONGER COMPETE. Through v2 this paragraph said 50 credits was the best
+ * per-credit return anywhere — true when `PREMIUM_POST` was a flat 2 credits
+ * (40% margin), and it mattered because a customer's credit could go to
+ * either action, so pricing the boost second-best would have made it the
+ * worse thing to spend a credit on. Since 2026-08-12's per-platform pricing
+ * (`PREMIUM_POST` at 0.5 credits/platform, lib/credits/rates.ts v3) that
+ * action returns a CONSTANT 60% per credit, ahead of a boost's 50% — which
+ * would still be the inverted-incentive problem, EXCEPT that the SAME date
+ * gated `PREMIUM_POST` behind a boosted campaign (owner, verbatim: *"premium
+ * posts are boosted posts from boosted campaigns enabled, if it's a normal
+ * campaign it shouldnt allow the premium boosted posting"* —
+ * `lib/plan/publish-routing.ts`'s `campaignBoosted` gate). A credit can no
+ * longer choose between the two: buying ANY premium post requires the boost
+ * FIRST, so the boost is the entitlement and the premium post is what it
+ * buys, not a competing purchase. Ranking them against each other is now the
+ * wrong question — the 50-not-25 argument above is the one that still holds,
+ * because it only ever compared against break-even, never against
+ * PREMIUM_POST's rank.
  *
  * ⚠️⚠️ THIS IS NOW CHARGED, AND IT IS THE ONLY RECURRING CHARGE IN THE REPO.
  * Until 2026-08-09 this paragraph read "NOTHING CHARGES IT YET, AND NOTHING

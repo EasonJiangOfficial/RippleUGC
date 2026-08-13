@@ -209,4 +209,19 @@ export interface ScheduleIntent {
    * the documented default (`PREMIUM_RAIL_OPT_IN_DEFAULT`).
    */
   premiumRail?: boolean | null;
+  /**
+   * ⛳ IS `campaignId`'s CAMPAIGN BOOSTED, RIGHT NOW? Owner, 2026-08-12: premium
+   * posting only exists inside a boosted campaign — a normal campaign gets the
+   * API rail and nothing else. Threaded EXACTLY like `plan`: the caller's
+   * already-resolved read, reused by both the charge (`isPremiumRailIntent`)
+   * and the destination (`resolvePublishDestination`) so the two cannot
+   * disagree about whether this post's campaign still backs a premium post.
+   *
+   * `false` / `undefined` / no `campaignId` all mean "not boosted" — there is
+   * no such thing as a premium post with no boosted campaign behind it. Absent,
+   * each consumer re-derives it from `campaignId` via
+   * `loadCampaignBoosted` (`./destination.ts`), which is one extra read per
+   * call rather than a silently wrong answer.
+   */
+  campaignBoosted?: boolean | null;
 }

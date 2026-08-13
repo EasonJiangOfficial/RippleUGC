@@ -194,6 +194,11 @@ function req(): NextRequest {
       // handoff for this suite to be about. (The tier still has to be eligible
       // — see PAID_MAX_ROW — so both halves are exercised.)
       premiumRail: true,
+      // ⬅️ 2026-08-12: premium posting also requires a BOOSTED campaign —
+      // `db.campaign.findFirst` below answers BOOSTED for this id. Without it
+      // the route's own 400 refusal would fire before this suite's Sheet
+      // handoff behaviour is ever reached.
+      campaignId: "camp-1",
     }),
     headers: { "content-type": "application/json" },
   });
@@ -216,7 +221,19 @@ beforeEach(() => {
   db.connectedAccount.findMany.mockResolvedValue([
     { id: ACCOUNT_ID, userId: USER_ID, platform: "INSTAGRAM", username: "ig_user" },
   ]);
-  db.campaign.findFirst.mockResolvedValue(null);
+  // ⬅️ 2026-08-12: BOOSTED — see `req()`'s `campaignId`. This suite is about
+  // the Sheet-handoff RESPONSE, not the campaign gate, so the fixture must
+  // clear that gate to reach the behaviour under test.
+  db.campaign.findFirst.mockResolvedValue({
+    id: "camp-1",
+    userId: USER_ID,
+    brandId: null,
+    name: "Campaign",
+    requireApproval: false,
+    approvalMode: "IN_APP",
+    brand: null,
+    fulfilment: "BOOSTED",
+  });
   db.scheduledPost.create.mockImplementation(
     async ({ data }: { data: Record<string, unknown> }) => ({
       id: `post-${++store.seq}`,

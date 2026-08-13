@@ -631,6 +631,11 @@ export async function handleApprovalDecision(
       // would approve an opted-in post onto the free API rail after the
       // creator paid credits for the partner one.
       premiumRail: post.premiumRail,
+      // ⛳ THE CAMPAIGN GATE (2026-08-12) — `resolvePublishDestination`
+      // re-derives `campaignBoosted` fresh from this id. Without it a
+      // campaign un-boosted between schedule and approval would still be
+      // handed off here.
+      campaignId: post.campaignId,
       ...(approvalPlan ? { plan: approvalPlan } : {}),
     } as const;
 

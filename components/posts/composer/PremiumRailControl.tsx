@@ -71,6 +71,21 @@ export interface PremiumRailControlProps {
    * selection change.
    */
   readonly platformCount?: number;
+  /**
+   * ⛳ IS THE CURRENTLY SELECTED CAMPAIGN BOOSTED? (owner, 2026-08-12).
+   * Premium posting only exists inside a boosted campaign — a normal campaign
+   * gets the API rail and nothing else. Pass the selected campaign's
+   * `fulfilment === "BOOSTED"`.
+   *
+   * Defaults to `true` for the SAME reason `evaluatePremiumRailOffer`'s own
+   * parameter does: a caller that has not been updated (a future third
+   * mount, a visual harness) keeps its pre-2026-08-12 behaviour rather than
+   * having every existing render suddenly show a new blocked state. Both
+   * production callers (`NewVideoComposer`, `PlannerSlideout`) pass the real
+   * value explicitly — the fail-safe direction lives THERE, in what they
+   * pass, not in this default.
+   */
+  readonly campaignBoosted?: boolean;
 }
 
 export function PremiumRailControl({
@@ -80,8 +95,9 @@ export function PremiumRailControl({
   disabled,
   testId = "premium-rail-toggle",
   platformCount = 1,
+  campaignBoosted = true,
 }: PremiumRailControlProps) {
-  const offer = evaluatePremiumRailOffer(gate, platformCount);
+  const offer = evaluatePremiumRailOffer(gate, platformCount, campaignBoosted);
 
   // LOADING / PLAN_INELIGIBLE / RAIL_UNAVAILABLE — see the docblock. Nothing is
   // rendered, so nothing is promised.

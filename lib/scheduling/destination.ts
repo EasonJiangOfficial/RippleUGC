@@ -45,6 +45,7 @@ import {
   isExternalHandoffPlan,
   resolvePublishRouting,
 } from "@/lib/plan/publish-routing";
+import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 import { missingHandoffSheetEnvVars } from "@/lib/sheets/handoff-config";
 import type { ScheduleIntent } from "./types";
 
@@ -80,7 +81,13 @@ export type PublishDestination = "PUBLISH_QUEUE" | "EXTERNAL_SHEET";
 export interface PublishDestinationIntent
   extends Pick<
     ScheduleIntent,
-    "userId" | "hasVideo" | "willPublish" | "premiumRail" | "plan"
+    | "userId"
+    | "hasVideo"
+    | "willPublish"
+    | "premiumRail"
+    | "plan"
+    | "campaignId"
+    | "campaignBoosted"
   > {
   /**
    * Diagnostic only — named in the rollout-gate warning. Widened to `string`
@@ -201,6 +208,32 @@ function isTrialActive(trialEndsAt: Date | null): boolean {
 }
 
 /**
+ * ⛳ IS `campaignId`'s CAMPAIGN BOOSTED, RIGHT NOW?
+ *
+ * The fallback read `resolvePublishDestination` and `lib/scheduling/hooks.ts`
+ * both use when their caller has not already threaded `intent.campaignBoosted`
+ * — mirrors `effectivePlanForHandoff`'s role for `plan`. Read fresh every time:
+ * a campaign's `fulfilment` can change between when a post opted into the
+ * premium rail and when its destination/charge is actually resolved (creation,
+ * promotion, release-from-hold, reschedule, brand approval), and each of those
+ * moments must see the CURRENT answer, not a stale one.
+ *
+ * No `campaignId` ⇒ `false`. There is no such thing as a premium post with no
+ * boosted campaign behind it (owner, 2026-08-12).
+ */
+export async function loadCampaignBoosted(
+  campaignId: string | null | undefined,
+  client: Pick<typeof prisma, "campaign"> = prisma,
+): Promise<boolean> {
+  if (!campaignId) return false;
+  const campaign = await client.campaign.findUnique({
+    where: { id: campaignId },
+    select: { fulfilment: true },
+  });
+  return campaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED;
+}
+
+/**
  * ⛳ EXTENSION POINT 3 of 3 — DESTINATION CHOICE (spec Q4, as amended by the
  * 2026-08-08 two-rail ladder — see the module header).
  *
@@ -232,7 +265,7 @@ function isTrialActive(trialEndsAt: Date | null): boolean {
  */
 export async function resolvePublishDestination(
   intent: PublishDestinationIntent,
-  client: Pick<typeof prisma, "user"> = prisma,
+  client: Pick<typeof prisma, "user" | "campaign"> = prisma,
 ): Promise<PublishDestination> {
   if (!intent.willPublish || !intent.hasVideo) return "PUBLISH_QUEUE";
 
@@ -317,14 +350,33 @@ export async function resolvePublishDestination(
   // fall back to auto-publishing.
   const missing = missingHandoffSheetEnvVars();
 
-  // ⛳ THE RAIL. Plan ELIGIBILITY, the per-post opt-in, AND deliverability,
-  // resolved by the one shared predicate `lib/scheduling/hooks.ts` charges
-  // against — so a post can never reach the partner without paying, or pay
-  // without reaching them. Absent opt-in ⇒ the API rail, every plan's default.
+  // ⛳ THE CAMPAIGN GATE (owner, 2026-08-12). Threaded when the caller already
+  // resolved it (the same object the create-time charge read), else re-derived
+  // fresh from `campaignId` — see `loadCampaignBoosted`'s docblock for why a
+  // fresh read and not a cached one.
+  //
+  // ⚠️ SKIPPED ENTIRELY WHEN THERE IS NOTHING TO GATE. `resolvePublishRouting`
+  // returns AUTO_PUBLISH on its very first line for any intent that did not
+  // opt in, so the answer is never consulted for one — and every post that
+  // never opts in (the overwhelming majority) must not pay a `campaign`
+  // lookup, or crash callers whose Prisma double does not model one, for a
+  // question whose answer cannot change the outcome. Mirrors
+  // `resolveCampaignBoosted`'s fast path in ./hooks.ts.
+  const campaignBoosted = !intent.premiumRail
+    ? false
+    : (intent.campaignBoosted ??
+      (await loadCampaignBoosted(intent.campaignId, client)));
+
+  // ⛳ THE RAIL. Plan ELIGIBILITY, the per-post opt-in, the CAMPAIGN, AND
+  // deliverability, resolved by the one shared predicate
+  // `lib/scheduling/hooks.ts` charges against — so a post can never reach the
+  // partner without paying, or pay without reaching them. Absent opt-in ⇒ the
+  // API rail, every plan's default.
   const routing = resolvePublishRouting({
     plan,
     premiumRail: intent.premiumRail,
     premiumRailAvailable: missing.length === 0,
+    campaignBoosted,
   });
   if (routing !== "EXTERNAL_HANDOFF") {
     // Deliberately NOT silent when CONFIGURATION is the ONLY reason we
@@ -357,6 +409,27 @@ export async function resolvePublishDestination(
           `(${missing.join(", ")} missing or blank). Falling back to the publish queue — ` +
           `this post WILL auto-publish on the API rail, and it was NOT charged the ` +
           `2 PREMIUM_POST credits. Provision the Sheet to activate the partner rail.`,
+      );
+    }
+    // ⛳ SAME DISCIPLINE, FOR THE CAMPAIGN GATE. `missing.length === 0` so this
+    // never doubles up with the Sheet warning above — the Sheet reason is
+    // reported first when both are true. An ELIGIBLE, OPTED-IN creator whose
+    // campaign is not boosted at resolution time is either a normal race (the
+    // campaign was un-boosted between the request's own 400 check and this
+    // later re-resolution — approval, reschedule, release-from-hold) or a bug
+    // in a caller that skipped the route-level refusal; either way it is worth
+    // a line, not a flood — every other downgrade reason is silent by design.
+    if (
+      missing.length === 0 &&
+      intent.premiumRail &&
+      isExternalHandoffPlan(plan) &&
+      !campaignBoosted
+    ) {
+      console.warn(
+        `[scheduling] post ${intent.userId}/${intent.origin ?? "?"} asked for the PREMIUM ` +
+          `(partner) rail, but its campaign (${intent.campaignId ?? "none"}) is not a ` +
+          `BOOSTED campaign. Falling back to the publish queue — this post WILL ` +
+          `auto-publish on the API rail, and it was NOT charged PREMIUM_POST credits.`,
       );
     }
     return "PUBLISH_QUEUE";

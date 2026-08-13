@@ -163,10 +163,16 @@ describe("⚠️ 50 CREDITS AND NOT 25 — the most load-bearing number here", (
     expect(boost).toBe(50);
     expect(premiumPost).toBe(60);
     expect(edit).toBe(12.5);
-    // ⚠️ ORDER FLIPPED 2026-08-12: PREMIUM_POST's per-credit margin is now
-    // CONSTANT at 60% (rates.ts's "FAN-OUT" section), which is BETTER than
-    // BOOSTED_CAMPAIGN's 50% — through v2 boost was the best rate in the
-    // table (a flat 2-credit premium post returned only 40%/credit). Both
+    // ⚠️ ORDER FLIPPED 2026-08-12, AND IT NO LONGER MATTERS WHICH ONE LEADS.
+    // PREMIUM_POST's per-credit margin is now CONSTANT at 60% (rates.ts's
+    // "FAN-OUT" section), ahead of BOOSTED_CAMPAIGN's 50% — through v2 boost
+    // was the best rate in the table (a flat 2-credit premium post returned
+    // only 40%/credit), and back then the ordering was load-bearing because a
+    // credit could buy EITHER action. The SAME date gated PREMIUM_POST behind
+    // a boosted campaign (owner: "premium posts are boosted posts from
+    // boosted campaigns enabled" — lib/plan/publish-routing.ts's
+    // `campaignBoosted` gate), so a credit can no longer choose between them:
+    // the boost is the entitlement, the premium post is what it buys. Both
     // still comfortably beat editing, which remains the thinnest margin.
     expect(premiumPost).toBeGreaterThan(boost);
     expect(boost).toBeGreaterThan(edit);

@@ -69,6 +69,10 @@ function heldIntent(over: Partial<ScheduleIntent> = {}): ScheduleIntent {
     tx: fp.tx,
     plan: "PRO",
     premiumRail: true,
+    // ⬅️ 2026-08-12 — the campaign gate. Threaded (not left to the DB
+    // fallback: the fake Prisma has no `campaign` delegate) so this file
+    // keeps testing the PLAN/rail-agreement claims it exists for.
+    campaignBoosted: true,
     ...over,
   };
 }
@@ -99,6 +103,7 @@ describe("⛳ a HELD post is not billed for a rail that has not been chosen yet"
         willPublish: false,
         premiumRail: true,
         plan: "PRO",
+        campaignBoosted: true,
       }),
     ).toBe("PUBLISH_QUEUE");
     // …so the charge seam must refuse to bill it.
@@ -118,6 +123,7 @@ describe("⛳ a HELD post is not billed for a rail that has not been chosen yet"
       willPublish: true,
       premiumRail: true,
       plan: "LITE",
+      campaignBoosted: true,
     });
     expect(deliveredTo).toBe("PUBLISH_QUEUE");
 
@@ -148,6 +154,7 @@ describe("⛳ a HELD post is not billed for a rail that has not been chosen yet"
       willPublish: true,
       premiumRail: true,
       plan: "PRO",
+      campaignBoosted: true,
     });
     expect(deliveredTo).toBe("EXTERNAL_SHEET");
 
@@ -161,6 +168,7 @@ describe("⛳ a HELD post is not billed for a rail that has not been chosen yet"
         willPublish: true,
         premiumRail: true,
         plan: "PRO",
+        campaignBoosted: true,
       },
       "post_up",
     );
@@ -194,5 +202,77 @@ describe("the charge still lands for every post that IS being enqueued now", () 
       "post_twice",
     );
     expect(PRO_CREDITS - balance()).toBe(PREMIUM);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("⛳ THE CAMPAIGN GATE, THE SAME AGREEMENT (owner, 2026-08-12)", () => {
+  it("⛳ THE MONEY: charged while boosted, campaign un-boosted before approval, delivered FREE — no shortfall", async () => {
+    // Day 0 — a PRO creator opts in on a post filed under a BOOSTED campaign;
+    // the brand holds it.
+    await createScheduledPostRow(
+      heldIntent({ campaignBoosted: true }),
+      async () => ({ id: "post_unboosted" }),
+    );
+
+    // Day 3 — the campaign is un-boosted (owner un-boosts it, or the sweep
+    // suspends it). The brand approves; the approval path re-resolves the
+    // destination from what is true NOW.
+    const deliveredTo = await resolvePublishDestination({
+      origin: "BRAND_APPROVAL",
+      userId: USER,
+      hasVideo: true,
+      willPublish: true,
+      premiumRail: true,
+      plan: "PRO",
+      campaignBoosted: false,
+    });
+    expect(deliveredTo).toBe("PUBLISH_QUEUE");
+
+    // The SAME invariant as the plan-downgrade case above: nobody pays for
+    // the partner rail unless the post is actually handed to the partner.
+    expect(
+      PRO_CREDITS - balance(),
+      "the creator was debited for the PREMIUM rail and the post went out on the free API rail — no refund exists for this",
+    ).toBe(0);
+  });
+
+  it("not charged while un-boosted, campaign re-boosted, delivered on the PARTNER rail", async () => {
+    await createScheduledPostRow(
+      heldIntent({ campaignBoosted: false }),
+      async () => ({ id: "post_reboosted" }),
+    );
+    expect(balance()).toBe(PRO_CREDITS);
+
+    const deliveredTo = await resolvePublishDestination({
+      origin: "BRAND_APPROVAL",
+      userId: USER,
+      hasVideo: true,
+      willPublish: true,
+      premiumRail: true,
+      plan: "PRO",
+      campaignBoosted: true,
+    });
+    expect(deliveredTo).toBe("EXTERNAL_SHEET");
+
+    await recordScheduledPostPublishable(
+      {
+        origin: "CREATOR_API",
+        userId: USER,
+        campaignId: "camp-1",
+        hasVideo: true,
+        hasTargets: true,
+        willPublish: true,
+        premiumRail: true,
+        plan: "PRO",
+        campaignBoosted: true,
+      },
+      "post_reboosted",
+    );
+
+    expect(
+      PRO_CREDITS - balance(),
+      "the post reached the partner's Sheet unbilled",
+    ).toBe(PREMIUM);
   });
 });
