@@ -149,6 +149,9 @@ import {
   seedCampaignIdForAddRow,
 } from "@/lib/planner/add-row-slot";
 import { deleteActionFor } from "@/lib/planner/delete-decision";
+import { PLANNER_UNDO_MS } from "@/lib/planner/deferred-delete";
+import { usePlannerDeferredDelete } from "@/lib/hooks/usePlannerDeferredDelete";
+import { PlannerUndoSnackbar } from "@/components/posts/PlannerUndoSnackbar";
 import { canRescheduleInline } from "@/lib/planner/inline-reschedule";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { safeJson } from "@/lib/safe-json";
@@ -447,15 +450,6 @@ export function PostPlannerTable({
 
 
   /**
-   * FIX 2 — confirm dialog for deleting SCHEDULED / PUBLISHING posts.
-   * Closed when null; carries the post snapshot when a confirm is open.
-   */
-  const [deleteConfirm, setDeleteConfirm] = useState<{
-    postId: string;
-    title: string;
-  } | null>(null);
-
-  /**
    * FIX 4 — drag overlay snapshot. `activeId` is the id of the row
    * currently being dragged; the DragOverlay renders a faded clone in
    * the cursor while the original stays in place. `activeOverPhase`
@@ -481,6 +475,43 @@ export function PostPlannerTable({
   );
 
   const fetchSeq = useRef(0);
+
+  /**
+   * FIX 2, extended (owner, 2026-08-13) — "if I delete a row I should be
+   * able to undo it". `DELETE /api/posts/[id]` is a hard delete with
+   * cascades (also deletes the attached video row, revokes review links) —
+   * `ScheduledPost` has no soft-delete column, so undo cannot mean "restore
+   * what was deleted". Instead the row leaves the UI immediately (same
+   * optimistic removal as before) but the actual DELETE is HELD for
+   * `PLANNER_UNDO_MS`; undo cancels it outright, and expiry (or a forced
+   * flush on unmount/tab-close) sends it exactly as before. See
+   * lib/planner/deferred-delete.ts for the framework-agnostic state machine
+   * this hook binds to React.
+   */
+  const { pending: pendingDeletes, scheduleDelete, undoDelete, isDeletePending } =
+    usePlannerDeferredDelete<ApiPost>({
+      onRestore: (snapshot, postId) => {
+        // Mirrors the pre-undo rollback path: re-insert ONLY if the row
+        // isn't already back (a poll that resolved right at the undo/
+        // failure boundary may have already restored it).
+        setPosts((prev) => {
+          if (prev.some((p) => p.id === postId)) return prev;
+          return [...prev, snapshot];
+        });
+        fetchSeq.current += 1;
+      },
+      onSweep: (postId) => {
+        // Mirrors the pre-undo success sweep: if polling restored the row
+        // before the deferred DELETE resolved, sweep it back out so the
+        // user doesn't see a zombie.
+        setPosts((prev) => {
+          if (!prev.some((p) => p.id === postId)) return prev;
+          return prev.filter((p) => p.id !== postId);
+        });
+        fetchSeq.current += 1;
+      },
+      onError: (message) => toast.error(message),
+    });
 
   /**
    * Last local day (YYYY-MM-DD) for which we POSTed /api/posts/ensure-daily.
@@ -531,14 +562,14 @@ export function PostPlannerTable({
       setHiddenPostCount(Number.isFinite(hiddenHeader) && hiddenHeader > 0 ? hiddenHeader : 0);
       setCampaigns(campaignsData);
       setPosts((prev) => {
-        // Codex P1.4 / P1.5: suppress restoring rows that the user has
-        // optimistically deleted. The DELETE handler holds the row id
-        // in pendingDeleteRef until the API resolves; during that
-        // window we must not let a stale poll re-insert it.
-        const filteredIncoming =
-          pendingDeleteRef.current.size === 0
-            ? postsData
-            : postsData.filter((p) => !pendingDeleteRef.current.has(p.id));
+        // Codex P1.4 / P1.5, extended for deferred-delete undo: suppress
+        // restoring rows the user has deleted. `isDeletePending` covers the
+        // WHOLE window — the 5s undo countdown AND the deferred DELETE
+        // in-flight after it — not just the in-flight fetch, so a 15s poll
+        // can never resurrect a row mid-countdown.
+        const filteredIncoming = postsData.filter(
+          (p) => !isDeletePending(p.id),
+        );
         const phaseMerged = mergeWithPending(
           filteredIncoming,
           prev,
@@ -590,7 +621,7 @@ export function PostPlannerTable({
     } finally {
       if (mySeq === fetchSeq.current) setIsLoading(false);
     }
-  }, []);
+  }, [isDeletePending]);
 
   useEffect(() => {
     fetchData();
@@ -806,26 +837,18 @@ export function PostPlannerTable({
   );
 
   /**
-   * FIX 2 — DELETE a real post optimistically. Real rows in
-   * NOT_STARTED/FILMING/EDITING/FEEDBACK delete immediately; SCHEDULED
-   * and PUBLISHING rows are confirmed via dialog (caller decides).
+   * FIX 2, extended — DELETE a real post optimistically, deferred. Real rows
+   * in NOT_STARTED/FILMING/EDITING/FEEDBACK delete immediately from the UI;
+   * SCHEDULED and PUBLISHING rows are confirmed via dialog (caller decides).
    *
-   * Optimistic: snapshot the row, drop it from local state, fire the
-   * DELETE, and re-insert on failure with a toast.
+   * Optimistic: snapshot the row, drop it from local state, and SCHEDULE the
+   * actual DELETE `PLANNER_UNDO_MS` in the future (see the
+   * usePlannerDeferredDelete wiring above) instead of firing it now — undo
+   * cancels the schedule outright, so nothing is ever sent to the server.
    */
-  /**
-   * Codex P1.4/P1.5: track delete-in-flight ids so:
-   *   - the fetchData polling preservation pass can SUPPRESS restoring
-   *     a row we're actively deleting (success path), AND
-   *   - the rollback de-dupes via `prev.some(p.id === postId)` instead
-   *     of blindly appending (would double-list the row if a poll had
-   *     already restored it between optimistic removal and failure).
-   */
-  const pendingDeleteRef = useRef<Set<string>>(new Set());
-
   const handleDeletePost = useCallback(
-    async (postId: string): Promise<void> => {
-      // Snapshot for rollback. Skip if the row is already gone (e.g.
+    (postId: string): void => {
+      // Snapshot for scheduling. Skip if the row is already gone (e.g.
       // double-click triggered two requests).
       let snapshot: ApiPost | null = null;
       setPosts((prev) => {
@@ -836,60 +859,12 @@ export function PostPlannerTable({
       });
       if (!snapshot) return;
 
-      // Mark as in-flight so the fetchData poll-merge skips this row
-      // if it tries to push it back in.
-      pendingDeleteRef.current.add(postId);
-      // Invalidate any in-flight fetch so it can't restore the row.
+      // Invalidate any in-flight fetch so a poll racing the optimistic
+      // removal can't restore the row before isDeletePending covers it.
       fetchSeq.current += 1;
-
-      try {
-        const res = await fetch(`/api/posts/${postId}`, { method: "DELETE" });
-        if (!res.ok) {
-          let body: unknown = null;
-          try {
-            body = await res.json();
-          } catch {
-            /* ignore */
-          }
-          // Rollback: re-insert ONLY IF the row isn't already back. A
-          // poll that resolved between our optimistic remove and the
-          // failure may have already restored it (without sortOrder /
-          // metadata changes, that's fine — keep the polled copy).
-          setPosts((prev) => {
-            if (prev.some((p) => p.id === postId)) return prev;
-            return [...prev, snapshot as ApiPost];
-          });
-          const msg =
-            body &&
-            typeof body === "object" &&
-            "error" in (body as Record<string, unknown>) &&
-            typeof (body as { error: unknown }).error === "string"
-              ? (body as { error: string }).error
-              : "Couldn't delete post";
-          toast.error(msg);
-        } else {
-          // Success — if polling restored the row before DELETE
-          // resolved, sweep it back out so the user doesn't see a
-          // zombie.
-          setPosts((prev) => {
-            if (!prev.some((p) => p.id === postId)) return prev;
-            return prev.filter((p) => p.id !== postId);
-          });
-        }
-      } catch (err) {
-        setPosts((prev) => {
-          if (prev.some((p) => p.id === postId)) return prev;
-          return [...prev, snapshot as ApiPost];
-        });
-        toast.error(
-          err instanceof Error ? err.message : "Network error: couldn't delete",
-        );
-      } finally {
-        pendingDeleteRef.current.delete(postId);
-        fetchSeq.current += 1;
-      }
+      scheduleDelete(postId, rowTitle(snapshot), snapshot);
     },
-    [toast],
+    [scheduleDelete],
   );
 
   /**
@@ -922,13 +897,6 @@ export function PostPlannerTable({
     },
     [handleDeletePost],
   );
-
-  const confirmScheduledDelete = useCallback(() => {
-    if (!deleteConfirm) return;
-    const postId = deleteConfirm.postId;
-    setDeleteConfirm(null);
-    void handleDeletePost(postId);
-  }, [deleteConfirm, handleDeletePost]);
 
   // ─── FIX 4 — Drag and drop ──────────────────────────────────────────────
 
@@ -2447,14 +2415,13 @@ export function PostPlannerTable({
       ) : null}
     </DragOverlay>
 
-    {/* FIX 2 — Confirm dialog for SCHEDULED / PUBLISHING deletes. */}
-    {deleteConfirm && (
-      <DeleteConfirmDialog
-        title={deleteConfirm.title}
-        onCancel={() => setDeleteConfirm(null)}
-        onConfirm={confirmScheduledDelete}
-      />
-    )}
+    {/* Deferred-delete undo popup — stacks, most recent on top; Cmd+Z /
+        Ctrl+Z (wired in usePlannerDeferredDelete) undoes the most recent. */}
+    <PlannerUndoSnackbar
+      pending={pendingDeletes}
+      onUndo={undoDelete}
+      durationMs={PLANNER_UNDO_MS}
+    />
     </DndContext>
     </PlannerDragEnabledContext.Provider>
   );
@@ -2634,70 +2601,6 @@ function DragGhost({ title }: { title: string }) {
       <div className="flex items-center gap-2 text-themed text-sm font-medium truncate">
         <GripVertical className="w-3.5 h-3.5 text-themed-dim shrink-0" />
         <span className="truncate">{title}</span>
-      </div>
-    </div>
-  );
-}
-
-// ─── FIX 2 — Confirm dialog for SCHEDULED / PUBLISHING deletes ────────────
-
-function DeleteConfirmDialog({
-  title,
-  onCancel,
-  onConfirm,
-}: {
-  readonly title: string;
-  readonly onCancel: () => void;
-  readonly onConfirm: () => void;
-}) {
-  // Trap Escape → cancel. Focus trap not required for a single-button
-  // dialog this small, but keyboard cancel is non-negotiable.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCancel();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onCancel]);
-
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Confirm delete"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onClick={onCancel}
-    >
-      <div
-        className="max-w-sm w-full rounded-2xl bg-[var(--surface)] border border-themed shadow-2xl p-5"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 className="text-base font-semibold text-themed">
-          Delete this scheduled post?
-        </h2>
-        <p className="mt-2 text-sm text-themed-muted">
-          It won&apos;t publish. This can&apos;t be undone.
-        </p>
-        <p className="mt-2 text-xs text-themed-dim truncate" title={title}>
-          {title}
-        </p>
-        <div className="mt-5 flex items-center justify-end gap-2">
-          <button
-            type="button"
-            onClick={onCancel}
-            className="px-3 py-1.5 text-xs rounded-md bg-black/5 dark:bg-white/10 text-themed-muted hover:bg-black/10 dark:hover:bg-white/15 transition-colors"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            autoFocus
-            className="px-3 py-1.5 text-xs rounded-md bg-red-600 text-white hover:bg-red-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600/60"
-          >
-            Delete
-          </button>
-        </div>
       </div>
     </div>
   );
