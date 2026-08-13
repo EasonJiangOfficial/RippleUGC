@@ -132,6 +132,21 @@ vi.mock("@/lib/sheets/handoff-writer", () => ({
 vi.mock("@/lib/scheduling/hooks", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/scheduling/hooks")>()),
   recordScheduledPostPublishable: vi.fn(async () => {}),
+  /**
+   * These posts have PAID for the partner rail — the premise of every test in
+   * this file, which is about ROUTING and the CAS, not about money (the charge
+   * seam is stubbed directly above for the same reason).
+   *
+   * Stubbed because the reschedule seam now asks this before re-handing a post
+   * to the Sheet: a post whose PREMIUM_POST charge was REFUNDED has net-paid
+   * nothing, and handing it over here would deliver a premium post for free —
+   * nothing on this path bills it. That NEGATIVE case is pinned in
+   * `patch-premium-rail.test.ts`, next to the rest of the rail's money rules.
+   */
+  premiumPostChargeState: vi.fn(async (_userId: string, postId: string) => ({
+    paid: true,
+    idempotencyKey: `scheduled-post:${postId}:POST`,
+  })),
 }));
 
 import { PATCH } from "@/app/api/posts/[id]/route";

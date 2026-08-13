@@ -141,12 +141,27 @@ const chargeCalls = vi.hoisted(() => ({
   /** The post id each call was given, so "charged ONCE, for THIS post" is checkable. */
   postIds: [] as string[],
   refuse: null as null | Error,
+  /**
+   * Has the post NET-paid for the premium rail (Σ DEBIT > Σ REFUND)?
+   *
+   * TRUE for every pre-existing test in this file, which is the status quo: a
+   * post that was charged and never refunded. The refunded case is what the
+   * reschedule block below has to stop handing to the partner for free. The
+   * ledger arithmetic behind this answer is pinned in
+   * `lib/scheduling/__tests__/unplaceable-post-refund.test.ts`; here it is a
+   * dial, so these tests stay about ROUTING.
+   */
+  netPaid: true,
 }));
 
 vi.mock("@/lib/scheduling/hooks", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/scheduling/hooks")>();
   return {
     ...actual,
+    premiumPostChargeState: vi.fn(async (_userId: string, postId: string) => ({
+      paid: chargeCalls.netPaid,
+      idempotencyKey: `scheduled-post:${postId}:POST`,
+    })),
     recordScheduledPostPublishable: vi.fn(
       async (intent: Record<string, unknown>, postId: string, destination: string) => {
         chargeCalls.intents.push(intent);
@@ -247,6 +262,7 @@ beforeEach(() => {
   chargeCalls.destinations = [];
   chargeCalls.postIds = [];
   chargeCalls.refuse = null;
+  chargeCalls.netPaid = true;
   for (const name of HANDOFF_SHEET_ENV_VARS) delete process.env[name];
   requireSessionMock.mockResolvedValue({ userId: USER_ID, error: null });
   currentRow = draftRow();
@@ -866,5 +882,82 @@ describe("⛔ THE RAIL CANNOT BE TURNED ON BY A REQUEST THAT DOES NOT PAY", () =
     const res = await PATCH(makeReq({ premiumRail: false }), { params });
     expect(res.status).toBe(200);
     expect(writtenData().premiumRail).toBe(false);
+  });
+});
+
+/**
+ * ⛳ THE REFUNDED POST — BYPASS SITE 3, AND THE LAST ONE.
+ *
+ * `railLocked` (route.ts, ~1516) states the safety argument for every later
+ * re-enqueue path in the codebase's own words: they "re-resolve the destination
+ * FROM THE ROW's `premiumRail` column and do NOT re-charge, by design …  That
+ * design is only sound while the column cannot change after the charge."
+ *
+ * The freeze holds the COLUMN still. It cannot hold the CHARGE still, and
+ * `refundUnplaceableScheduledPost` moves exactly that: when the handoff marker
+ * write fails, the post reached no rail, so the credits are correctly given
+ * back — and the row is left alive, `SCHEDULED`, with its video, its targets and
+ * `premiumRail = true`, having net-paid NOTHING.
+ *
+ * The creator then drags it to a new time. This block re-resolves the rail from
+ * the row, gets `EXTERNAL_SHEET`, marks it `SHEET_PENDING` and appends it to the
+ * staff Sheet. The partner warms the account up and posts it by hand, and no
+ * charge call exists anywhere on this path to notice. A premium post, delivered,
+ * free, at ~$0.20/platform to the owner — and permanently so, because the debit's
+ * idempotency key stays claimed on the append-only ledger.
+ *
+ * The other four rail re-resolutions (create/enqueue, promotion,
+ * release-from-hold, brand approval) all route through
+ * `recordScheduledPostPublishable`, which answers this NET since 2026-08-13 and
+ * therefore re-charges. This one never calls it, so it has to ask directly.
+ */
+describe("⛳ a REFUNDED premium post is not re-handed to the partner for free", () => {
+  beforeEach(() => {
+    for (const name of HANDOFF_SHEET_ENV_VARS) process.env[name] = `test-${name}`;
+    // Exactly the shape `refundUnplaceableScheduledPost` leaves behind: the
+    // marker never landed, no job was ever minted, the opt-in still stands.
+    currentRow = draftRow({
+      premiumRail: true,
+      publishJobId: null,
+      publishHandoff: null,
+    });
+    targetStatuses = ["SCHEDULED", "SCHEDULED", "SCHEDULED"];
+    // The refund gave every credit back — Σ DEBIT − Σ REFUND is zero.
+    chargeCalls.netPaid = false;
+  });
+
+  const reschedule = () =>
+    PATCH(
+      makeReq({
+        scheduledAt: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString(),
+      }),
+      { params },
+    );
+
+  it("a drag-reschedule does NOT hand a net-unpaid post to the Sheet", async () => {
+    const res = await reschedule();
+    expect(res.status).toBe(200);
+
+    expect(
+      currentRow.publishHandoff,
+      "a post whose charge was refunded was handed to the partner anyway — " +
+        "nothing on this path bills it, so the premium post is free",
+    ).toBeNull();
+    expect(sheetWriteMock).not.toHaveBeenCalled();
+
+    // It is not stranded either: it falls back to the FREE API rail, which is
+    // the same silent downgrade every other unmet premium condition takes.
+    expect(currentRow.publishJobId).toEqual(expect.stringContaining(`post-${POST_ID}-`));
+  });
+
+  it("GUARDS THE GUARD — the identical reschedule DOES hand off once it has paid", async () => {
+    chargeCalls.netPaid = true;
+
+    const res = await reschedule();
+    expect(res.status).toBe(200);
+
+    expect(currentRow.publishHandoff).toBe("SHEET_PENDING");
+    expect(currentRow.publishJobId).toBeNull();
+    expect(sheetWriteMock).toHaveBeenCalledTimes(1);
   });
 });

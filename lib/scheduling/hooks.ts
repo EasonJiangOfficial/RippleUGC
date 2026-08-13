@@ -45,7 +45,8 @@
 import { prisma } from "@/lib/prisma";
 import { isCreditMeteredPlan } from "@/lib/credits/plans";
 import { debitCredits, debitCreditsInTx, type DebitRefusalReason } from "@/lib/credits/debit";
-import { refundCredits } from "@/lib/credits/refund";
+import { refundCredits, refundableCredits } from "@/lib/credits/refund";
+import type { PrismaTx } from "@/lib/credits/tx";
 import { loadEffectivePlan } from "@/lib/credits/effective-plan";
 import { priceCredits } from "@/lib/credits/rates";
 import { resolvePublishRouting } from "@/lib/plan/publish-routing";
@@ -615,16 +616,79 @@ async function premiumPostUnitCount(
  *
  * Read through `intent.tx` when there is one, so "already paid" is answered in
  * the same snapshot as the delivery being decided.
+ *
+ * ═══ ⛔ AND IT IS ANSWERED *NET*, NOT "HAS A KEY BEEN CLAIMED" (2026-08-13) ══
+ * This used to be one `findUnique` on `scheduledPostChargeKey(postId)`. That
+ * asks "was a debit ever posted for this post", and after a REFUND the honest
+ * answer to "has this post paid" is NO while that question still says yes:
+ * `refundCredits` posts a compensating REFUND entry and CANNOT retract the
+ * DEBIT, because the ledger is append-only. So the key stays claimed forever.
+ *
+ * That divergence was a free premium post. `refundUnplaceableScheduledPost`
+ * gives the credits back for a post that reached no rail — but it leaves the row
+ * alive, `SCHEDULED`, with its video, its targets and `premiumRail = true`. Every
+ * path that re-resolves a rail for an EXISTING row (brand approval,
+ * release-from-hold, reschedule, draft-finalize promotion) reads that column,
+ * routes the post straight back to `EXTERNAL_SHEET`, and the partner delivers
+ * it — while this function said "already paid" and nothing was billed. Charged →
+ * refunded → delivered, permanently free, at ~$0.20/platform to the owner.
+ *
+ * Netting `Σ DEBIT − Σ REFUND` over the `(refType, refId)` pair is the same
+ * arithmetic `refundCredits` already bounds itself by, so the two sides of the
+ * money now read the ledger the same way instead of one reading a key.
+ *
+ * ⚠️ THE KEY HAS TO MOVE WITH IT, OR THE RE-CHARGE IS A SILENT NO-OP.
+ * `debitCredits` REPLAY-ACKS a claimed key — `ok: true`, no money moved
+ * (lib/credits/debit.ts). Re-charging under the original key would therefore
+ * report success and bill nothing, which is the very hole this closes, one layer
+ * down. So a post whose charge has been refunded is charged under a key that
+ * carries the refunded total. It stays a PURE FUNCTION OF THE LEDGER — it moves
+ * only when a new refund lands, never per call — so retries of the same
+ * re-resolution still collapse to one debit, exactly as they always did.
  */
-async function alreadyChargedForPost(
+async function scheduledPostChargeState(
   intent: ScheduleIntent,
   postId: string,
-): Promise<boolean> {
-  const db = intent.tx ?? prisma;
-  const existing = await db.creditLedgerEntry.findUnique({
-    where: { idempotencyKey: scheduledPostChargeKey(postId) },
-  });
-  return existing != null;
+): Promise<{ paid: boolean; idempotencyKey: string }> {
+  return premiumPostChargeState(intent.userId, postId, intent.tx ?? prisma);
+}
+
+/**
+ * ⛳ HAS THIS POST *NET*-PAID FOR THE PREMIUM RAIL, AND UNDER WHICH KEY DOES ITS
+ * NEXT CHARGE GO? The one place that question is answered.
+ *
+ * Exported because the rail is re-resolved at sites that do NOT route through
+ * `recordScheduledPostPublishable` — see the reschedule seam in
+ * `app/api/posts/[id]/route.ts`, which re-hands a post to the staff Sheet
+ * without charging, on the assumption that it already paid. That assumption is
+ * exactly this predicate, so it should read it rather than restate it.
+ */
+export async function premiumPostChargeState(
+  userId: string,
+  postId: string,
+  db: PrismaTx = prisma,
+): Promise<{ paid: boolean; idempotencyKey: string }> {
+  const idempotencyKey = scheduledPostChargeKey(postId);
+
+  // No account ⇒ nothing was ever charged. Mirrors `refundCredits`' own
+  // plan-agnostic reading: the LEDGER is the authority, not the tier.
+  const account = await db.creditAccount.findUnique({ where: { userId } });
+  if (!account) return { paid: false, idempotencyKey };
+
+  const { chargedCredits, alreadyRefundedCredits } = await refundableCredits(
+    db,
+    account.id,
+    SCHEDULED_POST_REF_TYPE,
+    postId,
+  );
+
+  return {
+    paid: chargedCredits > alreadyRefundedCredits,
+    idempotencyKey:
+      alreadyRefundedCredits === 0
+        ? idempotencyKey
+        : `${idempotencyKey}@r${alreadyRefundedCredits}`,
+  };
 }
 
 /**
@@ -847,13 +911,34 @@ export async function refundUnplaceableScheduledPost(
     });
     if (row && row.publishHandoff !== null) return;
 
+    // ⛳ THE REFUND KEY MUST MOVE IN STEP WITH THE CHARGE KEY (2026-08-13).
+    //
+    // It used to be a pure function of the post id alone. That was correct while
+    // a post could only ever be charged ONCE — the debit key was claimed forever,
+    // so there was never a second charge to give back. Now that a REFUNDED post
+    // is re-chargeable (see `scheduledPostChargeState`), a fixed refund key
+    // silently strands the second cycle: the charge posts, the give-back
+    // replay-acks as a duplicate of the FIRST refund, and the creator is left
+    // paying for a post that reached no rail — the exact overcharge this
+    // function exists to prevent, just one cycle later.
+    //
+    // Deriving both from the same ledger state keeps them paired: retrying the
+    // SAME failure still collapses to one refund (the state has not moved), while
+    // a genuinely new charge cycle gets a genuinely new give-back. The first
+    // cycle's key is byte-identical to the one this always used.
+    const { idempotencyKey } = await premiumPostChargeState(
+      intent.userId,
+      postId,
+      intent.tx ?? prisma,
+    );
+
     const result = await refundCredits({
       userId: intent.userId,
       refType: SCHEDULED_POST_REF_TYPE,
       refId: postId,
       // Distinct from the DEBIT's key (that one is claimed on the ledger), but
-      // still a pure function of the post id, so a retry is a no-op duplicate.
-      idempotencyKey: `${scheduledPostChargeKey(postId)}:unplaceable-refund`,
+      // still a pure function of the ledger, so a retry is a no-op duplicate.
+      idempotencyKey: `${idempotencyKey}:unplaceable-refund`,
       memo: `Refund: post could not be placed on any publish rail (${intent.origin})`,
     });
 
@@ -971,8 +1056,11 @@ export async function recordScheduledPostPublishable(
   if (!isCreditMeteredPlan(plan)) return;
 
   // (5) ALREADY PAID → nothing to do, and nothing to re-price. See
-  // `alreadyChargedForPost` for the policy and its precedent.
-  if (await alreadyChargedForPost(intent, postId)) return;
+  // `scheduledPostChargeState` for the policy, its precedent, and why the
+  // question is NET rather than "has the key been claimed" — a REFUNDED post
+  // has paid nothing, and answering otherwise shipped it premium for free.
+  const charge = await scheduledPostChargeState(intent, postId);
+  if (charge.paid) return;
 
   // (6) Charge. Uses the caller's transaction when there is one; otherwise its
   // own. `unitCount` comes from the caller's validated set or from a read
@@ -985,7 +1073,12 @@ export async function recordScheduledPostPublishable(
     unitCount,
     refType: SCHEDULED_POST_REF_TYPE,
     refId: postId,
-    idempotencyKey: scheduledPostChargeKey(postId),
+    // ⛳ NOT `scheduledPostChargeKey(postId)` UNCONDITIONALLY — see
+    // `scheduledPostChargeState`. After a refund the original key is still
+    // claimed on the append-only ledger, and `debitCredits` replay-acks a
+    // claimed key without moving money, so re-charging under it would report
+    // success and bill nothing.
+    idempotencyKey: charge.idempotencyKey,
     memo: `Premium (partner warmup + post), ${unitCount} platform(s) — ${intent.origin}`,
   };
   const debit = intent.tx
