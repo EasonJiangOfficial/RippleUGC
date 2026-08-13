@@ -41,27 +41,33 @@
  * broken -> done) without smuggling two new brand colours in through a
  * bug-fix commit.
  *
- * ═══ WHY THE TINTS ARE 12% (AND EDITING 22%) ═══════════════════════════════
+ * ═══ WHY THE TINTS ARE 12% (FILMING 6%, EDITING 14%) ═══════════════════════
  * A Codex review flagged contrast here, and measuring it proved the claim —
  * narrowly. The plate is a tint OF THE TEXT COLOUR, so it drags the background
  * toward the foreground and eats the very margin each token was chosen for.
- * `--color-success` is documented as 5.54:1 on bg; at a 16% self-tint the text
- * saw only 4.42:1 against its own plate. The label is 11px `text-micro` —
- * normal-size text, so AA is 4.5:1. That is a real failure, not a rounding
- * quibble, and the whole set sat between 4.42 and 4.75 — one token nudge from
- * failing together.
+ * The label is 11px `text-micro` — normal-size text, so AA is 4.5:1.
+ *
+ * RETUNED 2026-08-13 for production's own semantic-token AA pass (see
+ * app/globals.css and __tests__/design/palette-contrast.test.ts): the
+ * imported --link/--color-warning/--color-danger/--color-success values are
+ * production's own darkened tokens, not feat/ripple-v2-hyper-credits',
+ * because production's --background/--surface differ from that branch's.
+ * FILMING/EDITING originally shared a 12%/22% split (V2's --link only needed
+ * to hold 4.5:1 up to ~24%); ported unchanged, EDITING measured 4.30:1 on
+ * production's --surface with production's darker --link. Retuned to 6%/14%
+ * — still an 8-point split (the floor
+ * `components/posts/__tests__/phase-pill-contrast.test.ts` enforces so the
+ * two phases stay visually distinct) — which is what production's --link
+ * actually clears past 15%.
  *
  * Measured worst case across BOTH themes and both plausible bases
  * (`--surface` and `--background`) at the values below:
  *
- *   FILMING  --link     12%  ->  5.78:1
- *   EDITING  --link     22%  ->  4.83:1   (link tops out ~24%, which is 4.62:1)
- *   FEEDBACK --warning  12%  ->  4.82:1
- *   ERROR    --danger   12%  ->  4.90:1
- *   POSTED   --success  12%  ->  4.68:1
- *
- * Filming/Editing keep a 1.20-1.22:1 plate separation, so the pair still reads
- * as two steps of one hue.
+ *   FILMING  --link      6%  ->  5.16:1
+ *   EDITING  --link     14%  ->  4.57:1   (production's --link tops out ~15%)
+ *   FEEDBACK --warning  12%  ->  4.73:1
+ *   ERROR    --danger   12%  ->  4.72:1
+ *   POSTED   --success  12%  ->  4.75:1
  *
  * ⚠️ These numbers are RE-COMPUTED, not trusted, by
  * `components/posts/__tests__/phase-pill-contrast.test.ts` — it parses the
@@ -84,12 +90,12 @@ export const PHASE_PILL_STYLES: Readonly<Record<CreativePhase, PhasePillStyle>> 
   FILMING: {
     label: "Filming",
     className:
-      "bg-[color-mix(in_srgb,var(--link)_12%,transparent)] text-[var(--link)]",
+      "bg-[color-mix(in_srgb,var(--link)_6%,transparent)] text-[var(--link)]",
   },
   EDITING: {
     label: "Editing",
     className:
-      "bg-[color-mix(in_srgb,var(--link)_22%,transparent)] text-[var(--link)]",
+      "bg-[color-mix(in_srgb,var(--link)_14%,transparent)] text-[var(--link)]",
   },
   FEEDBACK: {
     label: "Feedback",
