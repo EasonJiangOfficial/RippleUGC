@@ -57,6 +57,7 @@ import {
 import type { PlanTier } from "@/lib/plan-tiers";
 import {
   isScheduleCreditsRefusedError,
+  premiumPostChargeState,
   recordScheduledPostPublishable,
 } from "@/lib/scheduling/hooks";
 import {
@@ -3991,7 +3992,27 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     // SHEET_PENDING, and a fresh Sheet row carrying the corrected go-live time.
     // Appending rather than editing in place is why `handoffSheetRowKey`
     // includes the scheduled time — see that function.
-    const rescheduleToSheet =
+    // ⛳ AND IT MUST ALSO HAVE *PAID* — BYPASS SITE 3, THE LAST ONE (2026-08-13).
+    //
+    // `railLocked` (~1516 above) states this path's whole safety argument: the
+    // later re-enqueue paths re-resolve the rail from the row and do NOT
+    // re-charge, "only sound while the column cannot change after the charge".
+    // The freeze holds the COLUMN still. It cannot hold the CHARGE still —
+    // `refundUnplaceableScheduledPost` gives the credits back when a handoff
+    // marker write fails, leaving a live `SCHEDULED` row with its video, its
+    // targets and `premiumRail = true`, having net-paid nothing. Dragging that
+    // post to a new time re-resolved EXTERNAL_SHEET here, marked it and appended
+    // it, and the partner delivered a premium post nothing had billed —
+    // permanently, since the debit's key stays claimed on the append-only ledger.
+    //
+    // The other four rail re-resolutions all route through
+    // `recordScheduledPostPublishable`, which answers "already paid?" NET and so
+    // re-charges a refunded post. This one never calls it, so it asks directly.
+    //
+    // DOWNGRADE, NEVER REFUSE — the same fail-safe direction every other unmet
+    // premium condition takes (`resolvePublishRouting`): the post goes out on the
+    // free API rail rather than 4xx-ing a paying customer's drag.
+    const rescheduleWantsSheet =
       (await resolvePublishDestination({
         origin: "RESCHEDULE",
         userId: updated.userId,
@@ -4006,6 +4027,17 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         // hour later must not re-read a plan that changed in the meantime.
         plan: await requestEffectivePlan(),
       })) === "EXTERNAL_SHEET";
+    const rescheduleNetPaid =
+      rescheduleWantsSheet && (await premiumPostChargeState(updated.userId, id)).paid;
+    if (rescheduleWantsSheet && !rescheduleNetPaid) {
+      console.warn(
+        `[posts] post ${id} is opted in to the PREMIUM (partner) rail but has NOT ` +
+          `net-paid for it (its PREMIUM_POST charge was refunded). Rescheduling it ` +
+          `onto the publish queue instead — handing it to the partner here would ` +
+          `deliver a premium post for free, and no charge falls on this path.`,
+      );
+    }
+    const rescheduleToSheet = rescheduleNetPaid;
     // CAS the fresh publishJobId onto the row BEFORE touching BullMQ (requirement:
     // no queue side effect precedes a successful compare-and-set). The predicate
     // is the status this PATCH wrote plus the publishJobId it preserved from the

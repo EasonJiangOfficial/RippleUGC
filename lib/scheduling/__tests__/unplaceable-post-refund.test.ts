@@ -463,6 +463,86 @@ describe("⛳ a post that DID reach the Sheet rail is NOT refunded", () => {
   });
 });
 
+/**
+ * ⛳ THE OTHER HALF OF THE 2026-08-13 FIX — THE *RETAINED* REFUND BRANCH.
+ *
+ * The gate above settled WHEN the refund fires. It did not settle what the row
+ * is worth AFTERWARDS, and that is where the free premium post moved to.
+ *
+ * ═══ THE MECHANISM ═════════════════════════════════════════════════════════
+ * `refundCredits` posts a REFUND entry. It does NOT retract the DEBIT — the
+ * ledger is append-only, so `scheduledPostChargeKey(postId)` stays CLAIMED
+ * forever. `alreadyChargedForPost` asks exactly one question — "does an entry
+ * exist under that key?" — so from the instant of the refund the post reports
+ * ALREADY PAID while having net-paid NOTHING.
+ *
+ * The row, meanwhile, is untouched and fully alive: `SCHEDULED`, with a video,
+ * with targets, and still `premiumRail = true`. Every path that re-resolves a
+ * rail for an EXISTING row reads that column and routes it straight back to
+ * `EXTERNAL_SHEET` — brand approval (lib/messaging/index.ts), release-from-hold
+ * and reschedule (app/api/posts/[id]/route.ts), the draft-finalize promotion.
+ * Each then writes `SHEET_HANDOFF_CLAIM_DATA` and appends the row to the staff
+ * Sheet, and the partner warms the account up and posts it by hand.
+ *
+ * So: charged → refunded → re-resolved → DELIVERED BY THE PARTNER, and the
+ * charge seam declines to bill it because the key is claimed. A premium post,
+ * free, at ~$0.20/platform to the owner. Nothing self-heals it, because the
+ * thing that would re-charge it is the very thing reporting "already paid".
+ *
+ * ⚠️ THE FIX IS NOT "NEVER REFUND" AND IT IS NOT "ALWAYS RE-CHARGE". The
+ * END-TO-END test above pins the opposite direction — a post that DID reach the
+ * rail and was NOT refunded must still replay-ack rather than double-bill. Both
+ * tests have to pass, which is what forces the question to be answered NET
+ * (charged minus refunded) instead of as "has a key been claimed".
+ */
+describe("⛳ a REFUNDED post has net-paid NOTHING — it must never ship premium for free", () => {
+  it("re-resolving the rail after the refund CHARGES AGAIN", async () => {
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+    dest.resolve.mockReturnValue("EXTERNAL_SHEET");
+    // The marker write fails ⇒ the post reached NO rail ⇒ the refund is correct
+    // and fires. This is the RETAINED branch, not the one 2026-08-13 closed.
+    scheduledPost.update.mockRejectedValue(BOOM);
+
+    await expect(
+      enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() }),
+    ).rejects.toThrow(BOOM);
+
+    expect(row.publishHandoff).toBeNull();
+    expect(await balance()).toBe(PRO_CREDITS);
+    expect(entriesOfType("REFUND").length).toBe(1);
+
+    // ── The creator drags the post to a new time. ────────────────────────────
+    // `resolvePublishDestination` reads `premiumRail` from the ROW (unchanged by
+    // the refund) and answers EXTERNAL_SHEET again; the site then writes the
+    // marker and appends to the Sheet. The partner IS going to deliver this
+    // post, so it has to be paid for — the previous charge was given back.
+    await recordScheduledPostPublishable(intent(), POST, "EXTERNAL_SHEET");
+
+    expect(entriesOfType("DEBIT").length).toBe(2);
+    expect(await balance()).toBe(PRO_CREDITS - PREMIUM);
+  });
+
+  it("the re-charge is itself idempotent — a retried re-resolution bills once", async () => {
+    // The versioned key must be a pure function of the ledger, not a counter
+    // that moves on every call: three re-entries after ONE refund are one
+    // charge, exactly as three re-entries after none are.
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+    dest.resolve.mockReturnValue("EXTERNAL_SHEET");
+    scheduledPost.update.mockRejectedValue(BOOM);
+
+    await expect(
+      enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() }),
+    ).rejects.toThrow(BOOM);
+
+    await recordScheduledPostPublishable(intent(), POST, "EXTERNAL_SHEET");
+    await recordScheduledPostPublishable(intent(), POST, "EXTERNAL_SHEET");
+    await recordScheduledPostPublishable(intent(), POST, "EXTERNAL_SHEET");
+
+    expect(entriesOfType("DEBIT").length).toBe(2);
+    expect(await balance()).toBe(PRO_CREDITS - PREMIUM);
+  });
+});
+
 describe("the refund cannot mint credits", () => {
   it("a NON-metered plan was never charged, so nothing is given back", async () => {
     // LITE/FREE/ADMIN are outside the credit system (spec Q8). Refunding here
