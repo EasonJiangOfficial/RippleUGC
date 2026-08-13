@@ -41,38 +41,48 @@
  * broken -> done) without smuggling two new brand colours in through a
  * bug-fix commit.
  *
- * ═══ WHY THE TINTS ARE 12% (FILMING 6%, EDITING 14%) ═══════════════════════
- * A Codex review flagged contrast here, and measuring it proved the claim —
- * narrowly. The plate is a tint OF THE TEXT COLOUR, so it drags the background
- * toward the foreground and eats the very margin each token was chosen for.
- * The label is 11px `text-micro` — normal-size text, so AA is 4.5:1.
+ * ═══ WHY THE PLATE IS OPAQUE (mixed with --surface, NOT transparent) ══════
+ * #1291 backported an EARLIER form of this file that mixed with `transparent`
+ * — `bg-[color-mix(in_srgb,var(--link)_6%,transparent)]`. That makes the
+ * plate TRANSLUCENT, so whatever the row is painted with (`--surface`,
+ * `--surface-hover`, `--surface-secondary`, `--sel` — all themselves
+ * translucent overlays) bleeds through, and the contrast figures computed
+ * against an assumed `--surface` base were never the contrast the label
+ * actually got. The V2 branch hit this exact bug and fixed it: mixing with
+ * `var(--surface)` instead of `transparent` makes the plate OPAQUE, so the
+ * label's background is the plate itself — a fixed, fully-opaque colour —
+ * and row state cannot affect it. Contrast becomes a property of the pill,
+ * not of whatever it happens to be sitting on.
  *
- * RETUNED 2026-08-13 for production's own semantic-token AA pass (see
- * app/globals.css and __tests__/design/palette-contrast.test.ts): the
- * imported --link/--color-warning/--color-danger/--color-success values are
- * production's own darkened tokens, not feat/ripple-v2-hyper-credits',
- * because production's --background/--surface differ from that branch's.
- * FILMING/EDITING originally shared a 12%/22% split (V2's --link only needed
- * to hold 4.5:1 up to ~24%); ported unchanged, EDITING measured 4.30:1 on
- * production's --surface with production's darker --link. Retuned to 6%/14%
- * — still an 8-point split (the floor
+ * ═══ WHY THE TINTS ARE 12% (FILMING 5%, EDITING 13%) ═══════════════════════
+ * Recomputed for PRODUCTION's own tokens — not V2's 14%/24%, which were tuned
+ * against V2's `--link: #002FA7`, a much darker blue than production's
+ * `--link: #1556e4`. Percentages are chosen against production's tokens only.
+ * The plate is a tint OF THE TEXT COLOUR mixed into `--surface`, so it drags
+ * the background toward the foreground and eats the very margin each token
+ * was chosen for. The label is 11px `text-micro` — normal-size text, so AA is
+ * 4.5:1. FILMING/EDITING keep an 8-point split — the floor
  * `components/posts/__tests__/phase-pill-contrast.test.ts` enforces so the
- * two phases stay visually distinct) — which is what production's --link
- * actually clears past 15%.
+ * two phases stay visually distinct — which is as much as production's
+ * `--link` clears while both ends still hold 4.5:1 in dark mode (the binding
+ * theme: dark `--link` fails AA above ~15%).
  *
- * Measured worst case across BOTH themes and both plausible bases
- * (`--surface` and `--background`) at the values below:
+ * Measured worst case across BOTH themes, mixed into `--surface` (the literal
+ * second argument of the `color-mix`, so it is the only base that matters —
+ * an opaque plate cannot be affected by what it sits on) at the values below:
  *
- *   FILMING  --link      6%  ->  5.16:1
- *   EDITING  --link     14%  ->  4.57:1   (production's --link tops out ~15%)
- *   FEEDBACK --warning  12%  ->  4.73:1
- *   ERROR    --danger   12%  ->  4.72:1
- *   POSTED   --success  12%  ->  4.75:1
+ *   FILMING  --link      5%  ->  5.24:1
+ *   EDITING  --link     13%  ->  4.70:1
+ *   FEEDBACK --warning  12%  ->  5.03:1
+ *   ERROR    --danger   12%  ->  4.73:1
+ *   POSTED   --success  12%  ->  5.06:1
  *
  * ⚠️ These numbers are RE-COMPUTED, not trusted, by
  * `components/posts/__tests__/phase-pill-contrast.test.ts` — it parses the
- * percentages out of the classes below and the hexes out of `app/globals.css`.
- * Raising a tint or darkening a token fails that test with the real ratio.
+ * percentages out of the classes below and the hexes out of `app/globals.css`,
+ * and asserts the mix base is `--surface`, never `transparent`. Raising a
+ * tint, darkening a token, or reverting to a transparent mix fails that test
+ * with the real ratio (or the opacity assertion, respectively).
  */
 import type { CreativePhase } from "@/lib/planner/creative-phase";
 
@@ -90,26 +100,26 @@ export const PHASE_PILL_STYLES: Readonly<Record<CreativePhase, PhasePillStyle>> 
   FILMING: {
     label: "Filming",
     className:
-      "bg-[color-mix(in_srgb,var(--link)_6%,transparent)] text-[var(--link)]",
+      "bg-[color-mix(in_srgb,var(--link)_5%,var(--surface))] text-[var(--link)]",
   },
   EDITING: {
     label: "Editing",
     className:
-      "bg-[color-mix(in_srgb,var(--link)_14%,transparent)] text-[var(--link)]",
+      "bg-[color-mix(in_srgb,var(--link)_13%,var(--surface))] text-[var(--link)]",
   },
   FEEDBACK: {
     label: "Feedback",
     className:
-      "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]",
+      "bg-[color-mix(in_srgb,var(--color-warning)_12%,var(--surface))] text-[var(--color-warning)]",
   },
   ERROR: {
     label: "Publish error",
     className:
-      "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)]",
+      "bg-[color-mix(in_srgb,var(--color-danger)_12%,var(--surface))] text-[var(--color-danger)]",
   },
   POSTED: {
     label: "Posted",
     className:
-      "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]",
+      "bg-[color-mix(in_srgb,var(--color-success)_12%,var(--surface))] text-[var(--color-success)]",
   },
 };

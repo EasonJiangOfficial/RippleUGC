@@ -22,7 +22,7 @@ export default function PhasePillsHarness() {
             Harness: planner phase pills
           </h1>
           <p className="mt-1 text-xs text-themed/50">
-            Two bugs met here. First, three of these six pills were{" "}
+            Three bugs met here. First, three of these six pills were{" "}
             <strong>purged by Tailwind</strong> and had never rendered — the
             style map lived under <code>lib/</code>, which is not in the content
             globs, so a class survived only if some scanned file happened to use
@@ -31,8 +31,13 @@ export default function PhasePillsHarness() {
             drags the background toward the foreground and spends the contrast
             headroom each token was chosen for. At 16% the Posted pill measured
             4.42:1 against its own plate, under the 4.5:1 AA bar that 11px text
-            requires. Every pill must read cleanly on <em>both</em> rows below
-            and in both themes; the page row is always the worse of the two.
+            requires. A third bug (#1291) backported an earlier form that mixed
+            the plate with <code>transparent</code> instead of{" "}
+            <code>var(--surface)</code>, making it translucent so whatever a row
+            painted underneath bled through. The plate now mixes into{" "}
+            <code>var(--surface)</code> and is opaque, so every row below should
+            look identical — that is exactly what the{" "}
+            <em>hovered row</em> below exists to prove.
           </p>
         </div>
         <PhasePillStates />

@@ -17,10 +17,12 @@
  * local database. Three of them had in fact never rendered in production at
  * all (the Tailwind purge bug) precisely because nobody could look at them.
  *
- * The plate is a tint of the label's own colour, so contrast depends on what
- * is BEHIND the pill. Both plausible bases are rendered side by side:
- * `--surface` (a card) and `--background` (the page). The measured worst case
- * is always the `--background` column.
+ * The plate mixes into `--surface` and is therefore OPAQUE — row state cannot
+ * affect it. `--surface`, `--background`, and `--surface-hover` (a hovered
+ * planner row's actual background, and in dark mode a translucent `rgba()`
+ * overlay — exactly the kind of base that used to bleed through the old
+ * `transparent`-mixed plate) are rendered side by side to make that visible:
+ * the pills should look identical across all three.
  */
 import { PHASE_PILL_STYLES } from "@/components/posts/phase-pill-styles";
 import { CREATIVE_PHASES } from "@/lib/planner/creative-phase";
@@ -55,6 +57,7 @@ export function PhasePillStates() {
     <div className="space-y-4">
       <PillRow base="--surface" label="On a card:" />
       <PillRow base="--background" label="On the page:" />
+      <PillRow base="--surface-hover" label="On a hovered row:" />
 
       {/* Adjacent, to check the pair still reads as two steps of one hue —
           they share `--link` and differ only by tint strength, so a contrast
