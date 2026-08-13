@@ -166,4 +166,25 @@ describe("rate-table integrity", () => {
     expect([...sizes].sort((a, b) => a - b)).toEqual(sizes);
     expect(new Set(sizes).size).toBe(sizes.length);
   });
+
+  it("pack blurbs agree with the slider (estimateCredits), at the slider's default fan-out", () => {
+    // ⬅️ ADDED 2026-08-13. The blurbs used to be hand-typed strings that
+    // hard-coded the OLD flat 1-platform PREMIUM_POST price, sitting right
+    // next to a slider that quotes the (now correct) per-platform price —
+    // up to 4x apart for the same pack. This pins the blurb against
+    // `estimateCredits`, the exact function the /credits slider calls, so
+    // the two can never quote different numbers for the same budget again.
+    for (const pack of CREDIT_PACKS) {
+      let posts = 0;
+      while (estimateCredits(posts + 1, 0).totalCredits <= pack.credits) posts++;
+      let combos = 0;
+      while (estimateCredits(combos + 1, combos + 1).totalCredits <= pack.credits) combos++;
+      expect(pack.blurb).toContain(
+        `${posts} premium posts, or ${combos} premium posts with an edit each`,
+      );
+      // The blurb must say what it's assuming, using the SAME constant the
+      // slider's "Assumes N platforms per post" label reads from.
+      expect(pack.blurb).toContain(`${DEFAULT_PLATFORM_COUNT} platforms`);
+    }
+  });
 });

@@ -196,37 +196,58 @@ export function toPublicPack(pack: CreditPack): PublicCreditPack {
  * of the sale. 25 covers 50 single-platform premium posts or several edited
  * videos — an unblocking purchase with a little runway left over, which is
  * the point.
+ *
+ * ═══ THE BLURB IS COMPUTED, NOT TYPED (2026-08-13) ══════════════════════════
+ * These used to be hand-written strings ("200 premium posts" for the 100-
+ * credit Starter pack) that hard-coded the OLD flat, 1-platform PREMIUM_POST
+ * price. v3 prices per platform target, so a hand-written "200" quietly
+ * assumed every post went to exactly one platform — up to 4x what the pack
+ * actually buys at the measured fan-out. `packBlurb` below prices through
+ * the SAME rate table and the SAME `DEFAULT_PLATFORM_COUNT` the slider next
+ * to these cards uses, so the two numbers cannot drift apart the way the
+ * typed string did.
  */
-export const CREDIT_PACKS: readonly CreditPack[] = Object.freeze([
+function packBlurb(creditsAmount: number): string {
+  const postCost = priceCredits("PREMIUM_POST", DEFAULT_PLATFORM_COUNT);
+  const comboCost = postCost + priceCredits("EDIT");
+  const posts = Math.floor(creditsAmount / postCost);
+  const combos = Math.floor(creditsAmount / comboCost);
+  return (
+    `${posts} premium posts, or ${combos} premium posts with an edit each ` +
+    `(assumes ${DEFAULT_PLATFORM_COUNT} platforms per post, like the estimate above).`
+  );
+}
+
+const RAW_CREDIT_PACKS: readonly Omit<CreditPack, "blurb">[] = [
   {
     id: "refill",
     name: "Refill",
     credits: 25,
     priceEnvVar: "STRIPE_CREDIT_PACK_REFILL_PRICE_ID",
-    blurb: "50 premium posts, or 5 premium posts with an edit each.",
   },
   {
     id: "starter",
     name: "Starter",
     credits: 100,
     priceEnvVar: "STRIPE_CREDIT_TOPUP_PRICE_ID",
-    blurb: "200 premium posts, or 22 premium posts with an edit each.",
   },
   {
     id: "creator",
     name: "Creator",
     credits: 300,
     priceEnvVar: "STRIPE_CREDIT_PACK_CREATOR_PRICE_ID",
-    blurb: "600 premium posts, or 66 premium posts with an edit each.",
   },
   {
     id: "studio",
     name: "Studio",
     credits: 750,
     priceEnvVar: "STRIPE_CREDIT_PACK_STUDIO_PRICE_ID",
-    blurb: "1500 premium posts, or 166 premium posts with an edit each.",
   },
-]);
+];
+
+export const CREDIT_PACKS: readonly CreditPack[] = Object.freeze(
+  RAW_CREDIT_PACKS.map((p) => Object.freeze({ ...p, blurb: packBlurb(p.credits) })),
+);
 
 /** Packs this runtime can actually charge for (their Stripe price is set). */
 export function sellablePacks(

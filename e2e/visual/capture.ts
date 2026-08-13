@@ -1579,6 +1579,16 @@ const SURFACES: Surface[] = [
     path: "/review/harness/credits-balance",
     settleMs: 300,
   },
+  {
+    // The REAL /credits page (app/credits/page.tsx) — the platform-aware
+    // slider next to the pack cards, whose blurbs are now derived from the
+    // same estimateCredits math instead of a hand-typed (and since-wrong)
+    // string. Two fetches settle after networkidle (balance, packs), hence
+    // the settle.
+    slug: "credits-page",
+    path: "/review/harness/credits-page",
+    settleMs: 500,
+  },
   // ── The Niche tab + the campaign-scoped empty states (owner ask 2026-08-01:
   // "there should be a sort by campaign tab ... also a niche tab") ──────────
   //
