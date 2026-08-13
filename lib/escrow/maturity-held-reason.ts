@@ -91,7 +91,7 @@ export function describeMaturityHeldReason(
   if (!isMaturityHeldReason(heldReason)) {
     return {
       kind: "unknown",
-      label: "Held — reason not recorded",
+      label: "Held: reason not recorded",
       action:
         "This hold predates provenance tracking, so why it was held was never saved. " +
         "Check the escrow account's balance and status before retrying.",
@@ -117,7 +117,7 @@ export function describeMaturityHeldReason(
         reason: "FROZEN",
         label: "Escrow account frozen",
         action:
-          "This account is frozen, so adding funds will not release it — it needs an owner unfreeze.",
+          "This account is frozen, so adding funds will not release it. It needs an owner unfreeze.",
         requiresOperator: true,
       };
     case "NO_ACCOUNT":
@@ -126,7 +126,7 @@ export function describeMaturityHeldReason(
         reason: "NO_ACCOUNT",
         label: "No escrow account",
         action:
-          "This brand is escrow-enabled but has no escrow account yet — complete escrow setup and deposit before retrying.",
+          "This brand is escrow-enabled but has no escrow account yet. Complete escrow setup and deposit before retrying.",
         requiresOperator: true,
       };
   }

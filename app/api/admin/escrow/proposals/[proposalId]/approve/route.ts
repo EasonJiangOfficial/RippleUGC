@@ -110,7 +110,7 @@ async function postHandler(_req: NextRequest, { params }: Params): Promise<NextR
     }
     if (err instanceof ProposalNotPendingError) {
       return NextResponse.json(
-        { error: "This proposal was already resolved by another admin — refresh and try again." },
+        { error: "This proposal was already resolved by another admin. Refresh and try again." },
         { status: 409 },
       );
     }
@@ -124,7 +124,7 @@ async function postHandler(_req: NextRequest, { params }: Params): Promise<NextR
     }
     if (err instanceof StaleEscrowVersionError) {
       return NextResponse.json(
-        { error: "The account changed concurrently — please retry." },
+        { error: "The account changed concurrently. Please retry." },
         { status: 409 },
       );
     }

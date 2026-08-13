@@ -50,7 +50,7 @@ describe("ultra script-drop email", () => {
       });
       expect(html).not.toContain("Today's format:");
       // Byte-identical to the pre-P3 template otherwise.
-      expect(subject).toBe("3 new scripts ready — Frase");
+      expect(subject).toBe("3 new scripts ready: Frase");
       expect(html).toContain("Open your planner");
     });
 

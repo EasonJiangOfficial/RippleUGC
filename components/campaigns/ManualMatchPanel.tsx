@@ -981,7 +981,7 @@ export function ManualMatchPanel({
             <span
               title={
                 payout.overrideReason
-                  ? `${brandAdjustText} — ${payout.overrideReason}`
+                  ? `${brandAdjustText}: ${payout.overrideReason}`
                   : brandAdjustText
               }
               className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--color-warning)] shrink-0 max-w-[240px]"
@@ -2256,9 +2256,9 @@ function OffCampaignBadge() {
   return (
     <span
       className="inline-flex items-center rounded-full bg-[var(--surface-secondary)] px-1.5 py-0.5 text-[9px] font-medium text-themed-dim shrink-0"
-      title="This video is on the creator's personal / unattached account, not one of your campaign's accounts — so it isn't counted toward their pay."
+      title="This video is on the creator's personal / unattached account, not one of your campaign's accounts, so it isn't counted toward their pay."
     >
-      Not on your campaign — not counted for pay
+      Not on your campaign, not counted for pay
     </span>
   );
 }

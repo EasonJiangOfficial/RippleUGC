@@ -149,7 +149,7 @@ describe("MemberOpportunitiesView — Apply goes to the application form", () =>
   it("from the collapsed card", async () => {
     await renderBoard([makeOpp()]);
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
-    expect(screen.getByText("Apply — Launch UGC batch")).toBeInTheDocument();
+    expect(screen.getByText("Apply: Launch UGC batch")).toBeInTheDocument();
     expect(screen.getByLabelText("Note (optional)")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send application" })).toBeInTheDocument();
   });
@@ -163,7 +163,7 @@ describe("MemberOpportunitiesView — Apply goes to the application form", () =>
       within(screen.getByRole("dialog")).getByRole("button", { name: "Apply" }),
     );
 
-    expect(screen.getByText("Apply — Launch UGC batch")).toBeInTheDocument();
+    expect(screen.getByText("Apply: Launch UGC batch")).toBeInTheDocument();
     // The detail's own content is gone — one dialog at a time.
     expect(nicheChips("fitness")).toEqual([]);
   });
@@ -196,7 +196,7 @@ describe("MemberOpportunitiesView — Apply goes to the application form", () =>
     ]);
     fireEvent.click(screen.getByRole("button", { name: "Apply via referral" }));
 
-    expect(screen.getByText("Apply via referral — Launch UGC batch")).toBeInTheDocument();
+    expect(screen.getByText("Apply via referral: Launch UGC batch")).toBeInTheDocument();
     expect(screen.getByText(/the brief lives off-platform/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Open the brief/ })).toHaveAttribute(
       "href",

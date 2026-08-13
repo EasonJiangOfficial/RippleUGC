@@ -372,7 +372,7 @@ export default function PricingDecidePage() {
                     </span>
                   </div>
                   <p className="mt-2 text-body-sm text-themed-dim">
-                    <span className="nums">${formatPrice(monthly)}</span>/mo — the
+                    <span className="nums">${formatPrice(monthly)}</span>/mo, the
                     price of <span className="nums">{vidsForPrice(monthly)}</span>{" "}
                     UGC videos at <span className="nums">${UGC_VIDEO_RATE}</span>{" "}
                     each

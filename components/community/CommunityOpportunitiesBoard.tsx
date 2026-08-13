@@ -271,7 +271,7 @@ export function CommunityOpportunitiesBoard() {
           return;
         }
         if (res.status === 429) {
-          toast.error("You're posting too fast — try again in a moment.");
+          toast.error("You're posting too fast. Try again in a moment.");
           return;
         }
         if (!res.ok) throw new Error(String(res.status));
@@ -292,7 +292,7 @@ export function CommunityOpportunitiesBoard() {
     try {
       const err = await patchBody(o.id, { status });
       if (err === "slots_full") {
-        toast.warning("This opportunity is full — raise the slot count to reopen it.");
+        toast.warning("This opportunity is full. Raise the slot count to reopen it.");
         return;
       }
       if (err === "invalid_transition") {
@@ -318,7 +318,7 @@ export function CommunityOpportunitiesBoard() {
         method: "DELETE",
       });
       if (res.status === 409) {
-        toast.error("This post has applications — close it instead.");
+        toast.error("This post has applications. Close it instead.");
         setPendingDelete(null);
         return;
       }
@@ -566,7 +566,7 @@ export function CommunityOpportunitiesBoard() {
 function emptyLabel(tab: OpportunityStatus): string {
   switch (tab) {
     case "OPEN":
-      return 'No open opportunities yet — click "Post opportunity" to add one.';
+      return 'No open opportunities yet. Click "Post opportunity" to add one.';
     case "PENDING":
       return "No referrals waiting for approval.";
     case "CLOSED":

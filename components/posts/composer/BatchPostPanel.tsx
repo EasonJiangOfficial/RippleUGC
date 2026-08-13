@@ -453,7 +453,7 @@ export function BatchPostPanel({
         }
         if (Array.from(files).length > room) {
           toast.warning(
-            `A batch holds ${MAX_BATCH_ITEMS} videos — the extras weren't added.`,
+            `A batch holds ${MAX_BATCH_ITEMS} videos. The extras weren't added.`,
           );
         }
         return [...prev, ...added];
@@ -490,7 +490,7 @@ export function BatchPostPanel({
         return;
       }
       if (body.truncated) {
-        toast.warning("That folder is very large — only the first pages were read.");
+        toast.warning("That folder is very large. Only the first pages were read.");
       }
       setItems(
         found.slice(0, MAX_BATCH_ITEMS).map((f) => ({
@@ -503,7 +503,7 @@ export function BatchPostPanel({
       );
       if (found.length > MAX_BATCH_ITEMS) {
         toast.warning(
-          `That folder has ${found.length} videos — the first ${MAX_BATCH_ITEMS} were staged.`,
+          `That folder has ${found.length} videos. The first ${MAX_BATCH_ITEMS} were staged.`,
         );
       }
     } catch {
@@ -891,7 +891,7 @@ export function BatchPostPanel({
                   "one set of accounts for the whole batch" and then varying the
                   deal per row would leave the sentence half true. */}
               <p className="mt-1 text-sm text-themed-muted">
-                One set of accounts for the whole batch — each video can still
+                One set of accounts for the whole batch. Each video can still
                 go under its own UGC Deal. Ripple posts each video at its own
                 time.
               </p>
@@ -1006,8 +1006,8 @@ export function BatchPostPanel({
                 className="rounded-xl border border-themed px-3 py-2 text-control text-themed-muted"
               >
                 {allBrandApprovalManaged
-                  ? "This UGC Deal's brand decides whether these posts are held for approval — it isn't your choice to make here."
-                  : "Videos on a brand-owned UGC Deal are held for approval by that brand — the switch below doesn't apply to them."}
+                  ? "This UGC Deal's brand decides whether these posts are held for approval. It isn't your choice to make here."
+                  : "Videos on a brand-owned UGC Deal are held for approval by that brand; the switch below doesn't apply to them."}
               </p>
             )}
             {!allBrandApprovalManaged && (
@@ -1120,7 +1120,7 @@ export function BatchPostPanel({
                       className="mt-2 w-full rounded-xl border border-themed bg-transparent px-3 py-1.5 text-control text-themed"
                     >
                       <option value={FOLLOW_BATCH}>
-                        {`Same as the batch — ${
+                        {`Same as the batch: ${
                           campaigns.find((c) => c.id === campaignId)?.name ??
                           "No UGC Deal"
                         }`}

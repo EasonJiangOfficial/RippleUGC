@@ -237,7 +237,7 @@ export function PostEditRequestSection({
       }
       toast.success(
         body?.refundedCredits
-          ? `Request withdrawn — ${body.refundedCredits} credits went back to your balance.`
+          ? `Request withdrawn. ${body.refundedCredits} credits went back to your balance.`
           : "Request withdrawn.",
       );
       await load();

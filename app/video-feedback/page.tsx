@@ -12,7 +12,7 @@ import { redirect } from "next/navigation";
 // import { VideoFeedback } from "@/components/sapient/VideoFeedback";
 
 export const metadata = {
-  title: "AI Video Feedback — RippleUGC",
+  title: "AI Video Feedback | RippleUGC",
   description: "Brain-response feedback on your videos before you post.",
 };
 

@@ -244,7 +244,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       return NextResponse.json(
         {
           error:
-            "This video is excluded or marked irrelevant by the creator — ask them to restore it before setting a pay amount.",
+            "This video is excluded or marked irrelevant by the creator. Ask them to restore it before setting a pay amount.",
         },
         { status: 409 },
       );

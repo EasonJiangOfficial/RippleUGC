@@ -153,7 +153,7 @@ export function FeaturesSettingsCard({
           tone="blue"
           testId="roadmap-enabled-toggle"
           label="Roadmap"
-          description="Turning this off removes Roadmap from the nav bar and takes it out of effect for your creators — no new step completions notify your team, and the roadmap pages become unavailable. Re-enabling instantly restores everything; nothing is deleted."
+          description="Turning this off removes Roadmap from the nav bar and takes it out of effect for your creators: no new step completions notify your team, and the roadmap pages become unavailable. Re-enabling instantly restores everything; nothing is deleted."
         />
         <Toggle
           checked={alertsEnabled}
@@ -162,7 +162,7 @@ export function FeaturesSettingsCard({
           tone="blue"
           testId="alerts-enabled-toggle"
           label="Alerts"
-          description="Turning this off removes Alerts from the nav bar and takes it out of effect — the nightly trend evaluation stops generating alerts for your org, digest emails and Discord pings stop, and the Alerts page shows as disabled. Existing alerts are preserved; re-enabling restores the feed."
+          description="Turning this off removes Alerts from the nav bar and takes it out of effect: the nightly trend evaluation stops generating alerts for your org, digest emails and Discord pings stop, and the Alerts page shows as disabled. Existing alerts are preserved; re-enabling restores the feed."
         />
         {/* ORG-WIDE To-Dos + Weekly Goals master toggle (owner, 2026-08-09:
             "by default it should be on, you should be able to disable it for
@@ -177,7 +177,7 @@ export function FeaturesSettingsCard({
           tone="blue"
           testId="todos-weekly-goals-enabled-toggle"
           label="To-dos & Weekly goals"
-          description="On by default. Turning this off removes the To-dos and Weekly goals tabs for EVERYONE — your own creator-detail pages as well as your members' community view and sidebar — and takes them out of effect: assigned to-dos and goals stop reaching members, the daily reminder emails stop, and every to-do/weekly-goal route for this org stops answering. Members keep their OWN personal to-dos and goals, which are not yours to remove. Nothing is deleted; re-enabling instantly restores everything."
+          description="On by default. Turning this off removes the To-dos and Weekly goals tabs for EVERYONE (your own creator-detail pages as well as your members' community view and sidebar) and takes them out of effect: assigned to-dos and goals stop reaching members, the daily reminder emails stop, and every to-do/weekly-goal route for this org stops answering. Members keep their OWN personal to-dos and goals, which are not yours to remove. Nothing is deleted; re-enabling instantly restores everything."
         />
         {/* Editor-applications opt-in. Off by default — the whole point is
             that unsolicited applications are a product surface an org opts
@@ -191,7 +191,7 @@ export function FeaturesSettingsCard({
           tone="blue"
           testId="open-to-editor-applications-toggle"
           label="Editor applications"
-          description="Off by default. Turning this on lists your org at the editor-facing 'Join a team' directory, so any Ripple editor can browse it and apply to join your team directly — you still review and accept or decline every application yourself, exactly like an invite. Turning it back off only removes your org from that directory; applications already sent are unaffected."
+          description="Off by default. Turning this on lists your org at the editor-facing 'Join a team' directory, so any Ripple editor can browse it and apply to join your team directly; you still review and accept or decline every application yourself, exactly like an invite. Turning it back off only removes your org from that directory; applications already sent are unaffected."
         />
         {/* COMMUNITY-only — the brand mount passes showOpportunities=false so
             this toggle (and its opportunitiesEnabled field) never appear on the
@@ -204,7 +204,7 @@ export function FeaturesSettingsCard({
             tone="blue"
             testId="opportunities-enabled-toggle"
             label="Opportunities"
-            description="Turning this off removes Opportunities from your nav bar and takes it out of effect — your creators can no longer browse or apply to opportunities, member referrals stop, and the board pages become unavailable. Existing posts and applications are preserved; re-enabling instantly restores everything."
+            description="Turning this off removes Opportunities from your nav bar and takes it out of effect: your creators can no longer browse or apply to opportunities, member referrals stop, and the board pages become unavailable. Existing posts and applications are preserved; re-enabling instantly restores everything."
           />
         )}
 

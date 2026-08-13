@@ -84,7 +84,7 @@ export async function alertAdminDispatchFailed(
         // One alert per post per recipient (dedup) — avoids retry spam.
         messageKey: `ultra-dispatch-failed:${postId}:${to}`,
         to,
-        subject: "Ultra dispatch — no posting slot",
+        subject: "Ultra dispatch: no posting slot",
         html,
       });
     }

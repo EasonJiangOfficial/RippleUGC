@@ -111,7 +111,7 @@ const MATERIAL = [
 const DISCORD_OPEN: AutoEditGatePayload = {
   allowed: true,
   reason: "member",
-  message: "You're in the Ripple Discord — auto-editing is available.",
+  message: "You're in the Ripple Discord. Auto-editing is available.",
   joinUrl: "https://discord.gg/ripple",
   actionLabel: "Open Discord",
   userActionable: false,
@@ -347,7 +347,7 @@ function installStubFetch(world: World) {
                   phase: "plan",
                   code: "DAY_CAP_REACHED",
                   message:
-                    "Daily post limit reached (40/day). This one wasn't planned — try again tomorrow.",
+                    "Daily post limit reached (40/day). This one wasn't planned. Try again tomorrow.",
                 }
               : { ref: i.ref, status: "planned", postId: `post-${ix}` },
           ),

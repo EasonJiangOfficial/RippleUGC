@@ -1072,7 +1072,7 @@ export function DriveAutoPostSettings({
             <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
               <p className="text-sm text-themed-muted">
                 Drop videos into a Drive folder and Ripple schedules and posts
-                them for you — hands-free.
+                them for you, hands-free.
               </p>
               <button
                 type="button"

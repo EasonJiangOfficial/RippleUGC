@@ -296,13 +296,13 @@ export function CreatorWorkspaceHub() {
         const message =
           typeof (data as { error?: unknown })?.error === "string"
             ? (data as { error: string }).error
-            : "Couldn't hide that block — please try again.";
+            : "Couldn't hide that block. Please try again.";
         toast.error(message);
         return;
       }
       void reloadVisibility();
     } catch {
-      toast.error("Couldn't hide that block — please try again.");
+      toast.error("Couldn't hide that block. Please try again.");
     }
   };
 

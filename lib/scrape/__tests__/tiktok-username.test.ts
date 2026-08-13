@@ -46,7 +46,7 @@ describe("isValidTikTokUsername", () => {
 
   it("exports the exact scrapeError text used for invalid usernames", () => {
     expect(INVALID_TIKTOK_USERNAME_ERROR).toBe(
-      "invalid TikTok username — needs correction",
+      "invalid TikTok username, needs correction",
     );
   });
 });

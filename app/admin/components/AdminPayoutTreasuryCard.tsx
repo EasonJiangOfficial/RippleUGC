@@ -99,8 +99,7 @@ function ModeLine({ info }: { info: EffectiveModeInfo }) {
       Mode: <span className="font-medium text-themed">{label(info.effectiveMode)}</span>
       {info.gated && (
         <span className="text-[var(--color-warning)]">
-          {" "}
-          — requested {label(info.requestedMode)}, actually contacted{" "}
+          ; requested {label(info.requestedMode)}, actually contacted{" "}
           {label(info.effectiveMode)} (app-wide{" "}
           <code className="rounded bg-[var(--surface-secondary)] px-1 py-0.5">
             PAYMENT_MODE
@@ -166,8 +165,8 @@ function ProviderRow({
             Verified
             {verify.result.balance && (
               <span className="font-normal text-themed-muted">
-                — {verify.result.balance.currency}{" "}
-                {verify.result.balance.availableUsd.toFixed(2)} available
+                ({verify.result.balance.currency}{" "}
+                {verify.result.balance.availableUsd.toFixed(2)} available)
               </span>
             )}
           </span>
@@ -176,7 +175,7 @@ function ProviderRow({
         {verify.result?.status === "FAILED" && (
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--color-danger)]">
             <XCircle className="h-3.5 w-3.5" />
-            Failed — {verify.result.error}
+            Failed: {verify.result.error}
           </span>
         )}
       </div>
@@ -242,7 +241,7 @@ export default function AdminPayoutTreasuryCard() {
         <div>
           <h3 className="text-base font-semibold text-themed">Payout treasury</h3>
           <p className="text-xs text-themed-muted">
-            Ripple&apos;s own Wise and PayPal accounts — used to pay creators
+            Ripple&apos;s own Wise and PayPal accounts, used to pay creators
             out of escrow, not a brand&apos;s connected credentials.
           </p>
         </div>
@@ -277,7 +276,7 @@ export default function AdminPayoutTreasuryCard() {
       </div>
 
       <p className="text-xs leading-relaxed text-themed-muted border-t border-themed pt-3">
-        Credentials are environment variables only — there is no field here to
+        Credentials are environment variables only. There is no field here to
         paste a key. Set the five{" "}
         <code className="rounded bg-[var(--surface-secondary)] px-1 py-0.5">
           PLATFORM_WISE_*
@@ -287,7 +286,7 @@ export default function AdminPayoutTreasuryCard() {
           PLATFORM_PAYPAL_*
         </code>{" "}
         vars on <span className="font-medium text-themed">both</span> the
-        Railway worker and the Vercel web app, then redeploy each — this card
+        Railway worker and the Vercel web app, then redeploy each. This card
         only reports what&apos;s configured and lets you Verify it live.
         Rotating a credential means updating the env var and redeploying both
         runtimes.

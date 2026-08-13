@@ -36,7 +36,7 @@ import {
  * the route test asserts the same string the user sees.
  */
 export const INVALID_INSPIRATION_HANDLE_ERROR =
-  "Enter the creator's @handle only — not a URL, a display name, or a link";
+  "Enter the creator's @handle only, not a URL, a display name, or a link";
 
 /**
  * Exported so `lib/__tests__/inspiration-add-source-schema.test.ts` asserts

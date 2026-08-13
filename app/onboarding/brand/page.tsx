@@ -1186,7 +1186,7 @@ function BrandCreatorsView() {
             <p className="mt-1.5 text-body-sm text-themed-dim">
               Share this code or the link below. Creators who join with it land
               in this program&apos;s roster. Regenerating invalidates the
-              current code — creators with the old code won&apos;t be able to
+              current code: creators with the old code won&apos;t be able to
               join.
             </p>
           </div>

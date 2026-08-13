@@ -194,7 +194,7 @@ describe("Brand Payments — maturity settlement money copy (round 6, #3/#4)", (
     await renderExpanded(settlement({ failedCents: 8_000 }));
 
     expect(
-      await screen.findByText(/failed to pay out — creators are still owed it/i),
+      await screen.findByText(/failed to pay out. Creators are still owed it/i),
     ).toBeInTheDocument();
     expect(screen.getByText(/\$80\.00/)).toBeInTheDocument();
     // The lie, gone.
@@ -205,7 +205,7 @@ describe("Brand Payments — maturity settlement money copy (round 6, #3/#4)", (
     // with all three "nothing owed" conditions false, the line rendered an
     // alert icon next to an EMPTY span — a floating glyph with no sentence.
     expect(
-      screen.getByText(/Maturity window closed — no top-up was paid out\./i),
+      screen.getByText(/Maturity window closed, no top-up was paid out\./i),
     ).toBeInTheDocument();
   });
 
@@ -220,7 +220,7 @@ describe("Brand Payments — maturity settlement money copy (round 6, #3/#4)", (
     );
 
     expect(
-      await screen.findByText(/failed to pay out — creators are still owed it/i),
+      await screen.findByText(/failed to pay out. Creators are still owed it/i),
     ).toBeInTheDocument();
   });
 
@@ -236,7 +236,7 @@ describe("Brand Payments — maturity settlement money copy (round 6, #3/#4)", (
 
     expect(
       await screen.findByText(
-        /sent but not confirmed by the payment provider — reconciling/i,
+        /sent but not confirmed by the payment provider, reconciling/i,
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("$30.00")).toBeInTheDocument();
@@ -264,7 +264,7 @@ describe("Brand Payments — maturity settlement money copy (round 6, #3/#4)", (
 
     expect(await screen.findByText(NOTHING_OWED)).toBeInTheDocument();
     expect(
-      screen.queryByText(/failed to pay out — creators are still owed it/i),
+      screen.queryByText(/failed to pay out. Creators are still owed it/i),
     ).not.toBeInTheDocument();
   });
 });

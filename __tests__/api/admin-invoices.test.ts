@@ -391,7 +391,7 @@ const validPayload = () => ({
   periodLabel: "July 2026",
   billToName: "Creator Catalyst",
   billToEmail: "brand1@example.com",
-  lineItems: [{ title: "Ripple UGC — Creator Access", quantity: 25, unitAmount: 49 }],
+  lineItems: [{ title: "Ripple UGC: Creator Access", quantity: 25, unitAmount: 49 }],
 });
 
 function jsonReq(url: string, method: string, body?: unknown) {

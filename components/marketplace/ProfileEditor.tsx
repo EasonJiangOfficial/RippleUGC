@@ -123,7 +123,7 @@ export function ProfileEditor() {
       hydrate(json as CreatorProfileEditorData);
       setMsg({ type: "success", text: "Profile saved." });
     } catch {
-      setMsg({ type: "error", text: "Network error — please try again." });
+      setMsg({ type: "error", text: "Network error. Please try again." });
     } finally {
       setSaving(false);
     }
@@ -198,7 +198,7 @@ export function ProfileEditor() {
         <GlassCard className="space-y-2 p-6">
           <h2 className="text-lg font-semibold text-themed">Profile basics</h2>
           <p className="text-sm text-themed/70">
-            You don&apos;t have a portfolio yet — your marketplace profile is
+            You don&apos;t have a portfolio yet: your marketplace profile is
             built automatically from your connected accounts (stats + top work
             below). Create a portfolio to add a custom headline, bio, and curated
             picks.
@@ -247,7 +247,7 @@ export function ProfileEditor() {
         <GlassCard className="space-y-3 p-6">
           <h2 className="text-lg font-semibold text-themed">Live preview</h2>
           <p className="text-sm text-themed/60">
-            Your stats + work are pulled live from your connected accounts —
+            Your stats + work are pulled live from your connected accounts:
             this is what brands see.
           </p>
           <div className="flex flex-wrap gap-6 pt-1">

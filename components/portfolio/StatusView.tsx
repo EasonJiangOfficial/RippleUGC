@@ -221,7 +221,7 @@ function StatusBody({
         {portfolio.status === "LIVE_TRIAL" && (
           <div className="mt-4 flex items-center gap-2 border-l-2 border-[var(--color-success)] bg-[var(--surface-secondary)] px-4 py-3 text-body-sm text-themed-muted">
             <Clock className="h-4 w-4 shrink-0" />
-            <span>Included free — keep it online below, no payment needed.</span>
+            <span>Included free: keep it online below, no payment needed.</span>
           </div>
         )}
       </div>
@@ -250,7 +250,7 @@ function StatusBody({
             </h2>
             <p className="mt-1.5 text-body-sm text-themed-muted">
               Your portfolio is included free on every plan. No payment, no
-              subscription — it stays online permanently.
+              subscription. It stays online permanently.
             </p>
             <Button
               type="button"
@@ -285,7 +285,7 @@ function StatusBody({
           </h2>
           <p className="mt-1.5 text-body-sm text-themed-muted">
             Add or remove videos, change your brands, update your niches,
-            handles and other details — then rebuild your site.
+            handles and other details, then rebuild your site.
           </p>
           <Link
             href={`/portfolio-maker/edit?token=${encodeURIComponent(token)}&id=${encodeURIComponent(portfolio.id)}`}
@@ -419,7 +419,7 @@ function ClaimCard({
       </h2>
       <p className="mt-1.5 text-body-sm text-themed-muted">
         Connect this portfolio to your Ripple account so you can manage it when
-        signed in — no magic link needed.
+        signed in, no magic link needed.
       </p>
 
       {status === "authenticated" ? (
@@ -644,7 +644,7 @@ const STATUS_TONE: Record<
   LIVE_TRIAL: {
     label: "Live",
     title: "Your portfolio is live",
-    body: "Included free on your plan. Keep it online permanently — no payment.",
+    body: "Included free on your plan. Keep it online permanently, no payment.",
     color: "var(--color-success)",
   },
   PAID: {
@@ -662,7 +662,7 @@ const STATUS_TONE: Record<
   TAKEN_DOWN: {
     label: "Taken down",
     title: "Portfolio taken down",
-    body: "Restore it free within 30 days — your portfolio is included on your plan.",
+    body: "Restore it free within 30 days: your portfolio is included on your plan.",
     color: "var(--color-warning)",
   },
   DELETED: {

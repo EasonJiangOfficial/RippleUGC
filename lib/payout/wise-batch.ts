@@ -659,7 +659,7 @@ export async function runWiseBatchPayout(args: {
       type: "PAYMENT_FAILED",
       title: "Top up your Wise balance",
       body: balance.ok
-        ? `Your available Wise balance ($${balance.availableUsd.toFixed(2)}) is short of the $${eligibleTotalUsd.toFixed(2)} needed to pay this cycle's creators. No one was paid — top up your Wise balance, then use "Retry Wise payout" on this cycle, or pay them manually.`
+        ? `Your available Wise balance ($${balance.availableUsd.toFixed(2)}) is short of the $${eligibleTotalUsd.toFixed(2)} needed to pay this cycle's creators. No one was paid. Top up your Wise balance, then use "Retry Wise payout" on this cycle, or pay them manually.`
         : `We couldn't confirm your Wise balance, so no creators were paid for this cycle. Check your Wise connection, then use "Retry Wise payout" on this cycle, or pay them manually.`,
       linkUrl: `/brand/payments`,
     });

@@ -183,7 +183,7 @@ export async function POST(req: NextRequest) {
   });
   if (!rl.allowed) {
     return NextResponse.json(
-      { error: "Too many invite emails — please wait a bit and try again." },
+      { error: "Too many invite emails. Please wait a bit and try again." },
       { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } },
     );
   }
@@ -292,7 +292,7 @@ export async function POST(req: NextRequest) {
     if (err instanceof PendingCapError) {
       return NextResponse.json(
         {
-          error: `You have ${MAX_PENDING_INVITES} pending VA invites — revoke one or wait for it to expire before sending another.`,
+          error: `You have ${MAX_PENDING_INVITES} pending VA invites. Revoke one or wait for it to expire before sending another.`,
         },
         { status: 409 },
       );
@@ -301,7 +301,7 @@ export async function POST(req: NextRequest) {
     // Nothing was committed and no email was sent — tell the caller to retry.
     if (isRetryableContention(err)) {
       return NextResponse.json(
-        { error: "Another invite is being sent right now — please retry in a moment." },
+        { error: "Another invite is being sent right now. Please retry in a moment." },
         { status: 409 },
       );
     }

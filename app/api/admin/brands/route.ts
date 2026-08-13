@@ -18,7 +18,7 @@ import {
 
 // Shared 409 message for a brand delete refused because money is still moving.
 const IN_FLIGHT_PAYOUT_MESSAGE =
-  "This brand has in-flight payouts — money is still moving to creators or being collected/held. Settle or cancel those pay cycles before deleting the brand.";
+  "This brand has in-flight payouts: money is still moving to creators or being collected/held. Settle or cancel those pay cycles before deleting the brand.";
 
 async function postHandler(req: NextRequest) {
   const { error } = await requireAdmin();

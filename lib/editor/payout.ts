@@ -366,7 +366,7 @@ async function sendViaWise(
         error:
           `Wise editor payout for ${earningId} has an INDETERMINATE funding ` +
           `outcome (${sent.error ?? "no error detail"}). The money may or may ` +
-          `not have moved. The earning was left RECORDED — reconcile against ` +
+          `not have moved. The earning was left RECORDED. Reconcile against ` +
           `Wise before re-sending.`,
       };
     }
@@ -424,7 +424,7 @@ async function sendViaPayPal(
         error:
           `PayPal editor payout for ${earningId} has an INDETERMINATE outcome ` +
           `(${sent.error ?? "no error detail"}). The money may or may not have ` +
-          `moved. The earning was left RECORDED — reconcile against PayPal ` +
+          `moved. The earning was left RECORDED. Reconcile against PayPal ` +
           `before re-sending.`,
       };
     }

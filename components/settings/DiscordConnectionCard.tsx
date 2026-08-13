@@ -289,14 +289,14 @@ export function DiscordConnectionCardView({
             </p>
             <p className="mt-1 text-body-sm text-themed-muted">
               This deployment has no Discord app credentials, so there is nothing to
-              connect to yet. Nothing you did — auto-editing stays unavailable until
+              connect to yet. Nothing you did. Auto-editing stays unavailable until
               it&apos;s configured.
             </p>
           </div>
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-body-sm text-themed-muted">
-              Not connected. We only read your Discord username — we never post as you,
+              Not connected. We only read your Discord username: we never post as you,
               and we don&apos;t keep a Discord token.
             </p>
             <button
@@ -396,7 +396,7 @@ function DiscordConnectionCardInner() {
       });
       if (!res.ok) {
         const data = await safeJson<{ error?: string }>(res);
-        toast.error(data?.error ?? "Couldn't disconnect Discord — please try again.");
+        toast.error(data?.error ?? "Couldn't disconnect Discord. Please try again.");
         return;
       }
       const data = await safeJson<LinkStatus>(res);
@@ -405,7 +405,7 @@ function DiscordConnectionCardInner() {
       setNotice(null);
       toast.success("Discord disconnected");
     } catch {
-      toast.error("Couldn't disconnect Discord — please try again.");
+      toast.error("Couldn't disconnect Discord. Please try again.");
     } finally {
       setIsDisconnecting(false);
     }

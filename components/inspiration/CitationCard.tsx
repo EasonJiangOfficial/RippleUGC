@@ -106,7 +106,7 @@ function OutOfWindowChip({ citation }: { citation: AskCitation }) {
     <Badge
       variant="warning"
       className="!px-2 !py-0 !text-[10px] max-w-full min-w-0 gap-1"
-      title={`This item is from outside ${label} — it is shown because the corpus has nothing from ${label}`}
+      title={`This item is from outside ${label}: it is shown because the corpus has nothing from ${label}`}
     >
       <CalendarOff className="h-2.5 w-2.5 shrink-0" aria-hidden />
       <span className="truncate">Outside {label}</span>

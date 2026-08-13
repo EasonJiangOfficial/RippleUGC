@@ -94,7 +94,7 @@ export function EditorMarketplaceView() {
         maxActiveClaims: data?.maxActiveClaims,
       };
     } catch {
-      return { ok: false, error: "Network error — please try again." };
+      return { ok: false, error: "Network error. Please try again." };
     }
   }, []);
 
@@ -157,7 +157,7 @@ export function EditorMarketplaceView() {
           error: data?.error ?? "Could not deliver this job.",
         };
       } catch {
-        return { ok: false, error: "Network error — please try again." };
+        return { ok: false, error: "Network error. Please try again." };
       }
     },
     [],

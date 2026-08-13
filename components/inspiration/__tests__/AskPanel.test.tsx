@@ -244,7 +244,7 @@ describe("AskPanel — history entry citations", () => {
     // ...and the wait copy tells the truth about leaving the page, rather
     // than claiming a trend-index search that finished inside the POST.
     expect(container.textContent).toContain(
-      "the answer is saved to History either way",
+      "The answer is saved to History either way",
     );
     expect(container.textContent).not.toContain("Searching the trend index");
 

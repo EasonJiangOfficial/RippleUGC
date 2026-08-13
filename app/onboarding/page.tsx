@@ -152,7 +152,7 @@ export default function OnboardingPage() {
   // message, or null on success.
   const saveCampaign = useCallback(
     async (data: Readonly<Record<string, unknown>>): Promise<string | null> => {
-      if (!campaign) return "No campaign yet — create one first";
+      if (!campaign) return "No campaign yet. Create one first";
       try {
         const res = await fetch(`/api/campaigns/${campaign.id}`, {
           method: "PATCH",
@@ -165,7 +165,7 @@ export default function OnboardingPage() {
         setCampaign((prev) => updated ?? prev);
         return null;
       } catch {
-        return "Failed to save — check your connection and try again";
+        return "Failed to save. Check your connection and try again";
       }
     },
     [campaign],

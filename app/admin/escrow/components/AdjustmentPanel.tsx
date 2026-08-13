@@ -73,7 +73,7 @@ export function AdjustmentPanel({ brandId, brandName, onPosted }: Props) {
       return;
     }
     if (!reason.trim()) {
-      setValidationError("A reason is required — this is an audited entry.");
+      setValidationError("A reason is required. This is an audited entry.");
       return;
     }
     setStep("reviewing");
@@ -113,7 +113,7 @@ export function AdjustmentPanel({ brandId, brandName, onPosted }: Props) {
         {lastResult === "routed_to_proposal" && (
           <p className="flex items-center gap-1.5 rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-3 py-2 text-sm text-[var(--color-warning)]">
             <Clock className="h-4 w-4 shrink-0" />
-            This adjustment exceeds the direct-post limit (or the account is frozen) — submitted
+            This adjustment exceeds the direct-post limit (or the account is frozen), submitted
             to the proposal queue below for a second admin&apos;s approval. Nothing was posted
             yet.
           </p>
@@ -138,7 +138,7 @@ export function AdjustmentPanel({ brandId, brandName, onPosted }: Props) {
     <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_5%,transparent)] p-4">
       <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[var(--color-warning)]">
         <AlertTriangle className="h-4 w-4" />
-        Manual escrow adjustment — audited, irreversible
+        Manual escrow adjustment: audited, irreversible
       </div>
 
       {step === "editing" && (
@@ -182,7 +182,7 @@ export function AdjustmentPanel({ brandId, brandName, onPosted }: Props) {
           <textarea
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            placeholder="Reason (required) — e.g. 'Goodwill credit for ACH deposit delay, ticket #1234'"
+            placeholder="Reason (required), e.g. 'Goodwill credit for ACH deposit delay, ticket #1234'"
             rows={3}
             className="w-full rounded-lg border border-themed bg-[var(--input-bg)] px-3 py-2 text-sm"
           />
@@ -230,8 +230,8 @@ export function AdjustmentPanel({ brandId, brandName, onPosted }: Props) {
             <p className="mt-2 text-xs text-themed-dim">
               If this is within the direct-post limit (and, for a credit, the account isn&apos;t
               frozen), it posts immediately as an immutable ledger entry attributed to{" "}
-              {actorLabel} — never edited or deleted, only reversed by posting another
-              adjustment — and files an ops alert. Otherwise it's submitted to the proposal
+              {actorLabel} (never edited or deleted, only reversed by posting another
+              adjustment) and files an ops alert. Otherwise it's submitted to the proposal
               queue for a DIFFERENT admin to approve before anything is posted.
             </p>
           </div>

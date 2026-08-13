@@ -264,7 +264,7 @@ export function buildAlertCopy(
     case "VIRAL_VELOCITY":
       return {
         title: "Viral post blowing up",
-        message: `A post hit ${fmt(ctx.postViews)} views at ${fmt(ctx.viewsPerHour)}/hour — genuine fast traction. Celebrate it in Wins and plan a follow-up while momentum is hot.`,
+        message: `A post hit ${fmt(ctx.postViews)} views at ${fmt(ctx.viewsPerHour)}/hour, genuine fast traction. Celebrate it in Wins and plan a follow-up while momentum is hot.`,
       };
     case "ENGAGEMENT_SURGE":
       return {

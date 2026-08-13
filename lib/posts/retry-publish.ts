@@ -694,7 +694,7 @@ export async function retryPublishTarget(params: {
         ok: false,
         status: 409,
         error:
-          "Post for Me accepted this post and is still finishing it — it'll settle automatically in the background, no need to retry.",
+          "Post for Me accepted this post and is still finishing it: it'll settle automatically in the background, no need to retry.",
       };
     }
 
@@ -758,7 +758,7 @@ export async function retryPublishTarget(params: {
           data: {
             scheduledPostId: postId,
             level: "INFO",
-            message: `TikTok is still over its daily posting limit for @${account.username} — we'll retry automatically after it resets (~24h). No need to keep retrying.`,
+            message: `TikTok is still over its daily posting limit for @${account.username}. We'll retry automatically after it resets (~24h). No need to keep retrying.`,
           },
         });
       }
@@ -800,7 +800,7 @@ export async function retryPublishTarget(params: {
             data: {
               scheduledPostId: postId,
               level: "INFO",
-              message: `That looked like a temporary provider outage for ${account.platform} @${account.username} — we'll retry automatically in ~${mins} min. No need to keep retrying.`,
+              message: `That looked like a temporary provider outage for ${account.platform} @${account.username}. We'll retry automatically in ~${mins} min. No need to keep retrying.`,
             },
           })
           .catch(() => {});

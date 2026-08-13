@@ -195,7 +195,7 @@ export function connectTimeoutMessage(
 ): string {
   const key = normalisePlatform(platformRaw);
   const source = key ? PLATFORM_LABELS[key] : "the account you were connecting";
-  return `We didn't hear back from ${source}. If you finished signing in, refresh this page — the account will appear. Otherwise, try Connect again.`;
+  return `We didn't hear back from ${source}. If you finished signing in, refresh this page; the account will appear. Otherwise, try Connect again.`;
 }
 
 /**

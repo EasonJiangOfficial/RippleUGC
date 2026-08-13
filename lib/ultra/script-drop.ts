@@ -347,7 +347,7 @@ async function notifyAdminsNoInspiration(args: {
     await enqueueEmail({
       messageKey: `ultra-script-no-inspiration:${args.campaignId}:${args.dayKey}:${to}`,
       to,
-      subject: `Ultra script-drop skipped — ${args.campaignName}`,
+      subject: `Ultra script-drop skipped: ${args.campaignName}`,
       html,
     });
   }

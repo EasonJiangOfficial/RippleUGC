@@ -171,7 +171,7 @@ function BrandBillingSettingsGroup({
     const amount = brand.seatCount * seatPrice;
     if (amount <= 0) {
       setInvoiceResult(
-        "Error: Cannot send invoice — amount is $0. Check seat count and per-seat price.",
+        "Error: Cannot send invoice. Amount is $0. Check seat count and per-seat price.",
       );
       return;
     }
@@ -887,14 +887,14 @@ export default function AdminSettingsTab({
                 label="Automatic Connect payouts"
                 description={
                   settingsForm.stripeConnectEnabled
-                    ? "ON — closing a pay cycle debits the brand's bank via ACH and pays Connect-eligible creators automatically."
-                    : "OFF — new cycles fall back to manual PayPal/Wise payouts (the brand pays each creator with Pay Now)."
+                    ? "ON: closing a pay cycle debits the brand's bank via ACH and pays Connect-eligible creators automatically."
+                    : "OFF: new cycles fall back to manual PayPal/Wise payouts (the brand pays each creator with Pay Now)."
                 }
               />
               <p className="mt-2 text-xs leading-relaxed text-themed-muted">
                 Turning this off routes newly closed cycles to manual payout AND
                 pauses the automatic creator transfers of already-debited cycles
-                (funds collected, creators not yet paid) — those stay paused until
+                (funds collected, creators not yet paid). Those stay paused until
                 you re-enable, then resume. It does not claw back transfers already
                 sent. While off, stranded cycles are surfaced as admin alerts, not
                 advanced.
@@ -920,13 +920,13 @@ export default function AdminSettingsTab({
                 label="Automatic Wise batch payouts"
                 description={
                   settingsForm.wiseAutoBatchEnabled
-                    ? "ON — closing a Wise-routed pay cycle pays eligible creators from the brand's own Wise balance in one batch."
-                    : "OFF — new Wise-routed cycles fall back to the manual Wise/PayPal lane and no batch is sent."
+                    ? "ON: closing a Wise-routed pay cycle pays eligible creators from the brand's own Wise balance in one batch."
+                    : "OFF: new Wise-routed cycles fall back to the manual Wise/PayPal lane and no batch is sent."
                 }
               />
               <p className="mt-2 text-xs leading-relaxed text-themed-muted">
                 Gates the AUTOMATIC lane only. Turning it off stops NEW batch
-                sends — it does not cancel Wise transfers already sent for an
+                sends. It does not cancel Wise transfers already sent for an
                 in-flight batch, nor does it stop a manual Pay Now (that is the
                 emergency stop below).
               </p>
@@ -943,13 +943,13 @@ export default function AdminSettingsTab({
                   label="Allow Wise sends (emergency stop)"
                   description={
                     settingsForm.wiseAllSendsEnabled
-                      ? "ON — Wise sends are permitted. This is the FINAL gate checked immediately before every transfer create and fund."
-                      : "OFF — EVERY Wise send is halted right now, including manual Pay Now and any in-flight batch's next transfer. Flip this off first to stop all Wise money."
+                      ? "ON: Wise sends are permitted. This is the FINAL gate checked immediately before every transfer create and fund."
+                      : "OFF: EVERY Wise send is halted right now, including manual Pay Now and any in-flight batch's next transfer. Flip this off first to stop all Wise money."
                   }
                 />
                 <p className="mt-2 text-xs leading-relaxed text-themed-muted">
                   Global kill switch for ALL Wise money movement. Distinct from
-                  the automatic-batch switch above — this also stops manual Pay
+                  the automatic-batch switch above. This also stops manual Pay
                   Now. Seeded OFF (fail-closed): no Wise money moves until you
                   turn it on.
                 </p>
@@ -971,7 +971,7 @@ export default function AdminSettingsTab({
                   placeholder="brand_abc123, brand_def456"
                 />
                 <p className="mt-2 text-xs leading-relaxed text-themed-muted">
-                  Leave EMPTY to allow ALL brands to use Wise — the two switches
+                  Leave EMPTY to allow ALL brands to use Wise. The two switches
                   above are the only gate. Add brand ids ONLY to run a restricted
                   canary: Wise is then limited to the listed brands and every other
                   brand is blocked. Ids are trimmed and de-duped on save.
@@ -998,13 +998,13 @@ export default function AdminSettingsTab({
                 label="Allow PayPal sends (emergency stop)"
                 description={
                   settingsForm.paypalAllSendsEnabled
-                    ? "ON — PayPal sends are permitted. This is the FINAL gate checked immediately before every payout dispatch."
-                    : "OFF — EVERY brand-credentialed PayPal send is halted right now, including manual Pay Now. Flip this back on to resume PayPal money."
+                    ? "ON: PayPal sends are permitted. This is the FINAL gate checked immediately before every payout dispatch."
+                    : "OFF: EVERY brand-credentialed PayPal send is halted right now, including manual Pay Now. Flip this back on to resume PayPal money."
                 }
               />
               <p className="mt-2 text-xs leading-relaxed text-themed-muted">
                 Global kill switch for brand-credentialed PayPal money movement
-                only — Ripple&apos;s own escrow PayPal sends are stopped
+                only. Ripple&apos;s own escrow PayPal sends are stopped
                 separately by the escrow kill switch. Unlike the Wise switch
                 above, this one is seeded ON: PayPal payouts are live today, so
                 turning this off is a deliberate brake, not restoring a safe

@@ -129,7 +129,7 @@ export function batchPostPremiumCostNote(
   if (offer.premiumCount === 0) return null;
   if (offer.blocked !== null) return null;
   return (
-    `${offer.premiumCount} of these will post from a real device — ` +
+    `${offer.premiumCount} of these will post from a real device, ` +
     `${premiumRailCredits(offer.totalCredits)} in total, charged as each one is scheduled.`
   );
 }
@@ -147,6 +147,6 @@ export function batchPostSummaryLine(summary: BatchSummary): string {
   if (summary.total === 0) return "Nothing to schedule.";
   if (summary.failed === 0) return `All ${summary.total} scheduled.`;
   if (summary.planned === 0)
-    return `None scheduled — all ${summary.total} failed.`;
+    return `None scheduled: all ${summary.total} failed.`;
   return `${summary.planned} of ${summary.total} scheduled, ${summary.failed} failed.`;
 }

@@ -275,7 +275,7 @@ export function buildCreatorOnboardingRoadmap(
       // ensure-daily-rows.ts auto-filling empty shells the first time you
       // open the planner). Copy describes THAT, not a promise about content.
       title: "Open your planner",
-      description: "Visit the planner — Ripple lines up your first few days automatically.",
+      description: "Visit the planner. Ripple lines up your first few days automatically.",
       // ⚠️ `?tab=planner` is LOAD-BEARING, not decoration. /posts/create's
       // tab resolver is `tabParam === "planner" || tabParam === "campaigns"
       // ? tabParam : "new"`, so a bare "/posts/create" lands on the NEW VIDEO
@@ -300,7 +300,7 @@ export function buildCreatorOnboardingRoadmap(
       // upload straight into Ripple, no Google Drive anywhere in the path.
       // (Drive is still available for creators who prefer it: Auto Poster →
       // "Your accounts" → Google Drive.)
-      description: "Upload a video right here in Ripple — your first post goes live.",
+      description: "Upload a video right here in Ripple. Your first post goes live.",
       href: "/posts/create?tab=new",
       completed: signals.publishedPostCount > 0,
       skipped: false,
@@ -456,7 +456,7 @@ export function isNavUnlocked(href: string, steps: CreatorOnboardingStep[]): boo
  */
 export function navLockReason(href: string, steps: CreatorOnboardingStep[]): string | null {
   const step = navLockStep(href, steps);
-  return step === null ? null : `Locked — ${step.title} to unlock`;
+  return step === null ? null : `Locked: ${step.title} to unlock`;
 }
 
 export function isStepComplete(steps: CreatorOnboardingStep[], id: CreatorOnboardingStepId): boolean {

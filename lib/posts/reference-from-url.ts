@@ -607,7 +607,7 @@ function userFacingScrapeMessage(err: unknown): string {
   if (err instanceof InstagramMetadataUnavailableError) return err.userMessage;
   if (err instanceof Looter2BudgetExhaustedError) {
     return (
-      "We've hit today's limit for looking up videos. Your link is fine — " +
+      "We've hit today's limit for looking up videos. Your link is fine: " +
       "try attaching it again later."
     );
   }

@@ -21,7 +21,7 @@ export const OVERRIDE_SOURCE_SELF = "SELF";
 /** 403 body shared by every creator-side path that would erase a brand-set
  *  payout (override change, exclude, or mark-irrelevant on a locked group). */
 export const BRAND_LOCKED_OVERRIDE_MESSAGE =
-  "Your brand set this payout amount — ask them to change it.";
+  "Your brand set this payout amount. Ask them to change it.";
 
 export type OverrideSource =
   | typeof OVERRIDE_SOURCE_BRAND

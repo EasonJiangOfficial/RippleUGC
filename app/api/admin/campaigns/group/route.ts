@@ -149,7 +149,7 @@ export async function POST(req: NextRequest) {
     if (conflicting.length > 0) {
       return NextResponse.json(
         {
-          error: `targetMasterId can't be combined with ${conflicting.join(", ")} — the target master already defines these.`,
+          error: `targetMasterId can't be combined with ${conflicting.join(", ")}: the target master already defines these.`,
         },
         { status: 400 },
       );
@@ -229,7 +229,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "Two selected campaigns belong to the same creator — a creator can hold only one campaign in a group.",
+          "Two selected campaigns belong to the same creator: a creator can hold only one campaign in a group.",
       },
       { status: 409 },
     );
@@ -314,7 +314,7 @@ export async function POST(req: NextRequest) {
             skipped.push({
               campaignId: c.id,
               ownerName,
-              reason: `Owner already has a campaign under "${target.name}"; this duplicate has ${accountCount} account(s) and ${postCount} post(s) — move manually (accounts are limited to one per platform).`,
+              reason: `Owner already has a campaign under "${target.name}"; this duplicate has ${accountCount} account(s) and ${postCount} post(s). Move manually (accounts are limited to one per platform).`,
             });
           }
           continue;

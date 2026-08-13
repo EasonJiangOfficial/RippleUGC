@@ -125,7 +125,7 @@ describe("CreatorOnboardingRoadmapCard", () => {
     });
     render(<CreatorOnboardingRoadmapCard compact alwaysShow />);
     expect(screen.getByText("Getting started")).toBeInTheDocument();
-    expect(screen.getByText("You're all set — full dashboard unlocked.")).toBeInTheDocument();
+    expect(screen.getByText("You're all set: full dashboard unlocked.")).toBeInTheDocument();
   });
 
   /**

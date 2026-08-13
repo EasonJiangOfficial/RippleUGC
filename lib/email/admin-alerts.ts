@@ -433,20 +433,20 @@ function anomalySubject(input: AnomalyEmailInput): string {
     const areaLabel = `${areas} area${areas === 1 ? "" : "s"}`;
     const nLabel =
       input.multiplier === null ? "sharp rise vs" : `${input.multiplier}x`;
-    return `[RippleUGC] ⚠ Error influx — ${nLabel} normal (${areaLabel})`;
+    return `[RippleUGC] ⚠ Error influx: ${nLabel} normal (${areaLabel})`;
   }
   if (input.code === "ANOMALY_SPIKE") {
     return input.multiplier === null
-      ? `[RippleUGC] ⚠ Spike: ${input.area} — new error surge`
+      ? `[RippleUGC] ⚠ Spike: ${input.area}, new error surge`
       : `[RippleUGC] ⚠ Spike: ${input.area} ${input.multiplier}x baseline`;
   }
-  return `[RippleUGC] 🔴 OUTAGE: ${input.area} — sustained CRITICAL`;
+  return `[RippleUGC] 🔴 OUTAGE: ${input.area}, sustained CRITICAL`;
 }
 
 function anomalyHeadline(input: AnomalyEmailInput): string {
   if (input.code === "ANOMALY_INFLUX") return "Error influx across the platform";
   if (input.code === "ANOMALY_SPIKE") return `Error spike in ${input.area}`;
-  return `Outage — ${input.area} is hard-down`;
+  return `Outage: ${input.area} is hard-down`;
 }
 
 /** One-line "what this usually means" triage hint. */
@@ -479,7 +479,7 @@ export function buildAnomalyEmail(
   const color = severityColor(input.severity);
   const spark = sparkline(input.spark);
 
-  const nx = input.multiplier === null ? "—" : `${input.multiplier}x`;
+  const nx = input.multiplier === null ? "n/a" : `${input.multiplier}x`;
   const howBad =
     input.code === "ANOMALY_OUTAGE"
       ? `sustained CRITICAL · ${input.current} in last hr`
@@ -500,7 +500,7 @@ export function buildAnomalyEmail(
       <tbody>
         ${anomalyRow("Area", escapeHtml(input.area))}
         ${anomalyRow("How bad", escapeHtml(howBad), color)}
-        ${anomalyRow("Top code", escapeHtml(input.topCode ?? "—"))}
+        ${anomalyRow("Top code", escapeHtml(input.topCode ?? "n/a"))}
         ${anomalyRow("Started", escapeHtml(relativeFromNow(input.startedAt, now)))}
       </tbody>
     </table>

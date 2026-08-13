@@ -274,7 +274,7 @@ export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayN
       if (body?.reconciling === true) {
         setState({ kind: "reconciling", method });
         toast.info(
-          `Sent to ${method === "PAYPAL" ? "PayPal" : "Wise"} — confirming payout`,
+          `Sent to ${method === "PAYPAL" ? "PayPal" : "Wise"}, confirming payout`,
         );
         window.setTimeout(() => {
           onPaid();
@@ -599,7 +599,7 @@ function MissingIntegrationBody({
               {isPaypal ? (
                 <>
                   This creator is set up to receive payouts via PayPal, but
-                  PayPal isn&apos;t available for your account — there&apos;s no
+                  PayPal isn&apos;t available for your account: there&apos;s no
                   PayPal connection to set up in your settings. Ask them to
                   switch their payout method to Wise, then pay this one again.
                 </>
@@ -734,11 +734,11 @@ function ReconcilingBody({ method }: { method: "PAYPAL" | "WISE" }) {
         <Clock className="h-7 w-7" />
       </motion.div>
       <p className="text-body font-medium text-themed">
-        Sent to {rail} — confirming
+        Sent to {rail}, confirming
       </p>
       <p className="mt-1 max-w-xs text-center text-body-sm text-themed-muted">
         This payout is being reconciled. We&apos;ll confirm it once {rail} reports the
-        transfer — no need to send it again.
+        transfer, no need to send it again.
       </p>
     </div>
   );

@@ -113,7 +113,7 @@ export function CreatorOnboardingRoadmapCard({
       <RoadmapJourneyTrack trail={roadmap.trail} />
 
       {complete ? (
-        <p className="mt-4 text-sm font-medium text-[var(--color-success)]">You&apos;re all set — full dashboard unlocked.</p>
+        <p className="mt-4 text-sm font-medium text-[var(--color-success)]">You&apos;re all set: full dashboard unlocked.</p>
       ) : (
         <ul className="mt-4 space-y-2">
           {roadmap.steps.filter((s) => !s.skipped).map((step) => (

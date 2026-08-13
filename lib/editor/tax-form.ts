@@ -266,7 +266,7 @@ export async function beginEditorTaxFormUpload(
       ok: false,
       refusal: "RESIDENCY_UNANSWERED",
       error:
-        "Answer the tax question first — whether you are a US person decides " +
+        "Answer the tax question first: whether you are a US person decides " +
         "which form you need to send back.",
     };
   }
@@ -277,7 +277,7 @@ export async function beginEditorTaxFormUpload(
       ok: false,
       refusal: "WRONG_FORM_TYPE",
       error:
-        `Upload a ${allowed.map((t) => taxFormLinks(t).label).join(" or ")} — ` +
+        `Upload a ${allowed.map((t) => taxFormLinks(t).label).join(" or ")}: ` +
         `that is the form your answer to the US-person question calls for.`,
     };
   }

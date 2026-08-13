@@ -798,7 +798,7 @@ function WiseProviderRow({ status, onConnect, onDisconnect }: WiseProviderRowPro
           state so it's visible before a brand pastes a personal-account token
           that will only fail. */}
       <p className="text-[11px] text-themed-dim leading-snug">
-        Requires a Wise Business account (free to open) — personal Wise
+        Requires a Wise Business account (free to open). Personal Wise
         accounts can&apos;t access the API.
       </p>
     </motion.div>

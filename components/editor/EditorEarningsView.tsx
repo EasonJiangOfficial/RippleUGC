@@ -150,7 +150,7 @@ export function EditorEarningsView() {
       setEmailInput("");
       await load();
     } catch {
-      showBanner("Error: network problem — nothing was saved.");
+      showBanner("Error: network problem, nothing was saved.");
     } finally {
       setSaving(false);
     }
@@ -170,12 +170,12 @@ export function EditorEarningsView() {
       // ⚠️ NOT "your money is on its way". Nothing has been sent.
       showBanner(
         `Requested $${data.request.amountCredits}. Ripple has been asked to pay ` +
-          `you — you will be paid to ${data.request.paypalEmailMasked} by hand, ` +
+          `you. You will be paid to ${data.request.paypalEmailMasked} by hand, ` +
           `so it is not instant.`,
       );
       await load();
     } catch {
-      showBanner("Error: network problem — nothing was requested.");
+      showBanner("Error: network problem, nothing was requested.");
     } finally {
       setRequesting(false);
     }
@@ -231,7 +231,7 @@ export function EditorEarningsView() {
         {summary.shortfallCents > 0 ? (
           <p className="text-sm text-themed-muted">
             You need <strong>${credits(summary.minimumCents)}</strong> (
-            {credits(summary.minimumCents)} credits) to withdraw —{" "}
+            {credits(summary.minimumCents)} credits) to withdraw,{" "}
             <strong>${credits(summary.shortfallCents)}</strong> more to go.
           </p>
         ) : (
@@ -337,7 +337,7 @@ export function EditorEarningsView() {
           {/* The mask is shown even to its owner; the domain is what makes it
               recognisable without putting the whole address on screen. */}
           Only ever shown partly hidden, including to you. Make sure it is the
-          PayPal address you actually use — payments are sent by hand and a typo
+          PayPal address you actually use: payments are sent by hand and a typo
           means somebody else gets your money.
         </p>
       </Card>
@@ -417,7 +417,7 @@ function EditorTaxFormCard({
       }
       await onChanged();
     } catch {
-      onBanner("Error: network problem — nothing was saved.");
+      onBanner("Error: network problem, nothing was saved.");
     } finally {
       setBusy(false);
     }
@@ -465,12 +465,12 @@ function EditorTaxFormCard({
         return;
       }
       onBanner(
-        "Got it — your signed form is on file. You can request a withdrawal " +
+        "Got it. Your signed form is on file. You can request a withdrawal " +
           "once you are over the minimum.",
       );
       await onChanged();
     } catch {
-      onBanner("Error: network problem — nothing was uploaded.");
+      onBanner("Error: network problem, nothing was uploaded.");
     } finally {
       setBusy(false);
     }
@@ -484,7 +484,7 @@ function EditorTaxFormCard({
         {/* ⚠️ WHY, before WHAT. See the docblock. */}
         Before Ripple can pay you, we have to keep one signed form on file. If
         you are outside the United States that form is a{" "}
-        <strong>W-8BEN</strong> — the form that certifies you are{" "}
+        <strong>W-8BEN</strong>, the form that certifies you are{" "}
         <em>not</em> a US person. It is never sent to the IRS; Ripple just keeps
         it. It has to be on file <strong>before</strong> your first payment, not
         after.
@@ -492,7 +492,7 @@ function EditorTaxFormCard({
 
       {!hasDestination && (
         <p className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4 text-sm text-themed-muted">
-          Add your PayPal email above first — the tax question is part of
+          Add your PayPal email above first: the tax question is part of
           setting up where you get paid.
         </p>
       )}
@@ -510,7 +510,7 @@ function EditorTaxFormCard({
               onClick={() => void answer(false)}
               className="inline-flex h-10 items-center rounded-lg border border-themed px-4 text-sm font-medium text-themed transition-colors hover:bg-[var(--surface-secondary)] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              No — I am outside the US
+              No, I am outside the US
             </button>
             <button
               type="button"
@@ -518,13 +518,13 @@ function EditorTaxFormCard({
               onClick={() => void answer(true)}
               className="inline-flex h-10 items-center rounded-lg border border-themed px-4 text-sm font-medium text-themed transition-colors hover:bg-[var(--surface-secondary)] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              Yes — I am a US person
+              Yes, I am a US person
             </button>
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-3">
             <span className="rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-1.5 text-sm text-themed">
-              {tax.usPerson ? "Yes — US person" : "No — outside the US"}
+              {tax.usPerson ? "Yes, US person" : "No, outside the US"}
             </span>
             <button
               type="button"
@@ -578,7 +578,7 @@ function EditorTaxFormCard({
           <p className="text-xs text-themed-dim">
             {/* Honest about what these links are. */}
             These open the IRS&apos;s own website. Ripple does not host or fill
-            in tax forms, and cannot give you tax advice — if you are unsure how
+            in tax forms, and cannot give you tax advice. If you are unsure how
             to complete it, the IRS instructions above are the right place to
             look.
           </p>
@@ -654,14 +654,14 @@ function EditorTaxFormCard({
           </p>
           <p className="mt-1 text-xs text-themed-dim">
             {/* Say why they cannot see it again. */}
-            Ripple keeps this form private and does not show it back to you —
+            Ripple keeps this form private and does not show it back to you:
             only Ripple staff can open it, and every time one does it is
             recorded. Uploading a new one replaces it.
           </p>
           {tax.filedFormMismatch && (
             <p className="mt-2 text-xs text-[var(--color-warning)]">
               You changed your answer to the US-person question since filing
-              this. Please upload the form that matches your new answer — the
+              this. Please upload the form that matches your new answer. The
               old one stays on file for payments already made.
             </p>
           )}

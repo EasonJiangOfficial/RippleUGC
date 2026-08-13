@@ -437,7 +437,7 @@ describe("WorkspaceSidebar · creator opt-in affordance (GAP A)", () => {
 
     await waitFor(() =>
       expect(mockToast.success).toHaveBeenCalledWith(
-        "Creator account enabled — you're on the MAX plan.",
+        "Creator account enabled. You're on the MAX plan.",
       ),
     );
     expect(mockToast.error).not.toHaveBeenCalled();

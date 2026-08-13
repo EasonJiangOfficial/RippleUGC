@@ -317,7 +317,7 @@ function creditsCell(tier: "LITE" | "PRO" | "MAX"): string | boolean {
  * credits as "your posting budget" is describing a product we do not sell.
  */
 export const PLAN_RAILS_SUMMARY =
-  "Auto-posting through the API is free on every plan — credits are only for the phone-farm rail (warm up + post by hand) and for editing.";
+  "Auto-posting through the API is free on every plan: credits are only for the phone-farm rail (warm up + post by hand) and for editing.";
 
 export const PLAN_FEATURES: readonly PlanFeature[] = [
   {
@@ -371,8 +371,8 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     // cannot be raised by any top-up at any price. MAX's +40/day is +1,200
     // posts a month that money cannot buy on PRO. See
     // `MAX_ONLY_BENEFITS["api-post-headroom"]` (lib/plan/max-benefits.ts).
-    feature: "API auto-posting — no credits, ever",
-    name: "API auto-posting — no credits, ever",
+    feature: "API auto-posting: no credits, ever",
+    name: "API auto-posting: no credits, ever",
     lite: `${PLAN_LIMITS.lite.postsPerDay} / day`,
     pro: `${PLAN_LIMITS.pro.postsPerDay} / day`,
     max: `${PLAN_LIMITS.max.postsPerDay} / day`,
@@ -476,8 +476,8 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     // as "ten days at 3/day" — for a MAX creator entitled to 100 API posts a
     // day it is about two hours of one campaign. Marginal cost to Ripple: zero
     // (empty Postgres rows with no video, no targets and no publish job).
-    feature: "Planner runway — open slots held per campaign",
-    name: "Planner runway — open slots held per campaign",
+    feature: "Planner runway: open slots held per campaign",
+    name: "Planner runway: open slots held per campaign",
     lite: false,
     pro: false,
     max: `${PLANNER_RUNWAY_ROWS_MAX} slots`,

@@ -101,7 +101,7 @@ export default function PortfolioEditForm({
           Admin · edit full settings
         </p>
         <p className="mt-1 text-sm text-themed-muted">
-          Change anything below — niches, photos/videos, connected accounts,
+          Change anything below: niches, photos/videos, connected accounts,
           brands, metrics. Save &amp; Regenerate rebuilds the whole site. The
           subdomain and owner email stay pinned; the regen cap does not apply.
         </p>

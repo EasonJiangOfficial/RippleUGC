@@ -141,7 +141,7 @@ export async function POST(
         free: true,
         kept: false,
         message:
-          "Your portfolio is still building. It's included free — nothing to pay, and it stays online once it's live.",
+          "Your portfolio is still building. It's included free: nothing to pay, and it stays online once it's live.",
       },
       { status: 202 },
     );
@@ -152,7 +152,7 @@ export async function POST(
     kept: true,
     restored: outcome.restored,
     message: outcome.restored
-      ? "Your portfolio is included free. We're putting it back online now — this takes a few minutes."
+      ? "Your portfolio is included free. We're putting it back online now. This takes a few minutes."
       : "Your portfolio is included free and stays online permanently. Nothing to pay.",
   });
 }

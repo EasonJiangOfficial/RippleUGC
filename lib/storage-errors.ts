@@ -76,4 +76,4 @@ export function isStorageNotConfiguredError(
  * themselves.
  */
 export const STORAGE_NOT_CONFIGURED_MESSAGE =
-  "Uploads are unavailable right now — file storage isn't set up on this server. This is on our side, so trying again won't help. We've been alerted.";
+  "Uploads are unavailable right now: file storage isn't set up on this server. This is on our side, so trying again won't help. We've been alerted.";

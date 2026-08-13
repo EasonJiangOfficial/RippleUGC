@@ -44,7 +44,7 @@ async function postHandler(_req: NextRequest, { params }: Params): Promise<NextR
     }
     if (err instanceof ProposalNotPendingError) {
       return NextResponse.json(
-        { error: "This proposal was already resolved by another admin — refresh and try again." },
+        { error: "This proposal was already resolved by another admin. Refresh and try again." },
         { status: 409 },
       );
     }

@@ -210,6 +210,6 @@ describe("AdminCampaignsTab — add to an existing master", () => {
       expect(screen.getByText(/Grouped 1 campaigns into one master\./)).toBeInTheDocument();
     });
     expect(screen.getByText(/1 empty duplicate archived/)).toBeInTheDocument();
-    expect(screen.getByText(/1 skipped — Creator Z: 1 account\(s\) and 2 post\(s\)/)).toBeInTheDocument();
+    expect(screen.getByText(/1 skipped: Creator Z: 1 account\(s\) and 2 post\(s\)/)).toBeInTheDocument();
   });
 });

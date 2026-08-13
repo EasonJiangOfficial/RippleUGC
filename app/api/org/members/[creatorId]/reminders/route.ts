@@ -157,7 +157,7 @@ export async function POST(
   if (live >= MAX_LIVE_REMINDERS_PER_CREATOR) {
     return NextResponse.json(
       {
-        error: `This person already has ${MAX_LIVE_REMINDERS_PER_CREATOR} open reminders — clear some first`,
+        error: `This person already has ${MAX_LIVE_REMINDERS_PER_CREATOR} open reminders. Clear some first`,
       },
       { status: 400 },
     );

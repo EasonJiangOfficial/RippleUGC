@@ -69,7 +69,7 @@ export function EditorOrgApplicationsPanel() {
           [id]: (data?.error && DECISION_ERRORS[data.error]) || "Something went wrong.",
         }));
       } catch {
-        setRowError((prev) => ({ ...prev, [id]: "Network error — please try again." }));
+        setRowError((prev) => ({ ...prev, [id]: "Network error. Please try again." }));
       } finally {
         setBusyId(null);
       }

@@ -395,7 +395,7 @@ describe("CourseBuilderPage · optimistic update ROLLS BACK on a failed save", (
             status: 409,
             json: async () => ({
               error:
-                "Send the complete lesson order — every lesson exactly once. Reload and try again.",
+                "Send the complete lesson order: every lesson exactly once. Reload and try again.",
               code: "incomplete_order",
             }),
           }),
@@ -464,7 +464,7 @@ describe("CourseBuilderPage · optimistic update ROLLS BACK on a failed save", (
             status: 409,
             json: async () => ({
               error:
-                "Send the complete section order — every section exactly once. Reload and try again.",
+                "Send the complete section order: every section exactly once. Reload and try again.",
               code: "incomplete_order",
             }),
           }),

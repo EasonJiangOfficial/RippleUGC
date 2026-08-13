@@ -114,7 +114,7 @@ export function AdminRevisionStatsCard() {
       <AdminSectionHeader
         eyebrow="Managed creators"
         title={<>Revision <em>iterations</em></>}
-        description="How many times a cut got sent back for changes — since counts here started tracking."
+        description="How many times a cut got sent back for changes, since counts here started tracking."
         icon={RotateCcw}
         accent="amber"
       />

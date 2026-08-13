@@ -207,7 +207,7 @@ export default function TeamInviteAcceptPage({
         redirect: false,
       });
       if (signInRes?.error) {
-        toast.success("Account verified — please log in to finish joining.");
+        toast.success("Account verified. Please log in to finish joining.");
         router.push(loginHref);
         return;
       }

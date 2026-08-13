@@ -142,7 +142,7 @@ export function BatchResultsScreen({
                     data-testid={`batch-edit-failed-${item.ref}`}
                     className="mt-0.5 block text-control text-[var(--color-warning)]"
                   >
-                    Planned, but not sent to the editors — {outcome.editFailure}
+                    Planned, but not sent to the editors: {outcome.editFailure}
                   </span>
                 )}
                 {/* The link for THIS file. `card` when we hold a live URL (it

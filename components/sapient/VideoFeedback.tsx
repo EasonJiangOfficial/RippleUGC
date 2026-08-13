@@ -231,8 +231,8 @@ function Feedback() {
               <motion.div className="absolute inset-0 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)]" animate={{ scale: [1, 1.4, 1], opacity: [0.6, 0, 0.6] }} transition={{ duration: 2, repeat: Infinity }} />
               <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]"><Brain className="h-7 w-7 text-[var(--color-primary)]" /></div>
             </div>
-            <p className="mt-6 text-sm font-medium text-[var(--foreground)]">{phase === "submitting" ? "Sending your video to the brain-response engine…" : "Scanning — reading attention, emotion, intent second by second…"}</p>
-            <p className="mt-1.5 text-xs text-[var(--glass-text-dim)]">This takes a couple of minutes. You can leave — it&apos;ll be in your history.</p>
+            <p className="mt-6 text-sm font-medium text-[var(--foreground)]">{phase === "submitting" ? "Sending your video to the brain-response engine…" : "Scanning: reading attention, emotion, intent second by second…"}</p>
+            <p className="mt-1.5 text-xs text-[var(--glass-text-dim)]">This takes a couple of minutes. You can leave. It&apos;ll be in your history.</p>
           </motion.div>
         )}
 
@@ -285,7 +285,7 @@ function InputPanel(props: {
       <div className="p-5">
         {props.tab === "link" && (
           <div className="space-y-3">
-            <p className="text-sm text-[var(--glass-text-muted)]">Paste a public video link — a Google Drive share, or a direct TikTok / Instagram video URL.</p>
+            <p className="text-sm text-[var(--glass-text-muted)]">Paste a public video link: a Google Drive share, or a direct TikTok / Instagram video URL.</p>
             <div className="flex gap-2">
               <input value={props.linkUrl} onChange={(e) => props.setLinkUrl(e.target.value)} placeholder="https://…"
                 className="flex-1 rounded-xl border border-[var(--input-border)] bg-[var(--input-bg)] px-4 py-2.5 text-sm text-[var(--foreground)] outline-none focus:border-[var(--color-primary)]" />
@@ -300,7 +300,7 @@ function InputPanel(props: {
           <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-[var(--input-border)] py-12 text-center hover:border-[var(--color-primary)]">
             <Upload className="h-7 w-7 text-[var(--glass-text-dim)]" />
             <span className="mt-3 text-sm font-medium text-[var(--foreground)]">Drop a video or click to upload</span>
-            <span className="mt-1 text-xs text-[var(--glass-text-dim)]">MP4 / MOV — we generate a private link and scan it.</span>
+            <span className="mt-1 text-xs text-[var(--glass-text-dim)]">MP4 / MOV: we generate a private link and scan it.</span>
             <input type="file" accept="video/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) props.onUpload(f); }} />
           </label>
         )}

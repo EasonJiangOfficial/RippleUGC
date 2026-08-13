@@ -77,7 +77,7 @@ export default async function KeepLivePage({ params }: PageProps) {
       <h1 className="mt-6 text-2xl font-bold">Keep your portfolio live</h1>
       <p className="mt-2 text-sm text-[var(--glass-text-muted)]">
         Confirm the email this portfolio was created with and it stays online
-        permanently. Your portfolio is included free — no payment, no
+        permanently. Your portfolio is included free: no payment, no
         subscription.
       </p>
       <div className="mt-8 w-full">
@@ -138,7 +138,7 @@ function AlreadyPaidShell({ slug }: { slug: string }) {
       </div>
       <h1 className="mt-6 text-2xl font-bold">You&apos;re all set</h1>
       <p className="mt-2 text-sm text-[var(--glass-text-muted)]">
-        Your portfolio is permanently online. It&apos;s included free — there
+        Your portfolio is permanently online. It&apos;s included free: there
         is nothing to pay.
       </p>
       <Link

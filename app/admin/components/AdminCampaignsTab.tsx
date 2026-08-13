@@ -312,14 +312,14 @@ export default function AdminCampaignsTab() {
         const g = d.groupPay;
         setPayNote(
           !g
-            ? "No creators in this group yet — master defaults shown (new joiners copy these)."
+            ? "No creators in this group yet. Master defaults shown (new joiners copy these)."
             : g.uniform
               ? `All ${g.total} creator${g.total === 1 ? "" : "s"} in this group use this pay structure.`
-              : `Most common pay shown (${g.matching} of ${g.total} creators) — the others set their own rates.`,
+              : `Most common pay shown (${g.matching} of ${g.total} creators). The others set their own rates.`,
         );
       } catch {
         if (openSeq.current === seq)
-          setPayNote("Couldn't load the group's current pay — blank fields stay unchanged on save.");
+          setPayNote("Couldn't load the group's current pay. Blank fields stay unchanged on save.");
       }
     })();
   }, []);
@@ -433,7 +433,7 @@ export default function AdminCampaignsTab() {
           throw new Error(
             typeof body?.error === "string"
               ? body.error
-              : "Save failed — check the field values.",
+              : "Save failed. Check the field values.",
           );
         }
         setSaveMsg("Saved.");
@@ -449,7 +449,7 @@ export default function AdminCampaignsTab() {
 
   const handleArchive = useCallback(
     async (id: string, name: string) => {
-      if (!confirm(`Archive campaign "${name}"? This is reversible — posts and data are kept.`)) return;
+      if (!confirm(`Archive campaign "${name}"? This is reversible: posts and data are kept.`)) return;
       const res = await fetch(`/api/admin/campaigns/${id}`, { method: "DELETE" });
       if (res.ok) {
         setExpandedId(null);
@@ -476,8 +476,8 @@ export default function AdminCampaignsTab() {
     async (sourceId: string, targetId: string, targetLabel: string, sourceIsBrandLinked: boolean) => {
       if (!targetId || absorbing) return;
       const confirmCopy = sourceIsBrandLinked
-        ? `Merge this brand master into "${targetLabel}" (same brand)? Its creator campaigns join that master directly — no join request — each renamed and re-branded to it. Empty duplicates are archived; this master is archived. Reversible per-row.`
-        : `Absorb this standalone master into "${targetLabel}"? Its creator campaigns join that master directly — no join request — each renamed and re-branded to it. Empty duplicates are archived; this standalone master is archived. Reversible per-row.`;
+        ? `Merge this brand master into "${targetLabel}" (same brand)? Its creator campaigns join that master directly (no join request), each renamed and re-branded to it. Empty duplicates are archived; this master is archived. Reversible per-row.`
+        : `Absorb this standalone master into "${targetLabel}"? Its creator campaigns join that master directly (no join request), each renamed and re-branded to it. Empty duplicates are archived; this standalone master is archived. Reversible per-row.`;
       if (!confirm(confirmCopy)) return;
       setAbsorbing(true);
       setAbsorbMsg(null);
@@ -515,7 +515,7 @@ export default function AdminCampaignsTab() {
           );
         if (skipped.length > 0)
           parts.push(
-            `${skipped.length} skipped — ${skipped
+            `${skipped.length} skipped: ${skipped
               .map((s) => `${s.ownerName}: ${s.reason}`)
               .join(" | ")}`,
           );
@@ -668,7 +668,7 @@ export default function AdminCampaignsTab() {
       const skippedRows = body?.skipped ?? [];
       if (skippedRows.length > 0) {
         extraParts.push(
-          `${skippedRows.length} skipped — ${skippedRows
+          `${skippedRows.length} skipped: ${skippedRows
             .map((s) => `${s.ownerName}: ${s.reason}`)
             .join(" | ")}`,
         );
@@ -734,7 +734,7 @@ export default function AdminCampaignsTab() {
           Create campaign
         </h2>
         <p className="text-xs text-themed-dim mb-4">
-          Publish an open campaign creators can browse and join — no need to group
+          Publish an open campaign creators can browse and join. No need to group
           existing creator campaigns first. Use private master for invite-code-only
           campaigns.
         </p>
@@ -826,12 +826,12 @@ export default function AdminCampaignsTab() {
         </div>
         {createMode === "open" ? (
           <p className="mt-3 text-xs text-themed-dim">
-            Shows up in the creator &ldquo;Join a campaign&rdquo; tab immediately — creators
+            Shows up in the creator &ldquo;Join a campaign&rdquo; tab immediately. Creators
             can join without an invite code.
           </p>
         ) : (
           <p className="mt-3 text-xs text-themed-dim">
-            Hidden from browse-to-join — creators need an invite code to connect.
+            Hidden from browse-to-join: creators need an invite code to connect.
           </p>
         )}
         {createError && (
@@ -893,7 +893,7 @@ export default function AdminCampaignsTab() {
         )}
         {masters.length === 0 && (
           <p className="text-sm text-themed-dim">
-            No master campaigns yet — create an open campaign above.
+            No master campaigns yet. Create an open campaign above.
           </p>
         )}
         <div className="space-y-2">
@@ -978,7 +978,7 @@ export default function AdminCampaignsTab() {
                       onChange={(e) => setEditor({ ...editor, isJoinable: e.target.checked })}
                       className="rounded border-themed"
                     />
-                    Open join — creators can browse and join this campaign without an invite code
+                    Open join: creators can browse and join this campaign without an invite code
                   </label>
 
                   {/* Pay lane — leave a field blank to keep the current value. */}
@@ -1200,8 +1200,8 @@ export default function AdminCampaignsTab() {
                           // disabled button, under copy promising a merge.
                           <p className="text-[11px] text-themed-dim">
                             {m.brandId
-                              ? `No eligible target — “${m.brandLabel}” has no other active master to merge this one into. A brand master can only absorb into another master under the same brand, so create or activate one first.`
-                              : "No eligible target — there is no other active master campaign to fold this one into. Create another master first."}
+                              ? `No eligible target: “${m.brandLabel}” has no other active master to merge this one into. A brand master can only absorb into another master under the same brand, so create or activate one first.`
+                              : "No eligible target: there is no other active master campaign to fold this one into. Create another master first."}
                           </p>
                         ) : (
                           <>
@@ -1314,9 +1314,9 @@ export default function AdminCampaignsTab() {
         </h2>
         <p className="text-xs text-themed-dim mb-4">
           Optional: merge creator-made campaigns that share a name into one master, or
-          check any rows below — same name or not — and group them yourself. To launch
+          check any rows below (same name or not) and group them yourself. To launch
           a new joinable campaign from scratch, use &ldquo;Create open campaign&rdquo;
-          above — grouping is not required.
+          above. Grouping is not required.
         </p>
         {selectedIds.size > 0 && (
           <div className="mb-4 space-y-2 rounded-lg border border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] p-3">
@@ -1492,7 +1492,7 @@ export default function AdminCampaignsTab() {
                   <button
                     onClick={() => void handleGroup(rows)}
                     disabled={groupingKey !== null}
-                    title={`Group these ${rows.length} campaigns under one master (keeps every creator's metrics)${groupTargetMasterId ? "" : " — new standalone master"}`}
+                    title={`Group these ${rows.length} campaigns under one master (keeps every creator's metrics)${groupTargetMasterId ? "" : " (new standalone master)"}`}
                     className="ml-auto px-2.5 py-1 rounded-lg glass-button-primary text-[11px] font-medium disabled:opacity-40"
                   >
                     {groupingKey === rows[0].id ? "Grouping…" : "Group into master"}
@@ -1529,7 +1529,7 @@ export default function AdminCampaignsTab() {
             </div>
           ))}
           {ungrouped.length === 0 && (
-            <p className="text-sm text-themed-dim">None — every campaign is brand-linked.</p>
+            <p className="text-sm text-themed-dim">None. Every campaign is brand-linked.</p>
           )}
         </div>
       </Card>

@@ -255,7 +255,7 @@ export async function invalidateReferralAttribution(
   if (hasPaidCommission) {
     return {
       ok: false,
-      error: "Cannot invalidate — commission has already been paid out",
+      error: "Cannot invalidate: commission has already been paid out",
     };
   }
 

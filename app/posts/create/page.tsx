@@ -521,7 +521,7 @@ function AutoPosterPageInner() {
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3"
         >
           <p className="text-sm text-themed">
-            No connected account — your scheduled posts can&apos;t publish until
+            No connected account: your scheduled posts can&apos;t publish until
             you reconnect one. Your posts are safe.
           </p>
           <Button
@@ -544,7 +544,7 @@ function AutoPosterPageInner() {
         >
           <p className="text-sm text-themed">
             We couldn&apos;t load your campaigns and accounts. Your scheduled
-            posts are safe — this is just the setup check.
+            posts are safe. This is just the setup check.
           </p>
           <Button
             type="button"

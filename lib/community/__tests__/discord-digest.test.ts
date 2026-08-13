@@ -377,7 +377,7 @@ describe("formatDigestEmbed", () => {
 
   it("appends the performance line under the views total when a trend is known", () => {
     expect(fieldValue(formatDigestEmbed({ ...base, viewPerformance: "up" }, "Acme", NOW), "Views")).toBe(
-      "+300 since yesterday · 12.3K total\n📈 Doing well — up on your recent average",
+      "+300 since yesterday · 12.3K total\n📈 Doing well, up on your recent average",
     );
     expect(
       fieldValue(formatDigestEmbed({ ...base, viewPerformance: "down" }, "Acme", NOW), "Views"),
@@ -423,7 +423,7 @@ describe("formatDigestEmbed", () => {
       NOW,
     );
     const v = fieldValue(e, "Roadmap");
-    expect(v).toContain("Step 3 of 5 — Week 2");
+    expect(v).toContain("Step 3 of 5: Week 2");
     expect(v).toContain("3 steps left");
     expect(v).not.toContain("overdue");
     // The old bare "Next:" phrasing is replaced by the position line.

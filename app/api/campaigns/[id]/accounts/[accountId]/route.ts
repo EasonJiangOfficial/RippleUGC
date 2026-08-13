@@ -47,14 +47,14 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     const result = await reconcileBrandInspiration(campaign.brandId);
     if (!result.ok) {
       warnings.push(
-        "Inspiration cleanup failed — stale Same-Campaign Creators may remain until the daily reconcile.",
+        "Inspiration cleanup failed. Stale Same-Campaign Creators may remain until the daily reconcile.",
       );
     }
   } else if (campaign?.masterCampaignId) {
     const result = await reconcileGroupInspiration(campaign.masterCampaignId);
     if (!result.ok) {
       warnings.push(
-        "Inspiration cleanup failed — stale Same-Campaign Creators may remain until the daily reconcile.",
+        "Inspiration cleanup failed. Stale Same-Campaign Creators may remain until the daily reconcile.",
       );
     }
   }

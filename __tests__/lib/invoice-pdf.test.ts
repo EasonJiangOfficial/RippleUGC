@@ -38,7 +38,7 @@ const sampleData: InvoiceRenderData = {
   coverNote: null,
   lineItems: [
     {
-      title: "Ripple UGC — Creator Access",
+      title: "Ripple UGC: Creator Access",
       description: "Platform access for Creator Catalyst students. Billed per active creator seat, July 2026.",
       quantity: 25,
       unitAmount: 49,

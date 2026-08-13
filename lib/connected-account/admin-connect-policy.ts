@@ -152,7 +152,7 @@ export const ADMIN_CONTROLLED_CONNECT_CONDITIONS = Object.freeze(
  * anything wrong, this campaign is simply run from the owner's side.
  */
 export const ADMIN_CONTROLLED_CONNECT_MESSAGE =
-  "This is a boosted campaign — its posting accounts are connected and managed " +
+  "This is a boosted campaign: its posting accounts are connected and managed " +
   "by the Ripple team, not from here. Contact support to change the account.";
 
 /** The refusal an ADMIN surface returns when the campaign is NOT boosted. */

@@ -188,7 +188,7 @@ export function SidebarCredits({
       <div
         className={cn(FRAME, "flex flex-col items-center gap-1 px-2 py-2.5")}
         data-testid="sidebar-credits"
-        title={`${readout} — ${costs}`}
+        title={`${readout}: ${costs}`}
       >
         <Coins
           className="h-4 w-4 shrink-0"

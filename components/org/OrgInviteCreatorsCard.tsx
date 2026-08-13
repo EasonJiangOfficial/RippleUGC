@@ -394,7 +394,7 @@ export function OrgInviteCreatorsCard({
             Share this code or the link below. Creators who join with it land in
             this {ORG_NOUN[orgKind]}&apos;s roster.
             {canRegenerate
-              ? " Regenerating invalidates the current code — creators with the old code won't be able to join."
+              ? " Regenerating invalidates the current code: creators with the old code won't be able to join."
               : ""}
           </p>
         </div>

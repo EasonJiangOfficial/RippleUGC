@@ -186,7 +186,7 @@ describe("AlertsDigestCreatorList · row PATCH timeout (finding 3)", () => {
     await waitFor(() => expect(listGetCount).toBeGreaterThanOrEqual(2));
     await waitFor(() =>
       expect(toastMock.error).toHaveBeenCalledWith(
-        "Digest update timed out — refreshing",
+        "Digest update timed out, refreshing",
       ),
     );
     // Row shows the authoritative (committed) ON — NOT blind-rolled-back to OFF.
@@ -246,7 +246,7 @@ describe("AlertsDigestToggle · bulk PATCH timeout (finding 3)", () => {
     await waitFor(() => expect(countsGetCount).toBeGreaterThanOrEqual(2));
     await waitFor(() =>
       expect(toastMock.error).toHaveBeenCalledWith(
-        "Digest update timed out — refreshing",
+        "Digest update timed out, refreshing",
       ),
     );
     // Switch reflects the authoritative (committed) ON — never blind-reverted
@@ -313,7 +313,7 @@ describe("AlertsDigestToggle · row timeout reconciles BOTH slices (round 6, fin
 
     await waitFor(() =>
       expect(toastMock.error).toHaveBeenCalledWith(
-        "Digest update timed out — refreshing",
+        "Digest update timed out, refreshing",
       ),
     );
     // Row converges to the committed ON…
@@ -396,7 +396,7 @@ describe("AlertsDigestToggle · bulk timeout reconciles BOTH slices (round 6, fi
 
     await waitFor(() =>
       expect(toastMock.error).toHaveBeenCalledWith(
-        "Digest update timed out — refreshing",
+        "Digest update timed out, refreshing",
       ),
     );
     // Counts converge → switch ON…
@@ -524,7 +524,7 @@ describe("AlertsDigestToggle · counts convergence-failure surfaces a retry (rou
 
     await waitFor(() =>
       expect(toastMock.error).toHaveBeenCalledWith(
-        "Digest update timed out — refreshing",
+        "Digest update timed out, refreshing",
       ),
     );
     // Convergence failed → retry affordance appears (not confidently-stale UI).
@@ -584,7 +584,7 @@ describe("AlertsDigestCreatorList · list convergence-failure surfaces a retry (
 
     await waitFor(() =>
       expect(toastMock.error).toHaveBeenCalledWith(
-        "Digest update timed out — refreshing",
+        "Digest update timed out, refreshing",
       ),
     );
     const retry = await screen.findByTestId("alerts-digest-reconcile-retry");
@@ -664,7 +664,7 @@ describe("AlertsDigestToggle · concurrent-row reconcile never clobbers a saving
     // still in flight (finding 1); a reconcile now would read c2's OLD OFF.
     await waitFor(() =>
       expect(toastMock.error).toHaveBeenCalledWith(
-        "Digest update timed out — refreshing",
+        "Digest update timed out, refreshing",
       ),
     );
 
@@ -741,7 +741,7 @@ describe("AlertsDigestToggle · in-flight reconcile yields to a superseding bulk
     await waitFor(() => expect(bulkPatch).toBe(1));
     await waitFor(() =>
       expect(toastMock.error).toHaveBeenCalledWith(
-        "Digest update timed out — refreshing",
+        "Digest update timed out, refreshing",
       ),
     );
     // The reconcile's first counts read is now IN FLIGHT (held on the gate).
@@ -830,7 +830,7 @@ describe("AlertsDigestCreatorList · never-resolving reconcile GET is bounded pe
     await waitFor(() => expect(patchCalls).toHaveLength(1));
     await waitFor(() =>
       expect(toastMock.error).toHaveBeenCalledWith(
-        "Digest update timed out — refreshing",
+        "Digest update timed out, refreshing",
       ),
     );
 
@@ -912,7 +912,7 @@ describe("AlertsDigestCreatorList · a yielded reconcile auto-restarts after the
     await waitFor(() => expect(patchCalls).toContain("c1"));
     await waitFor(() =>
       expect(toastMock.error).toHaveBeenCalledWith(
-        "Digest update timed out — refreshing",
+        "Digest update timed out, refreshing",
       ),
     );
     // The first reconcile read is now IN FLIGHT (held on the gate).
@@ -1005,7 +1005,7 @@ describe("AlertsDigestToggle · StrictMode reconcile survives the dev double-inv
     await waitFor(() => expect(patchCalls).toHaveLength(1));
     await waitFor(() =>
       expect(toastMock.error).toHaveBeenCalledWith(
-        "Digest update timed out — refreshing",
+        "Digest update timed out, refreshing",
       ),
     );
 
@@ -1065,7 +1065,7 @@ describe("AlertsDigestCreatorList · StrictMode reconcile survives the dev doubl
     await waitFor(() => expect(patchCalls).toHaveLength(1));
     await waitFor(() =>
       expect(toastMock.error).toHaveBeenCalledWith(
-        "Digest update timed out — refreshing",
+        "Digest update timed out, refreshing",
       ),
     );
 
@@ -1149,7 +1149,7 @@ describe("AlertsDigestCreatorList · reconcile survives a repeated supersession 
     await waitFor(() => expect(patchCalls).toContain("c1"));
     await waitFor(() =>
       expect(toastMock.error).toHaveBeenCalledWith(
-        "Digest update timed out — refreshing",
+        "Digest update timed out, refreshing",
       ),
     );
     await waitFor(() => expect(listGet).toBe(2));
@@ -1274,7 +1274,7 @@ describe("AlertsDigestToggle · settle-emitter ordering pin — stale read yield
     await waitFor(() => expect(bulkPatch).toBe(1));
     await waitFor(() =>
       expect(toastMock.error).toHaveBeenCalledWith(
-        "Digest update timed out — refreshing",
+        "Digest update timed out, refreshing",
       ),
     );
     await waitFor(() => expect(countsGet).toBe(2)); // reconcile read #1 in flight (held)
@@ -1366,7 +1366,7 @@ describe("AlertsDigestToggle · never-resolving counts reconcile GET is bounded 
     await waitFor(() => expect(patchCalls).toHaveLength(1));
     await waitFor(() =>
       expect(toastMock.error).toHaveBeenCalledWith(
-        "Digest update timed out — refreshing",
+        "Digest update timed out, refreshing",
       ),
     );
 
@@ -1432,7 +1432,7 @@ describe("AlertsDigestToggle · unmount aborts an in-flight reconcile read immed
     await waitFor(() => expect(bulkPatch).toBe(1));
     await waitFor(() =>
       expect(toastMock.error).toHaveBeenCalledWith(
-        "Digest update timed out — refreshing",
+        "Digest update timed out, refreshing",
       ),
     );
     // Reconcile read #1 in flight, held open by stallUntilAbort.

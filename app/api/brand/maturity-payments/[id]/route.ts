@@ -314,7 +314,7 @@ export async function PATCH(
       return NextResponse.json(
         {
           error:
-            "Payout destination changed since this payout was first attempted — refusing to re-arm it toward the new destination. Ask the creator to confirm their details, then dispatch a fresh payment.",
+            "Payout destination changed since this payout was first attempted. Refusing to re-arm it toward the new destination. Ask the creator to confirm their details, then dispatch a fresh payment.",
         },
         { status: 409 },
       );
@@ -456,7 +456,7 @@ export async function PATCH(
     return NextResponse.json(
       {
         error:
-          "This maturity payment cannot be re-armed — this creator's amount was already " +
+          "This maturity payment cannot be re-armed: this creator's amount was already " +
           "re-covered by a later settlement wave (or this creator is no longer owed anything " +
           "on this settlement), so re-arming it would over-commit what this creator is owed " +
           "and pay the same top-up twice. The settlement waves own re-attempts of a failed " +
@@ -473,7 +473,7 @@ export async function PATCH(
     return NextResponse.json(
       {
         error:
-          "This maturity payment cannot be re-armed — the escrow funds reserved for it were " +
+          "This maturity payment cannot be re-armed: the escrow funds reserved for it were " +
           "released back when it failed and have since been drawn down by a later settlement " +
           "wave, so this settlement's escrow reservation no longer covers it. No money can be " +
           "sent against it. Add escrow funds for this campaign and a later settlement wave " +
@@ -489,7 +489,7 @@ export async function PATCH(
     return NextResponse.json(
       {
         error:
-          "This maturity payment cannot be re-armed — it is not in a FAILED state.",
+          "This maturity payment cannot be re-armed: it is not in a FAILED state.",
       },
       { status: 409 },
     );

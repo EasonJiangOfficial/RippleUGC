@@ -583,11 +583,11 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     toast.success(
       result.sessionRefreshed
         ? placedOnMax
-          ? "Creator account added — you're on the MAX plan. Your creator tools are now in the sidebar."
-          : "Creator account added — your creator tools are now in the sidebar."
+          ? "Creator account added. You're on the MAX plan. Your creator tools are now in the sidebar."
+          : "Creator account added. Your creator tools are now in the sidebar."
         : placedOnMax
-          ? "Creator account added — you're on the MAX plan. It may take a few minutes to appear."
-          : "Creator account added — it may take a few minutes to appear.",
+          ? "Creator account added. You're on the MAX plan. It may take a few minutes to appear."
+          : "Creator account added. It may take a few minutes to appear.",
     );
   };
 
@@ -968,7 +968,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                             e.preventDefault();
                             // Hover has the native title tooltip; click/tap gets an
                             // explicit "what unlocks this" popup (mobile has no hover).
-                            toast.info(`${item.name} — ${lockReason}`);
+                            toast.info(`${item.name}: ${lockReason}`);
                           }
                         : onNavigate
                     }
@@ -976,7 +976,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                     title={locked ? lockReason : undefined}
                     aria-label={
                       locked
-                        ? `${item.name} — ${lockReason}`
+                        ? `${item.name}: ${lockReason}`
                         : collapsed
                           ? item.name
                           : undefined
@@ -1267,7 +1267,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                           // explicit "what unlocks this" popup (mobile has no
                           // hover) — same pattern as the locked nav items above.
                           toast.info(
-                            `${referralsMenuItem.name} — ${referralsMenuItem.lockReason ?? "Locked"}`,
+                            `${referralsMenuItem.name}: ${referralsMenuItem.lockReason ?? "Locked"}`,
                           );
                         }
                       : () => setMenuOpen(false)

@@ -286,8 +286,8 @@ export default function AdminEditorsTab() {
         </h2>
         <p className="text-sm text-themed-muted -mt-2">
           Grants marketplace-editor status to an EXISTING account by email.
-          Editors can also apply themselves at <code>/become-editor</code> —
-          those arrive below as <strong>Waiting for approval</strong> and can
+          Editors can also apply themselves at <code>/become-editor</code>.
+          Those arrive below as <strong>Waiting for approval</strong> and can
           claim nothing until you approve them. Either way, approval is yours.
         </p>
         <form onSubmit={handleAdd} className="flex flex-wrap items-end gap-3">
@@ -584,7 +584,7 @@ function EditorTaxFormsSection() {
       showBanner(
         data.logged
           ? `Opened ${row.editor.email}'s ${data.label}. This was recorded against your account.`
-          : `Opened ${row.editor.email}'s ${data.label}. ⚠️ The access log could NOT be written — tell someone.`,
+          : `Opened ${row.editor.email}'s ${data.label}. ⚠️ The access log could NOT be written. Tell someone.`,
       );
       // A new tab, not a navigation: the link expires in two minutes and the
       // admin should not lose this page to it.
@@ -613,7 +613,7 @@ function EditorTaxFormsSection() {
         Editors outside the US send back a signed <strong>W-8BEN</strong>; US
         ones send a <strong>W-9</strong>. Ripple keeps them on file and never
         sends them to the IRS.{" "}
-        <strong>A withdrawal cannot be requested without one</strong> — that is
+        <strong>A withdrawal cannot be requested without one</strong>: that is
         the point of collecting it before the first payment rather than after.
         Opening a form here is <strong>recorded against your account</strong>.
       </p>
@@ -681,7 +681,7 @@ function EditorTaxFormsSection() {
                           </span>
                         ) : (
                           <span className="rounded-full bg-[color-mix(in_srgb,var(--color-warning)_18%,transparent)] px-2 py-0.5 text-xs font-medium text-[var(--color-warning)]">
-                            Missing — cannot be paid
+                            Missing: cannot be paid
                           </span>
                         )}
                       </td>
@@ -721,7 +721,7 @@ function EditorTaxFormsSection() {
                           <ul className="space-y-0.5 text-xs text-themed-dim">
                             {accesses.map((a) => (
                               <li key={a.id}>
-                                {new Date(a.viewedAt).toLocaleString()} —{" "}
+                                {new Date(a.viewedAt).toLocaleString()}:{" "}
                                 {a.viewedByEmail}
                               </li>
                             ))}
@@ -825,8 +825,8 @@ function EditorWithdrawalsSection() {
       }
       showBanner(
         action === "SETTLE"
-          ? `Marked paid: ${row.editor.name || row.editor.email}, $${row.amountCredits}. This recorded YOUR payment — Ripple sent nothing.`
-          : `Cancelled — ${row.editor.name || row.editor.email} can request that balance again.`,
+          ? `Marked paid: ${row.editor.name || row.editor.email}, $${row.amountCredits}. This recorded YOUR payment. Ripple sent nothing.`
+          : `Cancelled: ${row.editor.name || row.editor.email} can request that balance again.`,
       );
       setNoteFor(null);
       setNote("");
@@ -855,7 +855,7 @@ function EditorWithdrawalsSection() {
         Editors ask to be paid once they have earned at least 10 credits
         ($10.00). <strong>Ripple sends nothing automatically.</strong> Pay the
         PayPal address from the notification email by hand, then mark the request
-        paid here — that records YOUR payment and stops the amount counting
+        paid here: that records YOUR payment and stops the amount counting
         against their balance. It does not contact PayPal. Cancelling releases
         the amount so the editor can request it again.
       </p>
@@ -985,7 +985,7 @@ function EditorWithdrawalsSection() {
                             htmlFor={`withdrawal-note-${row.id}`}
                             className="mb-1 block text-xs font-medium text-themed-muted"
                           >
-                            Your note — a PayPal transaction id, a date, anything.
+                            Your note: a PayPal transaction id, a date, anything.
                             It is a record of what YOU did, not provider evidence.
                           </label>
                           <input
@@ -1137,16 +1137,16 @@ function EditorEarningsSection() {
       </h2>
       <p className="text-sm text-themed-muted -mt-2">
         RECORDED earnings awaiting payout. Money movement stays behind{" "}
-        <code>EDITOR_PAYOUT_ENABLED</code> —{" "}
+        <code>EDITOR_PAYOUT_ENABLED</code>:{" "}
         {payoutsEnabled ? (
           <span className="font-medium text-[var(--color-success)]">currently ON</span>
         ) : (
           <span className="font-medium text-themed-dim">
-            currently OFF — every send below will be refused
+            currently OFF: every send below will be refused
           </span>
         )}
         . Turning it off during an incident stops sends immediately (no restart
-        needed) — that flag is the kill switch.
+        needed): that flag is the kill switch.
       </p>
 
       <TrialSubsidyPanel summary={trialSubsidy} />
@@ -1338,7 +1338,7 @@ function TrialSubsidyPanel({ summary }: { summary: TrialSubsidyDto | null }) {
       </h3>
       <p className="mt-1 text-xs text-themed-muted">
         Editor pay accrued on edits submitted by accounts running on a free
-        trial — $0 revenue, real cost. Posting and warm-up are covered by the
+        trial: $0 revenue, real cost. Posting and warm-up are covered by the
         posting partnership and are not counted here.
       </p>
 

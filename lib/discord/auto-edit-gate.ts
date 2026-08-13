@@ -80,7 +80,7 @@ function describe(check: MembershipCheck): {
   switch (check.reason) {
     case "member":
       return {
-        message: "You're in the Ripple Discord — auto-editing is available.",
+        message: "You're in the Ripple Discord. Auto-editing is available.",
         actionLabel: "Open Discord",
         userActionable: false,
       };
@@ -88,7 +88,7 @@ function describe(check: MembershipCheck): {
       return {
         message:
           "Auto-editing is for members of the Ripple Discord. Connect your Discord " +
-          "account to turn it on — it takes a few seconds and we only read your username.",
+          "account to turn it on: it takes a few seconds and we only read your username.",
         actionLabel: "Connect Discord",
         userActionable: true,
       };
@@ -103,7 +103,7 @@ function describe(check: MembershipCheck): {
     case "not_configured":
       return {
         message:
-          "Auto-editing is temporarily unavailable — the Discord connection isn't set " +
+          "Auto-editing is temporarily unavailable: the Discord connection isn't set " +
           "up on our side yet. Nothing you did; we're on it.",
         actionLabel: "Join the Discord",
         userActionable: false,
@@ -111,7 +111,7 @@ function describe(check: MembershipCheck): {
     case "bot_misconfigured":
       return {
         message:
-          "We couldn't verify your Discord membership — our Discord bot is " +
+          "We couldn't verify your Discord membership: our Discord bot is " +
           "misconfigured. This is on us, not you; auto-editing stays off until it's fixed.",
         actionLabel: "Join the Discord",
         userActionable: false,
@@ -120,7 +120,7 @@ function describe(check: MembershipCheck): {
       return {
         message:
           "Discord is rate limiting us right now, so we can't confirm your membership. " +
-          "Try again in a moment — auto-editing stays off until we can check.",
+          "Try again in a moment. Auto-editing stays off until we can check.",
         actionLabel: "Join the Discord",
         userActionable: false,
       };

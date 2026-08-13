@@ -98,7 +98,7 @@ async function postHandler(req: Request) {
     return NextResponse.json(
       {
         error:
-          "Too many withdrawal requests. Try again in a little while — your " +
+          "Too many withdrawal requests. Try again in a little while. Your " +
           "balance is not affected.",
         retryAfterSec: limit.retryAfterSec,
       },

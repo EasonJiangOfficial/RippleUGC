@@ -161,7 +161,7 @@ export function PostCard({
             ) : (
               <span className="text-themed-dim italic">
                 {status === "SCHEDULED"
-                  ? "Planned post — caption not written yet"
+                  ? "Planned post: caption not written yet"
                   : "No description"}
               </span>
             )}

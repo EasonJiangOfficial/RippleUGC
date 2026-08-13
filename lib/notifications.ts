@@ -570,7 +570,7 @@ function renderFailureHtml(
     html: emailShell(
       `${emailEyebrow("RippleUGC", EMAIL_BRAND.danger)}
        ${emailHeading("Your post had an issue")}
-       <p style="color:${EMAIL_BRAND.body};margin:0 0 16px;line-height:1.55;font-size:15px;">${greeting(options.firstName ?? null)} ${intro}${hasRetryable ? " You can re-publish a failed account in one click below — no need to log in." : ""}</p>
+       <p style="color:${EMAIL_BRAND.body};margin:0 0 16px;line-height:1.55;font-size:15px;">${greeting(options.firstName ?? null)} ${intro}${hasRetryable ? " You can re-publish a failed account in one click below, no need to log in." : ""}</p>
        ${renderTargetsTable(targets, scheduledPostId)}
        ${emailButton(esc(url), "View post details and logs")}
        <p style="color:${EMAIL_BRAND.faint};font-size:13px;margin-top:24px;">Post ID: <code style="color:${EMAIL_BRAND.body};font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${esc(scheduledPostId)}</code></p>

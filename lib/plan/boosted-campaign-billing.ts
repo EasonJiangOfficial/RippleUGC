@@ -351,7 +351,7 @@ export async function boostCampaign(input: {
           ok: false as const,
           reason: "ARCHIVED" as const,
           message:
-            "This campaign is archived. Restore it before boosting — an archived " +
+            "This campaign is archived. Restore it before boosting: an archived " +
             "campaign is assumed torn down at the partner.",
         };
       }
@@ -367,7 +367,7 @@ export async function boostCampaign(input: {
           reason: "JOINED_REPLICA" as const,
           message:
             "This is your copy of a campaign you joined. Ask the brand or community " +
-            "to boost their program — boosting is set on the campaign you own.",
+            "to boost their program: boosting is set on the campaign you own.",
         };
       }
 
@@ -984,7 +984,7 @@ async function sweepOneUser(
       body:
         `We could not renew the boost on "${campaign.name}": it costs ` +
         `${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month and your balance was ` +
-        `${debit.balanceCredits}. The campaign has been moved back to normal API posting — ` +
+        `${debit.balanceCredits}. The campaign has been moved back to normal API posting: ` +
         `it is still running, just not on the partner rail. Top up ` +
         `${debit.shortfallCredits} credit${debit.shortfallCredits === 1 ? "" : "s"} and turn ` +
         `boosting back on whenever you like. Nothing was charged.`,

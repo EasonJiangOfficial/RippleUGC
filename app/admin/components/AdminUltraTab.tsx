@@ -412,7 +412,7 @@ export default function AdminUltraTab() {
         <AdminSectionHeader
           eyebrow="Managed creators"
           title={<>Assign <em>brand</em></>}
-          description="Group a managed creator under a brand org. Suggestions are ranked by campaign-name overlap — confirm manually."
+          description="Group a managed creator under a brand org. Suggestions are ranked by campaign-name overlap. Confirm manually."
           icon={Building2}
           accent="blue"
         />
@@ -474,7 +474,7 @@ export default function AdminUltraTab() {
             ))}
           </div>
         ) : selectedCreatorId ? (
-          <p className="text-xs text-themed-muted">No strong name matches — pick a brand manually.</p>
+          <p className="text-xs text-themed-muted">No strong name matches. Pick a brand manually.</p>
         ) : null}
 
         <div className="flex flex-wrap gap-2">
@@ -611,7 +611,7 @@ export default function AdminUltraTab() {
                 </button>
                 <p className="w-full text-xs text-themed-dim">
                   Between 1 and 10. Lowering below the {vaSlotsUsed} creators this
-                  VA already manages is rejected — reassign first.
+                  VA already manages is rejected. Reassign first.
                 </p>
               </div>
             )}

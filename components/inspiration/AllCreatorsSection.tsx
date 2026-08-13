@@ -140,7 +140,7 @@ export function AllCreatorsSection() {
   const refreshCreators = useCallback(
     async (creatorIds: string[], label: string) => {
       if (creatorIds.length === 0) {
-        setNotice("Nothing to refresh — no creator here has a scraper.");
+        setNotice("Nothing to refresh: no creator here has a scraper.");
         return;
       }
       setNotice(null);
@@ -604,7 +604,7 @@ function CreatorRow({
         title={
           refreshable
             ? `Refresh @${creator.username}`
-            : `No ${platformShortLabel(creator.platform)} scraper yet — this creator can't be refreshed`
+            : `No ${platformShortLabel(creator.platform)} scraper yet: this creator can't be refreshed`
         }
         aria-label={`Refresh @${creator.username}`}
       >

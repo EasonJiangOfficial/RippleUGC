@@ -584,7 +584,7 @@ export default function AdminReferralsTab() {
                 description={
                   form.enabled
                     ? "Attribution and rewards are active when the env flag is on."
-                    : "Program is off — referral links will not attribute."
+                    : "Program is off: referral links will not attribute."
                 }
               />
             </SettingsGroup>
@@ -661,7 +661,7 @@ export default function AdminReferralsTab() {
               iconBg="bg-[var(--surface-secondary)]"
               iconColor="text-themed-muted"
               title="Stripe discount"
-              hint="Base coupon — each referrer gets a unique Stripe promotion code auto-created at checkout"
+              hint="Base coupon. Each referrer gets a unique Stripe promotion code auto-created at checkout"
               className="lg:col-span-2"
             >
               <SettingTextField

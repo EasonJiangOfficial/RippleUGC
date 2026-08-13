@@ -49,7 +49,7 @@ export async function POST(req: NextRequest, { params }: Params) {
   const tripped = limits.find((l) => !l.allowed);
   if (tripped) {
     return NextResponse.json(
-      { error: "Too many inquiries — please try again later." },
+      { error: "Too many inquiries. Please try again later." },
       { status: 429, headers: { "Retry-After": String(tripped.retryAfterSec) } },
     );
   }

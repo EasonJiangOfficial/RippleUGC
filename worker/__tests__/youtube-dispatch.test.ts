@@ -37,7 +37,7 @@ function makeTarget(overrides: Partial<YtTarget> = {}): YtTarget {
 function assertYouTubeTargetUsable(target: YtTarget): void {
   if (!target.youtubePrivacy || target.youtubeMadeForKids === null) {
     throw new Error(
-      "YouTube target missing required settings (visibility + made-for-kids) — post was created before the YouTube flow shipped, please reschedule.",
+      "YouTube target missing required settings (visibility + made-for-kids): post was created before the YouTube flow shipped, please reschedule.",
     );
   }
 }

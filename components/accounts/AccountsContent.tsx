@@ -99,13 +99,13 @@ function pfmFailureCopy(
   if (detail === "cancelled") return "Connection was cancelled.";
   if (detail === "no_valid_accounts") {
     if (platform === "facebook") {
-      return "No connectable Facebook Page was found — make sure this Facebook login manages a Facebook Page and grant Page access during login.";
+      return "No connectable Facebook Page was found. Make sure this Facebook login manages a Facebook Page and grant Page access during login.";
     }
     if (platform === "instagram") {
-      return "No professional Instagram account was found — reconnect using an Instagram Business or Creator account, then grant permission during login.";
+      return "No professional Instagram account was found. Reconnect using an Instagram Business or Creator account, then grant permission during login.";
     }
     if (platform === "tiktok") {
-      return "No TikTok account could be linked — please try connecting again.";
+      return "No TikTok account could be linked. Please try connecting again.";
     }
     return "No connectable account was found for that login. Please try again.";
   }
@@ -344,7 +344,7 @@ export function AccountsContent({
     // fresh trial was revoked. Surfaced alongside the "connected!" toast.
     if (searchParams.get("notice") === "trial_recycled") {
       toast.error(
-        "This account was used on a previous RippleUGC account, so your free trial doesn't carry over — you're on the Free plan. Upgrade anytime to unlock Pro/Max.",
+        "This account was used on a previous RippleUGC account, so your free trial doesn't carry over. You're on the Free plan. Upgrade anytime to unlock Pro/Max.",
       );
     }
 

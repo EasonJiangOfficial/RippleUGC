@@ -587,7 +587,7 @@ export async function POST(req: NextRequest) {
             videoId: "",
             postId: "",
             status: "error",
-            error: "No available VA posting slot for this campaign — capacity/backlog.",
+            error: "No available VA posting slot for this campaign: capacity/backlog.",
           });
           continue;
         }
@@ -612,7 +612,7 @@ export async function POST(req: NextRequest) {
             videoId: "",
             postId: "",
             status: "error",
-            error: "Campaign is paused — resume it to schedule this post.",
+            error: "Campaign is paused. Resume it to schedule this post.",
           });
           continue;
         }

@@ -252,7 +252,7 @@ export function BoostCampaignPanel({
               <>
                 Boosting this campaign is{" "}
                 <span className="font-mono tabular-nums">included</span> in your
-                plan — {preview.remainingIncluded} of {preview.entitledCount} still
+                plan, {preview.remainingIncluded} of {preview.entitledCount} still
                 free.
               </>
             ) : (
@@ -314,8 +314,8 @@ export function BoostCampaignPanel({
               disabled={preview.shortfallCredits > 0}
             >
               {preview.chargeCredits > 0
-                ? `Boost this campaign — ${preview.chargeCredits} credits a month`
-                : "Boost this campaign — included"}
+                ? `Boost this campaign: ${preview.chargeCredits} credits a month`
+                : "Boost this campaign: included"}
             </Button>
           )}
         </div>

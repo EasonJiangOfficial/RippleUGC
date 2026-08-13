@@ -202,6 +202,6 @@ export const AUTO_EDIT_STAGE_LABEL: Readonly<Record<AutoEditStage, string>> =
     [AUTO_EDIT_STAGE.PENDING]: "Queued for an automatic first pass",
     [AUTO_EDIT_STAGE.RUNNING]: "Automatic first pass running",
     [AUTO_EDIT_STAGE.COMPLETE]: "Automatic first pass done",
-    [AUTO_EDIT_STAGE.FAILED]: "Automatic pass didn't run — an editor will cut it",
+    [AUTO_EDIT_STAGE.FAILED]: "Automatic pass didn't run: an editor will cut it",
     [AUTO_EDIT_STAGE.SKIPPED]: "An editor took it before the automatic pass",
   });

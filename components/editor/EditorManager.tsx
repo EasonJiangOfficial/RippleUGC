@@ -180,7 +180,7 @@ export function EditorManager({
         <p className="mt-2 max-w-2xl text-body text-themed-muted">
           Invite an editor and assign the students whose editing videos they
           work on. An editor only ever sees their assigned students&apos; videos
-          in the editing phase — never money.
+          in the editing phase, never money.
         </p>
       </div>
 

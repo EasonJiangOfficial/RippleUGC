@@ -128,7 +128,7 @@ export function MemberDashboardVisibilityCard({
           tone="blue"
           testId="show-member-dashboard-roadmap-toggle"
           label="Show onboarding roadmap"
-          description="The Roadmap tab on each member's dashboard, showing their next-up steps in your community/brand roadmap. Turning this off only hides it from the dashboard — the roadmap itself, notifications, and progress tracking are unaffected."
+          description="The Roadmap tab on each member's dashboard, showing their next-up steps in your community/brand roadmap. Turning this off only hides it from the dashboard; the roadmap itself, notifications, and progress tracking are unaffected."
         />
         <Toggle
           checked={showTodos}
@@ -137,7 +137,7 @@ export function MemberDashboardVisibilityCard({
           tone="blue"
           testId="show-member-dashboard-todos-toggle"
           label="Show to-dos & weekly goals on member dashboards"
-          description="The To-dos and Weekly goals tabs on each member's dashboard (both what you assign and what they set for themselves). Turning this off only hides the tabs — nothing is deleted and members can still manage them from the community page."
+          description="The To-dos and Weekly goals tabs on each member's dashboard (both what you assign and what they set for themselves). Turning this off only hides the tabs; nothing is deleted and members can still manage them from the community page."
         />
         <Toggle
           checked={showAnalytics}
@@ -146,7 +146,7 @@ export function MemberDashboardVisibilityCard({
           tone="blue"
           testId="show-member-community-analytics-toggle"
           label="Show community analytics to members"
-          description="Members see community-wide totals, trend charts, and the ranked peer leaderboard on the community page. Turning this off hides all of that — a member's OWN rank ('You're #N of M') always still shows. Enforced server-side, not just hidden."
+          description="Members see community-wide totals, trend charts, and the ranked peer leaderboard on the community page. Turning this off hides all of that; a member's OWN rank ('You're #N of M') always still shows. Enforced server-side, not just hidden."
         />
 
         <div className="pt-1">

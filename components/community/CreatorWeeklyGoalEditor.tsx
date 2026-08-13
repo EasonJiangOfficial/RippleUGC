@@ -193,7 +193,7 @@ export function CreatorWeeklyGoalEditor({
         <p className="mb-5 text-body-sm text-themed-muted">
           {readOnly
             ? "No weekly goals assigned for this week."
-            : "No weekly goals assigned for this week. Add one below — it shows on this creator’s dashboard."}
+            : "No weekly goals assigned for this week. Add one below: it shows on this creator’s dashboard."}
         </p>
       )}
 

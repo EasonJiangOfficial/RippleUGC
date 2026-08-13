@@ -22,7 +22,7 @@ export default function PortfolioMakerLanding() {
 
       <EmptyState
         title="Your UGC portfolio, built for you."
-        description="Showcase your niches, handles, viral videos, metrics and brand work on a bespoke website at your own subdomain. No design skills, no login — just fill the form."
+        description="Showcase your niches, handles, viral videos, metrics and brand work on a bespoke website at your own subdomain. No design skills, no login. Just fill the form."
         action={{ label: "Build my portfolio", href: "/portfolio-maker/create" }}
       />
 
@@ -44,7 +44,7 @@ export default function PortfolioMakerLanding() {
         <Feature
           icon={<Check className="h-5 w-5" />}
           title="Free, on every plan"
-          body="It costs nothing. No one-off fee, no subscription — your portfolio stays online permanently."
+          body="It costs nothing. No one-off fee, no subscription. Your portfolio stays online permanently."
         />
       </div>
 

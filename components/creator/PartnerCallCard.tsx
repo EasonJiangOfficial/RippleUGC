@@ -271,14 +271,14 @@ export function PartnerCallCard() {
     try {
       const res = await fetch(PARTNER_CALL_API_PATH, { method: "POST" });
       if (!res.ok) {
-        toast.error("Couldn't save that — please try again.");
+        toast.error("Couldn't save that. Please try again.");
         return;
       }
       const data = await safeJson<PartnerCallStatus>(res);
       if (data !== null) setStatus(data);
-      toast.success("Thanks — see you on the call");
+      toast.success("Thanks, see you on the call");
     } catch {
-      toast.error("Couldn't save that — please try again.");
+      toast.error("Couldn't save that. Please try again.");
     } finally {
       setIsSaving(false);
     }
@@ -293,13 +293,13 @@ export function PartnerCallCard() {
         body: JSON.stringify({ confirm: "NOT_BOOKED" }),
       });
       if (!res.ok) {
-        toast.error("Couldn't update that — please try again.");
+        toast.error("Couldn't update that. Please try again.");
         return;
       }
       const data = await safeJson<PartnerCallStatus>(res);
       if (data !== null) setStatus(data);
     } catch {
-      toast.error("Couldn't update that — please try again.");
+      toast.error("Couldn't update that. Please try again.");
     } finally {
       setIsSaving(false);
     }

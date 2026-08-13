@@ -852,7 +852,7 @@ describe("autocomplete", () => {
     searchRosterCreators.mockResolvedValueOnce([TARGET]);
     const res = await handleDiscordAutocomplete(ac("sa"));
     const [choice] = res.data?.choices as Array<{ name: string }>;
-    expect(choice.name).toBe("Sam Smith — Acme");
+    expect(choice.name).toBe("Sam Smith, Acme");
   });
 
   it("asks for at most 25 rows — Discord rejects a longer list outright", async () => {

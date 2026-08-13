@@ -121,7 +121,7 @@ const DISCORD_STRING_OPTION_MAX = 1000;
 const creatorOption: DiscordCommandOption = {
   type: COMMAND_OPTION_TYPE_STRING,
   name: CREATOR_OPTION,
-  description: "Who it's about — defaults to this channel's creator",
+  description: "Who it's about, defaults to this channel's creator",
   required: false,
   autocomplete: true,
   // No max_length: the value is an <orgId>:<creatorId> pair when picked from
@@ -146,7 +146,7 @@ export const DISCORD_COMMAND_DEFINITIONS: readonly DiscordCommandDefinition[] = 
       {
         type: COMMAND_OPTION_TYPE_STRING,
         name: WHAT_OPTION,
-        description: "What to do — only you ever see this",
+        description: "What to do, only you ever see this",
         required: true,
         max_length: DISCORD_STRING_OPTION_MAX,
       },
@@ -161,7 +161,7 @@ export const DISCORD_COMMAND_DEFINITIONS: readonly DiscordCommandDefinition[] = 
       {
         type: COMMAND_OPTION_TYPE_STRING,
         name: TEXT_OPTION,
-        description: "The note — staff only, the creator never sees it",
+        description: "The note: staff only, the creator never sees it",
         required: true,
         max_length: DISCORD_STRING_OPTION_MAX,
       },

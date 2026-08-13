@@ -74,7 +74,7 @@ describe("ProgressLogTimeline · render", () => {
     render(<ProgressLogTimeline orgKind="community" creatorId="c1" />);
     await waitFor(() =>
       expect(
-        screen.getByText(/No updates yet — nothing posted, and no notes added\./i),
+        screen.getByText(/No updates yet: nothing posted, and no notes added\./i),
       ).toBeInTheDocument(),
     );
   });

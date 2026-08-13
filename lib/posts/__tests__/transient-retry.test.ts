@@ -466,7 +466,7 @@ describe("notifyTransientRetryExhausted — shared give-up handler", () => {
         scheduledPostId: "sp_1",
         level: "WARN",
         message: expect.stringMatching(
-          /INSTAGRAM @alice.*automatic retries are exhausted/i,
+          /INSTAGRAM @alice.*Automatic retries are exhausted/i,
         ),
       },
     });
@@ -522,7 +522,7 @@ describe("notifyTransientRetryExhausted — shared give-up handler", () => {
           scheduledPostId: "sp_1",
           level: "WARN",
           message: expect.stringMatching(
-            /INSTAGRAM @alice.*automatic retries are exhausted/,
+            /INSTAGRAM @alice.*Automatic retries are exhausted/,
           ),
         },
         orderBy: { createdAt: "desc" },

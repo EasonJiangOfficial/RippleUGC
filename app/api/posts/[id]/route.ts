@@ -1376,7 +1376,7 @@ function concurrentPublishConflictResponse(): NextResponse {
   return NextResponse.json(
     {
       error:
-        "This post changed while you were editing it — it may have just published. Refresh and try again.",
+        "This post changed while you were editing it. It may have just published. Refresh and try again.",
       reason: "stale-write",
     },
     { status: 409 },
@@ -2476,7 +2476,7 @@ async function patchHandler(
       return NextResponse.json(
         {
           error:
-            "This post is awaiting brand approval — only the brand can release it.",
+            "This post is awaiting brand approval: only the brand can release it.",
         },
         { status: 403 },
       );
@@ -2860,7 +2860,7 @@ async function patchHandler(
       return NextResponse.json(
         {
           error:
-            "No available VA posting slot for this campaign — capacity/backlog.",
+            "No available VA posting slot for this campaign: capacity/backlog.",
           reason: "no-slot",
         },
         { status: 409 },
@@ -2873,7 +2873,7 @@ async function patchHandler(
       // create path so a paused campaign can never re-enqueue a raw client time.
       return NextResponse.json(
         {
-          error: "Campaign is paused — resume it to schedule this post.",
+          error: "Campaign is paused. Resume it to schedule this post.",
           reason: "campaign-paused",
         },
         { status: 409 },

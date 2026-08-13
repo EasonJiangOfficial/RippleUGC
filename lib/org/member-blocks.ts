@@ -161,7 +161,7 @@ export const MEMBER_BLOCKS: readonly MemberBlock[] = [
     key: "course",
     label: "Course tab",
     description:
-      "The Course tab and its lessons. Off: the tab is gone and every member course route stops answering — your own course editor is unaffected.",
+      "The Course tab and its lessons. Off: the tab is gone and every member course route stops answering; your own course editor is unaffected.",
     kind: "master",
     coveredByAnalyticsMaster: false,
   },

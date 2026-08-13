@@ -28,7 +28,7 @@ export function buildUltraApplicationReceivedEmail(input: {
       `Hi ${escapeHtml(firstName(input.creatorName))}, thanks for applying to Ripple Ultra. Our team is reviewing your application and will email you when there's an update.`,
     ),
     emailParagraph(
-      "Ultra is our managed tier — dedicated VA support, daily scripts, and hands-on posting coordination.",
+      "Ultra is our managed tier: dedicated VA support, daily scripts, and hands-on posting coordination.",
     ),
     emailButton(`${appUrl()}/dashboard/ultra`, "View application status"),
     emailFootnote(
@@ -76,7 +76,7 @@ export function buildUltraApplicationEmail(
       html: emailShell(
         `${emailEyebrow("Ripple Ultra", EMAIL_BRAND.success)}
          ${emailHeading("You're approved for Ultra")}
-         ${emailParagraph(`Hi ${hi}, your Ultra managed application was approved. Your account is now on the Ultra tier — we'll pair you with a VA and brand roster shortly.`)}
+         ${emailParagraph(`Hi ${hi}, your Ultra managed application was approved. Your account is now on the Ultra tier. We'll pair you with a VA and brand roster shortly.`)}
          ${emailButton(dashboardUrl, "Open your dashboard")}
          ${emailFootnote("You're receiving this because you applied for Ripple Ultra managed service.")}`,
         560,
@@ -86,7 +86,7 @@ export function buildUltraApplicationEmail(
 
   if (content.decision === "WAITLISTED") {
     return {
-      subject: "Ultra application — waitlisted",
+      subject: "Ultra application: waitlisted",
       html: emailShell(
         `${emailEyebrow("Ripple Ultra", EMAIL_BRAND.warning)}
          ${emailHeading("You're on the Ultra waitlist")}
@@ -103,7 +103,7 @@ export function buildUltraApplicationEmail(
     html: emailShell(
       `${emailEyebrow("Ripple Ultra", EMAIL_BRAND.danger)}
        ${emailHeading("Ultra application not accepted")}
-       ${emailParagraph(`Hi ${hi}, we weren't able to accept your Ultra application at this time. You can keep using Ripple on your current plan — reply to this email if you have questions.`)}
+       ${emailParagraph(`Hi ${hi}, we weren't able to accept your Ultra application at this time. You can keep using Ripple on your current plan. Reply to this email if you have questions.`)}
        ${emailButton(`${appUrl()}/pricing`, "View plans")}
        ${emailFootnote("You're receiving this because you applied for Ripple Ultra managed service.")}`,
       560,

@@ -620,7 +620,7 @@ describe("AdminEditorsTab — editor withdrawal requests", () => {
     render(<AdminEditorsTab />);
     fireEvent.click(await screen.findByRole("button", { name: /i paid this/i }));
     expect(
-      await screen.findByText(/recorded YOUR payment — Ripple sent nothing/i),
+      await screen.findByText(/recorded YOUR payment. Ripple sent nothing/i),
     ).toBeTruthy();
   });
 
@@ -759,7 +759,7 @@ describe("AdminEditorsTab — editor tax forms", () => {
     // ⚠️ AWAIT A ROW, NOT THE HEADING COPY. The section's own blurb names
     // "W-8BEN", so awaiting that would resolve before the fetch had landed and
     // every assertion after it would race an empty table.
-    expect(await screen.findByText(/Missing — cannot be paid/i)).toBeTruthy();
+    expect(await screen.findByText(/Missing: cannot be paid/i)).toBeTruthy();
     // ⚠️ NAMES THE CONSEQUENCE, not just the absence — an admin scanning this
     // table needs to know a missing form is a BLOCKER, not a to-do.
     expect(screen.getByText(/W-8BEN · /)).toBeTruthy();
@@ -871,7 +871,7 @@ describe("AdminEditorsTab — editor tax forms", () => {
       listTaxForms: () => [makeTaxForm({ onFile: false, label: null, uploadedAt: null })],
     });
     render(<AdminEditorsTab />);
-    await screen.findByText(/Missing — cannot be paid/i);
+    await screen.findByText(/Missing: cannot be paid/i);
     expect(screen.queryByRole("button", { name: /open form/i })).toBeNull();
   });
 

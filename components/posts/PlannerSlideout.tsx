@@ -1383,7 +1383,7 @@ export function PlannerSlideout({
     const data = await safeJson<ExistingPost>(res);
     if (!res.ok || data === null) {
       toast.error(
-        "Saved, but refreshing the post failed — reload the page to see the latest.",
+        "Saved, but refreshing the post failed. Reload the page to see the latest.",
       );
       return null;
     }
@@ -1568,7 +1568,7 @@ export function PlannerSlideout({
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error ?? "Failed to approve");
       }
-      toast.success("Approved — this post is scheduled to publish.");
+      toast.success("Approved. This post is scheduled to publish.");
       const updated = await refetchExistingPost(existingPost.id);
       if (updated) setExistingPost(updated);
       (onPostUpdated ?? onPostCreated)();
@@ -1628,7 +1628,7 @@ export function PlannerSlideout({
       toast.success(
         brandGated
           ? "Sent back to the brand for review."
-          : "Sent back for review — share the review link again.",
+          : "Sent back for review. Share the review link again.",
       );
       (onPostUpdated ?? onPostCreated)();
     } catch (err) {
@@ -1666,8 +1666,8 @@ export function PlannerSlideout({
       }
       toast.success(
         next
-          ? "Approval required — this post is held until you approve it."
-          : "Approval no longer required — this post is scheduled to publish.",
+          ? "Approval required. This post is held until you approve it."
+          : "Approval no longer required. This post is scheduled to publish.",
       );
       const updated = await refetchExistingPost(existingPost.id);
       if (updated) setExistingPost(updated);
@@ -2177,7 +2177,7 @@ export function PlannerSlideout({
     // the button's state, so disabling it would not close the window anyway.
     // The PATCH is one round-trip, so this is a brief and self-explaining wait.
     if (isSavingRequireApproval) {
-      toast.info("Saving the approval setting — try again in a moment.");
+      toast.info("Saving the approval setting. Try again in a moment.");
       return;
     }
 
@@ -2576,7 +2576,7 @@ export function PlannerSlideout({
             </div>
             <p className="text-sm text-themed leading-relaxed">
               You asked for this post to be approved before it publishes. It
-              won&apos;t go out until you approve it here — or until someone
+              won&apos;t go out until you approve it here, or until someone
               approves it through this post&apos;s review link.
             </p>
             {/* Stacks below ~640px: Button is `whitespace-nowrap` at a fixed
@@ -4415,7 +4415,7 @@ export function PlannerSlideout({
               data-testid="post-now-toggle"
               title={
                 creatorHoldActive
-                  ? "Unavailable while this post requires approval — it publishes after you approve it."
+                  ? "Unavailable while this post requires approval. It publishes after you approve it."
                   : undefined
               }
             >

@@ -250,7 +250,7 @@ function ReferenceVideoBody({
           );
         } else {
           let msg =
-            "Couldn't add the transcript to your script — copy it below instead.";
+            "Couldn't add the transcript to your script. Copy it below instead.";
           try {
             const body = (await res.json()) as { error?: unknown };
             if (typeof body?.error === "string" && body.error) {
@@ -263,7 +263,7 @@ function ReferenceVideoBody({
         }
       } catch {
         toast.error(
-          "Network error adding the transcript to your script — copy it below instead.",
+          "Network error adding the transcript to your script. Copy it below instead.",
         );
       } finally {
         fillingScriptRef.current = false;

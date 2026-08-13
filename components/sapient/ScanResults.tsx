@@ -103,20 +103,20 @@ function scoreBand(v: number | null): { word: string; color: string } {
 /** Plain-language meaning + the lever to pull, per headline metric. */
 const METRIC_COPY: Record<string, { strong: string; weak: string }> = {
   "Hook & Hold": {
-    strong: "Strong hook that holds attention — the attention shape that tends to travel.",
-    weak: "The hook or hold is soft — sharpen the first 3s and keep attention from flat-lining. This is the signal that actually tracks reach (unlike the lens averages).",
+    strong: "Strong hook that holds attention, the attention shape that tends to travel.",
+    weak: "The hook or hold is soft. Sharpen the first 3s and keep attention from flat-lining. This is the signal that actually tracks reach (unlike the lens averages).",
   },
   "Buy intent": {
     strong: "Viewers want what you're showing.",
-    weak: "Desire is soft — make the benefit/offer land harder and sooner.",
+    weak: "Desire is soft. Make the benefit/offer land harder and sooner.",
   },
   Persuasion: {
-    strong: "Your content actually moves people to act — exactly what converts.",
-    weak: "Low pull — add proof, a sharper reason-why, and a clear CTA.",
+    strong: "Your content actually moves people to act, exactly what converts.",
+    weak: "Low pull. Add proof, a sharper reason-why, and a clear CTA.",
   },
   Overall: {
     strong: "A high-performing, conversion-ready video.",
-    weak: "Mixed signals — start with the top fix below.",
+    weak: "Mixed signals. Start with the top fix below.",
   },
 };
 
@@ -244,7 +244,7 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
               {tier.label}{scan.viewOutlookLeaning ? `, leaning ${scan.viewOutlookLeaning}` : ""}
             </span>
           </div>
-          <p className="mt-2 text-xs text-[var(--glass-text-dim)]">Calibrated 3-tier outlook (90% within one tier). We don&apos;t predict exact view counts — that wasn&apos;t accurate enough to be honest.</p>
+          <p className="mt-2 text-xs text-[var(--glass-text-dim)]">Calibrated 3-tier outlook (90% within one tier). We don&apos;t predict exact view counts. That wasn&apos;t accurate enough to be honest.</p>
         </div>
       )}
 
@@ -271,7 +271,7 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
                 </span>
               </div>
               <p className="mt-1 text-[11px] leading-snug text-[var(--glass-text-dim)]">
-                Play or drag — the brain map and the graphs below follow the exact moment you&apos;re on.
+                Play or drag: the brain map and the graphs below follow the exact moment you&apos;re on.
               </p>
               {n > 1 && (
                 <input
@@ -353,7 +353,7 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
             </div>
             {typeof m.sovereignty === "number" && (
               <p className="mt-2 text-xs text-[var(--glass-text-muted)]">
-                Persuasion strength <span className="font-semibold text-[var(--foreground)]">{Math.round(clamp(100 - m.sovereignty))}</span>/100 — how strongly the video pulls a viewer toward acting.
+                Persuasion strength <span className="font-semibold text-[var(--foreground)]">{Math.round(clamp(100 - m.sovereignty))}</span>/100, how strongly the video pulls a viewer toward acting.
               </p>
             )}
             <div className="mt-3 space-y-2.5">

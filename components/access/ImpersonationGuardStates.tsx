@@ -50,7 +50,7 @@ export function AccessCheckFailedCard({ onRetry }: AccessCheckFailedCardProps) {
           Couldn&apos;t verify access
         </h1>
         <p className="text-themed-muted mt-2 text-sm">
-          We couldn&apos;t confirm your workspace access — the server may be
+          We couldn&apos;t confirm your workspace access. The server may be
           waking up. This usually clears in a moment.
         </p>
         <div className="mt-6 flex flex-col items-stretch gap-3">

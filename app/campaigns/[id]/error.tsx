@@ -55,7 +55,7 @@ export default function CampaignDetailError({
         <p className="mb-6 text-body text-themed-muted">
           {chunk
             ? "The app was updated in the background. Reload to get the latest version."
-            : "This glitch was reported to us automatically — there's nothing you need to do. Try again, or head back to your campaigns."}
+            : "This glitch was reported to us automatically. There's nothing you need to do. Try again, or head back to your campaigns."}
         </p>
         <div className="flex justify-center gap-3">
           {/* The canonical button pair (app/globals.css), same as the other five

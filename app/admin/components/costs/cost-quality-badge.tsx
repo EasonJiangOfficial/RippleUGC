@@ -85,16 +85,16 @@ const QUALITY_CLASSES: Record<CostDataQuality, string> = {
 const QUALITY_TITLE: Record<CostDataQuality, string> = {
   metered: "Real provider-reported usage, recorded launch-forward.",
   "metered-estimate":
-    "Metered launch-forward, but the QUANTITY is an estimate — the provider didn't report an exact count.",
-  "derived-retained-data": "Derived from currently-surviving rows — hard deletes remove history.",
+    "Metered launch-forward, but the QUANTITY is an estimate: the provider didn't report an exact count.",
+  "derived-retained-data": "Derived from currently-surviving rows. Hard deletes remove history.",
   "snapshot-estimate": "Current point-in-time snapshot, not a month-average.",
   "allocated-estimate": "This user's share of a flat monthly fee, allocated proportionally.",
   "billed-exact": "The real amount Stripe bills this subscription, recorded from its price.",
   "list-price": "On a CURRENT list price, so the tier price is the billed amount.",
   "legacy-price":
-    "LEGACY PLAN — this subscription predates the V2 pricing that is not live yet, so it is priced at the owner-set legacy plan price, not at the V2 list price. A known figure, not a guess; the exact per-row amount arrives when the Stripe backfill records it.",
+    "LEGACY PLAN: this subscription predates the V2 pricing that is not live yet, so it is priced at the owner-set legacy plan price, not at the V2 list price. A known figure, not a guess; the exact per-row amount arrives when the Stripe backfill records it.",
   "list-price-estimate":
-    "ESTIMATE — this subscription is NOT on a current list price (grandfathered or not yet synced). Shown at the tier's CURRENT list price, which is a guess; the real amount is only in Stripe. Margin is off by the same difference.",
+    "ESTIMATE: this subscription is NOT on a current list price (grandfathered or not yet synced). Shown at the tier's CURRENT list price, which is a guess; the real amount is only in Stripe. Margin is off by the same difference.",
   unavailable: "No historical source exists for this figure.",
 };
 

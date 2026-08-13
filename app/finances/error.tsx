@@ -56,7 +56,7 @@ export default function FinancesError({
         <p className="mb-6 text-body text-themed-muted">
           {chunk
             ? "The app was updated in the background. Reload to get the latest version."
-            : "This glitch was reported to us automatically — there's nothing you need to do. Try again, or head back to your dashboard."}
+            : "This glitch was reported to us automatically. There's nothing you need to do. Try again, or head back to your dashboard."}
         </p>
         <div className="flex justify-center gap-3">
           <button

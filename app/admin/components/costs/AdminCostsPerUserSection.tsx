@@ -230,7 +230,7 @@ export default function AdminCostsPerUserSection() {
 
       {data && (
         <p className="text-xs text-themed-dim">
-          Showing {formatMonthLabel(data.month)}. Coverage starts {data.coverageStartsAt} — API
+          Showing {formatMonthLabel(data.month)}. Coverage starts {data.coverageStartsAt}. API
           usage numbers before that date are unavailable (no historical source). PFM $50/mo flat
           fee: {formatCents(data.byCategory.pfmCents)} allocated,{" "}
           {formatCents(data.unallocatedCents)} unallocated this month.
@@ -241,7 +241,7 @@ export default function AdminCostsPerUserSection() {
         <div className="flex items-start gap-2 rounded-lg border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-warning)]">
           <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
           <span>
-            Selected month is before metering coverage started — API usage figures below are
+            Selected month is before metering coverage started. API usage figures below are
             unavailable (posts, storage, and revenue are still shown from their own sources).
           </span>
         </div>

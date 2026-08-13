@@ -85,7 +85,7 @@ export function canCreateCreatorAccount(
  * false-positive heal (trial-restore.ts) serves.
  */
 export const CREATOR_RECYCLE_DENIED_MESSAGE =
-  "Creator account enabled. This account isn't eligible for the included Max plan — contact support if you think that's a mistake.";
+  "Creator account enabled. This account isn't eligible for the included Max plan. Contact support if you think that's a mistake.";
 
 /**
  * The plan outcome for an ALLOWED enable, decided from the caller's own row.

@@ -207,7 +207,7 @@ export function MyTodosCard() {
       {err && <p className="mb-2 text-xs text-[var(--color-danger)]">{err}</p>}
 
       {todos.length === 0 ? (
-        <p className="text-sm text-themed-muted">No personal to-dos yet — add one above.</p>
+        <p className="text-sm text-themed-muted">No personal to-dos yet. Add one above.</p>
       ) : (
         <ul className="space-y-1.5">
           {todos.map((t) =>

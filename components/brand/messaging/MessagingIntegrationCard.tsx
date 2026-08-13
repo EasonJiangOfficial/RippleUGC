@@ -176,7 +176,7 @@ export function MessagingIntegrationCard({
             : `Daily digest sent to ${n} creator${n === 1 ? "" : "s"}`,
         );
       } else {
-        toast.error("Could not send digests — check the Discord connection");
+        toast.error("Could not send digests. Check the Discord connection");
       }
     } catch {
       toast.error("Could not send digests");

@@ -551,7 +551,7 @@ export function ReviewLinkShare({
 
   const mintError = mintFailed ? (
     <p className="text-xs text-[var(--color-warning)]">
-      Couldn&apos;t generate a link just now — try again.
+      Couldn&apos;t generate a link just now. Try again.
     </p>
   ) : null;
 
@@ -722,7 +722,7 @@ export function ReviewLinkShare({
 
       {failed && (
         <p className="w-full text-xs text-[var(--color-warning)]">
-          Couldn&apos;t copy automatically — the link is selected, press
+          Couldn&apos;t copy automatically: the link is selected, press
           &#8984;C.
         </p>
       )}

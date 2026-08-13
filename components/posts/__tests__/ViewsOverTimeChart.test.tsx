@@ -106,7 +106,7 @@ describe("ViewsOverTimeChart", () => {
     // TZ (component formats in local time, matching PerformanceGraph), so
     // assert on the fixed parts rather than a hardcoded calendar day.
     expect(
-      screen.getByText(/^View tracking started \w+ \d{1,2}, 2026 — history builds from here$/),
+      screen.getByText(/^View tracking started \w+ \d{1,2}, 2026; history builds from here$/),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("chart-line")).not.toBeInTheDocument();
   });
@@ -117,7 +117,7 @@ describe("ViewsOverTimeChart", () => {
     );
 
     expect(
-      screen.getByText("View tracking started — history builds from here"),
+      screen.getByText("View tracking started, history builds from here"),
     ).toBeInTheDocument();
   });
 

@@ -70,7 +70,7 @@ export function FirstRunChecklist({
       ),
     },
     {
-      label: "Add your first video — we post it on schedule",
+      label: "Add your first video: we post it on schedule",
       done: false,
       action: (
         <Button type="button" variant="primary" size="sm" onClick={onStartVideo}>

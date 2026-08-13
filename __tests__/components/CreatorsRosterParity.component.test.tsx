@@ -448,7 +448,7 @@ describe("Creator-roster parity · both PAGES render the same roster, money asid
         w.getByRole("button", { name: /show connected accounts/i }),
       ).toBeTruthy();
       expect(w.getByRole("link", { name: /portfolio/i })).toBeTruthy();
-      expect(w.getByText("Campaign — Brand")).toBeTruthy();
+      expect(w.getByText("Campaign: Brand")).toBeTruthy();
       expect(w.getByRole("button", { name: /analytics/i })).toBeTruthy();
 
       // Brand-table affordances.

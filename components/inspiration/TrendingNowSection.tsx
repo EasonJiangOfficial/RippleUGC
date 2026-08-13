@@ -187,7 +187,7 @@ export function TrendingNowSection({
               ? `No popular-creator trends in ${selectedNicheName} yet`
               : "Still gathering trends"
           }
-          description="Trending only shows videos from popular creators. Nothing has landed in this time range yet — try a wider range, or check back as new posts come in."
+          description="Trending only shows videos from popular creators. Nothing has landed in this time range yet. Try a wider range, or check back as new posts come in."
         />
       ) : (
         <>

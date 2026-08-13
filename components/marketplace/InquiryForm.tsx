@@ -50,7 +50,7 @@ export function InquiryForm({
         return;
       }
       if (res.status === 429) {
-        setErrorMsg("You've sent a lot of messages recently — please try again later.");
+        setErrorMsg("You've sent a lot of messages recently. Please try again later.");
       } else if (res.status === 404) {
         setErrorMsg("This creator isn't accepting inquiries right now.");
       } else {
@@ -59,7 +59,7 @@ export function InquiryForm({
       }
       setStatus("error");
     } catch {
-      setErrorMsg("Network error — please try again.");
+      setErrorMsg("Network error. Please try again.");
       setStatus("error");
     }
   }

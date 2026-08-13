@@ -107,7 +107,7 @@ export function VisibilitySettingsCard({
           tone="blue"
           testId="show-dashboard-alerts-toggle"
           label="Show alerts on dashboard"
-          description="The team-alerts strip at the top of your dashboard. Turning this off only hides the strip — alerts still record and the full Alerts page is unaffected."
+          description="The team-alerts strip at the top of your dashboard. Turning this off only hides the strip; alerts still record and the full Alerts page is unaffected."
         />
         <Toggle
           checked={showNotificationBell}

@@ -206,12 +206,12 @@ describe("PayNowModal — G15 reconciling send outcome", () => {
       body: { ok: true, status: "SENT", reconciling: true },
     });
 
-    expect(await screen.findByText("Sent to Wise — confirming")).toBeInTheDocument();
+    expect(await screen.findByText("Sent to Wise, confirming")).toBeInTheDocument();
     // The confident-success copy must be absent — this is the whole point of G15.
     expect(screen.queryByText("Payout sent!")).not.toBeInTheDocument();
     // The informational (not success) toast fired.
     expect(
-      await screen.findByText("Sent to Wise — confirming payout"),
+      await screen.findByText("Sent to Wise, confirming payout"),
     ).toBeInTheDocument();
   });
 
@@ -227,7 +227,7 @@ describe("PayNowModal — G15 reconciling send outcome", () => {
     expect(
       await screen.findByText("Recorded on your payment ledger"),
     ).toBeInTheDocument();
-    expect(screen.queryByText("Sent to Wise — confirming")).not.toBeInTheDocument();
+    expect(screen.queryByText("Sent to Wise, confirming")).not.toBeInTheDocument();
   });
 
   it("non-2xx payout error → send-error, never the reconciling or success outcome", async () => {
@@ -237,7 +237,7 @@ describe("PayNowModal — G15 reconciling send outcome", () => {
     });
 
     expect(await screen.findByText("Wise upstream exploded")).toBeInTheDocument();
-    expect(screen.queryByText("Sent to Wise — confirming")).not.toBeInTheDocument();
+    expect(screen.queryByText("Sent to Wise, confirming")).not.toBeInTheDocument();
     expect(screen.queryByText("Payout sent!")).not.toBeInTheDocument();
   });
 });

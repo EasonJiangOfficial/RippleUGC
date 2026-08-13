@@ -32,7 +32,7 @@ describe("EscrowPointerCard", () => {
     expect(screen.getByText("Payment Integrations")).toBeInTheDocument();
     expect(
       screen.getByText(
-        /creator payouts are handled by ripple — you don.t need to connect any payment accounts\. fund your balance and creators get paid on their chosen method\./i,
+        /creator payouts are handled by ripple\. you don.t need to connect any payment accounts\. fund your balance and creators get paid on their chosen method\./i,
       ),
     ).toBeInTheDocument();
 

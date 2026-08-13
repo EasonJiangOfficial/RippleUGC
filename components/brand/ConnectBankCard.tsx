@@ -389,7 +389,7 @@ export function ConnectBankCard({ onFundingChanged }: ConnectBankCardProps = {})
       <p className="text-sm text-themed-muted mb-5">
         Connect a US bank account via ACH so RippleUGC can fund your pay cycles
         and pay creators directly. Stripe verifies and securely stores the
-        account — we never see your bank credentials.
+        account. We never see your bank credentials.
       </p>
 
       {(isActive || source.bankLast4) && (
@@ -477,7 +477,7 @@ export function ConnectBankCard({ onFundingChanged }: ConnectBankCardProps = {})
           {confirmDisconnect && (
             <div className="mt-3 flex flex-col gap-3 border-t border-themed pt-3 sm:flex-row sm:items-center sm:justify-between">
               <span className="text-xs text-themed-muted">
-                Disconnect this bank? No further ACH debits will be made — you
+                Disconnect this bank? No further ACH debits will be made. You
                 can reconnect anytime.
               </span>
               <div className="flex shrink-0 gap-2">

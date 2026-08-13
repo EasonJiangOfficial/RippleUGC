@@ -81,7 +81,7 @@ function OrgWeeklyGoalsCard({
       </div>
 
       {complete ? (
-        <p className="text-sm font-medium text-[var(--color-success)]">✓ All weekly goals done — nice work!</p>
+        <p className="text-sm font-medium text-[var(--color-success)]">✓ All weekly goals done, nice work!</p>
       ) : (
         <ul className="space-y-1.5">
           {openGoals.map((g) => (

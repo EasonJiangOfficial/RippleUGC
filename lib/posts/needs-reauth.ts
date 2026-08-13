@@ -132,14 +132,14 @@ export function reauthActionMessage(
   const label = REAUTH_PLATFORM_LABELS[platform.toUpperCase()] ?? platform;
   if (recentFailureText) {
     if (isNeverGrantedPagePermissionMessage(recentFailureText)) {
-      return `Reconnect ${label} — Ripple needs a Page permission @${username} didn't grant last time. Reconnect and approve every requested permission.`;
+      return `Reconnect ${label}: Ripple needs a Page permission @${username} didn't grant last time. Reconnect and approve every requested permission.`;
     }
     if (isTikTokRefreshTokenDeadMessage(recentFailureText)) {
-      return `Reconnect TikTok — @${username}'s access expired and can't auto-refresh. Reconnect the account to keep posting.`;
+      return `Reconnect TikTok: @${username}'s access expired and can't auto-refresh. Reconnect the account to keep posting.`;
     }
     if (isSessionInvalidatedMessage(recentFailureText)) {
-      return `Reconnect ${label} — @${username}'s session was invalidated. Reconnect the account to keep posting.`;
+      return `Reconnect ${label}: @${username}'s session was invalidated. Reconnect the account to keep posting.`;
     }
   }
-  return `Reconnect ${label} — @${username} needs to be reconnected before Ripple can publish to it again.`;
+  return `Reconnect ${label}: @${username} needs to be reconnected before Ripple can publish to it again.`;
 }

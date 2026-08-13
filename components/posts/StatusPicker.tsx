@@ -283,7 +283,7 @@ export function StatusPicker({
         // Without this the accessible name is just the pill text ("Filming"),
         // which announces as a state, not as something you can change. The
         // pill's whole problem was that it looked (and read) inert.
-        aria-label={`Change creative phase — currently ${currentPill.label}`}
+        aria-label={`Change creative phase, currently ${currentPill.label}`}
         disabled={disabled}
         // `group/phase` is the hook the trigger CHILD uses to render its hover
         // affordance (ring + chevron) — see PostPlannerTable's phase pill.

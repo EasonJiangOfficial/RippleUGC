@@ -756,7 +756,7 @@ export function BrandOverviewSection({
               caption={
                 (data.qualifiedVideos?.viewMinimum ?? 0) > 0
                   ? `passed the ${fmtCompact(data.qualifiedVideos!.viewMinimum)}-view minimum`
-                  : "no view minimum set — every relevant video qualifies"
+                  : "no view minimum set, every relevant video qualifies"
               }
             />
           )}

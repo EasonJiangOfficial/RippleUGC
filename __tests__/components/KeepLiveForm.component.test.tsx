@@ -161,7 +161,7 @@ describe('<KeepLiveForm /> — non-success branches', () => {
       free: true,
       kept: false,
       message:
-        "Your portfolio is still building. It's included free — nothing to pay.",
+        "Your portfolio is still building. It's included free: nothing to pay.",
     });
     await waitFor(() => {
       expect(screen.getByText(/still building/i)).toBeInTheDocument();

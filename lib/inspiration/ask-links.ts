@@ -398,7 +398,7 @@ export function buildLinkNote(
 ): string | null {
   const lines: string[] = [];
   if (failures.length > 0) {
-    const list = failures.map((f) => `- ${f.url} — ${f.reason}`).join("\n");
+    const list = failures.map((f) => `- ${f.url}: ${f.reason}`).join("\n");
     lines.push(
       `Note: ${failures.length} provided link${failures.length === 1 ? "" : "s"} could not be processed:\n${list}`,
     );

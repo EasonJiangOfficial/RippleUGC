@@ -148,7 +148,7 @@ function unlinkedReply(): InteractionResponse {
       "",
       `Link this Discord account to your Ripple login (sign in first, then approve): ${discordLinkUrl()}`,
       "",
-      "Then run the command again — it takes one click and you only do it once.",
+      "Then run the command again: it takes one click and you only do it once.",
     ].join("\n"),
   );
 }
@@ -172,7 +172,7 @@ function noOrgsReply(): InteractionResponse {
 function staffRoleUnconfiguredReply(): InteractionResponse {
   return ephemeralReply(
     [
-      "I can see which org this server belongs to, but I don't know who counts as staff here — so I haven't saved anything.",
+      "I can see which org this server belongs to, but I don't know who counts as staff here, so I haven't saved anything.",
       "",
       `Set \`${STAFF_ROLE_ENV}\` to your staff Discord role id(s) (comma-separated) in the Ripple deployment, then run this again.`,
       "",
@@ -184,7 +184,7 @@ function staffRoleUnconfiguredReply(): InteractionResponse {
 /** The reply when the caller holds none of the configured staff roles. */
 function notStaffReply(): InteractionResponse {
   return ephemeralReply(
-    "You don't have a staff role in this server, so I haven't saved anything. If that's wrong, ask an admin to give you the staff role — or link your Ripple account if you're already an owner or manager there.",
+    "You don't have a staff role in this server, so I haven't saved anything. If that's wrong, ask an admin to give you the staff role, or link your Ripple account if you're already an owner or manager there.",
   );
 }
 
@@ -201,7 +201,7 @@ function orgSuffix(actor: DiscordActor, org: ActingOrg): string {
 /** The reply when no roster member matches what was typed. Never a no-op. */
 function unknownCreatorReply(typed: string): InteractionResponse {
   return ephemeralReply(
-    `No one on your roster matches \`${typed.slice(0, 60)}\`, so I haven't saved anything. Start typing the name and pick them from the list that appears — that list only ever shows your own members.`,
+    `No one on your roster matches \`${typed.slice(0, 60)}\`, so I haven't saved anything. Start typing the name and pick them from the list that appears; that list only ever shows your own members.`,
   );
 }
 
@@ -211,7 +211,7 @@ function ambiguousCreatorReply(
   candidates: readonly RosterTarget[],
 ): InteractionResponse {
   const lines = candidates.map(
-    (c) => `• ${creatorLabel(c)} — ${c.org.orgName}`,
+    (c) => `• ${creatorLabel(c)}, ${c.org.orgName}`,
   );
   return ephemeralReply(
     [
@@ -229,7 +229,7 @@ function ambiguousCreatorReply(
  */
 function noChannelCreatorReply(): InteractionResponse {
   return ephemeralReply(
-    "I don't know who this is about, so I haven't saved anything. This channel isn't linked to anyone on your roster — add `creator:` and pick them from the list, or map this channel to a creator in your brand's Discord settings.",
+    "I don't know who this is about, so I haven't saved anything. This channel isn't linked to anyone on your roster. Add `creator:` and pick them from the list, or map this channel to a creator in your brand's Discord settings.",
   );
 }
 
@@ -240,7 +240,7 @@ function ambiguousChannelReply(
   return ephemeralReply(
     [
       `This channel is linked to ${candidates.length} people, so I won't guess and haven't saved anything:`,
-      ...candidates.map((c) => `• ${creatorLabel(c)} — ${c.org.orgName}`),
+      ...candidates.map((c) => `• ${creatorLabel(c)}, ${c.org.orgName}`),
       "",
       "Add `creator:` to say which one you mean.",
     ].join("\n"),
@@ -335,7 +335,7 @@ function attributionNote(
   org: ActingOrg,
 ): string {
   if (resolved.attribution === "self") return "";
-  return `\n_Recorded as **${org.orgName}** — your Discord account isn't linked to a Ripple login, so I can't sign it as you. Link it here if you'd like your name on these: ${discordLinkUrl()}_`;
+  return `\n_Recorded as **${org.orgName}**. Your Discord account isn't linked to a Ripple login, so I can't sign it as you. Link it here if you'd like your name on these: ${discordLinkUrl()}_`;
 }
 
 /**
@@ -464,7 +464,7 @@ async function handleRemind(
   });
   if (live >= MAX_LIVE_REMINDERS_PER_CREATOR) {
     return ephemeralReply(
-      `${creatorLabel(target)} already has ${MAX_LIVE_REMINDERS_PER_CREATOR} open reminders — clear some on the site first.`,
+      `${creatorLabel(target)} already has ${MAX_LIVE_REMINDERS_PER_CREATOR} open reminders. Clear some on the site first.`,
     );
   }
 
@@ -488,7 +488,7 @@ async function handleRemind(
   // creator is a guess about intent; naming both is what makes either one
   // correctable in the same second rather than three days later.
   return ephemeralReply(
-    `Reminder set for **${creatorLabel(target)}**${orgSuffix(actor, target.org)}${sourceNote(source)} on **${when.date}** — “${body.body}”.\nIt'll show on your team's dashboard that morning, with a Complete button. **Everyone on your team can see it; ${creatorLabel(target)} cannot.**${attributionNote(resolved, target.org)}`,
+    `Reminder set for **${creatorLabel(target)}**${orgSuffix(actor, target.org)}${sourceNote(source)} on **${when.date}**: “${body.body}”.\nIt'll show on your team's dashboard that morning, with a Complete button. **Everyone on your team can see it; ${creatorLabel(target)} cannot.**${attributionNote(resolved, target.org)}`,
   );
 }
 
@@ -549,7 +549,7 @@ async function handleNote(
   // "only you". Wording it exactly is what stops someone writing something here
   // they believed no colleague would read.
   return ephemeralReply(
-    `Private note added to **${creatorLabel(target)}**'s timeline${orgSuffix(actor, target.org)}${sourceNote(source)} — “${body.body}”.\nYou and your team can see it on the website. **${creatorLabel(target)} cannot.**${attributionNote(resolved, target.org)}`,
+    `Private note added to **${creatorLabel(target)}**'s timeline${orgSuffix(actor, target.org)}${sourceNote(source)}: “${body.body}”.\nYou and your team can see it on the website. **${creatorLabel(target)} cannot.**${attributionNote(resolved, target.org)}`,
   );
 }
 
@@ -578,7 +578,7 @@ export async function handleDiscordCommand(
 function choiceFor(actor: DiscordActor, target: RosterTarget): AutocompleteChoice {
   const base = creatorLabel(target);
   return {
-    name: actor.orgs.length > 1 ? `${base} — ${target.org.orgName}` : base,
+    name: actor.orgs.length > 1 ? `${base}, ${target.org.orgName}` : base,
     value: encodeTargetValue(target.org.orgId, target.creatorId),
   };
 }
@@ -616,7 +616,7 @@ export async function handleDiscordAutocomplete(
   if (gate.reply) {
     return autocompleteReply([
       {
-        name: "I can't reach a roster for you here — press Enter to see why",
+        name: "I can't reach a roster for you here. Press Enter to see why",
         value: focused.query || "?",
       },
     ]);

@@ -65,7 +65,7 @@ export function MyWeeklyGoalsCard() {
         <button onClick={() => void add()} disabled={!title.trim() || saving} className="inline-flex items-center gap-1 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-40"><Plus className="h-4 w-4" /> Add</button>
       </div>
       {err && <p className="mb-2 text-xs text-[var(--color-danger)]">{err}</p>}
-      {goals.length === 0 ? <p className="text-sm text-themed-muted">No weekly goals yet — add one above.</p> : (
+      {goals.length === 0 ? <p className="text-sm text-themed-muted">No weekly goals yet. Add one above.</p> : (
         <ul className="space-y-1.5">{goals.map((g) => editingId === g.id ? (
           <GoalEditRow key={g.id} goal={g} busy={saving} onCancel={() => { setEditingId(null); setErr(null); }} onSave={(patch) => void saveEdit(g.id, patch)} />
         ) : (

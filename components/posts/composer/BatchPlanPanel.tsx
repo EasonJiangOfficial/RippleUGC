@@ -461,7 +461,7 @@ export function BatchPlanPanel({
         }));
         if (picked.length > room) {
           toast.warning(
-            `A batch holds ${MAX_BATCH_ITEMS} videos — the extras weren't added.`,
+            `A batch holds ${MAX_BATCH_ITEMS} videos. The extras weren't added.`,
           );
         }
         return [...prev, ...added];
@@ -498,7 +498,7 @@ export function BatchPlanPanel({
         return;
       }
       if (body.truncated) {
-        toast.warning("That folder is very large — only the first pages were read.");
+        toast.warning("That folder is very large. Only the first pages were read.");
       }
       setItems(
         found.slice(0, MAX_BATCH_ITEMS).map((f) => ({
@@ -511,7 +511,7 @@ export function BatchPlanPanel({
       );
       if (found.length > MAX_BATCH_ITEMS) {
         toast.warning(
-          `That folder has ${found.length} videos — the first ${MAX_BATCH_ITEMS} were staged.`,
+          `That folder has ${found.length} videos. The first ${MAX_BATCH_ITEMS} were staged.`,
         );
       }
     } catch {
@@ -1155,7 +1155,7 @@ function PlanScreen({
 
           <label className="block">
             <span className="mb-1.5 block text-control text-themed-muted">
-              Reference link for all {items.length} — the video you want these
+              Reference link for all {items.length}: the video you want these
               cut like (required)
             </span>
             <Input
@@ -1246,7 +1246,7 @@ function PlanScreen({
                 className="mt-2 w-full rounded-xl border border-themed bg-transparent px-3 py-1.5 text-control text-themed"
               >
                 <option value={FOLLOW_BATCH}>
-                  {`Same as the batch — ${
+                  {`Same as the batch: ${
                     campaigns.find((c) => c.id === campaignId)?.name ??
                     "No UGC Deal"
                   }`}
@@ -1262,7 +1262,7 @@ function PlanScreen({
             <Input
               value={descByRef[item.ref] ?? ""}
               onChange={(e) => onDescription(item.ref, e.target.value)}
-              placeholder="Caption (optional — you can write it later)"
+              placeholder="Caption (optional, you can write it later)"
               aria-label={`Caption for ${item.filename}`}
               className="mt-2"
             />

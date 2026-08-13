@@ -240,7 +240,7 @@ function CreditsPageInner() {
         </Link>
         <h1 className="mt-3 text-2xl font-semibold text-themed">Buy credits</h1>
         <p className="mt-1 text-body-sm text-themed-muted">
-          Credits cover the premium rail — a post plus its auto-warmup costs{" "}
+          Credits cover the premium rail: a post plus its auto-warmup costs{" "}
           {credits(postCost)} per platform you publish to, and having an
           editor cut a video costs {credits(editCost)}. Posting through the
           API is free on every plan.
@@ -269,7 +269,7 @@ function CreditsPageInner() {
           </p>
           <p className="mt-2 text-body-sm text-themed-muted">
             {balance.balanceCredits < balance.postCostCredits
-              ? "That is not enough for another premium post — a pack below unblocks you."
+              ? "That is not enough for another premium post. A pack below unblocks you."
               : `About ${Math.floor(balance.balanceCredits / balance.postCostCredits)} more premium posts, or ${Math.floor(balance.balanceCredits / (balance.postCostCredits + balance.editCostCredits))} more posted-and-edited videos.`}
           </p>
           <p className="mt-2 text-body-sm text-themed-dim">
@@ -295,8 +295,8 @@ function CreditsPageInner() {
         >
           <p className="text-body-sm text-themed">
             Your plan posts through the API, which costs nothing and never
-            touches credits. Credits buy the premium rail — auto-warmup and the
-            editor pool — which comes with Pro and Max.
+            touches credits. Credits buy the premium rail (auto-warmup and the
+            editor pool), which comes with Pro and Max.
           </p>
           <Link
             href="/pricing"
@@ -349,7 +349,7 @@ function CreditsPageInner() {
         </div>
         <p className="mt-2 text-body-sm text-themed-dim" data-testid="credits-estimate-assumption">
           Assumes {estimate.platforms} platform{estimate.platforms === 1 ? "" : "s"}{" "}
-          per post — the typical fan-out. Posting to fewer platforms costs
+          per post, the typical fan-out. Posting to fewer platforms costs
           less; your real charge is based on the platforms you actually
           select.
         </p>
@@ -459,7 +459,7 @@ function CreditsPageInner() {
         )}
 
         <p className="mt-4 text-body-sm text-themed-muted">
-          Credits roll over — an unused credit stays on the account.
+          Credits roll over: an unused credit stays on the account.
         </p>
       </section>
     </div>

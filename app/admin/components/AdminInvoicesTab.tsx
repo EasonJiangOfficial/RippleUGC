@@ -173,7 +173,7 @@ export default function AdminInvoicesTab() {
     if (refreshed) {
       setConflictNotice(false);
     } else {
-      showBanner("Error: Failed to refresh — please try again");
+      showBanner("Error: Failed to refresh. Please try again");
     }
   }
 
@@ -209,7 +209,7 @@ export default function AdminInvoicesTab() {
           role="alert"
           className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl text-sm font-medium bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] text-[var(--color-warning)]"
         >
-          <span>This invoice changed in another session — refresh</span>
+          <span>This invoice changed in another session. Refresh</span>
           <button
             onClick={handleConflictRefresh}
             className="shrink-0 px-3 py-1.5 rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] text-[var(--color-warning)] text-xs font-semibold transition-colors"

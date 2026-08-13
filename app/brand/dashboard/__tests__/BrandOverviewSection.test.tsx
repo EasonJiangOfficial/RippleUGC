@@ -155,7 +155,7 @@ describe("BrandOverviewSection · mount + tiles", () => {
     render(<BrandOverviewSection />);
     await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
     expect(
-      screen.getByText("no view minimum set — every relevant video qualifies"),
+      screen.getByText("no view minimum set, every relevant video qualifies"),
     ).toBeInTheDocument();
   });
 
@@ -168,7 +168,7 @@ describe("BrandOverviewSection · mount + tiles", () => {
     expect(qualifiedTile).not.toBeNull();
     expect(within(qualifiedTile as HTMLElement).getByText("0")).toBeInTheDocument();
     expect(
-      screen.getByText("no view minimum set — every relevant video qualifies"),
+      screen.getByText("no view minimum set, every relevant video qualifies"),
     ).toBeInTheDocument();
   });
 

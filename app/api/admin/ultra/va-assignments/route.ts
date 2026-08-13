@@ -236,7 +236,7 @@ export async function POST(req: NextRequest) {
           if (!creator.brandId) {
             throw new AssignError(
               409,
-              "This creator has no organization yet — set the creator's brand before assigning a VA.",
+              "This creator has no organization yet. Set the creator's brand before assigning a VA.",
             );
           }
           const orgVaSeat = await tx.brandTeamMember.findFirst({

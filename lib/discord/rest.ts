@@ -91,7 +91,7 @@ export function classifyDiscordError(err: unknown): DiscordFailure {
         return {
           kind: "forbidden",
           message:
-            "Discord refused the request — the bot is missing a permission or a " +
+            "Discord refused the request: the bot is missing a permission or a " +
             "privileged intent.",
         };
       case 404:

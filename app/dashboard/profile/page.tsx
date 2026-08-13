@@ -8,7 +8,7 @@
 import { ProfileEditor } from "@/components/marketplace/ProfileEditor";
 
 export const metadata = {
-  title: "Marketplace profile — RippleUGC",
+  title: "Marketplace profile | RippleUGC",
 };
 
 export default function DashboardProfilePage() {

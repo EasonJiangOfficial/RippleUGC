@@ -315,7 +315,7 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
         // bounded backoff so a late server commit is still picked up (finding 3).
         guard.bumpEpoch();
         reconcile();
-        toast.error("Digest update timed out — refreshing");
+        toast.error("Digest update timed out, refreshing");
       } else {
         setCounts(prev);
         // The rollback is itself a state change a stale GET must not undo

@@ -108,7 +108,7 @@ describe("api23 is the sole strategy", () => {
 describe("junk-username guard", () => {
   it("rejects a username with spaces WITHOUT calling any strategy", async () => {
     await expect(scrapeTikTokInspiration("Ryan Vee")).rejects.toThrow(
-      "invalid TikTok username — needs correction",
+      "invalid TikTok username, needs correction",
     );
     expect(mockAxiosGet).not.toHaveBeenCalled();
   });
@@ -116,7 +116,7 @@ describe("junk-username guard", () => {
   it("rejects a ref: placeholder username WITHOUT calling any strategy", async () => {
     await expect(
       scrapeTikTokInspiration("ref:tiktok:1234567890"),
-    ).rejects.toThrow("invalid TikTok username — needs correction");
+    ).rejects.toThrow("invalid TikTok username, needs correction");
     expect(mockAxiosGet).not.toHaveBeenCalled();
   });
 

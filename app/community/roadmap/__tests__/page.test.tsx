@@ -366,7 +366,7 @@ describe("RoadmapBuilderPage · keyboard drag-reorder (real dnd-kit KeyboardSens
             ok: false,
             status: 409,
             json: async () => ({
-              error: "Send the complete roadmap order — every step exactly once. Reload and try again.",
+              error: "Send the complete roadmap order: every step exactly once. Reload and try again.",
               code: "incomplete_order",
               expected: 2,
               received: 2,
@@ -424,7 +424,7 @@ describe("RoadmapBuilderPage · keyboard drag-reorder (real dnd-kit KeyboardSens
             ok: false,
             status: 409,
             json: async () => ({
-              error: "Send the complete roadmap order — every step exactly once. Reload and try again.",
+              error: "Send the complete roadmap order: every step exactly once. Reload and try again.",
               code: "stale_order",
               expected: 2,
               received: 2,

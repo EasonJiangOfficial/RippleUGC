@@ -79,12 +79,12 @@ export interface ApiFailure {
  * strictly more than a bare "failed" ever did.
  */
 const KIND_FALLBACK: Record<ApiFailureKind, string> = {
-  unauthenticated: "your session has expired — sign in again and retry",
+  unauthenticated: "your session has expired, sign in again and retry",
   "not-entitled": "your plan or role does not allow this",
-  "not-found": "it no longer exists — reload the page and try again",
+  "not-found": "it no longer exists, reload the page and try again",
   refused: "the server refused the change but gave no reason",
-  server: "something broke on our end — try again in a moment",
-  network: "could not reach the server — check your connection and retry",
+  server: "something broke on our end, try again in a moment",
+  network: "could not reach the server, check your connection and retry",
 };
 
 /** Map an HTTP status onto the coarse, user-actionable class. */

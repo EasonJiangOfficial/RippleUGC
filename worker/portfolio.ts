@@ -1871,7 +1871,7 @@ const portfolioWorker = new Worker<PortfolioJobData>(
               data: {
                 status: "GENERATION_FAILED",
                 generationError:
-                  "Daily generation cap reached — your portfolio is queued for the next available slot.",
+                  "Daily generation cap reached: your portfolio is queued for the next available slot.",
               },
             })
             .catch(() => {});

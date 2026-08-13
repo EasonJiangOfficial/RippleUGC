@@ -173,7 +173,7 @@ export function BatchMaterialScreen({
                 Have editors cut these videos for me
               </span>
               <span className="mt-1 block text-control text-themed-muted">
-                Turn this on to upload raw material — clips, photos and sound —
+                Turn this on to upload raw material (clips, photos and sound)
                 and sort it into videos. Ripple&apos;s editors cut each video
                 from the material you assign to it.
               </span>
@@ -287,7 +287,7 @@ export function BatchMaterialScreen({
                     : "Add images, clips or sound"}
                 </span>
                 <span className="text-control text-themed-dim">
-                  Photos, video clips and sound effects — up to{" "}
+                  Photos, video clips and sound effects, up to{" "}
                   {MAX_BATCH_ITEMS} files
                 </span>
               </button>

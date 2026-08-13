@@ -200,7 +200,7 @@ export async function PATCH(req: NextRequest): Promise<NextResponse> {
         err,
       );
       return NextResponse.json(
-        { error: "Could not verify the target channel — try again" },
+        { error: "Could not verify the target channel. Try again" },
         { status: 502 },
       );
     }

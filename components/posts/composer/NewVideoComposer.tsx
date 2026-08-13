@@ -676,7 +676,7 @@ export function NewVideoComposer({
         if (res.status === 410) {
           toast.error("Creating posts is temporarily disabled.");
         } else if (res.status === 429) {
-          toast.error("Too many requests — wait a moment and try again.");
+          toast.error("Too many requests. Wait a moment and try again.");
         } else {
           const body = await safeJson<{ error?: string }>(res);
           toast.error(body?.error ?? "Couldn't start a new post.");
@@ -1012,7 +1012,7 @@ export function NewVideoComposer({
         // database — a request without one cannot be persisted at all. The
         // assets step says so before any file is accepted; this is the
         // belt-and-braces for a reference cleared after uploading.
-        return " Your files weren't sent — an editing request needs a reference video.";
+        return " Your files weren't sent: an editing request needs a reference video.";
       }
       try {
         const res = await fetch("/api/editing/requests", {
@@ -1168,7 +1168,7 @@ export function NewVideoComposer({
 
       toast.success(
         videoId
-          ? "Scheduled — Ripple will post it for you."
+          ? "Scheduled. Ripple will post it for you."
           : `Added to your planner.${handoffNote}`,
       );
       resetAll();
@@ -1348,7 +1348,7 @@ export function NewVideoComposer({
           How many are you planning?
         </h2>
         <p className="mt-1 text-center text-sm text-themed-muted">
-          Both land in the same planner — one is a guided walk, the other is a
+          Both land in the same planner: one is a guided walk, the other is a
           pile of clips.
         </p>
         {/* TWO CARDS, NOT THREE-ACROSS. The grid is `sm:grid-cols-2` so neither
@@ -1383,7 +1383,7 @@ export function NewVideoComposer({
           What are you making?
         </h2>
         <p className="mt-1 text-center text-sm text-themed-muted">
-          Pick one — you can change everything later.
+          Pick one. You can change everything later.
         </p>
         {/* ⚠️ THE TITLES AND SUBTITLES HERE ARE LOAD-BEARING STRINGS. Every
             composer walk test and every visual capture selects a path by the
@@ -1460,7 +1460,7 @@ export function NewVideoComposer({
             as intentional. */}
         {step === "reference" && (
           <p className="mt-1 text-xs text-themed-dim">
-            You&apos;ll upload the video later — this just plans it.
+            You&apos;ll upload the video later. This just plans it.
           </p>
         )}
 
@@ -1937,7 +1937,7 @@ function ReferenceStep({
         </span>
       </button>
       <p className="text-center text-xs text-themed-dim">
-        Not sure yet? Skip this — you can add one from the row later.
+        Not sure yet? Skip this. You can add one from the row later.
       </p>
     </div>
   );

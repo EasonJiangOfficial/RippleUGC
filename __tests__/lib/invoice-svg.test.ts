@@ -34,7 +34,7 @@ const seatData: InvoiceRenderData = {
   coverNote: null,
   lineItems: [
     {
-      title: "Ripple UGC — Creator Access",
+      title: "Ripple UGC: Creator Access",
       description: "Platform access for Creator Catalyst students. Billed per active creator seat, July 2026.",
       quantity: 25,
       unitAmount: 49,
@@ -54,7 +54,7 @@ const flatData: InvoiceRenderData = {
   total: 500,
   lineItems: [
     {
-      title: "Ripple UGC — Platform Access",
+      title: "Ripple UGC: Platform Access",
       description: null,
       quantity: 1,
       unitAmount: 500,
@@ -127,7 +127,7 @@ describe("buildInvoicePage2Svg", () => {
   });
 
   it("contains every line-item title", () => {
-    expect(svg).toContain("Ripple UGC — Creator Access");
+    expect(svg).toContain("Ripple UGC: Creator Access");
   });
 
   it("contains the computed subtotal and total, formatted with thousands separator", () => {

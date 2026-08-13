@@ -228,7 +228,7 @@ export function AdminInHouseStaffCard({
       )}
 
       <p className="text-xs text-themed-muted">
-        Staff work for Ripple — assign them to creators after creating.
+        Staff work for Ripple. Assign them to creators after creating.
       </p>
 
       <div className="grid gap-4 md:grid-cols-2">

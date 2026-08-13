@@ -168,7 +168,7 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
     <div className="surface-card p-6">
       <h2 className="mb-1 text-base font-semibold text-themed">Progress log</h2>
       <p className="mb-4 text-sm text-themed-muted">
-        A dated journal — the creator&apos;s own daily check-ins, plus any
+        A dated journal: the creator&apos;s own daily check-ins, plus any
         notes you add.
       </p>
 
@@ -210,7 +210,7 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
         <p className="text-sm text-themed-muted">Loading…</p>
       ) : entries.length === 0 ? (
         <p className="text-sm text-themed-muted">
-          No updates yet — nothing posted, and no notes added.
+          No updates yet: nothing posted, and no notes added.
         </p>
       ) : (
         <>

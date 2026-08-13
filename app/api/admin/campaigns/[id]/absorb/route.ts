@@ -270,7 +270,7 @@ export async function POST(req: NextRequest, { params }: Params) {
           skipped.push({
             campaignId: replica.id,
             ownerName,
-            reason: `Owner already has a campaign under "${target.name}"; this duplicate has ${accountCount} account(s) and ${postCount} post(s) — move manually (accounts are limited to one per platform).`,
+            reason: `Owner already has a campaign under "${target.name}"; this duplicate has ${accountCount} account(s) and ${postCount} post(s). Move manually (accounts are limited to one per platform).`,
           });
         }
         continue;

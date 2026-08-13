@@ -139,7 +139,7 @@ export function EditorQueueView() {
               key={row.id}
               row={row}
               busy={!!pending[row.id]}
-              actionLabel="Done — uploaded to READY"
+              actionLabel="Done: uploaded to READY"
               onAction={() => act(row.id, "submit")}
             />
           ))

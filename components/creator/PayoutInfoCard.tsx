@@ -357,7 +357,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
         >
           <DollarSign className="h-5 w-5 text-[var(--color-success)]" />
           <h2 className="text-heading-3 text-themed">
-            How you get paid — {brandName}
+            How you get paid: {brandName}
           </h2>
           {savedMethod && (
             <Badge variant="success" className="ml-auto">
@@ -384,7 +384,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
               <div className="pt-4 mt-4 border-t border-themed">
                 <p className="mb-5 text-body text-themed-muted">
                   Choose how {brandName} pays you. Switching takes effect for
-                  your next pay cycle — only visible to this brand.
+                  your next pay cycle, only visible to this brand.
                 </p>
 
                 {loading ? (
@@ -480,7 +480,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                         )}
                         <p className="text-body-sm text-themed-muted">
                           Stripe handles your bank details and identity
-                          verification — {brandName} never sees them.
+                          verification. {brandName} never sees them.
                         </p>
                       </div>
                     ) : method === "PAYPAL" ? (
@@ -536,7 +536,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                             <optgroup label="Available">
                               {AVAILABLE_PAYOUT_CURRENCIES.map((c) => (
                                 <option key={c.code} value={c.code}>
-                                  {c.code} — {c.name}
+                                  {c.code}: {c.name}
                                 </option>
                               ))}
                             </optgroup>
@@ -546,7 +546,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                             <optgroup label="Needs bank details we don't collect">
                               {BANK_DETAIL_PAYOUT_CURRENCIES.map((c) => (
                                 <option key={c.code} value={c.code}>
-                                  {c.code} — {c.name}
+                                  {c.code}: {c.name}
                                 </option>
                               ))}
                             </optgroup>
@@ -578,7 +578,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                             // including that the delivered amount can move,
                             // since the USD figure is the one that's fixed.
                             <p className="text-body-sm text-themed-muted">
-                              {brandName} still sends US Dollars — Wise converts
+                              {brandName} still sends US Dollars. Wise converts
                               them to {wiseCurrency} at their rate on the day
                               your payout arrives, so the exact amount you
                               receive can vary.

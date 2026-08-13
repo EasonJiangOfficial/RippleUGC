@@ -2306,7 +2306,7 @@ export function PostPlannerTable({
           {hiddenPostCount > 0 && (
             <span
               className="ml-1 text-themed-muted"
-              title="This board is at its display limit. Older finished posts are hidden — everything still in production is shown."
+              title="This board is at its display limit. Older finished posts are hidden; everything still in production is shown."
             >
               · {hiddenPostCount} older hidden
             </span>
@@ -2401,7 +2401,7 @@ export function PostPlannerTable({
           <EmptyState
             icon={AlertTriangle}
             title="Couldn't load your planner"
-            description="This is a loading problem, not an empty planner — your posts are safe. Retry, and if it keeps failing the server is returning an error."
+            description="This is a loading problem, not an empty planner. Your posts are safe. Retry, and if it keeps failing the server is returning an error."
           />
           <div className="mt-4 flex justify-center">
             <button
@@ -3330,7 +3330,7 @@ function Row({
         {ultraScriptDropped && (
           <span
             className="mt-0.5 inline-flex items-center gap-1 text-micro font-mono uppercase text-[var(--link)]"
-            title="Today's script from your brand inspiration — film this and attach your video"
+            title="Today's script from your brand inspiration: film this and attach your video"
             data-testid="ultra-script-marker"
           >
             <Clapperboard className="w-3 h-3" aria-hidden="true" />
@@ -3477,7 +3477,7 @@ function Row({
             onChange={onScheduleChange}
             openOnHover
             triggerVariant="bare"
-            triggerAriaLabel={`Change date and time — currently ${scheduledLabel}`}
+            triggerAriaLabel={`Change date and time, currently ${scheduledLabel}`}
             triggerContent={
               <span className="inline-flex items-center gap-1 whitespace-nowrap">
                 <CalendarDays

@@ -119,7 +119,7 @@ function presentationFor(status: PayoutAccountStatus): StatusPresentation {
         variant: "default",
         Icon: Banknote,
         description:
-          "Connect a payout account to get paid directly when a brand closes a pay cycle. Stripe handles your bank details and identity verification — we never see them.",
+          "Connect a payout account to get paid directly when a brand closes a pay cycle. Stripe handles your bank details and identity verification. We never see them.",
         cta: "Connect payouts",
       };
   }
@@ -315,7 +315,7 @@ export function ConnectPayoutsCard() {
           </select>
           <p className="mt-1.5 text-xs text-themed-dim">
             The country where you reside, or where your business is legally
-            established — not necessarily your bank&apos;s country. You&apos;re
+            established, not necessarily your bank&apos;s country. You&apos;re
             paid in USD and Stripe converts to your local currency at payout.
             Clicking Connect creates your account and this country{" "}
             <span className="font-medium">can&apos;t be changed afterward</span>.

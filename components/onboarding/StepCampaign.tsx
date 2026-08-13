@@ -108,12 +108,12 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null);
     if (!Array.isArray(list)) {
-      throw new Error("Joined, but could not load your campaign — refresh and try again");
+      throw new Error("Joined, but could not load your campaign. Refresh and try again");
     }
     const raw = list.find((c: { id?: string }) => c?.id === campaignId);
     const campaign = parseWizardCampaign(raw);
     if (!campaign) {
-      throw new Error("Joined, but campaign data was unexpected — refresh and try again");
+      throw new Error("Joined, but campaign data was unexpected. Refresh and try again");
     }
     return campaign;
   };
@@ -138,7 +138,7 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
         throw new Error(msg);
       }
       const campaign = parseWizardCampaign(data);
-      if (!campaign) throw new Error("Unexpected response — please try again");
+      if (!campaign) throw new Error("Unexpected response. Please try again");
       onCreated(campaign);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create campaign");
@@ -165,7 +165,7 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
       }
       const campaignId = (data as { campaignId?: unknown })?.campaignId;
       if (typeof campaignId !== "string") {
-        throw new Error("Unexpected response — please try again");
+        throw new Error("Unexpected response. Please try again");
       }
       const campaign = await resolveCampaignById(campaignId);
       onCreated(campaign);
@@ -194,8 +194,8 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
         title={tab === "join" ? "Join a campaign" : "Create your campaign"}
         sub={
           tab === "join"
-            ? "Already part of a brand? Browse open campaigns you can join — no invite code needed. Pay, hashtags, and limits come from the brand."
-            : "A campaign groups everything for one content project — accounts, scheduled posts, views, and earnings. This is your real campaign, not a demo."
+            ? "Already part of a brand? Browse open campaigns you can join, no invite code needed. Pay, hashtags, and limits come from the brand."
+            : "A campaign groups everything for one content project: accounts, scheduled posts, views, and earnings. This is your real campaign, not a demo."
         }
       />
 

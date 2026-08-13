@@ -56,8 +56,8 @@ function candidate(
       : `${s.campaignName} has spent ${pctRounded}% of its budget cap`;
   const message =
     type === "BUDGET_CAP_100"
-      ? `This cycle's projected spend is ${money(s.cycleSpend)}, at or above the ${money(cap)} budget cap. Planning number only — posting and payouts continue unaffected.`
-      : `This cycle's projected spend is ${money(s.cycleSpend)} of the ${money(cap)} budget cap. Planning number only — it never blocks posting or payouts.`;
+      ? `This cycle's projected spend is ${money(s.cycleSpend)}, at or above the ${money(cap)} budget cap. Planning number only: posting and payouts continue unaffected.`
+      : `This cycle's projected spend is ${money(s.cycleSpend)} of the ${money(cap)} budget cap. Planning number only: it never blocks posting or payouts.`;
   return {
     campaignId: s.campaignId,
     alertType: type,

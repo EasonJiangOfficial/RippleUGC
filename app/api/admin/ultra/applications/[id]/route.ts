@@ -93,7 +93,7 @@ export async function PATCH(
 
   if (application.user.role === "BRAND") {
     return NextResponse.json(
-      { error: "Ultra applications are creator-only — reject brand org accounts" },
+      { error: "Ultra applications are creator-only: reject brand org accounts" },
       { status: 400 },
     );
   }
