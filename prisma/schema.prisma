@@ -7296,6 +7296,24 @@ model EditRequest {
   /// second copy that could disagree.
   trialSubsidised Boolean @default(false)
 
+  /// ─── THE BULK-SUBMISSION GROUP (the `/auto-edit` deliveries page) ────────
+  /// NULL for every request raised one at a time — the composer's Plan path,
+  /// the planner slideout's "Send this to an editor", and a single send from
+  /// `/auto-edit` itself. Set to ONE shared id, minted once per
+  /// `POST /api/posts/batch-plan` call, for every item that call sends to the
+  /// editors — but ONLY when that call sent MORE THAN ONE: a batch of exactly
+  /// one video is, to the creator, indistinguishable from a single send, and
+  /// grouping it into its own one-item folder would clutter the deliveries
+  /// view with folders that organise nothing. See `assignBatchEditRequest`.
+  ///
+  /// ⚠️ THERE WAS NO EXISTING SIGNAL TO REUSE HERE. `BatchOperation.batchRunId`
+  /// looked like a candidate and is not one: it is OPTIONAL (the batch-plan
+  /// panel does not send one today, so most rows carry the literal string
+  /// `"-"`), so two UNRELATED batch sessions collide on it and grouping by it
+  /// would silently merge them. This column is minted fresh per call
+  /// specifically to identify ONE batch, and nothing else.
+  batchGroupId String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -7334,6 +7352,12 @@ model EditRequest {
   /// subsidy report. Partial-index-shaped (the true rows are the small
   /// minority), and `createdAt` second so the month buckets are a range scan.
   @@index([trialSubsidised, createdAt])
+  /// The `/auto-edit` deliveries read is already bounded by `creatorUserId` via
+  /// the existing [creatorUserId, status] index and MAX_CREATOR_REQUEST_ROWS;
+  /// this composite lets the same query also seek by batch membership instead
+  /// of grouping the whole bounded page in application code once that page
+  /// grows large enough for it to matter.
+  @@index([creatorUserId, batchGroupId])
 }
 
 /// ONE INGREDIENT FILE belonging to one EditRequest (spec Q11/Q12: "images,

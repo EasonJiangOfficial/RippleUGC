@@ -78,6 +78,11 @@ export interface CreatorRequestDto {
   addedScheduledPostId: string | null;
   reclaimCount: number;
   createdAt: string;
+  /** The `/auto-edit` deliveries page's batch-folder id, or `null` for a
+   *  request raised one at a time. See `EditRequest.batchGroupId`. */
+  batchGroupId: string | null;
+  /** Who delivered it, once claimed. `null` before a claim. */
+  editor: { id: string; name: string | null } | null;
 }
 
 export interface CampaignDto {

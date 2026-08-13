@@ -425,6 +425,14 @@ export interface CreateEditRequestInput {
    * is refused BEFORE the debit — see step (2c) of `createEditRequest`.
    */
   autoEdit?: boolean | null;
+  /**
+   * The `/auto-edit` deliveries page's batch-folder id. Set ONLY by
+   * `assignBatchEditRequest` when a `POST /api/posts/batch-plan` call sent
+   * MORE THAN ONE video to the editors — see `EditRequest.batchGroupId`'s doc
+   * comment in schema.prisma. `null`/omitted for every other caller, which is
+   * every request raised one at a time.
+   */
+  batchGroupId?: string | null;
 }
 
 export type CreateEditRequestResult =
@@ -666,6 +674,7 @@ export async function createEditRequest(
           status: EDIT_REQUEST_STATUS.AVAILABLE,
           creditsCharged,
           claimDeadlineAt,
+          batchGroupId: input.batchGroupId ?? null,
           ...(input.assets && input.assets.length > 0
             ? { assets: { create: input.assets.map((a) => ({ ...a })) } }
             : {}),

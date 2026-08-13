@@ -1804,6 +1804,25 @@ const SURFACES: Surface[] = [
     path: "/review/harness/admin-editors-approval",
     settleMs: 400,
   },
+
+  // ── `/auto-edit` — the deliveries library (owner: "add a page for auto
+  // editnig ... folders of batches, and you can download the vids or add
+  // them to post planner") ─────────────────────────────────────────────────
+  {
+    // Two real batch folders (3 items, 2 items) + a Singles bucket, including
+    // the deliberate "requested but not yet delivered" state inside a batch.
+    slug: "auto-edit-deliveries",
+    path: "/review/harness/auto-edit?case=deliveries",
+  },
+  {
+    slug: "auto-edit-empty",
+    path: "/review/harness/auto-edit?case=empty",
+  },
+  {
+    // The "Send to editors" tab, single-video form.
+    slug: "auto-edit-upload",
+    path: "/review/harness/auto-edit?case=upload",
+  },
 ];
 
 /**

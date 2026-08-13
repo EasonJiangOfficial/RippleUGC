@@ -180,6 +180,20 @@ export interface ComposerAssetsStepProps {
    * only say no.
    */
   readonly onBuyCredits?: () => void;
+  /**
+   * Override for the `NO_REFERENCE_VIDEO` refusal's detail line.
+   *
+   * The default ("Go back one step and choose a reference video, then come
+   * back here") is written for THIS component's original home, the
+   * composer's multi-step wizard, where that is literally true. It stopped
+   * being true the moment a second caller mounted this step next to its OWN
+   * reference-video field instead of a previous wizard step (the `/auto-edit`
+   * send form) — "go back a step" describes a screen that does not exist
+   * there. `assetsStepRefusal`'s RETURNED reason/title are unchanged (a
+   * second caller, `NewVideoComposer.tsx`, reads them for its own
+   * `canAdvance` check); only this one rendered sentence is overridable.
+   */
+  readonly noReferenceDetail?: string;
 }
 
 /**
@@ -300,6 +314,7 @@ export function ComposerAssetsStep({
   onToggleAutoEdit,
   onNotesChange,
   onBuyCredits,
+  noReferenceDetail,
 }: ComposerAssetsStepProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const refusal = assetsStepRefusal({
@@ -329,7 +344,11 @@ export function ComposerAssetsStep({
       {refusal && (
         <div className="rounded-xl border border-themed bg-black/[0.03] px-4 py-3 dark:bg-white/[0.04]">
           <p className="text-sm font-medium text-themed">{refusal.title}</p>
-          <p className="mt-1 text-xs text-themed-muted">{refusal.detail}</p>
+          <p className="mt-1 text-xs text-themed-muted">
+            {refusal.reason === "NO_REFERENCE_VIDEO" && noReferenceDetail
+              ? noReferenceDetail
+              : refusal.detail}
+          </p>
           {/* ⛳ Q6 — "BLOCK, WITH AN UPSELL TO BUY TOP-UPS", AND THE UPSELL HAS
               TO BE HERE. This panel replaces the whole step: when it renders,
               the toggle and the uploader are gone, so a creator standing at the

@@ -95,6 +95,8 @@ function baseRequest(over: Partial<CreatorRequestDto>): CreatorRequestDto {
     addedScheduledPostId: null,
     reclaimCount: 0,
     createdAt: at(0),
+    batchGroupId: null,
+    editor: null,
     ...over,
   };
 }

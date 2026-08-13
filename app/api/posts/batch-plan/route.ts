@@ -80,6 +80,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import type { Plan } from "@prisma/client";
+import { createId } from "@paralleldrive/cuid2";
 
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
@@ -353,6 +354,15 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // mark twenty rows premium — see the bug docblock on `evaluateBatchPremium`.
     const premiumCount = items.filter((i) => i.premiumRail === true).length;
     const editCount = items.filter((i) => i.autoEdit === true).length;
+
+    // ⛳ THE `/auto-edit` DELIVERIES PAGE'S BATCH-FOLDER ID (EditRequest.
+    // batchGroupId). Minted ONCE for this whole call, and ONLY when it is
+    // sending MORE THAN ONE video to the editors — a batch of exactly one is,
+    // to the creator, indistinguishable from a single send from the composer
+    // or the slideout, and grouping it into its own one-item folder would
+    // clutter the deliveries view with folders that organise nothing. See the
+    // column's doc comment in schema.prisma.
+    const batchGroupId = editCount > 1 ? createId() : null;
 
     // Resolved ONCE for both paid marks. It MUST be the EFFECTIVE plan: a
     // lapsed trial still stores MAX while `effectivePlan` collapses it to FREE.
@@ -814,6 +824,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
               scheduledPostId: row.id,
               caption: item.description || null,
               notes: batchNotes || null,
+              batchGroupId,
             });
           } catch (err) {
             console.error(
