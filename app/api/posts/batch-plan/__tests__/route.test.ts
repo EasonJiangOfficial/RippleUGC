@@ -660,6 +660,26 @@ describe("⛳ an unaffordable batch is refused up front, with nothing created", 
     expect(mockCreateRow).not.toHaveBeenCalled();
   });
 
+  it("⛳ 400s a space-padded NON-url reference link — it must not buy up to 10 charged edits", async () => {
+    // Codex finding: `referenceVideoId.length > 0` treated any non-blank text
+    // as a valid reference, so "   not a link   " passed the gate and the
+    // batch went on to charge MAX_BATCH_EDIT_ITEMS (10) edit requests against
+    // it. Nothing may be created or charged for a reference that is not a
+    // real http(s) URL.
+    const res = await POST(
+      req({
+        referenceVideoId: "   not a real link   ",
+        items: Array.from({ length: 10 }, (_, i) =>
+          item(i + 1, { autoEdit: true }),
+        ),
+      }),
+    );
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe("NO_REFERENCE_VIDEO");
+    expect(mockCreateRow).not.toHaveBeenCalled();
+    expect(mockAssign).not.toHaveBeenCalled();
+  });
+
   it("400s a marked item that carries no video — there is nothing to edit", async () => {
     const res = await POST(
       req({

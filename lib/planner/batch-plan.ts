@@ -594,6 +594,34 @@ export function batchPremiumCostNote(offer: BatchPremiumOffer): string | null {
 export const MAX_BATCH_EDIT_ITEMS = 10;
 
 /**
+ * ⛳ THE ONE SHAPE A "REFERENCE LINK" MUST HAVE (Codex finding).
+ *
+ * `evaluateBatchEditAssign`'s `hasReferenceVideo` used to be
+ * `referenceVideoId.trim().length > 0` at BOTH call sites (the panel's
+ * preview and the route's authority) — any non-blank text, including a
+ * space-padded word, passed it and went on to charge up to
+ * `MAX_BATCH_EDIT_ITEMS` (10) edit requests against a reference an editor
+ * could never open. A scheme allowlist is the floor: this is stored VERBATIM
+ * (`referenceVideoType: null`, see batch-edit-assign.ts) and rendered as a
+ * raw hyperlink on the editor board, never scraped or otherwise proven, so
+ * "parses as an absolute http(s) URL" is the only thing this function can
+ * promise without changing that shape.
+ *
+ * Both callers (`BatchPlanPanel`'s live preview and the route's authority)
+ * run this SAME check — one guard, not a preview rule and a separate charge
+ * rule that can drift apart.
+ */
+export function isValidReferenceUrl(raw: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw.trim());
+  } catch {
+    return false;
+  }
+  return parsed.protocol === "http:" || parsed.protocol === "https:";
+}
+
+/**
  * Everything {@link evaluateBatchEditAssign} needs, and nothing that would drag
  * Prisma into this module.
  *
@@ -775,7 +803,7 @@ export function evaluateBatchEditAssign(
       blocked: {
         reason: "NO_REFERENCE_VIDEO",
         detail:
-          "Paste one reference link for the batch — an editor needs to see the video you want these cut like.",
+          "Paste one real http(s) reference link for the batch — an editor needs to open the video you want these cut like.",
       },
     };
   }

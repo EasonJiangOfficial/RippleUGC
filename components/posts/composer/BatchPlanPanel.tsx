@@ -129,6 +129,7 @@ import {
   batchSummaryLine,
   evaluateBatchEditAssign,
   evaluateBatchPremium,
+  isValidReferenceUrl,
   newBatchRunId,
   spreadSchedule,
   summarizeBatch,
@@ -398,7 +399,7 @@ export function BatchPlanPanel({
    */
   const editCount = autoEdit ? videos.length : 0;
   const editOffer = useMemo(
-    () => evaluateBatchEditAssign(editGate, editCount, referenceUrl.trim().length > 0),
+    () => evaluateBatchEditAssign(editGate, editCount, isValidReferenceUrl(referenceUrl)),
     [editGate, editCount, referenceUrl],
   );
   const editCostNote = batchEditCostNote(editOffer);

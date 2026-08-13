@@ -136,7 +136,19 @@ export function CreatorRemindersDueCard({
         setReminders((cur) =>
           cur
             .map((x) => (x.id === r.id ? { ...x, dueOn: patch.dueOn } : x))
-            .sort((a, b) => a.dueOn.localeCompare(b.dueOn)),
+            // ⛳ CODEX FINDING: must match the server's ORDER BY EXACTLY
+            // (`app/api/org/reminders/due/route.ts`: `[{ dueOn: "asc" },
+            // { createdAt: "asc" }]`). Sorting on `dueOn` alone left ties
+            // resolved by Array.prototype.sort's STABILITY — i.e. by
+            // whatever position the row already happened to hold — so two
+            // rows that land on the same date after a snooze can render in
+            // the opposite order from what the server intends, and the
+            // creator ends up snoozing what LOOKS like the wrong row.
+            .sort(
+              (a, b) =>
+                a.dueOn.localeCompare(b.dueOn) ||
+                a.createdAt.localeCompare(b.createdAt),
+            ),
         );
       }
       try {
