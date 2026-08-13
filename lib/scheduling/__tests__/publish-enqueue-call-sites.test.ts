@@ -302,12 +302,38 @@ describe("the routing decision is resolved ONCE and threaded, not re-read per la
     throw new Error("unbalanced braces while extracting the call's object literal");
   }
 
-  /** Every `<call>(…{…})` literal in a file, comments already stripped. */
+  /**
+   * Every `<call>(…{…})` literal in a file, comments already stripped.
+   *
+   * ⛳ RESOLVES A ONE-HOP BINDING (2026-08-13). `PATCH /api/posts/[id]` now
+   * HOISTS its promotion intent — `const promotionIntent: ScheduleIntent = {…}`
+   * — because the compensating refund has to be posted against the byte-identical
+   * object the charge was posted against, and re-typing it would be the very
+   * "two derivations, one delivery" split this whole describe block exists to
+   * forbid. Without this hop the sweep would grab the NEXT `{` after the call
+   * token (a following block) and assert against the wrong text — which is worse
+   * than a miss: it can pass or fail for reasons unrelated to the intent.
+   *
+   * Deliberately ONE hop and no further. `const x = y` chains are not followed:
+   * a sentinel that resolves arbitrarily far is a sentinel nobody can predict.
+   */
   function callLiterals(relPath: string, call: string): string[] {
     const src = stripComments(fs.readFileSync(path.join(ROOT, relPath), "utf8"));
     const out: string[] = [];
     for (let i = src.indexOf(call); i !== -1; i = src.indexOf(call, i + 1)) {
-      out.push(objectAt(src, i));
+      const argsAt = i + call.length;
+      const ident = /^\s*([A-Za-z_$][\w$]*)\s*,/.exec(src.slice(argsAt, argsAt + 80));
+      if (ident) {
+        const binding = new RegExp(`\\bconst ${ident[1]}\\b[^=]*=\\s*\\{`).exec(src);
+        expect(
+          binding,
+          `${relPath}: '${call}' is handed the identifier '${ident[1]}', but no ` +
+            `'const ${ident[1]} = { … }' literal was found to resolve it`,
+        ).not.toBeNull();
+        out.push(objectAt(src, binding!.index));
+        continue;
+      }
+      out.push(objectAt(src, argsAt));
     }
     return out;
   }

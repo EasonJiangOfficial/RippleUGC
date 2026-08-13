@@ -44,7 +44,11 @@
  */
 import { prisma } from "@/lib/prisma";
 import { isCreditMeteredPlan } from "@/lib/credits/plans";
-import { debitCredits, debitCreditsInTx, type DebitRefusalReason } from "@/lib/credits/debit";
+import {
+  debitCredits,
+  debitCreditsInTx,
+  type DebitRefusalReason,
+} from "@/lib/credits/debit";
 import { refundCredits, refundableCredits } from "@/lib/credits/refund";
 import type { PrismaTx } from "@/lib/credits/tx";
 import { loadEffectivePlan } from "@/lib/credits/effective-plan";
@@ -97,7 +101,10 @@ export const SCHEDULED_POST_BILLABLE_ACTION = "PREMIUM_POST" as const;
  * multiplying by the selected platform count is showing the 1-platform floor,
  * not the total.
  */
-export const PREMIUM_POST_CREDITS = priceCredits(SCHEDULED_POST_BILLABLE_ACTION, 1);
+export const PREMIUM_POST_CREDITS = priceCredits(
+  SCHEDULED_POST_BILLABLE_ACTION,
+  1,
+);
 
 /**
  * ⛳ IS THIS POST ON THE PREMIUM (PARTNER) RAIL — i.e. does it cost credits?
@@ -248,11 +255,12 @@ export function scheduledPostChargeKey(postId: string): string {
  * The `hasVideo` conjunct below is a second, independent guard: even a
  * chargeable origin does not pay for a row with nothing to publish.
  */
-export const CHARGEABLE_SCHEDULE_ORIGINS: ReadonlySet<ScheduleOrigin> = new Set<ScheduleOrigin>([
-  "CREATOR_API",
-  "DRIVE_BATCH_IMPORT",
-  "DRIVE_WATCH_WORKER",
-]);
+export const CHARGEABLE_SCHEDULE_ORIGINS: ReadonlySet<ScheduleOrigin> =
+  new Set<ScheduleOrigin>([
+    "CREATOR_API",
+    "DRIVE_BATCH_IMPORT",
+    "DRIVE_WATCH_WORKER",
+  ]);
 
 /**
  * ⛔ THERE IS NO WAIVER SET ANY MORE, AND THERE MUST NEVER BE ONE AGAIN.
@@ -588,7 +596,9 @@ async function premiumPostUnitCount(
         `delivery it prices`,
     );
   }
-  const count = await intent.tx.postTarget.count({ where: { scheduledPostId: postId } });
+  const count = await intent.tx.postTarget.count({
+    where: { scheduledPostId: postId },
+  });
   return Math.max(1, count);
 }
 
@@ -702,7 +712,9 @@ export async function premiumPostChargeState(
  * there is one, exactly like `premiumPostUnitCount` and the plan fallback above
  * read through `intent.tx ?? prisma`.
  */
-async function resolveCampaignBoosted(intent: ScheduleIntent): Promise<boolean> {
+async function resolveCampaignBoosted(
+  intent: ScheduleIntent,
+): Promise<boolean> {
   // ⛳ FAST PATH — NO READ WHEN THERE IS NOTHING TO GATE. `isPremiumRailIntent`
   // returns false on its own first line for any intent that did not opt in
   // (`resolvePublishRouting`'s `!args.premiumRail` check), so the answer here
@@ -730,7 +742,8 @@ export async function recordScheduledPostsCreated(
   // (2) The EFFECTIVE plan. `intent.tx` is passed when present so the plan is
   // read in the same snapshot as the row being charged for.
   const plan =
-    intent.plan ?? (await loadEffectivePlan(intent.userId, intent.tx ?? undefined));
+    intent.plan ??
+    (await loadEffectivePlan(intent.userId, intent.tx ?? undefined));
   if (plan === null) {
     throw new ScheduleChargeUnroutableError(
       intent.origin,
@@ -750,7 +763,8 @@ export async function recordScheduledPostsCreated(
   // same reason LITE must not: a free post can never be blocked by our own
   // plumbing. Every post that did not opt in takes this branch — and, while no
   // deployment has the handoff Sheet configured, so does every post that DID.
-  if (!isPremiumRailIntent(intent, plan, await resolveCampaignBoosted(intent))) return;
+  if (!isPremiumRailIntent(intent, plan, await resolveCampaignBoosted(intent)))
+    return;
 
   // (4) Fail closed rather than create an uncharged post.
   const tx = intent.tx;
@@ -860,7 +874,8 @@ export async function refundUnplaceableScheduledPost(
     if (destination !== "EXTERNAL_SHEET") return;
     if (!intent.hasVideo) return;
     const plan =
-      intent.plan ?? (await loadEffectivePlan(intent.userId, intent.tx ?? undefined));
+      intent.plan ??
+      (await loadEffectivePlan(intent.userId, intent.tx ?? undefined));
     if (plan === null || !isCreditMeteredPlan(plan)) return;
 
     // ⛳ DID THE POST ACTUALLY REACH THE RAIL? THE ROW ANSWERS — NOT THE ERROR.
@@ -1048,26 +1063,40 @@ export async function refundUnplaceableScheduledPost(
  *    ⚠️ Pass the destination you are ABOUT TO ACT ON, resolved in the same
  *    snapshot (ideally the same transaction) as the write that commits it.
  *    Re-resolving it a second time to feed this argument re-opens the hole.
+ *
+ * 5. ⛳ IT REPORTS WHETHER **THIS CALL** MOVED MONEY (2026-08-13), because the
+ *    caller that has to compensate cannot otherwise tell.
+ *
+ *    Every `return` above the debit is a post that owes nothing here — free by
+ *    rail, free by shape, free by plan, or ALREADY PAID. A caller that fails
+ *    after the fact and wants to hand the credits back must distinguish those
+ *    from a genuine debit, and `refundUnplaceableScheduledPost` cannot: it
+ *    refunds the NET outstanding balance for the reference, so firing it after
+ *    an "already paid" no-op would give back a charge some EARLIER, still-live
+ *    delivery is carrying. `{ charged: false }` is the caller's licence not to.
+ *
+ *    Additive: `void` callers keep compiling and keep ignoring it.
  */
 export async function recordScheduledPostPublishable(
   intent: ScheduleIntent,
   postId: string,
   destination: PublishDestination,
-): Promise<void> {
+): Promise<{ charged: boolean }> {
   // (1) ⛳ THE RAIL, AS DECIDED — never as re-derived. The API rail is free on
   // every plan (owner 2026-08-08), so a post going to the publish queue costs
   // nothing and must not touch the credit tables at all.
-  if (destination !== "EXTERNAL_SHEET") return;
+  if (destination !== "EXTERNAL_SHEET") return { charged: false };
 
   // (2) Nothing to publish → free, and no credit table is touched. Deliberately
   // NOT an origin check — see the docblock. (`resolvePublishDestination` cannot
   // return EXTERNAL_SHEET without `hasVideo` either; this is the independent
   // second line, kept because it is the shape check this seam owns.)
-  if (!intent.hasVideo) return;
+  if (!intent.hasVideo) return { charged: false };
 
   // (3) The EFFECTIVE plan, fail-CLOSED on a missing user.
   const plan =
-    intent.plan ?? (await loadEffectivePlan(intent.userId, intent.tx ?? undefined));
+    intent.plan ??
+    (await loadEffectivePlan(intent.userId, intent.tx ?? undefined));
   if (plan === null) {
     throw new ScheduleChargeUnroutableError(
       intent.origin,
@@ -1077,14 +1106,14 @@ export async function recordScheduledPostPublishable(
   }
 
   // (4) OWNER SPEC Q8 — LITE/FREE/ADMIN/ULTRA are outside the credit system.
-  if (!isCreditMeteredPlan(plan)) return;
+  if (!isCreditMeteredPlan(plan)) return { charged: false };
 
   // (5) ALREADY PAID → nothing to do, and nothing to re-price. See
   // `scheduledPostChargeState` for the policy, its precedent, and why the
   // question is NET rather than "has the key been claimed" — a REFUNDED post
   // has paid nothing, and answering otherwise shipped it premium for free.
   const charge = await scheduledPostChargeState(intent, postId);
-  if (charge.paid) return;
+  if (charge.paid) return { charged: false };
 
   // (6) Charge. Uses the caller's transaction when there is one; otherwise its
   // own. `unitCount` comes from the caller's validated set or from a read
@@ -1120,4 +1149,8 @@ export async function recordScheduledPostPublishable(
       message: debit.message,
     });
   }
+
+  // ⛳ THE DEBIT COMMITTED (or, with a caller `tx`, is committing with it). This
+  // is the ONE return that licenses a compensating refund — see point 5.
+  return { charged: true };
 }
