@@ -9,7 +9,7 @@ import { prisma } from "@/lib/prisma";
 import { assignTagToTarget } from "@/lib/refresh/targets";
 import { assignTagTargetSchema } from "@/lib/refresh/tag-schemas";
 import { resolveTargetIdForPublicCreator } from "@/lib/refresh/tag-queries";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -66,7 +66,7 @@ async function postHandler(req: NextRequest, { params }: Params) {
   return NextResponse.json({ ok: true }, { status: 201 });
 }
 
-export const POST = withJsonErrorBoundary("refresh/tags/[id]/targets POST", postHandler);
+export const POST = routeHandler("refresh/tags/[id]/targets POST", postHandler);
 
 async function deleteHandler(req: NextRequest, { params }: Params) {
   // Admin-only — the user-side tag UI was removed; see tags/route.ts (FIX 5).
@@ -106,4 +106,4 @@ async function deleteHandler(req: NextRequest, { params }: Params) {
   return NextResponse.json({ ok: true });
 }
 
-export const DELETE = withJsonErrorBoundary("refresh/tags/[id]/targets DELETE", deleteHandler);
+export const DELETE = routeHandler("refresh/tags/[id]/targets DELETE", deleteHandler);

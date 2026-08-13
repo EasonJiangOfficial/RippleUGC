@@ -15,7 +15,7 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const TUTORIAL_PREFIX = "[Tutorial] ";
 
@@ -99,4 +99,4 @@ async function postHandler() {
   });
 }
 
-export const POST = withJsonErrorBoundary("tutorial/cleanup POST", postHandler);
+export const POST = routeHandler("tutorial/cleanup POST", postHandler);

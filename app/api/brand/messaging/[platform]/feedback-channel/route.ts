@@ -19,7 +19,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   effectivePlan,
   isProTierPlan,
@@ -176,4 +176,4 @@ async function putHandler(
   });
 }
 
-export const PUT = withJsonErrorBoundary("brand/messaging/[platform]/feedback-channel PUT", putHandler);
+export const PUT = routeHandler("brand/messaging/[platform]/feedback-channel PUT", putHandler);

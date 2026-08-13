@@ -17,7 +17,7 @@ import { describe, it, expect } from "vitest";
 import {
   buildConsistencyResponse,
   type PlatformPostRow,
-} from "@/app/api/dashboard/posting-consistency/route";
+} from "@/lib/dashboard/posting-consistency";
 
 // Window helper — anchors the test "now" so date math is deterministic.
 function makeWindow(now: Date, windowDays: number): {

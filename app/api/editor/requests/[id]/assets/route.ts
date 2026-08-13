@@ -39,7 +39,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getEditRequestAssetBundle } from "@/lib/editor/asset-bundle";
 
@@ -88,7 +88,7 @@ async function getHandler(_req: Request, { params }: Params) {
   });
 }
 
-export const GET = withJsonErrorBoundary(
+export const GET = routeHandler(
   "editor/requests/[id]/assets GET",
   getHandler,
 );

@@ -25,7 +25,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import {
   postManualEscrowAdjustment,
   ManualAdjustmentAmountInvalidError,
@@ -199,4 +199,4 @@ async function postHandler(req: NextRequest, { params }: Params): Promise<NextRe
   }
 }
 
-export const POST = withJsonErrorBoundary("admin/escrow/[brandId]/adjust POST", postHandler);
+export const POST = routeHandler("admin/escrow/[brandId]/adjust POST", postHandler);

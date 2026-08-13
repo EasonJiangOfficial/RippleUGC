@@ -33,7 +33,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { isEditorPayoutEnabled } from "@/lib/editor/payout-flag";
 import { sendEditorPayout, type EditorPayoutRail } from "@/lib/editor/payout";
 import {
@@ -146,5 +146,5 @@ async function postHandler(req: Request) {
   return NextResponse.json(result);
 }
 
-export const GET = withJsonErrorBoundary("admin/editor-earnings GET", getHandler);
-export const POST = withJsonErrorBoundary("admin/editor-earnings POST", postHandler);
+export const GET = routeHandler("admin/editor-earnings GET", getHandler);
+export const POST = routeHandler("admin/editor-earnings POST", postHandler);

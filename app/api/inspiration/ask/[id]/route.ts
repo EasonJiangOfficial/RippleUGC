@@ -28,7 +28,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireProUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { sanitizeAskCitations } from "@/lib/inspiration/ask-citations";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -89,4 +89,4 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   return NextResponse.json({ ok: true });
 }
 
-export const DELETE = withJsonErrorBoundary("inspiration/ask/[id] DELETE", deleteHandler);
+export const DELETE = routeHandler("inspiration/ask/[id] DELETE", deleteHandler);

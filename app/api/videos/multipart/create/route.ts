@@ -46,7 +46,7 @@ import {
 import { prisma } from "@/lib/prisma";
 import { canUploadVideo, incrementUploadCount } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import {
   isAllowedVideoMime,
   MAX_VIDEO_SIZE_BYTES,
@@ -151,4 +151,4 @@ async function postHandler(req: NextRequest) {
   return NextResponse.json({ videoId, uploadId, partSize, parts });
 }
 
-export const POST = withJsonErrorBoundary("videos/multipart/create POST", postHandler);
+export const POST = routeHandler("videos/multipart/create POST", postHandler);

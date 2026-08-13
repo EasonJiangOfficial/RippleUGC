@@ -28,7 +28,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 import {
   getEditRequestForScheduledPost,
@@ -60,7 +60,7 @@ async function getHandler(
   return NextResponse.json({ gate, request });
 }
 
-export const GET = withJsonErrorBoundary(
+export const GET = routeHandler(
   "posts/[id]/edit-request GET",
   getHandler,
 );

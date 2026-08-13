@@ -8,7 +8,7 @@ import {
   deleteAssignedWeeklyGoal,
 } from "@/lib/community/weekly-goals";
 import { requireBrandSession } from "@/lib/brand-auth";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { requireTodosAndWeeklyGoalsEnabled } from "@/lib/org/todos-weekly-goals-guard";
 
 const patchSchema = z.object({
@@ -57,5 +57,5 @@ async function deleteHandler(
   return NextResponse.json({ ok: true });
 }
 
-export const PATCH = withJsonErrorBoundary("brand/creators/[id]/weekly-goals/[goalId] PATCH", patchHandler);
-export const DELETE = withJsonErrorBoundary("brand/creators/[id]/weekly-goals/[goalId] DELETE", deleteHandler);
+export const PATCH = routeHandler("brand/creators/[id]/weekly-goals/[goalId] PATCH", patchHandler);
+export const DELETE = routeHandler("brand/creators/[id]/weekly-goals/[goalId] DELETE", deleteHandler);

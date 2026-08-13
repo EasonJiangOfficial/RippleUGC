@@ -41,7 +41,7 @@ import {
   lessonHasContent,
 } from "@/lib/community/courses";
 import { recomputeLessonStepsForMember } from "@/lib/community/roadmap";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler(
   _req: NextRequest,
@@ -112,7 +112,7 @@ async function postHandler(
   return NextResponse.json({ finished: true, alreadyFinished: false, completedSteps });
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "community/courses/lessons/[id]/finish POST",
   postHandler,
 );

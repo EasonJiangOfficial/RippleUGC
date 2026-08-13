@@ -11,7 +11,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireOrgLeader } from "@/lib/community/auth";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   deleteFolder,
   renameFolder,
@@ -69,5 +69,5 @@ async function deleteHandler(req: NextRequest, { params }: Params) {
   });
 }
 
-export const PATCH = withJsonErrorBoundary("org/resources/folders/[id] PATCH", patchHandler);
-export const DELETE = withJsonErrorBoundary("org/resources/folders/[id] DELETE", deleteHandler);
+export const PATCH = routeHandler("org/resources/folders/[id] PATCH", patchHandler);
+export const DELETE = routeHandler("org/resources/folders/[id] DELETE", deleteHandler);

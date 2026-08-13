@@ -32,7 +32,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createId } from "@paralleldrive/cuid2";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { prisma } from "@/lib/prisma";
 import { createSignedUploadUrl } from "@/lib/storage";
@@ -156,7 +156,7 @@ async function postHandler(req: NextRequest, { params }: Params) {
   });
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "editor/requests/[id]/upload-url POST",
   postHandler,
 );

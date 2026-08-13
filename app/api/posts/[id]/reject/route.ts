@@ -15,7 +15,7 @@ import { requireBrandSession } from "@/lib/brand-auth";
 import { handleApprovalDecision } from "@/lib/messaging";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { createNotification } from "@/lib/notification-service";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler(
   req: NextRequest,
@@ -110,4 +110,4 @@ async function postHandler(
   return NextResponse.json({ ok: true });
 }
 
-export const POST = withJsonErrorBoundary("posts/[id]/reject POST", postHandler);
+export const POST = routeHandler("posts/[id]/reject POST", postHandler);

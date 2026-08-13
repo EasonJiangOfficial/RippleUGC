@@ -10,7 +10,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityMemberForOpportunities } from "@/lib/community/opportunities/guard";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   MINE_APPLICATION_SELECT,
   mapMineApplication,
@@ -69,7 +69,7 @@ async function handleGet(req: Request, ctx: Ctx): Promise<NextResponse> {
   });
 }
 
-export const GET = withJsonErrorBoundary(
+export const GET = routeHandler(
   "community/[communityId]/opportunities/applications/mine GET",
   handleGet,
 );

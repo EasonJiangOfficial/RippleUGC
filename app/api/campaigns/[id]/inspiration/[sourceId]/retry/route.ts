@@ -25,7 +25,7 @@ import { requireProUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getCampaignInspirationSourceByLinkId } from "@/lib/refresh/inspiration-read";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string; sourceId: string }> };
 
@@ -110,7 +110,7 @@ async function postHandler(_req: NextRequest, { params }: Params) {
   return NextResponse.json({ source: mapped });
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "campaigns/[id]/inspiration/[sourceId]/retry POST",
   postHandler,
 );

@@ -12,7 +12,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireOrgLeader } from "@/lib/community/auth";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   confirmUploadSchema,
   createFileResourceFromUpload,
@@ -105,4 +105,4 @@ async function postHandler(req: NextRequest) {
   return NextResponse.json({ resource: result.resource }, { status: 201 });
 }
 
-export const POST = withJsonErrorBoundary("org/resources POST", postHandler);
+export const POST = routeHandler("org/resources POST", postHandler);

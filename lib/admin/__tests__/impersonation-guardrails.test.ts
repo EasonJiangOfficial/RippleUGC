@@ -183,7 +183,7 @@ describe("guardrails · blocked while impersonating (guard → 403)", () => {
   });
 
   it("POST /api/pricing/decision/free → 403 (cancels a subscription)", async () => {
-    const res = await pricingFree();
+    const res = await pricingFree(jsonReq("/api/pricing/decision/free", "POST"));
     await expectGuard403(res);
     expect(mocks.cancelStripeSubscription).not.toHaveBeenCalled();
   });
@@ -273,7 +273,7 @@ describe("guardrails · normal users proceed (guard → null)", () => {
 
   it("pricing free-decision proceeds to the user lookup", async () => {
     mocks.prisma.user.findUnique.mockResolvedValue(null);
-    const res = await pricingFree();
+    const res = await pricingFree(jsonReq("/api/pricing/decision/free", "POST"));
     expect(res.status).toBe(404); // "User not found"
   });
 

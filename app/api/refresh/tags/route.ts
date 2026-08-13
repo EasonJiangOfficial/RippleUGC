@@ -17,7 +17,7 @@ import {
 import { prisma } from "@/lib/prisma";
 import { createTagSchema } from "@/lib/refresh/tag-schemas";
 import { listUserRefreshTags } from "@/lib/refresh/tag-queries";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 
 export async function GET() {
   const { error: adminError } = await requireAdmin();
@@ -91,4 +91,4 @@ async function postHandler(req: NextRequest) {
   return NextResponse.json({ tag }, { status: 201 });
 }
 
-export const POST = withJsonErrorBoundary("refresh/tags POST", postHandler);
+export const POST = routeHandler("refresh/tags POST", postHandler);

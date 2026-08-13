@@ -23,7 +23,7 @@ import {
   RoadmapFieldValidationError,
 } from "@/lib/community/roadmap-completion";
 import { fieldResponsesArraySchema } from "@/lib/community/roadmap-step-fields";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const schema = z.object({
   completed: z.boolean(),
@@ -156,4 +156,4 @@ async function postHandler(
   return NextResponse.json({ completed: parsed.data.completed });
 }
 
-export const POST = withJsonErrorBoundary("community/roadmap/steps/[id]/check POST", postHandler);
+export const POST = routeHandler("community/roadmap/steps/[id]/check POST", postHandler);

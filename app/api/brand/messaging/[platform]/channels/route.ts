@@ -26,7 +26,7 @@ import {
   removeCreatorChannel,
   listCreatorChannels,
 } from "@/lib/approval/channels";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 type Platform = "DISCORD" | "SLACK";
 
@@ -135,7 +135,7 @@ async function putHandler(
   return NextResponse.json({ ok: true });
 }
 
-export const PUT = withJsonErrorBoundary("brand/messaging/[platform]/channels PUT", putHandler);
+export const PUT = routeHandler("brand/messaging/[platform]/channels PUT", putHandler);
 
 async function deleteHandler(
   req: NextRequest,
@@ -193,7 +193,7 @@ async function deleteHandler(
   return NextResponse.json({ ok: true });
 }
 
-export const DELETE = withJsonErrorBoundary(
+export const DELETE = routeHandler(
   "brand/messaging/[platform]/channels DELETE",
   deleteHandler,
 );

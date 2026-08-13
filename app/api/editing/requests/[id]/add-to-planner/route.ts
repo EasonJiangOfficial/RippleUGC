@@ -29,7 +29,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 import { addDeliveredEditToPlanner } from "@/lib/editor/creator-requests";
@@ -90,7 +90,7 @@ async function postHandler(
   });
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "editing/requests/[id]/add-to-planner POST",
   postHandler,
 );

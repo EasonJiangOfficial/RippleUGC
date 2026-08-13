@@ -69,7 +69,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 import { createEditRequest } from "@/lib/editor/requests";
@@ -358,5 +358,5 @@ function blockerMessage(blocker: string): string {
   }
 }
 
-export const GET = withJsonErrorBoundary("editing/requests GET", getHandler);
-export const POST = withJsonErrorBoundary("editing/requests POST", postHandler);
+export const GET = routeHandler("editing/requests GET", getHandler);
+export const POST = routeHandler("editing/requests POST", postHandler);

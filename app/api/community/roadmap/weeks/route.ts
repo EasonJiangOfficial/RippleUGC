@@ -9,7 +9,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { setRoadmapWeekTitle } from "@/lib/community/roadmap";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const schema = z.object({
   weekNumber: z.number().int().min(1).max(1040),
@@ -35,4 +35,4 @@ async function putHandler(req: NextRequest) {
   return NextResponse.json({ ok: true });
 }
 
-export const PUT = withJsonErrorBoundary("community/roadmap/weeks PUT", putHandler);
+export const PUT = routeHandler("community/roadmap/weeks PUT", putHandler);

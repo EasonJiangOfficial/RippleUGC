@@ -33,7 +33,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { requireAdmin } from "@/lib/admin-auth";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import {
   CAMPAIGN_CONNECT_MODE,
   NOT_ADMIN_CONTROLLED_MESSAGE,
@@ -142,11 +142,11 @@ async function postHandler(req: Request, { params }: Params) {
   return NextResponse.json(result);
 }
 
-export const GET = withJsonErrorBoundary(
+export const GET = routeHandler(
   "admin/campaigns/[id]/connected-accounts GET",
   getHandler,
 );
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "admin/campaigns/[id]/connected-accounts POST",
   postHandler,
 );

@@ -34,7 +34,7 @@
  */
 import { NextResponse } from "next/server";
 import { requireEditor } from "@/lib/editor/auth";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { headObject } from "@/lib/storage";
 import { prisma } from "@/lib/prisma";
 import { setEditorTaxResidency } from "@/lib/editor/payout-account";
@@ -198,6 +198,6 @@ async function postHandler(req: Request) {
   );
 }
 
-export const GET = withJsonErrorBoundary("editor/tax-form GET", getHandler);
-export const PUT = withJsonErrorBoundary("editor/tax-form PUT", putHandler);
-export const POST = withJsonErrorBoundary("editor/tax-form POST", postHandler);
+export const GET = routeHandler("editor/tax-form GET", getHandler);
+export const PUT = routeHandler("editor/tax-form PUT", putHandler);
+export const POST = routeHandler("editor/tax-form POST", postHandler);

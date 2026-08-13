@@ -43,7 +43,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   mintReviewLink,
   revokeReviewLink,
@@ -148,11 +148,11 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   return NextResponse.json({ success: true, revoked: result.revoked });
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "brand/posts/[id]/review-link POST",
   postHandler,
 );
-export const DELETE = withJsonErrorBoundary(
+export const DELETE = routeHandler(
   "brand/posts/[id]/review-link DELETE",
   deleteHandler,
 );

@@ -7,7 +7,7 @@ import { requireSession } from "@/lib/session";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { stripe } from "@/lib/stripe";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler(_req: NextRequest) {
   const { userId, error } = await requireSession();
@@ -31,4 +31,4 @@ async function postHandler(_req: NextRequest) {
   return NextResponse.json({ url: session.url });
 }
 
-export const POST = withJsonErrorBoundary("stripe/portal POST", postHandler);
+export const POST = routeHandler("stripe/portal POST", postHandler);

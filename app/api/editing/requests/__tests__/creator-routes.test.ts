@@ -565,7 +565,7 @@ describe("POST /api/editing/requests — the material/editor pairing", () => {
 describe("GET /api/editing/requests — the gate arrives with the FIRST fetch", () => {
   it("returns the balance and price for a metered creator", async () => {
     await seedCreator("MAX", 7);
-    const res = await BOARD_GET();
+    const res = await BOARD_GET(new NextRequest("http://localhost/api/editing/requests"));
     const body = await res.json();
     expect(body.gate).toMatchObject({
       planEligible: true,
@@ -578,7 +578,7 @@ describe("GET /api/editing/requests — the gate arrives with the FIRST fetch", 
   it("a LITE creator gets creditMetered:false and NO balance read", async () => {
     asCreator("LITE");
     fake.seedUser({ id: CREATOR, plan: "LITE" });
-    const res = await BOARD_GET();
+    const res = await BOARD_GET(new NextRequest("http://localhost/api/editing/requests"));
     const body = await res.json();
     expect(body.gate.creditMetered).toBe(false);
     expect(body.gate.planEligible).toBe(false);

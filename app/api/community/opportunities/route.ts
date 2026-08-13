@@ -16,7 +16,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityLeader } from "@/lib/community/auth";
 import {
-  withJsonErrorBoundary,
+  routeHandler,
   parseJsonBody,
 } from "@/lib/api/json-boundary";
 import {
@@ -182,5 +182,5 @@ async function handlePost(req: Request): Promise<NextResponse> {
   }
 }
 
-export const GET = withJsonErrorBoundary("community/opportunities GET", handleGet);
-export const POST = withJsonErrorBoundary("community/opportunities POST", handlePost);
+export const GET = routeHandler("community/opportunities GET", handleGet);
+export const POST = routeHandler("community/opportunities POST", handlePost);

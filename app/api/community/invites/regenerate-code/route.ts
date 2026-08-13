@@ -14,7 +14,7 @@ import { createId } from "@paralleldrive/cuid2";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityLeader } from "@/lib/community/auth";
 import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler(_req: NextRequest) {
   const { communityId, error } = await requireCommunityLeader();
@@ -32,4 +32,4 @@ async function postHandler(_req: NextRequest) {
   return NextResponse.json(updated);
 }
 
-export const POST = withJsonErrorBoundary("community/invites/regenerate-code POST", postHandler);
+export const POST = routeHandler("community/invites/regenerate-code POST", postHandler);

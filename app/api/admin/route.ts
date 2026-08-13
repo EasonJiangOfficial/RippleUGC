@@ -12,12 +12,9 @@ import { startOfDay, subDays } from "date-fns";
 import { requireAdmin } from "@/lib/admin-auth";
 import { ADMIN_OVERRIDE_SUBSCRIPTION_ID, cancelStripeSubscription } from "@/lib/plan";
 import { z } from "zod";
-import {
-  monthlyRevenueDetail,
-  monthlyRevenueForSubscription,
-} from "@/lib/pricing-revenue";
+import { monthlyRevenueDetail } from "@/lib/pricing-revenue";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 
 // ─── User row → response shape ─────────────────────────────────────────────
 // Shared by the Stats-tab leaderboard (topUsers) and the Manage-tab full
@@ -80,12 +77,6 @@ function mapUserRow(
     staff: aff?.staff ?? [],
   };
 }
-
-// monthlyRevenueForSubscription now lives in lib/pricing-revenue.ts (PR #898 N6
-// moved it out of lib/pricing-display.ts so the Stripe SDK stays out of client
-// bundles) — re-exported here for backward compatibility with any existing
-// import of this name from this file (e.g. app/api/admin/__tests__/revenue.test.ts).
-export { monthlyRevenueForSubscription };
 
 // ─── GET — return stats ──────────────────────────────────────────────────────
 
@@ -647,4 +638,4 @@ async function patchHandler(req: NextRequest) {
   return NextResponse.json({ success: true, plan, adminRole, emailOnOpsAlerts, onboardingCompleted });
 }
 
-export const PATCH = withJsonErrorBoundary("admin PATCH", patchHandler);
+export const PATCH = routeHandler("admin PATCH", patchHandler);

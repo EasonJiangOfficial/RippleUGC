@@ -31,7 +31,7 @@ import { createSignedUploadUrl } from "@/lib/storage";
 import { prisma } from "@/lib/prisma";
 import { canUploadVideo, incrementUploadCount } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 // Shared with app/api/videos/multipart/create — the two upload routes MUST
 // enforce the same caps, so neither owns them privately any more.
 import {
@@ -112,4 +112,4 @@ async function postHandler(req: NextRequest) {
   return NextResponse.json({ videoId, uploadUrl });
 }
 
-export const POST = withJsonErrorBoundary("videos/presign POST", postHandler);
+export const POST = routeHandler("videos/presign POST", postHandler);

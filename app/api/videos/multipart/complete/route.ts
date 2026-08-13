@@ -31,7 +31,7 @@ import {
   type CompletedPart,
 } from "@/lib/storage";
 import { prisma } from "@/lib/prisma";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 
 const schema = z.object({
   videoId: z.string().min(1),
@@ -102,4 +102,4 @@ async function postHandler(req: NextRequest) {
   return NextResponse.json({ videoId: video.id });
 }
 
-export const POST = withJsonErrorBoundary("videos/multipart/complete POST", postHandler);
+export const POST = routeHandler("videos/multipart/complete POST", postHandler);

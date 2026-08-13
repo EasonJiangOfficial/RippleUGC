@@ -15,7 +15,7 @@
  * with an editor-compensation question attached, not a widened `where`.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 import { cancelEditRequestByCreator } from "@/lib/editor/requests";
@@ -54,7 +54,7 @@ async function deleteHandler(
   });
 }
 
-export const DELETE = withJsonErrorBoundary(
+export const DELETE = routeHandler(
   "editing/requests/[id] DELETE",
   deleteHandler,
 );

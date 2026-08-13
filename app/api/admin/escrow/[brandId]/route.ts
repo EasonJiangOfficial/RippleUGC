@@ -15,7 +15,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import { serializeEscrowAccountForJsonOrNull } from "@/lib/escrow/serialize";
 import { isProposalExpired } from "@/lib/escrow/proposal";
 
@@ -114,7 +114,7 @@ async function getHandler(req: NextRequest, { params }: Params): Promise<NextRes
   });
 }
 
-export const GET = withJsonErrorBoundary("admin/escrow/[brandId] GET", getHandler);
+export const GET = routeHandler("admin/escrow/[brandId] GET", getHandler);
 
 const patchSchema = z.object({
   escrowEnabled: z.boolean(),
@@ -152,4 +152,4 @@ async function patchHandler(req: NextRequest, { params }: Params): Promise<NextR
   return NextResponse.json(updated);
 }
 
-export const PATCH = withJsonErrorBoundary("admin/escrow/[brandId] PATCH", patchHandler);
+export const PATCH = routeHandler("admin/escrow/[brandId] PATCH", patchHandler);

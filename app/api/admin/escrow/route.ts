@@ -34,7 +34,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { serializeEscrowAccountForJsonOrNull } from "@/lib/escrow/serialize";
 import { isProposalExpired } from "@/lib/escrow/proposal";
@@ -136,4 +136,4 @@ async function getHandler(_req: NextRequest): Promise<NextResponse> {
   });
 }
 
-export const GET = withJsonErrorBoundary("admin/escrow GET", getHandler);
+export const GET = routeHandler("admin/escrow GET", getHandler);

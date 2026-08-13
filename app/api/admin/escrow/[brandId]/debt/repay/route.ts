@@ -22,7 +22,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import { repayBrandDebt } from "@/lib/escrow/debt";
 import { InvalidLedgerEntryError, StaleEscrowVersionError } from "@/lib/escrow/errors";
 import { serializeEscrowAccountForJson } from "@/lib/escrow/serialize";
@@ -113,4 +113,4 @@ async function postHandler(req: NextRequest, { params }: Params): Promise<NextRe
   }
 }
 
-export const POST = withJsonErrorBoundary("admin/escrow/[brandId]/debt/repay POST", postHandler);
+export const POST = routeHandler("admin/escrow/[brandId]/debt/repay POST", postHandler);

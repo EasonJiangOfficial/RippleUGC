@@ -34,7 +34,7 @@ import {
   getDigestCounts,
   setDigestForAllCreators,
 } from "@/lib/alerts/digest-admin";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 export async function GET() {
   const { brandId, error } = await requireBrandSession();
@@ -62,4 +62,4 @@ async function patchHandler(req: NextRequest) {
   return NextResponse.json({ ok: true, updatedCount });
 }
 
-export const PATCH = withJsonErrorBoundary("brand/alerts/digest PATCH", patchHandler);
+export const PATCH = routeHandler("brand/alerts/digest PATCH", patchHandler);

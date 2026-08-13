@@ -39,7 +39,7 @@ import {
   getLessonForPlayback,
   getLessonProgressState,
 } from "@/lib/community/courses";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const schema = z.object({
   positionSec: z.number().int().min(0).max(86400),
@@ -132,4 +132,4 @@ async function postHandler(
   });
 }
 
-export const POST = withJsonErrorBoundary("community/courses/lessons/[id]/progress POST", postHandler);
+export const POST = routeHandler("community/courses/lessons/[id]/progress POST", postHandler);
