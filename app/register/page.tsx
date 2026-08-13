@@ -49,6 +49,22 @@ export default function RegisterPage() {
   // Public sign-up is creator-only — brand & community accounts are provisioned
   // by the team (admin panel), never self-created.
   const [role] = useState<"CREATOR" | "BRAND">("CREATOR");
+
+  // EDITOR ARRIVAL (via /editors → /become-editor → here): the account being
+  // created is identical (the editor seat is minted at manual approval, not at
+  // signup), but the FRAMING must not talk to an editor as if they were a
+  // creator. Detected from the callbackUrl /become-editor itself sets; set in
+  // an effect (not a lazy initializer) so SSR markup and hydration agree.
+  const [isEditorArrival, setIsEditorArrival] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const cb = new URLSearchParams(window.location.search).get("callbackUrl");
+      setIsEditorArrival(cb === "/become-editor");
+    } catch {
+      // noop
+    }
+  }, []);
   const [error, setError] = useState("");
   const [emailTaken, setEmailTaken] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -200,9 +216,13 @@ export default function RegisterPage() {
             transition={{ duration: 0.2 }}
           >
             <AuthHeading
-              eyebrow="Creator sign-up"
+              eyebrow={isEditorArrival ? "Editor sign-up" : "Creator sign-up"}
               title="Create your account"
-              description="Start automating your social drops today"
+              description={
+                isEditorArrival
+                  ? "One account, then apply for editor access on the next step"
+                  : "Start automating your social drops today"
+              }
             />
 
             <AuthCard
@@ -219,7 +239,12 @@ export default function RegisterPage() {
                 onClick={async () => {
                   setIsGoogleLoading(true);
                   try {
-                    await signIn("google", { callbackUrl: "/dashboard" });
+                    // Editor arrivals must land back on the application step —
+                    // the fixed /dashboard target would strand them on the
+                    // creator surface with their application never made.
+                    await signIn("google", {
+                      callbackUrl: isEditorArrival ? "/become-editor" : "/dashboard",
+                    });
                   } catch {
                     setError("Failed to start Google sign-up");
                     setIsGoogleLoading(false);

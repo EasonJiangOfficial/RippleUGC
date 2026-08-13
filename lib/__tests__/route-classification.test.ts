@@ -48,6 +48,7 @@ describe("classifyRoute — public + shell-less rules", () => {
       ["/fable", "Fable design showcase landing"],
       ["/fable/guide", "Fable showcase making-of page"],
       ["/enable-creator", "dual-account signup bridge enable step (#60)"],
+      ["/editors", "public editor pitch page (recruiting front door)"],
     ];
     for (const [pathname, label] of cases) {
       it(`treats ${label} (${pathname}) as public`, () => {
@@ -94,6 +95,26 @@ describe("classifyRoute — public + shell-less rules", () => {
 
     it("does not mark /community-viewer (mere prefix collision) as member-view", () => {
       expect(classifyRoute("/community-viewer").isCommunityMemberView).toBe(false);
+    });
+  });
+
+  describe("/editors (public pitch) vs /editor (confined workspace)", () => {
+    it("/editors is public and NOT the editor workspace", () => {
+      const r = classifyRoute("/editors");
+      expect(r.isPublicPage).toBe(true);
+      expect(r.isEditor).toBe(false);
+    });
+
+    it("/editors is shell-less for every auth status", () => {
+      for (const status of ["unauthenticated", "authenticated", "loading"] as AuthStatus[]) {
+        expect(isShellLessRoute(classifyRoute("/editors"), status)).toBe(true);
+      }
+    });
+
+    it("/editor stays a NON-public workspace (the pitch page changed nothing)", () => {
+      const r = classifyRoute("/editor");
+      expect(r.isPublicPage).toBe(false);
+      expect(r.isEditor).toBe(true);
     });
   });
 

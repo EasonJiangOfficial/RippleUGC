@@ -1415,6 +1415,9 @@ export default function LandingPage() {
             Marketplace
           </Link>
           */}
+          <Link href="/editors" className="hover:text-themed transition-colors">
+            For Editors
+          </Link>
         </div>
 
         <div className="flex items-center gap-3">
@@ -1460,6 +1463,7 @@ export default function LandingPage() {
               {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore when re-enabled.
               <Link href="/marketplace" onClick={() => setMobileNavOpen(false)} className="text-sm text-themed-muted hover:text-themed py-2 transition-colors">Marketplace</Link>
               */}
+              <Link href="/editors" onClick={() => setMobileNavOpen(false)} className="text-sm text-themed-muted hover:text-themed py-2 transition-colors">For Editors</Link>
               <div className="border-t border-[var(--hairline)] my-2" />
               <Link href="/login" onClick={() => setMobileNavOpen(false)} className="text-sm text-themed-muted hover:text-themed py-2 transition-colors">Sign In</Link>
               <Link href="/register" onClick={() => setMobileNavOpen(false)} className="block text-sm font-semibold text-white bg-[var(--accent-fill)] py-2.5 text-center hover:bg-[var(--color-primary-hover)] transition-colors">Get Started</Link>
@@ -2789,6 +2793,7 @@ export default function LandingPage() {
                 {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore when re-enabled.
                 <li><Link href="/marketplace" className="hover:text-themed transition-colors">Marketplace</Link></li>
                 */}
+                <li><Link href="/editors" className="hover:text-themed transition-colors">For Editors</Link></li>
               </ul>
             </div>
             <div>
