@@ -30,7 +30,14 @@ vi.mock("next-auth/react", () => ({
 }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mockPush }),
+  // Served from window.location so the existing `history.replaceState` setup
+  // keeps working, and so a test cannot pass against a query the page would
+  // never actually see.
+  useSearchParams: () => new URLSearchParams(window.location.search),
 }));
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import RegisterPage from "@/app/register/page";
 
@@ -207,5 +214,22 @@ describe("RegisterPage — existing-email bridge (feature #60)", () => {
 
     const signIn = await screen.findByRole("link", { name: /Sign in/i });
     expect(signIn).toHaveAttribute("href", "/login");
+  });
+
+  it("⛳ derives the editor arrival DURING RENDER, never from an effect", () => {
+    // A source guard, deliberately, because jsdom cannot prove this one: RTL's
+    // `render()` wraps in `act()`, which flushes effects, so an effect-derived
+    // value looks identical to a render-derived one in a test. The real defect
+    // lived in the gap BEFORE hydration — first paint showed "Creator sign-up"
+    // and a bare `/login`, and an editor who clicked it in that window lost the
+    // destination. So assert the mechanism instead of the symptom.
+    const src = readFileSync(
+      join(process.cwd(), "app/register/page.tsx"),
+      "utf8",
+    ).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+
+    expect(src).toMatch(/useSearchParams\(\)/);
+    // No effect may own this value again.
+    expect(src).not.toMatch(/setIsEditorArrival/);
   });
 });

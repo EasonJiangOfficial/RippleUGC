@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { signIn } from "next-auth/react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   AuthShell,
@@ -53,18 +53,23 @@ export default function RegisterPage() {
   // EDITOR ARRIVAL (via /editors → /become-editor → here): the account being
   // created is identical (the editor seat is minted at manual approval, not at
   // signup), but the FRAMING must not talk to an editor as if they were a
-  // creator. Detected from the callbackUrl /become-editor itself sets; set in
-  // an effect (not a lazy initializer) so SSR markup and hydration agree.
-  const [isEditorArrival, setIsEditorArrival] = useState(false);
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      const cb = new URLSearchParams(window.location.search).get("callbackUrl");
-      setIsEditorArrival(cb === "/become-editor");
-    } catch {
-      // noop
-    }
-  }, []);
+  // creator.
+  //
+  // ⚠️ READ DURING RENDER, NOT IN AN EFFECT. This was `useState(false)` + a
+  // `useEffect` that read `window.location.search`, with a comment claiming the
+  // effect was needed "so SSR markup and hydration agree". The cost of that was
+  // a FIRST RENDER where `isEditorArrival` is false: the eyebrow said "Creator
+  // sign-up" and — the part that actually hurt — the "Already have an account?"
+  // link pointed at a bare `/login`. An editor who clicked it in that window
+  // authenticated and landed on their default home with nothing pointing back
+  // at applying. Codex caught this after two earlier passes had each closed a
+  // different door on the same bug.
+  // `useSearchParams()` is available during render and is what the rest of the
+  // app already uses for exactly this (app/community/login/page.tsx), so there
+  // is no hydration gap to paper over.
+  const searchParams = useSearchParams();
+  const isEditorArrival =
+    searchParams?.get("callbackUrl") === "/become-editor";
   const [error, setError] = useState("");
   const [emailTaken, setEmailTaken] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
