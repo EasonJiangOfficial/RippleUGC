@@ -8,7 +8,7 @@ import { refreshPublicCreator } from "@/lib/scrape/refresh-public-creator";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { isSameUtcDay } from "@/lib/date-utc";
 import { listCampaignInspirationSources } from "@/lib/refresh/inspiration-read";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -86,4 +86,4 @@ async function postHandler(_req: NextRequest, { params }: Params) {
   return NextResponse.json({ sources: mapped, results });
 }
 
-export const POST = withJsonErrorBoundary("campaigns/[id]/inspiration/scrape-all POST", postHandler);
+export const POST = routeHandler("campaigns/[id]/inspiration/scrape-all POST", postHandler);

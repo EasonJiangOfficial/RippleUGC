@@ -26,7 +26,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { registerSelfServeEditor } from "@/lib/editor/provisioning";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 /** What the page renders. `none` = has not applied. */
 export type EditorApplicationState = "none" | "pending" | "approved" | "revoked";
@@ -70,5 +70,5 @@ async function postHandler() {
   });
 }
 
-export const GET = withJsonErrorBoundary("become-editor GET", getHandler);
-export const POST = withJsonErrorBoundary("become-editor POST", postHandler);
+export const GET = routeHandler("become-editor GET", getHandler);
+export const POST = routeHandler("become-editor POST", postHandler);

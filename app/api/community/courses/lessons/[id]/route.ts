@@ -31,7 +31,7 @@ import {
   orgResourceLinksInclude,
 } from "@/lib/org/resources";
 import { deleteStorageObject } from "@/lib/storage";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   lessonRenditionPath,
   shouldEnqueueLessonTranscode,
@@ -332,7 +332,7 @@ async function patchHandler(
   });
 }
 
-export const PATCH = withJsonErrorBoundary("community/courses/lessons/[id] PATCH", patchHandler);
+export const PATCH = routeHandler("community/courses/lessons/[id] PATCH", patchHandler);
 
 async function deleteHandler(
   _req: NextRequest,
@@ -394,4 +394,4 @@ async function deleteHandler(
   return NextResponse.json({ ok: true });
 }
 
-export const DELETE = withJsonErrorBoundary("community/courses/lessons/[id] DELETE", deleteHandler);
+export const DELETE = routeHandler("community/courses/lessons/[id] DELETE", deleteHandler);

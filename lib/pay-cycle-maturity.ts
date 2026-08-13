@@ -73,3 +73,25 @@ export function resolveMaturityWindowDays(
   }
   return DEFAULT_MATURITY_WINDOW_DAYS;
 }
+
+/**
+ * Bounded concurrency for GET /api/brand/pay-cycles's maturity-accrual
+ * fan-out. Each unit runs a full `computeMaturitySettlementDelta` (itself a
+ * `computePayCycleEntryValues` — several DB round trips, including a
+ * join-heavy `scheduledPost.findMany`). Under rolling settlement (#1031) a
+ * settlement stays PENDING/PARTIAL for the WHOLE maturity window instead of
+ * terminalizing on the first wave, so this set grows with cycles-per-window
+ * rather than staying near-empty — an unbounded `Promise.all` here turns into
+ * unbounded DB fan-out on a user-facing GET. Exported only so tests can
+ * assert against the real cap instead of a duplicated literal. Lives here
+ * (not the route) because a route module may export only its verb handlers +
+ * segment config — see app/__tests__/page-module-export-surface.test.ts.
+ *
+ * Sized like the bounded-worker pattern already used elsewhere in the repo
+ * (`lib/inspiration/ask-links.ts`'s `LINK_RESOLVE_CONCURRENCY`,
+ * `lib/inspiration/thumbnail-mirror.ts`'s `mirrorThumbnails` default) rather
+ * than a new dependency: small enough to bound worst-case load, large enough
+ * that the common (near-empty, today: zero in production) case stays fully
+ * parallel and no slower than before.
+ */
+export const MATURITY_ACCRUAL_FANOUT_CONCURRENCY = 4;

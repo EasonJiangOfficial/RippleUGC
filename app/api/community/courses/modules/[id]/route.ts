@@ -10,7 +10,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { findOwnedModule } from "@/lib/community/courses";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const patchSchema = z
   .object({
@@ -44,7 +44,7 @@ async function patchHandler(
   return NextResponse.json({ module: courseModule });
 }
 
-export const PATCH = withJsonErrorBoundary("community/courses/modules/[id] PATCH", patchHandler);
+export const PATCH = routeHandler("community/courses/modules/[id] PATCH", patchHandler);
 
 async function deleteHandler(
   _req: NextRequest,
@@ -62,4 +62,4 @@ async function deleteHandler(
   return NextResponse.json({ ok: true });
 }
 
-export const DELETE = withJsonErrorBoundary("community/courses/modules/[id] DELETE", deleteHandler);
+export const DELETE = routeHandler("community/courses/modules/[id] DELETE", deleteHandler);

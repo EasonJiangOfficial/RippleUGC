@@ -245,12 +245,8 @@ vi.mock("@/lib/money", async () => {
   return actual;
 });
 
-import {
-  PATCH,
-  DELETE,
-  resolveRate,
-  alignRevenueWithAggregate,
-} from "@/app/api/posts/[id]/route";
+import { PATCH, DELETE } from "@/app/api/posts/[id]/route";
+import { resolveRate, alignRevenueWithAggregate } from "@/lib/pay-post";
 import { Prisma } from "@prisma/client";
 
 function makePatch(id: string, body: unknown): NextRequest {

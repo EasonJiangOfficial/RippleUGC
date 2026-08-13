@@ -29,7 +29,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { EDIT_REQUEST_STATUS, isOwnedEditDeliveryPath } from "@/lib/editor/requests";
 import { EDIT_REQUEST_ASSET_URL_TTL_SECONDS } from "@/lib/editor/asset-access";
@@ -94,7 +94,7 @@ async function getHandler(_req: Request, { params }: Params) {
   }
 }
 
-export const GET = withJsonErrorBoundary(
+export const GET = routeHandler(
   "editing/requests/[id]/delivery GET",
   getHandler,
 );

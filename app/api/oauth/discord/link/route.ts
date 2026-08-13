@@ -33,7 +33,7 @@ import { appUrl } from "@/lib/email/app-url";
 export const runtime = "nodejs";
 
 /** The exact redirect URI registered in the Discord app's OAuth2 -> Redirects. */
-export function discordLinkRedirectUri(): string {
+function discordLinkRedirectUri(): string {
   // appUrl() applies the canonical prod domain fallback and strips trailing
   // slashes, so this ALWAYS equals the registered URI — the same reasoning
   // (and the same helper) as the brand bot-install flow, which was broken once

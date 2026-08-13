@@ -28,7 +28,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { IMPERSONATION_COOKIE } from "@/lib/community/cookie";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler() {
   const store = await cookies();
@@ -48,4 +48,4 @@ async function postHandler() {
   return NextResponse.json({ ok: true });
 }
 
-export const POST = withJsonErrorBoundary("auth/clear-impersonation POST", postHandler);
+export const POST = routeHandler("auth/clear-impersonation POST", postHandler);

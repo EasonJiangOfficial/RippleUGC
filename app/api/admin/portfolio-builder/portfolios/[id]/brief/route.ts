@@ -18,7 +18,7 @@ import {
   saveBriefAndRegenerate,
 } from "@/lib/portfolio/edit-brief";
 import { createSignedDownloadUrl } from "@/lib/storage";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -103,7 +103,7 @@ async function putHandler(req: NextRequest, { params }: Params) {
   return NextResponse.json({ saved: true, queued: result.queued });
 }
 
-export const PUT = withJsonErrorBoundary(
+export const PUT = routeHandler(
   "admin/portfolio-builder/portfolios/[id]/brief PUT",
   putHandler,
 );

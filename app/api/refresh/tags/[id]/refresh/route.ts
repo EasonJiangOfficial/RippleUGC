@@ -6,7 +6,7 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { requireProUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { enqueueTagRefresh } from "@/lib/refresh/enqueue-tag-refresh";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -51,4 +51,4 @@ async function postHandler(_req: NextRequest, { params }: Params) {
   });
 }
 
-export const POST = withJsonErrorBoundary("refresh/tags/[id]/refresh POST", postHandler);
+export const POST = routeHandler("refresh/tags/[id]/refresh POST", postHandler);

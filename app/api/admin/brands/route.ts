@@ -8,7 +8,7 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { cancelStripeSubscription } from "@/lib/plan";
 import bcrypt from "bcryptjs";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   assertUserDeletable,
   deleteUserPreservingFinancials,
@@ -99,7 +99,7 @@ async function postHandler(req: NextRequest) {
   return NextResponse.json(brand, { status: 201 });
 }
 
-export const POST = withJsonErrorBoundary("admin/brands POST", postHandler);
+export const POST = routeHandler("admin/brands POST", postHandler);
 
 async function deleteHandler(req: NextRequest) {
   const { error } = await requireAdmin();
@@ -164,4 +164,4 @@ async function deleteHandler(req: NextRequest) {
   return NextResponse.json({ ok: true });
 }
 
-export const DELETE = withJsonErrorBoundary("admin/brands DELETE", deleteHandler);
+export const DELETE = routeHandler("admin/brands DELETE", deleteHandler);

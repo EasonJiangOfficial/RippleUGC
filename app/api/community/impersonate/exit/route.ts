@@ -23,7 +23,7 @@ import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { endImpersonation } from "@/lib/community";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const COMMUNITY_HOME = "/community/dashboard";
 const BRAND_HOME = "/brand/dashboard";
@@ -57,4 +57,4 @@ async function postHandler() {
   return res;
 }
 
-export const POST = withJsonErrorBoundary("community/impersonate/exit POST", postHandler);
+export const POST = routeHandler("community/impersonate/exit POST", postHandler);

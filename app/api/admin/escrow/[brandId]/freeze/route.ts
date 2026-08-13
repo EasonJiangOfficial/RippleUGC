@@ -12,7 +12,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import { getEscrowAccountByBrandId, freezeEscrowAccount } from "@/lib/escrow/account";
 import { serializeEscrowAccountForJson } from "@/lib/escrow/serialize";
 import { recordAlert } from "@/lib/alerts/record";
@@ -78,4 +78,4 @@ async function postHandler(req: NextRequest, { params }: Params): Promise<NextRe
   return NextResponse.json({ account: serializeEscrowAccountForJson(account) });
 }
 
-export const POST = withJsonErrorBoundary("admin/escrow/[brandId]/freeze POST", postHandler);
+export const POST = routeHandler("admin/escrow/[brandId]/freeze POST", postHandler);

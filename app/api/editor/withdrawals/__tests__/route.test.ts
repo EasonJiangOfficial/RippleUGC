@@ -16,7 +16,7 @@
  *   - the rate limit is consulted BEFORE anything is written.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
 const authMock = vi.hoisted(() => ({ requireEditor: vi.fn() }));
 vi.mock("@/lib/editor/auth", () => authMock);
@@ -124,7 +124,7 @@ beforeEach(() => {
 describe("auth", () => {
   it("GET: a non-editor is refused before any read", async () => {
     asStranger();
-    const res = await GET();
+    const res = await GET(new NextRequest("http://localhost/api/editor/withdrawals"));
     expect(res.status).toBe(403);
     expect(withdrawalMock.getEditorWithdrawalSummary).not.toHaveBeenCalled();
   });
@@ -157,7 +157,7 @@ describe("GET — the balance and the shortfall", () => {
       shortfallCents: 300,
       canRequest: false,
     });
-    const body = await (await GET()).json();
+    const body = await (await GET(new NextRequest("http://localhost/api/editor/withdrawals"))).json();
     expect(body.availableCents).toBe(700);
     expect(body.availableCredits).toBe("7.00");
     expect(body.minimumCents).toBe(1000);
@@ -166,7 +166,7 @@ describe("GET — the balance and the shortfall", () => {
   });
 
   it("shows the MASKED destination and never the real one", async () => {
-    const raw = await (await GET()).text();
+    const raw = await (await GET(new NextRequest("http://localhost/api/editor/withdrawals"))).text();
     expect(raw).toContain("ed****@example.com");
     expect(raw).not.toContain("gcm:cipher");
   });
@@ -360,7 +360,7 @@ describe("⛔ RESPONSE-BODY SENTINEL — no address, no ciphertext, ever", () =>
  */
 describe("the tax certificate gate", () => {
   it("GET reports PRESENCE ONLY — which form, when, and never the document", async () => {
-    const body = await (await GET()).json();
+    const body = await (await GET(new NextRequest("http://localhost/api/editor/withdrawals"))).json();
     expect(body.hasTaxForm).toBe(true);
     expect(body.taxFormLabel).toBe("W-8BEN");
     expect(body.usPerson).toBe(false);
@@ -385,7 +385,7 @@ describe("the tax certificate gate", () => {
       taxFormFiledAt: null,
       canRequest: false,
     });
-    const body = await (await GET()).json();
+    const body = await (await GET(new NextRequest("http://localhost/api/editor/withdrawals"))).json();
     expect(body.usPerson).toBeNull();
     expect(body.hasTaxForm).toBe(false);
   });

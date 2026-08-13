@@ -15,7 +15,7 @@ import {
   applyToOrg,
   isOrgApplicationHttpError,
 } from "@/lib/editor/org-applications";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const applySchema = z.object({
   message: z.string().trim().max(500).optional(),
@@ -52,4 +52,4 @@ async function handlePost(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
   }
 }
 
-export const POST = withJsonErrorBoundary("editor/orgs/[orgId]/apply POST", handlePost);
+export const POST = routeHandler("editor/orgs/[orgId]/apply POST", handlePost);

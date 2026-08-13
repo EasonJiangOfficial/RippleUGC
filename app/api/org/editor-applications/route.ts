@@ -14,7 +14,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireOrgSession } from "@/lib/brand-auth";
 import { requireTeamInviteManager } from "@/lib/team/invite-link-http";
 import { listOrgApplications } from "@/lib/editor/org-applications";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import type { EditorOrgApplicationStatus } from "@prisma/client";
 
 const VALID_STATUSES = new Set(["PENDING", "ACCEPTED", "DECLINED", "all"]);
@@ -36,4 +36,4 @@ async function handleGet(req: NextRequest): Promise<NextResponse> {
   return NextResponse.json({ applications });
 }
 
-export const GET = withJsonErrorBoundary("org/editor-applications GET", handleGet);
+export const GET = routeHandler("org/editor-applications GET", handleGet);

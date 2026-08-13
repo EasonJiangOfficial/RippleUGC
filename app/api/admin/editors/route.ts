@@ -34,7 +34,7 @@ import {
   revokeMarketplaceEditor,
   setMarketplaceEditorScope,
 } from "@/lib/editor/provisioning";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 // Admin picks a target by whichever they have handy — a raw userId, or (the
 // common case, since nobody has a User.id memorized) the email address on the
@@ -179,7 +179,7 @@ async function deleteHandler(req: Request) {
   return NextResponse.json({ ok: true });
 }
 
-export const GET = withJsonErrorBoundary("admin/editors GET", getHandler);
-export const POST = withJsonErrorBoundary("admin/editors POST", postHandler);
-export const PATCH = withJsonErrorBoundary("admin/editors PATCH", patchHandler);
-export const DELETE = withJsonErrorBoundary("admin/editors DELETE", deleteHandler);
+export const GET = routeHandler("admin/editors GET", getHandler);
+export const POST = routeHandler("admin/editors POST", postHandler);
+export const PATCH = routeHandler("admin/editors PATCH", patchHandler);
+export const DELETE = routeHandler("admin/editors DELETE", deleteHandler);

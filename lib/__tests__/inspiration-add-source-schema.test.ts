@@ -13,7 +13,7 @@ import { describe, it, expect } from "vitest";
 import {
   addSourceSchema,
   INVALID_INSPIRATION_HANDLE_ERROR,
-} from "@/app/api/campaigns/[id]/inspiration/route";
+} from "@/lib/inspiration/add-source-schema";
 import { canonicalCreatorUsername } from "@/lib/inspiration/creator-identity";
 
 function parse(username: string) {

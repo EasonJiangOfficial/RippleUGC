@@ -73,7 +73,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { syncReviewLinkForPost } from "@/lib/review-link/auto-mint";
 import { buildReviewLinkUrl } from "@/lib/review-link/token";
 import type { ReviewLinkSurface } from "@/lib/review-link/types";
@@ -166,7 +166,7 @@ async function postHandler(_req: NextRequest, { params }: Params) {
   );
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "posts/[id]/review-link POST",
   postHandler,
 );

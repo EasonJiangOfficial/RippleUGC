@@ -22,7 +22,7 @@ import {
   orgResourceLinksInclude,
   projectAttachedOrgResources,
 } from "@/lib/org/resources";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const patchSchema = z
   .object({
@@ -409,7 +409,7 @@ async function patchHandler(
   });
 }
 
-export const PATCH = withJsonErrorBoundary("community/roadmap/steps/[id] PATCH", patchHandler);
+export const PATCH = routeHandler("community/roadmap/steps/[id] PATCH", patchHandler);
 
 async function deleteHandler(
   _req: NextRequest,
@@ -430,4 +430,4 @@ async function deleteHandler(
   return NextResponse.json({ ok: true });
 }
 
-export const DELETE = withJsonErrorBoundary("community/roadmap/steps/[id] DELETE", deleteHandler);
+export const DELETE = routeHandler("community/roadmap/steps/[id] DELETE", deleteHandler);

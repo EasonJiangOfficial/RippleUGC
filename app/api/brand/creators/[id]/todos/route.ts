@@ -18,7 +18,7 @@ import {
   handleListMemberTodos,
   handleCreateMemberTodo,
 } from "@/lib/org/member-ops-http";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 export async function GET(
   _req: NextRequest,
@@ -44,4 +44,4 @@ async function postHandler(
   });
 }
 
-export const POST = withJsonErrorBoundary("brand/creators/[id]/todos POST", postHandler);
+export const POST = routeHandler("brand/creators/[id]/todos POST", postHandler);

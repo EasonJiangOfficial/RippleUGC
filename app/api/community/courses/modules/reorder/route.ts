@@ -19,7 +19,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { findOwnedCourse, reorderCourseModules } from "@/lib/community/courses";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const schema = z.object({
   courseId: z.string().min(1),
@@ -69,4 +69,4 @@ async function putHandler(req: NextRequest) {
   return NextResponse.json({ ok: true });
 }
 
-export const PUT = withJsonErrorBoundary("community/courses/modules/reorder PUT", putHandler);
+export const PUT = routeHandler("community/courses/modules/reorder PUT", putHandler);

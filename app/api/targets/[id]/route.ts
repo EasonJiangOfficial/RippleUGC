@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 
 const patchSchema = z.object({
   viewCount: z.number().int().nonnegative(),
@@ -43,4 +43,4 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   return NextResponse.json(updated);
 }
 
-export const PATCH = withJsonErrorBoundary("targets/[id] PATCH", patchHandler);
+export const PATCH = routeHandler("targets/[id] PATCH", patchHandler);

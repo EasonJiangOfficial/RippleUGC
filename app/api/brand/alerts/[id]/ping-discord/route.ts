@@ -16,7 +16,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { blockIfCommunityOrg } from "@/lib/community/gating";
 import { pingAlertToDiscord } from "@/lib/alerts/discord-ping";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 export const runtime = "nodejs";
 
@@ -41,4 +41,4 @@ async function postHandler(
   return NextResponse.json({ success: true });
 }
 
-export const POST = withJsonErrorBoundary("brand/alerts/[id]/ping-discord POST", postHandler);
+export const POST = routeHandler("brand/alerts/[id]/ping-discord POST", postHandler);

@@ -10,7 +10,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireOrgLeader } from "@/lib/community/auth";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   deleteResource,
   updateResource,
@@ -62,5 +62,5 @@ async function deleteHandler(req: NextRequest, { params }: Params) {
   return NextResponse.json({ ok: true, detached: result.attachments });
 }
 
-export const PATCH = withJsonErrorBoundary("org/resources/[id] PATCH", patchHandler);
-export const DELETE = withJsonErrorBoundary("org/resources/[id] DELETE", deleteHandler);
+export const PATCH = routeHandler("org/resources/[id] PATCH", patchHandler);
+export const DELETE = routeHandler("org/resources/[id] DELETE", deleteHandler);

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function patchHandler(req: NextRequest) {
   const { userId, error } = await requireSession();
@@ -25,4 +25,4 @@ async function patchHandler(req: NextRequest) {
   return NextResponse.json({ ok: true });
 }
 
-export const PATCH = withJsonErrorBoundary("notifications/read PATCH", patchHandler);
+export const PATCH = routeHandler("notifications/read PATCH", patchHandler);

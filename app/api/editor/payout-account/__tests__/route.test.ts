@@ -17,7 +17,7 @@
  * asserted structurally in lib/editor/__tests__/withdrawal-moves-no-money.test.ts.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
 const authMock = vi.hoisted(() => ({ requireEditor: vi.fn() }));
 vi.mock("@/lib/editor/auth", () => authMock);
@@ -84,7 +84,7 @@ beforeEach(() => {
 describe("auth", () => {
   it("GET: a non-editor is refused before any read", async () => {
     asStranger();
-    const res = await GET();
+    const res = await GET(new NextRequest("http://localhost/api/editor/payout-account"));
     expect(res.status).toBe(403);
     expect(db.editorPayoutAccount.findUnique).not.toHaveBeenCalled();
   });
@@ -205,7 +205,7 @@ describe("⛔ RESPONSE-BODY SENTINEL — the address never comes back whole", ()
       version: 1,
       updatedAt: new Date("2026-08-09T12:00:00Z"),
     });
-    const res = await GET();
+    const res = await GET(new NextRequest("http://localhost/api/editor/payout-account"));
     const raw = await res.text();
 
     expect(raw).not.toContain(REAL);
@@ -234,7 +234,7 @@ describe("⛔ RESPONSE-BODY SENTINEL — the address never comes back whole", ()
   });
 
   it("GET never SELECTS the ciphertext column in the first place", async () => {
-    await GET();
+    await GET(new NextRequest("http://localhost/api/editor/payout-account"));
     const select = db.editorPayoutAccount.findUnique.mock.calls[0][0].select;
     // Not selecting it is stronger than selecting-and-deleting: no variable
     // holds it for a later spread to pick up.
@@ -248,7 +248,7 @@ describe("⛔ RESPONSE-BODY SENTINEL — the address never comes back whole", ()
   });
 
   it("reports 'not configured' when nothing is on file", async () => {
-    const res = await GET();
+    const res = await GET(new NextRequest("http://localhost/api/editor/payout-account"));
     const body = await res.json();
     expect(body).toEqual({
       configured: false,
@@ -331,7 +331,7 @@ describe("the tax residency answer rides with the address", () => {
       updatedAt: new Date("2026-08-09T12:00:00Z"),
       usPerson: null,
     });
-    const body = await (await GET()).json();
+    const body = await (await GET(new NextRequest("http://localhost/api/editor/payout-account"))).json();
     // A real third state, not a defaulted false: "we assumed they were
     // foreign" is not a thing a payer's file may say.
     expect(body.usPerson).toBeNull();

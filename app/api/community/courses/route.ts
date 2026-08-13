@@ -11,7 +11,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { getCoursesForLeader } from "@/lib/community/courses";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 export async function GET() {
   const { orgId, error } = await requireOrgLeader();
@@ -48,4 +48,4 @@ async function postHandler(req: NextRequest) {
   return NextResponse.json({ course }, { status: 201 });
 }
 
-export const POST = withJsonErrorBoundary("community/courses POST", postHandler);
+export const POST = routeHandler("community/courses POST", postHandler);

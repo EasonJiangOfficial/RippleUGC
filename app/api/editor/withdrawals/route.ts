@@ -32,7 +32,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireEditor } from "@/lib/editor/auth";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
   getEditorWithdrawalSummary,
@@ -160,5 +160,5 @@ async function postHandler(req: Request) {
   );
 }
 
-export const GET = withJsonErrorBoundary("editor/withdrawals GET", getHandler);
-export const POST = withJsonErrorBoundary("editor/withdrawals POST", postHandler);
+export const GET = routeHandler("editor/withdrawals GET", getHandler);
+export const POST = routeHandler("editor/withdrawals POST", postHandler);

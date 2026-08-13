@@ -53,7 +53,7 @@ import {
   createSignedPartUploadUrl,
 } from "@/lib/storage";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import {
   lessonSizeExceededMessage,
   lessonUploadKey,
@@ -176,7 +176,7 @@ async function postHandler(
   });
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "community/courses/lessons/[id]/multipart/create POST",
   postHandler,
 );

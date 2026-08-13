@@ -34,7 +34,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 import { isEditRequestEligiblePlan } from "@/lib/editor/requests";
@@ -153,11 +153,11 @@ async function deleteHandler(req: NextRequest) {
   return NextResponse.json({ deleted });
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "editing/requests/upload-url POST",
   postHandler,
 );
-export const DELETE = withJsonErrorBoundary(
+export const DELETE = routeHandler(
   "editing/requests/upload-url DELETE",
   deleteHandler,
 );

@@ -26,7 +26,7 @@ import {
   normalizeWizardAccountIds,
   normalizeWizardPlatforms,
 } from "@/lib/campaign/attach-wizard-accounts";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   hasUniqueViewThresholds,
   DUPLICATE_VIEWS_MESSAGE,
@@ -276,7 +276,7 @@ async function postHandler(req: NextRequest, { params }: Params) {
   );
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "campaigns/joinable/[id]/join POST",
   postHandler,
 );

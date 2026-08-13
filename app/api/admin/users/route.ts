@@ -11,7 +11,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import { cancelStripeSubscription } from "@/lib/plan";
 import { restoreTrialAndClearFingerprints } from "@/lib/connected-account/trial-restore";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   assertUserDeletable,
   deleteUserPreservingFinancials,
@@ -97,5 +97,5 @@ async function deleteHandler(req: NextRequest) {
   return NextResponse.json({ ok: true });
 }
 
-export const POST = withJsonErrorBoundary("admin/users POST", postHandler);
-export const DELETE = withJsonErrorBoundary("admin/users DELETE", deleteHandler);
+export const POST = routeHandler("admin/users POST", postHandler);
+export const DELETE = routeHandler("admin/users DELETE", deleteHandler);

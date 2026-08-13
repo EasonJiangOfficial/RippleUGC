@@ -9,7 +9,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireEditor } from "@/lib/editor/auth";
 import { listOpenOrgsForEditor } from "@/lib/editor/org-applications";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function handleGet(req: NextRequest): Promise<NextResponse> {
   const guard = await requireEditor();
@@ -27,4 +27,4 @@ async function handleGet(req: NextRequest): Promise<NextResponse> {
   return NextResponse.json({ orgs, hasMore });
 }
 
-export const GET = withJsonErrorBoundary("editor/orgs GET", handleGet);
+export const GET = routeHandler("editor/orgs GET", handleGet);

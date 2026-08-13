@@ -39,8 +39,9 @@ describe("admin revenue MRR calculation", () => {
     vi.stubEnv("STRIPE_PRICE_MAX_MONTHLY", MAX_M);
     vi.stubEnv("STRIPE_PRICE_MAX_YEARLY", MAX_Y);
     vi.resetModules();
-    ({ monthlyRevenueForSubscription } = await import("../route"));
-    ({ monthlyRevenueDetail } = await import("@/lib/pricing-revenue"));
+    ({ monthlyRevenueForSubscription, monthlyRevenueDetail } = await import(
+      "@/lib/pricing-revenue"
+    ));
   });
 
   afterAll(() => {

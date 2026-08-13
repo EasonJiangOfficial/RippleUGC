@@ -12,9 +12,9 @@
  * this module owns the math, all of it DELEGATED to the canonical helpers:
  *  - lib/pay-aggregate computeAggregatePay — the ONE creator-level total the
  *    pay cycle actually pays (single aggregate view bonus, never per-video).
- *  - alignRevenueWithAggregate (app/api/posts/[id]/route.ts) — the shared
- *    proportional per-video attribution of that one bonus, so per-row display
- *    amounts reconcile with the total. NEVER re-implement either.
+ *  - alignRevenueWithAggregate (lib/pay-post.ts) — the shared proportional
+ *    per-video attribution of that one bonus, so per-row display amounts
+ *    reconcile with the total. NEVER re-implement either.
  *
  * Pay semantics (mirrors lib/pay-cycle-service.ts):
  *  - Rows linked under one unifiedVideoId collapse into ONE video, paid on
@@ -51,9 +51,8 @@ import { pickPreferredOverrideRow } from "@/lib/override-source";
 import { groupByVideoIdentity } from "@/lib/video-identity";
 // The canonical per-post attribution helper — distributes the ONE aggregate
 // view bonus across videos by best-platform view share so per-video display
-// amounts reconcile with the canonical total (same cross-route import
-// precedent as paypal/oauth/callback ← start). NEVER re-implement this math.
-import { alignRevenueWithAggregate } from "@/app/api/posts/[id]/route";
+// amounts reconcile with the canonical total. NEVER re-implement this math.
+import { alignRevenueWithAggregate } from "@/lib/pay-post";
 
 /** The campaign pay-rate columns the breakdown needs (current-rate fallback). */
 export interface VideoEarningsCampaign {

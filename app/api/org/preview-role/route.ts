@@ -38,7 +38,7 @@ import {
   type PreviewOrgKind,
   type PreviewRole,
 } from "@/lib/org/preview-role-cookie";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler(req: NextRequest) {
   // NO NESTING (admin act-as wins): runs the FULL admin claim validation.
@@ -135,4 +135,4 @@ async function postHandler(req: NextRequest) {
   return res;
 }
 
-export const POST = withJsonErrorBoundary("org/preview-role POST", postHandler);
+export const POST = routeHandler("org/preview-role POST", postHandler);

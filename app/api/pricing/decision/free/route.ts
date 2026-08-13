@@ -43,7 +43,7 @@ import {
 import { needsTrialDecision } from "@/lib/trial-gate";
 import { cancelStripeSubscription, isRealStripeSubscriptionId } from "@/lib/plan";
 import { demoteUltraDriveFolders } from "@/lib/drive/demote-ultra-folders";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler() {
   const { userId, error } = await requireSession();
@@ -143,4 +143,4 @@ async function postHandler() {
   return NextResponse.json({ ok: true, plan: "FREE" });
 }
 
-export const POST = withJsonErrorBoundary("pricing/decision/free POST", postHandler);
+export const POST = routeHandler("pricing/decision/free POST", postHandler);
