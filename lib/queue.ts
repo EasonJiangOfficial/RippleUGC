@@ -833,6 +833,51 @@ export const VIDEO_MIRROR_FORCE_BUCKET_MS = 10 * 60 * 1000;
 const VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS = 1_000;
 
 /**
+ * Race an enqueue confirmation against {@link VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS},
+ * warning ONLY when the deadline genuinely wins.
+ *
+ * ═══ THE BUG THIS EXISTS TO KILL ═══════════════════════════════════════════
+ * All three enqueue helpers used to build the timeout promise inline and then
+ * `Promise.race([accepted, timedOut])` — and never cleared the timer. `race`
+ * settles on the fast path, but the pending `setTimeout` keeps its callback,
+ * so ~1s after every HEALTHY enqueue it fired anyway and logged
+ * "Redis unreachable or saturated". `resolve(false)` on an already-settled race
+ * is harmless; the `console.warn` is not.
+ *
+ * The result was an outage warning per successful job — the precise inversion
+ * of what these lines are for. The whole point of the NOT-CONFIRMED log is that
+ * it appears when, and only when, a job may never have reached a worker. A
+ * warning that fires on success trains everyone to ignore the one line that
+ * means something, and buries the real signal in noise proportional to traffic.
+ *
+ * `finally` is load-bearing: it clears the timer whichever side wins, including
+ * when `accepted` rejects.
+ */
+async function confirmEnqueue(
+  accepted: Promise<boolean>,
+  warnNotConfirmed: () => void,
+): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => {
+      warnNotConfirmed();
+      resolve(false);
+    }, VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS);
+    // Don't hold the process (or a serverless invocation) open on this timer
+    // once the response has been sent.
+    if (typeof timer === "object" && typeof timer.unref === "function") {
+      timer.unref();
+    }
+  });
+
+  try {
+    return await Promise.race([accepted, timedOut]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/**
  * Fire-and-forget enqueue of a background mirror. NEVER throws and never blocks
  * playback for more than {@link VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS}: a Redis outage
  * must not turn a working playback response into an error OR into a slow one —
@@ -871,38 +916,25 @@ export async function enqueueVideoMirror(
         return false;
       });
 
-    const timedOut = new Promise<boolean>((resolve) => {
-      const timer = setTimeout(
-        () => {
-          // THE SILENT DROP. Until this log existed, losing this race left NO
-          // trace anywhere. `.add()` only REJECTS when Redis actively refuses;
-          // the producer connection deliberately leaves ioredis's offline queue
-          // enabled and sets no `maxRetriesPerRequest` (lib/redis-connection.ts),
-          // so an UNREACHABLE Redis leaves `add()` PENDING rather than
-          // rejecting. The `.catch` above therefore never fires, this timer
-          // wins, and the caller receives a bare `false` that the play route
-          // does not inspect — while the user is told "preparing" and polls for
-          // 58 s against a job that was never queued. That failure mode is
-          // invisible in the logs AND in the DB (no `videoMirrorAttemptedAt` is
-          // stamped, because no worker ever saw a job), which is precisely the
-          // shape of "N mirrored rows and zero mirror attempts in 7 days, with
-          // nothing anywhere to look at". Warn, never throw: playback is the
-          // product, the mirror is a side-effect.
-          console.warn(
-            `[video-mirror] enqueue NOT CONFIRMED within ${VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS}ms for ${data.source}/${data.videoId} — Redis unreachable or saturated; playback will report "preparing" but no worker may ever see this job`,
-          );
-          resolve(false);
-        },
-        VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS,
-      );
-      // Don't hold the process (or a serverless invocation) open on this timer
-      // once the response has been sent.
-      if (typeof timer === "object" && typeof timer.unref === "function") {
-        timer.unref();
-      }
+    return await confirmEnqueue(accepted, () => {
+        // THE SILENT DROP. Until this log existed, losing this race left NO
+        // trace anywhere. `.add()` only REJECTS when Redis actively refuses;
+        // the producer connection deliberately leaves ioredis's offline queue
+        // enabled and sets no `maxRetriesPerRequest` (lib/redis-connection.ts),
+        // so an UNREACHABLE Redis leaves `add()` PENDING rather than
+        // rejecting. The `.catch` above therefore never fires, this timer
+        // wins, and the caller receives a bare `false` that the play route
+        // does not inspect — while the user is told "preparing" and polls for
+        // 58 s against a job that was never queued. That failure mode is
+        // invisible in the logs AND in the DB (no `videoMirrorAttemptedAt` is
+        // stamped, because no worker ever saw a job), which is precisely the
+        // shape of "N mirrored rows and zero mirror attempts in 7 days, with
+        // nothing anywhere to look at". Warn, never throw: playback is the
+        // product, the mirror is a side-effect.
+        console.warn(
+          `[video-mirror] enqueue NOT CONFIRMED within ${VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS}ms for ${data.source}/${data.videoId} — Redis unreachable or saturated; playback will report "preparing" but no worker may ever see this job`,
+        );
     });
-
-    return await Promise.race([accepted, timedOut]);
   } catch (err) {
     // Only reachable if `.add()` throws synchronously (e.g. a closed queue).
     console.warn(
@@ -1024,25 +1056,14 @@ export async function enqueueVideoMirrorWarm(
         return false;
       });
 
-    const timedOut = new Promise<boolean>((resolve) => {
-      const timer = setTimeout(
-        () => {
-          // Same silent drop as the live queue above, same reasoning — a warm
-          // job that Redis never confirmed is the one that leaves a row
-          // unmirrored with nothing in the logs to explain why.
-          console.warn(
-            `[video-mirror-warm] enqueue NOT CONFIRMED within ${VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS}ms for ${data.source}/${data.videoId} — Redis unreachable or saturated; this row may never be mirrored`,
-          );
-          resolve(false);
-        },
-        VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS,
-      );
-      if (typeof timer === "object" && typeof timer.unref === "function") {
-        timer.unref();
-      }
+    return await confirmEnqueue(accepted, () => {
+        // Same silent drop as the live queue above, same reasoning — a warm
+        // job that Redis never confirmed is the one that leaves a row
+        // unmirrored with nothing in the logs to explain why.
+        console.warn(
+          `[video-mirror-warm] enqueue NOT CONFIRMED within ${VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS}ms for ${data.source}/${data.videoId} — Redis unreachable or saturated; this row may never be mirrored`,
+        );
     });
-
-    return await Promise.race([accepted, timedOut]);
   } catch (err) {
     console.warn(
       `[video-mirror-warm] enqueue failed for ${data.source}/${data.videoId}:`,
@@ -1207,27 +1228,16 @@ export async function enqueueLessonTranscode(
         return false;
       });
 
-    const timedOut = new Promise<boolean>((resolve) => {
-      const timer = setTimeout(
-        () => {
-          // THE SILENT DROP, same shape as the two video-mirror enqueues. An
-          // UNREACHABLE Redis leaves `add()` PENDING rather than rejecting, so
-          // the `.catch` above never fires and this timer wins. Warn, never
-          // throw: the leader's save is the product, the transcode is an
-          // optimisation.
-          console.warn(
-            `[lesson-transcode] enqueue NOT CONFIRMED within ${VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS}ms for lesson ${data.lessonId} — Redis unreachable or saturated; the lesson stays PENDING and plays from its original until scripts/enqueue-lesson-transcodes.ts re-enqueues it`,
-          );
-          resolve(false);
-        },
-        VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS,
-      );
-      if (typeof timer === "object" && typeof timer.unref === "function") {
-        timer.unref();
-      }
+    return await confirmEnqueue(accepted, () => {
+        // THE SILENT DROP, same shape as the two video-mirror enqueues. An
+        // UNREACHABLE Redis leaves `add()` PENDING rather than rejecting, so
+        // the `.catch` above never fires and this timer wins. Warn, never
+        // throw: the leader's save is the product, the transcode is an
+        // optimisation.
+        console.warn(
+          `[lesson-transcode] enqueue NOT CONFIRMED within ${VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS}ms for lesson ${data.lessonId} — Redis unreachable or saturated; the lesson stays PENDING and plays from its original until scripts/enqueue-lesson-transcodes.ts re-enqueues it`,
+        );
     });
-
-    return await Promise.race([accepted, timedOut]);
   } catch (err) {
     console.warn(
       `[lesson-transcode] enqueue failed for lesson ${data.lessonId}:`,
