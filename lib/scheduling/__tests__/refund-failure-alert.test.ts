@@ -26,7 +26,36 @@ const recordAlertMock = vi.hoisted(() =>
 vi.mock("@/lib/alerts/record", () => ({ recordAlert: recordAlertMock }));
 
 const refundCreditsMock = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/credits/refund", () => ({ refundCredits: refundCreditsMock }));
+/**
+ * ⚠️ `refundableCredits` MUST BE MOCKED TOO, and `creditAccount.findUnique`
+ * MUST BE STUBBED — see the prisma mock below.
+ *
+ * Not cosmetic. This file was written against a `refundUnplaceableScheduledPost`
+ * that went straight to `refundCredits`; it now first calls
+ * `premiumPostChargeState`, which reads the credit account and then the ledger
+ * to answer "already paid?" NET (Σ DEBIT − Σ REFUND). Merging the two changes
+ * together left this module mock covering only `refundCredits`, so
+ * `premiumPostChargeState` threw a TypeError INSIDE the try — and the two tests
+ * failed in opposite directions for the same reason: the happy path alerted
+ * (correctly, it really had thrown), and the failure case PASSED FOR THE WRONG
+ * REASON, filing its alert off the TypeError rather than off the rejected
+ * refund it claims to pin.
+ *
+ * So: both tests must reach `refundCredits` for either to mean anything. Any
+ * future read added to that path has to be stubbed here or this file starts
+ * lying again in exactly the same way.
+ */
+const refundableCreditsMock = vi.hoisted(() =>
+  vi.fn(async () => ({
+    chargedCredits: 1.5,
+    alreadyRefundedCredits: 0,
+    refundableCredits: 1.5,
+  })),
+);
+vi.mock("@/lib/credits/refund", () => ({
+  refundCredits: refundCreditsMock,
+  refundableCredits: refundableCreditsMock,
+}));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -34,6 +63,9 @@ vi.mock("@/lib/prisma", () => ({
       // publishHandoff: null ⇒ reached no rail ⇒ the ONE compensating case.
       findUnique: vi.fn(async () => ({ publishHandoff: null })),
     },
+    // Read by `premiumPostChargeState`. A missing account short-circuits to
+    // "never charged", which would skip the ledger read this test needs.
+    creditAccount: { findUnique: vi.fn(async () => ({ id: "acct_1" })) },
   },
 }));
 
