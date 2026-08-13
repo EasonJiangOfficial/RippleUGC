@@ -148,8 +148,8 @@ async function nudgeStaleClaimed(now: Date): Promise<number> {
     nudged += 1;
     const label = (task.scheduledPost.description || task.scheduledPost.script || "").trim();
     const body = label
-      ? `You claimed "${label.slice(0, 120)}" over 6 hours ago — finish and upload it to Drive READY when you can.`
-      : "You claimed an edit over 6 hours ago — finish and upload it to Drive READY when you can.";
+      ? `You claimed "${label.slice(0, 120)}" over 6 hours ago. Finish and upload it to Drive READY when you can.`
+      : "You claimed an edit over 6 hours ago. Finish and upload it to Drive READY when you can.";
     await createNotification({
       userId: task.editorUserId,
       type: "EDITOR_POOL_TASK_STALE",

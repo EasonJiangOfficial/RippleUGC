@@ -89,7 +89,7 @@ export function hasActiveCpm(fields: {
 
 /** 400 message when a COMBINED_FLAT schedule has a downward rate step. */
 export const FLAT_DECREASING_RATE_MESSAGE =
-  "Combined — flat requires non-decreasing CPM rates: each tier's rate must be at least the base rate and every lower tier's rate. A lower rate at a higher threshold would cut total pay when a creator crosses it.";
+  "'Combined: flat' requires non-decreasing CPM rates: each tier's rate must be at least the base rate and every lower tier's rate. A lower rate at a higher threshold would cut total pay when a creator crosses it.";
 
 function toRateNumber(
   rate: number | { toNumber(): number } | null | undefined,

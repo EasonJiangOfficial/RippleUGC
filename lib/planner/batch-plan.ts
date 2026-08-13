@@ -396,7 +396,7 @@ export function allocateDayCap(args: {
 
 /** The sentence shown on a row the day cap deferred. */
 export function dayCapMessage(limit: number): string {
-  return `Daily post limit reached (${limit}/day). This one wasn't planned — try again tomorrow.`;
+  return `Daily post limit reached (${limit}/day). This one wasn't planned. Try again tomorrow.`;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -507,7 +507,7 @@ export function evaluateBatchPremium(
         detail:
           `${count} premium ${count === 1 ? "post costs" : "posts cost"} ` +
           `${premiumRailCredits(totalCredits)}. You have ` +
-          `${premiumRailCredits(balanceCredits)} — top up, or unmark some.`,
+          `${premiumRailCredits(balanceCredits)}. Top up, or unmark some.`,
       },
       creditMetered: true,
       perPostCredits,
@@ -567,7 +567,7 @@ export function batchPremiumCostNote(offer: BatchPremiumOffer): string | null {
   // branch exists rather than an `&&` in the panel.
   if (offer.blocked !== null) return null;
   return (
-    `${offer.premiumCount} of these will post from a real device — ` +
+    `${offer.premiumCount} of these will post from a real device, ` +
     `${premiumRailCredits(offer.totalCredits)} in total, charged when each one goes out.`
   );
 }
@@ -780,7 +780,7 @@ export function evaluateBatchEditAssign(
         detail:
           `${count} ${count === 1 ? "edit costs" : "edits cost"} ` +
           `${premiumRailCredits(totalCredits)}. You have ` +
-          `${premiumRailCredits(balanceCredits)} — top up, or unmark some.`,
+          `${premiumRailCredits(balanceCredits)}. Top up, or unmark some.`,
       },
     };
   }
@@ -803,7 +803,7 @@ export function evaluateBatchEditAssign(
       blocked: {
         reason: "NO_REFERENCE_VIDEO",
         detail:
-          "Paste one real http(s) reference link for the batch — an editor needs to open the video you want these cut like.",
+          "Paste one real http(s) reference link for the batch: an editor needs to open the video you want these cut like.",
       },
     };
   }
@@ -845,7 +845,7 @@ export function batchEditCostNote(offer: BatchEditOffer): string | null {
   if (offer.editCount === 0) return null;
   if (offer.blocked?.reason === "INSUFFICIENT_CREDITS") return null;
   return (
-    `${offer.editCount} ${offer.editCount === 1 ? "clip goes" : "clips go"} to the editors — ` +
+    `${offer.editCount} ${offer.editCount === 1 ? "clip goes" : "clips go"} to the editors, ` +
     `${premiumRailCredits(offer.totalCredits)} in total, charged when the batch commits.`
   );
 }
@@ -916,7 +916,7 @@ export function batchSummaryLine(summary: BatchSummary): string {
       : summary.failed === 0
         ? `All ${summary.total} planned.`
         : summary.planned === 0
-          ? `None planned — all ${summary.total} failed.`
+          ? `None planned: all ${summary.total} failed.`
           : `${summary.planned} of ${summary.total} planned, ${summary.failed} failed.`;
 
   if (summary.editsCreated === 0 && summary.editsFailed === 0) return head;

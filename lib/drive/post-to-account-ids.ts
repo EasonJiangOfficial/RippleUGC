@@ -87,7 +87,7 @@ export function resolvePostToAccountIds({
   if (accountIds.length === 0) {
     return {
       ok: false,
-      error: `${accountsNotFound(prunedIds)}. None of the selected posting accounts are still connected — refresh the page and re-select where to post.`,
+      error: `${accountsNotFound(prunedIds)}. None of the selected posting accounts are still connected. Refresh the page and re-select where to post.`,
     };
   }
 

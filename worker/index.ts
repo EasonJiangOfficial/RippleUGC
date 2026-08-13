@@ -758,8 +758,8 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
             scheduledPostId,
             level: "WARN",
             message: editGate.blocking
-              ? `Held — not published. ${EDIT_GATE_EXPLANATION[editGate.blocking]}`
-              : `Held — not published. ${EDIT_GATE_RESCHEDULE_EXPLANATION}`,
+              ? `Held: not published. ${EDIT_GATE_EXPLANATION[editGate.blocking]}`
+              : `Held: not published. ${EDIT_GATE_RESCHEDULE_EXPLANATION}`,
           },
         })
         .catch((e) => {
@@ -1225,7 +1225,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         // PostTarget at creation time.
         if (account.platform === "TIKTOK" && !target.tiktokPrivacyLevel) {
           throw new Error(
-            "TikTok target missing required privacy_level — post was created before the compliant flow shipped, please reschedule.",
+            "TikTok target missing required privacy_level: post was created before the compliant flow shipped, please reschedule.",
           );
         }
         // YouTube needs privacy + an explicit COPPA made-for-kids choice.
@@ -1237,7 +1237,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
           (!target.youtubePrivacy || target.youtubeMadeForKids === null)
         ) {
           throw new Error(
-            "YouTube target missing required settings (visibility + made-for-kids) — post was created before the YouTube flow shipped, please reschedule.",
+            "YouTube target missing required settings (visibility + made-for-kids): post was created before the YouTube flow shipped, please reschedule.",
           );
         }
         const result = await publishForAccount(accountForPublish, {

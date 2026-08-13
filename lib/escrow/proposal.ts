@@ -76,7 +76,7 @@ export class ProposalNotFoundError extends Error {
 
 export class ProposalNotPendingError extends Error {
   constructor(public readonly status: string) {
-    super(`Proposal is ${status}, not PENDING — it may already have been resolved.`);
+    super(`Proposal is ${status}, not PENDING: it may already have been resolved.`);
     this.name = "ProposalNotPendingError";
   }
 }

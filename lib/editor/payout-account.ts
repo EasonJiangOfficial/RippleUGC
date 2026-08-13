@@ -221,7 +221,7 @@ export async function setEditorTaxResidency(
       ok: false,
       refusal: "NO_ACCOUNT",
       error:
-        "Add your PayPal email first — the tax question is part of setting up " +
+        "Add your PayPal email first: the tax question is part of setting up " +
         "where you get paid.",
     };
   }

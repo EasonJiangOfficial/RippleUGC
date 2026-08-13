@@ -147,7 +147,7 @@ export function describeDeadlines(clocks: JobClocks, now: Date): DeadlineDescrip
       bindingAt: null,
       binding: null,
       sentence:
-        "This job has no delivery clock running yet — it starts the moment you claim it.",
+        "This job has no delivery clock running yet: it starts the moment you claim it.",
     };
   }
 
@@ -175,13 +175,13 @@ export function describeDeadlines(clocks: JobClocks, now: Date): DeadlineDescrip
     return {
       bindingAt: sla!,
       binding: "SLA",
-      sentence: `You have until ${formatInstantUtc(sla!)} to deliver (${relativeClause(sla!, now)}). The creator has it scheduled for ${formatInstantUtc(sched!)}, which is after your delivery deadline — so the deadline is what binds.`,
+      sentence: `You have until ${formatInstantUtc(sla!)} to deliver (${relativeClause(sla!, now)}). The creator has it scheduled for ${formatInstantUtc(sched!)}, which is after your delivery deadline, so the deadline is what binds.`,
     };
   }
   return {
     bindingAt: sched!,
     binding: "SCHEDULED",
-    sentence: `The creator wants this live ${formatInstantUtc(sched!)} (${relativeClause(sched!, now)}) — sooner than your ${formatInstantUtc(sla!)} delivery deadline, so aim for the post time. If it lands late the post is held rather than published late, and the creator is asked to pick a new time.`,
+    sentence: `The creator wants this live ${formatInstantUtc(sched!)} (${relativeClause(sched!, now)}), sooner than your ${formatInstantUtc(sla!)} delivery deadline, so aim for the post time. If it lands late the post is held rather than published late, and the creator is asked to pick a new time.`,
   };
 }
 
@@ -230,7 +230,7 @@ function eyebrow(text: string, color: string = EMAIL_BRAND.accent): string {
 function editorFootnote(optOutable: boolean): string {
   return emailFootnote(
     optOutable
-      ? `You're getting this because you're an active editor in the Ripple editing marketplace. You can turn these job digests off from your editor settings — the messages about jobs you already hold will keep coming.`
+      ? `You're getting this because you're an active editor in the Ripple editing marketplace. You can turn these job digests off from your editor settings; the messages about jobs you already hold will keep coming.`
       : `You're getting this because it's about a job you claimed in the Ripple editing marketplace.`,
   );
 }
@@ -317,7 +317,7 @@ export function buildEditorJobDigestEmail(p: EditorJobDigestEmail): MarketplaceE
     para(`Hi ${escapeHtml(firstName(p.editorName))},`),
     para(
       `${p.newJobs} new ${plural} ${p.newJobs === 1 ? "has" : "have"} entered the pool since the last digest. ` +
-        `${p.totalWaiting} ${p.totalWaiting === 1 ? "job is" : "jobs are"} claimable in your scope right now — first editor to claim owns it.`,
+        `${p.totalWaiting} ${p.totalWaiting === 1 ? "job is" : "jobs are"} claimable in your scope right now: first editor to claim owns it.`,
     ),
     rows
       ? `<table role="presentation" style="width:100%;border-collapse:collapse;margin:0 0 16px;">${rows}</table>`
@@ -325,7 +325,7 @@ export function buildEditorJobDigestEmail(p: EditorJobDigestEmail): MarketplaceE
     atCap
       ? para(
           `<strong style="color:${EMAIL_BRAND.warning};">You're at your limit of ${p.maxActiveClaims} active jobs.</strong> ` +
-            `Deliver one before you can claim another — these will still be there (or gone to another editor) when you have a free slot.`,
+            `Deliver one before you can claim another: these will still be there (or gone to another editor) when you have a free slot.`,
         )
       : para(
           `You're holding ${p.activeClaims} of ${p.maxActiveClaims} active jobs, so you can claim ${p.maxActiveClaims - p.activeClaims} more.`,
@@ -380,7 +380,7 @@ export function buildEditorClaimConfirmedEmail(
     para(escapeHtml(d.sentence)),
     p.assetCount > 0
       ? para(
-          `${p.assetCount} ingredient file${p.assetCount === 1 ? "" : "s"} came with it — download them from the job on your marketplace board.`,
+          `${p.assetCount} ingredient file${p.assetCount === 1 ? "" : "s"} came with it. Download them from the job on your marketplace board.`,
         )
       : para(
           "No ingredient files came with this one, so work from the reference video on the job.",
@@ -389,7 +389,7 @@ export function buildEditorClaimConfirmedEmail(
       ? para(
           `This takes you to ${p.activeClaims} of ${p.maxActiveClaims} active jobs.` +
             (p.activeClaims >= p.maxActiveClaims
-              ? " That's your limit — deliver one to free a slot."
+              ? " That's your limit: deliver one to free a slot."
               : ""),
         )
       : "",
@@ -432,7 +432,7 @@ export function buildEditorClaimReturnedEmail(
     para(
       p.cancelled
         ? "It had already been re-offered once, so it has now been cancelled and the creator refunded. There is nothing further to deliver."
-        : "It has gone back into the pool for another editor to pick up. If you still want it, you can claim it again — but so can anyone else.",
+        : "It has gone back into the pool for another editor to pick up. If you still want it, you can claim it again, but so can anyone else.",
     ),
     para("This also frees one of your active job slots."),
     emailButton(link(p.marketplacePath), "Open the marketplace"),
@@ -440,7 +440,7 @@ export function buildEditorClaimReturnedEmail(
   ].join("");
   return {
     subject: p.cancelled
-      ? `“${label}” was cancelled — the delivery window ran out`
+      ? `“${label}” was cancelled: the delivery window ran out`
       : `“${label}” went back to the pool`,
     html: emailShell(inner),
   };
@@ -481,7 +481,7 @@ export function buildCreatorRequestClaimedEmail(
     ),
     para(escapeHtml(d.sentence)),
     para(
-      "If it doesn't come back in time, we return it to the pool automatically and tell you — and if nobody else takes it, your credits go back.",
+      "If it doesn't come back in time, we return it to the pool automatically and tell you, and if nobody else takes it, your credits go back.",
     ),
     emailButton(link(p.linkPath), "View the request"),
     creatorFootnote(),
@@ -528,7 +528,7 @@ export function buildCreatorRequestDeliveredEmail(
     sched
       ? para(
           late
-            ? `This one was scheduled for ${escapeHtml(formatInstantUtc(sched))}, which has already passed — the post was held rather than published without the edit, so pick a new time when you add the cut.`
+            ? `This one was scheduled for ${escapeHtml(formatInstantUtc(sched))}, which has already passed: the post was held rather than published without the edit, so pick a new time when you add the cut.`
             : `You have this scheduled for ${escapeHtml(formatInstantUtc(sched))}, so there's still time to get it on the post.`,
         )
       : "",
@@ -592,8 +592,8 @@ export function buildCreatorRequestCancelledEmail(
     eyebrow("Editing", EMAIL_BRAND.danger),
     heading(
       delivery
-        ? "Edit request cancelled — the editor didn't deliver"
-        : "Edit request cancelled — nobody claimed it",
+        ? "Edit request cancelled: the editor didn't deliver"
+        : "Edit request cancelled: nobody claimed it",
     ),
     para(`Hi ${escapeHtml(firstName(p.creatorName))},`),
     para(
@@ -604,7 +604,7 @@ export function buildCreatorRequestCancelledEmail(
     para(refund),
     para(
       delivery
-        ? "You can raise it again whenever you like — it goes back to the front of an empty queue rather than behind the editor who dropped it."
+        ? "You can raise it again whenever you like: it goes back to the front of an empty queue rather than behind the editor who dropped it."
         : "Raising it again with a shorter brief, or fewer ingredients, usually gets it claimed faster.",
     ),
     emailButton(link(p.linkPath), "Raise it again"),
@@ -612,8 +612,8 @@ export function buildCreatorRequestCancelledEmail(
   ].join("");
   return {
     subject: delivery
-      ? "Edit request cancelled — the editor didn't deliver"
-      : "Edit request cancelled — nobody claimed it",
+      ? "Edit request cancelled: the editor didn't deliver"
+      : "Edit request cancelled: nobody claimed it",
     html: emailShell(inner),
   };
 }
@@ -641,13 +641,13 @@ export function buildCreatorPostHeldEmail(p: CreatorPostHeldEmail): MarketplaceE
     ),
     para(escapeHtml(p.gateExplanation)),
     para(
-      "Nothing was published and nothing was lost — the post is waiting for you.",
+      "Nothing was published and nothing was lost: the post is waiting for you.",
     ),
     emailButton(link(p.linkPath), "Open the post"),
     creatorFootnote(),
   ].join("");
   return {
-    subject: `Post on hold — ${p.gateLabel.toLowerCase()}`,
+    subject: `Post on hold: ${p.gateLabel.toLowerCase()}`,
     html: emailShell(inner),
   };
 }
@@ -667,7 +667,7 @@ export function buildCreatorPostRescheduleEmail(
     para(`Hi ${escapeHtml(firstName(p.creatorName))},`),
     para(escapeHtml(p.explanation)),
     para(
-      "We deliberately don't auto-publish a post whose time has already passed — posting a 9am video at 4pm is its own problem — so the call is yours.",
+      "We deliberately don't auto-publish a post whose time has already passed (posting a 9am video at 4pm is its own problem), so the call is yours.",
     ),
     emailButton(link(p.linkPath), "Pick a new time"),
     creatorFootnote(),

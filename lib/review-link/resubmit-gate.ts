@@ -31,7 +31,7 @@ export const RESUBMIT_NEEDS_VIDEO_MESSAGE =
 
 /** Shown when the attached video is the very one the reviewer decided on. */
 export const RESUBMIT_NEEDS_NEW_VIDEO_MESSAGE =
-  "Replace the video first — this is the same cut the reviewer already decided on.";
+  "Replace the video first: this is the same cut the reviewer already decided on.";
 
 /**
  * Structural, not a Prisma payload, so a route, a client component and a unit

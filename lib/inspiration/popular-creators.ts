@@ -791,7 +791,7 @@ async function resolveCampaignNiche(campaignId: string): Promise<string> {
   }
   if (!resolved) {
     throw new Error(
-      "This campaign has no niche yet — set a niche on the campaign first, then assign creators to it.",
+      "This campaign has no niche yet. Set a niche on the campaign first, then assign creators to it.",
     );
   }
   return resolved;

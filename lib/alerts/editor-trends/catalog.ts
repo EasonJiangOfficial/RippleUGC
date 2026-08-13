@@ -114,7 +114,7 @@ export function buildAlertCopy(
     case "EDITOR_THROUGHPUT_STRONG":
       return {
         title: "Strong editing throughput",
-        message: `${fmt(ctx.videosEdited7d)} videos edited in the last 7 days — great momentum. Keep the cadence going.`,
+        message: `${fmt(ctx.videosEdited7d)} videos edited in the last 7 days, great momentum. Keep the cadence going.`,
       };
     case "EDITOR_QUEUE_CLEARED":
       return {

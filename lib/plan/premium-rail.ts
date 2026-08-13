@@ -286,7 +286,7 @@ export function evaluatePremiumRailOffer(
         detail:
           `You have ${premiumRailCredits(gate.balanceCredits)}. ` +
           `A premium post to ${platformCount} platform${platformCount === 1 ? "" : "s"} costs ` +
-          `${premiumRailCredits(requiredCredits)} — top up to use it.`,
+          `${premiumRailCredits(requiredCredits)}. Top up to use it.`,
       },
       creditMetered: true,
       requiredCredits,

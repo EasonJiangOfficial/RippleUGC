@@ -358,7 +358,7 @@ async function runUltraDispatch(
         return {
           ok: false,
           reason: "campaign-paused",
-          error: "Campaign is paused (0 daily videos) — resume it to schedule this post.",
+          error: "Campaign is paused (0 daily videos). Resume it to schedule this post.",
         };
       }
       // The claim matched 0 rows. Re-read the row and disambiguate WHY:
@@ -403,7 +403,7 @@ async function runUltraDispatch(
         return {
           ok: false,
           reason: "no-slot",
-          error: "No available posting slot — capacity/backlog issue.",
+          error: "No available posting slot: capacity/backlog issue.",
         };
       }
       // Any other failure — a scheduling misconfig (missing VA/profile, malformed

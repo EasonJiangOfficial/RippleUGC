@@ -433,20 +433,20 @@ function anomalySubject(input: AnomalyEmailInput): string {
     const areaLabel = `${areas} area${areas === 1 ? "" : "s"}`;
     const nLabel =
       input.multiplier === null ? "sharp rise vs" : `${input.multiplier}x`;
-    return `[RippleUGC] ⚠ Error influx — ${nLabel} normal (${areaLabel})`;
+    return `[RippleUGC] ⚠ Error influx: ${nLabel} normal (${areaLabel})`;
   }
   if (input.code === "ANOMALY_SPIKE") {
     return input.multiplier === null
-      ? `[RippleUGC] ⚠ Spike: ${input.area} — new error surge`
+      ? `[RippleUGC] ⚠ Spike: ${input.area}, new error surge`
       : `[RippleUGC] ⚠ Spike: ${input.area} ${input.multiplier}x baseline`;
   }
-  return `[RippleUGC] 🔴 OUTAGE: ${input.area} — sustained CRITICAL`;
+  return `[RippleUGC] 🔴 OUTAGE: ${input.area}, sustained CRITICAL`;
 }
 
 function anomalyHeadline(input: AnomalyEmailInput): string {
   if (input.code === "ANOMALY_INFLUX") return "Error influx across the platform";
   if (input.code === "ANOMALY_SPIKE") return `Error spike in ${input.area}`;
-  return `Outage — ${input.area} is hard-down`;
+  return `Outage: ${input.area} is hard-down`;
 }
 
 /** One-line "what this usually means" triage hint. */

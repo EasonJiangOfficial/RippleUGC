@@ -225,10 +225,10 @@ export function buildPrivateChannelOverwrites(input: {
 /** Channel topic per kind — visible in the header, so it doubles as the brief. */
 const KIND_TOPIC: Record<ProvisionedChannelKind, string> = {
   support:
-    "Private support channel — only you and the Ripple team can see this. " +
+    "Private support channel: only you and the Ripple team can see this. " +
     "Ask anything about your account, posting, or payouts here.",
   editing:
-    "Private editing channel — only you and the Ripple team can see this. " +
+    "Private editing channel: only you and the Ripple team can see this. " +
     "Drop raw footage, edit requests and feedback here.",
 };
 
@@ -274,12 +274,12 @@ export function buildWelcomeMessage(
   const intro = `<@${discordUserId}> welcome to Ripple.`;
   if (kind === "support") {
     return (
-      `${intro} This is your private support channel — only you and the Ripple team ` +
+      `${intro} This is your private support channel: only you and the Ripple team ` +
       "can see it. Ask us anything here."
     );
   }
   return (
-    `${intro} This is your private editing channel — only you and the Ripple team ` +
+    `${intro} This is your private editing channel: only you and the Ripple team ` +
     "can see it. Post raw footage and edit requests here and an editor will pick them up."
   );
 }

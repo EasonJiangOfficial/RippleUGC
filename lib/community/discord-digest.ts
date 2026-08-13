@@ -713,7 +713,7 @@ function clampField(value: string): string {
 function performanceLine(p: ViewPerformance | null): string | null {
   switch (p) {
     case "up":
-      return "📈 Doing well — up on your recent average";
+      return "📈 Doing well, up on your recent average";
     case "flat":
       return "➡️ About the same as your recent average";
     case "down":
@@ -797,7 +797,7 @@ export function formatDigestEmbed(
     if (d.roadmap.totalSteps > 0) {
       const position = `Step ${d.roadmap.currentStep} of ${d.roadmap.totalSteps}`;
       parts.push(
-        d.roadmap.nextTitle ? `${position} — ${d.roadmap.nextTitle}` : position,
+        d.roadmap.nextTitle ? `${position}: ${d.roadmap.nextTitle}` : position,
       );
     }
     parts.push(`${d.roadmap.itemsLeft} step${d.roadmap.itemsLeft === 1 ? "" : "s"} left`);
@@ -830,12 +830,12 @@ export function formatDigestEmbed(
   if (fields.length === 1) {
     fields.push({
       name: "📋 Today",
-      value: "You're caught up — see the summary card above for your plan.",
+      value: "You're caught up. See the summary card above for your plan.",
     });
   }
 
   return {
-    title: `Your daily rundown — ${dateLabel}`,
+    title: `Your daily rundown, ${dateLabel}`,
     description:
       "Here's your plan for today across every brand you're working with.",
     color: DIGEST_COLOR,

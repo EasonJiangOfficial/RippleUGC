@@ -175,7 +175,7 @@ export function buildRoadmapCompletedClient(p: RoadmapDoneClient): {
 } {
   const inner = [
     `<p style="font-size:20px;font-weight:700;margin:0 0 8px;">🎉 You did it, ${escapeHtml(firstName(p.memberName))}!</p>`,
-    `<p>You've completed <strong>every step</strong> of your <strong>${escapeHtml(p.communityName)}</strong> roadmap. That's the whole journey — congratulations.</p>`,
+    `<p>You've completed <strong>every step</strong> of your <strong>${escapeHtml(p.communityName)}</strong> roadmap. That's the whole journey, congratulations.</p>`,
     `<div style="margin-top:16px;">${emailButton(`${appUrl()}/dashboard`, "Open your dashboard")}</div>`,
   ].join("");
   return { subject: `🎉 You finished the ${p.communityName} roadmap!`, html: emailShell(inner) };

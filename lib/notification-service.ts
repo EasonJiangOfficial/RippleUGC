@@ -404,8 +404,8 @@ export async function notifyRoadmapStepReminder(params: {
   const type = overdue ? "ROADMAP_STEP_OVERDUE" : "ROADMAP_STEP_DUE";
   const title = overdue ? "Roadmap step overdue" : "Roadmap step due today";
   const body = overdue
-    ? `"${stepTitle}" is past due — open your roadmap to complete it.`
-    : `"${stepTitle}" is due today — open your roadmap to complete it.`;
+    ? `"${stepTitle}" is past due. Open your roadmap to complete it.`
+    : `"${stepTitle}" is due today. Open your roadmap to complete it.`;
   const linkUrl = "/community/roadmap";
   const inbox = await createInAppNotification({
     userId, type, title, body, linkUrl,
@@ -430,8 +430,8 @@ export async function notifyTodoReminder(params: {
   const type = overdue ? "TODO_OVERDUE" : "TODO_DUE";
   const notifTitle = overdue ? "To-do overdue" : "To-do due today";
   const body = overdue
-    ? `Your to-do "${title}" is past due — open your dashboard to complete it.`
-    : `Your to-do "${title}" is due today — open your dashboard to complete it.`;
+    ? `Your to-do "${title}" is past due. Open your dashboard to complete it.`
+    : `Your to-do "${title}" is due today. Open your dashboard to complete it.`;
   const linkUrl = "/community/dashboard";
   const inbox = await createInAppNotification({
     userId, type, title: notifTitle, body, linkUrl,
@@ -452,7 +452,7 @@ export async function notifyWeeklyGoalReminder(params: {
   const { userId, goalId, dueDay, title, overdue } = params;
   const type = overdue ? "WEEKLY_GOAL_OVERDUE" : "WEEKLY_GOAL_DUE";
   const notifTitle = overdue ? "Weekly goal overdue" : "Weekly goal due today";
-  const body = overdue ? `Your weekly goal "${title}" is past due — open your dashboard to complete it.` : `Your weekly goal "${title}" is due today — open your dashboard to complete it.`;
+  const body = overdue ? `Your weekly goal "${title}" is past due. Open your dashboard to complete it.` : `Your weekly goal "${title}" is due today. Open your dashboard to complete it.`;
   const linkUrl = "/dashboard";
   const inbox = await createInAppNotification({ userId, type, title: notifTitle, body, linkUrl, dedupeKey: `weeklygoal-${overdue ? "overdue" : "due"}:${goalId}:${dueDay}` });
   if (inbox.ok && !inbox.deduped) await maybePingCreatorAlert({ userId, type, title: notifTitle, body, linkUrl });
@@ -636,7 +636,7 @@ export async function notifyEditorThroughputStrong(params: {
   videosEdited7d: number;
 }): Promise<void> {
   const title = "Strong editing week";
-  const body = `You finished ${params.videosEdited7d} video${params.videosEdited7d === 1 ? "" : "s"} in the last 7 days — great momentum.`;
+  const body = `You finished ${params.videosEdited7d} video${params.videosEdited7d === 1 ? "" : "s"} in the last 7 days, great momentum.`;
   await createNotification({
     userId: params.editorUserId,
     type: "EDITOR_THROUGHPUT_STRONG",
@@ -694,7 +694,7 @@ export async function notifyVaVideoScheduled(params: {
   const creatorName = creator?.name?.trim() || "A creator";
   const label = normalizeVideoLabel(params.videoLabel);
   const title = "Video scheduled";
-  const body = `${creatorName} scheduled "${label}" — review warmup and posting prep.`;
+  const body = `${creatorName} scheduled "${label}". Review warmup and posting prep.`;
   const linkUrl = "/va";
   const type = "VA_VIDEO_SCHEDULED";
 

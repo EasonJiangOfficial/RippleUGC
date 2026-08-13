@@ -123,7 +123,7 @@ export async function joinBrandCampaign({
       ok: false,
       code: "OWN_CAMPAIGN",
       message:
-        "This is a campaign you created — it's already yours. To test joining, use a different creator account.",
+        "This is a campaign you created. It's already yours. To test joining, use a different creator account.",
     };
   }
 

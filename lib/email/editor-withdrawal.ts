@@ -129,14 +129,14 @@ export function buildEditorWithdrawalRequestEmail(
   const amount = formatMoneyBothUnits(params.amountCents);
   const actionUrl = `${params.appBaseUrl.replace(/\/+$/, "")}/admin?tab=editors`;
 
-  const subject = `Editor withdrawal request — ${amount.split(" ")[0]} for ${who}`;
+  const subject = `Editor withdrawal request: ${amount.split(" ")[0]} for ${who}`;
 
   const inner = [
     emailEyebrow("Editor payouts"),
     emailHeading("An editor asked to be paid"),
     emailParagraph(
       `<strong>${escapeHtml(who)}</strong> requested a withdrawal. Nothing has ` +
-        `been sent — Ripple does not pay editors automatically. Pay this from ` +
+        `been sent: Ripple does not pay editors automatically. Pay this from ` +
         `PayPal by hand, then mark the request as paid so the amount stops ` +
         `counting against their balance.`,
     ),
@@ -157,7 +157,7 @@ export function buildEditorWithdrawalRequestEmail(
     emailButton(actionUrl, "Open the withdrawal queue"),
     emailFootnote(
       `1 credit = $1.00. This is a contractor payment out of Ripple's own ` +
-        `revenue — it is not escrow and not a brand payout. Marking it paid ` +
+        `revenue: it is not escrow and not a brand payout. Marking it paid ` +
         `records that YOU sent it; it does not contact PayPal.`,
     ),
   ].join("");

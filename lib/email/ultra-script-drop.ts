@@ -36,11 +36,11 @@ export function buildUltraScriptDropEmail(input: UltraScriptDropEmailInput): {
     input.formatName
       ? `<p style="color:#6b7280;margin:0 0 8px;">Today's format: <strong>${escapeHtml(input.formatName)}</strong></p>`
       : "",
-    `<p style="color:#6b7280;margin:0 0 16px;">Each script is pulled from your brand's top inspiration videos — open the planner to see the reference and start filming.</p>`,
+    `<p style="color:#6b7280;margin:0 0 16px;">Each script is pulled from your brand's top inspiration videos. Open the planner to see the reference and start filming.</p>`,
     emailButton(`${appUrl()}/posts`, "Open your planner"),
   ].join("");
   return {
-    subject: `${countLabel} ready — ${input.campaignName}`,
+    subject: `${countLabel} ready: ${input.campaignName}`,
     html: emailShell(inner),
   };
 }

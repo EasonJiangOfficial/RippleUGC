@@ -244,7 +244,7 @@ export const COMPOSER_STEP_HINTS: Record<ComposerStepId, string> = {
   campaign:
     "It decides which accounts you can post to, and fills in your default hashtags.",
   video: "Upload the file you want Ripple to post for you.",
-  reference: "Optional — pick a video to model this one on, or skip it.",
+  reference: "Optional: pick a video to model this one on, or skip it.",
   // ⚠️ NOT "optional — upload files" any more. The DECISION is optional; the
   // material is not, once the decision is yes (owner, 2026-08-08).
   assets:
@@ -292,7 +292,7 @@ export function platformGapMessage(gap: PlatformSettingsGap): string {
     case "tiktok-privacy":
       return `TikTok @${gap.username}: pick who can view this post under Advanced settings.`;
     case "tiktok-capabilities":
-      return `TikTok @${gap.username}: still loading this account's TikTok options — open Advanced settings, or deselect the account.`;
+      return `TikTok @${gap.username}: still loading this account's TikTok options. Open Advanced settings, or deselect the account.`;
     case "youtube-title":
       return `YouTube @${gap.username}: add a title under Advanced settings.`;
     case "youtube-kids":

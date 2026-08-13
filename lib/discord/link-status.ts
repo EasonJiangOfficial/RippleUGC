@@ -92,7 +92,7 @@ const NOTICES: Readonly<Record<DiscordLinkStatus, DiscordLinkNotice>> = {
     tone: "success",
     title: "Discord connected",
     message:
-      "Your Discord account is connected. We only read your username — we never post as you.",
+      "Your Discord account is connected. We only read your username: we never post as you.",
     retryLabel: null,
   },
   already_linked: {
@@ -124,7 +124,7 @@ const NOTICES: Readonly<Record<DiscordLinkStatus, DiscordLinkNotice>> = {
     title: "That link request expired",
     message:
       "A connection request is only valid for ten minutes and only for the session that " +
-      "started it. Nothing was connected — start again from this page.",
+      "started it. Nothing was connected. Start again from this page.",
     retryLabel: "Start again",
   },
   no_code: {
@@ -145,7 +145,7 @@ const NOTICES: Readonly<Record<DiscordLinkStatus, DiscordLinkNotice>> = {
     title: "Discord connecting isn't switched on yet",
     message:
       "Our Discord app credentials aren't set up on this deployment, so the connection " +
-      "can't be completed. Nothing you did, and trying again won't help — we're on it.",
+      "can't be completed. Nothing you did, and trying again won't help. We're on it.",
     retryLabel: null,
   },
   exchange_failed: {

@@ -311,7 +311,7 @@ export async function getEditorWithdrawalSummary(
 function taxRefusalMessage(summary: EditorWithdrawalSummary): string {
   if (summary.usPerson === null) {
     return (
-      "Answer the tax question on your payout details first — whether you are " +
+      "Answer the tax question on your payout details first: whether you are " +
       "a US person decides which form we need from you. We have to have it on " +
       "file BEFORE you are paid, not after."
     );
@@ -362,7 +362,7 @@ export async function requestEditorWithdrawal(
       ok: false,
       refusal: "NO_DESTINATION",
       error:
-        "Add your PayPal email before requesting a withdrawal — there is " +
+        "Add your PayPal email before requesting a withdrawal: there is " +
         "nowhere to send the money without it.",
       summary,
     };
@@ -401,7 +401,7 @@ export async function requestEditorWithdrawal(
       error:
         `You need ${formatCredits(EDITOR_WITHDRAWAL_MINIMUM_CENTS)} credits ` +
         `($${formatCredits(EDITOR_WITHDRAWAL_MINIMUM_CENTS)}) to withdraw. ` +
-        `You have ${summary.availableCredits} — ` +
+        `You have ${summary.availableCredits}, ` +
         `${formatCredits(summary.shortfallCents)} more to go.`,
       summary,
     };
@@ -423,7 +423,7 @@ export async function requestEditorWithdrawal(
       ok: false,
       refusal: "NO_DESTINATION",
       error:
-        "Add your PayPal email before requesting a withdrawal — there is " +
+        "Add your PayPal email before requesting a withdrawal: there is " +
         "nowhere to send the money without it.",
       summary,
     };

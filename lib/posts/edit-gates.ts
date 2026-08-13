@@ -515,4 +515,4 @@ export function editGateSurface(
  * is NOT acceptable is copy that promises 24 while the sweep refunds at 96.
  */
 export const AUTO_EDIT_SCHEDULE_NOTICE =
-  `Editing can take up to ${EDIT_TURNAROUND_WORST_CASE_HOURS} hours — take that into account when you pick a time. This post won't go out until the edit is back and approved.`;
+  `Editing can take up to ${EDIT_TURNAROUND_WORST_CASE_HOURS} hours. Take that into account when you pick a time. This post won't go out until the edit is back and approved.`;

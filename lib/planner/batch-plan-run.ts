@@ -246,7 +246,7 @@ export async function resolveItemSource(
       return {
         ok: false,
         code: "UPLOAD_FAILED",
-        message: "The file is no longer available — re-pick it.",
+        message: "The file is no longer available. Re-pick it.",
       };
     }
     try {
@@ -269,7 +269,7 @@ export async function resolveItemSource(
     return {
       ok: false,
       code: "DRIVE_IMPORT_FAILED",
-      message: "No Drive file id for this row — re-scan the folder.",
+      message: "No Drive file id for this row. Re-scan the folder.",
     };
   }
   try {
@@ -459,7 +459,7 @@ export async function runBatchPlan(args: BatchRunArgs): Promise<BatchRunResult> 
           // per-item report even when every item failed, so this is a lost or
           // malformed BODY — the rows may exist. Not a refusal.
           planError =
-            "The rows were submitted but the server didn't confirm them. Retry is safe — it won't create or charge a second copy.";
+            "The rows were submitted but the server didn't confirm them. Retry is safe: it won't create or charge a second copy.";
         }
       } else {
         // ⚠️ A REFUSED BATCH IS EVERY ITEM'S FAILURE, WITH THE SERVER'S OWN
@@ -479,7 +479,7 @@ export async function runBatchPlan(args: BatchRunArgs): Promise<BatchRunResult> 
       // A throw: DNS, offline, an abort, or a connection dropped while the
       // route was committing. The rows may exist. Never `ROW_FAILED`.
       planError =
-        "Lost the connection before these were confirmed. Retry is safe — it won't create or charge a second copy.";
+        "Lost the connection before these were confirmed. Retry is safe: it won't create or charge a second copy.";
     }
 
     if (planned === null) {
@@ -509,7 +509,7 @@ export async function runBatchPlan(args: BatchRunArgs): Promise<BatchRunResult> 
             phase: "plan",
             code: "UNKNOWN_COMMIT",
             message:
-              "The server didn't report on this one. Retry is safe — it won't create or charge a second copy.",
+              "The server didn't report on this one. Retry is safe: it won't create or charge a second copy.",
           },
         );
       }

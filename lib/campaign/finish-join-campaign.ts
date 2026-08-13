@@ -653,7 +653,7 @@ export async function finishJoinOpenCampaign(
           kind: "fail",
           code: "OWN_CAMPAIGN",
           message:
-            "This campaign belongs to your brand — it's already yours. Manage it from your brand's campaigns instead of joining it.",
+            "This campaign belongs to your brand. It's already yours. Manage it from your brand's campaigns instead of joining it.",
         };
       }
 

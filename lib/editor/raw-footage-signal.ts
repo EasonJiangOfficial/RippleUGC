@@ -151,7 +151,7 @@ async function stampAndNotifyLiveTasks(
           type: "EDITOR_POOL_TASK_AVAILABLE",
           title: "Footage ready to edit",
           body:
-            "The creator uploaded raw footage — this edit is ready to claim in the editor queue.",
+            "The creator uploaded raw footage: this edit is ready to claim in the editor queue.",
           linkUrl: "/editor/queue",
           dedupeKey: `editor-footage-ready:${task.scheduledPostId}:${userId}`,
         }).catch(() => null);

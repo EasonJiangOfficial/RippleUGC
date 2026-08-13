@@ -252,7 +252,7 @@ export const PLAN_CARD_TAGLINES: Record<SoldTier, string> = {
   // names the axis that is NOT purchasable at any price: API posting headroom,
   // which has no credit price at all (`POST` is absent from rate-table v2).
   pro: "Every feature, plus the credits to run the phone-farm rail.",
-  max: "The API-posting ceiling money can't buy on Pro — 100 a day.",
+  max: "The API-posting ceiling money can't buy on Pro: 100 a day.",
 };
 
 /**
@@ -280,11 +280,11 @@ export const PLAN_CARD_HIGHLIGHTS: Record<SoldTier, readonly string[]> = {
   ],
   pro: [
     campaignLabel(PLAN_LIMITS.pro.campaigns),
-    `${PLAN_LIMITS.pro.postsPerDay} API posts / day — no credits`,
+    `${PLAN_LIMITS.pro.postsPerDay} API posts / day, no credits`,
     `${MONTHLY_CREDIT_ALLOTMENT.PRO} credits / month`,
   ],
   max: [
-    `${PLAN_LIMITS.max.postsPerDay} API posts / day — no credits`,
+    `${PLAN_LIMITS.max.postsPerDay} API posts / day, no credits`,
     `${MONTHLY_CREDIT_ALLOTMENT.MAX} credits / month`,
     // The one bullet PRO cannot match at any price. Derived from the registry
     // so the card cannot claim a benefit that has no enforcement point.

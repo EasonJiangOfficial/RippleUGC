@@ -253,10 +253,10 @@ export function buildInvoicePage1Svg(data: InvoiceRenderData): string {
   ${halftoneBand(60, 590, 730, 4)}
 
   <text x="60" y="672" font-family="${MONO}" font-size="10" letter-spacing="3" fill="${BLUE}" font-weight="700">A NOTE FROM RIPPLE</text>
-  <text x="60" y="700" font-family="${SANS}" font-size="19" font-weight="700" fill="${INK}">Hi ${esc(orgName)} —</text>
+  <text x="60" y="700" font-family="${SANS}" font-size="19" font-weight="700" fill="${INK}">Hi ${esc(orgName)},</text>
   ${textLines(paragraphLines, 60, 726, 20, `font-family="${SANS}" font-size="14" fill="${GREY}"`)}
   ${textLines(questionsLines, 60, 726 + paragraphLines.length * 20 + 20, 20, `font-family="${SANS}" font-size="14" fill="${GREY}"`)}
-  <text x="60" y="${726 + paragraphLines.length * 20 + 20 + questionsLines.length * 20 + 18}" font-family="${MONO}" font-size="11" fill="${GREY}">— The Ripple UGC Team</text>
+  <text x="60" y="${726 + paragraphLines.length * 20 + 20 + questionsLines.length * 20 + 18}" font-family="${MONO}" font-size="11" fill="${GREY}">The Ripple UGC Team</text>
 
   <!-- Bottom summary strip -->
   <line x1="60" y1="990" x2="790" y2="990" stroke="${INK}" stroke-width="1.4"/>
@@ -302,7 +302,7 @@ export function buildInvoicePage2Svg(data: InvoiceRenderData): string {
   const taxPct = data.subtotal > 0 ? Math.round((data.tax / data.subtotal) * 1000) / 10 : 0;
 
   const dueDateLabel = data.dueDate ? fmtDate(data.dueDate) : "—";
-  const edgeText = `RIPPLE UGC — CREATOR BILLING /// DOC 002—002 /// 37.5485°N 122.9886°W /// ${fmtMonYear(data.invoiceDate)}`;
+  const edgeText = `RIPPLE UGC /// CREATOR BILLING /// DOC 002-002 /// 37.5485°N 122.9886°W /// ${fmtMonYear(data.invoiceDate)}`;
 
   // Line-item table rows — dynamic per-item height (title + wrapped
   // description) so multiple/long-description items never collide with the
@@ -406,7 +406,7 @@ export function buildInvoicePage2Svg(data: InvoiceRenderData): string {
     <defs><clipPath id="tile-clip-${tableBottom}"><rect x="450" y="${tableBottom + 76}" width="340" height="130"/></clipPath></defs>
     ${halftoneBand(700, tableBottom + 92, 90, 4).replace(new RegExp(BLUE, "g"), "#FFFFFF")}
   </g>
-  <text x="474" y="${tableBottom + 104}" font-family="${MONO}" font-size="10" letter-spacing="2" fill="#EAF1FF">TOTAL DUE — ${fmtDate(data.invoiceDate)}</text>
+  <text x="474" y="${tableBottom + 104}" font-family="${MONO}" font-size="10" letter-spacing="2" fill="#EAF1FF">TOTAL DUE: ${fmtDate(data.invoiceDate)}</text>
   <text x="474" y="${tableBottom + 148}" font-family="${SANS}" font-size="34" font-weight="800" fill="#FFFFFF">${fmtMoney(data.total)}</text>
   <text x="474" y="${tableBottom + 180}" font-family="${MONO}" font-size="10" letter-spacing="1.5" fill="#EAF1FF">${esc(totalTileCaption)}</text>
 

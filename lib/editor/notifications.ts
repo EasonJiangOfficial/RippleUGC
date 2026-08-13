@@ -428,8 +428,8 @@ export async function notifyEditorClaimReturned(
         ? "EDITOR_REQUEST_LAPSED_CANCELLED"
         : "EDITOR_REQUEST_LAPSED_REOPENED",
       title: opts.cancelled
-        ? "Your claim expired — the job was cancelled"
-        : "Your claim expired — the job went back to the pool",
+        ? "Your claim expired: the job was cancelled"
+        : "Your claim expired: the job went back to the pool",
       body: truncate(
         opts.cancelled
           ? `The delivery window on ${label} ran out. It had already been re-offered once, so it was cancelled and the creator refunded. This frees one of your active job slots.`
@@ -645,8 +645,8 @@ export async function notifyCreatorRequestCancelled(
       type: "EDIT_REQUEST_CANCELLED",
       title:
         cause === "DELIVERY_TIMEOUT"
-          ? "Edit request cancelled — editor didn't deliver"
-          : "Edit request cancelled — nobody claimed it",
+          ? "Edit request cancelled: editor didn't deliver"
+          : "Edit request cancelled: nobody claimed it",
       body,
       linkUrl: creatorEditRequestLink(row?.scheduledPostId),
       dedupeKey: `edit-request-cancelled:${editRequestId}`,
@@ -701,7 +701,7 @@ export async function notifyCreatorPostHeldByEditGate(
     const res = await createNotification({
       userId: creatorUserId,
       type: "POST_HELD_EDIT_GATE",
-      title: `Post on hold — ${EDIT_GATE_LABEL[gate].toLowerCase()}`,
+      title: `Post on hold: ${EDIT_GATE_LABEL[gate].toLowerCase()}`,
       body: truncate(EDIT_GATE_EXPLANATION[gate], 200),
       linkUrl: `${CREATOR_POST_PATH_PREFIX}${scheduledPostId}`,
       dedupeKey: `post-held-edit-gate:${scheduledPostId}:${gate}`,

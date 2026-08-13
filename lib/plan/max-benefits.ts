@@ -176,7 +176,7 @@ export function plannerRunwayRows(plan: Plan): number {
 export const MAX_ONLY_BENEFITS: readonly MaxBenefit[] = Object.freeze([
   {
     id: "api-post-headroom",
-    label: "100 API posts a day — 40 more than Pro, and not buyable with credits",
+    label: "100 API posts a day, 40 more than Pro, and not buyable with credits",
     enforcedAt: "lib/plan.ts (canCreatePost → PLAN_LIMITS[plan].postsPerDay)",
     // ⚠️ HONEST: this one is NOT free to serve. Post-for-Me bills per post.
     // It is on the list because it is the single biggest NON-PURCHASABLE axis
@@ -186,11 +186,11 @@ export const MAX_ONLY_BENEFITS: readonly MaxBenefit[] = Object.freeze([
     purchasable: false,
     takenFrom: "nothing",
     costNote:
-      "Post-for-Me bills Ripple per API post, so the extra 40/day is real cost — but it is already shipped, already owner-settled, and no credit price exists for it.",
+      "Post-for-Me bills Ripple per API post, so the extra 40/day is real cost, but it is already shipped, already owner-settled, and no credit price exists for it.",
   },
   {
     id: "view-refresh-headroom",
-    label: "5 daily view refreshes — 2 more than Pro",
+    label: "5 daily view refreshes, 2 more than Pro",
     enforcedAt: "lib/refresh-cap.ts (claimDailyRefresh, both refresh routes)",
     marginalCost: "provider",
     purchasable: false,
@@ -200,13 +200,13 @@ export const MAX_ONLY_BENEFITS: readonly MaxBenefit[] = Object.freeze([
   },
   {
     id: "planner-runway",
-    label: "Four times the planner runway — 120 open slots per campaign, not 30",
+    label: "Four times the planner runway: 120 open slots per campaign, not 30",
     enforcedAt: "lib/posts/ensure-daily-rows.ts (plannerRunwayRows)",
     marginalCost: "none",
     purchasable: false,
     takenFrom: "nothing",
     costNote:
-      "Empty ScheduledPost shells in our own Postgres — no video, no targets, no publish job, skipped by the recovery sweep. Costs Ripple nothing until filled.",
+      "Empty ScheduledPost shells in our own Postgres: no video, no targets, no publish job, skipped by the recovery sweep. Costs Ripple nothing until filled.",
   },
 ]);
 

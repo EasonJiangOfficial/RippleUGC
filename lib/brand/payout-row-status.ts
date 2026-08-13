@@ -26,7 +26,7 @@ export function payoutRowDisabledReason(p: PayoutRowStatusInput): string | null 
   if (p.status === "SENT") return "Payout in flight, check back soon";
   if (p.status === "FAILED") {
     if (p.provider === "WISE" && p.providerPayoutId) {
-      return "Payout reached Wise — being reconciled; contact support";
+      return "Payout reached Wise, being reconciled; contact support";
     }
     return null; // allow retry
   }

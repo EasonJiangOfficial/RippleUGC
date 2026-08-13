@@ -760,7 +760,7 @@ async function handleTransferReversalEvent(
           userId: payment.brandId,
           type: "PAYMENT_FAILED",
           title: "Wise payout needs attention",
-          body: `We received a Wise ${eventType.replace("transfers#", "")} event for a creator payout. Please review this payment — manual reconciliation may be required.`,
+          body: `We received a Wise ${eventType.replace("transfers#", "")} event for a creator payout. Please review this payment: manual reconciliation may be required.`,
           linkUrl: `/brand/payments/${payment.id}`,
         });
       }
@@ -969,7 +969,7 @@ async function handleTransferStateChange(
               userId: payment.brandId,
               type: "PAYMENT_FAILED",
               title: "Creator payout reversed",
-              body: `A Wise payout that already completed for a creator was reversed (${state}). The money was returned but the creator still shows as paid — please review and remediate manually.`,
+              body: `A Wise payout that already completed for a creator was reversed (${state}). The money was returned but the creator still shows as paid. Please review and remediate manually.`,
               linkUrl: `/brand/payments/${payment.id}`,
             });
           }

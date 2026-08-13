@@ -523,7 +523,7 @@ export async function createEditRequest(
       status: 400,
       reason: "AUTO_EDIT_WITHOUT_MATERIAL",
       message:
-        "Add at least one clip, photo or sound effect — an editor needs material to cut from.",
+        "Add at least one clip, photo or sound effect: an editor needs material to cut from.",
     };
   }
 
@@ -835,7 +835,7 @@ export async function claimEditRequest(
         ok: false,
         status: 429,
         reason: CLAIM_REFUSAL.AT_CAPACITY,
-        message: `You're already working on ${activeClaims} jobs. Deliver one before claiming another — the limit is ${EDITOR_MAX_ACTIVE_CLAIMS}.`,
+        message: `You're already working on ${activeClaims} jobs. Deliver one before claiming another: the limit is ${EDITOR_MAX_ACTIVE_CLAIMS}.`,
         activeClaims,
         maxActiveClaims: EDITOR_MAX_ACTIVE_CLAIMS,
       };

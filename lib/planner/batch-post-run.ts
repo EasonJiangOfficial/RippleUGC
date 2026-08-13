@@ -331,7 +331,7 @@ export async function runBatchPost(
           phase: "plan",
           code: "UNKNOWN_COMMIT",
           message:
-            "Scheduled, but the server didn't confirm which post. Retry is safe — it won't schedule or charge a second copy.",
+            "Scheduled, but the server didn't confirm which post. Retry is safe: it won't schedule or charge a second copy.",
         });
         continue;
       }
@@ -363,7 +363,7 @@ export async function runBatchPost(
         phase: "plan",
         code: "UNKNOWN_COMMIT",
         message:
-          "Lost the connection before this one was confirmed. Retry is safe — it won't schedule or charge a second copy.",
+          "Lost the connection before this one was confirmed. Retry is safe: it won't schedule or charge a second copy.",
       });
     }
   }

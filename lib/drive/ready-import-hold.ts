@@ -106,7 +106,7 @@ async function notifyAssignedVa(input: ReadyImportHoldInput): Promise<void> {
     userId: assignment.vaUserId,
     type: "DRIVE_READY_UNMATCHED_IMPORT",
     title: "Drive READY import needs attention",
-    body: `"${input.fileName}" was imported but could not be matched to a script row — ${REASON_LABEL[input.reason]}. Attach it to the right post manually (or flag admin).`,
+    body: `"${input.fileName}" was imported but could not be matched to a script row: ${REASON_LABEL[input.reason]}. Attach it to the right post manually (or flag admin).`,
     linkUrl: "/va/approvals",
     dedupeKey: `drive-ready-unmatched:${input.videoId}`,
   });
