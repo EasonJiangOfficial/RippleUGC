@@ -165,4 +165,27 @@ describe("RegisterPage — existing-email bridge (feature #60)", () => {
     expect(await screen.findByPlaceholderText("000000")).toBeTruthy();
     expect(screen.queryByTestId("existing-email-bridge")).toBeNull();
   });
+
+  /**
+   * EDITOR ARRIVAL, EXISTING ACCOUNT (the /editors misroute Codex flagged):
+   * someone with a Ripple account already clicks "become an editor" on
+   * /editors → /become-editor → /register?callbackUrl=/become-editor → 409.
+   * The generic bridge above sends everyone to /enable-creator, which is the
+   * WRONG destination here: it would turn on the CREATOR side of an existing
+   * account instead of continuing the editor application. An editor arrival
+   * must bridge to /become-editor instead, so the authenticated user lands
+   * exactly where a fresh sign-up would have: the application step.
+   */
+  it("editor arrival + 409 bridges to /login with the become-editor callbackUrl, not enable-creator", async () => {
+    const user = userEvent.setup();
+    window.history.pushState({}, "", "/register?callbackUrl=%2Fbecome-editor");
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(409, { error: "Email already registered" }),
+    );
+    await submitSignup(user);
+
+    await screen.findByTestId("existing-email-bridge");
+    const link = screen.getByRole("link", { name: /sign in to continue/i });
+    expect(link).toHaveAttribute("href", "/login?callbackUrl=%2Fbecome-editor");
+  });
 });

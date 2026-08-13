@@ -77,3 +77,54 @@ describe("/editors landing — figures match the enforcing constants", () => {
     expect(m && Number(m[1])).toBe(cap);
   });
 });
+
+/**
+ * /editors — THE PAGE MAY NOT NAME A WITHDRAWAL RAIL AN EDITOR CANNOT ACTUALLY
+ * CONFIGURE. (Codex stop-gate finding: the page promised "PayPal or Wise";
+ * lib/editor/payout-account.ts — the one writer of an editor's stored payout
+ * destination, app/api/editor/payout-account/route.ts's only backing module —
+ * supports PayPal ONLY. There is no editor-facing way to register a Wise
+ * account, independent of whether EDITOR_PAYOUT_ENABLED is ever turned on.
+ * lib/editor/payout.ts's WISE rail exists purely for the flag-gated ADMIN
+ * manual-payout screen, which no editor ever touches.)
+ *
+ * This re-derives "what can an editor actually configure" from
+ * payout-account.ts's exports and fails the page copy the moment it claims a
+ * rail that module does not support — the same shape as the figures above,
+ * applied to a promise instead of a number.
+ */
+describe("/editors landing — advertised withdrawal rail matches what editors can configure", () => {
+  const payoutAccountSource = readFileSync(
+    join(ROOT, "lib/editor/payout-account.ts"),
+    "utf8",
+  );
+
+  it("payout-account.ts supports PayPal and has no Wise-shaped setter today", () => {
+    expect(payoutAccountSource).toMatch(
+      /export\s+(?:async\s+)?function\s+setEditorPayPalEmail/,
+    );
+    // If a Wise setter is ever added here, THIS assertion goes red first —
+    // update it, the page copy, and the next test together.
+    expect(payoutAccountSource).not.toMatch(
+      /export\s+(?:async\s+)?function\s+\w*[Ww]ise\w*/,
+    );
+  });
+
+  it("the pitch page's withdrawal copy names PayPal only, never Wise", () => {
+    // Scoped to the visible marketing paragraph, not the file-header comment
+    // block, which legitimately discusses lib/editor/payout.ts's admin-only
+    // WISE rail as an implementation note rather than a promise to editors.
+    const paragraph = pageSource.match(
+      /want cash, you request a withdrawal:[^`]*?on file before your first one\./,
+    );
+    expect(paragraph).not.toBeNull();
+    expect(paragraph![0]).toMatch(/PayPal/);
+    expect(paragraph![0]).not.toMatch(/Wise/);
+  });
+
+  it("the pitch page's <head> metadata description names PayPal only, never Wise", () => {
+    const metaSource = readFileSync(join(ROOT, "app/editors/page.tsx"), "utf8");
+    expect(metaSource).toMatch(/withdraw by PayPal/);
+    expect(metaSource).not.toMatch(/Wise/);
+  });
+});
