@@ -127,8 +127,12 @@ describe("PlannerSlideout — campaign picker is a dropdown", () => {
     expect(screen.queryByRole("button", { name: "Holiday Push" })).not.toBeInTheDocument();
     // Unselected validation message still renders in its warning color.
     const warning = screen.getByText("Select a campaign to continue");
-    expect(warning).toHaveClass("text-amber-600");
-    expect(warning).toHaveClass("dark:text-amber-400");
+    // Production paints this with raw Tailwind (`text-amber-600` plus a
+    // `dark:` twin); V2 uses the semantic token, which answers both themes
+    // from one class and is what this branch's palette guard requires. Assert
+    // the WARNING ROLE, not a hex-bearing utility — that is the property worth
+    // pinning, and it survives a palette retune.
+    expect(warning.className).toContain("var(--color-warning)");
   });
 
   it("selecting an option fires the same handler, shows the selected value, and re-seeds accounts from the campaign (filtering expired tokens)", async () => {
