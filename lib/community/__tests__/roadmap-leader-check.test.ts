@@ -18,7 +18,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  prisma: { user: { findUnique: vi.fn() } },
+  prisma: {
+    user: { findUnique: vi.fn() },
+    roadmapStepFieldResponse: { findMany: vi.fn() },
+  },
   requireOrgMember: vi.fn(),
   getStepForMember: vi.fn(),
   finishedLessonIdsFor: vi.fn(),
@@ -60,6 +63,7 @@ function todoStep(over: Record<string, unknown> = {}) {
     kind: "TODO",
     roadmap: { published: true, brandId: ORG_ID },
     lessons: [],
+    fields: [] as { id: string; required: boolean }[],
     ...over,
   };
 }
@@ -69,6 +73,7 @@ beforeEach(() => {
   mocks.requireOrgMember.mockResolvedValue(null); // caller's target IS a member of their org
   mocks.getStepForMember.mockResolvedValue(todoStep());
   mocks.prisma.user.findUnique.mockResolvedValue({ roadmapEnabled: true });
+  mocks.prisma.roadmapStepFieldResponse.findMany.mockResolvedValue([]);
   mocks.finishedLessonIdsFor.mockResolvedValue(new Set());
   mocks.recordRoadmapCompletion.mockResolvedValue(undefined);
 });
@@ -170,16 +175,52 @@ describe("handleLeaderCompleteRoadmapStep", () => {
     expect(res.status).toBe(200);
   });
 
-  it("400s with per-field errors, and writes nothing, when the step has an unanswered required field", async () => {
+  it("409s (never a bare 400) with per-field errors, and writes nothing, when the step has an unanswered required field", async () => {
+    mocks.getStepForMember.mockResolvedValue(todoStep({ fields: [{ id: "f1", required: true }] }));
     mocks.recordRoadmapCompletion.mockRejectedValue(
       new RoadmapFieldValidationError({ f1: "This field is required" }),
     );
 
     const res = await handleLeaderCompleteRoadmapStep(scope, STEP_ID, LEADER_ID);
 
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(409);
     const body = await res.json();
+    expect(body.error).toMatch(/needs info only the member can provide/i);
     expect(body.fieldErrors).toEqual({ f1: "This field is required" });
+  });
+
+  it("forwards the member's ALREADY-STORED field answers instead of an empty array — the fix for the guaranteed-400 bug", async () => {
+    mocks.getStepForMember.mockResolvedValue(todoStep({ fields: [{ id: "f1", required: true }] }));
+    mocks.prisma.roadmapStepFieldResponse.findMany.mockResolvedValue([
+      { fieldId: "f1", value: "https://member-portfolio.example.com" },
+    ]);
+
+    const res = await handleLeaderCompleteRoadmapStep(scope, STEP_ID, LEADER_ID);
+
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.roadmapStepFieldResponse.findMany).toHaveBeenCalledWith({
+      where: { fieldId: { in: ["f1"] }, userId: MEMBER_ID },
+      select: { fieldId: true, value: true },
+    });
+    expect(mocks.recordRoadmapCompletion).toHaveBeenCalledWith(
+      STEP_ID,
+      MEMBER_ID,
+      undefined,
+      [{ fieldId: "f1", value: "https://member-portfolio.example.com" }],
+      LEADER_ID,
+    );
+  });
+
+  it("never queries stored field responses for a step with no fields at all", async () => {
+    await handleLeaderCompleteRoadmapStep(scope, STEP_ID, LEADER_ID);
+    expect(mocks.prisma.roadmapStepFieldResponse.findMany).not.toHaveBeenCalled();
+    expect(mocks.recordRoadmapCompletion).toHaveBeenCalledWith(
+      STEP_ID,
+      MEMBER_ID,
+      undefined,
+      [],
+      LEADER_ID,
+    );
   });
 
   it("propagates an unrelated failure from recordRoadmapCompletion (mapped upstream by the JSON error boundary)", async () => {

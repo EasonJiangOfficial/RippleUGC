@@ -227,6 +227,12 @@ export function findOwnedStep(brandId: string, stepId: string) {
  * gate — the check route 409s a manual tick until every one of them is
  * finished. The D5 empty-set rule inherits automatically: zero linked
  * (published) lessons ⇒ no gate, checkable exactly like a plain TODO.
+ *
+ * `fields` (id + required only) is what the LEADER check-off route
+ * (lib/community/roadmap-leader-check.ts) uses to decide whether it needs to
+ * forward the member's already-stored field answers — the member's own check
+ * route ignores this projection entirely (it gets fieldResponses from the
+ * request body instead).
  */
 export function getStepForMember(stepId: string) {
   return prisma.roadmapStep.findUnique({
@@ -240,6 +246,7 @@ export function getStepForMember(stepId: string) {
       // live in a course the leader has since unpublished — i.e. the stranding
       // this rule exists to prevent.
       lessons: { where: PUBLISHED_LESSON_LINK, select: { lessonId: true } },
+      fields: { select: { id: true, required: true } },
     },
   });
 }

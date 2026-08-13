@@ -31,8 +31,11 @@
  *  - a TODO/MODULE step's linked-lesson PREREQUISITE (#79) — same reasoning,
  *    for the same gate, just reached through the other kind.
  *  - a step with unanswered REQUIRED fields — there is no leader-side field
- *    input (no UI collects it), so this always REFUSES (400, via the same
- *    `RoadmapFieldValidationError` the member route maps) rather than ever
+ *    input (no UI collects it). If the member ALREADY answered them (stored
+ *    on a prior visit), those stored values are forwarded so the leader can
+ *    still complete the step; if any required field has never been answered,
+ *    this REFUSES (409, via the same `RoadmapFieldValidationError` the member
+ *    route maps, before this fix mis-mapped to a bare 400) rather than ever
  *    writing an empty completion.
  */
 import { NextResponse } from "next/server";
@@ -100,20 +103,41 @@ export async function handleLeaderCompleteRoadmapStep(
     }
   }
 
+  // A leader never TYPES field answers — but if the member already answered
+  // them on a prior visit, forward those STORED values so a step carrying
+  // only optional or already-answered fields still completes. Fetched fresh
+  // (never cached), mirroring the member's own resubmission behaviour
+  // (MemberRoadmapView always resends every field's current value on
+  // submit) — this is what makes the leader path a single source of truth
+  // with the member path rather than a second, drifting one.
+  //
+  // Codex stop-gate finding: this used to always be `[]`, so ANY step with a
+  // required field 400'd for a leader BY CONSTRUCTION — even one the member
+  // had already answered, which the client's "hide the button" gate could
+  // not see either (it only checks the CURRENT `field.value`, so an answered
+  // required field rendered an actionable button guaranteed to fail).
+  const fieldResponses =
+    step.fields.length > 0
+      ? await prisma.roadmapStepFieldResponse.findMany({
+          where: { fieldId: { in: step.fields.map((f) => f.id) }, userId: scope.memberId },
+          select: { fieldId: true, value: true },
+        })
+      : [];
+
   try {
-    // No fieldResponses — a leader-completed step never carries member field
-    // answers. If the step REQUIRES fields, this throws below and refuses
-    // rather than writing an empty completion.
-    await recordRoadmapCompletion(stepId, scope.memberId, undefined, [], actingUserId);
+    await recordRoadmapCompletion(stepId, scope.memberId, undefined, fieldResponses, actingUserId);
   } catch (err) {
     if (err instanceof RoadmapFieldValidationError) {
+      // 409, not a bare 400: this is a STATE refusal in the same family as
+      // the lesson gates above (a specific reason the UI can render), not a
+      // malformed-request validation error.
       return NextResponse.json(
         {
           error:
             "This step needs info only the member can provide — a leader can't fill it in for them.",
           fieldErrors: err.fieldErrors,
         },
-        { status: 400 },
+        { status: 409 },
       );
     }
     throw err;
