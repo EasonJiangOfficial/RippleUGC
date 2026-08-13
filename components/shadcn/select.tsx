@@ -102,8 +102,15 @@ const SelectContent = React.forwardRef<
     <SelectPrimitive.Content
       ref={ref}
       className={cn(
+        // `max-w-[--radix-popper-available-width]` alongside the existing
+        // max-height: without it, a SelectItem's intrinsic content width
+        // (e.g. a long campaign name) can grow the popper past the right
+        // edge of a narrow (390px) viewport — `min-w-[var(--radix-select-
+        // trigger-width)]` on the Viewport below only sets a FLOOR, not a
+        // ceiling. Found via the campaign-picker mobile capture: an
+        // unclamped long name overflowed the viewport by ~60px.
         SELECT_CONTENT_Z,
-        "relative max-h-[--radix-select-content-available-height] min-w-[8rem] overflow-y-auto overflow-x-hidden rounded-md border bg-popover text-popover-foreground shadow-md data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 origin-[--radix-select-content-transform-origin]",
+        "relative max-h-[--radix-select-content-available-height] max-w-[--radix-popper-available-width] min-w-[8rem] overflow-y-auto overflow-x-hidden rounded-md border bg-popover text-popover-foreground shadow-md data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 origin-[--radix-select-content-transform-origin]",
         position === "popper" &&
           "data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1",
         className
@@ -146,7 +153,19 @@ const SelectItem = React.forwardRef<
   <SelectPrimitive.Item
     ref={ref}
     className={cn(
-      "relative flex w-full cursor-default select-none items-center rounded-sm py-1.5 pl-2 pr-8 text-sm outline-none focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+      // `[&>span]:min-w-0 [&>span]:flex-1`: Radix's `ItemText` (rendered
+      // internally as a bare, unstyled `<span>`) strips out any
+      // `className`/`style` prop passed to it — see @radix-ui/react-select's
+      // SelectItemText, which destructures and discards both — so a
+      // long/truncating `children` node can only be constrained from HERE,
+      // the parent's side. It's the only in-flow flex child of this row
+      // (the indicator span above is `absolute`, out of flow), so this
+      // selector can only ever match it. Without it, ItemText's automatic
+      // min-width defaults to its content's min-content — the full width of
+      // a nowrap/truncate span inside `children` — so truncation never
+      // triggers; a long option instead silently overflows this row (caught
+      // by the campaign-picker mobile capture).
+      "relative flex w-full cursor-default select-none items-center rounded-sm py-1.5 pl-2 pr-8 text-sm outline-none focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>span]:min-w-0 [&>span]:flex-1",
       className
     )}
     {...props}
