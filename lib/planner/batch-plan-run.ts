@@ -103,6 +103,18 @@ export interface BatchRunItem {
    * re-uploading would both waste the transfer and orphan the first one.
    */
   readonly videoId?: string;
+  /**
+   * ⛳ THE ORGANISER'S MATERIAL — the files the creator filed under THIS video
+   * (owner, 2026-08-12). Present only when auto-editing is ON, and it makes the
+   * item a VIDEO GROUP rather than a file.
+   *
+   * ⚠️ AN ITEM WITH THESE SKIPS PHASE 1 ENTIRELY. The bytes went up during
+   * staging, through the ingredient presign handshake, so there is nothing left
+   * to upload and no `Video` row to mint — the editor's delivered cut is what
+   * eventually lands on the row. Running phase 1 on one of these would fail it
+   * on "the file is no longer available", because it never had a `File`.
+   */
+  readonly assetPaths?: readonly string[];
 }
 
 /** Live progress for one item, so the panel can render a row per file. */
@@ -150,6 +162,8 @@ export interface BatchRunArgs {
    * it otherwise (`EditRequest.referenceVideoId` is NOT NULL — Q12.3).
    */
   readonly referenceVideoId?: string;
+  /** The batch's ONE brief for the editors. Sent with the reference or not at all. */
+  readonly notes?: string;
   readonly deps: BatchRunDeps;
   readonly onProgress?: (p: BatchRunProgress) => void;
   /** Reports each item's final outcome as it is known, not only at the end. */
@@ -322,7 +336,7 @@ export async function resolveItemSource(
  * looks like success.
  */
 export async function runBatchPlan(args: BatchRunArgs): Promise<BatchRunResult> {
-  const { items, batchRunId, campaignId, referenceVideoId, deps, onProgress, onOutcome, signal } =
+  const { items, batchRunId, campaignId, referenceVideoId, notes, deps, onProgress, onOutcome, signal } =
     args;
 
   const outcomes: BatchOutcome[] = [];
@@ -344,6 +358,12 @@ export async function runBatchPlan(args: BatchRunArgs): Promise<BatchRunResult> 
         code: "CANCELLED",
         message: "Stopped.",
       });
+      continue;
+    }
+    // ⛳ A VIDEO GROUP HAS NOTHING TO SOURCE. Its material is already in
+    // storage — see `BatchRunItem.assetPaths`. Straight to phase 2.
+    if (item.assetPaths && item.assetPaths.length > 0) {
+      sourced.set(item.ref, item);
       continue;
     }
     onProgress?.({ ref: item.ref, phase: "sourcing", pct: 0 });
@@ -402,6 +422,11 @@ export async function runBatchPlan(args: BatchRunArgs): Promise<BatchRunResult> 
           ...(referenceVideoId && toPlan.some((i) => i.autoEdit)
             ? { referenceVideoId }
             : {}),
+          // The brief rides with the reference: both are meaningless without an
+          // editor, and the route ignores them when nothing is marked.
+          ...(notes?.trim() && toPlan.some((i) => i.autoEdit)
+            ? { notes: notes.trim() }
+            : {}),
           items: toPlan.map((i) => ({
             ref: i.ref,
             ...(i.videoId ? { videoId: i.videoId } : {}),
@@ -417,6 +442,9 @@ export async function runBatchPlan(args: BatchRunArgs): Promise<BatchRunResult> 
             ...(i.campaignId !== undefined ? { campaignId: i.campaignId } : {}),
             ...(i.premiumRail ? { premiumRail: true } : {}),
             ...(i.autoEdit ? { autoEdit: true } : {}),
+            // The organiser's grouping. Absent on every auto-edit-OFF batch, so
+            // that payload is byte-for-byte what it was before this field.
+            ...(i.assetPaths?.length ? { assetPaths: [...i.assetPaths] } : {}),
           })),
         }),
         signal,

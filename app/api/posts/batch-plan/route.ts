@@ -111,6 +111,7 @@ import {
   isDuplicateBatchOperation,
   recordBatchOperation,
 } from "@/lib/idempotency/batch-operation-record";
+import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
 import {
   MAX_BATCH_ITEMS,
   allocateDayCap,
@@ -178,6 +179,29 @@ const itemSchema = z.object({
    * creator inside the transaction that creates it. See the batch quote below.
    */
   autoEdit: z.boolean().optional(),
+  /**
+   * ⛳ THE ORGANISER'S GROUPING, ON THE WIRE (owner, 2026-08-12: *"theres a
+   * organzing tool that assigns clips to certain videos so the editors know
+   * what clips to use for the video"*).
+   *
+   * When auto-editing is ON, an item is not a file — it is a VIDEO the creator
+   * assembled out of raw material, and these are the storage keys they filed
+   * under it. They were uploaded by the browser through
+   * `POST /api/editing/requests/upload-url`, so they already live under
+   * `edit-requests/<userId>/…`; `verifyIngredientObjects` re-asserts that prefix
+   * per key, which is what stops a hand-built request naming someone else's
+   * object. There is no `videoId` on such an item — no `Video` row exists yet,
+   * and the editor's finished cut is what lands on the row later.
+   *
+   * ⚠️ THE CAP IS THE EDIT REQUEST'S, NOT A NEW ONE. A group IS one request, so
+   * it can hold at most `MAX_INGREDIENTS_PER_REQUEST` files — refused HERE as
+   * well as at submit, because the alternative is quoting a creator for a batch
+   * the domain layer then rejects group by group.
+   */
+  assetPaths: z
+    .array(z.string().trim().min(1).max(1024))
+    .max(MAX_INGREDIENTS_PER_REQUEST)
+    .optional(),
 });
 
 const schema = z.object({
@@ -209,6 +233,14 @@ const schema = z.object({
    * as a hyperlink.
    */
   referenceVideoId: z.string().trim().min(1).max(255).optional(),
+  /**
+   * ⛳ ONE BRIEF FOR THE WHOLE BATCH (owner, 2026-08-12: reference video plus
+   * "notes for the editor"). Batch-level for the same reason the reference is:
+   * asking per video would be N essays, which is the one-at-a-time chore
+   * batching exists to remove. Bounded by the same 5000 the single-request
+   * route uses, so the two cannot drift into a silent 400.
+   */
+  notes: z.string().max(5000).optional(),
   items: z.array(itemSchema).min(1).max(MAX_BATCH_ITEMS),
 });
 
@@ -276,6 +308,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     const { campaignId, items, batchRunId } = parsed.data;
     const referenceVideoId = (parsed.data.referenceVideoId ?? "").trim();
+    const batchNotes = (parsed.data.notes ?? "").trim();
 
     // Duplicate refs would make the outcome list unmatchable on the client and
     // are only reachable from a hand-built request. 400 rather than dedupe:
@@ -383,15 +416,43 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // never touch the credit engine, the Discord API, or the editor gate.
     let editBrandId: string | null = null;
     if (editCount > 0) {
-      // Material is the whole point of an assignment, and the clip IS the
-      // material (see lib/editor/batch-edit-assign.ts). A marked item with no
-      // video is only reachable from a hand-built request.
-      if (items.some((i) => i.autoEdit === true && !i.videoId)) {
+      // Material is the whole point of an assignment, and it arrives through
+      // one of TWO doors (see lib/editor/batch-edit-assign.ts): a `videoId` the
+      // clip already became, or the organiser's `assetPaths` — the material the
+      // creator filed under THIS video. An item with neither is only reachable
+      // from a hand-built request, or from an organiser group left empty.
+      if (
+        items.some(
+          (i) =>
+            i.autoEdit === true &&
+            !i.videoId &&
+            (i.assetPaths?.length ?? 0) === 0,
+        )
+      ) {
         return NextResponse.json(
           {
             error:
-              "A clip can only be sent to the editors once it has finished uploading.",
+              "Every video sent to the editors needs at least one clip, image or sound assigned to it.",
             code: "AUTO_EDIT_WITHOUT_MATERIAL",
+          },
+          { status: 400 },
+        );
+      }
+
+      // ⛳ DEDUPE ACROSS GROUPS — RULE ①, RE-PROVEN SERVER-SIDE. The organiser
+      // makes "one material belongs to exactly ONE video" structural
+      // (lib/planner/material-groups.ts), but that is a browser fact. Two groups
+      // naming one key would hand the editors the same clip twice and charge
+      // for both, so the batch is refused WHOLE rather than silently
+      // de-duplicated: dropping it from one group would quietly change which
+      // video the creator built.
+      const assignedPaths = items.flatMap((i) => i.assetPaths ?? []);
+      if (new Set(assignedPaths).size !== assignedPaths.length) {
+        return NextResponse.json(
+          {
+            error:
+              "One of your files is assigned to more than one video. Put it in a single video and try again.",
+            code: "MATERIAL_IN_TWO_VIDEOS",
           },
           { status: 400 },
         );
@@ -736,12 +797,19 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
             assigned = await assignBatchEditRequest({
               creatorUserId: userId!,
               plan: plan!,
-              videoId: item.videoId!,
+              // EXACTLY ONE DOOR PER ITEM. The organiser's groups carry
+              // `assetPaths` and no video; the auto-edit-off-shaped path
+              // carries a `videoId` that is copied into the ingredient
+              // namespace. The guard above proved one of them is present.
+              ...(item.assetPaths?.length
+                ? { assetPaths: item.assetPaths }
+                : { videoId: item.videoId! }),
               referenceVideoId,
               brandId: editBrandId,
               campaignId: rowCampaignId,
               scheduledPostId: row.id,
               caption: item.description || null,
+              notes: batchNotes || null,
             });
           } catch (err) {
             console.error(

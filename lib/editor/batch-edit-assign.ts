@@ -41,6 +41,27 @@
  * and is re-checked by `discardIngredientObjects` before anything is removed.
  * A failed assignment must never cost a creator the clip their planner row
  * points at.
+ *
+ * ═══ ⛳ TWO DOORS SINCE 2026-08-12, AND THE SECOND ONE HAS NO COPY ═════════
+ * Owner: *"it should be upload your material and the user uplaods images,
+ * sounds, vids whatever adn then theres a organzing tool that assigns clips to
+ * certain videos"*. The bulk organiser uploads material as INGREDIENTS in the
+ * browser — through the same presign handshake the single-post flow uses — so
+ * by the time this module runs those bytes are ALREADY under
+ * `edit-requests/<creatorUserId>/…`.
+ *
+ *   `videoId`    → the 2026-08 door. A `Video` row outside the ingredient
+ *                  namespace, so it is COPIED in first.
+ *   `assetPaths` → the organiser's door. Already in the namespace: no copy, no
+ *                  `Video` row to read, nothing to clean up on refusal that the
+ *                  creator did not upload themselves.
+ *
+ * ⚠️ AND THAT LAST CLAUSE IS WHY THE DISCARD IS CONDITIONAL. On the `videoId`
+ * door a refusal must delete the copy — it is bytes THIS function created and
+ * nothing else references them. On the `assetPaths` door it must NOT: those are
+ * the creator's own staged uploads, still sitting in their tray, and a refused
+ * group must be re-assignable rather than silently emptied. The orphan sweep
+ * (`sweepOrphanEditRequestIngredients`) reclaims them if the batch is abandoned.
  */
 import { createId } from "@paralleldrive/cuid2";
 import type { Plan } from "@prisma/client";
@@ -58,8 +79,20 @@ export interface BatchEditAssignInput {
   readonly creatorUserId: string;
   /** The creator's **EFFECTIVE** plan, resolved by the caller. */
   readonly plan: Plan;
-  /** The `Video` row this batch item planned. Ownership is re-proven here. */
-  readonly videoId: string;
+  /**
+   * The `Video` row this batch item planned — the AUTO-EDIT-OFF-shaped door,
+   * where the clip lives outside the ingredient namespace and is copied in.
+   * Ownership is re-proven here. Mutually exclusive with `assetPaths`.
+   */
+  readonly videoId?: string;
+  /**
+   * ⛳ THE ORGANISER'S DOOR: the material this VIDEO GROUP was given, already
+   * uploaded to `edit-requests/<creatorUserId>/…` by the browser. Verified, not
+   * copied. `verifyIngredientObjects` re-asserts the prefix per key, so a
+   * hand-built request naming another creator's object is refused before any
+   * I/O — see its ownership guard.
+   */
+  readonly assetPaths?: readonly string[];
   /** The batch's ONE reference link (Q12.3 — required, NOT NULL in the DB). */
   readonly referenceVideoId: string;
   readonly brandId: string | null;
@@ -68,6 +101,8 @@ export interface BatchEditAssignInput {
   readonly scheduledPostId: string;
   /** The row's caption, carried into the brief so the editor has the context. */
   readonly caption: string | null;
+  /** The batch's ONE brief for the editors. Optional — material is the rule. */
+  readonly notes?: string | null;
 }
 
 export type BatchEditAssignResult =
@@ -94,43 +129,72 @@ export type BatchEditAssignResult =
 export async function assignBatchEditRequest(
   input: BatchEditAssignInput,
 ): Promise<BatchEditAssignResult> {
-  // ── The clip, re-proven as THIS creator's. ─────────────────────────────
-  // The caller already filtered on ownership; this is the read that gets the
-  // storage key, and keeping the `userId` term in it means a future caller that
-  // forgets to filter still cannot copy someone else's object.
-  let video: { storagePath: string | null } | null = null;
-  try {
-    video = await prisma.video.findFirst({
-      where: { id: input.videoId, userId: input.creatorUserId },
-      select: { storagePath: true },
-    });
-  } catch (err) {
-    console.error("[batch-edit-assign] video read failed:", input.videoId, err);
-    return { ok: false, message: "Couldn't read this clip. Send it from the planner row instead." };
-  }
+  /**
+   * The keys to hand the editor, and which of them THIS FUNCTION minted.
+   *
+   * ⚠️ THE SECOND HALF IS NOT BOOKKEEPING, IT IS THE DELETE GUARD. Only bytes
+   * we copied here may be discarded on refusal; the organiser's material is the
+   * creator's own staged upload and deleting it would empty their tray to
+   * resolve a refusal they can otherwise fix in one drag.
+   */
+  let paths: readonly string[];
+  let ourCopies: readonly string[] = [];
 
-  const source = video?.storagePath?.trim();
-  if (!source) {
-    // A Video row with no stored object — a Drive import that failed after the
-    // row was minted, or a presigned upload that never completed.
-    return {
-      ok: false,
-      message:
-        "This clip isn't in storage yet, so there was nothing to hand the editor. Send it from the planner row once it finishes.",
-    };
-  }
+  if (input.assetPaths && input.assetPaths.length > 0) {
+    // ⛳ THE ORGANISER'S DOOR. Already under `edit-requests/<creator>/…`, so
+    // there is nothing to read and nothing to copy — `verifyIngredientObjects`
+    // below re-asserts ownership per key before any I/O.
+    paths = input.assetPaths;
+  } else {
+    if (!input.videoId) {
+      // Neither door. Only reachable from a caller that forgot to pass either,
+      // and the route refuses this shape first (`AUTO_EDIT_WITHOUT_MATERIAL`).
+      return {
+        ok: false,
+        message:
+          "There was no material to hand the editors. Send this from the planner row.",
+      };
+    }
+    // ── The clip, re-proven as THIS creator's. ─────────────────────────────
+    // The caller already filtered on ownership; this is the read that gets the
+    // storage key, and keeping the `userId` term in it means a future caller that
+    // forgets to filter still cannot copy someone else's object.
+    let video: { storagePath: string | null } | null = null;
+    try {
+      video = await prisma.video.findFirst({
+        where: { id: input.videoId, userId: input.creatorUserId },
+        select: { storagePath: true },
+      });
+    } catch (err) {
+      console.error("[batch-edit-assign] video read failed:", input.videoId, err);
+      return { ok: false, message: "Couldn't read this clip. Send it from the planner row instead." };
+    }
 
-  // ── The copy. Server-side, inside the bucket, into the guarded namespace. ──
-  const filename = sanitizeIngredientFilename(source.split("/").pop() ?? "clip.mp4");
-  const destination = `${editRequestAssetPrefix(input.creatorUserId)}${createId()}/${filename}`;
-  try {
-    await copyStorageObject(source, destination);
-  } catch (err) {
-    console.error("[batch-edit-assign] copy failed:", input.videoId, err);
-    return {
-      ok: false,
-      message: "Couldn't hand this clip to the editors. Send it from the planner row.",
-    };
+    const source = video?.storagePath?.trim();
+    if (!source) {
+      // A Video row with no stored object — a Drive import that failed after the
+      // row was minted, or a presigned upload that never completed.
+      return {
+        ok: false,
+        message:
+          "This clip isn't in storage yet, so there was nothing to hand the editor. Send it from the planner row once it finishes.",
+      };
+    }
+
+    // ── The copy. Server-side, inside the bucket, into the guarded namespace. ──
+    const filename = sanitizeIngredientFilename(source.split("/").pop() ?? "clip.mp4");
+    const destination = `${editRequestAssetPrefix(input.creatorUserId)}${createId()}/${filename}`;
+    try {
+      await copyStorageObject(source, destination);
+    } catch (err) {
+      console.error("[batch-edit-assign] copy failed:", input.videoId, err);
+      return {
+        ok: false,
+        message: "Couldn't hand this clip to the editors. Send it from the planner row.",
+      };
+    }
+    paths = [destination];
+    ourCopies = [destination];
   }
 
   // ── The EXISTING verification. Every recorded field comes from HeadObject. ──
@@ -139,11 +203,11 @@ export async function assignBatchEditRequest(
   // Nothing has been charged at this point, so a throw is an ordinary refusal.
   let verified: Awaited<ReturnType<typeof verifyIngredientObjects>>;
   try {
-    verified = await verifyIngredientObjects(input.creatorUserId, [destination]);
+    verified = await verifyIngredientObjects(input.creatorUserId, paths);
   } catch (err) {
     console.error("[batch-edit-assign] ingredient verification failed:", input.videoId, err);
     await discardIngredientObjects(
-      [destination],
+      ourCopies,
       "batch edit assign verification threw",
       input.creatorUserId,
     ).catch(() => {});
@@ -156,7 +220,7 @@ export async function assignBatchEditRequest(
     // `verifyIngredientObjects` already deleted the copy for the MIME and size
     // refusals; this covers the ones it leaves behind (a HeadObject that came
     // back empty). Deleting twice is a no-op, leaking is not.
-    await discardIngredientObjects([destination], `batch edit assign refused (${verified.reason})`, input.creatorUserId);
+    await discardIngredientObjects(ourCopies, `batch edit assign refused (${verified.reason})`, input.creatorUserId);
     return { ok: false, message: verified.message };
   }
 
@@ -186,6 +250,10 @@ export async function assignBatchEditRequest(
     brandId: input.brandId,
     campaignId: input.campaignId,
     caption: input.caption,
+    // The batch's ONE brief. Owner, 2026-08-12: the organiser exists so the
+    // editor knows which clips belong to which video — the notes say what to do
+    // with them. Optional; `EditRequest.notes` already reaches the editor board.
+    notes: input.notes ?? null,
     assets: verified.assets,
     scheduledPostId: input.scheduledPostId,
     // The owner's "auto editing" — the HUMAN editing service. TRUE is what puts
@@ -207,7 +275,7 @@ export async function assignBatchEditRequest(
     if (committed) return { ok: true, editRequestId: committed.id };
 
     await discardIngredientObjects(
-      [destination],
+      ourCopies,
       "batch edit assign threw with no request committed",
       input.creatorUserId,
     ).catch(() => {});
@@ -220,7 +288,10 @@ export async function assignBatchEditRequest(
   if (!result.ok) {
     // Refused AFTER the copy, so its bytes now reference nothing. Same
     // discard-on-refusal the submit route performs, for the same reason.
-    await discardIngredientObjects([destination], `batch edit assign refused (${result.reason})`, input.creatorUserId);
+    // `ourCopies` is EMPTY on the organiser's door — see the header: that
+    // material is the creator's own staged upload and a refused group must
+    // stay re-assignable, not be emptied for them.
+    await discardIngredientObjects(ourCopies, `batch edit assign refused (${result.reason})`, input.creatorUserId);
     return { ok: false, message: result.message };
   }
 

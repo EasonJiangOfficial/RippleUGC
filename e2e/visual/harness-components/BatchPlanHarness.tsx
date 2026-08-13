@@ -28,8 +28,16 @@ import type { BatchRunDeps } from "@/lib/planner/batch-plan-run";
 import { PREMIUM_RAIL_CREDIT_COST } from "@/lib/plan/premium-rail";
 
 export type BatchHarnessWorld =
-  /** Nothing staged — the source screen, upload selected. */
+  /** Nothing staged — the source screen, upload selected, TOGGLE OFF. */
   | "source"
+  /** ① Source with the auto-edit toggle ON: the material uploader. */
+  | "materialOn"
+  /** ① Source, toggle ON, material uploaded and waiting to be organised. */
+  | "materialStaged"
+  /** ② Organise — nothing sorted yet, no videos: the empty organiser. */
+  | "organiseEmpty"
+  /** ② Organise — an unassigned pile, TWO videos, and a very long filename. */
+  | "organise"
   /** The Drive tab, so the peer source is visible too. */
   | "drive"
   /** The plan screen with a comfortable balance: premium mark affordable. */
@@ -67,12 +75,38 @@ interface World {
     trialEditsRemaining: number | null;
   } | null;
   readonly autoEditGate?: AutoEditGatePayload | null;
-  /** Tick "Send all N to an editor" once the plan screen is up. */
-  readonly markAllForEditing?: boolean;
+  /**
+   * ⛳ FLIP THE AUTO-EDIT TOGGLE ON SCREEN ①, then upload `materialNames` as
+   * MATERIAL rather than staging them as videos. This is the 2026-08-12 fork —
+   * the two branches of screen ① are different products, so each needs its own
+   * screenshot.
+   */
+  readonly autoEdit?: boolean;
+  readonly materialNames?: readonly string[];
+  /** Videos to create on the organiser, then round-robin the material into. */
+  readonly organiseInto?: number;
+  /** Stop ON the organiser instead of continuing to the plan screen. */
+  readonly stopOnOrganiser?: boolean;
+  /** Leave this many files in the pile, so the half-sorted state is visible. */
+  readonly leaveUnassigned?: number;
 }
 
 /** 4 credits an edit, the rate-table figure the real gate carries. */
 const EDIT_CREDITS = 4;
+
+/**
+ * The material tray for every auto-edit world. Three kinds, so all three
+ * glyphs render, and ONE deliberately punishing filename — 74 characters, the
+ * shape a phone actually produces. Truncation is the only thing keeping the
+ * per-file select on the card at 390px, so it has to be looked at.
+ */
+const MATERIAL = [
+  "b-roll-hook.mp4",
+  "kitchen-counter-wide-shot-take-4-final-FINAL-v2-with-the-good-lighting.mp4",
+  "product-flatlay.jpg",
+  "voiceover-take-2.mp3",
+  "closing-shot.mp4",
+] as const;
 
 const DISCORD_OPEN: AutoEditGatePayload = {
   allowed: true,
@@ -96,13 +130,83 @@ function editingGate(balanceCredits: number) {
 
 const WORLDS: Record<BatchHarnessWorld, World> = {
   source: {
-    label: "① Source — upload is the default door, Drive is a peer",
+    label:
+      "① Source — auto-edit OFF (the default): the toggle, and the video-only staging screen",
     balanceCredits: 1000,
     railAvailable: true,
     allowance: { limit: 60, remaining: 60 },
     files: 0,
     premium: false,
     drive: false,
+    // ⚠️ THE GATE IS SUPPLIED SO THE **OFF** STATE IS VISIBLE AT ALL. Without
+    // it the panel fetches `/api/editing/requests`, gets a 401 with no session,
+    // fails closed and hides the toggle — which would make this a screenshot of
+    // an ineligible creator, not of the default. The off state of the control
+    // that forks the whole flow is exactly what needs looking at.
+    editGate: editingGate(1000),
+    autoEditGate: DISCORD_OPEN,
+  },
+  materialOn: {
+    label: "① Source — auto-edit ON: the material uploader, nothing uploaded",
+    balanceCredits: 1000,
+    railAvailable: false,
+    allowance: { limit: 60, remaining: 60 },
+    files: 0,
+    premium: false,
+    drive: false,
+    editGate: editingGate(1000),
+    autoEditGate: DISCORD_OPEN,
+    autoEdit: true,
+  },
+  materialStaged: {
+    label: "① Source — auto-edit ON: five files uploaded, ready to organise",
+    balanceCredits: 1000,
+    railAvailable: false,
+    allowance: { limit: 60, remaining: 60 },
+    files: 0,
+    premium: false,
+    drive: false,
+    editGate: editingGate(1000),
+    autoEditGate: DISCORD_OPEN,
+    autoEdit: true,
+    materialNames: MATERIAL,
+  },
+  organiseEmpty: {
+    label: "② Organise — everything unassigned, no videos yet (the empty state)",
+    balanceCredits: 1000,
+    railAvailable: false,
+    allowance: { limit: 60, remaining: 60 },
+    files: 0,
+    premium: false,
+    drive: false,
+    editGate: editingGate(1000),
+    autoEditGate: DISCORD_OPEN,
+    autoEdit: true,
+    materialNames: MATERIAL,
+    organiseInto: 0,
+    stopOnOrganiser: true,
+  },
+  organise: {
+    // The long name is the point: it is the one input a creator supplies that
+    // this layout cannot control, and a card that cannot hold it is broken at
+    // 390px long before it is broken at 1440.
+    label: "② Organise — an unassigned pile, TWO videos, and a 74-char filename",
+    balanceCredits: 1000,
+    railAvailable: false,
+    allowance: { limit: 60, remaining: 60 },
+    files: 0,
+    premium: false,
+    drive: false,
+    editGate: editingGate(1000),
+    autoEditGate: DISCORD_OPEN,
+    autoEdit: true,
+    materialNames: MATERIAL,
+    organiseInto: 2,
+    // Two left in the pile: the half-sorted state is the one a creator is
+    // actually looking at, and a screenshot of an empty pile proves nothing
+    // about how a full one wraps.
+    leaveUnassigned: 2,
+    stopOnOrganiser: true,
   },
   drive: {
     label: "① Source — the Drive folder tab",
@@ -144,36 +248,43 @@ const WORLDS: Record<BatchHarnessWorld, World> = {
   },
   editAssign: {
     label:
-      "② Plan — 5 clips marked for the editors (20 credits quoted, reference link still wanted)",
+      "③ Plan — 3 organised videos going to the editors (12 credits, reference still wanted)",
     balanceCredits: 1000,
     railAvailable: false,
     allowance: { limit: 60, remaining: 60 },
-    files: 5,
+    files: 0,
     premium: false,
     drive: false,
     editGate: editingGate(1000),
     autoEditGate: DISCORD_OPEN,
-    markAllForEditing: true,
+    autoEdit: true,
+    materialNames: MATERIAL,
+    organiseInto: 3,
   },
   editShortfall: {
     label:
-      "② Plan — 4 clips marked on a ONE-edit balance (refused, with the real total)",
+      "③ Plan — 3 videos on a ONE-edit balance (refused, with the real total)",
     balanceCredits: 1000,
     railAvailable: false,
     allowance: { limit: 60, remaining: 60 },
-    files: 4,
+    files: 0,
     premium: false,
     drive: false,
     editGate: editingGate(EDIT_CREDITS),
     autoEditGate: DISCORD_OPEN,
-    markAllForEditing: true,
+    autoEdit: true,
+    materialNames: MATERIAL,
+    organiseInto: 3,
   },
   editGateClosed: {
-    label: "② Plan — the Discord gate is closed: the shared notice, no control",
+    // ⛳ NOW ON SCREEN ①. The Discord rule is a fact about the CREATOR, so it
+    // has to be stated before they upload material for a product they cannot
+    // buy — which is precisely what moving the toggle forward bought.
+    label: "① Source — the Discord gate is closed: the shared notice, no toggle",
     balanceCredits: 1000,
     railAvailable: false,
     allowance: { limit: 60, remaining: 60 },
-    files: 3,
+    files: 0,
     premium: false,
     drive: false,
     editGate: editingGate(1000),
@@ -198,7 +309,10 @@ const WORLDS: Record<BatchHarnessWorld, World> = {
   },
 };
 
+let presignSeq = 0;
+
 function installStubFetch(world: World) {
+  presignSeq = 0;
   const real = window.fetch;
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(typeof input === "string" ? input : (input as Request).url ?? input);
@@ -240,6 +354,36 @@ function installStubFetch(world: World) {
         }),
       } as unknown as Response;
     }
+    // ⛳ THE INGREDIENT HANDSHAKE. Material is uploaded at STAGING time on the
+    // auto-edit path, so the organiser cannot be reached at all without this —
+    // and the key the panel keeps is the one this returns, which is what the
+    // organiser then assigns. A stub echoing the client's filename would show
+    // a screen the product cannot produce.
+    if (url.includes("/api/editing/requests/upload-url")) {
+      if (init?.method === "DELETE") {
+        return { ok: true, status: 200, json: async () => ({ deleted: 1 }) } as unknown as Response;
+      }
+      const body = JSON.parse(String(init?.body)) as { filename: string };
+      presignSeq += 1;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          uploadUrl: `https://harness.invalid/put/${presignSeq}`,
+          storagePath: `edit-requests/harness/key${presignSeq}/${body.filename}`,
+          filename: body.filename,
+          kind: body.filename.endsWith(".jpg")
+            ? "IMAGE"
+            : body.filename.endsWith(".mp3")
+              ? "AUDIO"
+              : "VIDEO",
+          contentType: "video/mp4",
+        }),
+      } as unknown as Response;
+    }
+    if (url.startsWith("https://harness.invalid/put/")) {
+      return { ok: true, status: 200, json: async () => ({}) } as unknown as Response;
+    }
     if (url.includes("/api/videos/from-drive-folder")) {
       return {
         ok: true,
@@ -277,11 +421,105 @@ function whenPresent(selector: string, then: (el: HTMLElement) => void): void {
   setTimeout(tick, 25);
 }
 
+/**
+ * Click a checkbox and KEEP CLICKING UNTIL IT STICKS.
+ *
+ * ⚠️ NOT BELT-AND-BRACES — a plain one-shot click on this control is silently
+ * lost. `whenPresent` fires as soon as the node exists, which under `next dev`
+ * can be before React has finished hydrating and attached its delegated
+ * listener: the DOM checkbox flips, React re-renders from its own (unchanged)
+ * state, and the box comes back up empty. The screenshot then shows the OFF
+ * branch of a world named "ON", which is worse than no screenshot.
+ *
+ * Verifying the outcome instead of the attempt is the only honest fix, and it
+ * costs one poll.
+ */
+function clickUntilChecked(selector: string, then: () => void): void {
+  let tries = 0;
+  const tick = () => {
+    const el = document.querySelector<HTMLInputElement>(selector);
+    if (el?.checked) {
+      then();
+      return;
+    }
+    el?.click();
+    if ((tries += 1) < 60) setTimeout(tick, 50);
+  };
+  setTimeout(tick, 50);
+}
+
+/** Drop `names` into a file input as a real `change`, the way a picker does. */
+function feed(input: HTMLInputElement, names: readonly string[]) {
+  const dt = new DataTransfer();
+  for (const name of names) {
+    const type = name.endsWith(".jpg")
+      ? "image/jpeg"
+      : name.endsWith(".mp3")
+        ? "audio/mpeg"
+        : "video/mp4";
+    dt.items.add(new File([new Uint8Array([0])], name, { type }));
+  }
+  input.files = dt.files;
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+/** Set a `<select>` and fire the change React listens for. */
+function choose(select: HTMLSelectElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(
+    HTMLSelectElement.prototype,
+    "value",
+  )?.set;
+  setter?.call(select, value);
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
 function seed(world: World) {
   if (world.drive) {
     whenPresent('[role="tab"] + [role="tab"]', (el) => el.click());
     return;
   }
+
+  // ⛳ THE AUTO-EDIT BRANCH. Driven through the REAL toggle, the REAL material
+  // input and the REAL per-file selects — the organiser's two rules are exactly
+  // what a hand-fed fixture would let slip past.
+  if (world.autoEdit) {
+    clickUntilChecked('[data-testid="batch-auto-edit-toggle"]', () => {
+      const names = world.materialNames ?? [];
+      if (names.length === 0) return;
+      whenPresent('[data-testid="batch-material-input"]', (el) => {
+        feed(el as HTMLInputElement, names);
+        if (world.organiseInto === undefined) return;
+        whenPresent("[data-batch-continue]", (btn) => {
+          btn.click();
+          for (let i = 0; i < world.organiseInto!; i += 1) {
+            whenPresent('[data-testid="batch-organise-new-video"]', (b) => b.click());
+          }
+          if (world.organiseInto! > 0) {
+            // Round-robin the pile into the videos, one at a time — each
+            // assignment re-renders the pile, so the next select has to be
+            // re-found rather than captured.
+            const target = names.length - (world.leaveUnassigned ?? 0);
+            const assignNext = (i: number) => {
+              if (i >= target) return;
+              whenPresent('[data-testid^="batch-assign-"]', (sel) => {
+                choose(
+                  sel as HTMLSelectElement,
+                  `video-${(i % world.organiseInto!) + 1}`,
+                );
+                assignNext(i + 1);
+              });
+            };
+            assignNext(0);
+          }
+          if (!world.stopOnOrganiser) {
+            whenPresent("[data-batch-organised]", (b) => b.click());
+          }
+        });
+      });
+    });
+    return;
+  }
+
   if (world.files === 0) return;
 
   whenPresent('[data-testid="batch-file-input"]', (el) => {
@@ -302,9 +540,9 @@ function seed(world: World) {
       if (world.premium) {
         whenPresent('[data-testid="batch-premium-toggle"]', (t) => t.click());
       }
-      if (world.markAllForEditing) {
-        whenPresent('[data-testid="batch-edit-all-toggle"]', (t) => t.click());
-      }
+      // The per-row editor mark used to be ticked here. It no longer exists —
+      // the decision moved to the toggle on screen ①, which the `autoEdit`
+      // branch above drives.
     });
     if (!world.run) return;
     whenPresent("[data-batch-run]", (btn) => btn.click());
@@ -330,6 +568,14 @@ export function BatchPlanHarness({ world }: { readonly world: BatchHarnessWorld 
 
   useState(() => {
     if (typeof window !== "undefined") {
+      // ⚠️ ONCE PER PAGE LOAD. React dev DOUBLE-INVOKES a `useState`
+      // initializer, and the auto-edit worlds UPLOAD from here — a second run
+      // staged every file twice, so the organiser screenshot showed ten files
+      // with five duplicate names. Harmless for the worlds that only click a
+      // tab; not harmless for one that performs I/O.
+      const marked = window as unknown as { __batchHarnessSeeded?: boolean };
+      if (marked.__batchHarnessSeeded) return null;
+      marked.__batchHarnessSeeded = true;
       installStubFetch(w);
       seed(w);
     }

@@ -76,6 +76,16 @@ function videoFile(name: string): File {
   return new File([new Uint8Array([1, 2, 3])], name, { type: "video/mp4" });
 }
 
+/** Raw material for the auto-edit path. Any allowlisted kind will do. */
+function materialFile(name: string): File {
+  const type = name.endsWith(".jpg")
+    ? "image/jpeg"
+    : name.endsWith(".mp3")
+      ? "audio/mpeg"
+      : "video/mp4";
+  return new File([new Uint8Array([1, 2, 3])], name, { type });
+}
+
 function renderPanel(over: Partial<React.ComponentProps<typeof BatchPlanPanel>> = {}) {
   return render(
     <BatchPlanPanel
@@ -100,6 +110,85 @@ async function stageAndContinue(
   );
   await user.click(screen.getByRole("button", { name: /^Continue$/ }));
   await screen.findByRole("heading", { name: /When should these go out\?/i });
+}
+
+/**
+ * ⛳ THE AUTO-EDIT PATH, DRIVEN THROUGH THE REAL CONTROLS.
+ *
+ * Owner, 2026-08-12: the toggle comes FIRST and the flow forks on it. So the
+ * helper flips the real toggle, uploads material through the real ingredient
+ * input, builds `videoCount` videos with the real "+ New video" button, and
+ * assigns each file with the real per-file select. Reaching into state instead
+ * would screenshot a shape the panel cannot actually be in — and the two rules
+ * under test (one material, one video; unassigned empties) are exactly the ones
+ * a fake would let through.
+ *
+ * `material` files are spread round-robin across the videos.
+ */
+async function organiseAndContinue(
+  user: ReturnType<typeof userEvent.setup>,
+  filenames: readonly string[],
+  videoCount: number,
+) {
+  await user.click(screen.getByTestId("batch-auto-edit-toggle"));
+  const input = await screen.findByTestId("batch-material-input");
+  await user.upload(
+    input as HTMLInputElement,
+    filenames.map((n) => materialFile(n)),
+  );
+  await waitFor(() => expect(screen.getByText(filenames[0])).toBeInTheDocument());
+  await user.click(screen.getByRole("button", { name: /Organise into videos/i }));
+  await screen.findByTestId("batch-organise");
+
+  for (let i = 0; i < videoCount; i += 1) {
+    await user.click(screen.getByTestId("batch-organise-new-video"));
+  }
+  for (const [i, name] of filenames.entries()) {
+    await user.selectOptions(
+      screen.getByLabelText(`Which video ${name} belongs to`),
+      `video-${(i % videoCount) + 1}`,
+    );
+  }
+  await user.click(screen.getByRole("button", { name: /^Continue with /i }));
+  await screen.findByRole("heading", { name: /When should these go out\?/i });
+}
+
+/**
+ * The ingredient presign handshake, faked. It is THREE calls per file
+ * (`POST …/upload-url`, then the PUT to the returned URL), and the key the
+ * panel keeps is the SERVER'S — which is exactly what the organiser then
+ * assigns, so a stub that returned the client's filename would prove nothing.
+ */
+function stubIngredientUploads() {
+  let n = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const href = String(url);
+      if (href.includes("/api/editing/requests/upload-url")) {
+        if (init?.method === "DELETE") {
+          return { ok: true, status: 200, json: async () => ({ deleted: 1 }) };
+        }
+        const body = JSON.parse(String(init?.body)) as { filename: string };
+        n += 1;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            uploadUrl: `https://s3.test/put/${n}`,
+            storagePath: `edit-requests/u1/key${n}/${body.filename}`,
+            filename: body.filename,
+            kind: "VIDEO",
+            contentType: "video/mp4",
+          }),
+        };
+      }
+      if (href.startsWith("https://s3.test/put/")) {
+        return { ok: true, status: 200, json: async () => ({}) };
+      }
+      return { ok: false, status: 500, json: async () => ({}) };
+    }),
+  );
 }
 
 beforeEach(() => {
@@ -395,48 +484,258 @@ const OPEN_DISCORD = {
   userActionable: false,
 };
 
-describe("⛳ a batch that marks nothing says nothing about editing", () => {
-  it("renders no credit sentence and no editor copy", async () => {
+describe("⛳ the auto-edit toggle is on SCREEN ①, where the flow forks", () => {
+  /**
+   * Owner, 2026-08-12: *"also wheres the auto editing toggle? The flow should
+   * be different if the auto editing is on"*. They could not find it because it
+   * was a per-row checkbox two screens in. It is now the first thing on the
+   * first screen, and these assert that the fork is real rather than cosmetic.
+   */
+  it("⛳ is on the FIRST screen, before anything has been uploaded", () => {
+    renderPanel({ editGate: editGate(), autoEditGate: OPEN_DISCORD });
+    const toggle = screen.getByTestId("batch-auto-edit-toggle");
+    expect(toggle).toBeInTheDocument();
+    // OFF by default: the creator walked here to plan, not to buy an editor.
+    expect(toggle).not.toBeChecked();
+    // …and the off state says what off MEANS, or it reads as broken.
+    expect(screen.getByTestId("batch-auto-edit-off-note")).toHaveTextContent(
+      /each video you upload becomes its own planner row/i,
+    );
+  });
+
+  it("OFF accepts videos only and never shows an organiser", async () => {
+    const user = userEvent.setup();
+    renderPanel({ editGate: editGate(), autoEditGate: OPEN_DISCORD });
+
+    const input = screen.getByTestId("batch-file-input") as HTMLInputElement;
+    expect(input.accept).toBe("video/*");
+    expect(screen.queryByTestId("batch-material-input")).toBeNull();
+
+    await stageAndContinue(user, 3);
+    // Straight to the plan screen — no organiser in between.
+    expect(screen.queryByTestId("batch-organise")).toBeNull();
+    expect(screen.getByRole("button", { name: /Plan 3 videos/i })).toBeEnabled();
+  });
+
+  it("⛳ ON swaps the picker for one that takes images, sound AND video", async () => {
+    const user = userEvent.setup();
+    renderPanel({ editGate: editGate(), autoEditGate: OPEN_DISCORD });
+    await user.click(screen.getByTestId("batch-auto-edit-toggle"));
+
+    const input = (await screen.findByTestId(
+      "batch-material-input",
+    )) as HTMLInputElement;
+    expect(input.accept).toContain("image/jpeg");
+    expect(input.accept).toContain("audio/mpeg");
+    expect(input.accept).toContain("video/mp4");
+    // The video-only staging screen is gone while the toggle is on.
+    expect(screen.queryByTestId("batch-file-input")).toBeNull();
+  });
+
+  it("a batch with the toggle OFF says nothing about editing anywhere", async () => {
     const user = userEvent.setup();
     renderPanel({ editGate: editGate(), autoEditGate: OPEN_DISCORD });
     await stageAndContinue(user, 3);
 
     expect(screen.queryByTestId("batch-edit-cost")).toBeNull();
     expect(screen.queryByTestId("batch-edit-blocked")).toBeNull();
-    // The reference input only appears once something is marked — asking for a
-    // link nobody needs is the chore this flow exists to remove.
+    // No reference asked for: with no editor there is nowhere for it to go, and
+    // asking for a link nobody needs is the chore this flow exists to remove.
     expect(screen.queryByTestId("batch-edit-reference")).toBeNull();
     expect(screen.getByRole("button", { name: /Plan 3 videos/i })).toBeEnabled();
   });
 
-  it("⛳ hides the control entirely while the gate is unknown — fail closed", async () => {
-    const user = userEvent.setup();
+  it("⛳ hides the toggle entirely while the gate is unknown — fail closed", () => {
     renderPanel({ editGate: null, autoEditGate: OPEN_DISCORD });
-    await stageAndContinue(user, 2);
-    expect(screen.queryByTestId("batch-edit-block")).toBeNull();
+    expect(screen.queryByTestId("batch-auto-edit-block")).toBeNull();
+    // …and the plain batch still works. An unknown editor gate must not take
+    // the free flow down with it.
+    expect(screen.getByTestId("batch-file-input")).toBeInTheDocument();
   });
 
-  it("hides it on a plan that is not eligible (Q8 — no credit words for LITE)", async () => {
-    const user = userEvent.setup();
+  it("hides it on a plan that is not eligible (Q8 — no credit words for LITE)", () => {
     renderPanel({
       editGate: editGate({ planEligible: false }),
       autoEditGate: OPEN_DISCORD,
     });
-    await stageAndContinue(user, 2);
-    expect(screen.queryByTestId("batch-edit-block")).toBeNull();
+    expect(screen.queryByTestId("batch-auto-edit-block")).toBeNull();
+    expect(screen.getByTestId("batch-file-input")).toBeInTheDocument();
+  });
+});
+
+describe("⛳ the organiser sorts material into videos", () => {
+  it("starts everything unassigned and empties the pile as it is sorted", async () => {
+    const user = userEvent.setup();
+    stubIngredientUploads();
+    renderPanel({ editGate: editGate(), autoEditGate: OPEN_DISCORD });
+
+    await user.click(screen.getByTestId("batch-auto-edit-toggle"));
+    await user.upload(
+      (await screen.findByTestId("batch-material-input")) as HTMLInputElement,
+      [materialFile("a.mp4"), materialFile("b.jpg"), materialFile("c.mp3")],
+    );
+    await waitFor(() => expect(screen.getByText("a.mp4")).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: /Organise into videos/i }));
+
+    const pile = await screen.findByTestId("batch-unassigned");
+    expect(pile).toHaveTextContent("3 of 3");
+    // No videos are proposed and no count is asked for — built as you go.
+    expect(screen.getByTestId("batch-organise-empty")).toBeInTheDocument();
+
+    await user.click(screen.getByTestId("batch-organise-new-video"));
+    await user.selectOptions(
+      screen.getByLabelText("Which video a.mp4 belongs to"),
+      "video-1",
+    );
+    expect(screen.getByTestId("batch-unassigned")).toHaveTextContent("2 of 3");
+
+    await user.selectOptions(
+      screen.getByLabelText("Which video b.jpg belongs to"),
+      "video-1",
+    );
+    await user.selectOptions(
+      screen.getByLabelText("Which video c.mp3 belongs to"),
+      "video-1",
+    );
+    expect(screen.getByTestId("batch-unassigned")).toHaveTextContent(
+      /Everything is sorted/i,
+    );
+  });
+
+  it("⛳ moving material to a second video takes it OUT of the first", async () => {
+    const user = userEvent.setup();
+    stubIngredientUploads();
+    renderPanel({ editGate: editGate(), autoEditGate: OPEN_DISCORD });
+
+    await user.click(screen.getByTestId("batch-auto-edit-toggle"));
+    await user.upload(
+      (await screen.findByTestId("batch-material-input")) as HTMLInputElement,
+      [materialFile("a.mp4")],
+    );
+    await waitFor(() => expect(screen.getByText("a.mp4")).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: /Organise into videos/i }));
+
+    await user.click(screen.getByTestId("batch-organise-new-video"));
+    await user.click(screen.getByTestId("batch-organise-new-video"));
+    const select = screen.getByLabelText("Which video a.mp4 belongs to");
+
+    await user.selectOptions(select, "video-1");
+    expect(screen.getByTestId("batch-video-video-1")).toHaveTextContent("1/10");
+    expect(screen.getByTestId("batch-video-video-2")).toHaveTextContent("0/10");
+
+    await user.selectOptions(
+      screen.getByLabelText("Which video a.mp4 belongs to"),
+      "video-2",
+    );
+    // ⛳ ONE MATERIAL, ONE VIDEO. It moved; it was not copied.
+    expect(screen.getByTestId("batch-video-video-1")).toHaveTextContent("0/10");
+    expect(screen.getByTestId("batch-video-video-2")).toHaveTextContent("1/10");
+    expect(
+      screen.getAllByLabelText("Which video a.mp4 belongs to"),
+    ).toHaveLength(1);
+  });
+
+  it("refuses to continue while a video has no material", async () => {
+    const user = userEvent.setup();
+    stubIngredientUploads();
+    renderPanel({ editGate: editGate(), autoEditGate: OPEN_DISCORD });
+
+    await user.click(screen.getByTestId("batch-auto-edit-toggle"));
+    await user.upload(
+      (await screen.findByTestId("batch-material-input")) as HTMLInputElement,
+      [materialFile("a.mp4")],
+    );
+    await waitFor(() => expect(screen.getByText("a.mp4")).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: /Organise into videos/i }));
+
+    // No videos at all.
+    expect(screen.getByRole("button", { name: /^Continue with /i })).toBeDisabled();
+    expect(screen.getByTestId("batch-organise-blocked")).toHaveTextContent(
+      /Add at least one video/i,
+    );
+
+    // One video, still empty: the server would refuse this whole batch, so the
+    // button must not offer to spend the creator's time on it.
+    await user.click(screen.getByTestId("batch-organise-new-video"));
+    expect(screen.getByRole("button", { name: /^Continue with /i })).toBeDisabled();
+    expect(screen.getByTestId("batch-organise-blocked")).toHaveTextContent(
+      /no material yet/i,
+    );
+
+    await user.selectOptions(
+      screen.getByLabelText("Which video a.mp4 belongs to"),
+      "video-1",
+    );
+    expect(screen.getByRole("button", { name: /^Continue with /i })).toBeEnabled();
+  });
+
+  it("leftover material warns but never blocks — it is a real choice", async () => {
+    const user = userEvent.setup();
+    stubIngredientUploads();
+    renderPanel({ editGate: editGate(), autoEditGate: OPEN_DISCORD });
+
+    await user.click(screen.getByTestId("batch-auto-edit-toggle"));
+    await user.upload(
+      (await screen.findByTestId("batch-material-input")) as HTMLInputElement,
+      [materialFile("a.mp4"), materialFile("b.jpg")],
+    );
+    await waitFor(() => expect(screen.getByText("b.jpg")).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: /Organise into videos/i }));
+    await user.click(screen.getByTestId("batch-organise-new-video"));
+    await user.selectOptions(
+      screen.getByLabelText("Which video a.mp4 belongs to"),
+      "video-1",
+    );
+
+    expect(screen.getByTestId("batch-organise-leftover")).toHaveTextContent(
+      /1 file still unassigned/i,
+    );
+    expect(screen.getByRole("button", { name: /^Continue with /i })).toBeEnabled();
+  });
+
+  it("deleting a video returns its material to the pile", async () => {
+    const user = userEvent.setup();
+    stubIngredientUploads();
+    renderPanel({ editGate: editGate(), autoEditGate: OPEN_DISCORD });
+
+    await user.click(screen.getByTestId("batch-auto-edit-toggle"));
+    await user.upload(
+      (await screen.findByTestId("batch-material-input")) as HTMLInputElement,
+      [materialFile("a.mp4")],
+    );
+    await waitFor(() => expect(screen.getByText("a.mp4")).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: /Organise into videos/i }));
+    await user.click(screen.getByTestId("batch-organise-new-video"));
+    await user.selectOptions(
+      screen.getByLabelText("Which video a.mp4 belongs to"),
+      "video-1",
+    );
+    expect(screen.getByTestId("batch-unassigned")).toHaveTextContent("0 of 1");
+
+    await user.click(screen.getByRole("button", { name: /Delete video 1/i }));
+    // The bytes are uploaded and paid for. They come back; they are not lost.
+    expect(screen.getByTestId("batch-unassigned")).toHaveTextContent("1 of 1");
+    expect(screen.getByTestId("batch-organise-empty")).toBeInTheDocument();
   });
 });
 
 describe("⛳ the editor total is quoted BEFORE the commit, as one number", () => {
-  it("prices the MARKED clips, not the batch and not one", async () => {
+  it("prices the VIDEOS the organiser produced, not the files that went in", async () => {
     const user = userEvent.setup();
+    stubIngredientUploads();
     renderPanel({ editGate: editGate(), autoEditGate: OPEN_DISCORD });
-    await stageAndContinue(user, 5);
+    // Six files sorted into two videos costs TWO edits, not six. That is the
+    // whole reason grouping had to reach the quote and not just the editor.
+    await organiseAndContinue(
+      user,
+      ["a.mp4", "b.mp4", "c.jpg", "d.mp3", "e.mp4", "f.mp4"],
+      2,
+    );
 
-    // Mark two of the five.
-    await user.click(screen.getByLabelText("Send clip-1.mp4 to an editor"));
-    await user.click(screen.getByLabelText("Send clip-3.mp4 to an editor"));
-
+    await user.type(
+      screen.getByTestId("batch-edit-reference"),
+      "https://www.tiktok.com/@ref/video/1",
+    );
     const note = await screen.findByTestId("batch-edit-cost");
     expect(note).toHaveTextContent(`${2 * EDIT_CREDITS} credits`);
     // The money moves on commit, not "when each one goes out" — that is the
@@ -444,14 +743,18 @@ describe("⛳ the editor total is quoted BEFORE the commit, as one number", () =
     expect(note).toHaveTextContent(/charged when the batch commits/i);
   });
 
-  it("⛳ blocks the run when the balance covers ONE edit but not the marked set", async () => {
+  it("⛳ blocks the run when the balance covers ONE edit but not the batch", async () => {
     const user = userEvent.setup();
+    stubIngredientUploads();
     renderPanel({
       editGate: editGate({ balanceCredits: EDIT_CREDITS }),
       autoEditGate: OPEN_DISCORD,
     });
-    await stageAndContinue(user, 3);
-    await user.click(screen.getByTestId("batch-edit-all-toggle"));
+    await organiseAndContinue(user, ["a.mp4", "b.mp4", "c.mp4"], 3);
+    await user.type(
+      screen.getByTestId("batch-edit-reference"),
+      "https://www.tiktok.com/@ref/video/1",
+    );
 
     const blocked = await screen.findByTestId("batch-edit-blocked");
     expect(blocked).toHaveTextContent(`${3 * EDIT_CREDITS} credits`);
@@ -461,12 +764,15 @@ describe("⛳ the editor total is quoted BEFORE the commit, as one number", () =
     expect(screen.queryByTestId("batch-edit-cost")).toBeNull();
   });
 
-  it("blocks until the one reference link is pasted, then releases", async () => {
+  it("⛳ the reference is REQUIRED on this path: blocked until pasted", async () => {
     const user = userEvent.setup();
+    stubIngredientUploads();
     renderPanel({ editGate: editGate(), autoEditGate: OPEN_DISCORD });
-    await stageAndContinue(user, 2);
-    await user.click(screen.getByTestId("batch-edit-all-toggle"));
+    await organiseAndContinue(user, ["a.mp4", "b.mp4"], 2);
 
+    // Shown UNPROMPTED and empty — with auto-edit on it is not an optional
+    // extra, it is the thing `EditRequest.referenceVideoId` cannot be null for.
+    expect(screen.getByTestId("batch-edit-reference")).toHaveValue("");
     expect(await screen.findByTestId("batch-edit-blocked")).toHaveTextContent(
       /reference link/i,
     );
@@ -481,24 +787,24 @@ describe("⛳ the editor total is quoted BEFORE the commit, as one number", () =
     );
   });
 
-  it("un-staging a marked clip stops it being quoted for", async () => {
+  it("deleting a video stops it being quoted for", async () => {
     const user = userEvent.setup();
+    stubIngredientUploads();
     renderPanel({ editGate: editGate(), autoEditGate: OPEN_DISCORD });
-
-    const input = screen.getByTestId("batch-file-input") as HTMLInputElement;
-    await user.upload(input, [videoFile("clip-1.mp4"), videoFile("clip-2.mp4")]);
-    await user.click(screen.getByRole("button", { name: /^Continue$/ }));
-    await screen.findByRole("heading", { name: /When should these go out\?/i });
-
-    await user.click(screen.getByTestId("batch-edit-all-toggle"));
+    await organiseAndContinue(user, ["a.mp4", "b.mp4"], 2);
+    await user.type(
+      screen.getByTestId("batch-edit-reference"),
+      "https://www.tiktok.com/@ref/video/1",
+    );
     expect(await screen.findByTestId("batch-edit-cost")).toHaveTextContent(
       `${2 * EDIT_CREDITS} credits`,
     );
 
-    // Back to the source screen and drop one.
+    // Back to the organiser and drop one video.
     await user.click(screen.getByRole("button", { name: /^Back$/ }));
-    await user.click(screen.getByRole("button", { name: /Remove clip-2\.mp4/i }));
-    await user.click(screen.getByRole("button", { name: /^Continue$/ }));
+    await screen.findByTestId("batch-organise");
+    await user.click(screen.getByRole("button", { name: /Delete video 2/i }));
+    await user.click(screen.getByRole("button", { name: /^Continue with /i }));
 
     expect(await screen.findByTestId("batch-edit-cost")).toHaveTextContent(
       `${EDIT_CREDITS} credits`,
@@ -520,30 +826,30 @@ describe("⛳ a closed Discord gate shows the SHARED notice, not a new sentence"
         userActionable: true,
       },
     });
-    await stageAndContinue(user, 3);
 
+    // ⛳ ON SCREEN ①, where the toggle now lives — a creator who cannot use
+    // auto-editing must learn it before they upload material for it.
     const notice = await screen.findByTestId("auto-edit-gate-notice");
     expect(notice).toHaveAttribute("data-reason", "not_in_guild");
     // The server's own sentence, verbatim.
     expect(notice).toHaveTextContent(/Ripple Discord/);
-    // Nothing markable — a control that cannot be honoured is worse than none.
-    expect(screen.queryByTestId("batch-edit-block")).toBeNull();
+    // No toggle — a control that cannot be honoured is worse than none.
+    expect(screen.queryByTestId("batch-auto-edit-toggle")).toBeNull();
     // …and the plain batch is NOT blocked by it.
+    await stageAndContinue(user, 3);
     expect(screen.getByRole("button", { name: /Plan 3 videos/i })).toBeEnabled();
   });
 });
 
-describe("⛳ the run carries the marks and the batch's one reference", () => {
-  it("sends autoEdit per item and referenceVideoId once", async () => {
-    const user = userEvent.setup();
-    uploadVideoFile.mockImplementation(async (file: File) => ({
-      videoId: `vid-${file.name}`,
-    }));
-    const posted: Record<string, unknown>[] = [];
+describe("⛳ the run carries the GROUPING, the reference and the brief", () => {
+  /** The ingredient handshake AND the plan POST, on one stub. */
+  function stubRun(posted: Record<string, unknown>[]) {
+    let n = 0;
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
-        if (String(url).includes("/api/posts/batch-plan") && init?.method === "POST") {
+        const href = String(url);
+        if (href.includes("/api/posts/batch-plan") && init?.method === "POST") {
           const sent = JSON.parse(String(init.body)) as Record<string, unknown>;
           posted.push(sent);
           return {
@@ -555,35 +861,87 @@ describe("⛳ the run carries the marks and the batch's one reference", () => {
                 status: "planned",
                 postId: `post-${i.ref}`,
                 ...(ix === 0 ? { editRequestId: "er-1" } : {}),
-                ...(ix === 1 ? { editFailure: "Your trial's edits are used up." } : {}),
+                ...(ix === 1
+                  ? { editFailure: "Your trial's edits are used up." }
+                  : {}),
               })),
             }),
           };
         }
+        if (href.includes("/api/editing/requests/upload-url")) {
+          if (init?.method === "DELETE") {
+            return { ok: true, status: 200, json: async () => ({ deleted: 1 }) };
+          }
+          const body = JSON.parse(String(init?.body)) as {
+            filename: string;
+            existingCount: number;
+          };
+          n += 1;
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              uploadUrl: `https://s3.test/put/${n}`,
+              storagePath: `edit-requests/u1/key${n}/${body.filename}`,
+              filename: body.filename,
+              kind: "VIDEO",
+              contentType: "video/mp4",
+            }),
+          };
+        }
+        if (href.startsWith("https://s3.test/put/")) {
+          return { ok: true, status: 200, json: async () => ({}) };
+        }
         return { ok: false, status: 404, json: async () => ({}) };
       }),
     );
+  }
+
+  it("⛳ sends each video its OWN material, and no other video's", async () => {
+    const user = userEvent.setup();
+    const posted: Record<string, unknown>[] = [];
+    stubRun(posted);
 
     renderPanel({ editGate: editGate(), autoEditGate: OPEN_DISCORD });
-    await stageAndContinue(user, 3);
-    await user.click(screen.getByLabelText("Send clip-1.mp4 to an editor"));
-    await user.click(screen.getByLabelText("Send clip-2.mp4 to an editor"));
+    // Four files, two videos: a+c in video 1, b+d in video 2 (round robin).
+    await organiseAndContinue(user, ["a.mp4", "b.mp4", "c.mp4", "d.mp4"], 2);
     await user.type(
       screen.getByTestId("batch-edit-reference"),
       "https://www.tiktok.com/@ref/video/1",
     );
-    await user.click(screen.getByRole("button", { name: /Plan 3 videos/i }));
+    await user.type(screen.getByTestId("batch-edit-notes"), "Punchy hook.");
+    await user.click(screen.getByRole("button", { name: /Plan 2 videos/i }));
 
     await waitFor(() => expect(posted).toHaveLength(1));
     const body = posted[0] as {
       referenceVideoId: string;
-      items: { autoEdit?: boolean }[];
+      notes: string;
+      items: { autoEdit?: boolean; assetPaths?: string[]; videoId?: string }[];
     };
-    expect(body.referenceVideoId).toBe("https://www.tiktok.com/@ref/video/1");
-    expect(body.items.map((i) => i.autoEdit === true)).toEqual([true, true, false]);
 
-    // ⛳ THE PER-ROW REPORT. A creator who marked two needs to know WHICH one
-    // did not reach an editor; a summary count cannot say that.
+    // TWO rows for four files — the batch is the VIDEOS, not the uploads.
+    expect(body.items).toHaveLength(2);
+    expect(body.items.every((i) => i.autoEdit === true)).toBe(true);
+    // ⛳ THE GROUPING ON THE WIRE, and the server keys are what is sent — never
+    // a filename the browser made up.
+    expect(body.items[0].assetPaths).toEqual([
+      "edit-requests/u1/key1/a.mp4",
+      "edit-requests/u1/key3/c.mp4",
+    ]);
+    expect(body.items[1].assetPaths).toEqual([
+      "edit-requests/u1/key2/b.mp4",
+      "edit-requests/u1/key4/d.mp4",
+    ]);
+    // No file appears twice anywhere in the batch.
+    const all = body.items.flatMap((i) => i.assetPaths ?? []);
+    expect(new Set(all).size).toBe(all.length);
+    // A grouped video has no Video row — the editor's cut lands on it later.
+    expect(body.items.every((i) => i.videoId === undefined)).toBe(true);
+    expect(body.referenceVideoId).toBe("https://www.tiktok.com/@ref/video/1");
+    expect(body.notes).toBe("Punchy hook.");
+
+    // ⛳ THE PER-ROW REPORT. A creator whose second video did not reach an
+    // editor needs to know WHICH one; a summary count cannot say that.
     await waitFor(() =>
       expect(screen.getByTestId("batch-summary")).toHaveTextContent(
         /1 sent to the editors, 1 couldn't be sent/i,
@@ -592,6 +950,57 @@ describe("⛳ the run carries the marks and the batch's one reference", () => {
     expect(screen.getByText(/Your trial's edits are used up/i)).toBeInTheDocument();
     // The row still landed — it is not offered as a retryable failure.
     expect(screen.queryByRole("button", { name: /Retry/i })).toBeNull();
+  });
+
+  it("⛳ material never reaches the run as an upload — it went up at staging", async () => {
+    const user = userEvent.setup();
+    const posted: Record<string, unknown>[] = [];
+    stubRun(posted);
+
+    renderPanel({ editGate: editGate(), autoEditGate: OPEN_DISCORD });
+    await organiseAndContinue(user, ["a.mp4", "b.mp4"], 1);
+    await user.type(
+      screen.getByTestId("batch-edit-reference"),
+      "https://www.tiktok.com/@ref/video/1",
+    );
+    await user.click(screen.getByRole("button", { name: /Plan 1 video/i }));
+
+    await waitFor(() => expect(posted).toHaveLength(1));
+    // The video uploader is the OFF path's transport. Touching it here would
+    // mean the bytes went up twice.
+    expect(uploadVideoFile).not.toHaveBeenCalled();
+  });
+
+  it("⛳ auto-edit OFF still sends one row per file, with no editor fields", async () => {
+    const user = userEvent.setup();
+    uploadVideoFile.mockImplementation(async (file: File) => ({
+      videoId: `vid-${file.name}`,
+    }));
+    const posted: Record<string, unknown>[] = [];
+    stubRun(posted);
+
+    renderPanel({ editGate: editGate(), autoEditGate: OPEN_DISCORD });
+    await stageAndContinue(user, 3);
+    await user.click(screen.getByRole("button", { name: /Plan 3 videos/i }));
+
+    await waitFor(() => expect(posted).toHaveLength(1));
+    const body = posted[0] as {
+      referenceVideoId?: string;
+      notes?: string;
+      items: { videoId?: string; autoEdit?: boolean; assetPaths?: string[] }[];
+    };
+    // Three files, three rows, each carrying its own video.
+    expect(body.items.map((i) => i.videoId)).toEqual([
+      "vid-clip-1.mp4",
+      "vid-clip-2.mp4",
+      "vid-clip-3.mp4",
+    ]);
+    // ⛳ THE OFF PAYLOAD IS BYTE-FOR-BYTE WHAT IT WAS: no autoEdit, no
+    // assetPaths, no reference, no brief.
+    expect(body.items.every((i) => i.autoEdit === undefined)).toBe(true);
+    expect(body.items.every((i) => i.assetPaths === undefined)).toBe(true);
+    expect(body.referenceVideoId).toBeUndefined();
+    expect(body.notes).toBeUndefined();
   });
 });
 

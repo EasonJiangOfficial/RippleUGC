@@ -64,6 +64,29 @@ export async function stageIngredientFiles(
     readonly maxMessage?: string;
     /** Called after EACH file so a long batch shows progress. */
     readonly onStaged?: (staged: StagedIngredient[]) => void;
+    /**
+     * ⛳ WHAT THE PRESIGN ROUTE IS TOLD IS ALREADY ON *THIS REQUEST*.
+     *
+     * Defaults to the running total of `existing` + this batch, which is right
+     * for the single-post flow: one tray is one `EditRequest`.
+     *
+     * ⚠️ IT IS NOT RIGHT FOR THE BULK ORGANISER, and that is why this exists.
+     * There, material is uploaded BEFORE it is filed into videos (owner,
+     * 2026-08-12: upload your material, *then* organise it), so at presign time
+     * the request a file will end up on does not exist yet. The honest advisory
+     * value is therefore `{ count: 0, bytes: 0 }` — the tray of thirty is
+     * thirty files spread across several requests, not one request of thirty,
+     * and reporting the batch total would refuse the eleventh upload of a
+     * perfectly legal batch.
+     *
+     * Nothing is weakened by that: the route's own docblock calls these
+     * ADVISORY, and the authoritative per-request caps are re-applied over the
+     * ACTUAL key list at submit (`verifyIngredientObjects`, and again inside
+     * `createEditRequest`), where they cannot be under-reported. The organiser
+     * additionally refuses an eleventh file into one video client-side, so the
+     * caps are stated to the creator before they can be hit.
+     */
+    readonly advisoryTotals?: { readonly count: number; readonly bytes: number };
   },
 ): Promise<StageIngredientsResult> {
   // A local running copy, not the caller's state: React state updates are
@@ -88,8 +111,10 @@ export async function stageIngredientFiles(
           filename: file.name,
           contentType: file.type,
           sizeBytes: file.size,
-          existingCount: staged.length,
-          existingBytes: staged.reduce((n, a) => n + a.sizeBytes, 0),
+          existingCount: opts?.advisoryTotals?.count ?? staged.length,
+          existingBytes:
+            opts?.advisoryTotals?.bytes ??
+            staged.reduce((n, a) => n + a.sizeBytes, 0),
         }),
       });
       const target = await readJson<{

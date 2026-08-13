@@ -73,6 +73,43 @@ const TINY_WEBM = Buffer.from(
 );
 
 const SURFACES: Surface[] = [
+  // ═══ Bulk plan: material + the organiser (owner, 2026-08-12) ═══════════
+  // *"it should be upload your material … then theres a organzing tool that
+  // assigns clips to certain videos … also wheres the auto editing toggle? The
+  // flow should be different if the auto editing is on"*.
+  //
+  // The toggle forks screen ① into two genuinely different products, so BOTH
+  // halves are captured; the organiser is captured empty and half-sorted,
+  // because "the pile empties as you sort" is the whole interaction and one
+  // frame of it says nothing. Every state is driven by the harness through the
+  // REAL toggle, the REAL uploader and the REAL per-file selects.
+  {
+    slug: "batch-plan-source-auto-edit-off",
+    path: "/review/harness/batch-plan?world=source",
+    settleMs: 400,
+  },
+  {
+    slug: "batch-plan-source-auto-edit-on",
+    path: "/review/harness/batch-plan?world=materialOn",
+    settleMs: 600,
+  },
+  {
+    slug: "batch-plan-material-staged",
+    path: "/review/harness/batch-plan?world=materialStaged",
+    settleMs: 900,
+  },
+  {
+    slug: "batch-plan-organise-empty",
+    path: "/review/harness/batch-plan?world=organiseEmpty",
+    settleMs: 1200,
+  },
+  {
+    // The one with a 74-character filename in it — truncation is the only
+    // thing keeping the per-file select on the card at 390px.
+    slug: "batch-plan-organise",
+    path: "/review/harness/batch-plan?world=organise",
+    settleMs: 1800,
+  },
   // ═══ Auto Poster redesign (docs/plans/auto-poster-redesign-prd.md §4) ═══
   // The REAL page (app/posts/create/page.tsx) behind stubbed transport. Every
   // state §4's Delivery section requires, driven through the real controls

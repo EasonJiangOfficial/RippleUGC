@@ -37,13 +37,34 @@
  *   asserted against its own copies).
  *
  * ═══ THE SHAPE ════════════════════════════════════════════════════════════
- * Three screens, matching the composer's "one decision per screen" discipline
- * as closely as a bulk flow can:
+ * ⚠️ REBUILT 2026-08-12 AROUND THE AUTO-EDIT TOGGLE. Owner, verbatim: *"it
+ * should be upload your material and the user uplaods images, sounds, vids
+ * whatever adn then theres a organzing tool that assigns clips to certain
+ * videos so the editors know what clips to use for the video, also wheres the
+ * auto editing toggle? The flow should be different if the auto editing is on
+ * … I was on the bulk plan vid option, thats where the organizer should be"*.
  *
- *   ① SOURCE  — where are the videos? Upload, or a Drive folder. Peers.
- *   ② PLAN    — campaign, when they go out, and (optionally) the premium mark
- *               with ONE total quoted before the button.
- *   ③ RESULTS — per-item outcome, and a retry for exactly the failures.
+ * THE TOGGLE IS NOW SCREEN ① AND IT FORKS EVERYTHING AFTER IT. It used to be a
+ * per-row checkbox on screen ②, which is why the owner could not find it: the
+ * decision that determines what the uploader accepts and whether an organiser
+ * exists cannot be taken after those screens.
+ *
+ *   AUTO-EDIT ON                        AUTO-EDIT OFF (unchanged)
+ *   ① material  images/sound/video      ① source    videos, upload or Drive
+ *   ② ORGANISE  material → videos       (no organiser — 1 file = 1 video)
+ *   ③ plan      reference REQUIRED,     ② plan      schedule, premium mark
+ *               brief, schedule
+ *   ④ results                           ③ results
+ *
+ * ⚠️ THE OFF PATH IS DELIBERATELY THE OLD ONE, TO THE BYTE. The owner was
+ * explicit that with auto-edit off bulk should behave like the single-post flow
+ * repeated: one file, one row, no editor, no reference. Its payload is
+ * unchanged, so nothing about it needed re-proving.
+ *
+ * ⚠️ AND THE MATERIAL PATH UPLOADS AT STAGING TIME, NOT DURING THE RUN. The
+ * organiser assigns by STORAGE KEY, which only exists once the object does. So
+ * an auto-edit batch has no phase-1 work left when the button is pressed — see
+ * `BatchRunItem.assetPaths`.
  *
  * ═══ WHAT IT NEVER DOES ═══════════════════════════════════════════════════
  * It never picks accounts and it never publishes. A batch-planned row lands in
@@ -65,13 +86,28 @@ import { Input } from "@/components/ui/Input";
 // same markup, same testids, same copy (the one screen-specific sentence is now
 // a prop).
 import {
-  BatchSourceScreen,
   nextStagedRef,
   type StagedItem,
 } from "@/components/posts/composer/BatchSourceScreen";
+import { BatchMaterialScreen } from "@/components/posts/composer/BatchMaterialScreen";
+import { BatchOrganiseScreen } from "@/components/posts/composer/BatchOrganiseScreen";
 import { BatchResultsScreen } from "@/components/posts/composer/BatchResultsScreen";
 import { useToast } from "@/lib/toast-context";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
+import {
+  discardStagedIngredients,
+  stageIngredientFiles,
+} from "@/lib/editor/ingredient-upload-client";
+import { MAX_EDITOR_NOTES_LENGTH } from "@/components/posts/composer/ComposerAssetsStep";
+import {
+  MAX_MATERIAL_VIDEOS,
+  assignMaterial,
+  dropMaterial,
+  newMaterialVideo,
+  removeMaterialVideo,
+  type MaterialVideo,
+  type StagedMaterial,
+} from "@/lib/planner/material-groups";
 import { PREMIUM_RAIL_DESCRIPTION } from "@/lib/plan/premium-rail";
 import { usePremiumRailGate } from "@/components/posts/composer/use-premium-rail-gate";
 import {
@@ -84,12 +120,10 @@ import {
 import {
   DEFAULT_BATCH_INTERVAL_HOURS,
   FOLLOW_BATCH_DEAL as FOLLOW_BATCH,
-  MAX_BATCH_EDIT_ITEMS,
   MAX_BATCH_INTERVAL_HOURS,
   MAX_BATCH_ITEMS,
   MIN_BATCH_INTERVAL_HOURS,
   batchEditCostNote,
-  batchEditLabel,
   batchPremiumCostNote,
   batchPremiumLabel,
   batchSummaryLine,
@@ -162,7 +196,7 @@ interface DayAllowance {
 
 // ─── Local item model ───────────────────────────────────────────────────────
 
-type Screen = "source" | "plan" | "results";
+type Screen = "source" | "organise" | "plan" | "results";
 
 const nextRef = nextStagedRef;
 
@@ -182,6 +216,29 @@ export function BatchPlanPanel({
   const [screen, setScreen] = useState<Screen>("source");
   const [source, setSource] = useState<BatchSource>("upload");
   const [items, setItems] = useState<readonly StagedItem[]>([]);
+
+  // ── ⛳ THE FORK (owner, 2026-08-12: "wheres the auto editing toggle?") ────
+  // Starts OFF. The creator WALKED onto this flow to plan videos; nothing they
+  // did asked for an editor, and the paid path must be opted into. Same
+  // reasoning, same default, as `ComposerAssetsStep` in the single-post flow.
+  const [autoEdit, setAutoEdit] = useState(false);
+  /** ON only: raw material, ALREADY uploaded and keyed by the server. */
+  const [material, setMaterial] = useState<readonly StagedMaterial[]>([]);
+  /** ON only: the videos being built out of it. Empty until "+ New video". */
+  const [videos, setVideos] = useState<readonly MaterialVideo[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  /** The batch's ONE brief for the editors. Optional even with the toggle on. */
+  const [notes, setNotes] = useState("");
+  /**
+   * ref → that row's caption. ONE map for both paths, because a row's identity
+   * is a `ref` on the OFF path and a video id on the ON path, and threading the
+   * caption through two different carriers is how one of them silently stops
+   * being sent.
+   */
+  const [descByRef, setDescByRef] = useState<Readonly<Record<string, string>>>(
+    {},
+  );
 
   // ── Drive scan ──────────────────────────────────────────────────────────
   const [folderUrl, setFolderUrl] = useState("");
@@ -217,9 +274,11 @@ export function BatchPlanPanel({
   >({});
 
   // ── The editor assignment (owner: "assigning vids for auto editing") ────
-  // PER ITEM, unlike the premium mark: an edit costs real credits AT COMMIT, so
-  // "all of them" is a decision a creator makes about a few of them.
-  const [editRefs, setEditRefs] = useState<ReadonlySet<string>>(() => new Set());
+  // ⚠️ NO LONGER A PER-ROW SET. It used to be `editRefs`, a mark on individual
+  // staged clips, which is what made the decision arrive too late to change the
+  // flow. It is now the batch-level `autoEdit` toggle above: every video the
+  // organiser produced goes to the editors, because that is the only reason
+  // those videos exist.
   const [referenceUrl, setReferenceUrl] = useState("");
 
   // ── Run ─────────────────────────────────────────────────────────────────
@@ -274,7 +333,14 @@ export function BatchPlanPanel({
   // The premium gate is fetched only once the creator reaches the plan screen —
   // the same laziness `NewVideoComposer` applies (most sessions never need it).
   const { gate } = usePremiumRailGate(screen === "plan");
-  const premiumCount = premium ? items.length : 0;
+  /**
+   * How many planner rows this batch will mint. The ORGANISER'S videos when
+   * auto-editing is on, the staged files when it is off — the one number every
+   * quote, schedule and label below is computed from, so the two paths cannot
+   * disagree about the size of the batch.
+   */
+  const rowCount = autoEdit ? videos.length : items.length;
+  const premiumCount = premium ? rowCount : 0;
   const premiumOffer = useMemo(
     () => evaluateBatchPremium(gate, premiumCount),
     [gate, premiumCount],
@@ -286,9 +352,14 @@ export function BatchPlanPanel({
   // ── The editing gate — plan, balance, and the trial's remaining edits ────
   // Fetched from the EXISTING creator endpoint rather than a new one. It also
   // returns the creator's requests and campaigns, which this panel ignores;
-  // that is one wasted read on a screen a creator reaches once per batch, and
-  // it is cheaper than a second gate endpoint that could disagree with the one
-  // the slideout and the composer already use.
+  // that is one wasted read per batch, and it is cheaper than a second gate
+  // endpoint that could disagree with the one the slideout and the composer
+  // already use.
+  //
+  // ⚠️ IT IS NO LONGER LAZY, AND IT CANNOT BE. The old comment justified
+  // deferring this to the plan screen because "most batches never mark a clip".
+  // The toggle is now on screen ①, so a gate that arrives on screen ③ would
+  // hide the control on the only screen it exists.
   const [editGate, setEditGate] = useState<BatchEditGate | null>(
     providedEditGate ?? null,
   );
@@ -297,7 +368,6 @@ export function BatchPlanPanel({
       setEditGate(providedEditGate);
       return;
     }
-    if (screen !== "plan") return;
     let live = true;
     void (async () => {
       try {
@@ -314,14 +384,19 @@ export function BatchPlanPanel({
     return () => {
       live = false;
     };
-  }, [providedEditGate, screen]);
+  }, [providedEditGate]);
 
   const fetchedAutoEditGate = useAutoEditGate({
-    enabled: providedAutoEditGate === undefined && screen === "plan",
+    enabled: providedAutoEditGate === undefined,
   });
   const autoEditGate = providedAutoEditGate ?? fetchedAutoEditGate.gate;
 
-  const editCount = editRefs.size;
+  /**
+   * Every video the organiser produced goes to an editor — that is what the
+   * toggle means. 0 with it off, and 0 is a real answer: an off batch quotes
+   * nothing and can never render a credit figure.
+   */
+  const editCount = autoEdit ? videos.length : 0;
   const editOffer = useMemo(
     () => evaluateBatchEditAssign(editGate, editCount, referenceUrl.trim().length > 0),
     [editGate, editCount, referenceUrl],
@@ -335,14 +410,21 @@ export function BatchPlanPanel({
   const autoEditGateClosed = autoEditGate !== null && !autoEditGate.allowed;
   const editOffered = editOffer.offered && !autoEditGateClosed;
 
-  const toggleEdit = useCallback((ref: string, on: boolean) => {
-    setEditRefs((prev) => {
-      const next = new Set(prev);
-      if (on) next.add(ref);
-      else next.delete(ref);
-      return next;
-    });
-  }, []);
+  /**
+   * ⛳ A GATE THAT CLOSES UNDER A TOGGLE THAT IS ALREADY ON MUST TURN IT OFF.
+   *
+   * `editOffered` is derived from two async reads (the editing gate and the
+   * Discord gate) and from the plan, any of which can resolve or CHANGE after
+   * the creator has flipped the toggle. Leaving `autoEdit` true while the
+   * control that owns it has disappeared is the worst of both: the material
+   * screen is showing, the toggle is not, and the run would be refused.
+   *
+   * It cannot flap on first paint: `autoEdit` starts false, so this is a no-op
+   * until the creator opts in.
+   */
+  useEffect(() => {
+    if (!editOffered && autoEdit) setAutoEdit(false);
+  }, [editOffered, autoEdit]);
 
   // ── Staging ─────────────────────────────────────────────────────────────
 
@@ -438,31 +520,108 @@ export function BatchPlanPanel({
     }
   }, [folderUrl, toast]);
 
-  const removeItem = useCallback((ref: string) => {
-    setItems((prev) => prev.filter((i) => i.ref !== ref));
-    // Drop the row's deal override with the row, for the same reason the edit
-    // mark below is dropped: a stale ref outlives the file it described.
+  /** A ref left the batch: its caption and its deal override go with it. */
+  const forgetRef = useCallback((ref: string) => {
     setDealByRef((prev) => {
       if (!(ref in prev)) return prev;
       const next = { ...prev };
       delete next[ref];
       return next;
     });
-    // Drop the mark with the row. A stale ref would keep quoting (and charging
-    // for) a clip that is no longer in the batch.
-    setEditRefs((prev) => {
-      if (!prev.has(ref)) return prev;
-      const next = new Set(prev);
-      next.delete(ref);
+    setDescByRef((prev) => {
+      if (!(ref in prev)) return prev;
+      const next = { ...prev };
+      delete next[ref];
       return next;
     });
   }, []);
 
+  const removeItem = useCallback(
+    (ref: string) => {
+      setItems((prev) => prev.filter((i) => i.ref !== ref));
+      forgetRef(ref);
+    },
+    [forgetRef],
+  );
+
   const setDescription = useCallback((ref: string, description: string) => {
-    setItems((prev) =>
-      prev.map((i) => (i.ref === ref ? { ...i, description } : i)),
+    setDescByRef((prev) => ({ ...prev, [ref]: description }));
+  }, []);
+
+  // ── ⛳ MATERIAL (auto-edit ON) ───────────────────────────────────────────
+
+  /**
+   * Upload picked files as EDIT-REQUEST INGREDIENTS, through the shared
+   * handshake. No second uploader: `stageIngredientFiles` presigns, PUTs, and
+   * keeps only the server-minted key — which is the key the organiser then
+   * assigns and the route then verifies.
+   *
+   * ⚠️ `advisoryTotals: { count: 0, bytes: 0 }` IS THE HONEST VALUE HERE, not a
+   * bypass. Those numbers tell the presign route what is already on THIS
+   * request; in this flow the request a file will land on has not been built
+   * yet, so a batch-wide total would refuse the eleventh upload of a perfectly
+   * legal batch spread across four videos. The per-request caps are re-applied
+   * over the ACTUAL key list at submit, and the organiser refuses an eleventh
+   * file into one video before the creator can get there.
+   */
+  const pickMaterial = useCallback(
+    async (files: FileList) => {
+      // ⛔ SNAPSHOT FIRST — the same live-FileList trap `addFiles` documents
+      // below: the input's value is reset on the next line and empties this
+      // exact object in a real browser.
+      const picked = Array.from(files);
+      if (picked.length === 0) return;
+      setUploadError(null);
+      setUploading(true);
+      try {
+        const { staged, error } = await stageIngredientFiles(picked, material, {
+          max: MAX_BATCH_ITEMS,
+          maxMessage: `A batch holds ${MAX_BATCH_ITEMS} files. Remove one to add another.`,
+          advisoryTotals: { count: 0, bytes: 0 },
+          // Render each file the moment it lands, so a long upload is visibly
+          // progressing rather than apparently hung.
+          onStaged: (sofar) => setMaterial(sofar),
+        });
+        setMaterial(staged);
+        setUploadError(error);
+      } finally {
+        setUploading(false);
+      }
+    },
+    [material],
+  );
+
+  /**
+   * Take material back out. The bytes are discarded AT THE MOMENT OF
+   * ABANDONMENT (the same DELETE the single-post tray uses) rather than left
+   * for the TTL sweep, and the file is dropped from whichever video held it —
+   * a group naming a key that no longer exists would fail its own row.
+   */
+  const removeMaterial = useCallback((storagePath: string) => {
+    setMaterial((prev) => prev.filter((m) => m.storagePath !== storagePath));
+    setVideos((prev) => dropMaterial(prev, storagePath));
+    void discardStagedIngredients([storagePath]);
+  }, []);
+
+  const assign = useCallback((storagePath: string, videoId: string | null) => {
+    setVideos((prev) => assignMaterial(prev, storagePath, videoId));
+  }, []);
+
+  const addVideo = useCallback(() => {
+    setVideos((prev) =>
+      prev.length >= MAX_MATERIAL_VIDEOS ? prev : [...prev, newMaterialVideo(prev)],
     );
   }, []);
+
+  const removeVideo = useCallback(
+    (videoId: string) => {
+      setVideos((prev) => removeMaterialVideo(prev, videoId));
+      // The video's ref carried a caption and possibly a deal. Its material
+      // returns to the pile; those two do not follow it anywhere.
+      forgetRef(videoId);
+    },
+    [forgetRef],
+  );
 
   // ── The schedule ────────────────────────────────────────────────────────
   const times = useMemo(
@@ -470,9 +629,33 @@ export function BatchPlanPanel({
       spreadSchedule({
         startISO: new Date(startAt).toISOString(),
         intervalHours: Number(intervalHours),
-        count: items.length,
+        count: rowCount,
       }),
-    [startAt, intervalHours, items.length],
+    [startAt, intervalHours, rowCount],
+  );
+
+  /**
+   * The rows the plan screen lists, from whichever path built them.
+   *
+   * ONE SHAPE, because everything downstream of here — the schedule column, the
+   * caption box, the per-row UGC Deal select — is identical for a staged file
+   * and for an organised video. Only the LABEL differs, and it differs because
+   * the two things genuinely are different: a filename, or a video and how much
+   * material is in it.
+   */
+  const planRows: readonly StagedItem[] = useMemo(
+    () =>
+      autoEdit
+        ? videos.map((v, i) => ({
+            ref: v.id,
+            source: "upload" as const,
+            filename: `Video ${i + 1} · ${v.materialPaths.length} file${
+              v.materialPaths.length === 1 ? "" : "s"
+            }`,
+            description: "",
+          }))
+        : items,
+    [autoEdit, videos, items],
   );
 
   // ── The run ─────────────────────────────────────────────────────────────
@@ -495,6 +678,7 @@ export function BatchPlanPanel({
         batchRunId: batchRunIdRef.current,
         campaignId: campaignId || undefined,
         referenceVideoId: referenceUrl.trim() || undefined,
+        notes: notes.trim() || undefined,
         deps: {
           uploadVideo: (file, onProgress, signal) =>
             uploadVideoFile(file, { onProgress, signal }),
@@ -521,8 +705,54 @@ export function BatchPlanPanel({
       setRunning(false);
       abortRef.current = null;
     },
-    [campaignId, onPlanned, referenceUrl, runDeps],
+    [campaignId, notes, onPlanned, referenceUrl, runDeps],
   );
+
+  /**
+   * The batch, as the runner wants it — ONE builder for both paths and for both
+   * presses (`start` and the scoped `retry`).
+   *
+   * ⚠️ IT WAS WRITTEN OUT FOUR TIMES BEFORE THIS. Two paths × two presses, and
+   * the failure mode of a fifth copy is silent: a retry that forgets
+   * `assetPaths` re-plans the row with no material and the server refuses it,
+   * on a screen whose whole job is telling the creator what to retry.
+   */
+  const buildRunItems = useCallback((): readonly BatchRunItem[] => {
+    const at = (i: number) => times[i] ?? new Date(startAt).toISOString();
+    const deal = (ref: string) =>
+      ref in dealByRef ? { campaignId: dealByRef[ref] } : {};
+
+    if (autoEdit) {
+      return videos.map((video, i) => ({
+        // The organiser's id IS the ref: stable for the life of the batch, so a
+        // retry keys onto the same `(userId, batchRunId, ref)` replay identity.
+        ref: video.id,
+        source: "upload" as const,
+        filename: `Video ${i + 1}`,
+        description: descByRef[video.id] ?? "",
+        scheduledAt: at(i),
+        premiumRail: premium,
+        autoEdit: true,
+        // ⛳ THE GROUPING, ON THE WIRE. This video's material and no other's.
+        assetPaths: video.materialPaths,
+        ...deal(video.id),
+      }));
+    }
+
+    return items.map((item, i) => ({
+      ref: item.ref,
+      source: item.source,
+      filename: item.filename,
+      file: item.file,
+      driveFileId: item.driveFileId,
+      description: descByRef[item.ref] ?? "",
+      scheduledAt: at(i),
+      premiumRail: premium,
+      // ⛳ OFF MEANS OFF. With the toggle down the bulk flow is the single-post
+      // flow repeated: no editor, nothing charged, no reference.
+      ...deal(item.ref),
+    }));
+  }, [autoEdit, dealByRef, descByRef, items, premium, startAt, times, videos]);
 
   const start = useCallback(() => {
     // Defence in depth. The button is already disabled from the SAME predicate
@@ -546,38 +776,8 @@ export function BatchPlanPanel({
     // only a RETRY of this run reuses the id.
     batchRunIdRef.current = newBatchRunId();
 
-    void execute(
-      items.map((item, i) => ({
-        ref: item.ref,
-        source: item.source,
-        filename: item.filename,
-        file: item.file,
-        driveFileId: item.driveFileId,
-        description: item.description,
-        scheduledAt: times[i] ?? new Date(startAt).toISOString(),
-        premiumRail: premium,
-        autoEdit: editOffered && editRefs.has(item.ref),
-        // Sent only when this row overrode the batch's deal.
-        // `null` ("No UGC Deal") IS an override, so this tests presence rather
-        // than truthiness — see the `dealByRef` docblock.
-        ...(item.ref in dealByRef
-          ? { campaignId: dealByRef[item.ref] }
-          : {}),
-      })),
-    );
-  }, [
-    dealByRef,
-    editBlocked,
-    editOffered,
-    editRefs,
-    execute,
-    items,
-    premium,
-    premiumBlocked,
-    startAt,
-    times,
-    toast,
-  ]);
+    void execute(buildRunItems());
+  }, [buildRunItems, editBlocked, execute, premiumBlocked, toast]);
 
   const summary = useMemo(() => summarizeBatch(outcomes), [outcomes]);
 
@@ -587,37 +787,11 @@ export function BatchPlanPanel({
         .filter((o) => o.status === "failed" && o.code !== "DAY_CAP_REACHED" && o.code !== "CANCELLED")
         .map((o) => o.ref),
     );
-    const again = items
-      .map((item, i) => ({ item, i }))
-      .filter(({ item }) => failedRefs.has(item.ref))
-      .map(({ item, i }) => ({
-        ref: item.ref,
-        source: item.source,
-        filename: item.filename,
-        file: item.file,
-        driveFileId: item.driveFileId,
-        description: item.description,
-        scheduledAt: times[i] ?? new Date(startAt).toISOString(),
-        premiumRail: premium,
-        autoEdit: editOffered && editRefs.has(item.ref),
-        // `null` ("No UGC Deal") IS an override, so this tests presence rather
-        // than truthiness — see the `dealByRef` docblock.
-        ...(item.ref in dealByRef
-          ? { campaignId: dealByRef[item.ref] }
-          : {}),
-      }));
-    void execute(again);
-  }, [
-    dealByRef,
-    editOffered,
-    editRefs,
-    execute,
-    items,
-    outcomes,
-    premium,
-    startAt,
-    times,
-  ]);
+    // Built from the SAME builder `start` uses and then filtered, so a retried
+    // row cannot differ from the row that was first submitted — including its
+    // schedule slot, which is what keeps a re-planned row at its original time.
+    void execute(buildRunItems().filter((i) => failedRefs.has(i.ref)));
+  }, [buildRunItems, execute, outcomes]);
 
   const stop = useCallback(() => abortRef.current?.abort(), []);
 
@@ -626,42 +800,85 @@ export function BatchPlanPanel({
   // ─────────────────────────────────────────────────────────────────────────
 
   const capLine =
-    allowance && allowance.remaining !== null && items.length > allowance.remaining
+    allowance && allowance.remaining !== null && rowCount > allowance.remaining
       ? `Your plan allows ${allowance.limit} posts a day and ${allowance.remaining} are left. ` +
-        `The last ${items.length - allowance.remaining} won't be planned today.`
+        `The last ${rowCount - allowance.remaining} won't be planned today.`
       : null;
+
+  /**
+   * The crumb counts what the creator is currently handling, against a
+   * denominator that actually bounds it. Files while material is being staged
+   * and sorted (`/50`, the batch bound); VIDEOS once the batch IS videos —
+   * where "2/50" would compare a video count against a file cap and read as
+   * "48 more videos allowed", which is off by a factor of five.
+   */
+  const crumb =
+    autoEdit && (screen === "plan" || screen === "results")
+      ? `${rowCount} video${rowCount === 1 ? "" : "s"}`
+      : `${autoEdit ? material.length : items.length}/${MAX_BATCH_ITEMS}`;
 
   return (
     <div className="mx-auto w-full max-w-3xl py-4 sm:py-6">
       <div className="mb-5 flex items-center gap-3">
         <button
           type="button"
-          onClick={screen === "source" ? onBack : () => setScreen("source")}
+          onClick={
+            screen === "source"
+              ? onBack
+              : // One step back, not all the way to the start: an organised
+                // batch that jumped to screen ① would lose nothing, but the
+                // creator would have to walk forward through it again.
+                () =>
+                  setScreen(
+                    screen === "plan" && autoEdit ? "organise" : "source",
+                  )
+          }
           className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-control text-themed-muted transition-colors hover:bg-black/5 hover:text-themed dark:hover:bg-white/5"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           Back
         </button>
         <span className="text-micro uppercase text-themed-dim">
-          Batch · {items.length}/{MAX_BATCH_ITEMS}
+          Batch · {crumb}
         </span>
       </div>
 
       <Card className="p-5 sm:p-6">
         {screen === "source" && (
-          <BatchSourceScreen
-            heading="Upload your clips"
-            subtitle="Drop in everything you shot. It does not matter how unorganised it is, or whether a clip is finished — each one becomes its own planner row."
+          <BatchMaterialScreen
+            autoEdit={autoEdit}
+            onAutoEdit={setAutoEdit}
+            editOffered={editOffered}
+            autoEditGate={autoEditGateClosed ? autoEditGate : null}
+            material={material}
+            onPickMaterial={(files) => void pickMaterial(files)}
+            onRemoveMaterial={removeMaterial}
+            uploading={uploading}
+            uploadError={uploadError}
             source={source}
             onSource={setSource}
             items={items}
             onAddFiles={addFiles}
-            onRemove={removeItem}
+            onRemoveItem={removeItem}
             folderUrl={folderUrl}
             onFolderUrl={setFolderUrl}
             scanning={scanning}
             scanError={scanError}
             onScan={scanFolder}
+            // ⛳ THE FORK. ON goes to the organiser; OFF goes straight to the
+            // plan screen, exactly as it always did.
+            onNext={() => setScreen(autoEdit ? "organise" : "plan")}
+          />
+        )}
+
+        {screen === "organise" && (
+          <BatchOrganiseScreen
+            material={material}
+            videos={videos}
+            onAssign={assign}
+            onNewVideo={addVideo}
+            onRemoveVideo={removeVideo}
+            onBack={() => setScreen("source")}
             onNext={() => setScreen("plan")}
           />
         )}
@@ -687,7 +904,8 @@ export function BatchPlanPanel({
             onStartAt={setStartAt}
             intervalHours={intervalHours}
             onIntervalHours={setIntervalHours}
-            items={items}
+            items={planRows}
+            descByRef={descByRef}
             times={times}
             onDescription={setDescription}
             premium={premium}
@@ -696,24 +914,20 @@ export function BatchPlanPanel({
             premiumBlockedDetail={premiumBlocked?.detail ?? null}
             costNote={costNote}
             capLine={capLine}
-            editOffered={editOffered}
-            editRefs={editRefs}
-            onToggleEdit={toggleEdit}
-            onToggleEditAll={(on) =>
-              setEditRefs(on ? new Set(items.map((i) => i.ref)) : new Set())
-            }
+            autoEdit={autoEdit}
             referenceUrl={referenceUrl}
             onReferenceUrl={setReferenceUrl}
+            notes={notes}
+            onNotes={setNotes}
             editCostNote={editCostNote}
             editBlockedDetail={editBlocked?.detail ?? null}
-            autoEditGate={autoEditGateClosed ? autoEditGate : null}
             onStart={start}
           />
         )}
 
         {screen === "results" && (
           <BatchResultsScreen
-            items={items}
+            items={planRows}
             outcomes={outcomes}
             progress={progress}
             running={running}
@@ -744,6 +958,7 @@ function PlanScreen({
   intervalHours,
   onIntervalHours,
   items,
+  descByRef,
   times,
   onDescription,
   premium,
@@ -752,15 +967,13 @@ function PlanScreen({
   premiumBlockedDetail,
   costNote,
   capLine,
-  editOffered,
-  editRefs,
-  onToggleEdit,
-  onToggleEditAll,
+  autoEdit,
   referenceUrl,
   onReferenceUrl,
+  notes,
+  onNotes,
   editCostNote,
   editBlockedDetail,
-  autoEditGate,
   onStart,
 }: {
   readonly campaigns: readonly BatchPlanCampaign[];
@@ -777,7 +990,9 @@ function PlanScreen({
   readonly onStartAt: (v: string) => void;
   readonly intervalHours: string;
   readonly onIntervalHours: (v: string) => void;
+  /** One entry per ROW: a staged file (auto-edit off) or an organised video. */
   readonly items: readonly StagedItem[];
+  readonly descByRef: Readonly<Record<string, string>>;
   readonly times: readonly string[];
   readonly onDescription: (ref: string, v: string) => void;
   readonly premium: boolean;
@@ -786,18 +1001,19 @@ function PlanScreen({
   readonly premiumBlockedDetail: string | null;
   readonly costNote: string | null;
   readonly capLine: string | null;
-  /** False hides the editor block entirely — an ineligible plan, an unknown
-   *  gate, or a closed Discord gate (which renders the shared notice instead). */
-  readonly editOffered: boolean;
-  readonly editRefs: ReadonlySet<string>;
-  readonly onToggleEdit: (ref: string, on: boolean) => void;
-  readonly onToggleEditAll: (on: boolean) => void;
+  /**
+   * ⛳ THE TOGGLE'S VALUE, DECIDED TWO SCREENS AGO. It is not settable here —
+   * that is the whole 2026-08-12 change. With it ON the reference link and the
+   * brief are shown and the link is REQUIRED; with it off there is no editor,
+   * so neither control has anywhere to send its value.
+   */
+  readonly autoEdit: boolean;
   readonly referenceUrl: string;
   readonly onReferenceUrl: (v: string) => void;
+  readonly notes: string;
+  readonly onNotes: (v: string) => void;
   readonly editCostNote: string | null;
   readonly editBlockedDetail: string | null;
-  /** Non-null ONLY when the Discord gate is closed. */
-  readonly autoEditGate: AutoEditGatePayload | null;
   readonly onStart: () => void;
 }) {
   return (
@@ -913,59 +1129,62 @@ function PlanScreen({
         </div>
       )}
 
-      {/* ⛳ THE EDITOR ASSIGNMENT (owner: "assigning vids for auto editing").
-          Beside the premium mark, not in a modal and not in a fourth card —
-          both are decisions about the SAME staged clips, and separating them
-          would make the total cost of pressing one button live on two screens.
+      {/* ⛳ THE EDITOR BRIEF. Shown ONLY with the toggle on, and the toggle was
+          set on screen ① — there is no mark to make here any more.
 
-          THE TWO MARKS DIFFER IN ONE WAY THAT MATTERS: premium is all-or-none
-          because it is stored intent, and this one is PER ITEM because it
-          spends. "Send all" is offered so the common case is still one click. */}
-      {autoEditGate !== null && (
-        <AutoEditGateNoticeBody gate={autoEditGate} className="rounded-xl" />
-      )}
-
-      {editOffered && (
+          THE REFERENCE IS REQUIRED, NOT OPTIONAL, ON THIS PATH.
+          `EditRequest.referenceVideoId` is NOT NULL by design (Q12.3), so a
+          request without one cannot be persisted at all; `evaluateBatchEditAssign`
+          returns NO_REFERENCE_VIDEO until it is filled, which is what disables
+          the button below AND what the route re-proves server-side. */}
+      {autoEdit && (
         <div
           data-testid="batch-edit-block"
           className="space-y-3 rounded-xl border border-themed p-3"
         >
-          <label className="flex cursor-pointer items-start gap-3">
-            <input
-              type="checkbox"
-              checked={editRefs.size > 0 && editRefs.size === items.length}
-              onChange={(e) => onToggleEditAll(e.target.checked)}
-              data-testid="batch-edit-all-toggle"
-              className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-primary)]"
-            />
-            <span className="min-w-0">
-              <span className="block text-sm font-medium text-themed">
-                {batchEditLabel(items.length)}
-              </span>
-              <span className="mt-1 block text-control text-themed-muted">
-                An editor cuts each one for you and it comes back onto its
-                planner row. Tick individual clips below to send only some — up
-                to {MAX_BATCH_EDIT_ITEMS} in one batch.
-              </span>
+          <div>
+            <span className="block text-sm font-medium text-themed">
+              What should the editors aim at?
             </span>
+            <span className="mt-1 block text-control text-themed-muted">
+              Each video is cut from the material you assigned to it and comes
+              back onto its planner row.
+            </span>
+          </div>
+
+          <label className="block">
+            <span className="mb-1.5 block text-control text-themed-muted">
+              Reference link for all {items.length} — the video you want these
+              cut like (required)
+            </span>
+            <Input
+              type="url"
+              value={referenceUrl}
+              onChange={(e) => onReferenceUrl(e.target.value)}
+              placeholder="Paste a TikTok / Instagram / YouTube link"
+              aria-label="Reference link for the batch"
+              data-testid="batch-edit-reference"
+            />
           </label>
 
-          {editRefs.size > 0 && (
-            <label className="block">
-              <span className="mb-1.5 block text-control text-themed-muted">
-                Reference link for all {editRefs.size} — the video you want
-                these cut like
-              </span>
-              <Input
-                type="url"
-                value={referenceUrl}
-                onChange={(e) => onReferenceUrl(e.target.value)}
-                placeholder="Paste a TikTok / Instagram / YouTube link"
-                aria-label="Reference link for the batch"
-                data-testid="batch-edit-reference"
-              />
-            </label>
-          )}
+          {/* Owner, 2026-08-12: "reference video (REQUIRED) + notes for the
+              editor". OPTIONAL — material is the rule, prose is not, and an
+              editor with the clips and the reference can already work. */}
+          <label className="block">
+            <span className="mb-1.5 block text-control text-themed-muted">
+              Notes for the editors (optional)
+            </span>
+            <textarea
+              value={notes}
+              onChange={(e) => onNotes(e.target.value)}
+              rows={3}
+              maxLength={MAX_EDITOR_NOTES_LENGTH}
+              placeholder="What are you going for? The hook, the pacing, clips to skip…"
+              aria-label="Notes for the editors"
+              data-testid="batch-edit-notes"
+              className="w-full resize-y rounded-xl border border-themed bg-black/5 px-4 py-3 text-sm text-themed placeholder:text-themed-dim transition-all focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] dark:bg-white/5"
+            />
+          </label>
 
           {editCostNote && (
             <p
@@ -1002,20 +1221,13 @@ function PlanScreen({
                 {formatWhen(times[i])}
               </span>
             </div>
-            {editOffered && (
-              <label className="mt-1.5 flex cursor-pointer items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={editRefs.has(item.ref)}
-                  onChange={(e) => onToggleEdit(item.ref, e.target.checked)}
-                  aria-label={`Send ${item.filename} to an editor`}
-                  className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-[var(--color-primary)]"
-                />
-                <span className="text-control text-themed-muted">
-                  Send to an editor
-                </span>
-              </label>
-            )}
+            {/* ⚠️ THE PER-ROW "Send to an editor" CHECKBOX USED TO LIVE HERE.
+                It is gone, not moved: with the toggle on EVERY video goes to
+                the editors (that is the only reason the organiser assembled
+                them), and with it off none do. A per-row opt-out here would
+                mean a video with material and no editor — footage nobody will
+                ever cut, which is the shape `ComposerAssetsStep` refuses in the
+                single-post flow for the same reason. */}
             {/* ⛳ THIS VIDEO'S DEAL. Only when there is a choice to make.
                 "Same as the batch" is a real option and the default one:
                 picking it REMOVES the override, which is what keeps the row
@@ -1047,7 +1259,7 @@ function PlanScreen({
               </select>
             )}
             <Input
-              value={item.description}
+              value={descByRef[item.ref] ?? ""}
               onChange={(e) => onDescription(item.ref, e.target.value)}
               placeholder="Caption (optional — you can write it later)"
               aria-label={`Caption for ${item.filename}`}
