@@ -74,13 +74,21 @@ import { createFakePrisma } from "@/lib/credits/__tests__/fake-prisma";
 const fp = createFakePrisma();
 /** The credit fake plus the ONE non-credit delegate `enqueue.ts` touches. */
 const scheduledPost = { update: vi.fn(async () => ({})) };
+/**
+ * The row's REAL `PostTarget` count — what the per-platform charge falls back
+ * to when an intent carries no explicit `targetCount`. See the
+ * "PER-PLATFORM PRICING" block at the bottom of this file.
+ */
+const postTarget = { count: vi.fn(async () => 0) };
 holder.current = new Proxy(
   {},
   {
     get: (_t, prop) =>
       prop === "scheduledPost"
         ? scheduledPost
-        : (fp.client as unknown as Record<string, unknown>)[prop as string],
+        : prop === "postTarget"
+          ? postTarget
+          : (fp.client as unknown as Record<string, unknown>)[prop as string],
   },
 );
 
@@ -436,5 +444,58 @@ describe("⛳ THE API RAIL IS FREE — the 2026-08-08 ladder, pinned as a POSITI
     expect(queue.add).toHaveBeenCalledTimes(1);
     expect(fp.accounts.size).toBe(0);
     expect(fp.ledgerEntries.size).toBe(0);
+  });
+});
+
+describe("PER-PLATFORM PRICING — an intent with no targetCount reads the REAL one", () => {
+  /**
+   * ⛔ THE UNDER-CHARGE THIS PINS. Rate table v3 prices `PREMIUM_POST` PER
+   * PLATFORM TARGET, but `premiumPostUnitCount` defaulted to 1 whenever a
+   * caller omitted `targetCount`. Two live premium-rail seams omit it, because
+   * they build their intent from the ROW rather than from a request body:
+   *
+   *   · `lib/messaging/index.ts`'s BRAND APPROVAL — the moment a held post's
+   *     rail is chosen and, per its own docblock, "the moment the premium
+   *     price falls due". A post created with `willPublish: false` is NOT
+   *     charged at creation, so this seam takes the ONLY charge that post ever
+   *     pays.
+   *   · any future seam that follows the same shape.
+   *
+   * At the 4-platform ceiling that billed 0.5 credits ($0.50) for a post the
+   * partner bills the owner $0.80 for — a charge BELOW COST, and the customer
+   * paying a quarter of the price the composer quoted them.
+   */
+  it("charges per PostTarget row when the caller omitted targetCount", async () => {
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+    postTarget.count.mockResolvedValue(4);
+
+    await recordScheduledPostPublishable(intent(), POST);
+
+    expect(await balance()).toBe(PRO_CREDITS - PREMIUM * 4);
+    expect(debitEntries()[0].unitCount).toBe(4);
+  });
+
+  it("an EXPLICIT targetCount still wins — the row's targets may not exist yet", async () => {
+    // PATCH /api/posts/[id]'s draft-finalize branch charges BEFORE it writes
+    // the targets, so the count it passes is the only correct one and a row
+    // query would read 0.
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+    postTarget.count.mockResolvedValue(0);
+
+    await recordScheduledPostPublishable(intent({ targetCount: 3 }), POST);
+
+    expect(await balance()).toBe(PRO_CREDITS - PREMIUM * 3);
+    expect(postTarget.count).not.toHaveBeenCalled();
+  });
+
+  it("a row with no targets yet still prices a positive integer, never 0", async () => {
+    // `priceCredits` throws on a non-positive unitCount, and a throw here would
+    // turn a metering gap into a 500 on the approval button.
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+    postTarget.count.mockResolvedValue(0);
+
+    await recordScheduledPostPublishable(intent(), POST);
+
+    expect(await balance()).toBe(PRO_CREDITS - PREMIUM);
   });
 });

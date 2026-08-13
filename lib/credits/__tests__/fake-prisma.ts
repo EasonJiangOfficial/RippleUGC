@@ -597,6 +597,24 @@ export function createFakePrisma() {
     });
   };
 
+  /**
+   * ⛳ NOT A CREDIT TABLE, AND HERE ANYWAY. `lib/scheduling/hooks.ts` reads a
+   * row's real `PostTarget` count when an intent carries no explicit
+   * `targetCount`, because defaulting to 1 under-charged every multi-platform
+   * premium post the brand-approval seam billed. That read happens on the same
+   * `tx` the debit does, so every suite that drives the charge through this
+   * fake needs the delegate to exist.
+   *
+   * `postTargets` is a plain per-post count a test sets directly; 0 is the
+   * "this row has no targets yet" case, which the charge floors at 1.
+   */
+  const postTargets = new Map<string, number>();
+  const postTarget = {
+    async count({ where }: { where: { scheduledPostId: string } }) {
+      return postTargets.get(where.scheduledPostId) ?? 0;
+    },
+  };
+
   const user = {
     async findUnique({ where }: { where: { id: string }; select?: unknown }) {
       const row = users.get(where.id);
@@ -684,6 +702,7 @@ export function createFakePrisma() {
     creditCycleEvent: typeof creditCycleEvent;
     creditKillSwitch: typeof creditKillSwitch;
     user: typeof user;
+    postTarget: typeof postTarget;
     $transaction<T>(fn: (tx: FakeClient) => Promise<T>, options?: unknown): Promise<T>;
     $executeRaw(...args: unknown[]): Promise<number>;
   }
@@ -694,6 +713,7 @@ export function createFakePrisma() {
     creditCycleEvent,
     creditKillSwitch,
     user,
+    postTarget,
     async $transaction<T>(fn: (tx: FakeClient) => Promise<T>): Promise<T> {
       // LOCK SCOPE: a nested $transaction REUSES the enclosing scope, mirroring
       // pg_advisory_xact_lock's real semantics (locks stack within one
@@ -757,6 +777,8 @@ export function createFakePrisma() {
     },
     accounts,
     ledgerEntries,
+    /** Per-post `PostTarget` counts — see the `postTarget` delegate above. */
+    postTargets,
     cycleEvents,
     killSwitchRows,
     users,

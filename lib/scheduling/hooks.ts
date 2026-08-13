@@ -42,6 +42,7 @@
  * construction and enforced by its own boundary suite, so importing it here is
  * safe and is what keeps the worker able to load this module.
  */
+import { prisma } from "@/lib/prisma";
 import { isCreditMeteredPlan } from "@/lib/credits/plans";
 import { debitCredits, debitCreditsInTx, type DebitRefusalReason } from "@/lib/credits/debit";
 import { refundCredits } from "@/lib/credits/refund";
@@ -492,21 +493,37 @@ export async function assertSchedulingAllowed(
 /**
  * ⛳ THE PER-PLATFORM `unitCount`, IN ONE NAMED PLACE.
  *
- * `intent.targetCount` when the caller supplied one, else 1. The default of 1
- * is safe for every non-premium origin — `isPremiumRailIntent` has already
- * returned `false` for them by the time either charge site reaches this
- * function, so the value is never read for a post that isn't being priced per
- * platform. The two callers that CAN opt into the premium rail (`POST
- * /api/posts`, `PATCH /api/posts/[id]`) must pass the real target count or a
- * multi-platform premium post silently under-charges — see `ScheduleIntent.
- * targetCount`'s docblock.
+ * `intent.targetCount` when the caller supplied one; otherwise the row's REAL
+ * `PostTarget` count, read here.
  *
- * `priceCredits` (via `debitCreditsInTx`) still fails CLOSED on a non-positive
- * or fractional count, so a caller bug here surfaces as a thrown
- * `InvalidCreditEntryError` rather than a free or negative charge.
+ * ⛔ IT USED TO DEFAULT TO 1, AND THAT SILENTLY UNDER-CHARGED. The argument for
+ * the default was that only `POST /api/posts` and `PATCH /api/posts/[id]` can
+ * reach the premium rail, and both pass a count. That was wrong: a post created
+ * with `willPublish: false` (a brand-approval hold) is NOT charged at creation,
+ * and the charge that finally falls due is taken by `lib/messaging/index.ts`'s
+ * approval seam — which builds its intent from the ROW and has no request body
+ * to count targets from, so it passed none. A 4-platform premium post was
+ * billed 0.5 credits ($0.50) against $0.80 of partner cost: BELOW COST, and a
+ * quarter of the price the composer had quoted the creator.
+ *
+ * Reading the count here rather than at each call site is what makes that
+ * unfixable-by-omission: a future seam that forgets `targetCount` gets the
+ * right number instead of the cheapest one. An EXPLICIT count still wins,
+ * because it is sometimes the only correct one — `PATCH`'s draft-finalize
+ * branch charges BEFORE it writes the targets, so a query there reads 0.
+ *
+ * Floored at 1: `priceCredits` throws on a non-positive `unitCount`, and a
+ * throw at this seam would turn a metering gap into a 500 on the creator's
+ * schedule button.
  */
-function premiumPostUnitCount(intent: ScheduleIntent): number {
-  return intent.targetCount ?? 1;
+async function premiumPostUnitCount(
+  intent: ScheduleIntent,
+  postId: string,
+): Promise<number> {
+  if (intent.targetCount != null) return intent.targetCount;
+  const db = intent.tx ?? prisma;
+  const count = await db.postTarget.count({ where: { scheduledPostId: postId } });
+  return Math.max(1, count);
 }
 
 export async function recordScheduledPostsCreated(
@@ -554,8 +571,10 @@ export async function recordScheduledPostsCreated(
   }
 
   // (5) Charge. Same transaction as the insert (lib/credits/debit.ts:31).
-  const unitCount = premiumPostUnitCount(intent);
+  // `unitCount` is resolved PER ROW: with no explicit `targetCount` it is the
+  // row's own `PostTarget` count, and two rows in one create need not agree.
   for (const postId of postIds) {
+    const unitCount = await premiumPostUnitCount(intent, postId);
     const debit = await debitCreditsInTx(tx, {
       userId: intent.userId,
       plan,
@@ -738,7 +757,7 @@ export async function recordScheduledPostPublishable(
 
   // (4) Charge, or replay-ack a post that already paid at creation. Uses the
   // caller's transaction when there is one; otherwise its own.
-  const unitCount = premiumPostUnitCount(intent);
+  const unitCount = await premiumPostUnitCount(intent, postId);
   const input = {
     userId: intent.userId,
     plan,
