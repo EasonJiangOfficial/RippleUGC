@@ -759,5 +759,22 @@
       animation: none !important;
       box-shadow: 0 0 0 3px var(--color-primary) !important;
     }
+    /* Scroll-reveal wrappers (e.g. app/editors' Reveal): framer-motion's
+       useReducedMotion() resolves synchronously on the client but stays null
+       during SSR (no window there), so the server always ships the
+       motion-initial inline style (opacity:0). If the reveal component ever
+       branched its JSX between a `motion.div` (initial opacity 0) and a plain
+       `div` based on that value, the two trees mismatch on the very first
+       client render, and React's hydration explicitly will NOT patch a
+       mismatched style attribute to match ("This won't be patched up") —
+       the section stays stuck invisible. The real fix is that both branches
+       render the same `motion.div` (see Reveal in app/editors/EditorsClient.tsx);
+       this rule is belt-and-suspenders: it forces full visibility from the
+       server-rendered HTML itself, before any JS runs at all. */
+    .reveal-fx {
+      opacity: 1 !important;
+      transform: none !important;
+      transition: none !important;
+    }
   }
 }
