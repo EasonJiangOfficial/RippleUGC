@@ -51,8 +51,9 @@
  * quibble, and the whole set sat between 4.42 and 4.75 — one token nudge from
  * failing together.
  *
- * Measured worst case across BOTH themes and both plausible bases
- * (`--surface` and `--background`) at the values below:
+ * Measured worst case across BOTH themes, mixed into `--surface` (the literal
+ * second argument of the `color-mix`, so it is the only base that matters —
+ * an opaque plate cannot be affected by what it sits on) at the values below:
  *
  *   FILMING  --link     12%  ->  5.78:1
  *   EDITING  --link     22%  ->  4.83:1   (link tops out ~24%, which is 4.62:1)
@@ -84,8 +85,10 @@
  *
  * ⚠️ These numbers are RE-COMPUTED, not trusted, by
  * `components/posts/__tests__/phase-pill-contrast.test.ts` — it parses the
- * percentages out of the classes below and the hexes out of `app/globals.css`.
- * Raising a tint or darkening a token fails that test with the real ratio.
+ * percentages out of the classes below and the hexes out of `app/globals.css`,
+ * and asserts the mix base is `--surface`, never `transparent`. Raising a
+ * tint, darkening a token, or reverting to a transparent mix fails that test
+ * with the real ratio (or the opacity assertion, respectively).
  */
 import type { CreativePhase } from "@/lib/planner/creative-phase";
 

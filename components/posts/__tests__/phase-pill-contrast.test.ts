@@ -10,10 +10,19 @@
  * measured 4.42:1 against its own plate. The label is 11px `text-micro` —
  * normal-size text, so WCAG AA is 4.5:1. A real failure.
  *
- * The rest of the set was 4.52-4.75: passing, but one token nudge from going
- * with it. So the fix moved the whole family to 12% (Editing 22%, since it is
- * separated from Filming by tint strength rather than hue) rather than
- * patching the single pill that happened to cross the line.
+ * ═══ THE BACKPORT REGRESSION (#1291) ════════════════════════════════════════
+ * #1291 backported an EARLIER form of the pills that mixed with `transparent`
+ * instead of `var(--surface)` — `bg-[color-mix(in_srgb,var(--link)_6%,
+ * transparent)]`. That makes the plate TRANSLUCENT: whatever the row paints
+ * underneath (`--surface`, `--surface-hover`, `--surface-secondary`, `--sel`)
+ * bleeds through, so the ratio computed against an assumed `--surface` base
+ * was never the ratio the label actually got on a hovered or selected row.
+ * The fix mixes with `var(--surface)` so the plate is OPAQUE — the label's
+ * background is the plate itself, a fixed colour unaffected by row state.
+ * This test asserts that shape directly (`OPAQUE_BASE_TOKEN` below), not just the
+ * resulting ratio, because a translucent mix can still happen to clear 4.5:1
+ * against whichever single base a test composites over — that's exactly how
+ * #1291 shipped: right ratio, wrong (row-dependent) base.
  *
  * ═══ WHY THIS TEST RECOMPUTES EVERYTHING ═══════════════════════════════════
  * The obvious guard — assert the class string says `12%` — passes forever
@@ -23,9 +32,10 @@
  * from source: the tint percentages out of PHASE_PILL_STYLES, the hexes out of
  * app/globals.css. Change either one badly and this fails with the real ratio.
  *
- * Both themes, and both plausible bases (`--surface` for a card, `--background`
- * for the page), because the pill renders in the planner table and its base
- * depends on the row.
+ * Both themes. The plate mixes into `--surface` literally (the second
+ * `color-mix` argument), so once opaque that is the only base that matters —
+ * unlike the translucent bug above, an opaque plate cannot be affected by
+ * what it sits on, which is the whole point of the fix.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -68,7 +78,14 @@ const contrast = (a: Rgb, b: Rgb) => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
-/** `color-mix(in srgb, C N%, transparent)` painted over `base` is a simple alpha composite. */
+/**
+ * `color-mix(in srgb, C N%, base)` is a weighted average of the two colours —
+ * the same maths as an alpha composite of `fg` over `base`, whether `base` is
+ * literally another opaque colour (the fixed post-fix shape) or the page
+ * showing through a translucent `transparent` mix (the pre-fix bug this test
+ * now forbids). Reused for both so a regression to `transparent` still gets a
+ * real ratio computed against whatever `base` this call is given.
+ */
 const composite = (fg: Rgb, percent: number, base: Rgb): Rgb => {
   const a = percent / 100;
   return [
@@ -111,8 +128,14 @@ const THEMES = {
   dark: themeTokens(/^\s*\.dark\s*\{/m),
 } as const;
 
-/** Every surface a pill can plausibly sit on. The worst one is the one that counts. */
-const BASE_TOKENS = ["--surface", "--background"] as const;
+/**
+ * The plate must mix into `var(--surface)` — an opaque colour — never
+ * `transparent`. Mixing with `transparent` is exactly the #1291 regression:
+ * it makes the plate translucent, so the row underneath (which may be
+ * `--surface-hover`, `--surface-secondary`, or `--sel`, not `--surface`)
+ * bleeds through and the computed ratio stops describing what renders.
+ */
+const OPAQUE_BASE_TOKEN = "--surface";
 
 /**
  * `bg-[color-mix(in_srgb,var(--x)_14%,var(--surface))] text-[var(--x)]`
@@ -146,14 +169,12 @@ describe("phase pill labels clear AA against their own tinted plate", () => {
     // vacuous. Fail loudly instead.
     for (const [name, tokens] of Object.entries(THEMES)) {
       expect(Object.keys(tokens).length, `${name} parsed no tokens`).toBeGreaterThan(10);
-      for (const base of BASE_TOKENS) {
-        expect(tokens[base], `${name} is missing ${base}`).toBeDefined();
-      }
+      expect(tokens[OPAQUE_BASE_TOKEN], `${name} is missing ${OPAQUE_BASE_TOKEN}`).toBeDefined();
     }
   });
 
   for (const phase of CREATIVE_PHASES) {
-    it(`${phase} is readable in both themes on every base`, () => {
+    it(`${phase} plate is opaque and readable in both themes`, () => {
       const parsed = parsePill(PHASE_PILL_STYLES[phase].className);
       if (!parsed) {
         // NOT_STARTED is a plain black/white wash with a `text-themed-muted`
