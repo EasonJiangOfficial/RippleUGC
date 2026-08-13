@@ -40,6 +40,12 @@ const mockPrisma = vi.hoisted(() => ({
   connectedAccount: { findMany: vi.fn() },
   payment: { findMany: vi.fn() },
   payCycle: { findMany: vi.fn(), findFirst: vi.fn() },
+  // getOrCreateBrandCampaign's read path (lib/brand-campaign.ts) — the
+  // qualifiedVideos rollup gates on this brand's one campaign's
+  // basePayMinViews/viewAggregationMode. `findFirst` resolving a row every
+  // time short-circuits the get-OR-create's create branch (`campaign.create`,
+  // `user.findUnique` for naming) — this route never mutates on a GET.
+  campaign: { findFirst: vi.fn(), create: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -64,17 +70,26 @@ function daysAgo(days: number): Date {
   return new Date(Date.now() - days * DAY_MS);
 }
 
+/** Auto-incrementing id so distinct `makePost()` calls never collide on the
+ *  qualifiedVideos standalone-row dedup key (real PlatformPost rows always
+ *  carry a unique id; this mock helper predates that requirement). */
+let postIdCounter = 0;
+
 function makePost(p: {
   views: number;
   platform?: string;
   uv?: string | null;
   postedAt?: Date | null;
+  id?: string;
+  markedIrrelevantAt?: Date | null;
 }) {
   return {
+    id: p.id ?? `post-${++postIdCounter}`,
     platform: p.platform ?? "INSTAGRAM",
     viewCount: p.views,
     postedAt: p.postedAt === undefined ? daysAgo(1) : p.postedAt,
     unifiedVideoLink: p.uv ? { unifiedVideoId: p.uv } : null,
+    markedIrrelevantAt: p.markedIrrelevantAt ?? null,
   };
 }
 
@@ -90,6 +105,15 @@ beforeEach(() => {
   mockPrisma.payment.findMany.mockResolvedValue([]);
   mockPrisma.payCycle.findMany.mockResolvedValue([]);
   mockPrisma.payCycle.findFirst.mockResolvedValue(null);
+  // Default campaign: no view minimum set (basePayMinViews: 0), HIGHEST
+  // aggregation — the existing-behavior default a NEW campaign carries.
+  mockPrisma.campaign.findFirst.mockResolvedValue({
+    id: "campaign-1",
+    brandId: BRAND,
+    userId: BRAND,
+    basePayMinViews: 0,
+    viewAggregationMode: "HIGHEST",
+  });
 });
 
 describe("GET /api/brand/overview · auth", () => {
@@ -460,6 +484,60 @@ describe("GET /api/brand/overview · audience", () => {
     const where = mockPrisma.connectedAccount.findMany.mock.calls[0][0].where;
     expect(where).not.toHaveProperty("createdAt");
     expect(where).not.toHaveProperty("postedAt");
+  });
+});
+
+describe("GET /api/brand/overview · qualifiedVideos", () => {
+  it("no minimum set (basePayMinViews: 0): every non-irrelevant video qualifies, echoing viewMinimum: 0", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePost({ views: 0 }),
+      makePost({ views: 1 }),
+    ]);
+    const res = await GET(req("?range=all"));
+    const body = await res.json();
+    expect(body.qualifiedVideos).toEqual({ total: 2, viewMinimum: 0 });
+  });
+
+  it("a minimum IS set: only videos at/above it qualify, echoing viewMinimum", async () => {
+    mockPrisma.campaign.findFirst.mockResolvedValue({
+      id: "campaign-1",
+      brandId: BRAND,
+      userId: BRAND,
+      basePayMinViews: 500,
+      viewAggregationMode: "HIGHEST",
+    });
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePost({ views: 500 }), // exactly at the floor — qualifies
+      makePost({ views: 499 }), // just under — does not
+    ]);
+    const res = await GET(req("?range=all"));
+    const body = await res.json();
+    expect(body.qualifiedVideos).toEqual({ total: 1, viewMinimum: 500 });
+  });
+
+  it("a video passing the minimum but marked irrelevant does NOT qualify", async () => {
+    mockPrisma.campaign.findFirst.mockResolvedValue({
+      id: "campaign-1",
+      brandId: BRAND,
+      userId: BRAND,
+      basePayMinViews: 500,
+      viewAggregationMode: "HIGHEST",
+    });
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePost({ views: 10_000, markedIrrelevantAt: new Date("2026-01-01") }),
+      makePost({ views: 10_000 }), // same views, not marked — qualifies
+    ]);
+    const res = await GET(req("?range=all"));
+    const body = await res.json();
+    expect(body.qualifiedVideos).toEqual({ total: 1, viewMinimum: 500 });
+  });
+
+  it("empty brand: qualifiedVideos is a legitimate 0, not omitted/NaN", async () => {
+    mockPrisma.brandMembership.findMany.mockResolvedValue([]);
+    const res = await GET(req("?range=all"));
+    const body = await res.json();
+    expect(body.qualifiedVideos).toEqual({ total: 0, viewMinimum: 0 });
+    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
   });
 });
 

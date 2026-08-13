@@ -4,9 +4,11 @@
  * Overview band (selector mechanics + tile rendering).
  *
  * Pinned:
- *  - Mounts with an all-time fetch and renders the four brand tiles (Videos ·
- *    Views · Audience · Payouts) with per-platform IG/TT/YT chips; no CPM tile
- *    (owner: recomputes from the RANGED paid ÷ views).
+ *  - Mounts with an all-time fetch and renders the five brand tiles (Videos ·
+ *    Views · Qualified · Audience · Payouts) with per-platform IG/TT/YT chips;
+ *    no CPM tile (owner: recomputes from the RANGED paid ÷ views). Qualified
+ *    is brand-only (lib/brand/qualified-videos.ts) — no single campaign to
+ *    gate on for the community lens.
  *  - Tile count == skeleton count == the grid's xl column count, for BOTH
  *    variants and with/without the optional `payouts` key.
  *  - Deltas render ONLY when the server returns them (trailing ranges); the
@@ -82,6 +84,7 @@ function overview(over: Partial<BrandOverviewData> = {}): BrandOverviewData {
         FACEBOOK: 0,
       },
     },
+    qualifiedVideos: { total: 9, viewMinimum: 500 },
     audience: {
       total: 4_200,
       byPlatform: { INSTAGRAM: 3_000, TIKTOK: 1_000, YOUTUBE: 200, FACEBOOK: 0 },
@@ -113,19 +116,20 @@ beforeEach(() => {
 });
 
 describe("BrandOverviewSection · mount + tiles", () => {
-  it("fetches all-time on mount and renders the four tiles with platform chips", async () => {
+  it("fetches all-time on mount and renders the five tiles with platform chips", async () => {
     const fetchMock = mockFetchOk(overview());
     render(<BrandOverviewSection />);
 
     await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
     expect(fetchUrl(fetchMock, 0)).toBe("/api/brand/overview?range=all");
 
-    for (const label of ["Videos", "Views", "Audience", "Payouts"]) {
+    for (const label of ["Videos", "Views", "Qualified", "Audience", "Payouts"]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
     // Headline numbers.
     expect(screen.getByText("12")).toBeInTheDocument(); // videos
     expect(screen.getByText("100.0K")).toBeInTheDocument(); // views
+    expect(screen.getByText("9")).toBeInTheDocument(); // qualified
     expect(screen.getByText("4.2K")).toBeInTheDocument(); // audience
     expect(screen.getByText("$750")).toBeInTheDocument(); // payouts total
     // Per-platform chips (views tile).
@@ -137,6 +141,45 @@ describe("BrandOverviewSection · mount + tiles", () => {
     // Payouts split chips.
     expect(screen.getByText("Paid $500")).toBeInTheDocument();
     expect(screen.getByText("Pending $250")).toBeInTheDocument();
+  });
+
+  it("Qualified tile states a passed view minimum when the campaign has one set", async () => {
+    mockFetchOk(overview({ qualifiedVideos: { total: 9, viewMinimum: 500 } }));
+    render(<BrandOverviewSection />);
+    await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
+    expect(screen.getByText("passed the 500-view minimum")).toBeInTheDocument();
+  });
+
+  it("Qualified tile states explicitly that no minimum is set, rather than an unexplained count", async () => {
+    mockFetchOk(overview({ qualifiedVideos: { total: 12, viewMinimum: 0 } }));
+    render(<BrandOverviewSection />);
+    await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
+    expect(
+      screen.getByText("no view minimum set — every relevant video qualifies"),
+    ).toBeInTheDocument();
+  });
+
+  it("Qualified tile degrades to 0 + the no-minimum caption when the payload omits qualifiedVideos (never NaN/undefined)", async () => {
+    const { qualifiedVideos: _omit, ...rest } = overview();
+    mockFetchOk(rest as unknown as BrandOverviewData);
+    render(<BrandOverviewSection />);
+    await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
+    const qualifiedTile = screen.getByText("Qualified").closest("[data-testid='overview-tile']");
+    expect(qualifiedTile).not.toBeNull();
+    expect(within(qualifiedTile as HTMLElement).getByText("0")).toBeInTheDocument();
+    expect(
+      screen.getByText("no view minimum set — every relevant video qualifies"),
+    ).toBeInTheDocument();
+  });
+
+  it("does NOT render a Qualified tile on the community variant (no single campaign to gate on)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: true, json: async () => communityOverview() }),
+    );
+    render(<BrandOverviewSection variant="community" />);
+    await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
+    expect(screen.queryByText("Qualified")).toBeNull();
   });
 
   it("renders a Facebook chip on tiles whose FB split is non-zero (hand-checked)", async () => {
@@ -551,7 +594,7 @@ describe("BrandOverviewSection · tile count == skeleton count == grid columns",
     });
   }
 
-  it("the community lens renders exactly ONE more tile than brand (its Members roster headline)", async () => {
+  it("brand and community render the SAME tile count — community's Members headline offsets brand's Qualified tile", async () => {
     mockFetchOk(overview());
     const brand = render(<BrandOverviewSection />);
     await waitFor(() => expect(brand.getByText("Videos")).toBeInTheDocument());
@@ -566,9 +609,9 @@ describe("BrandOverviewSection · tile count == skeleton count == grid columns",
     await waitFor(() =>
       expect(community.getByText("Videos")).toBeInTheDocument(),
     );
-    expect(community.getAllByTestId("overview-tile").length).toBe(
-      brandTiles + 1,
-    );
+    // Brand: Videos · Views · Qualified · Audience · Payouts = 5.
+    // Community: Members · Videos · Views · Audience · Payouts = 5.
+    expect(community.getAllByTestId("overview-tile").length).toBe(brandTiles);
   });
 });
 
