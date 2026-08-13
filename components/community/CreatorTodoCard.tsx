@@ -78,7 +78,7 @@ function CommunityTodoCard({ summary: s }: { summary: Summary }) {
       </div>
 
       {complete ? (
-        <p className="text-sm font-medium text-[var(--color-success)]">✓ All to-dos done — nice work!</p>
+        <p className="text-sm font-medium text-[var(--color-success)]">✓ All to-dos done, nice work!</p>
       ) : (
         <ul className="space-y-1.5">
           {s.upcoming.map((t) => (

@@ -244,7 +244,7 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
               {tier.label}{scan.viewOutlookLeaning ? `, leaning ${scan.viewOutlookLeaning}` : ""}
             </span>
           </div>
-          <p className="mt-2 text-xs text-[var(--glass-text-dim)]">Calibrated 3-tier outlook (90% within one tier). We don&apos;t predict exact view counts — that wasn&apos;t accurate enough to be honest.</p>
+          <p className="mt-2 text-xs text-[var(--glass-text-dim)]">Calibrated 3-tier outlook (90% within one tier). We don&apos;t predict exact view counts. That wasn&apos;t accurate enough to be honest.</p>
         </div>
       )}
 
@@ -353,7 +353,7 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
             </div>
             {typeof m.sovereignty === "number" && (
               <p className="mt-2 text-xs text-[var(--glass-text-muted)]">
-                Persuasion strength <span className="font-semibold text-[var(--foreground)]">{Math.round(clamp(100 - m.sovereignty))}</span>/100 — how strongly the video pulls a viewer toward acting.
+                Persuasion strength <span className="font-semibold text-[var(--foreground)]">{Math.round(clamp(100 - m.sovereignty))}</span>/100, how strongly the video pulls a viewer toward acting.
               </p>
             )}
             <div className="mt-3 space-y-2.5">
