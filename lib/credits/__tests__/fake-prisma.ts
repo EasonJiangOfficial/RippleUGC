@@ -93,6 +93,12 @@ export interface FakeCreditCycleEventRow {
   userId: string;
   cycleKey: string;
   kind: "GRANT" | "EXPIRY";
+  // ⚠️ `number` here is the STORAGE type — see the DECIMAL COERCION note
+  // below. SINCE 2026-08-15 (migration `20260815090000_credit_cycle_event_decimal`)
+  // the real column is `Decimal`, not `Int`: `expireCycleCreditsInTx` writes
+  // `creditsApplied: toExpire`, and `toExpire` is a fractional balance under
+  // rate table v3. The client-facing boundary (`findUnique`/`create`) coerces
+  // to `Prisma.Decimal`, same as the account/ledger delegates.
   creditsApplied: number;
   ledgerEntryId: string | null;
   idempotencyKey: string;
@@ -230,6 +236,7 @@ const ACCOUNT_DECIMAL_KEYS = [
   "lifetimeSpentCredits",
 ] as const;
 const LEDGER_ENTRY_DECIMAL_KEYS = ["amountCredits", "balanceAfterCredits"] as const;
+const CYCLE_EVENT_DECIMAL_KEYS = ["creditsApplied"] as const;
 
 function applyUpdateData(row: object, data: Record<string, unknown>): void {
   const target = row as Record<string, unknown>;
@@ -474,16 +481,16 @@ export function createFakePrisma() {
     }) {
       if (where.idempotencyKey) {
         const id = cycleEventsByIdemKey.get(where.idempotencyKey);
-        return id ? { ...cycleEvents.get(id)! } : null;
+        return id ? decimalRow({ ...cycleEvents.get(id)! }, CYCLE_EVENT_DECIMAL_KEYS) : null;
       }
       if (where.creditAccountId_cycleKey_kind) {
         const { creditAccountId, cycleKey, kind } = where.creditAccountId_cycleKey_kind;
         const id = cycleEventsByTriple.get(tripleKey(creditAccountId, cycleKey, kind));
-        return id ? { ...cycleEvents.get(id)! } : null;
+        return id ? decimalRow({ ...cycleEvents.get(id)! }, CYCLE_EVENT_DECIMAL_KEYS) : null;
       }
       if (where.id) {
         const row = cycleEvents.get(where.id);
-        return row ? { ...row } : null;
+        return row ? decimalRow({ ...row }, CYCLE_EVENT_DECIMAL_KEYS) : null;
       }
       throw new Error("fake creditCycleEvent.findUnique: unsupported where");
     },
@@ -494,12 +501,13 @@ export function createFakePrisma() {
       where?: { creditAccountId?: string; cycleKey?: string; kind?: string };
       orderBy?: { cycleKey?: "asc" | "desc" };
     } = {}) {
-      const out: FakeCreditCycleEventRow[] = [];
+      const out: DecimalRow<FakeCreditCycleEventRow, (typeof CYCLE_EVENT_DECIMAL_KEYS)[number]>[] =
+        [];
       for (const e of cycleEvents.values()) {
         if (where?.creditAccountId && e.creditAccountId !== where.creditAccountId) continue;
         if (where?.cycleKey && e.cycleKey !== where.cycleKey) continue;
         if (where?.kind && e.kind !== where.kind) continue;
-        out.push({ ...e });
+        out.push(decimalRow({ ...e }, CYCLE_EVENT_DECIMAL_KEYS));
       }
       if (orderBy?.cycleKey) {
         // `cycleKey` is `YYYY-MM-DD` (lib/credits/billing-cycle.ts), so the
@@ -523,7 +531,7 @@ export function createFakePrisma() {
       data,
     }: {
       data: Omit<FakeCreditCycleEventRow, "id" | "createdAt">;
-    }): Promise<FakeCreditCycleEventRow> {
+    }): Promise<DecimalRow<FakeCreditCycleEventRow, (typeof CYCLE_EVENT_DECIMAL_KEYS)[number]>> {
       // BOTH unique constraints are real: the idempotencyKey AND the
       // (creditAccountId, cycleKey, kind) triple. The triple is what makes a
       // retried cron that invented a FRESH key still unable to double-grant.
@@ -534,11 +542,14 @@ export function createFakePrisma() {
         id: nextId("cevt"),
         createdAt: new Date(),
         ...data,
+        // Store the PLAIN NUMBER even if a caller passed a `Prisma.Decimal` —
+        // same convention as the ledger-entry create() above.
+        creditsApplied: toStoredNumber(data.creditsApplied),
       };
       cycleEvents.set(row.id, row);
       cycleEventsByIdemKey.set(row.idempotencyKey, row.id);
       cycleEventsByTriple.set(triple, row.id);
-      return { ...row };
+      return decimalRow({ ...row }, CYCLE_EVENT_DECIMAL_KEYS);
     },
   };
 

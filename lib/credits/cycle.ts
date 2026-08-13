@@ -210,7 +210,8 @@ export async function grantCycleCreditsInTx(
     return {
       skipped: false,
       duplicate: true,
-      grantedCredits: already.creditsApplied,
+      // `.toNumber()`: `creditsApplied` is a `Prisma.Decimal` (2026-08-15).
+      grantedCredits: already.creditsApplied.toNumber(),
       // `.toNumber()`: `balanceCredits` is a `Prisma.Decimal` (2026-08-12).
       balanceCredits: account.balanceCredits.toNumber(),
       creditAccountId: account.id,
@@ -337,7 +338,8 @@ export async function expireCycleCreditsInTx(
   if (already) {
     return {
       duplicate: true,
-      expiredCredits: already.creditsApplied,
+      // `.toNumber()`: `creditsApplied` is a `Prisma.Decimal` (2026-08-15).
+      expiredCredits: already.creditsApplied.toNumber(),
       // `.toNumber()`: `balanceCredits` is a `Prisma.Decimal` (2026-08-12).
       balanceCredits: account.balanceCredits.toNumber(),
       creditAccountId: account.id,
