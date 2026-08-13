@@ -11,31 +11,40 @@
  * `activation.ts` closes for a paying subscriber, on the signup path.
  *
  * ═══ THE NUMBER IS DERIVED, NEVER TYPED ════════════════════════════════════
- * `TRIAL_GRANT_CREDITS` is computed from the RATE TABLE (5 premium posts + 5
- * edits), so repricing either in lib/credits/rates.ts moves the grant with it. A
- * literal here would silently under-fund the trial the day prices change, and
- * the symptom would be a creator paywalled mid-flow on their 4th edit. It moved
- * from 25 to 30 on 2026-08-08, and from 30 to **22.5** on 2026-08-12 (rate
- * table v3 prices `PREMIUM_POST` at 0.5 credits PER PLATFORM, and this module
- * still passes `TRIAL_FREE_POSTS` — a VIDEO count — as `unitCount`, so the
- * derivation now assumes ONE PLATFORM per trial post; see the warning below),
- * all without this file changing its arithmetic.
+ * `TRIAL_GRANT_CREDITS` is computed from the RATE TABLE (5 premium posts,
+ * EACH fanned out to every supported platform, + 5 edits), so repricing
+ * either in lib/credits/rates.ts moves the grant with it. A literal here
+ * would silently under-fund the trial the day prices change, and the symptom
+ * would be a creator paywalled mid-flow on their 4th edit. It moved from 25
+ * to 30 on 2026-08-08 (v2, flat `PREMIUM_POST` price), and rate table v3
+ * (2026-08-12) repriced `PREMIUM_POST` to 0.5 credits PER PLATFORM TARGET —
+ * this module briefly kept passing `TRIAL_FREE_POSTS` (a VIDEO count)
+ * straight through as `unitCount`, which priced "5 platforms" (i.e. five
+ * SINGLE-platform posts) and silently dropped the grant to 22.5. Fixed the
+ * same day: `unitCount` is now `TRIAL_FREE_POSTS * TRIAL_PLATFORM_COUNT`, so
+ * the grant is **30** again — 5 posts × 4 platforms × 0.5 = 10, + 5 edits × 4
+ * = 20.
  *
- * ⚠️ THE GRANT IS NOW GENUINELY FRACTIONAL (22.5), AND THAT IS FINE. Credits
- * moved from Postgres `Int` to `Decimal` in the same rate-table change
+ * ⚠️ WHY ALL PLATFORMS, NOT ONE. The owner's trial is "5 videos ... posting to
+ * all platforms". A trial that only funded a single-platform fan-out would
+ * paywall a creator mid-flow the moment they connected a second account —
+ * the exact failure the derivation exists to prevent. `TRIAL_PLATFORM_COUNT`
+ * is derived from `REQUIRED_PLATFORM_OPTIONS`
+ * (lib/campaign/required-platforms.ts), the canonical list of the four
+ * platforms Ripple supports (mirrors the Prisma `Platform` enum), so a fifth
+ * platform integration widens the trial grant automatically instead of
+ * silently under-funding every trial signed up after it.
+ *
+ * ⚠️ THE GRANT CAN BE FRACTIONAL, AND THAT IS FINE — IT JUST ISN'T RIGHT NOW.
+ * Credits moved from Postgres `Int` to `Decimal` in the rate-table v3 change
  * (lib/credits/rates.ts's header), specifically so a half-credit amount is
  * stored exactly. `grantCycleCreditsInTx` validates this with
  * `isHalfCreditMultiple`, not `Number.isInteger` — see lib/credits/cycle.ts.
- *
- * ⚠️ THE PREMIUM-POST HALF NOW ASSUMES SINGLE-PLATFORM TRIAL POSTS. Rate table
- * v3 prices `PREMIUM_POST` per PLATFORM TARGET, but `TRIAL_FREE_POSTS` counts
- * VIDEOS. Passing it straight through as `unitCount` (below) prices "5
- * platforms", which is only equal to "5 single-platform posts" — a trial video
- * posted to more than one platform costs more than this grant's premium-post
- * share covers. That is an honest floor, not a silent shortfall: the OWNER's
- * words are "5 videos autowarmup ... for free", not "5 platform-targets", and
- * a multi-platform trial post simply draws on the rest of the balance (or the
- * edit share) the same way any other multi-platform premium post would.
+ * At today's prices the full-fan-out grant happens to land on a whole number
+ * (30) because 4 platforms × 0.5 credits is exactly 2 — but the arithmetic
+ * below is unchanged by that coincidence; an odd `TRIAL_PLATFORM_COUNT`
+ * would produce a genuinely fractional grant and `isHalfCreditMultiple`
+ * would still accept it.
  *
  * ═══ WHY THE TRIAL BUYS **PREMIUM** POSTS AND NOT FREE API ONES ════════════
  * The owner's trial is "5 videos autowarmup + editing for free". AUTOWARMUP is
@@ -64,9 +73,13 @@
  * period space entirely, so the two never collide.
  *
  * WORKER BOUNDARY: Prisma + sibling credit modules + the PURE `@/lib/trial-gate`
- * (same single exception `effective-plan.ts` takes). Enforced by boundary.test.ts.
+ * and `@/lib/campaign/required-platforms` (same single exception
+ * `effective-plan.ts` takes for `@/lib/trial-gate` — `required-platforms.ts`
+ * has zero imports of its own, so it carries nothing across the boundary).
+ * Enforced by boundary.test.ts.
  */
 import { TRIAL_FREE_EDITS, TRIAL_FREE_POSTS } from "@/lib/trial-gate";
+import { REQUIRED_PLATFORM_OPTIONS } from "@/lib/campaign/required-platforms";
 import { grantCycleCredits, type GrantCycleCreditsResult } from "./cycle";
 import { priceCredits } from "./rates";
 
@@ -78,28 +91,55 @@ import { priceCredits } from "./rates";
 export const TRIAL_CYCLE_KEY = "trial";
 
 /**
+ * How many platforms one trial premium post must be funded for. The trial has
+ * to cover a REAL, full-fan-out post — "posting to all platforms" (owner,
+ * 2026-08-12) — not a degenerate single-platform one, so this is the ceiling,
+ * not an assumption about how many a creator will actually pick.
+ *
+ * Derived from `REQUIRED_PLATFORM_OPTIONS` (lib/campaign/required-platforms.ts),
+ * the canonical list of the four platforms Ripple supports (mirrors the
+ * Prisma `Platform` enum) — never a literal `4`. Adding a fifth platform
+ * integration widens the trial grant automatically instead of silently
+ * under-funding every trial signed up after it, which is exactly the failure
+ * mode a hardcoded count would reintroduce.
+ */
+export const TRIAL_PLATFORM_COUNT = REQUIRED_PLATFORM_OPTIONS.length;
+
+/**
  * Credits loaded at registration: enough to post all {@link TRIAL_FREE_POSTS}
- * trial videos AND edit all {@link TRIAL_FREE_EDITS} of them. Derived from the
- * rate table — do not replace with a literal.
+ * trial videos to EVERY supported platform ({@link TRIAL_PLATFORM_COUNT}) AND
+ * edit all {@link TRIAL_FREE_EDITS} of them. Derived from the rate table — do
+ * not replace with a literal.
  *
  * ⚠️ THE TWO QUANTITIES ARE NAMED SEPARATELY, and the arithmetic follows the
- * rate table (both are 5; at v3 that is 5×0.5 + 5×4 = **22.5**, was
- * 5×2 + 5×4 = 30 at v2). It used to read `priceCredits("EDIT",
- * TRIAL_FREE_POSTS)` — the number was right and the SENTENCE was wrong: it
- * said the edit budget follows the POST budget. It does not. Posting is
- * covered by the owner's partnership and costs nothing; each edit accrues real
- * cash to a human editor. Re-pricing the free-post budget must never silently
- * move the amount of money the owner subsidises, so the subsidised quantity
- * has its own name (see `TRIAL_FREE_EDITS`).
+ * rate table (5 posts × 4 platforms × 0.5 = 10, + 5 edits × 4 = 20 = **30** at
+ * v3; was 5×2 + 5×4 = 30 at v2 too — v3's per-platform pricing lands back on
+ * the same total exactly because 4 platforms × 0.5 equals v2's flat 2). It
+ * used to read `priceCredits("EDIT", TRIAL_FREE_POSTS)` — the number was
+ * right and the SENTENCE was wrong: it said the edit budget follows the POST
+ * budget. It does not. Posting is covered by the owner's partnership and
+ * costs nothing; each edit accrues real cash to a human editor. Re-pricing
+ * the free-post budget must never silently move the amount of money the
+ * owner subsidises, so the subsidised quantity has its own name (see
+ * `TRIAL_FREE_EDITS`).
  *
- * ⚠️ AND THIS NUMBER IS NOT THE SUBSIDY CAP. Credits are fungible: 22.5 credits
- * buys FIVE edits (20 credits) with 2.5 left over if the creator never posts,
- * and the balance can exceed 22.5 anyway because credits roll over. The cap on
+ * ⚠️ A LATER BUG, FIXED: for one day (2026-08-12) this passed
+ * `TRIAL_FREE_POSTS` alone as `PREMIUM_POST`'s `unitCount`. Rate table v3
+ * prices `PREMIUM_POST` per PLATFORM TARGET, not per video, so that priced
+ * "5 platforms" — five SINGLE-platform posts — not five full-fan-out ones,
+ * and silently dropped the grant to 22.5. The unit changed meaning
+ * (video → platform target) and this call site did not follow it. Multiplying
+ * by `TRIAL_PLATFORM_COUNT` is the fix, and it is the reason to derive that
+ * count from the platform list rather than type a number here too.
+ *
+ * ⚠️ AND THIS NUMBER IS NOT THE SUBSIDY CAP. Credits are fungible: 30 credits
+ * buys SEVEN edits (28 credits) with 2 left over if the creator never posts,
+ * and the balance can exceed 30 anyway because credits roll over. The cap on
  * the EXPENSIVE action is enforced in units of edits by
  * lib/editor/trial-subsidy.ts.
  */
 export const TRIAL_GRANT_CREDITS =
-  priceCredits("PREMIUM_POST", TRIAL_FREE_POSTS) +
+  priceCredits("PREMIUM_POST", TRIAL_FREE_POSTS * TRIAL_PLATFORM_COUNT) +
   priceCredits("EDIT", TRIAL_FREE_EDITS);
 
 /**
@@ -123,6 +163,6 @@ export async function grantTrialCredits(
     cycleKey: TRIAL_CYCLE_KEY,
     credits: TRIAL_GRANT_CREDITS,
     idempotencyKey: `credit-trial-grant:${userId}`,
-    memo: `trial grant: ${TRIAL_FREE_POSTS} premium posts + ${TRIAL_FREE_EDITS} edits`,
+    memo: `trial grant: ${TRIAL_FREE_POSTS} premium posts x ${TRIAL_PLATFORM_COUNT} platforms + ${TRIAL_FREE_EDITS} edits`,
   });
 }

@@ -141,28 +141,29 @@ describe("THE NUMBERS ARE DERIVED, NOT TYPED", () => {
     expect(TRIAL_SUBSIDY_EXEMPT_STATUS).toBe(EDIT_REQUEST_STATUS.CANCELLED);
   });
 
-  it("⚠️ THE GRANT ALONE NO LONGER PROVES THE POINT — WHICH IS WHY THE CAP IS A COUNT, NOT A CREDIT BOUND", () => {
-    // ⬅️ INVERTED 2026-08-12, not deleted. Through v2 the grant (5 posts × 2 +
-    // 5 edits × 4 = 30) bought SEVEN edits against a five-edit entitlement —
-    // dramatic proof that a credit-derived bound is not the cap. Rate table v3
-    // prices PREMIUM_POST per platform, and this module's grant assumes ONE
-    // platform per trial post (see lib/credits/trial-grant.ts), so the pinned
-    // dollar subsidy (still $30) is now 22.5 credits — snug enough that the
-    // floor buys EXACTLY five edits (22.5 ÷ 4 = 5.625 → 5), not more.
+  it("⚠️ THE GRANT ALONE DOES NOT PROVE THE POINT — WHICH IS WHY THE CAP IS A COUNT, NOT A CREDIT BOUND", () => {
+    // The grant (5 posts × 4 platforms × 0.5 + 5 edits × 4 = 30, see
+    // lib/credits/trial-grant.ts) buys SEVEN edits (28 credits, 2 left over)
+    // against a five-edit entitlement — dramatic proof that a credit-derived
+    // bound is not the cap. This briefly read differently (2026-08-12): a
+    // bug in the trial grant priced PREMIUM_POST against a POST count instead
+    // of a PLATFORM count, which dropped the grant to 22.5 and made the floor
+    // land on exactly five by coincidence — that never was the module's real
+    // safety property, and the bug's fix (30, full platform fan-out) restores
+    // the "the grant alone is not the cap" case this test exists to prove.
     //
-    // The module's real safety property is UNCHANGED by this: `THE CAP` below
-    // still enforces five DELIVERED edits by COUNT, independent of the credit
-    // balance, precisely because — as lib/credits/trial-subsidy.ts's header
-    // argues — the balance is not the grant (credits roll over, top-ups and
-    // the nightly cycle driver can add to it, and a refund restores spend).
-    // Seeding a trial account with 1000 credits in the next block is what
-    // actually proves the count-based cap holds regardless of the grant's own
-    // arithmetic.
+    // `THE CAP` below still enforces five DELIVERED edits by COUNT,
+    // independent of the credit balance, precisely because — as
+    // lib/credits/trial-subsidy.ts's header argues — the balance is not the
+    // grant (credits roll over, top-ups and the nightly cycle driver can add
+    // to it, and a refund restores spend). Seeding a trial account with 1000
+    // credits in the next block is what actually proves the count-based cap
+    // holds regardless of the grant's own arithmetic.
     const editsAffordableFromTheGrant = Math.floor(
       TRIAL_GRANT_CREDITS / priceCredits("EDIT", 1),
     );
-    expect(editsAffordableFromTheGrant).toBe(TRIAL_FREE_EDITS);
-    expect(editsAffordableFromTheGrant).toBe(5);
+    expect(editsAffordableFromTheGrant).toBeGreaterThan(TRIAL_FREE_EDITS);
+    expect(editsAffordableFromTheGrant).toBe(7);
   });
 });
 

@@ -33,43 +33,62 @@ import {
   grantTrialCredits,
   TRIAL_CYCLE_KEY,
   TRIAL_GRANT_CREDITS,
+  TRIAL_PLATFORM_COUNT,
 } from "@/lib/credits/trial-grant";
 import { getCreditBalance } from "@/lib/credits/account";
 import { priceCredits } from "@/lib/credits/rates";
 import { TRIAL_FREE_EDITS, TRIAL_FREE_POSTS } from "@/lib/trial-gate";
+import { REQUIRED_PLATFORM_OPTIONS } from "@/lib/campaign/required-platforms";
 
 beforeEach(() => {
   fp.reset();
 });
 
 describe("TRIAL_GRANT_CREDITS — derived from the rate table, not typed", () => {
-  it("is exactly 5 PREMIUM posts + 5 edits at current prices", () => {
-    // ⬅️ The POST leg became PREMIUM_POST on 2026-08-08. The owner's trial is
-    // "5 videos autowarmup + editing for free", and AUTOWARMUP is the partner
-    // rail — the free API rail needs no credits at all, so funding the trial
-    // against it would leave the advertised warmup unpaid for.
+  it("TRIAL_PLATFORM_COUNT is derived from the canonical platform list, not a literal 4", () => {
+    // The trial must cover a REAL, full-fan-out post — all supported
+    // platforms — not a degenerate single-platform one. A fifth platform
+    // integration must move this automatically.
+    expect(TRIAL_PLATFORM_COUNT).toBe(REQUIRED_PLATFORM_OPTIONS.length);
+    expect(TRIAL_PLATFORM_COUNT).toBe(4);
+  });
+
+  it("is exactly 5 PREMIUM posts, EACH fanned out to every platform, + 5 edits at current prices", () => {
+    // ⬅️ v3 prices PREMIUM_POST per PLATFORM TARGET, not per video. A trial
+    // video posted to only ONE platform is the degenerate case, not the one
+    // the grant must fund — so `unitCount` is posts × platforms, never posts
+    // alone (that was the 2026-08-12 bug: passing TRIAL_FREE_POSTS straight
+    // through priced "5 platforms", i.e. five SINGLE-platform posts).
     expect(TRIAL_GRANT_CREDITS).toBe(
-      priceCredits("PREMIUM_POST", TRIAL_FREE_POSTS) +
+      priceCredits("PREMIUM_POST", TRIAL_FREE_POSTS * TRIAL_PLATFORM_COUNT) +
         priceCredits("EDIT", TRIAL_FREE_EDITS),
     );
   });
 
-  it("is 22.5 today (PREMIUM_POST 0.5/platform × 5, EDIT 4 × 5)", () => {
-    // ⬅️ UPDATED from 30, not deleted: the derivation did not change, the
-    // PRICE did (PREMIUM_POST 2 flat → 0.5/platform, rate table v3,
-    // 2026-08-12). The concrete number is pinned so a repricing surfaces as a
-    // deliberate decision here rather than as an invisible drift in what the
-    // owner subsidises per signup. The grant is now genuinely fractional —
-    // credits moved from `Int` to `Decimal` in the same change, specifically
-    // so a half-credit amount is exact rather than rounded away.
-    expect(TRIAL_GRANT_CREDITS).toBe(22.5);
+  it("is 30 today (PREMIUM_POST 0.5/platform × 5 posts × 4 platforms, EDIT 4 × 5)", () => {
+    // 5 × 4 × 0.5 = 10 (posts, full fan-out) + 5 × 4 = 20 (edits) = 30. Pinned
+    // so a repricing surfaces as a deliberate decision here rather than as
+    // invisible drift in what the owner subsidises per signup.
+    expect(TRIAL_GRANT_CREDITS).toBe(30);
   });
 
-  it("covers premium-posting AND editing every trial video", () => {
-    expect(TRIAL_GRANT_CREDITS).toBeGreaterThanOrEqual(
-      TRIAL_FREE_POSTS * priceCredits("PREMIUM_POST", 1) +
-        TRIAL_FREE_EDITS * priceCredits("EDIT", 1),
-    );
+  it("covers exactly 5 four-platform premium posts and 5 edits — nothing left over", () => {
+    const fourPlatformPost = priceCredits("PREMIUM_POST", 4);
+    const totalPostCost = TRIAL_FREE_POSTS * fourPlatformPost;
+    const totalEditCost = TRIAL_FREE_EDITS * priceCredits("EDIT", 1);
+    expect(TRIAL_GRANT_CREDITS).toBe(totalPostCost + totalEditCost);
+  });
+
+  it("a call site that passes a POST count where a PLATFORM count is meant under-funds the trial (the 2026-08-12 bug)", () => {
+    // This is exactly the buggy call this fix replaces: pricing
+    // TRIAL_FREE_POSTS (5) directly as PREMIUM_POST's unitCount silently
+    // prices "5 platforms" — five SINGLE-platform posts — not five
+    // full-fan-out ones. It must come out strictly BELOW the real grant.
+    const buggyGrant =
+      priceCredits("PREMIUM_POST", TRIAL_FREE_POSTS) +
+      priceCredits("EDIT", TRIAL_FREE_EDITS);
+    expect(buggyGrant).toBe(22.5);
+    expect(buggyGrant).toBeLessThan(TRIAL_GRANT_CREDITS);
   });
 });
 
