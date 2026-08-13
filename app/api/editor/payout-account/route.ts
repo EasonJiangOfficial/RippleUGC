@@ -28,7 +28,7 @@
  */
 import { NextResponse } from "next/server";
 import { requireEditor } from "@/lib/editor/auth";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   getEditorPayoutAccountView,
   setEditorPayPalEmail,
@@ -100,5 +100,5 @@ async function putHandler(req: Request) {
   });
 }
 
-export const GET = withJsonErrorBoundary("editor/payout-account GET", getHandler);
-export const PUT = withJsonErrorBoundary("editor/payout-account PUT", putHandler);
+export const GET = routeHandler("editor/payout-account GET", getHandler);
+export const PUT = routeHandler("editor/payout-account PUT", putHandler);

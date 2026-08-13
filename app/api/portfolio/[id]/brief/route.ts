@@ -39,7 +39,7 @@ import {
   BUSY_STATUSES,
   saveBriefAndRegenerate,
 } from "@/lib/portfolio/edit-brief";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function authorize(
   req: NextRequest,
@@ -189,4 +189,4 @@ async function putHandler(
   return NextResponse.json({ saved: true, queued: true });
 }
 
-export const PUT = withJsonErrorBoundary("portfolio/[id]/brief PUT", putHandler);
+export const PUT = routeHandler("portfolio/[id]/brief PUT", putHandler);

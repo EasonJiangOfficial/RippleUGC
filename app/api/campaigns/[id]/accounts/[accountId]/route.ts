@@ -9,7 +9,7 @@ import {
   reconcileBrandInspiration,
   reconcileGroupInspiration,
 } from "@/lib/brand-inspiration";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string; accountId: string }> };
 
@@ -64,4 +64,4 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   );
 }
 
-export const DELETE = withJsonErrorBoundary("campaigns/[id]/accounts/[accountId] DELETE", deleteHandler);
+export const DELETE = routeHandler("campaigns/[id]/accounts/[accountId] DELETE", deleteHandler);

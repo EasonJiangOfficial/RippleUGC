@@ -46,7 +46,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { prisma } from "@/lib/prisma";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import {
@@ -165,5 +165,5 @@ async function postHandler(req: Request) {
   });
 }
 
-export const GET = withJsonErrorBoundary("admin/editor-tax-forms GET", getHandler);
-export const POST = withJsonErrorBoundary("admin/editor-tax-forms POST", postHandler);
+export const GET = routeHandler("admin/editor-tax-forms GET", getHandler);
+export const POST = routeHandler("admin/editor-tax-forms POST", postHandler);

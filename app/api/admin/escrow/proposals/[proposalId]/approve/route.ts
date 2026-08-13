@@ -22,7 +22,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   approveAdjustmentProposal,
   ProposalNotFoundError,
@@ -132,7 +132,7 @@ async function postHandler(_req: NextRequest, { params }: Params): Promise<NextR
   }
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "admin/escrow/proposals/[proposalId]/approve POST",
   postHandler,
 );

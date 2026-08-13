@@ -14,7 +14,7 @@ import {
   syncBrandInspirationForCreator,
   syncGroupInspirationForCreator,
 } from "@/lib/brand-inspiration";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import {
   ADMIN_CONTROLLED_CONNECT_MESSAGE,
   isAdminControlledConnect,
@@ -155,4 +155,4 @@ async function postHandler(req: NextRequest, { params }: Params) {
   return NextResponse.json(warnings.length > 0 ? { ...updated, warnings } : updated);
 }
 
-export const POST = withJsonErrorBoundary("campaigns/[id]/accounts POST", postHandler);
+export const POST = routeHandler("campaigns/[id]/accounts POST", postHandler);

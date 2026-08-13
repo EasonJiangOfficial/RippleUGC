@@ -20,7 +20,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityMemberForOpportunities } from "@/lib/community/opportunities/guard";
 import {
-  withJsonErrorBoundary,
+  routeHandler,
   parseJsonBody,
 } from "@/lib/api/json-boundary";
 import {
@@ -200,11 +200,11 @@ async function handlePost(req: Request, ctx: Ctx): Promise<NextResponse> {
   }
 }
 
-export const GET = withJsonErrorBoundary(
+export const GET = routeHandler(
   "community/[communityId]/opportunities GET",
   handleGet,
 );
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "community/[communityId]/opportunities POST",
   handlePost,
 );

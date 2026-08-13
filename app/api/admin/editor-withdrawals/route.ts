@@ -31,7 +31,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   cancelEditorWithdrawalRequest,
   listEditorWithdrawalRequests,
@@ -127,5 +127,5 @@ async function postHandler(req: Request) {
   });
 }
 
-export const GET = withJsonErrorBoundary("admin/editor-withdrawals GET", getHandler);
-export const POST = withJsonErrorBoundary("admin/editor-withdrawals POST", postHandler);
+export const GET = routeHandler("admin/editor-withdrawals GET", getHandler);
+export const POST = routeHandler("admin/editor-withdrawals POST", postHandler);

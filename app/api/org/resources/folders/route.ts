@@ -3,7 +3,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireOrgLeader } from "@/lib/community/auth";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { createFolder, createFolderSchema } from "@/lib/org/resources";
 
 async function postHandler(req: NextRequest) {
@@ -24,4 +24,4 @@ async function postHandler(req: NextRequest) {
   return NextResponse.json({ folder: result.folder }, { status: 201 });
 }
 
-export const POST = withJsonErrorBoundary("org/resources/folders POST", postHandler);
+export const POST = routeHandler("org/resources/folders POST", postHandler);

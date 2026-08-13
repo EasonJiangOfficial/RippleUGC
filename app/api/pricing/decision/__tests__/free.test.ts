@@ -7,7 +7,7 @@
  * decision is rejected, and an unauthenticated caller gets 401.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
 // ── Mock session ───────────────────────────────────────────────────────────
 const mockRequireSession = vi.fn();
@@ -119,7 +119,7 @@ describe("POST /api/pricing/decision/free", () => {
       userId: null,
       error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
     });
-    const res = await POST();
+    const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
     expect(res.status).toBe(401);
     expect(mockUserUpdate).not.toHaveBeenCalled();
   });
@@ -132,7 +132,7 @@ describe("POST /api/pricing/decision/free", () => {
       trialDecisionMade: false,
     });
 
-    const res = await POST();
+    const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
 
     expect(res.status).toBe(200);
     expect(mockUserUpdate).toHaveBeenCalledWith({
@@ -169,7 +169,7 @@ describe("POST /api/pricing/decision/free", () => {
       trialDecisionMade: false,
     });
 
-    const res = await POST();
+    const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
 
     expect(res.status).toBe(200);
     expect(mockUserUpdate).toHaveBeenCalledWith({
@@ -196,7 +196,7 @@ describe("POST /api/pricing/decision/free", () => {
       trialDecisionMade: true,
     });
 
-    const res = await POST();
+    const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
 
     expect(res.status).toBe(200);
     expect(mockUserUpdate).toHaveBeenCalled();
@@ -210,7 +210,7 @@ describe("POST /api/pricing/decision/free", () => {
       trialDecisionMade: true,
     });
 
-    const res = await POST();
+    const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
 
     expect(res.status).toBe(200);
     expect(mockCancelStripeSubscription).toHaveBeenCalledWith("u1");
@@ -227,7 +227,7 @@ describe("POST /api/pricing/decision/free", () => {
       trialDecisionMade: true,
     });
 
-    const res = await POST();
+    const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
 
     expect(res.status).toBe(200);
     expect(mockCancelStripeSubscription).not.toHaveBeenCalled();
@@ -241,7 +241,7 @@ describe("POST /api/pricing/decision/free", () => {
       trialDecisionMade: false,
     });
 
-    const res = await POST();
+    const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
 
     expect(res.status).toBe(409);
     expect(mockUserUpdate).not.toHaveBeenCalled();
@@ -255,7 +255,7 @@ describe("POST /api/pricing/decision/free", () => {
       trialDecisionMade: false,
     });
 
-    const res = await POST();
+    const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
 
     expect(res.status).toBe(409);
     expect(mockUserUpdate).not.toHaveBeenCalled();
@@ -263,7 +263,7 @@ describe("POST /api/pricing/decision/free", () => {
 
   it("returns 404 when the user row is missing", async () => {
     mockUserFindUnique.mockResolvedValue(null);
-    const res = await POST();
+    const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
     expect(res.status).toBe(404);
   });
 
@@ -297,7 +297,7 @@ describe("POST /api/pricing/decision/free", () => {
         },
       ];
 
-      const res = await POST();
+      const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
 
       expect(res.status).toBe(409);
       // Zero writes: no plan write, no Stripe cancel, no warmup disable, no
@@ -325,7 +325,7 @@ describe("POST /api/pricing/decision/free", () => {
         managedByVa: { id: "va-assignment-1" },
       });
 
-      const res = await POST();
+      const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
 
       expect(res.status).toBe(409);
       expect(mockUserUpdate).not.toHaveBeenCalled();
@@ -352,7 +352,7 @@ describe("POST /api/pricing/decision/free", () => {
         },
       ];
 
-      const res = await POST();
+      const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
 
       expect(res.status).toBe(200);
       expect(mockUserUpdate).toHaveBeenCalled();

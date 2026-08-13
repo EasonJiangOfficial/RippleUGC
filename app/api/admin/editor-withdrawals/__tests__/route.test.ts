@@ -10,7 +10,7 @@
  * row is touched.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
 const adminAuthMock = vi.hoisted(() => ({ requireAdmin: vi.fn() }));
 vi.mock("@/lib/admin-auth", () => ({
@@ -81,7 +81,7 @@ beforeEach(() => {
 describe("auth", () => {
   it("GET: a non-admin is refused before any read", async () => {
     asNonAdmin();
-    const res = await GET();
+    const res = await GET(new NextRequest("http://localhost/api/admin/editor-withdrawals"));
     expect(res.status).toBe(403);
     expect(withdrawalMock.listEditorWithdrawalRequests).not.toHaveBeenCalled();
   });
@@ -112,7 +112,7 @@ function bodyKeys(value: unknown, out: Set<string> = new Set()): Set<string> {
 
 describe("GET — the queue", () => {
   it("lists requests with both units and a MASKED address", async () => {
-    const res = await GET();
+    const res = await GET(new NextRequest("http://localhost/api/admin/editor-withdrawals"));
     const body = await res.json();
     expect(body.requests).toHaveLength(1);
     expect(body.requests[0].amountCents).toBe(1050);
@@ -125,7 +125,7 @@ describe("GET — the queue", () => {
     // The full address went to the OWNER'S EMAIL, which is the surface he
     // actually pays from. Repeating it in a dashboard widens the disclosure
     // for no added ability.
-    const raw = await (await GET()).text();
+    const raw = await (await GET(new NextRequest("http://localhost/api/admin/editor-withdrawals"))).text();
     expect(raw).not.toContain("gcm:");
 
     // KEYS, not a substring search: `paypalEmail` is a PREFIX of the

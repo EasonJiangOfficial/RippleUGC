@@ -34,7 +34,7 @@ import { randomUUID } from "crypto";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { findOwnedLesson } from "@/lib/community/courses";
 import { createSignedUploadUrl } from "@/lib/storage";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   lessonSizeExceededMessage,
   lessonUploadKey,
@@ -103,7 +103,7 @@ async function postHandler(
   return NextResponse.json({ uploadUrl, path, videoPath: path });
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "community/courses/lessons/[id]/upload-url POST",
   postHandler,
 );

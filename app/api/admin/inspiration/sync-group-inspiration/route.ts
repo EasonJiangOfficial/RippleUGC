@@ -16,7 +16,7 @@ import {
   reconcileGroupInspiration,
 } from "@/lib/brand-inspiration";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler(req: NextRequest) {
   const { userId, error } = await requireAdmin();
@@ -60,7 +60,7 @@ async function postHandler(req: NextRequest) {
   return NextResponse.json({ ok: true, scope: "all", ...result });
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "admin/inspiration/sync-group-inspiration POST",
   postHandler,
 );

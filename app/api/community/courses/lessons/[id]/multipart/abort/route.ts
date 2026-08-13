@@ -36,7 +36,7 @@ import {
   listMultipartParts,
   objectExists,
 } from "@/lib/storage";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import { isLessonUploadPath } from "@/lib/community/lesson-upload-limits";
 
 const schema = z.object({
@@ -191,7 +191,7 @@ async function postHandler(
  */
 export const maxDuration = 300;
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "community/courses/lessons/[id]/multipart/abort POST",
   postHandler,
 );

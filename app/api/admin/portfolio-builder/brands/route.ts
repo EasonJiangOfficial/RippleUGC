@@ -24,7 +24,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import { getPublicUrl, headObject } from "@/lib/storage";
 import { normalizeSlug } from "@/lib/portfolio/slug";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 /**
  * Task #131: MUST mirror `ALLOWED_MIME`/`MAX_SIZE` in
@@ -168,7 +168,7 @@ async function postHandler(req: NextRequest) {
   return NextResponse.json({ brand });
 }
 
-export const POST = withJsonErrorBoundary("admin/portfolio-builder/brands POST", postHandler);
+export const POST = routeHandler("admin/portfolio-builder/brands POST", postHandler);
 
 // ─── PATCH — update / moderate / merge ───────────────────────────────────────
 
@@ -260,7 +260,7 @@ async function patchHandler(req: NextRequest) {
   return NextResponse.json({ brand: updated });
 }
 
-export const PATCH = withJsonErrorBoundary("admin/portfolio-builder/brands PATCH", patchHandler);
+export const PATCH = routeHandler("admin/portfolio-builder/brands PATCH", patchHandler);
 
 // ─── DELETE ──────────────────────────────────────────────────────────────────
 
@@ -285,4 +285,4 @@ async function deleteHandler(req: NextRequest) {
   return NextResponse.json({ deleted: true });
 }
 
-export const DELETE = withJsonErrorBoundary("admin/portfolio-builder/brands DELETE", deleteHandler);
+export const DELETE = routeHandler("admin/portfolio-builder/brands DELETE", deleteHandler);

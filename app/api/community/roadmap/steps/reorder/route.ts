@@ -26,7 +26,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { getRoadmapForLeader, reorderRoadmapSteps } from "@/lib/community/roadmap";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const schema = z.object({
   steps: z
@@ -93,4 +93,4 @@ async function putHandler(req: NextRequest) {
   });
 }
 
-export const PUT = withJsonErrorBoundary("community/roadmap/steps/reorder PUT", putHandler);
+export const PUT = routeHandler("community/roadmap/steps/reorder PUT", putHandler);

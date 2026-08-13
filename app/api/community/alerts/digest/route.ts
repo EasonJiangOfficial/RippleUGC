@@ -26,7 +26,7 @@ import {
   getDigestCounts,
   setDigestForAllCreators,
 } from "@/lib/alerts/digest-admin";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 export async function GET() {
   const { communityId, error } = await requireCommunityLeader();
@@ -54,7 +54,7 @@ async function patchHandler(req: NextRequest) {
   return NextResponse.json({ ok: true, updatedCount });
 }
 
-export const PATCH = withJsonErrorBoundary(
+export const PATCH = routeHandler(
   "community/alerts/digest PATCH",
   patchHandler,
 );

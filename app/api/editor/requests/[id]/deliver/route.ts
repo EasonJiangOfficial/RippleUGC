@@ -22,7 +22,7 @@ import {
   deliverEditRequest,
   isOwnedEditDeliveryPath,
 } from "@/lib/editor/requests";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { headObject } from "@/lib/storage";
 
 type Params = { params: Promise<{ id: string }> };
@@ -100,7 +100,7 @@ async function postHandler(req: Request, { params }: Params) {
   return NextResponse.json({ ok: true, editRequestId: result.editRequestId });
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "editor/requests/[id]/deliver POST",
   postHandler,
 );

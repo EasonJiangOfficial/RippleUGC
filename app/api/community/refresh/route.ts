@@ -24,7 +24,7 @@ import { isSameUtcDay } from "@/lib/date-utc";
 import { claimDailyRefresh, flooredRemaining } from "@/lib/refresh-cap";
 import { syncBrandRoster } from "@/lib/brand-roster-sync";
 import { getCommunityMemberIds } from "../dashboard/aggregate";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 // A community refresh fans out across every member account (token refresh +
 // post/view sync + follower sync per account) — give the function room.
@@ -147,7 +147,7 @@ async function postHandler(_req: NextRequest) {
   });
 }
 
-export const POST = withJsonErrorBoundary("community/refresh POST", postHandler);
+export const POST = routeHandler("community/refresh POST", postHandler);
 
 export async function GET(_req: NextRequest) {
   const leader = await requireCommunityLeader();

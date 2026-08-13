@@ -10,7 +10,7 @@ import {
   buildReferralLink,
   ensureOrCreateReferralCode,
 } from "@/lib/referral/codes";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 function notFound() {
   return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -51,4 +51,4 @@ async function postHandler(_req: NextRequest) {
   });
 }
 
-export const POST = withJsonErrorBoundary("creator/referrals/link POST", postHandler);
+export const POST = routeHandler("creator/referrals/link POST", postHandler);

@@ -11,7 +11,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { blockIfCommunityOrg } from "@/lib/community/gating";
 import { markOrgTrendAlertRead } from "@/lib/alerts/org-trend-feed";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler(
   _req: NextRequest,
@@ -31,4 +31,4 @@ async function postHandler(
   return NextResponse.json({ success: true });
 }
 
-export const POST = withJsonErrorBoundary("brand/alerts/[id]/read POST", postHandler);
+export const POST = routeHandler("brand/alerts/[id]/read POST", postHandler);

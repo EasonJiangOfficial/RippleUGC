@@ -64,7 +64,7 @@ beforeEach(() => {
 describe("GET /api/admin/editor-earnings — auth", () => {
   it("non-admin → 403, never reads the DB", async () => {
     asNonAdmin();
-    const res = await GET();
+    const res = await GET(new NextRequest("http://localhost/api/admin/editor-earnings"));
     expect(res.status).toBe(403);
     expect(prismaMock.editorEarning.findMany).not.toHaveBeenCalled();
     // The subsidy read is behind the SAME gate — a non-admin must not learn
@@ -89,7 +89,7 @@ describe("GET /api/admin/editor-earnings — listing", () => {
       },
     ]);
 
-    const res = await GET();
+    const res = await GET(new NextRequest("http://localhost/api/admin/editor-earnings"));
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json.payoutsEnabled).toBe(true);
@@ -212,7 +212,7 @@ describe("GET /api/admin/editor-earnings — the free trial's auto-edit subsidy"
       _count: { _all: 3 },
     });
 
-    const json = await (await GET()).json();
+    const json = await (await GET(new NextRequest("http://localhost/api/admin/editor-earnings"))).json();
 
     expect(json.trialSubsidy.allTime).toEqual({
       totalCents: 1050,
@@ -232,7 +232,7 @@ describe("GET /api/admin/editor-earnings — the free trial's auto-edit subsidy"
     // the total silently FALL as earnings got paid, the day payouts are ever
     // switched on. Asserted on the `where` actually sent to Prisma.
     asAdmin();
-    await GET();
+    await GET(new NextRequest("http://localhost/api/admin/editor-earnings"));
 
     for (const call of prismaMock.editorEarning.aggregate.mock.calls) {
       const where = (call[0] as { where: Record<string, unknown> }).where;

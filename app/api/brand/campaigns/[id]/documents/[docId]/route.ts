@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { deleteStorageObject } from "@/lib/storage";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string; docId: string }> };
 
@@ -39,4 +39,4 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   return NextResponse.json({ success: true });
 }
 
-export const DELETE = withJsonErrorBoundary("brand/campaigns/[id]/documents/[docId] DELETE", deleteHandler);
+export const DELETE = routeHandler("brand/campaigns/[id]/documents/[docId] DELETE", deleteHandler);

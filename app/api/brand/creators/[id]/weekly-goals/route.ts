@@ -9,7 +9,7 @@ import {
   getAssignedWeeklyGoalsForLeader,
   createAssignedWeeklyGoal,
 } from "@/lib/community/weekly-goals";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { requireTodosAndWeeklyGoalsEnabled } from "@/lib/org/todos-weekly-goals-guard";
 
 async function isMember(brandId: string, creatorId: string): Promise<boolean> {
@@ -68,4 +68,4 @@ async function postHandler(
   return NextResponse.json({ goal }, { status: 201 });
 }
 
-export const POST = withJsonErrorBoundary("brand/creators/[id]/weekly-goals POST", postHandler);
+export const POST = routeHandler("brand/creators/[id]/weekly-goals POST", postHandler);

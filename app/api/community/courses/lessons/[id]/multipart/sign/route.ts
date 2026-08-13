@@ -39,7 +39,7 @@ import { z } from "zod";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { findOwnedLesson } from "@/lib/community/courses";
 import { createSignedPartUploadUrl } from "@/lib/storage";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import {
   isLessonUploadPath,
   lessonUploadLimitForPath,
@@ -129,7 +129,7 @@ async function postHandler(
   return NextResponse.json({ parts });
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "community/courses/lessons/[id]/multipart/sign POST",
   postHandler,
 );

@@ -16,7 +16,7 @@
  * ⚠️ NO NETWORK, NO S3. `@/lib/storage` is mocked.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
 const adminMock = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
@@ -100,7 +100,7 @@ describe("⛔ ADMIN ONLY", () => {
       userId: null,
       error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
     });
-    expect((await GET()).status).toBe(403);
+    expect((await GET(new NextRequest("http://localhost/api/admin/editor-tax-forms"))).status).toBe(403);
     expect(db.editorPayoutAccount.findMany).not.toHaveBeenCalled();
   });
 
@@ -118,7 +118,7 @@ describe("⛔ ADMIN ONLY", () => {
 
 describe("⛔ GET — PRESENCE ONLY", () => {
   it("says who has a form and who does not", async () => {
-    const body = await (await GET()).json();
+    const body = await (await GET(new NextRequest("http://localhost/api/admin/editor-tax-forms"))).json();
     expect(body.editors).toHaveLength(2);
     expect(body.editors[0]).toMatchObject({
       editorUserId: "ed_1",
@@ -130,7 +130,7 @@ describe("⛔ GET — PRESENCE ONLY", () => {
   });
 
   it("⛔ CARRIES NO KEY, NO URL AND NO FILENAME", async () => {
-    const raw = await (await GET()).text();
+    const raw = await (await GET(new NextRequest("http://localhost/api/admin/editor-tax-forms"))).text();
     expect(raw).not.toContain(EDITOR_TAX_FORM_PREFIX);
     expect(raw).not.toContain("http");
     expect(raw).not.toContain("downloadUrl");
@@ -144,13 +144,13 @@ describe("⛔ GET — PRESENCE ONLY", () => {
   it("⛔ mints NO signed url and logs NOTHING — a list is not an access", async () => {
     // A GET that minted a URL per row would make "who read whose tax document"
     // answer "everyone, constantly".
-    await GET();
+    await GET(new NextRequest("http://localhost/api/admin/editor-tax-forms"));
     expect(storage.createSignedDownloadUrl).not.toHaveBeenCalled();
     expect(db.editorTaxFormAccess.create).not.toHaveBeenCalled();
   });
 
   it("⛔ does not SELECT the key in the underlying query", async () => {
-    await GET();
+    await GET(new NextRequest("http://localhost/api/admin/editor-tax-forms"));
     const select = db.editorTaxForm.findMany.mock.calls[0][0].select;
     expect(Object.keys(select)).not.toContain("formStoragePath");
   });

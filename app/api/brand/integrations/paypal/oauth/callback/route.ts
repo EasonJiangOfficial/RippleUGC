@@ -25,7 +25,7 @@ import {
   assertPayoutLaunchAllowed,
   PayoutLaunchBlockedError,
 } from "@/lib/payout/launch-gate";
-import { verifyOAuthState } from "@/app/api/brand/integrations/paypal/oauth/start/route";
+import { verifyOAuthState } from "@/lib/payout/paypal-oauth-state";
 
 const REQUIRED_SCOPES = ["PAYOUT"]; // minimum we need — REFUND is nice-to-have
 

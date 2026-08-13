@@ -16,7 +16,7 @@
  * already do) and no provider is contacted anywhere in this lane.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
 const authMock = vi.hoisted(() => ({ requireEditor: vi.fn() }));
 vi.mock("@/lib/editor/auth", () => authMock);
@@ -91,7 +91,7 @@ beforeEach(() => {
 describe("auth", () => {
   it("a non-editor is refused before any read or write", async () => {
     asStranger();
-    expect((await GET()).status).toBe(403);
+    expect((await GET(new NextRequest("http://localhost/api/editor/tax-form"))).status).toBe(403);
     expect((await PUT(req("PUT", { usPerson: false }))).status).toBe(403);
     expect((await POST(req("POST", { uploadId: "x" }))).status).toBe(403);
     expect(db.editorPayoutAccount.updateMany).not.toHaveBeenCalled();
@@ -101,7 +101,7 @@ describe("auth", () => {
 
 describe("GET — which form, and where the blank one is", () => {
   it("⛔ links the IRS's OWN pdf over https — Ripple hosts no form", async () => {
-    const body = await (await GET()).json();
+    const body = await (await GET(new NextRequest("http://localhost/api/editor/tax-form"))).json();
     expect(body.requiredFormType).toBe("W8BEN");
     const w8 = body.forms.find(
       (f: { formType: string }) => f.formType === "W8BEN",
@@ -113,7 +113,7 @@ describe("GET — which form, and where the blank one is", () => {
 
   it("serves the W-9 for an editor who says they ARE a US person", async () => {
     account(true);
-    const body = await (await GET()).json();
+    const body = await (await GET(new NextRequest("http://localhost/api/editor/tax-form"))).json();
     expect(body.requiredFormType).toBe("W9");
     expect(body.allowedFormTypes).toEqual(["W9"]);
   });
@@ -122,7 +122,7 @@ describe("GET — which form, and where the blank one is", () => {
     // Serving a W-8BEN to someone who has not said they are foreign is Ripple
     // taking a position on their status.
     account(null);
-    const body = await (await GET()).json();
+    const body = await (await GET(new NextRequest("http://localhost/api/editor/tax-form"))).json();
     expect(body.usPerson).toBeNull();
     expect(body.forms).toEqual([]);
     expect(body.satisfied).toBe(false);
@@ -139,7 +139,7 @@ describe("GET — which form, and where the blank one is", () => {
       supersededAt: null,
       createdAt: new Date("2026-08-10T08:00:00Z"),
     });
-    const raw = await (await GET()).text();
+    const raw = await (await GET(new NextRequest("http://localhost/api/editor/tax-form"))).text();
     expect(JSON.parse(raw).onFile).toBe(true);
     expect(JSON.parse(raw).filedLabel).toBe("W-8BEN");
     // The editor already HAS the file they uploaded; minting them a download
@@ -155,13 +155,13 @@ describe("GET — which form, and where the blank one is", () => {
   });
 
   it("⛔ never SELECTS the key in the first place", async () => {
-    await GET();
+    await GET(new NextRequest("http://localhost/api/editor/tax-form"));
     const select = db.editorTaxForm.findFirst.mock.calls[0][0].select;
     expect(Object.keys(select)).not.toContain("formStoragePath");
   });
 
   it("reads the SESSION editor's rows and nobody else's", async () => {
-    await GET();
+    await GET(new NextRequest("http://localhost/api/editor/tax-form"));
     expect(db.editorTaxForm.findFirst.mock.calls[0][0].where.userId).toBe(
       "ed_session",
     );

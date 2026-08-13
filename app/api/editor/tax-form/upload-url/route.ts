@@ -44,7 +44,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createId } from "@paralleldrive/cuid2";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { createSignedUploadUrl } from "@/lib/storage";
 import { requireEditor } from "@/lib/editor/auth";
@@ -163,7 +163,7 @@ async function postHandler(req: NextRequest) {
   });
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "editor/tax-form/upload-url POST",
   postHandler,
 );

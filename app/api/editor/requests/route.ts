@@ -13,7 +13,7 @@
 import { NextResponse } from "next/server";
 import { requireEditor } from "@/lib/editor/auth";
 import { getEditorRequestQueue } from "@/lib/editor/request-queue";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function getHandler() {
   const { userId, brandId, error } = await requireEditor();
@@ -23,4 +23,4 @@ async function getHandler() {
   return NextResponse.json(queue);
 }
 
-export const GET = withJsonErrorBoundary("editor/requests GET", getHandler);
+export const GET = routeHandler("editor/requests GET", getHandler);

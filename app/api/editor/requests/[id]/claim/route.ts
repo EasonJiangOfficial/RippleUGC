@@ -26,7 +26,7 @@
 import { NextResponse } from "next/server";
 import { requireEditor } from "@/lib/editor/auth";
 import { claimEditRequest } from "@/lib/editor/requests";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -60,7 +60,7 @@ async function postHandler(_req: Request, { params }: Params) {
   });
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "editor/requests/[id]/claim POST",
   postHandler,
 );

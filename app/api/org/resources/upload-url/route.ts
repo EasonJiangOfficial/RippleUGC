@@ -16,7 +16,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireOrgLeader } from "@/lib/community/auth";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   createOrgResourceUploadTarget,
   uploadUrlSchema,
@@ -57,7 +57,7 @@ async function postHandler(req: NextRequest) {
   });
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "org/resources/upload-url POST",
   postHandler,
 );

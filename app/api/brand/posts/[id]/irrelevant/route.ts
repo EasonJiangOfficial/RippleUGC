@@ -42,7 +42,7 @@ import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { IRRELEVANT_BY_BRAND } from "@/lib/marked-irrelevant";
 import { guardBrandPost } from "../../_guard";
 import { updateGroupUnderLock } from "../../_group-lock";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -138,7 +138,7 @@ async function postHandler(_req: NextRequest, { params }: Params) {
   });
 }
 
-export const POST = withJsonErrorBoundary("brand/posts/[id]/irrelevant POST", postHandler);
+export const POST = routeHandler("brand/posts/[id]/irrelevant POST", postHandler);
 
 async function deleteHandler(_req: NextRequest, { params }: Params) {
   const { id: postId } = await params;
@@ -164,4 +164,4 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   });
 }
 
-export const DELETE = withJsonErrorBoundary("brand/posts/[id]/irrelevant DELETE", deleteHandler);
+export const DELETE = routeHandler("brand/posts/[id]/irrelevant DELETE", deleteHandler);

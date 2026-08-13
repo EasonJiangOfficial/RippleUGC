@@ -11,7 +11,7 @@ import { canCreateCampaign } from "@/lib/plan";
 import { isCreatorCapable } from "@/lib/creator/capability";
 import { autoAddBrandCreatorsAsInspirationSources } from "@/lib/brand-inspiration";
 import { createNotification } from "@/lib/notification-service";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 async function postHandler(
@@ -257,4 +257,4 @@ async function postHandler(
   });
 }
 
-export const POST = withJsonErrorBoundary("invites/[token]/accept POST", postHandler);
+export const POST = routeHandler("invites/[token]/accept POST", postHandler);

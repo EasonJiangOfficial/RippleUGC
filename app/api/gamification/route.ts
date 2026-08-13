@@ -6,7 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { getGamificationData } from "@/lib/gamification";
 import { prisma } from "@/lib/prisma";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 
 export async function GET(_req: NextRequest) {
   const { userId, error } = await requireSession();
@@ -38,4 +38,4 @@ async function postHandler(req: NextRequest) {
   return NextResponse.json({ error: "Invalid request" }, { status: 400 });
 }
 
-export const POST = withJsonErrorBoundary("gamification POST", postHandler);
+export const POST = routeHandler("gamification POST", postHandler);

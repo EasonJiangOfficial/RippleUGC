@@ -142,23 +142,11 @@ const ROUTE_ALLOWED = new Set([
  * `app/` against ROUTE_ALLOWED with no truncation (579 modules scanned, 16
  * violations found — the untruncated list is exactly what appears below).
  */
-const ROUTE_KNOWN = new Set([
-  "app/api/admin/route.ts:monthlyRevenueForSubscription",
-  "app/api/brand/creators/route.ts:BRAND_ROSTER_MEMBERSHIP_INCLUDE",
-  "app/api/brand/export/route.ts:escapeCSV",
-  "app/api/brand/export/route.ts:buildCSV",
-  "app/api/brand/integrations/paypal/oauth/start/route.ts:signOAuthState",
-  "app/api/brand/integrations/paypal/oauth/start/route.ts:verifyOAuthState",
-  "app/api/brand/pay-cycles/route.ts:MATURITY_ACCRUAL_FANOUT_CONCURRENCY",
-  "app/api/campaigns/[id]/inspiration/route.ts:INVALID_INSPIRATION_HANDLE_ERROR",
-  "app/api/campaigns/[id]/inspiration/route.ts:addSourceSchema",
-  "app/api/community/creators/route.ts:COMMUNITY_ROSTER_MEMBERSHIP_SELECT",
-  "app/api/dashboard/posting-consistency/route.ts:buildConsistencyResponse",
-  "app/api/help/screenshot/route.ts:MAX_SCREENSHOT_BYTES",
-  "app/api/oauth/discord/link/route.ts:discordLinkRedirectUri",
-  "app/api/posts/[id]/route.ts:resolveRate",
-  "app/api/posts/[id]/route.ts:alignRevenueWithAggregate",
-]);
+// FIXED 2026-08-13: all 15 pre-existing violations moved into lib/ (see the
+// route-handler-arity unit). Left as an empty Set, not deleted, so the
+// "every ROUTE_KNOWN entry still exists" staleness check and the shape of
+// this backlog stay documented for the next violation this guard catches.
+const ROUTE_KNOWN = new Set<string>([]);
 
 const ROOT = process.cwd();
 

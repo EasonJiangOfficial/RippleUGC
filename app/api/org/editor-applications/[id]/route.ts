@@ -21,7 +21,7 @@ import {
   decideOrgApplication,
   isOrgApplicationHttpError,
 } from "@/lib/editor/org-applications";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const decisionSchema = z.object({
   decision: z.enum(["accept", "decline"]),
@@ -59,4 +59,4 @@ async function handlePost(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
   }
 }
 
-export const POST = withJsonErrorBoundary("org/editor-applications/[id] POST", handlePost);
+export const POST = routeHandler("org/editor-applications/[id] POST", handlePost);

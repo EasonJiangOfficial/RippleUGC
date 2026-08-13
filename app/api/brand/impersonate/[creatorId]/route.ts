@@ -36,7 +36,7 @@ import { startImpersonation } from "@/lib/community";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { prisma } from "@/lib/prisma";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ creatorId: string }> };
 
@@ -93,4 +93,4 @@ async function postHandler(_req: NextRequest, { params }: Params) {
   return res;
 }
 
-export const POST = withJsonErrorBoundary("brand/impersonate/[creatorId] POST", postHandler);
+export const POST = routeHandler("brand/impersonate/[creatorId] POST", postHandler);

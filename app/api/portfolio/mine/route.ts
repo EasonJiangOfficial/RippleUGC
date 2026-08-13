@@ -18,7 +18,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { createMagicLink } from "@/lib/portfolio/magic-link";
 import { appUrl } from "@/lib/email/app-url";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const MINE_SELECT = {
   id: true,
@@ -117,4 +117,4 @@ async function postHandler() {
   });
 }
 
-export const POST = withJsonErrorBoundary("portfolio/mine POST", postHandler);
+export const POST = routeHandler("portfolio/mine POST", postHandler);

@@ -9,7 +9,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import { toNum } from "@/lib/money";
 import { normaliseEmail } from "@/lib/email/outbox";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 /**
  * Ops-alert recipients (task #183): a comma-separated list of email addresses
@@ -238,4 +238,4 @@ async function patchHandler(req: NextRequest) {
   });
 }
 
-export const PATCH = withJsonErrorBoundary("admin/settings PATCH", patchHandler);
+export const PATCH = routeHandler("admin/settings PATCH", patchHandler);

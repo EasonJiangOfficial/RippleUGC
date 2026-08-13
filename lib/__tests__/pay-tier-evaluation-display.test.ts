@@ -20,7 +20,7 @@ import {
   type VideoEarningsCampaign,
   type VideoEarningsPostRow,
 } from "@/lib/video-earnings";
-import { alignRevenueWithAggregate } from "@/app/api/posts/[id]/route";
+import { alignRevenueWithAggregate } from "@/lib/pay-post";
 
 const n = (d: Prisma.Decimal) => d.toNumber();
 
