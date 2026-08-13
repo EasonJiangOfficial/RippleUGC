@@ -1960,7 +1960,15 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // ─── THE PREDICATE: A TRANSITION, NOT A STATE ───────────────────────────
   // Deliberately narrow. It fires on the two shapes that actually promote a row
   // and on nothing else, so ordinary edits — caption autosave, reorder,
-  // reschedule, retarget, approve/release — never touch the credit path:
+  // reschedule, retarget — never touch the credit path:
+  //
+  // ⛔ "APPROVE/RELEASE" USED TO BE ON THAT LIST, AND IT WAS THE BUG (2026-08-12).
+  // A premium post held for approval is not charged at creation (it has no rail
+  // yet), so "release never touches the credit path" meant the partner delivered
+  // it for nothing, permanently. The release-from-hold block further down now
+  // takes the charge inside its own locked transaction. This predicate stays
+  // exactly as narrow as it was, because a release is not a PROMOTION — it is a
+  // second, independent moment at which a rail is chosen.
   //
   //   isDraftFinalize  a SCHEDULED, never-enqueued row receiving its FIRST
   //                    targets. Covers `EDIT_REQUEST_DELIVERY`, which lands
@@ -1980,6 +1988,41 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   //
   // Tutorial posts are excluded for the same reason the quota gate excludes
   // them — demo rows must never become real posts.
+  // ═══ ⛔ OWNERSHIP IS VALIDATED **BEFORE** THE CHARGE, NOT 750 LINES AFTER IT ═
+  //
+  // `postToAccountIds` is `z.array(z.string()).min(1).optional()` — no `max()`,
+  // no ownership constraint — and the promotion charge below prices from its
+  // LENGTH. While this check lived down at the retarget block, a PATCH carrying
+  // `premiumRail: true` and N bogus or unowned account ids:
+  //
+  //   1. priced the premium post at N × 0.5 credits;
+  //   2. committed that debit (the promotion charge opens its OWN transaction —
+  //      there is no `tx` to ride at this point in the handler);
+  //   3. THEN reached this validation and answered 400.
+  //
+  // Nothing refunded it: `refundUnplaceableScheduledPost` fires on the enqueue
+  // seam, which this path never reaches. The attacker-controlled version is the
+  // loud one, but the SAME shape strands a real creator's credits on any
+  // legitimate 400 here (an account revoked in another tab), which is why the
+  // fix is to move the validation rather than to bound the array.
+  //
+  // Hoisted whole, and its result is threaded down to the retarget block rather
+  // than re-read, so the ids that were PRICED are byte-for-byte the ids that get
+  // WRITTEN. A pure read with no side effects, so moving it earlier changes
+  // nothing else: an unowned id now 400s before any credit table is touched.
+  const ownedAccountsForRetarget = postToAccountIds
+    ? await prisma.connectedAccount.findMany({
+        where: { id: { in: postToAccountIds }, userId: userId! },
+        select: { id: true, platform: true, username: true },
+      })
+    : null;
+  if (
+    ownedAccountsForRetarget &&
+    ownedAccountsForRetarget.length !== postToAccountIds!.length
+  ) {
+    return NextResponse.json({ error: "One or more accounts not found" }, { status: 400 });
+  }
+
   const gainsVideo = videoId != null && post.videoId == null;
   // ⛳ THE PROMOTION CHARGE'S PER-PLATFORM UNIT COUNT (2026-08-12). Only
   // evaluated when `gainsVideo` is true — same laziness as before, just with
@@ -2002,9 +2045,40 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // Falls back to 1 so a shape neither branch recognises still prices a
   // positive integer rather than handing `debitCreditsInTx` a 0/undefined —
   // `promotesToPublishable` gates whether this is even read.
+  //
+  // ⛳ THE OWNERSHIP-VALIDATED SET, NEVER THE RAW REQUEST. `ownedAccountsForRetarget`
+  // is the result of the `userId`-scoped `findMany` above, so its length counts
+  // only accounts this creator actually owns — and it is the SAME list the
+  // `PostTarget` rows are built from further down. Pricing from
+  // `postToAccountIds.length` (the raw, unbounded, unowned-tolerant request
+  // array) is what made the debit attacker-controlled.
   const promotionTargetCount = isDraftFinalize
-    ? (postToAccountIds?.length ?? 1)
+    ? (ownedAccountsForRetarget?.length ?? 1)
     : gainsVideoTargetCount || 1;
+
+  // ⛳ ONE RESOLUTION FOR THE PROMOTION: THE RAIL *AND* ITS PRICE.
+  //
+  // The promotion charge used to re-derive premium-ness inside the seam, from
+  // its own plan read and its own `campaignBoosted` read, while
+  // `resolvePublishDestination` — the function that decides where the post
+  // actually goes — derived it separately further down the same handler. This
+  // resolves it ONCE and hands the verdict to the charge, so a campaign
+  // un-boosted mid-request can no longer route one way and bill the other.
+  //
+  // Resolved only when something is actually being promoted: an ordinary
+  // caption edit must not pay for a `campaign` lookup.
+  const promotionDestination = promotesToPublishable
+    ? await resolvePublishDestination({
+        origin: "CREATOR_DRAFT",
+        userId: post.userId,
+        hasVideo: true,
+        willPublish: true,
+        premiumRail: effectivePremiumRail,
+        campaignId:
+          nextCampaignId !== undefined ? nextCampaignId : post.campaignId,
+        plan: await requestEffectivePlan(),
+      })
+    : "PUBLISH_QUEUE";
 
   if (promotesToPublishable) {
     try {
@@ -2058,6 +2132,9 @@ async function patchHandler(req: NextRequest, { params }: Params) {
           plan: await requestEffectivePlan(),
         },
         id,
+        // ⛳ THE RESOLVED RAIL — see `promotionDestination` above. The seam no
+        // longer decides this for itself.
+        promotionDestination,
       );
     } catch (err) {
       // Owner spec Q6: block, and hand the UI every number the buy-top-ups
@@ -2472,7 +2549,27 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     // `nextPremiumRail` is already `undefined` on a locked row and on a request
     // that did not mention the flag, so an omitted field leaves the column
     // exactly as it was rather than clearing an opt-in.
-    ...(nextPremiumRail !== undefined ? { premiumRail: nextPremiumRail } : {}),
+    //
+    // ═══ ⛔ TURNING IT **ON** REQUIRES THIS REQUEST TO HAVE PAID FOR IT ══════
+    // `railLocked` closes the window at the first `publishJobId` / `publishHandoff`,
+    // which covers every row the pipeline actually leaves behind. It does NOT
+    // cover a row that is SCHEDULED, has a video AND targets, and has no job —
+    // there, `promotesToPublishable` is false (neither `isDraftFinalize`, which
+    // needs zero targets, nor `gainsVideo`, which needs a null video), so a bare
+    // `{ premiumRail: true }` PATCH would flip the column with NO charge, and the
+    // next reschedule would re-resolve the destination from the row and hand the
+    // post to the partner for free.
+    //
+    // So the rule is the invariant restated as a write condition: the flag may
+    // only become `true` on a request that ALSO ran the promotion charge for it.
+    // Both compose surfaces already satisfy it — they set the flag on the same
+    // PATCH that finalizes the draft — so this costs the product nothing.
+    // Turning it OFF stays unconditional: un-opting-in owes nobody anything, and
+    // refunds nothing (see `alreadyChargedForPost` in lib/scheduling/hooks.ts).
+    ...(nextPremiumRail !== undefined &&
+    (nextPremiumRail === false || promotesToPublishable)
+      ? { premiumRail: nextPremiumRail }
+      : {}),
     // ─── The forced hold's EXIT column — deliberately AFTER the client's ────
     //
     // A forced hold (resubmit, or a video swap that superseded an approval)
@@ -2766,13 +2863,12 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // /api/posts so a blank-draft PATCH save behaves identically to a
   // fresh create.
   if (postToAccountIds) {
-    const ownedAccounts = await prisma.connectedAccount.findMany({
-      where: { id: { in: postToAccountIds }, userId: userId! },
-      select: { id: true, platform: true, username: true },
-    });
-    if (ownedAccounts.length !== postToAccountIds.length) {
-      return NextResponse.json({ error: "One or more accounts not found" }, { status: 400 });
-    }
+    // ⛳ OWNERSHIP WAS ALREADY VALIDATED, ~750 LINES ABOVE, BEFORE THE CHARGE.
+    // `ownedAccounts` is that same result — see `ownedAccountsForRetarget`. It
+    // is NOT re-queried here: a second read could disagree with the one the
+    // debit was priced from (an account revoked in between), which is the class
+    // of split this whole seam exists to close.
+    const ownedAccounts = ownedAccountsForRetarget!;
 
     // TikTok compliance — every TIKTOK accountId needs settings. An
     // accounts-only PATCH (e.g. opening a scheduled post and toggling a YouTube
@@ -3437,31 +3533,39 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     // to fire on and the sweep exclusion had nothing to exclude — the marker has
     // to be written HERE or it is never written at all.
     //
-    // Resolved BEFORE the locked transaction so the marker rides inside the SAME
-    // write as the status flip, exactly like `publishJobId` does: the row is
-    // never observable as (SCHEDULED, no rail).
-    const releaseToSheet =
-      releaseEligible &&
-      (await resolvePublishDestination({
-        origin: "RELEASE_FROM_HOLD",
-        userId: updated.userId,
-        hasVideo: Boolean(updated.videoId),
-        willPublish: true,
-        // ⛳ THE RAIL, FROM THE ROW. Since 2026-08-08 the partner rail is a
-        // per-post CHOICE, and this path has no `ScheduleIntent` to read it
-        // from — it is minting a job for a row that already exists. Omitting it
-        // would downgrade an opted-in post to the free API rail AFTER the
-        // creator was charged credits for the partner one.
-        premiumRail: updated.premiumRail,
-        // ⛳ THE CAMPAIGN GATE, FROM THE ROW — same reasoning as `premiumRail`
-        // above. `resolvePublishDestination` re-derives `campaignBoosted`
-        // fresh from this id (owner, 2026-08-12).
-        campaignId: updated.campaignId,
-        // ⛳ THE SAME DECISION the promotion charge above was posted against,
-        // rather than a third independent read of a plan that may have moved
-        // since. See `requestEffectivePlan` at the top of `patchHandler`.
-        plan: await requestEffectivePlan(),
-      })) === "EXTERNAL_SHEET";
+    // ═══ ⛔ AND IT IS ALSO WHERE THE POST IS PAID FOR (2026-08-12) ═══════════
+    //
+    // THE HOLE: a premium post created with `creatorRequireApproval: true` is
+    // NOT charged at creation — `willPublish: !needsApproval` is false, and
+    // `isChargeableScheduleIntent` requires `willPublish` precisely because a
+    // held post has no rail yet. The brand's `/approve` releases such a post
+    // through `handleApprovalDecision`, which DOES charge. This path — the
+    // CREATOR's own release, when the campaign moves off approval or their own
+    // "require approval" toggle drops — resolved the destination, marked the row
+    // `SHEET_PENDING` and handed the video to the partner with NO charge call
+    // anywhere in the block. The partner did the warm-up and the post; the
+    // creator paid ZERO credits, permanently. At the 4-platform ceiling that is
+    // $2.00 of revenue and $0.80 of partner cost, per post, invisible.
+    //
+    // The promotion-charge docblock ~1,500 lines above even states the
+    // exclusion verbatim — "ordinary edits … approve/release — never touch the
+    // credit path" — which was true of the CODE and wrong about the money.
+    //
+    // ═══ WHY IT MOVED INSIDE THE TRANSACTION ════════════════════════════════
+    // The destination used to be resolved out here, before the lock. The charge
+    // has to be priced by the post's PLATFORM COUNT, and a count read outside
+    // the lock can be changed by a concurrent retarget before the marker
+    // commits — three platforms delivered at a two-platform price. So the rail,
+    // the count and the debit are ALL resolved inside the same `FOR UPDATE`
+    // transaction that writes the marker: one snapshot decides where the post
+    // goes, what it costs, and that it goes at all. A retarget takes the same
+    // row lock, so it lands entirely before or entirely after.
+    //
+    // A refusal throws out of the transaction, so the release rolls back whole —
+    // the post stays PENDING_APPROVAL, jobless, unmarked, and re-releasable once
+    // the creator tops up. That is the same "a refusal leaves the post exactly
+    // as unpublishable as it already was" guarantee every other charge site
+    // makes, obtained here by rollback rather than by ordering.
     // Flip status → SCHEDULED, promote the held targets, and (when eligible) mint
     // the fresh publish job — ALL under the parent row lock. Re-read the tuple the
     // parent write committed (post.status is still PENDING_APPROVAL because the
@@ -3499,6 +3603,60 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         where: { scheduledPostId: id, status: "PENDING_APPROVAL" },
         data: { status: "SCHEDULED" },
       });
+
+      // ⛳ THE ONE RESOLUTION, UNDER THE LOCK. Everything the money depends on —
+      // the rail, the plan, the campaign's boost state, the platform count — is
+      // read here, in this transaction, and the write below commits with it.
+      const releaseDestination = releaseEligible
+        ? await resolvePublishDestination(
+            {
+              origin: "RELEASE_FROM_HOLD",
+              userId: updated.userId,
+              hasVideo: Boolean(updated.videoId),
+              willPublish: true,
+              // ⛳ THE RAIL, FROM THE ROW. Since 2026-08-08 the partner rail is
+              // a per-post CHOICE, and this path has no `ScheduleIntent` to
+              // read it from — it is minting a job for a row that already
+              // exists. Omitting it would downgrade an opted-in post to the
+              // free API rail AFTER the creator was charged for the partner one.
+              premiumRail: updated.premiumRail,
+              // ⛳ THE CAMPAIGN GATE, FROM THE ROW — read inside `tx`, so the
+              // charge below cannot see a different answer.
+              campaignId: updated.campaignId,
+              // ⛳ THE SAME DECISION the promotion charge above was posted
+              // against, rather than a third independent read of a plan that
+              // may have moved since. See `requestEffectivePlan` at the top of
+              // `patchHandler`.
+              plan: await requestEffectivePlan(),
+            },
+            tx,
+          )
+        : "PUBLISH_QUEUE";
+      const toSheet = releaseDestination === "EXTERNAL_SHEET";
+
+      // ⛳ AND THIS IS WHERE THE HELD POST IS PAID FOR — see the block comment
+      // above the transaction. A no-op for the API rail, and a no-op for a post
+      // that already paid (an unheld post sent back for approval). Priced from
+      // the row's REAL `PostTarget` count, read by the seam through THIS `tx`,
+      // under the same lock a retarget would have to take.
+      if (releaseEligible) {
+        await recordScheduledPostPublishable(
+          {
+            origin: "CREATOR_DRAFT",
+            userId: updated.userId,
+            campaignId: updated.campaignId,
+            hasVideo: Boolean(updated.videoId),
+            hasTargets: true,
+            willPublish: true,
+            premiumRail: updated.premiumRail,
+            plan: await requestEffectivePlan(),
+            tx,
+          },
+          id,
+          releaseDestination,
+        );
+      }
+
       // status + fresh job (or a null job for a non-eligible drop-the-hold) commit
       // in ONE write — the row is never (SCHEDULED, stale-job).
       const row = await tx.scheduledPost.update({
@@ -3510,7 +3668,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
                 // One rail or the other, never both and never neither. The
                 // Sheet arm nulls publishJobId via SHEET_HANDOFF_CLAIM_DATA, so
                 // a stale pre-hold job id can never survive the release.
-                ...(releaseToSheet
+                ...(toSheet
                   ? SHEET_HANDOFF_CLAIM_DATA
                   : { publishJobId: releaseJobId }),
                 ...(newScheduledAt ? { scheduledAt: newScheduledAt } : {}),
@@ -3518,9 +3676,30 @@ async function patchHandler(req: NextRequest, { params }: Params) {
             : { publishJobId: null }),
         },
       });
-      return { ok: true as const, row };
+      return { ok: true as const, row, toSheet };
+    }).catch((err: unknown) => {
+      // Owner spec Q6: block, and hand the UI every number the buy-top-ups
+      // upsell needs. The transaction has rolled back, so the post is still
+      // held, jobless and unmarked — the release is simply retryable.
+      if (isScheduleCreditsRefusedError(err)) {
+        return { ok: false as const, reason: "credits" as const, err };
+      }
+      throw err;
     });
     if (!release.ok) {
+      if (release.reason === "credits") {
+        return NextResponse.json(
+          {
+            error: release.err.message,
+            reason: release.err.reason,
+            requiredCredits: release.err.requiredCredits,
+            balanceCredits: release.err.balanceCredits,
+            shortfallCredits: release.err.shortfallCredits,
+            buyCreditsUrl: "/pricing",
+          },
+          { status: 402 },
+        );
+      }
       if (release.reason === "gone") {
         return NextResponse.json({ error: "Not found" }, { status: 404 });
       }
@@ -3545,7 +3724,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     // Set only when the rollback below actually WON its compare-and-set, so the
     // response body and the SSE event never announce a release that was undone.
     let releaseRolledBack = false;
-    if (releaseEligible && releaseToSheet) {
+    if (releaseEligible && release.toSheet) {
       // ⛳ THE SHEET ARM OF THE RELEASE. The row committed already marked and
       // jobless, so it is unpublishable from this instant; all that remains is
       // to show it to staff.

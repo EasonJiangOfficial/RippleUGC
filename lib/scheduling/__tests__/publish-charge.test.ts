@@ -97,6 +97,7 @@ import { debitCredits } from "@/lib/credits/debit";
 import { createScheduledPostRow } from "../create";
 import { enqueueScheduledPublish } from "../enqueue";
 import {
+  ScheduleChargeUnroutableError,
   ScheduleCreditsRefusedError,
   recordScheduledPostPublishable,
   scheduledPostChargeKey,
@@ -126,6 +127,12 @@ function intent(over: Partial<ScheduleIntent> = {}): ScheduleIntent {
     // file keeps testing the double-charge/promotion claims it exists for.
     // The negative case has its own describe block.
     campaignBoosted: true,
+    // ⬅️ 2026-08-12 — the per-platform count, EXPLICIT. `premiumPostUnitCount`
+    // no longer falls back to an unfenced read, so a premium intent must carry
+    // either its own validated count or a transaction to read one in. One
+    // platform keeps every "costs PREMIUM" assertion below reading as before;
+    // the PER-PLATFORM block overrides it to `undefined` on purpose.
+    targetCount: 1,
     ...over,
   };
 }
@@ -138,6 +145,25 @@ const balance = async () => {
 };
 
 const debitEntries = () => [...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT");
+
+/**
+ * The credit fake's transaction, widened with the ONE non-credit delegate the
+ * per-platform price reads: `postTarget.count`.
+ *
+ * ⛳ IT HAS TO BE A TRANSACTION NOW. `premiumPostUnitCount` no longer falls back
+ * to a bare-client read — an unfenced count can be changed by a concurrent
+ * retarget between PRICING and DELIVERY — so the row's real platform count is
+ * readable only through the transaction that also commits the destination.
+ */
+const txWithTargets = new Proxy(
+  {},
+  {
+    get: (_t, prop) =>
+      prop === "postTarget"
+        ? postTarget
+        : (fp.tx as unknown as Record<string, unknown>)[prop as string],
+  },
+) as unknown as NonNullable<ScheduleIntent["tx"]>;
 
 beforeEach(() => {
   fp.reset();
@@ -166,6 +192,9 @@ describe("NO DOUBLE CHARGE — create then enqueue costs exactly ONE credit", ()
     // premium post silently costs twice.
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
 
+    // The PREMIUM rail is the only rail that costs anything, so the enqueue
+    // seam has to be resolving to it for "not charged again" to mean anything.
+    dest.resolve.mockReturnValue("EXTERNAL_SHEET");
     await createScheduledPostRow(intent({ tx: fp.tx }), async () => ({ id: POST }));
     expect(await balance()).toBe(PRO_CREDITS - PREMIUM);
 
@@ -177,6 +206,7 @@ describe("NO DOUBLE CHARGE — create then enqueue costs exactly ONE credit", ()
   });
 
   it("both seams use the SAME key, derived from the post id alone", async () => {
+    dest.resolve.mockReturnValue("EXTERNAL_SHEET");
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
     await createScheduledPostRow(intent({ tx: fp.tx }), async () => ({ id: POST }));
     await enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() });
@@ -192,6 +222,7 @@ describe("NO DOUBLE CHARGE — create then enqueue costs exactly ONE credit", ()
   it("re-enqueueing the same post any number of times stays at one credit", async () => {
     // Rescheduling mints a fresh publishJobId and re-enters this seam. A
     // creator must not pay again for moving a post an hour later.
+    dest.resolve.mockReturnValue("EXTERNAL_SHEET");
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
     await createScheduledPostRow(intent({ tx: fp.tx }), async () => ({ id: POST }));
 
@@ -207,14 +238,15 @@ describe("NO DOUBLE CHARGE — create then enqueue costs exactly ONE credit", ()
     // The replay ack is checked BEFORE the balance gate (lib/credits/debit.ts:135-143).
     // Without that ordering, a creator who spent their last credit on this very
     // post would be blocked from publishing the post they just paid for.
+    dest.resolve.mockReturnValue("EXTERNAL_SHEET");
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01", credits: PREMIUM });
     await createScheduledPostRow(intent({ tx: fp.tx }), async () => ({ id: POST }));
     expect(await balance()).toBe(0);
 
     await expect(
       enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() }),
-    ).resolves.toMatchObject({ postId: POST, destination: "PUBLISH_QUEUE" });
-    expect(queue.add).toHaveBeenCalledTimes(1);
+    ).resolves.toMatchObject({ postId: POST, destination: "EXTERNAL_SHEET" });
+    expect(sheet.write).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -229,7 +261,7 @@ describe("PROMOTION — a row that was FREE at creation pays when it becomes a p
     );
     expect(await balance()).toBe(PRO_CREDITS); // free — nothing to publish yet
 
-    await recordScheduledPostPublishable(intent({ origin: "CREATOR_DRAFT" }), POST);
+    await recordScheduledPostPublishable(intent({ origin: "CREATOR_DRAFT" }), POST, "EXTERNAL_SHEET");
 
     expect(await balance()).toBe(PRO_CREDITS - PREMIUM);
   });
@@ -247,7 +279,7 @@ describe("PROMOTION — a row that was FREE at creation pays when it becomes a p
     );
     expect(await balance()).toBe(PRO_CREDITS);
 
-    await recordScheduledPostPublishable(intent({ origin: "EDIT_REQUEST_DELIVERY" }), POST);
+    await recordScheduledPostPublishable(intent({ origin: "EDIT_REQUEST_DELIVERY" }), POST, "EXTERNAL_SHEET");
 
     expect(await balance()).toBe(PRO_CREDITS - PREMIUM);
     expect(debitEntries().length).toBe(1);
@@ -261,7 +293,7 @@ describe("PROMOTION — a row that was FREE at creation pays when it becomes a p
 
     const freeAtCreate = ["CREATOR_DRAFT", "PLANNER_DAILY_ROWS", "EDIT_REQUEST_DELIVERY"] as const;
     for (const [i, origin] of freeAtCreate.entries()) {
-      await recordScheduledPostPublishable(intent({ origin }), `p_${i}`);
+      await recordScheduledPostPublishable(intent({ origin }), `p_${i}`, "EXTERNAL_SHEET");
     }
 
     expect(await balance()).toBe(PRO_CREDITS - 3 * PREMIUM);
@@ -269,7 +301,7 @@ describe("PROMOTION — a row that was FREE at creation pays when it becomes a p
 
   it("a videoless row is still free — there is nothing to publish", async () => {
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
-    await recordScheduledPostPublishable(intent({ hasVideo: false }), POST);
+    await recordScheduledPostPublishable(intent({ hasVideo: false }), POST, "EXTERNAL_SHEET");
     expect(await balance()).toBe(PRO_CREDITS);
     expect(fp.ledgerEntries.size).toBe(1); // the GRANT only
   });
@@ -280,6 +312,7 @@ describe("REFUSAL — nothing is minted, queued or handed off", () => {
     // The ordering IS the safety argument: the charge runs first, so a refused
     // post is left exactly as unpublishable as it already was. Move the call
     // below either write and a refused post is already on a rail.
+    dest.resolve.mockReturnValue("EXTERNAL_SHEET");
     fp.seedUser({ id: USER, plan: "PRO" });
 
     await expect(
@@ -289,6 +322,7 @@ describe("REFUSAL — nothing is minted, queued or handed off", () => {
     expect(scheduledPost.update).not.toHaveBeenCalled();
     expect(queue.add).not.toHaveBeenCalled();
     expect(queue.enqueuePostReminder).not.toHaveBeenCalled();
+    expect(sheet.write).not.toHaveBeenCalled();
   });
 
   it("carries the numbers the buy-top-ups upsell needs (spec Q6)", async () => {
@@ -305,6 +339,7 @@ describe("REFUSAL — nothing is minted, queued or handed off", () => {
       credits: requiredForFourPlatforms - 1,
     });
 
+    dest.resolve.mockReturnValue("EXTERNAL_SHEET");
     const err = await enqueueScheduledPublish({
       postId: POST,
       scheduledAt: AT,
@@ -320,10 +355,11 @@ describe("REFUSAL — nothing is minted, queued or handed off", () => {
 
   it("refuses the SHEET rail too — and writes no Sheet row and no handoff marker", async () => {
     // ⚠️ EXTERNAL_SHEET **IS** the premium rail, and the premium rail is the only
-    // thing that costs credits. A charge placed after the destination split
-    // would make the expensive rail the free one — the worst possible place to
-    // leak, since every post on it costs the owner ~$0.53 at the partner. This is
-    // why the seam sits ABOVE `resolvePublishDestination`.
+    // thing that costs credits. A charge placed after the destination is
+    // DELIVERED would make the expensive rail the free one — the worst possible
+    // place to leak, since every post on it costs the owner ~$0.53 at the
+    // partner. The destination is now resolved ONCE and handed to the charge,
+    // so the seam sits between the RESOLUTION and the DELIVERY.
     dest.resolve.mockReturnValue("EXTERNAL_SHEET");
     fp.seedUser({ id: USER, plan: "PRO" });
 
@@ -370,6 +406,7 @@ describe("OWNER SPEC Q8 — LITE is outside the credit system at this seam too",
     // The worker's Drive dispatch has no session and passes no plan; a seam
     // that treated "no plan supplied" as "not metered" would hand out free
     // posts on exactly that path.
+    dest.resolve.mockReturnValue("EXTERNAL_SHEET");
     fp.seedUser({ id: USER, plan: "PRO" });
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
 
@@ -474,10 +511,42 @@ describe("PER-PLATFORM PRICING — an intent with no targetCount reads the REAL 
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
     postTarget.count.mockResolvedValue(4);
 
-    await recordScheduledPostPublishable(intent(), POST);
+    await recordScheduledPostPublishable(
+      intent({ targetCount: undefined, tx: txWithTargets }),
+      POST,
+      "EXTERNAL_SHEET",
+    );
 
     expect(await balance()).toBe(PRO_CREDITS - PREMIUM * 4);
     expect(debitEntries()[0].unitCount).toBe(4);
+  });
+
+  // ═══ ⛔ AND THE COUNT MAY NOT COME FROM ANYWHERE ELSE ════════════════════
+  //
+  // The fallback used to read through `intent.tx ?? prisma`, so a caller with
+  // no transaction priced the post from an UNFENCED count. That is a race, not
+  // a rounding error: a retarget committing between this read and the write
+  // that commits the destination delivers N platforms at an (N−1)-platform
+  // price, and nothing in the ledger or the Sheet records the discrepancy.
+  //
+  // With neither an explicit count nor a transaction there is no honest answer,
+  // so it REFUSES rather than guessing one.
+  it("REFUSES to price a premium post from an unfenced count (no targetCount, no tx)", async () => {
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+    postTarget.count.mockResolvedValue(4);
+
+    await expect(
+      recordScheduledPostPublishable(
+        intent({ targetCount: undefined }),
+        POST,
+        "EXTERNAL_SHEET",
+      ),
+    ).rejects.toBeInstanceOf(ScheduleChargeUnroutableError);
+
+    // Fail CLOSED means nothing was charged AND nothing was read off the bare
+    // client behind the seam's back.
+    expect(await balance()).toBe(PRO_CREDITS);
+    expect(postTarget.count).not.toHaveBeenCalled();
   });
 
   it("an EXPLICIT targetCount still wins — the row's targets may not exist yet", async () => {
@@ -487,7 +556,7 @@ describe("PER-PLATFORM PRICING — an intent with no targetCount reads the REAL 
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
     postTarget.count.mockResolvedValue(0);
 
-    await recordScheduledPostPublishable(intent({ targetCount: 3 }), POST);
+    await recordScheduledPostPublishable(intent({ targetCount: 3 }), POST, "EXTERNAL_SHEET");
 
     expect(await balance()).toBe(PRO_CREDITS - PREMIUM * 3);
     expect(postTarget.count).not.toHaveBeenCalled();
@@ -499,7 +568,11 @@ describe("PER-PLATFORM PRICING — an intent with no targetCount reads the REAL 
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
     postTarget.count.mockResolvedValue(0);
 
-    await recordScheduledPostPublishable(intent(), POST);
+    await recordScheduledPostPublishable(
+      intent({ targetCount: undefined, tx: txWithTargets }),
+      POST,
+      "EXTERNAL_SHEET",
+    );
 
     expect(await balance()).toBe(PRO_CREDITS - PREMIUM);
   });
@@ -509,8 +582,59 @@ describe("⛳ THE CAMPAIGN GATE (owner, 2026-08-12): the promotion charge also r
   it("does NOT charge at promotion when the campaign is NOT boosted", async () => {
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
 
-    await recordScheduledPostPublishable(intent({ campaignBoosted: false }), POST);
+    // A non-boosted campaign resolves to the API rail — and THAT resolution,
+    // not a second opinion inside the seam, is what makes the post free.
+    await recordScheduledPostPublishable(
+      intent({ campaignBoosted: false }),
+      POST,
+      "PUBLISH_QUEUE",
+    );
 
+    expect(await balance()).toBe(PRO_CREDITS);
+    expect(debitEntries()).toEqual([]);
+  });
+
+  // ═══ ⛔ THE ROUTING/CHARGING SPLIT — THE DEFECT THIS SIGNATURE KILLS ══════
+  //
+  // The seam used to answer "is this premium?" for itself, from its own
+  // `campaignBoosted` read, while `resolvePublishDestination` answered the same
+  // question from its own read to decide where the post actually goes. Two
+  // reads of mutable state is two answers, and both orderings are money:
+  //
+  //   · routed to the partner, then the campaign is un-boosted → the seam's
+  //     later read says "not premium" → the partner delivers, NOTHING is billed;
+  //   · routed to the queue, then the campaign is boosted → the seam's later
+  //     read says "premium" → credits taken for a post that auto-published free.
+  //
+  // Both of these are now unrepresentable rather than unlikely: the seam has no
+  // opinion to disagree with. These two tests pin that by handing it an intent
+  // whose `campaignBoosted` CONTRADICTS the destination, and asserting the
+  // destination wins every time.
+  it("charges a post routed to the partner even though its intent says NOT boosted", async () => {
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+
+    await recordScheduledPostPublishable(
+      intent({ campaignBoosted: false }),
+      POST,
+      "EXTERNAL_SHEET",
+    );
+
+    // Delivered by the partner ⇒ billed. A stale "not boosted" on the intent
+    // cannot buy a free partner post.
+    expect(await balance()).toBe(PRO_CREDITS - PREMIUM);
+  });
+
+  it("does NOT charge a post routed to the queue even though its intent says BOOSTED", async () => {
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+
+    await recordScheduledPostPublishable(
+      intent({ campaignBoosted: true, premiumRail: true }),
+      POST,
+      "PUBLISH_QUEUE",
+    );
+
+    // Auto-published on the free API rail ⇒ not billed. A stale "boosted"
+    // cannot charge a customer for a rail they did not get.
     expect(await balance()).toBe(PRO_CREDITS);
     expect(debitEntries()).toEqual([]);
   });

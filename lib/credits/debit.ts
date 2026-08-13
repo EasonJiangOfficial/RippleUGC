@@ -41,6 +41,7 @@ import { prisma } from "@/lib/prisma";
 import { getCreditBalance } from "./account";
 import { isCreditMeteredPlan } from "./plans";
 import { creditSpendRefusal } from "./kill-switch";
+import { IdempotencyPayloadMismatchError } from "./errors";
 import { postCreditEntryInTx } from "./ledger";
 import { priceCredits, type CurrentBillableAction } from "./rates";
 import { CREDIT_TX_OPTIONS, type PrismaTx } from "./tx";
@@ -141,11 +142,15 @@ export type DebitCreditsResult =
  * Charge for a billable action, inside a caller-owned transaction.
  *
  * ORDER OF CHECKS IS DELIBERATE:
- *   1. idempotency (via postCreditEntryInTx) — a replay of an ALREADY-CHARGED
- *      key must succeed even if the balance has since fallen below the price, or
- *      even if the kill switch is now engaged. The work is already paid for, and
- *      possibly already delivered; refusing the replay would make the caller
- *      think it must not proceed and could strand a paid-for post.
+ *   1. idempotency — a replay of an ALREADY-CHARGED key must succeed even if the
+ *      balance has since fallen below the price, or even if the kill switch is
+ *      now engaged. The work is already paid for, and possibly already
+ *      delivered; refusing the replay would make the caller think it must not
+ *      proceed and could strand a paid-for post.
+ *      ⚠️ "THE SAME KEY" IS NOT ENOUGH — THE PAYLOAD MUST MATCH TOO. A replay
+ *      asking for a different AMOUNT (or reference, or action) is not a retry,
+ *      and acking it silently mis-collects. It throws
+ *      `IdempotencyPayloadMismatchError`, mirroring `postCreditEntryInTx`.
  *   2. kill switch — fails CLOSED.
  *   3. frozen account.
  *   4. balance.
@@ -193,6 +198,37 @@ export async function debitCreditsInTx(
       where: { idempotencyKey: input.idempotencyKey },
     });
     if (existing && existing.creditAccountId === account.id) {
+      // ⚠️ THE PAYLOAD MUST MATCH BEFORE THIS ACKS — AND THIS IS THE ONLY PLACE
+      // THAT CAN CHECK IT ON THIS PATH.
+      //
+      // `postCreditEntryInTx` has always compared the replayed payload
+      // (`assertIdempotencyPayloadMatches`, lib/credits/ledger.ts) before acking
+      // a known key. This early ack — which exists so an ALREADY-PAID caller is
+      // never blocked by a balance that has since fallen, a kill switch that has
+      // since engaged, or a freeze — returned before ever reaching it, so a key
+      // charged at one amount acked silently at ANY other amount.
+      //
+      // Both directions are money, and the premium-post seam can reach both:
+      //   · charged for 4 platforms, replayed at 1 → 1.5 credits over-collected
+      //     and no refund path covers it;
+      //   · charged for 1, replayed at 4 → 3 platforms delivered by the partner
+      //     for free, with an `ok: true` telling the caller to proceed.
+      //
+      // A DIFFERENT payload is not a retry, so it fails CLOSED with the same
+      // error the ledger raises one layer down. `memo` is deliberately NOT
+      // compared: it legitimately differs between the create-time and
+      // promotion-time calls for the same post, and it moves no money.
+      const replayed: [string, unknown, unknown][] = [
+        ["amountCredits", Math.abs(existing.amountCredits.toNumber()), requiredCredits],
+        ["refType", existing.refType ?? null, input.refType],
+        ["refId", existing.refId ?? null, input.refId],
+        ["action", existing.action ?? null, input.action],
+      ];
+      for (const [field, was, now] of replayed) {
+        if (was !== now) {
+          throw new IdempotencyPayloadMismatchError(input.idempotencyKey, field, was, now);
+        }
+      }
       return {
         ok: true,
         metered: true,

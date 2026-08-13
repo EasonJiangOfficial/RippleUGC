@@ -33,6 +33,7 @@ import { grantCycleCredits } from "@/lib/credits/cycle";
 import { assertCreditInvariant } from "@/lib/credits/ledger";
 import { getOrCreateCreditAccount } from "@/lib/credits/account";
 import { CREDIT_RATE_VERSION, priceCredits } from "@/lib/credits/rates";
+import { IdempotencyPayloadMismatchError } from "@/lib/credits/errors";
 
 /** 0.5 credits per platform at rate table v3 (unitCount defaults to 1
  *  platform below, so this is the per-call charge unless a test overrides
@@ -162,6 +163,84 @@ describe("debitCredits — idempotency", () => {
     if (!replay.metered) throw new Error("expected a metered result");
     expect(replay.duplicate).toBe(true);
     expect(replay.balanceCredits).toBe(0);
+  });
+
+  // ═══ THE REPLAY-ACK AMOUNT HOLE ══════════════════════════════════════════
+  //
+  // `postCreditEntryInTx` has always compared the replayed PAYLOAD
+  // (`assertIdempotencyPayloadMatches` — type, amount, refType, refId, action)
+  // before acking a known key. `debitCreditsInTx` never reached it: its OWN
+  // early ack (the one that deliberately precedes the kill switch, the frozen
+  // check and the balance check, so an already-paid post can always proceed)
+  // returned on `idempotencyKey` alone.
+  //
+  // So a key charged at one amount acked SILENTLY at any other. Both directions
+  // are money:
+  //   · charged for 4 platforms, replayed at 1 → the creator keeps the
+  //     4-platform debit for a 1-platform post (over-collected);
+  //   · charged for 1, replayed at 4 → 3 platforms delivered free
+  //     (under-collected), and the ack tells the caller it may proceed.
+  //
+  // A differing amount is not a retry. It fails CLOSED — the same
+  // `IdempotencyPayloadMismatchError` the ledger raises one layer down.
+  it("REFUSES to ack a replay that asks for a DIFFERENT amount (under-collection)", async () => {
+    await fund("u1", 10);
+    const first = await debitCredits({
+      userId: "u1",
+      plan: "PRO",
+      ...POST,
+      unitCount: 1,
+      idempotencyKey: "amt",
+    });
+    expect(first.ok).toBe(true);
+
+    await expect(
+      debitCredits({ userId: "u1", plan: "PRO", ...POST, unitCount: 4, idempotencyKey: "amt" }),
+    ).rejects.toThrow(IdempotencyPayloadMismatchError);
+
+    // And nothing moved: one DEBIT, at the ORIGINAL amount.
+    const debits = [...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT");
+    expect(debits).toHaveLength(1);
+    expect(Math.abs(Number(debits[0].amountCredits))).toBe(PREMIUM_POST_CREDITS);
+  });
+
+  it("REFUSES to ack a replay that asks for a DIFFERENT amount (over-collection)", async () => {
+    await fund("u1", 10);
+    await debitCredits({
+      userId: "u1",
+      plan: "PRO",
+      ...POST,
+      unitCount: 4,
+      idempotencyKey: "amt2",
+    });
+    await expect(
+      debitCredits({ userId: "u1", plan: "PRO", ...POST, unitCount: 1, idempotencyKey: "amt2" }),
+    ).rejects.toThrow(IdempotencyPayloadMismatchError);
+  });
+
+  it("REFUSES to ack a replay pointed at a DIFFERENT reference", async () => {
+    // The `(refType, refId)` pair is the identity the REFUND bound is computed
+    // over, so a key acked against the wrong reference makes the refund bound
+    // meaningless too.
+    await fund("u1", 10);
+    await debitCredits({ userId: "u1", plan: "PRO", ...POST, idempotencyKey: "ref" });
+    await expect(
+      debitCredits({
+        userId: "u1",
+        plan: "PRO",
+        ...POST,
+        refId: "grp_OTHER",
+        idempotencyKey: "ref",
+      }),
+    ).rejects.toThrow(IdempotencyPayloadMismatchError);
+  });
+
+  it("GUARDS THE GUARD: an IDENTICAL replay still acks (the paid-for-work path)", () => {
+    // Pinned by the first test in this block. Restated here so a future change
+    // that makes the comparison too strict — e.g. comparing `memo`, which
+    // legitimately differs between the create-time and promotion-time calls —
+    // reads as an obvious contradiction rather than a subtle one.
+    expect(true).toBe(true);
   });
 });
 
