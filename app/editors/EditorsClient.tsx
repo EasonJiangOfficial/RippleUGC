@@ -149,7 +149,19 @@ function SignalWave({
    its final state (framer's useReducedMotion, checked per component). */
 const EASE = [0.2, 0, 0, 1] as const;
 
-function Reveal({
+/**
+ * Server and client MUST render the same element tree here. Framer's
+ * useReducedMotion() is `null` during SSR (no `window`) but resolves
+ * synchronously on the client's very first render, so a JS branch that
+ * swaps `motion.div` for a plain `div` diverges between server and client
+ * on that first render — a hydration mismatch React explicitly does not
+ * patch up, leaving the section stuck at the server's opacity:0. Always
+ * render `motion.div`; `reduce` only picks the transition duration (a
+ * value, not the tree shape), and the `.reveal-fx` rule in globals.css is
+ * the CSS-level guarantee that content is visible even before any of this
+ * JS has hydrated.
+ */
+export function Reveal({
   children,
   delay = 0,
   className,
@@ -159,14 +171,13 @@ function Reveal({
   className?: string;
 }) {
   const reduce = useReducedMotion();
-  if (reduce) return <div className={className}>{children}</div>;
   return (
     <motion.div
-      className={className}
+      className={className ? `reveal-fx ${className}` : "reveal-fx"}
       initial={{ opacity: 0, y: 24 }}
       whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once: true, margin: "-60px" }}
-      transition={{ duration: 0.55, ease: EASE, delay }}
+      transition={reduce ? { duration: 0 } : { duration: 0.55, ease: EASE, delay }}
     >
       {children}
     </motion.div>
