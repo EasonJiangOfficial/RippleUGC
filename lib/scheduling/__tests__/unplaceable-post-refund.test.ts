@@ -15,34 +15,29 @@
  * treats an enqueue failure as NON-FATAL, keeping the row and returning success
  * to the creator ("post was created — queue/warmup failures are non-fatal").
  *
- * ═══ WHY THE OVERDUE SWEEP IS NOT A DEFENCE ════════════════════════════════
- * On the PUBLISH_QUEUE rail it nearly is: `recoverOverdueScheduledPosts`
- * re-enqueues SCHEDULED rows that have a video and targets, so a dead
- * `postQueue.add` heals once the row goes overdue.
+ * ═══ WHICH FAILURES COUNT — REWRITTEN 2026-08-13 ═══════════════════════════
+ * This file used to assert that a failed Sheet WRITE refunds, and the reasoning
+ * was: `handOffToExternalSheet` marks the row SHEET_PENDING before writing, that
+ * marker hides the row from `recoverOverdueScheduledPosts`, so the post is
+ * stranded and the creator must not pay for it. "Permanently stranded" is how
+ * this header ended.
  *
- * But that sweep filters on `NOT_HANDED_OFF_WHERE`, and `handOffToExternalSheet`
- * marks the row SHEET_PENDING BEFORE writing the Sheet (deliberately — the
- * reverse order risks a post that a human AND the worker both publish). So a
- * failed Sheet write leaves a row that is marked (invisible to every sweep) and
- * absent from the Sheet (invisible to staff).
+ * That stopped being true when `recoverPendingSheetHandoffs`
+ * (lib/sheets/handoff-recovery.ts) took ownership of the SHEET_PENDING set — and
+ * the refund was never updated to match. The sweep re-appends idempotently and
+ * the partner delivers the post; the refund had already handed the credits back;
+ * and nothing re-charges, because `scheduledPostChargeKey(postId)` is claimed by
+ * the refunded debit, so every re-entry replay-acks. A premium post, delivered,
+ * free, at ~$0.20/platform to the owner.
  *
- * That rail is the PRO/MAX rail. PRO/MAX are exactly the credit-metered plans.
- * The hardest-to-recover path is the only one anybody is billed on — which is
- * why the Sheet case is the first test below.
+ * So the line the tests below draw is the one this seam always claimed: the
+ * refund compensates a post that reached NO RAIL, and nothing else. The
+ * discriminator is the ROW (`publishHandoff`), not the error — a marker write
+ * that never landed and an append that failed after it throw indistinguishably.
  *
- * ═══ THIS HEADER USED TO END "Permanently stranded." — IT NO LONGER DOES ════
- * That sentence was true when this file was written, and it was describing a
- * DEFECT (D1) as though it were the design. `recoverPendingSheetHandoffs`
- * (lib/sheets/handoff-recovery.ts) now owns the SHEET_PENDING set: it re-appends
- * to the Sheet idempotently — identity-checking (post id, scheduled-for) against
- * the sheet first, so a lost response cannot become a duplicate row a human
- * posts twice — and alerts on whatever it still cannot place, which is the
- * internal-alerting half of the trade spec Q10 made.
- *
- * The REFUND assertions below are unchanged and still load-bearing: recovery is
- * best-effort and asynchronous, so the creator must not be billed at the moment
- * the post reaches neither rail. What changed is that not being billed is no
- * longer the ONLY remedy the creator gets.
+ * BOTH DIRECTIONS ARE PINNED HERE, deliberately, because each is a way to break
+ * the other: "reached the rail ⇒ never refund" (the new describe block) and
+ * "reached nothing ⇒ always refund" (the first tests below).
  */
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 
@@ -73,15 +68,77 @@ vi.mock("../destination", async (importOriginal) => ({
 
 const sheet = vi.hoisted(() => ({
   write: vi.fn<() => Promise<unknown>>(async () => ({ ok: true, updatedRange: "A1" })),
+  /** The recovery sweep's re-append. Only reached by the end-to-end test. */
+  append: vi.fn<() => Promise<unknown>>(async () => ({ ok: true, updatedRange: "A2" })),
 }));
-vi.mock("@/lib/sheets/handoff-writer", () => ({
+/**
+ * PARTIAL mock — `handoffSheetRowKey` stays REAL so the sweep's identity check
+ * is the production one. Only the four functions that would talk to Google (or,
+ * for `confirmHandoffSheetRow`, write through a Prisma delegate this file does
+ * not model) are replaced.
+ */
+vi.mock("@/lib/sheets/handoff-writer", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/sheets/handoff-writer")>()),
   writeScheduledPostToHandoffSheet: () => sheet.write(),
+  appendScheduledPostRow: () => sheet.append(),
+  fetchHandoffSheetRowKeys: async () => ({ ok: true, value: new Set<string>() }),
+  confirmHandoffSheetRow: async () => 0,
+}));
+vi.mock("@/lib/sheets/client", () => ({
+  getHandoffAccessToken: async () => ({ ok: true, value: "ya29.test" }),
+}));
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: vi.fn(async () => {}),
+  resolveAlert: vi.fn(async () => {}),
+}));
+vi.mock("@/lib/alerts/unchanged-set-suppression", () => ({
+  shouldSuppressUnchangedSetAlert: async () => ({ suppress: false, setFingerprint: "fp" }),
 }));
 
 import { createFakePrisma } from "@/lib/credits/__tests__/fake-prisma";
 
 const fp = createFakePrisma();
-const scheduledPost = { update: vi.fn(async () => ({})) };
+
+/**
+ * ⛳ THE ONE `ScheduledPost` ROW THESE TESTS OPERATE ON — STATEFUL ON PURPOSE.
+ *
+ * It used to be `{ update: vi.fn(async () => ({})) }`: a write-only sink. That
+ * was enough while the refund ignored the row, and it is exactly what let the
+ * defect this file now pins go unnoticed — the compensating refund could not
+ * tell a post that reached the Sheet rail from one that reached nothing,
+ * because the test double had no state to tell it with.
+ *
+ * `publishHandoff` is the column the fix reads (schema: "tracks where the post
+ * actually got to"), so the double has to carry it, and the marker write has to
+ * actually land in it.
+ */
+const row = {
+  publishHandoff: null as string | null,
+  scheduledAt: new Date("2026-08-01T14:00:00.000Z"),
+  /** Set to model a post deleted out from under the handoff. */
+  deleted: false,
+};
+
+const scheduledPost = {
+  update: vi.fn(async (args: { data: Record<string, unknown> }) => {
+    Object.assign(row, args.data);
+    return {};
+  }),
+  findUnique: vi.fn(async () =>
+    row.deleted
+      ? null
+      : { id: POST, publishHandoff: row.publishHandoff, scheduledAt: row.scheduledAt },
+  ),
+  // The recovery sweep's selection set: `publishHandoff = SHEET_PENDING`.
+  findMany: vi.fn(async () =>
+    row.publishHandoff === "SHEET_PENDING" && !row.deleted
+      ? [{ id: POST, scheduledAt: row.scheduledAt }]
+      : [],
+  ),
+  count: vi.fn(async () =>
+    row.publishHandoff === "SHEET_PENDING" && !row.deleted ? 1 : 0,
+  ),
+};
 holder.current = new Proxy(
   {},
   {
@@ -95,7 +152,11 @@ holder.current = new Proxy(
 import { grantCycleCredits } from "@/lib/credits/cycle";
 import { enqueueScheduledPublish } from "../enqueue";
 import { SHEET_HANDOFF_CLAIM_DATA } from "../destination";
-import { SCHEDULED_POST_REF_TYPE } from "../hooks";
+import { SCHEDULED_POST_REF_TYPE, recordScheduledPostPublishable } from "../hooks";
+import {
+  recoverPendingSheetHandoffs,
+  HANDOFF_PENDING_GRACE_MS,
+} from "@/lib/sheets/handoff-recovery";
 import type { ScheduleIntent } from "../types";
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import { priceCredits } from "@/lib/credits/rates";
@@ -159,8 +220,24 @@ beforeEach(() => {
   // is debited and every refund assertion here would pass vacuously.
   for (const name of HANDOFF_SHEET_ENV_VARS) vi.stubEnv(name, `test-${name}`);
   dest.resolve.mockReturnValue("PUBLISH_QUEUE");
-  sheet.write.mockImplementation(async () => ({ ok: true, updatedRange: "A1" }));
-  scheduledPost.update.mockImplementation(async () => ({}));
+  // A CONFIRMED append flips the marker in production too
+  // (`appendScheduledPostRow` → `confirmHandoffSheetRow`), and the difference
+  // between SHEET_PENDING and SHEET_WRITTEN is not cosmetic here: both mean the
+  // post reached the rail, and the fix reads exactly that column.
+  sheet.write.mockImplementation(async () => {
+    row.publishHandoff = "SHEET_WRITTEN";
+    return { ok: true, updatedRange: "A1" };
+  });
+  sheet.append.mockImplementation(async () => {
+    row.publishHandoff = "SHEET_WRITTEN";
+    return { ok: true, updatedRange: "A2" };
+  });
+  row.publishHandoff = null;
+  row.deleted = false;
+  scheduledPost.update.mockImplementation(async (args: { data: Record<string, unknown> }) => {
+    Object.assign(row, args.data);
+    return {};
+  });
 });
 
 afterEach(() => {
@@ -169,39 +246,50 @@ afterEach(() => {
 });
 
 describe("a post that reaches NEITHER rail is not billed", () => {
-  it("SHEET RAIL: a failed Sheet write gives the credit back", async () => {
-    // ⚠️ THE MUTATION SENTINEL. Delete the try/catch around the rails in
-    // enqueue.ts and this is short by one PREMIUM_POST — the PRO creator paid
-    // for a partner post that reached neither rail.
+  it("SHEET RAIL: the MARKER write failing means no rail — the credit comes back", async () => {
+    // ⚠️ THE MUTATION SENTINEL, AND THE OTHER-DIRECTION GUARD for the 2026-08-13
+    // fix below. Delete the try/catch around the rails in enqueue.ts and this is
+    // short by one PREMIUM_POST; make the fix "never refund a premium post" and
+    // this goes short too.
     //
-    // ═══ THE SECOND HALF OF THIS COMMENT WAS WRONG, AND HAS BEEN INVERTED ═══
-    // It used to justify itself with "…marked SHEET_PENDING (so no sweep will
-    // touch it) and never reached the Sheet (so no human will either)", and the
-    // file header above says the same at length: "Permanently stranded."
-    //
-    // That was an accurate description of a DEFECT (D1), quietly written down
-    // as if it were the design. Refunding the credit was necessary and is
-    // unchanged — but it never made the post whole, and a creator who is not
-    // billed for a post that silently never publishes has still lost the post.
-    //
-    // `recoverPendingSheetHandoffs` (lib/sheets/handoff-recovery.ts) now owns
-    // the SHEET_PENDING set: it re-appends idempotently (identity-checked
-    // against the sheet, so a lost response cannot become a duplicate a human
-    // posts twice) and alerts on whatever it cannot place. So this test still
-    // pins the refund, and the stranding it used to assert as permanent is
-    // pinned as RECOVERABLE next door.
+    // `SHEET_HANDOFF_CLAIM_DATA` never landed, so `publishHandoff` is still NULL:
+    // no sweep will find this row, the Sheet has never heard of it, and NOTHING
+    // will ever deliver it. That — and, after 2026-08-13, ONLY that — is what
+    // the compensating refund is for.
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
     dest.resolve.mockReturnValue("EXTERNAL_SHEET");
-    sheet.write.mockRejectedValue(BOOM);
+    scheduledPost.update.mockRejectedValue(BOOM);
+
+    await expect(
+      enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() }),
+    ).rejects.toThrow(BOOM);
+
+    expect(row.publishHandoff).toBeNull();
+    expect(await balance()).toBe(PRO_CREDITS);
+    expect(entriesOfType("REFUND").length).toBe(1);
+  });
+
+  it("SHEET RAIL: a post DELETED out from under the handoff is refunded too", async () => {
+    // No row, so no sweep can place it and no human can be shown it. Same
+    // conclusion as an unmarked row by the same reasoning: nothing will deliver
+    // this post, so the creator must not pay for it. Reached in production as
+    // `POST_UNAVAILABLE` from the writer.
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+    dest.resolve.mockReturnValue("EXTERNAL_SHEET");
+    sheet.write.mockImplementation(async () => {
+      row.deleted = true;
+      throw BOOM;
+    });
 
     await expect(
       enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() }),
     ).rejects.toThrow(BOOM);
 
     expect(await balance()).toBe(PRO_CREDITS);
+    expect(entriesOfType("REFUND").length).toBe(1);
   });
 
-  it("SHEET RAIL: the refund leaves the row IN the recovery sweep's selection set", async () => {
+  it("SHEET RAIL: the failed handoff leaves the row IN the recovery sweep's selection set", async () => {
     // The inversion, asserted rather than merely described. The refund must not
     // "tidy up" by clearing the marker: `publishHandoff = SHEET_PENDING` is the
     // ENTIRE selection predicate of the handoff recovery sweep, so clearing it
@@ -246,30 +334,6 @@ describe("a post that reaches NEITHER rail is not billed", () => {
     expect(entriesOfType("REFUND")).toEqual([]);
   });
 
-  it("a failure in afterEnqueue refunds as well", async () => {
-    // afterEnqueue carries the VA warm-up tail. It runs after the job is on the
-    // queue, so this one IS sweep-recoverable — but the refund is keyed on the
-    // post id, so a later re-enqueue re-charges and the creator still pays
-    // exactly once for a post that publishes.
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
-    // On the PREMIUM rail, so there is a charge for the failure to give back.
-    dest.resolve.mockReturnValue("EXTERNAL_SHEET");
-
-    await expect(
-      enqueueScheduledPublish({
-        postId: POST,
-        scheduledAt: AT,
-        intent: intent(),
-        afterEnqueue: async () => {
-          throw BOOM;
-        },
-      }),
-    ).rejects.toThrow(BOOM);
-
-    expect(await balance()).toBe(PRO_CREDITS);
-    expect(entriesOfType("REFUND").length).toBe(1);
-  });
-
   it("the ORIGINAL error propagates unchanged — the refund never masks it", async () => {
     // Every caller's catch logs this error. Replacing it with a refund failure
     // would erase the root cause a human needs.
@@ -288,9 +352,10 @@ describe("a post that reaches NEITHER rail is not billed", () => {
     // post. A grant would have no such bound.
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
     // The SHEET rail — the only rail anyone is charged for, and therefore the
-    // only rail there is anything to give back on.
+    // only rail there is anything to give back on. The MARKER write is what
+    // fails, because that is the failure that leaves the post on no rail at all.
     dest.resolve.mockReturnValue("EXTERNAL_SHEET");
-    sheet.write.mockRejectedValue(BOOM);
+    scheduledPost.update.mockRejectedValue(BOOM);
 
     await expect(
       enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() }),
@@ -301,6 +366,100 @@ describe("a post that reaches NEITHER rail is not billed", () => {
     expect(refunds[0].refType).toBe(SCHEDULED_POST_REF_TYPE);
     expect(refunds[0].refId).toBe(POST);
     expect(refunds[0].amountCredits).toBe(PREMIUM);
+  });
+});
+
+/**
+ * ═══ THE FREE-FULFILMENT HOLE (2026-08-13) ═════════════════════════════════
+ * `handOffToExternalSheet` marks `SHEET_PENDING` BEFORE the append, so that a
+ * failed append leaves a RECOVERABLE row rather than a lost post. The refund
+ * then fired on that failure anyway — and `recoverPendingSheetHandoffs` later
+ * placed the very same row, the partner did the warmup and the post, and
+ * nothing re-charged: `scheduledPostChargeKey(postId)` is already claimed by the
+ * refunded debit, so every re-entry replay-acks instead of charging.
+ *
+ * Net: a premium post delivered for free, at ~$0.20/platform to the owner.
+ *
+ * The rule the fix restores is the one this function's own docblock already
+ * stated — "its ONE compensating case is a post that reached NO rail" — and the
+ * discriminator is the ROW, not the error: `publishHandoff` is the column the
+ * schema defines as "where the post actually got to". Non-NULL ⇒ it reached the
+ * rail ⇒ something can still deliver it ⇒ no refund.
+ */
+describe("⛳ a post that DID reach the Sheet rail is NOT refunded", () => {
+  it("a failed append leaves the row SHEET_PENDING — recoverable, so the charge stands", async () => {
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+    dest.resolve.mockReturnValue("EXTERNAL_SHEET");
+    sheet.write.mockRejectedValue(BOOM);
+
+    await expect(
+      enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() }),
+    ).rejects.toThrow(BOOM);
+
+    // The marker DID land: the sweep owns this row and will place it.
+    expect(row.publishHandoff).toBe("SHEET_PENDING");
+    expect(await balance()).toBe(PRO_CREDITS - PREMIUM);
+    expect(entriesOfType("REFUND")).toEqual([]);
+  });
+
+  it("a failure in afterEnqueue, AFTER a confirmed append, is not refunded either", async () => {
+    // The same hole one step further down, and a worse instance of it: the row
+    // is in the Sheet in front of staff. The VA warm-up tail throwing has never
+    // been a reason to give a delivered post back.
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+    dest.resolve.mockReturnValue("EXTERNAL_SHEET");
+
+    await expect(
+      enqueueScheduledPublish({
+        postId: POST,
+        scheduledAt: AT,
+        intent: intent(),
+        afterEnqueue: async () => {
+          throw BOOM;
+        },
+      }),
+    ).rejects.toThrow(BOOM);
+
+    expect(row.publishHandoff).toBe("SHEET_WRITTEN");
+    expect(await balance()).toBe(PRO_CREDITS - PREMIUM);
+    expect(entriesOfType("REFUND")).toEqual([]);
+  });
+
+  it("END TO END: the sweep places the stranded row and the charge still stands", async () => {
+    // ⚠️ THE WHOLE UNIT, IN ONE TEST. Charge → append fails → the row is
+    // stranded SHEET_PENDING → the REAL `recoverPendingSheetHandoffs` places it
+    // → the partner posts it. Exactly one DEBIT, no REFUND, at every step.
+    //
+    // Re-entering the charge seam afterwards (a reschedule, a release) must not
+    // double-bill either: the idempotency key is claimed, so it replay-acks.
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+    dest.resolve.mockReturnValue("EXTERNAL_SHEET");
+    sheet.write.mockRejectedValue(BOOM);
+
+    await expect(
+      enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() }),
+    ).rejects.toThrow(BOOM);
+    expect(row.publishHandoff).toBe("SHEET_PENDING");
+
+    // ── The sweep, run for real, past its grace window. ──────────────────────
+    const swept = await recoverPendingSheetHandoffs(
+      Date.now() + HANDOFF_PENDING_GRACE_MS + 1,
+    );
+    expect(swept.reWritten).toBe(1);
+    expect(swept.placedIds).toEqual([POST]);
+    expect(row.publishHandoff).toBe("SHEET_WRITTEN");
+
+    // The post was delivered. The creator paid for it exactly once, and the
+    // ledger says so — this is the assertion the defect made false.
+    expect(await balance()).toBe(PRO_CREDITS - PREMIUM);
+    expect(entriesOfType("REFUND")).toEqual([]);
+    expect(entriesOfType("DEBIT").length).toBe(1);
+
+    // ...and it is still not re-chargeable, so "no refund" cannot be paid for
+    // twice from the other side.
+    await recordScheduledPostPublishable(intent(), POST, "EXTERNAL_SHEET");
+    expect(await balance()).toBe(PRO_CREDITS - PREMIUM);
+    expect(entriesOfType("DEBIT").length).toBe(1);
   });
 });
 
@@ -344,7 +503,7 @@ describe("the refund cannot mint credits", () => {
     // holds this at parity; without it a flapping queue would pay the creator.
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
     dest.resolve.mockReturnValue("EXTERNAL_SHEET");
-    sheet.write.mockRejectedValue(BOOM);
+    scheduledPost.update.mockRejectedValue(BOOM);
 
     for (let i = 0; i < 5; i += 1) {
       await expect(

@@ -215,8 +215,15 @@ export async function enqueueScheduledPublish(
   // ⛳ THE CHARGE ABOVE HAS COMMITTED. Everything below can still throw, and the
   // callers treat an enqueue failure as NON-FATAL (they keep the row and return
   // success), so without this guard a creator pays for a post that reached
-  // neither rail. See `refundUnplaceableScheduledPost` for why the overdue
-  // sweep does not cover the Sheet rail — the one rail PRO/MAX are billed on.
+  // neither rail.
+  //
+  // ⚠️ "NEITHER RAIL" IS LITERAL, AND IT IS CHECKED AGAINST THE ROW. A failure
+  // AFTER `handOffToExternalSheet` persisted `SHEET_PENDING` is not one of these
+  // cases: the marker is written first exactly so the handoff stays recoverable,
+  // and `recoverPendingSheetHandoffs` then places the post for real. Refunding
+  // there paid for a post the partner went on to deliver, and nothing could
+  // re-charge it. `refundUnplaceableScheduledPost` reads `publishHandoff` and
+  // declines — see its body.
   try {
     if (destination === "EXTERNAL_SHEET") {
       return await handOffToExternalSheet({ postId, scheduledAt, afterEnqueue });

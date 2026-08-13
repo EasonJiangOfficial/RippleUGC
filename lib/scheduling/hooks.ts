@@ -743,17 +743,22 @@ export async function recordScheduledPostsCreated(
  * `afterEnqueue`, and — on the PRO/MAX rail — the Sheet write. At that point
  * the creator has paid for a post that is not on the queue and not in the Sheet.
  *
- * ⚠️ WHY THE OVERDUE SWEEP IS NOT THE ANSWER. On the PUBLISH_QUEUE rail it very
- * nearly is: `recoverOverdueScheduledPosts` re-enqueues SCHEDULED rows with a
- * video and targets, so a failed `postQueue.add` heals itself once the row goes
- * overdue and the credits buy a (late) post. But that sweep filters on
- * `NOT_HANDED_OFF_WHERE`, and `handOffToExternalSheet` marks the row
- * `SHEET_PENDING` BEFORE it writes the Sheet — deliberately, so a half-done
- * hand-off can never be double-posted. So when the Sheet write fails the row is
- * marked, therefore invisible to every sweep, AND absent from the Sheet,
- * therefore invisible to staff. It is stranded permanently. That rail is the
- * PRO/MAX rail, and PRO/MAX are exactly the credit-metered plans — so the one
- * unrecoverable path is the only one anybody is charged for.
+ * ⚠️ A SWEEP THAT COVERS THE ROW IS THE ANSWER, AND BOTH RAILS NOW HAVE ONE —
+ * WHICH IS WHY THE GATE BELOW EXISTS (2026-08-13). On the PUBLISH_QUEUE rail
+ * `recoverOverdueScheduledPosts` re-enqueues SCHEDULED rows with a video and
+ * targets, so a failed `postQueue.add` heals once the row goes overdue (and that
+ * rail is free anyway). On the Sheet rail `recoverPendingSheetHandoffs`
+ * (lib/sheets/handoff-recovery.ts) owns the `SHEET_PENDING` set and re-appends
+ * idempotently.
+ *
+ * That second sweep is what made refunding a failed Sheet APPEND wrong: the row
+ * is marked before the append precisely so the handoff stays recoverable, so the
+ * post is still going to be delivered — by the partner, at ~$0.20/platform to
+ * the owner — while the refund had already given the credits back and
+ * `scheduledPostChargeKey` made re-charging impossible. A premium post, free.
+ *
+ * So "reached no rail" is enforced from the ROW, not assumed from the error.
+ * See the `publishHandoff` gate in the body.
  *
  * ═══ WHY A REFUND AND NOT A ROLLBACK ═══════════════════════════════════════
  * The callers deliberately treat an enqueue failure as non-fatal and KEEP the
@@ -791,6 +796,56 @@ export async function refundUnplaceableScheduledPost(
     const plan =
       intent.plan ?? (await loadEffectivePlan(intent.userId, intent.tx ?? undefined));
     if (plan === null || !isCreditMeteredPlan(plan)) return;
+
+    // ⛳ DID THE POST ACTUALLY REACH THE RAIL? THE ROW ANSWERS — NOT THE ERROR.
+    // ⛔ THIS IS THE FREE-FULFILMENT FIX (2026-08-13). DO NOT DROP IT.
+    //
+    // `handOffToExternalSheet` writes `SHEET_PENDING` BEFORE the append, on
+    // purpose, so a failed append leaves a RECOVERABLE row rather than a lost
+    // post. Refunding on that failure compensated for something that had not
+    // happened: `recoverPendingSheetHandoffs` (lib/sheets/handoff-recovery.ts)
+    // later placed the very same row, the partner did the warmup and the post,
+    // and NOTHING re-charged — `scheduledPostChargeKey(postId)` is claimed by
+    // the refunded debit, so every re-entry replay-acks (see
+    // `alreadyChargedForPost`). The creator got a premium post for free.
+    //
+    // So the gate is this function's own stated contract, enforced instead of
+    // merely documented: the ONE compensating case is a post that reached NO
+    // rail. `publishHandoff` is the column the schema defines as "where the post
+    // actually got to" — NULL is the only value that means "nowhere".
+    //   · SHEET_PENDING → the sweep owns it and retries idempotently; a human is
+    //     alerted for whatever it cannot place. Delivery is still coming.
+    //   · SHEET_WRITTEN → it is in the Sheet, in front of staff. (Reached here
+    //     when `afterEnqueue` throws after a confirmed append.)
+    //   · row GONE → nothing can deliver it; refund, exactly as before.
+    //
+    // ⚠️ THE ERROR IS THE WRONG DISCRIMINATOR, which is why this is a READ.
+    // An `ExternalSheetHandoffError` can mean either side of the marker write
+    // succeeding, and a plain Prisma error from the marker write itself means
+    // no rail at all. Only the row distinguishes them.
+    //
+    // ⚠️ READ THROUGH `prisma`, NEVER `intent.tx`. The marker is written with
+    // the global client, outside any caller transaction, so an open caller
+    // snapshot can be too old to see it — and a stale "no marker" here is
+    // precisely the free post this guard exists to prevent. This is the one gate
+    // that must see COMMITTED state rather than the charge's snapshot.
+    //
+    // ⚠️ A post stranded SHEET_PENDING forever (a permanently failing append) is
+    // therefore CHARGED AND UNDELIVERED. That is deliberate and it is owned, not
+    // ignored: the sweep retries every tick and alerts
+    // SHEET_HANDOFF_PENDING_STALE naming the held credits, so the terminal
+    // decision — place it, or cancel it AND refund — belongs to the human that
+    // alert brings in. An automatic give-up would have to guess a deadline the
+    // sweep does not have, and refunding at hour 24 for a row the sweep places
+    // at hour 25 re-opens this exact hole. A later refund is always available:
+    // `refundCredits` carries its OWN idempotency key and is bounded by Σ DEBIT
+    // for (refType, refId), so the claimed DEBIT key blocks re-charging, never
+    // giving back.
+    const row = await prisma.scheduledPost.findUnique({
+      where: { id: postId },
+      select: { publishHandoff: true },
+    });
+    if (row && row.publishHandoff !== null) return;
 
     const result = await refundCredits({
       userId: intent.userId,

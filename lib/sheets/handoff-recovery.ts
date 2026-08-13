@@ -13,8 +13,17 @@
  * which filter `NOT_HANDED_OFF_WHERE`), AND it is absent from the Sheet. So it
  * was in no queue at all: not on the publish rail, not in front of staff, and —
  * because spec Q10 forbids telling the customer a human is involved — with
- * nobody to notice. The creator's post simply never went out and the credit was
- * refunded without explanation. THIS MODULE IS THE MISSING OWNER.
+ * nobody to notice. The creator's post simply never went out. THIS MODULE IS THE
+ * MISSING OWNER.
+ *
+ * ⛳ AND SINCE 2026-08-13 IT OWNS THE MONEY TOO. `refundUnplaceableScheduledPost`
+ * used to refund the credits the instant the append failed. This sweep then
+ * placed the same row, the partner posted it, and nothing re-charged (the debit's
+ * idempotency key is claimed) — a premium post delivered free. The refund is now
+ * gated on the row having reached NO rail, so a `SHEET_PENDING` row stays
+ * CHARGED because THIS sweep is expected to deliver it. The corollary is a duty:
+ * the STALE alert below names the held credits, because if a human cancels the
+ * post instead of placing it, that human owes the refund.
  *
  * ═══ WHY THE MARKER IS RETRIED, NEVER CLEARED ══════════════════════════════
  * The tempting alternative is "on a Sheet-write failure, clear `publishHandoff`
@@ -375,7 +384,10 @@ async function alertStillPending(
       `staff Sheet but never confirmed written. Each is excluded from every recovery ` +
       `sweep and blocked at the publish worker, so it will NOT auto-publish, and spec ` +
       `Q10 means the creator has not been told. Each needs a human to place it in the ` +
-      `Sheet (or to cancel it).`,
+      `Sheet (or to cancel it). ⚠️ A premium row was CHARGED its PREMIUM_POST credits ` +
+      `at handoff and was NOT refunded — the row reached the rail, so this sweep is ` +
+      `what delivers it (see refundUnplaceableScheduledPost). If you CANCEL one ` +
+      `instead of placing it, refund those credits by hand: SCHEDULED_POST/<post id>.`,
     context: {
       count: result.stillPending,
       scanned: result.scanned,
