@@ -450,15 +450,6 @@ export function PostPlannerTable({
 
 
   /**
-   * FIX 2 — confirm dialog for deleting SCHEDULED / PUBLISHING posts.
-   * Closed when null; carries the post snapshot when a confirm is open.
-   */
-  const [deleteConfirm, setDeleteConfirm] = useState<{
-    postId: string;
-    title: string;
-  } | null>(null);
-
-  /**
    * FIX 4 — drag overlay snapshot. `activeId` is the id of the row
    * currently being dragged; the DragOverlay renders a faded clone in
    * the cursor while the original stays in place. `activeOverPhase`
@@ -906,13 +897,6 @@ export function PostPlannerTable({
     },
     [handleDeletePost],
   );
-
-  const confirmScheduledDelete = useCallback(() => {
-    if (!deleteConfirm) return;
-    const postId = deleteConfirm.postId;
-    setDeleteConfirm(null);
-    void handleDeletePost(postId);
-  }, [deleteConfirm, handleDeletePost]);
 
   // ─── FIX 4 — Drag and drop ──────────────────────────────────────────────
 
@@ -2431,15 +2415,6 @@ export function PostPlannerTable({
       ) : null}
     </DragOverlay>
 
-    {/* FIX 2 — Confirm dialog for SCHEDULED / PUBLISHING deletes. */}
-    {deleteConfirm && (
-      <DeleteConfirmDialog
-        title={deleteConfirm.title}
-        onCancel={() => setDeleteConfirm(null)}
-        onConfirm={confirmScheduledDelete}
-      />
-    )}
-
     {/* Deferred-delete undo popup — stacks, most recent on top; Cmd+Z /
         Ctrl+Z (wired in usePlannerDeferredDelete) undoes the most recent. */}
     <PlannerUndoSnackbar
@@ -2626,70 +2601,6 @@ function DragGhost({ title }: { title: string }) {
       <div className="flex items-center gap-2 text-themed text-sm font-medium truncate">
         <GripVertical className="w-3.5 h-3.5 text-themed-dim shrink-0" />
         <span className="truncate">{title}</span>
-      </div>
-    </div>
-  );
-}
-
-// ─── FIX 2 — Confirm dialog for SCHEDULED / PUBLISHING deletes ────────────
-
-function DeleteConfirmDialog({
-  title,
-  onCancel,
-  onConfirm,
-}: {
-  readonly title: string;
-  readonly onCancel: () => void;
-  readonly onConfirm: () => void;
-}) {
-  // Trap Escape → cancel. Focus trap not required for a single-button
-  // dialog this small, but keyboard cancel is non-negotiable.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCancel();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onCancel]);
-
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Confirm delete"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onClick={onCancel}
-    >
-      <div
-        className="max-w-sm w-full rounded-2xl bg-[var(--surface)] border border-themed shadow-2xl p-5"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 className="text-base font-semibold text-themed">
-          Delete this scheduled post?
-        </h2>
-        <p className="mt-2 text-sm text-themed-muted">
-          It won&apos;t publish. This can&apos;t be undone.
-        </p>
-        <p className="mt-2 text-xs text-themed-dim truncate" title={title}>
-          {title}
-        </p>
-        <div className="mt-5 flex items-center justify-end gap-2">
-          <button
-            type="button"
-            onClick={onCancel}
-            className="px-3 py-1.5 text-xs rounded-md bg-black/5 dark:bg-white/10 text-themed-muted hover:bg-black/10 dark:hover:bg-white/15 transition-colors"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            autoFocus
-            className="px-3 py-1.5 text-xs rounded-md bg-red-600 text-white hover:bg-red-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600/60"
-          >
-            Delete
-          </button>
-        </div>
       </div>
     </div>
   );
