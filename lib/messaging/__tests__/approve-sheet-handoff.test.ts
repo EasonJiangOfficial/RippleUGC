@@ -398,4 +398,55 @@ describe("brand approve — everything Q4 does NOT name is byte-identical", () =
     expect(queueAdd).not.toHaveBeenCalled();
     expect(store.posts.get("post-x1").status).toBe("REJECTED");
   });
+
+  it("⛳ a LOSING premium approval does not commit its charge", async () => {
+    // Codex stop-gate, 2026-08-13. The charge runs INSIDE the claim
+    // transaction, and `updateMany` matching zero rows is NOT an error — so
+    // before this fix the transaction COMMITTED the debit and then answered
+    // "already SCHEDULED". The creator paid for a post nobody released.
+    // Reachable by a concurrent approval that won the FOR UPDATE lock, or by
+    // any approval arriving for a post that had already left PENDING_APPROVAL.
+    //
+    // ⚠️ WHAT THIS CAN AND CANNOT ASSERT. The rollback itself is Postgres's
+    // job and this suite's `$transaction` double is `async (fn) => fn(prisma)`
+    // — it models no rollback, so asserting "the debit was undone" here would
+    // be asserting the double, not the code. What IS the code's contract, and
+    // what actually triggers the rollback, is that the callback REJECTS rather
+    // than returning a zero count. That is what this pins.
+    // The post READS as pending — it passes every pre-flight guard — and only
+    // the claim loses. That is the actual race: another approval commits
+    // between this request's read and its claim. Seeding a non-pending row
+    // instead would never reach the charge at all and would prove nothing.
+    store.users.set(CREATOR, PAID);
+    seedHeldPost("post-lost-race");
+    const { prisma } = await import("@/lib/prisma");
+    (prisma.$transaction as any).mockClear();
+    chargeMock.mockClear();
+    const realUpdateMany = prisma.scheduledPost.updateMany as any;
+    (prisma.scheduledPost.updateMany as any) = vi.fn(async (args: any) =>
+      args?.where?.id === "post-lost-race" && args?.where?.status === "PENDING_APPROVAL"
+        ? { count: 0 } // somebody else got there first
+        : realUpdateMany(args),
+    );
+
+    const res = await handleApprovalDecision(
+      "post-lost-race",
+      null,
+      "APPROVED",
+      "brand-1",
+      "Acme",
+    );
+
+    expect(res.success).toBe(false);
+    expect(res.error).toMatch(/already/i);
+
+    // The charge seam was entered (it precedes the claim) ...
+    expect(chargeMock).toHaveBeenCalled();
+    // ... and the transaction it ran in rejected, which is what makes the
+    // debit roll back in Postgres instead of committing beside a lost claim.
+    const txResult = (prisma.$transaction as any).mock.results.at(-1);
+    await expect(txResult.value).rejects.toThrow(/approval claim lost/i);
+
+    (prisma.scheduledPost.updateMany as any) = realUpdateMany;
+  });
 });

@@ -50,6 +50,19 @@ import { sendApprovalDecisionEmail } from "@/lib/email/approval-decision";
 import * as discord from "./discord";
 import * as slack from "./slack";
 import { normalizeRejectReason } from "./decision";
+
+/**
+ * The atomic approval claim matched no row — a concurrent approval won the
+ * FOR UPDATE lock, or the post had already left PENDING_APPROVAL. Thrown from
+ * INSIDE the charge transaction so the debit rolls back with it, then caught
+ * immediately outside and mapped to the ordinary "already {status}" answer.
+ */
+class ApprovalClaimLostError extends Error {
+  constructor() {
+    super("approval claim lost");
+    this.name = "ApprovalClaimLostError";
+  }
+}
 import { resolveMessagingSourceCampaignId } from "./source-campaign";
 import { postSharedRejectionFeedback } from "./feedback";
 import type { ApprovalPostInfo } from "./discord";
@@ -722,6 +735,16 @@ export async function handleApprovalDecision(
             handOffToSheet ? "EXTERNAL_SHEET" : "PUBLISH_QUEUE",
           );
           const claimed = await claimPost(tx);
+          // ⛳ THE CLAIM MUST DECIDE THE CHARGE, NOT FOLLOW IT.
+          // `updateMany` matching zero rows is NOT an error, so without this
+          // throw the transaction COMMITS the debit above and then reports
+          // "already SCHEDULED" — the creator pays for a post nobody released.
+          // Reachable two ways: a concurrent approval that won the FOR UPDATE
+          // lock first, and an approval arriving for a post that had already
+          // left PENDING_APPROVAL (rejected, cancelled, approved elsewhere).
+          // Throwing rolls the debit back with the claim — the same rule the
+          // release-from-hold seam follows: a refusal leaves no charge behind.
+          if (claimed.count === 0) throw new ApprovalClaimLostError();
           return { count: claimed.count, refusal: null as null | string };
         })
       : claimPost(prisma).then((claimed) => ({
@@ -730,6 +753,12 @@ export async function handleApprovalDecision(
         }))
     )
       .catch((err: unknown) => {
+        // The claim lost its race (or the post was no longer pending). The
+        // debit rolled back with it; fall through to the same "already X"
+        // answer an unclaimed post has always produced.
+        if (err instanceof ApprovalClaimLostError) {
+          return { count: 0, refusal: null as null | string };
+        }
         if (isScheduleCreditsRefusedError(err)) {
           // The creator's balance, not the brand's problem — but the brand is who
           // is looking at the button, so they get the sentence that says why the
