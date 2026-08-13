@@ -194,6 +194,15 @@ export interface CreatorRequestRow {
   addedScheduledPostId: string | null;
   reclaimCount: number;
   createdAt: Date;
+  /**
+   * The `/auto-edit` deliveries page's batch-folder id, or `null` for a
+   * request raised one at a time. See `EditRequest.batchGroupId`.
+   */
+  batchGroupId: string | null;
+  /** Who delivered it, once claimed — for the deliveries page's per-item
+   *  attribution. `null` before a claim, or if the editor account was deleted
+   *  (`EditRequest.editor` is SetNull). */
+  editor: { id: string; name: string | null } | null;
 }
 
 const CREATOR_SELECT = {
@@ -217,6 +226,8 @@ const CREATOR_SELECT = {
   deliveryNote: true,
   reclaimCount: true,
   createdAt: true,
+  batchGroupId: true,
+  editor: { select: { id: true, name: true } },
   assets: {
     select: { id: true, kind: true, filename: true, sizeBytes: true },
     orderBy: { createdAt: "asc" },
@@ -348,6 +359,8 @@ function toCreatorRequestRow(
       : null,
     reclaimCount: r.reclaimCount,
     createdAt: r.createdAt,
+    batchGroupId: r.batchGroupId,
+    editor: r.editor,
   };
 }
 

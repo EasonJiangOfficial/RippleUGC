@@ -103,6 +103,13 @@ export interface BatchEditAssignInput {
   readonly caption: string | null;
   /** The batch's ONE brief for the editors. Optional — material is the rule. */
   readonly notes?: string | null;
+  /**
+   * The `/auto-edit` deliveries page's batch-folder id — one shared id for
+   * every item `POST /api/posts/batch-plan` sends to the editors in ONE call,
+   * minted by that route ONLY when it is sending more than one (see
+   * `EditRequest.batchGroupId`). `null` for a call that sent exactly one.
+   */
+  readonly batchGroupId?: string | null;
 }
 
 export type BatchEditAssignResult =
@@ -256,6 +263,7 @@ export async function assignBatchEditRequest(
     notes: input.notes ?? null,
     assets: verified.assets,
     scheduledPostId: input.scheduledPostId,
+    batchGroupId: input.batchGroupId ?? null,
     // The owner's "auto editing" — the HUMAN editing service. TRUE is what puts
     // the row under the publish gates (lib/posts/edit-gates.ts), which is the
     // whole point of assigning a clip rather than merely planning it.

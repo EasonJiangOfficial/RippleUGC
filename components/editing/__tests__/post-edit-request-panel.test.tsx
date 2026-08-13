@@ -75,6 +75,8 @@ function request(over: Partial<CreatorRequestDto> = {}): CreatorRequestDto {
     addedScheduledPostId: null,
     reclaimCount: 0,
     createdAt: "2026-08-08T09:00:00.000Z",
+    batchGroupId: null,
+    editor: null,
     ...over,
   };
 }

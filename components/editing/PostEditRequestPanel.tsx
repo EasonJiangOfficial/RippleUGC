@@ -44,6 +44,11 @@ import { Clock, Coins, RotateCcw, Scissors, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { ComposerAssetsStep } from "@/components/posts/composer/ComposerAssetsStep";
 import { evaluateEditRequestReadiness } from "@/lib/editor/ingredients";
+import {
+  CREATOR_REQUEST_STATE_META,
+  credits,
+  shortDate,
+} from "@/lib/editor/creator-request-state-meta";
 import type {
   CreatorRequestDto,
   CreatorRequestStateDto,
@@ -62,62 +67,6 @@ import type {
  * waiting is quiet, work-in-progress is the pigment, an arrival is success, a
  * timeout is a warning, a closed row is quiet again.
  */
-const STATE_META: Record<
-  CreatorRequestStateDto,
-  { label: string; tone: string; note: (r: CreatorRequestDto) => string }
-> = {
-  AVAILABLE: {
-    label: "Waiting for an editor",
-    tone: "text-themed-muted",
-    note: (r) => `Open to the editor pool since ${shortDate(r.createdAt)}.`,
-  },
-  CLAIMED: {
-    label: "Editor working",
-    tone: "text-primary",
-    note: (r) =>
-      r.deliveryDeadlineAt
-        ? `An editor claimed this, due back by ${shortDate(r.deliveryDeadlineAt)}.`
-        : "An editor claimed this and is working on it.",
-  },
-  DELIVERED: {
-    label: "Delivered",
-    tone: "text-[var(--color-success)]",
-    note: (r) =>
-      r.deliveredAt
-        ? `Your edit came back on ${shortDate(r.deliveredAt)}.`
-        : "Your edit is ready.",
-  },
-  TIMED_OUT_UNCLAIMED: {
-    label: "Refunded: nobody claimed it",
-    tone: "text-[var(--color-warning)]",
-    note: (r) =>
-      r.creditsCharged > 0
-        ? `No editor picked this up in time, so it was cancelled and ${credits(r.creditsCharged)} went back to your balance.`
-        : "No editor picked this up in time, so it was cancelled.",
-  },
-  TIMED_OUT_UNDELIVERED: {
-    label: "Refunded: editor didn't deliver",
-    tone: "text-[var(--color-warning)]",
-    note: (r) =>
-      r.creditsCharged > 0
-        ? `The editor who claimed this didn't deliver in time. It was cancelled and ${credits(r.creditsCharged)} went back to your balance.`
-        : "The editor who claimed this didn't deliver in time, so it was cancelled.",
-  },
-  WITHDRAWN: {
-    label: "Withdrawn",
-    tone: "text-themed-dim",
-    note: (r) =>
-      r.creditsCharged > 0
-        ? `You withdrew this request. ${credits(r.creditsCharged)} went back to your balance.`
-        : "You withdrew this request.",
-  },
-  CANCELLED: {
-    label: "Cancelled",
-    tone: "text-themed-dim",
-    note: () => "This request was cancelled.",
-  },
-};
-
 /** The states from which sending the row to an editor again is the way forward. */
 const RETRYABLE: ReadonlySet<CreatorRequestStateDto> = new Set([
   "TIMED_OUT_UNCLAIMED",
@@ -125,18 +74,6 @@ const RETRYABLE: ReadonlySet<CreatorRequestStateDto> = new Set([
   "WITHDRAWN",
   "CANCELLED",
 ]);
-
-/** `1 credit` / `4 credits` — a hard-coded plural reads as a bug to the person
- *  being told what their balance is. */
-function credits(n: number, noun = "credit"): string {
-  return `${n} ${noun}${n === 1 ? "" : "s"}`;
-}
-
-function shortDate(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
 
 export interface PostEditRequestPanelProps {
   /** `null` while the gate is still loading — nothing is offered until it lands. */
@@ -433,7 +370,7 @@ function RequestState({
   onWithdraw?: () => void;
   onAddDelivery?: () => void;
 }) {
-  const meta = STATE_META[request.state];
+  const meta = CREATOR_REQUEST_STATE_META[request.state];
   const landedHere = request.addedScheduledPostId === postId;
   const canAdd =
     request.state === "DELIVERED" &&
@@ -490,6 +427,19 @@ function RequestState({
           {request.deliveryNote}
         </p>
       )}
+
+      {/* One low-risk entry point into the deliveries library — NOT a nav
+          item (components/layout/Sidebar.tsx pins that editing has no nav
+          destination of its own, owner 2026-08-08). This is the same kind of
+          contextual link the composer already carries, discoverable exactly
+          where a creator is already looking at this request's state. */}
+      <a
+        href="/auto-edit"
+        data-testid="post-edit-request-view-deliveries"
+        className="mt-3 inline-block text-xs font-medium text-[var(--link)] hover:text-[var(--color-primary-hover)]"
+      >
+        View all your deliveries →
+      </a>
 
       {request.state === "AVAILABLE" && onWithdraw && (
         <button
